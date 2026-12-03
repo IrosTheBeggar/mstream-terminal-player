@@ -20,7 +20,8 @@
 
 mod albums;
 mod bar;
-// The top strip, the bar and their popups drawn by egui in the window.
+// The top strip, the bar and their popups drawn by egui in the window, and
+// the host of the Library's frame (middle).
 #[cfg(feature = "window")]
 mod chrome;
 pub(crate) mod control;
@@ -34,6 +35,10 @@ mod keep;
 mod keep_doors;
 mod library;
 mod log_file;
+// The Library's frame drawn by egui in the window: the nav, a pick's banner
+// and the queue panel.
+#[cfg(feature = "window")]
+mod middle;
 mod moods;
 mod mini;
 mod nav;
@@ -570,13 +575,16 @@ fn fmt_blend(seconds: f32) -> String {
 
 /// Which of the chrome's parts egui draws this frame, in the GUI's own
 /// window (src/gui/chrome.rs): the strip (with its tooltips and the server
-/// menu), the bar, quick config. None in a terminal, and wherever a part's
-/// egui face cannot draw, when the cells draw it as they always have.
+/// menu), the bar, quick config, and the Library's frame (the nav, a pick's
+/// banner and the queue panel; src/gui/middle.rs). None in a terminal, and
+/// wherever a part's egui face cannot draw, when the cells draw it as they
+/// always have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Faces {
     pub strip: bool,
     pub bar: bool,
     pub quick: bool,
+    pub middle: bool,
 }
 
 pub(crate) struct Gui {
@@ -637,6 +645,10 @@ pub(crate) struct Gui {
     /// The chrome's egui face's state between frames (src/gui/chrome.rs).
     #[cfg(feature = "window")]
     chrome: chrome::ChromeUi,
+    /// The Library's frame while egui draws it: its slot in this frame's
+    /// draw, and where the last pass drew its chip (src/gui/middle.rs).
+    #[cfg(feature = "window")]
+    middle: middle::MiddleUi,
     /// The Admin screen: its hallway, the room it hosts and the log.
     admin: admin::AdminUi,
     /// The MP3 Player screen's firmware page, while the screen is up.
@@ -758,6 +770,8 @@ impl Gui {
             faces: Faces::default(),
             #[cfg(feature = "window")]
             chrome: chrome::ChromeUi::default(),
+            #[cfg(feature = "window")]
+            middle: middle::MiddleUi::default(),
             admin: admin::AdminUi::new(),
             device: device::DeviceUi::default(),
             vizwin: vizwin::VizWindow::new(),
@@ -1776,7 +1790,10 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     gui.ui.begin_frame();
     gui.faces = Faces::default();
     #[cfg(feature = "window")]
-    gui.chrome.begin_frame();
+    {
+        gui.chrome.begin_frame();
+        gui.middle.begin_frame();
+    }
     gui.hot = false; // this frame's draws re-raise it if work remains
     gui.stats.drawn = false; // and the Stats screen's says it drew
     // A Discover modal — or Keep a copy and the Copies list, over any room
@@ -1859,15 +1876,30 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     let banner = capture_banner(gui);
     match gui.screen {
         Screen::Library => {
-            nav::draw(frame, gui, area);
+            // Where egui draws the Library's frame (the nav, a pick's banner
+            // and the queue panel), the cells only mark its slot here and
+            // the queue's below (src/gui/middle.rs). The room between them
+            // is always the cells'.
+            if gui.faces.middle {
+                #[cfg(feature = "window")]
+                middle::mark(gui, area, banner.is_some());
+            } else {
+                nav::draw(frame, gui, area);
+            }
             // The content column, between the nav rule and the queue (when
             // open). Exhaustive over the nav, like the wheel: a room cannot
             // ship without a body.
             // The room's rect — a row lower under a pick's banner — from the
             // one place the rooms' key and click geometry reads it too.
             let content = gui.room_rect();
-            if let Some(text) = &banner {
+            if let Some(text) = &banner
+                && !gui.faces.middle
+            {
                 draw_capture_banner(frame, gui, Rect { y: content.y - 1, height: 1, ..content }, text);
+            }
+            #[cfg(feature = "window")]
+            if gui.faces.middle {
+                middle::room_open(gui);
             }
             match NAV[gui.active] {
                 NavId::Files => draw_files(frame, gui, content),
@@ -1887,6 +1919,10 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
                 NavId::PeerRecs => peer_recs::draw(frame, gui, content),
                 NavId::Torrent => torrent::draw_room(frame, gui, content),
                 NavId::YouTube => ytdl::draw_room(frame, gui, content),
+            }
+            #[cfg(feature = "window")]
+            if gui.faces.middle {
+                middle::room_close(gui);
             }
         }
         Screen::NowPlaying => {
@@ -1938,7 +1974,12 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     }
 
     if gui.queue_open && gui.screen == Screen::Library {
-        queue::draw(frame, gui, area);
+        if gui.faces.middle {
+            #[cfg(feature = "window")]
+            middle::queue_slot(gui);
+        } else {
+            queue::draw(frame, gui, area);
+        }
     }
 
     // The note rides the bar's bottom row (gui's own first, else the App's

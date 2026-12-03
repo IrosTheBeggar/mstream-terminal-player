@@ -6,12 +6,17 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use super::*;
+use crate::api::types::MoodFilter;
 use crate::config::{Config, ServerEntry};
+use crate::gui::middle::tests::{FRAME, frame_gui, openers_gui};
 use crate::gui::window::panel::Cells;
-use crate::gui::{Screen, demo_now, render};
-use crate::tui::app::{App, Focus};
+use crate::gui::{ALBUMS_NAV, Screen, demo_now, moods, render};
+use crate::tui::app::{App, Capture, Focus, SonicSide, Tab};
+use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
 
-const EVERY: Faces = Faces { strip: true, bar: true, quick: true };
+/// Every part but the Library's frame, whose own tests take all four
+/// (`middle::tests::FRAME`).
+const EVERY: Faces = Faces { strip: true, bar: true, quick: true, middle: false };
 
 /// The demo seat playing, the faces forced on.
 fn forced_gui() -> Gui {
@@ -438,4 +443,271 @@ fn every_face_draws_at_the_floor_and_wide() {
             }
         }
     }
+}
+
+// ── The Library's frame, a part of the chrome ───────────────────────────────
+
+/// The frame's parts at 100×30 with the queue open: the nav's columns and
+/// the queue panel's, from row 1 to the bar.
+const NAV: Rect = Rect { x: 0, y: 1, width: 17, height: 24 };
+const QUEUE: Rect = Rect { x: 64, y: 1, width: 36, height: 24 };
+
+/// The chrome's pass, run headless over the window a Gui was drawn for: a
+/// context of its own with the chrome's faces, 8 by 16 points a cell.
+struct Stage {
+    ctx: egui::Context,
+    cells: Cells,
+}
+
+impl Stage {
+    fn new() -> Stage {
+        let ctx = egui::Context::default();
+        crate::gui::window::panel::fonts_for_titles(&ctx);
+        let points = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 480.0));
+        Stage { ctx, cells: Cells { points, grid: grid(), ppp: 1.0 } }
+    }
+
+    /// One pass over `gui` as its last frame left it, hearing `events`: what
+    /// it gave.
+    fn pass(&self, gui: &Gui, events: Vec<egui::Event>) -> Out {
+        let live = live(gui, grid());
+        let now = gui.bar_now();
+        let views = views(gui, grid(), now.as_ref(), live, gui.chrome.hot.clone(), holes(gui, grid()));
+        let input = egui::RawInput { screen_rect: Some(self.cells.points), events, ..Default::default() };
+        let mut out = Out::default();
+        let mut output = self.ctx.run_ui(input, |ui| super::draw(ui, self.cells, &views, &mut out));
+        output.textures_delta.clear();
+        out
+    }
+
+    /// The part of the pass over `rect`'s cells.
+    fn part(&self, out: &Out, rect: Rect) -> Part {
+        let rect = self.cells.rect(rect);
+        out.parts.iter().find(|part| part.rect == rect).unwrap_or_else(|| panic!("a part on {rect:?}: {:?}", out.parts)).clone()
+    }
+}
+
+/// A server whose albums can be filtered by mood, its wall up.
+fn mood_wall_gui() -> Gui {
+    let mut gui = frame_gui(3);
+    gui.app.capabilities.mood_filters = true;
+    gui.act(Act::Nav(ALBUMS_NAV));
+    let effects = gui.app.apply_event(News::Library {
+        generation: gui.app.session_gen(),
+        node: LibraryNode::Albums(MoodFilter::NONE),
+        dest: Tab::Library,
+        data: LibraryData::Albums(Vec::new()),
+    });
+    gui.pend(effects);
+    gui
+}
+
+/// What the chrome claims of the pointer and cuts out of its parts, as it
+/// computed both while the Library's frame was no part of it.
+fn before_the_frame(gui: &Gui, grid: Rect) -> (Live, Claims, Holes) {
+    let after = |mark: Mark| gui.ui.clicks_since(mark).iter().map(|(rect, _)| *rect).collect::<Vec<Rect>>();
+    let faces = gui.faces;
+    let mut live = Live::default();
+    if let Some((mark, _)) = gui.chrome.strip.filter(|(mark, _)| faces.strip && gui.ui.kept(*mark)) {
+        live.strip = cut(Rect { height: 1, ..grid }, &after(mark));
+    }
+    let popups = [
+        (faces.strip && gui.servers.drop_open, gui.chrome.menu),
+        (faces.quick && gui.dj.quick.is_some(), gui.chrome.quick),
+    ];
+    for (up, mark) in popups {
+        if let Some(mark) = mark.filter(|mark| up && gui.ui.kept(*mark)) {
+            live.popup.extend(cut(grid, &after(mark)));
+        }
+    }
+    let claims = Claims { live: live.strip.iter().chain(&live.popup).copied().collect(), context: Vec::new(), popup: !live.popup.is_empty() };
+    let since = |mark: Option<Mark>| mark.map(|mark| gui.ui.overlays_since(mark).to_vec()).unwrap_or_default();
+    let holes = Holes {
+        strip: since(gui.chrome.strip.map(|(mark, _)| mark)),
+        bar: since(gui.chrome.bar.as_ref().map(|mark| mark.after)),
+        menu: since(gui.chrome.menu),
+        quick: since(gui.chrome.quick),
+        middle: Vec::new(),
+        every: since(Some(Mark::default())),
+    };
+    (live, claims, holes)
+}
+
+/// With the frame in cells, as every window has it until its faces are drawn,
+/// the strip, the bar, the menu and quick config claim and are cut as they
+/// were before the frame was a part of the chrome, and no right press is the
+/// chrome's. With the frame in egui nothing of theirs changes either. Checked
+/// with nothing up, with a pick armed, under a popup, a modal, a sheet and a
+/// layer that drops the cells' registries, and on another screen.
+#[test]
+fn with_the_frame_off_every_part_claims_and_cuts_as_on_main() {
+    let _en = crate::setup::tests::in_locale("en");
+    type Up = fn(&mut Gui);
+    let states: [(&str, Up); 9] = [
+        ("nothing up", |_| {}),
+        ("a pick", |gui| gui.app.capture = Some(Capture::Sonic(SonicSide::Start))),
+        ("the server menu", |gui| gui.servers.drop_open = true),
+        ("quick config", |gui| {
+            gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+        }),
+        ("the add form", |gui| {
+            gui.act(Act::SrvAdd);
+        }),
+        ("a song's sheet", |gui| {
+            gui.act(Act::QueueMore(0));
+        }),
+        ("a sheet over the menu", |gui| {
+            gui.servers.drop_open = true;
+            gui.act(Act::QueueMore(0));
+        }),
+        ("the DJ's question", |gui| gui.app.dj_chooser = Some(Default::default())),
+        ("Now Playing", |gui| {
+            gui.act(Act::Screen(Screen::NowPlaying));
+        }),
+    ];
+    for (what, up) in states {
+        let mut off = frame_gui(3);
+        off.chrome.forced = Some(EVERY);
+        up(&mut off);
+        draw(&mut off);
+        let (was, claims_were, holes_were) = before_the_frame(&off, grid());
+        assert_eq!(live(&off, grid()), was, "{what}: the cells claimed, by part");
+        assert_eq!(off.chrome.claims, claims_were, "{what}: the claims the router holds");
+        assert_eq!(holes(&off, grid()), holes_were, "{what}: the cuts");
+        assert!(off.middle.mark.is_none() && middle::view(&off).is_none(), "{what}: no slot, no view");
+
+        let mut on = frame_gui(3);
+        assert_eq!(on.chrome.forced, Some(FRAME));
+        up(&mut on);
+        draw(&mut on);
+        let (is, cuts) = (live(&on, grid()), holes(&on, grid()));
+        assert_eq!((is.strip, is.popup), (was.strip, was.popup), "{what}: the frame drawn, the others' cells");
+        assert_eq!(
+            (cuts.strip, cuts.bar, cuts.menu, cuts.quick, cuts.every),
+            (holes_were.strip, holes_were.bar, holes_were.menu, holes_were.quick, holes_were.every),
+            "{what}: and their cuts"
+        );
+    }
+}
+
+/// The frame takes its presses, left and right, where the registry leaves
+/// it: on all of its parts with nothing up, a pick's banner among them and
+/// the queue's only while it is open; less a click the cells laid over one;
+/// and nowhere under a sheet's backdrop, where a layer dropped the
+/// registries since its slot (the mood Filters), during an MP3 write, or
+/// while a popup of the chrome's is up, which holds the grid itself.
+#[test]
+fn the_frame_is_live_where_the_registry_leaves_it() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = frame_gui(3);
+    draw(&mut gui);
+    assert_eq!(live(&gui, grid()).middle, [NAV, QUEUE]);
+    assert_eq!(gui.chrome.claims, Claims { live: vec![row0(), NAV, QUEUE], context: vec![NAV, QUEUE], popup: false });
+    assert_eq!(live_with(&gui, grid(), true), Live::default(), "a write holds every press");
+
+    let over = Rect::new(2, 5, 10, 2);
+    gui.ui.click(over, Act::Guard);
+    let left = live(&gui, grid()).middle;
+    for at in grid().positions() {
+        let part = NAV.contains(at) || QUEUE.contains(at);
+        assert_eq!(left.iter().any(|rect| rect.contains(at)), part && !over.contains(at), "a click laid over the nav: {at:?}");
+    }
+
+    gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+    gui.queue_open = false;
+    draw(&mut gui);
+    let banner = Rect::new(17, 1, 80, 1);
+    assert_eq!(live(&gui, grid()).middle, [NAV, banner], "a pick's banner over the wider room, the queue folded");
+    assert_eq!(gui.chrome.claims.context, [NAV, banner]);
+    gui.app.capture = None;
+    gui.queue_open = true;
+
+    let nothing = |gui: &mut Gui, what: &str| {
+        draw(gui);
+        assert_eq!(live(gui, grid()).middle, Vec::<Rect>::new(), "{what}");
+        assert_eq!(gui.chrome.claims.context, Vec::<Rect>::new(), "{what}");
+    };
+    gui.act(Act::QueueMore(0));
+    nothing(&mut gui, "the sheet's backdrop is over the window");
+    gui.act(Act::SheetClose);
+    gui.servers.drop_open = true;
+    nothing(&mut gui, "the server menu");
+    assert!(gui.chrome.claims.popup && gui.chrome.claims.holds(Position { x: 5, y: 10 }), "the menu's press, off it");
+    gui.servers.drop_open = false;
+    gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+    nothing(&mut gui, "quick config");
+    gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+    draw(&mut gui);
+    assert_eq!(live(&gui, grid()).middle, [NAV, QUEUE], "all of them put away");
+    gui.ui.clear_registries();
+    gui.ui.click(over, Act::Guard);
+    assert_eq!(live(&gui, grid()).middle, Vec::<Rect>::new(), "the registries dropped, however little was laid after");
+
+    let mut gui = mood_wall_gui();
+    draw(&mut gui);
+    assert_eq!(live(&gui, grid()).middle, [NAV, QUEUE], "the wall of albums");
+    gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
+    assert!(moods::is_open(&gui));
+    nothing(&mut gui, "the mood Filters dropped the registries");
+    assert!(!gui.ui.kept(gui.middle.mark.as_ref().expect("the frame's slot").mark));
+}
+
+/// The frame's paint is cut round every overlay the cells registered after
+/// its slot, and none before it: the song's sheet, the Recently played list,
+/// a tooltip of the room's that reaches over the nav. Each of the frame's
+/// parts of the pass carries them, in points rounded out to whole pixels.
+#[test]
+fn the_frame_is_cut_round_every_overlay_after_its_slot() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = frame_gui(3);
+    let (under, over) = (Rect::new(2, 2, 20, 6), Rect::new(4, 10, 80, 8));
+    gui.ui.begin_frame();
+    gui.ui.overlay(under);
+    middle::mark(&mut gui, grid(), false);
+    gui.ui.overlay(over);
+    assert_eq!(holes(&gui, grid()).middle, [over], "the layer under the frame cuts none of it");
+
+    let stage = Stage::new();
+    let cut_round = |gui: &Gui, what: &str| -> Vec<Rect> {
+        let cuts = holes(gui, grid()).middle;
+        let mark = gui.middle.mark.as_ref().expect("the frame's slot").mark;
+        assert_eq!(cuts, gui.ui.overlays_since(mark), "{what}");
+        let out = stage.pass(gui, Vec::new());
+        for part in [NAV, QUEUE] {
+            let points: Vec<egui::Rect> = cuts.iter().map(|rect| stage.cells.hole(*rect)).collect();
+            assert_eq!(stage.part(&out, part).holes, points, "{what}: the part on {part:?}");
+        }
+        cuts
+    };
+    // The cells of `act`'s presses, each inside a cut.
+    let covers = |gui: &Gui, cuts: &[Rect], act: fn(&Act) -> bool, what: &str| {
+        let clicks: Vec<Rect> = gui.ui.clicks_since(Mark::default()).iter().filter(|(_, a)| act(a)).map(|(rect, _)| *rect).collect();
+        assert!(!clicks.is_empty(), "{what} is up");
+        assert!(clicks.iter().all(|click| cuts.iter().any(|cut| cut.intersection(*click) == *click)), "{what}: {clicks:?} in {cuts:?}");
+    };
+
+    draw(&mut gui);
+    assert!(cut_round(&gui, "nothing up").is_empty());
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    let cuts = cut_round(&gui, "the sheet");
+    covers(&gui, &cuts, |act| matches!(act, Act::SheetVerb(_)), "the sheet");
+
+    let mut gui = openers_gui(3);
+    gui.middle.recent_chip = Some(Rect::new(68, 12, 17, 3));
+    gui.act(Act::DjRecentOpen);
+    draw(&mut gui);
+    let cuts = cut_round(&gui, "the Recently played list");
+    covers(&gui, &cuts, |act| matches!(act, Act::DjRecentPick(_)), "the list");
+
+    let mut gui = frame_gui(3);
+    draw(&mut gui);
+    let target = Rect::new(18, 2, 3, 1);
+    gui.ui.tip(target, "A tooltip of the room's, wide enough for the nav");
+    gui.ui.pointer = Some(Position { x: 19, y: 2 });
+    gui.ui.dwell_tick();
+    gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+    draw(&mut gui);
+    let cuts = cut_round(&gui, "a tooltip");
+    assert!(cuts.len() == 1 && cuts[0].intersects(NAV), "over the nav: {cuts:?}");
 }

@@ -159,7 +159,6 @@ pub(crate) fn frame(gui: &mut Gui, fit: usize) -> Option<Window> {
 /// The cells' cover slots, let go while egui draws the panel: a slot holds
 /// the picture it last drew, and egui draws its covers in none of them.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
-#[cfg_attr(feature = "window", allow(dead_code))] // used from the Library frame's queue slot on the chrome
 pub(crate) fn let_go_slots(gui: &mut Gui) {
     gui.queue.slots.clear();
 }

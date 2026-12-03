@@ -568,8 +568,11 @@ fn a_press_on_the_strip_while_it_is_up_is_its_catchers_alone() {
             bar: None,
             hot: None,
             quick: view(gui, grid),
+            middle: None,
             live: chrome::live(gui, grid),
             hover: false,
+            lit: false,
+            dragging: false,
             since_key: None,
             holes: chrome::holes(gui, grid),
         };

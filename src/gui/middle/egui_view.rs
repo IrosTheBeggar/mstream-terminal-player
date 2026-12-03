@@ -1,0 +1,167 @@
+//! The Library frame's egui face in the GUI's own window, hosted by the
+//! chrome (src/gui/chrome.rs): the nav, an armed pick's banner and the queue
+//! panel, each in a child of the chrome's pass clipped to its cells, on the
+//! ground. The room between them is the cells'.
+//!
+//! A control of the frame answers the pointer only on the cells that the
+//! cells' registry leaves the frame (`studio::Gate`). Each part's face
+//! reports its presses, its controls and its tooltip, and all of it is
+//! gathered here in one shape ([`Told`]). At the end every press that came
+//! down on the frame is paired with the control that took it, by the point
+//! it came down on ([`paired`]), so the host knows which of a pass's presses
+//! were the frame's.
+
+use std::time::Duration;
+
+use egui::{PointerButton, Pos2, Ui};
+use ratatui::layout::Rect;
+
+use super::Parts;
+use crate::gui::window::panel::{Cells, Part};
+use crate::gui::window::studio::{self, Gate, Pal};
+use crate::gui::{Act, chrome, nav};
+
+/// What the frame's face draws from.
+pub(crate) struct FrameView<'a> {
+    pub parts: Parts,
+    /// The nav's lines, as the cells count them.
+    #[allow(dead_code)] // used from the nav's face
+    pub nav: &'a nav::Lines,
+    /// The bar's first row, where the frame ends.
+    #[allow(dead_code)] // used from the nav's face
+    pub bar_top: u16,
+    /// The words of an armed pick, while its banner stands: the key they end
+    /// with is already cut off where key hints are off.
+    #[allow(dead_code)] // used from the banner's face
+    pub banner: Option<String>,
+    /// Key hints are on: a tooltip names its key.
+    #[allow(dead_code)] // used from the banner's face
+    pub key_hints: bool,
+}
+
+/// What the frame's face is handed besides the view.
+pub(crate) struct FrameCtx<'a> {
+    /// Where the grid's cells stand in points.
+    pub cells: Cells,
+    /// The cells where a press on the frame is the chrome's, in points.
+    pub live: &'a [egui::Rect],
+    /// What is cut out of the frame's paint, in points.
+    pub holes: &'a [egui::Rect],
+    /// The frame lights under the pointer (`middle::lit`).
+    pub lit: bool,
+    /// The time since the last key, which hides a tooltip for the dwell.
+    #[allow(dead_code)] // used from the banner's face
+    pub since_key: Option<Duration>,
+    #[allow(dead_code)] // used from the banner's face
+    pub pal: &'a Pal,
+}
+
+/// What one run of the frame's face gave. The presses and the plain acts are
+/// what the run heard. egui hands a pass's events to its first run only, so
+/// the host adds these up over a pass's runs; the rest is the last run's.
+#[derive(Default)]
+pub(crate) struct FrameShown {
+    /// The primary presses of the pass that came down on a live cell of the
+    /// frame, in order, each with the act of the control that took it: none
+    /// for a press on the frame's ground.
+    pub presses: Vec<(Pos2, Option<Act>)>,
+    /// The secondary presses there, likewise.
+    pub contexts: Vec<(Pos2, Option<Act>)>,
+    /// What a held press did as the pointer moved.
+    pub plain: Vec<Act>,
+    /// The frame's controls and what a press on each works, in the order
+    /// they stack.
+    pub spots: Vec<(egui::Rect, Act)>,
+    /// Where the frame's parts and its tooltip stand, and what is cut out of
+    /// each.
+    pub parts: Vec<Part>,
+    /// While a tooltip waits out its dwell, how long until it shows.
+    pub wake: Option<Duration>,
+    /// The empty queue's Recently played chip, where it is drawn.
+    pub recent_chip: Option<egui::Rect>,
+}
+
+/// The frame on `ui`, the whole window: each part that stands, in its child
+/// on the ground. A part is bare ground until its own face is drawn in it.
+pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
+    let gate = Gate::of(ui, cx.live, cx.lit);
+    let mut frame = Gathered::default();
+    let _ = frame.part(ui, cx, view.parts.nav, "frame-nav");
+    if let Some(cells) = view.parts.banner {
+        let _ = frame.part(ui, cx, cells, "frame-banner");
+    }
+    if let Some(cells) = view.parts.queue {
+        let _ = frame.part(ui, cx, cells, "frame-queue");
+    }
+    frame.done(ui, &gate)
+}
+
+/// What one part's face reported of a run, in the one shape the frame
+/// gathers. Each face fills in what it has.
+#[derive(Default)]
+#[allow(dead_code)] // used from the banner's face
+struct Told {
+    /// The press a control took, with its act; and a right press likewise.
+    press: Option<(Pos2, Act)>,
+    context: Option<(Pos2, Act)>,
+    plain: Vec<Act>,
+    spots: Vec<(egui::Rect, Act)>,
+    /// The tooltip the face shows, or how long until it shows one.
+    tip: Option<egui::Rect>,
+    wake: Option<Duration>,
+}
+
+/// What the parts' faces reported of a run, gathered.
+#[derive(Default)]
+struct Gathered {
+    presses: Vec<(Pos2, Act)>,
+    contexts: Vec<(Pos2, Act)>,
+    shown: FrameShown,
+}
+
+impl Gathered {
+    /// A part's child of `ui` over its `cells`, on the ground. It is a part
+    /// of the paint, cut as the frame is cut.
+    fn part(&mut self, ui: &mut Ui, cx: &FrameCtx, cells: Rect, salt: &str) -> Ui {
+        let rect = cx.cells.rect(cells);
+        self.shown.parts.push(Part { rect, holes: cx.holes.to_vec() });
+        chrome::part_ui(ui, rect, salt)
+    }
+
+    /// What a part's face reported. A tooltip is a part of its own with
+    /// nothing cut out of it, as the cells' tooltips stand over everything.
+    #[allow(dead_code)] // used from the banner's face
+    fn add(&mut self, told: Told) {
+        self.presses.extend(told.press);
+        self.contexts.extend(told.context);
+        self.shown.plain.extend(told.plain);
+        self.shown.spots.extend(told.spots);
+        self.shown.parts.extend(told.tip.map(|rect| Part { rect, holes: Vec::new() }));
+        self.shown.wake = self.shown.wake.into_iter().chain(told.wake).min();
+    }
+
+    /// The run's report, its presses paired with the acts that took them.
+    fn done(mut self, ui: &Ui, gate: &Gate) -> FrameShown {
+        self.shown.presses = paired(ui, gate, PointerButton::Primary, self.presses);
+        self.shown.contexts = paired(ui, gate, PointerButton::Secondary, self.contexts);
+        self.shown
+    }
+}
+
+/// This pass's presses of `button` that came down on a live point of the
+/// frame, in order, each with the act taken at its point, or none where it
+/// came down on the frame's ground. Of two presses on one point the last has
+/// the act: the gate gives a control no other.
+fn paired(ui: &Ui, gate: &Gate, button: PointerButton, taken: Vec<(Pos2, Act)>) -> Vec<(Pos2, Option<Act>)> {
+    let on_frame = studio::pass_presses_of(ui, button).into_iter().filter(|at| gate.live_at(*at));
+    let mut presses: Vec<(Pos2, Option<Act>)> = on_frame.map(|at| (at, None)).collect();
+    for (at, act) in taken {
+        if let Some((_, pair)) = presses.iter_mut().rfind(|(pos, pair)| *pos == at && pair.is_none()) {
+            *pair = Some(act);
+        }
+    }
+    presses
+}
+
+#[cfg(test)]
+mod tests;

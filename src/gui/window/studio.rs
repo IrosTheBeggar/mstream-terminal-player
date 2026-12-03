@@ -4945,7 +4945,6 @@ pub(crate) fn level_segment(ui: &Ui, at: Pos2, color: Color32) -> Rect {
 /// live point of its own. egui alone goes further: it hovers and presses a
 /// control from a gap beside it, within its reach for a fingertip, and
 /// through a layer of the cells' that lies over it.
-#[allow(dead_code)] // used from commit 14
 pub(crate) struct Gate<'a> {
     /// The face's live cells, in points.
     live: &'a [Rect],

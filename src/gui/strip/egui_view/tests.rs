@@ -49,7 +49,7 @@ fn gui_on(urls: &[&str]) -> Gui {
     let mut config = Config::default();
     config.servers = urls.iter().map(|url| ServerEntry { url: url.to_string(), ..Default::default() }).collect();
     let mut gui = Gui::new(config, false, App::new(urls.first().map(|url| url.to_string()), None, None));
-    gui.chrome.forced = Some(Faces { strip: true, bar: false, quick: false });
+    gui.chrome.forced = Some(Faces { strip: true, bar: false, quick: false, middle: false });
     gui
 }
 
@@ -800,7 +800,10 @@ fn chrome_pass(ctx: &egui::Context, gui: &Gui, cells: Cells, events: Vec<Event>)
         bar: None,
         hot: None,
         quick: None,
+        middle: None,
         hover: !popup,
+        lit: false,
+        dragging: false,
         live,
         since_key: None,
         holes: chrome::holes(gui, grid),
