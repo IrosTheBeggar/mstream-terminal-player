@@ -96,7 +96,10 @@ to every room and the list about to play stay where they are.
      are rows, `clear` two blank columns after it (track-actions.md clause
      20), and at the right, ending on column W−3, the count and the total
      time, dim: `12 tracks · 47:13`, or the count alone where no row has a
-     length. Under them a dim `─` rule on row 3, columns W−32 to W−2.
+     length. Both places are counted in letters, so wide letters move them:
+     in Chinese `clear` touches the title, in Japanese it overlaps it by a
+     column, and in both the count ends on column W−2. Under them a dim `─`
+     rule on row 3, columns W−32 to W−2.
    - **The rows**, from row 4, three rows of the window each, as many as
      stand whole over the bar: the window's height less 9, or less 10 with
      key hints on, over three (seven at 30 rows). What one shows and does:
@@ -153,10 +156,14 @@ to every room and the list about to play stay where they are.
    - **Never blanked.** A modal, a sheet, a hung list or a cells tooltip
      keeps its own cells: the frame's paint is cut round it. The window
      does not dim round a modal yet (the log, Q-B).
-   - **A room's control that reaches into the frame** keeps its cells too.
-     It shows whole and takes its press. Sonic path's *Save as playlist…*
-     is one, at 100 columns with the queue open.
+   - **A room's control that reaches into the nav or the banner's row**
+     keeps its cells too. It shows whole and takes its press. Sonic path's
+     *Save as playlist…* is one, at 100 columns with the queue open.
+   - **A room's words that run on past its columns** are whole as far as
+     the queue's rule (Manage servers' `remove`, at 100 columns). From its
+     rule on the queue lies over them, and the press is the queue's.
    - **The mini player** takes the frame off, and it comes back as it was.
+     What the hand did meanwhile moves nothing in it.
 7. **The nav.**
    - **Its lines** are the cells' (clause 3): one count of the rooms, their
      rows and the rise serves both faces. Each is a cell row tall, 16
@@ -167,9 +174,14 @@ to every room and the list about to play stay where they are.
    - **A room's name** is 12.5 points, dim, 20 points in. A name too long
      for the column is cut with an ellipsis 8 points short of the rule, or
      short of its LED.
-   - **The room that is up** has the raised fill over its line, a 2-point
-     amber rule down its left edge, and its name in the semibold and the
-     text colour, at the same place. No name moves as the room changes.
+   - **Each line's capitals** stand on its middle, here and in the banner
+     and the queue's items, so that the feet of its letters stand inside it.
+     Centred by its whole height, a line this tall stands about a point
+     low in Segoe UI.
+   - **The room that is up** has the raised fill over its line, under every
+     name, a 2-point amber rule down its left edge, and its name in the
+     semibold and the text colour, at the same place. No name moves as the
+     room changes.
    - **Under the pointer** another room's name goes to the text colour,
      with no fill. The hand shows on every line, the one that is up too.
    - **While the DJ is armed**, a 6-point LED in the ok green, 6 points
@@ -217,39 +229,49 @@ to every room and the list about to play stay where they are.
      A press anywhere else on the item plays it.
    - **The keyboard's cursor** (track-actions.md clause 19) rings the
      title's line alone: the raised fill and the accent's ring, 18 points
-     tall so that the letters' feet stand inside it, the title in the
-     semibold. The artist stays dim.
+     tall, a point over and under the line, so that the letters' feet stand
+     inside it, the title in the semibold. The artist keeps its own tone.
+   - **Boxes under words.** The raised fills and the ring lie under the
+     words of every item, whose feet reach the next item's edge.
    - **A grip's drag** (track-actions.md clause 18) raises the moved item,
      its title in the semibold, and shows its grip alone, in the text
-     colour. Nothing else tells of the drag: no ghost, no line where the
-     item would land, and no other item lights. The item follows the
-     pointer by whole items, and lands only on an item that is drawn. The
-     hand shows while the drag lasts.
+     colour, its length where it was. Nothing else tells of the drag: no
+     ghost, no line where the item would land, and no other item lights.
+     The item follows the pointer by whole items, and lands only on an item
+     that is drawn. The hand shows while the drag lasts, wherever the
+     pointer goes.
    - **The thumb** stands at the panel's right edge, 6 points wide, beside
      the items, while there are more than fit. The items then end 16 points
-     short of that edge; with no thumb they reach it. It is as long as the
-     view's share of the queue, faint at rest, dim under the pointer and in
-     the accent while it is held. A press on its track brings its middle
-     there, and a press on the thumb takes it where it came down. Held, it
-     follows the hand by whole items until the release. It has no ends to
-     press. A hold ends once a pass does not draw the thumb, as when the
-     queue folds under the hand.
+     short of that edge; with no thumb they reach it. But while the pointer,
+     where it was last seen, is on the panel they keep that room once the
+     thumb has gone: a remove pressed again in one spot would else come down
+     on the item, and play it. The thumb is as long as the view's share of the queue, and never
+     under 20 points; faint at rest, dim under the pointer and in the accent
+     while it is held. A press on its track brings its middle there, and a
+     press on the thumb takes it where it came down. Held, it follows the
+     hand by whole items until the release. It has no ends to press. A hold
+     also ends when the pointer leaves the window, and once a pass does not
+     draw the thumb, as when the queue folds under the hand.
    - **Empty**: the title alone in the head, and `(nothing queued yet)`,
      dim, on the first item's first line. With the DJ armed, the hint and
      the openers under it (auto-dj.md clause 68).
 10. **The pointer and the keys.**
     - **Which cells.** The frame takes a press only on its own cells, less
-      those where the cells registered a click after the frame's place in
+      those where the cells registered a click after the part's place in
       their draw: a modal's catcher, or a room's control that reaches into
-      the frame. It takes none where a layer dropped the registries, and
-      none while the server menu or quick config is up.
+      the nav or the banner's row. It takes none where a layer dropped the
+      registries, and none while the server menu or quick config is up.
     - **A left press** acts as the button goes down, and once, a quick tap's
       too. It belongs to the control it came down on, wherever the pointer
       went before the pass ended; the strip also asks where the pointer
-      stood by then. After the draw it goes the way of a press in cells: a
-      drag that still stands is dropped, the keys are handed back from the
-      queue (clause 5), and its act runs. A press on the frame's bare
-      ground does the first two alone.
+      stood by then. In the queue it acts on the song that was on screen as
+      it came down, as in cells, though the view has moved since; but a grip
+      takes hold of no song that the view has moved from under it. After the
+      draw a press goes the way of one in cells: a drag that still stands is
+      dropped, the keys are handed back from the queue (clause 5), and its
+      act runs. A press on the frame's bare ground does the first two alone.
+    - **What comes up under a still pointer** lights at once, with no move
+      of the hand: an item's verbs, the nav as a popup goes from over it.
     - **A right press** on those cells is the chrome's. Anywhere on an item
       it opens the item's sheet, unless a modal is up. Elsewhere it does
       nothing. It hands no keys back.
@@ -262,11 +284,16 @@ to every room and the list about to play stay where they are.
       lights, shows the hand, hangs a tooltip or takes a press there. That
       holds under the modals where the cells' frame still lights, too
       (clause 5).
-    - **Under the quit's gate** (clause 5) nothing of the frame lights, and
-      a left press still works it, as in cells.
+    - **Under the quit's gate** (clause 5) the frame lights and a left press
+      works it, as in cells. A right press opens no sheet there.
     - **A drag** ends at any release of the left button the chrome hears,
-      wherever the pointer is, and when the window loses the keyboard. One
-      whose release nobody heard is dropped by the next press (clause 5).
+      wherever the pointer is, when the pointer leaves the window and when
+      the window loses the keyboard. One whose release nobody heard is
+      dropped by the next press (clause 5). One pressed, moved and let go
+      within a single pass lands where the hand let go.
+    - **While the frame holds a press** (a grip or the thumb) the hand
+      stays, the room under the pointer does not light, and the wheel
+      scrolls the queue. Another button pressed meanwhile does nothing.
 11. **Tooltips and faces.**
     - **Tooltips** are words alone, with no glyph: on `clear`, the grip, the
       three dots, the cross and the banner's close. The nav has none. They
@@ -276,12 +303,16 @@ to every room and the list about to play stay where they are.
       on.
     - **Faces.** Words are in the system's UI face and figures in the
       monospace, each measured in the face in use. In every language the
-      chrome also has a face for kana, one for hanzi and one for hangul,
-      where the system has them, the language's own first: a title is in
-      whatever script it was tagged in. Their letters stand centred on the
-      capitals beside them.
+      chrome also has the cells' two symbol faces, and a face for kana, one
+      for hanzi and one for hangul, where the system has them, the
+      language's own script first: a title is in whatever script it was
+      tagged in, and has the symbols it was tagged with (☯, ★). Their
+      letters stand centred on the capitals beside them.
     - **Words too long for their place** are cut with an ellipsis, in any
       language: a name in the nav, a title, an opener.
+    - **A tag's line breaks** and other control characters are not drawn, as
+      in cells, on the bar's card too. The selector after a symbol that asks
+      for its picture is dropped with them.
 
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
     exists keep the Library's frame in cells, as clauses 1–5 tell it.
@@ -336,9 +367,9 @@ time and the lengths are figures, and the song's words are the track's.
 - **The kit** (`window/studio.rs`): `Gate` (a face that holds only some of
   the window's cells), `icon_look` with the grip and the three dots,
   `marked_row`, `raised_box`, `vrule`, `quiet_look`, `form_button_look`,
-  `select_chip_look` and `live_thumb`.
+  `select_chip_look`, `live_thumb`, `caps_mid` and `one_line`.
 - **The script's dumps** (`MSTREAM_WINDOW_SCRIPT`) name the frame's
-  controls. A press egui took ends "taken by egui".
+  controls, all but the thumb. A press egui took ends "taken by egui".
 
 ## Open questions
 
@@ -346,8 +377,10 @@ These are the owner's to rule on. Until he does, the frame is built as the
 code behaves. R1–R5 are the Library plan's numbers; the R4, R10 and R12 of
 the other contracts are the chrome plan's.
 
-1. **Emoji** (R1) are boxes in the queue's titles, as on the bar's card:
-   egui draws outlines, and the systems' emoji are colour pictures.
+1. **Emoji** (R1) have no colour in the queue's titles, as on the bar's
+   card: egui draws outlines, and the systems' emoji are colour pictures.
+   One that a face here has is drawn plain (on Windows the symbol face has
+   all but the newer ones); any other is a box.
 2. **The pages' faces** (R2): Stats, the MP3 Player and Admin have a face
    for Japanese or Chinese only while the player speaks it. The chrome has
    one for every script in every language (clause 11).
@@ -356,14 +389,15 @@ the other contracts are the chrome plan's.
 4. **Long labels** (R5) are cut with an ellipsis, as the kit cuts them
    everywhere. The cells let a nav name run on past the rule.
    - The nav cuts Polish "Ścieżka dźwiękowa" on every system.
-   - Where the system's face is wide, it also cuts Sonic path's name in
-     Spanish, French, Italian, Portuguese and Russian, and Peer recs' in
-     Russian, each only while that room is up.
+   - Where the system's face is wide (DejaVu Sans on Linux), it also cuts
+     Sonic path's name in Italian and Portuguese, and Spanish's TOOLS
+     heading, HERRAMIENTAS; and while the room is up Sonic path's name in
+     Spanish, French and Russian, and Peer recs' in Russian.
    - There the opener "Pick a random song" is cut in Portuguese and French.
      Whether the openers drop their capitals is the owner's to rule on.
-5. **The frame under the quit's gate** takes presses, as the strip does
-   (the chrome plan's R4). So a press on `clear` empties the queue there,
-   and asks nothing.
+5. **The frame under the quit's gate** lights and takes presses, as the
+   cells' does, and the strip with them (the chrome plan's R4). So a press
+   on `clear` empties the queue there, and asks nothing.
 6. **Popups over egui** (the chrome plan's R10) are still to be ruled on.
    The server menu and quick config float over the frame, which stays drawn
    beneath them.
@@ -395,9 +429,9 @@ the other contracts are the chrome plan's.
   - **The looks the canvas chose that the cells do not have**, each the
     plan's decision as built:
     - the nav's whole line is the target, not the name's width (D2);
-    - the room that is up is marked by the raised fill and an amber rule, so
-      no name moves, where the cells put `▸ ` before it and shift it two
-      columns; under the pointer a name is not bold (D3);
+    - the room that is up is marked by the raised fill and an amber rule,
+      where the cells put `▸ ` before its name and set it in the accent;
+      under the pointer a name is not bold (D3);
     - the DJ's dot is an LED (D4);
     - the banner is on the air row in every room, its close a cross (D5; no
       board draws it, and the boards' notes give its words' colour and
@@ -417,7 +451,9 @@ the other contracts are the chrome plan's.
   - **How it is hosted**, the plan's decisions too:
     - a press acts as the button goes down, after the draw (D6);
     - the wheel and the keys stay the GUI's (D7);
-    - a room's control that reaches into the frame keeps its cells (D15);
+    - a room's control that reaches into the nav or the banner's row keeps
+      its cells (D15; the queue, which the cells draw after the room, lies
+      over the room's words);
     - every script has a face on the chrome, the language's own as it was
       (D16).
   - **One look for each thing, the kit's.** The frame's faces draw with the
@@ -427,13 +463,14 @@ the other contracts are the chrome plan's.
   - **The plan, not the boards, where they part.** The boards draw an item's
     cover at its left edge and its lines a point lower. Here the cover is 4
     points in, as the Main board's words say, and the lines stand on
-    16-point lines from the item's top. The openers of the armed empty
-    queue follow their hint's own lines: the board has them under a hint of
-    two, and English takes one in Segoe UI.
+    16-point lines from the item's top. A dragged item shows its grip alone
+    and keeps its length, where the board has all three verbs. The openers
+    of the armed empty queue follow their hint's own lines: the board has
+    them under a hint of two, and English takes one in Segoe UI.
   - **Fixed on the way, in egui only.** The queue's `clear` and its count
     are measured. In cells the Japanese title and `clear` overlap by a
-    column, and in German and in Russian the count of a dozen tracks is
-    written over `clear`. The frame is unlit under the Playlists and Sonic
+    column, and in German, Polish and Russian the count of a dozen tracks
+    is written over `clear`. The frame is unlit under the Playlists and Sonic
     path dialogs, the servers' modals and Add torrent's windows, where the
     cells' frame still lights (D17).
   - **Fixed on the way, in both faces.** A drag whose release was lost ends
@@ -443,15 +480,51 @@ the other contracts are the chrome plan's.
     - the queue's items, which stand half a row higher here;
     - the queue's count, which gives way to `clear`;
     - the queue's thumb, which has no ends to press and is as long as the
-      view's share (the cells size theirs by the bar's rows, three to an
-      item);
+      view's share, 20 points at least (the cells size theirs by the bar's
+      rows, three to an item);
     - the modals under which the frame still lights in cells (clause 5);
     - a right press on an item while the server menu is up: it opens the
-      item's sheet in cells, and does nothing here.
+      item's sheet in cells, and does nothing here;
+    - a room's word that runs on past the queue's rule: in cells it shows,
+      and takes its press, wherever the queue has no song; here the panel
+      covers it;
+    - while a grip is held: in cells the room's rows light under the
+      pointer, the wheel goes by where it is, and another button ends the
+      drag (the right one opens the sheet too); here none of that happens,
+      and the wheel scrolls the queue. A held thumb differs in the wheel
+      alone;
+    - a grip pressed as the view moves from under it: in cells it holds the
+      song that was on screen, here none.
+  - **What the live tour and the reviews mended**, before the change was
+    merged:
+    - lines centred by their whole height stood about a point low in Segoe
+      UI, and the feet of their letters were cut off: the banner's under its
+      row, Settings' at the bar, an album's under the next item's fill
+      (clauses 7 and 9);
+    - the second of two presses on a remove, in one spot, played the song as
+      the queue came to fit (clause 9);
+    - a word of Manage servers that ran under the queue cut into its items
+      and took their presses, and one that ended in the air before its rule
+      lost its last letter (clause 6);
+    - a press as the track changed acted on the song the view had gone to,
+      not on the one that was on screen (clause 10);
+    - a drag within one pass was lost, and one let go in the mini player
+      moved a song (clauses 6 and 10);
+    - under the quit's gate a press worked a frame that did not light
+      (clause 10);
+    - a line that came up under a still pointer stayed dim, and after the
+      mini player the frame lit where the pointer had been (clause 10);
+    - while a grip or the thumb was held, the arrow showed over the room,
+      whose rows lit (clause 10);
+    - a pixel's row over the bar, in some sizes of window, was nobody's;
+    - of two clicks made while the window was still blank, the second went
+      to the room the first had left;
+    - symbols in titles were boxes, and a line break in a tag cut it there
+      (clause 11).
   - **Looks left as they are**:
     - nothing dims under a modal yet (R3, which Q-B above answers);
     - the Recently played list is the cells', hung under the egui chip. Near
-      the bar it hangs higher, over the openers' foot, rather than show
-      fewer than five songs (D19).
+      the bar it hangs higher, over the openers' foot, so that it shows all
+      its songs, or five of them (D19).
   - **Left for the owner, drawn as the code behaves**: the open questions
     above.

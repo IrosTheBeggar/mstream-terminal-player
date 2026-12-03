@@ -360,8 +360,10 @@ while the queue has focus and stop when a browse click takes it back;
   Queue board). It carries out two of the owner's rulings of 2026-12-01:
   the cross that removes is red only under the pointer (5), and tooltips
   are words alone (7). *Where the two faces part*: the cursor rings the
-  title's line and the artist stays dim, where the cells lay the
-  selection's colour under the artist's words too; and the thumb has no
-  ends to press. *Fixed on the way, in both faces* (clause 18): a drag
+  title's line and the artist keeps its own tone, where the cells lay the
+  selection's colour under the artist's words too; the thumb has no ends
+  to press; and another button pressed while a grip is held does nothing,
+  where in cells it ends the drag and the right one opens the sheet.
+  *Fixed on the way, in both faces* (clause 18): a drag
   whose release was lost stood on, and moved its row again at the next
   press-drag over the queue's columns. Now the next press ends it.

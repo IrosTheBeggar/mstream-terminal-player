@@ -1033,8 +1033,8 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
       played` as a select chip, its words in the accent's semibold while its
       list is down.
     - **That list** stays the cells'. It hangs under the chip, or higher,
-      over the openers, where it would show fewer than five of its songs
-      above the bar, and its catcher takes every press meanwhile.
+      over the openers, where it would show neither all its songs nor five
+      of them above the bar, and its catcher takes every press meanwhile.
     - **The nav's `•`** (entry point 2) is an LED in the ok green, and the
       frame rests with the Library under the DJ's layers (clause 58).
 
@@ -2566,4 +2566,4 @@ where this player differs, the build settled it so:
   plan's third slice, and a press outside it closes it, then as now (the
   owner's ruling 3 of 2026-12-01). It hangs higher near the bar because
   the egui chip stands lower than the cells' opener: under the chip it
-  would show one song or two at the GUI's floor (D19).
+  would show one to three songs at the GUI's floor (D19).
