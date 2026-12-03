@@ -4655,21 +4655,34 @@ pub(crate) fn picture_in(ui: &Ui, rect: Rect, texture: &egui::TextureHandle, rad
 // on its rows; the cells' star as a shape; the quiet − and + that step a
 // level, and a level's segment. Nothing here knows the chrome.
 
-/// Where this pass's primary presses came down, in the order they came,
+/// Where this pass's presses of `button` came down, in the order they came,
 /// read off the pass's own events: a tap's press and its release can come
 /// in one pass, and egui lets go of where a press began once its release
 /// is in, before any control asks. A pass egui runs again hears none, so a
 /// press is heard once.
-pub(crate) fn pass_presses(ui: &Ui) -> Vec<Pos2> {
+pub(crate) fn pass_presses_of(ui: &Ui, button: egui::PointerButton) -> Vec<Pos2> {
     ui.input(|i| {
         i.events
             .iter()
             .filter_map(|event| match *event {
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(pos),
+                egui::Event::PointerButton { pos, button: of, pressed: true, .. } if of == button => Some(pos),
                 _ => None,
             })
             .collect()
     })
+}
+
+/// Where this pass's primary presses came down ([`pass_presses_of`]).
+pub(crate) fn pass_presses(ui: &Ui) -> Vec<Pos2> {
+    pass_presses_of(ui, egui::PointerButton::Primary)
+}
+
+/// Whether `button` was let go in this pass, wherever the pointer was, read
+/// off the pass's events as its presses are ([`pass_presses_of`]): a pass
+/// egui runs again hears no release either.
+#[allow(dead_code)] // used from commit 13
+pub(crate) fn pass_released(ui: &Ui, button: egui::PointerButton) -> bool {
+    ui.input(|i| i.events.iter().any(|event| matches!(*event, egui::Event::PointerButton { button: of, pressed: false, .. } if of == button)))
 }
 
 /// The last of [`pass_presses`]: where this pass's press came down, the one
@@ -4829,6 +4842,102 @@ pub(crate) fn level_segment(ui: &Ui, at: Pos2, color: Color32) -> Rect {
     let rect = Rect::from_min_size(pos2(at.x, at.y - LEVEL_SEG.y / 2.0), LEVEL_SEG);
     ui.painter().rect_filled(rect, CornerRadius::same(1), color);
     rect
+}
+
+// ── The Library frame's pieces: a gate ────────────────────────────────────
+//
+// What the Library's frame drawn by egui (src/gui/middle.rs and the faces
+// it hosts) needed first and is no face's own: the gate a face's controls
+// answer the pointer through, only on the cells the cells' registry leaves
+// the face. Nothing here knows the Library.
+
+/// The gate between the pointer and the controls of a face that holds only
+/// some of the window's cells (the chrome's, less what the cells laid over
+/// it): a control senses the pointer only where some of it is live, and
+/// lights, shows the hand and takes a press only while the pointer is on a
+/// live point of its own. egui alone goes further: it hovers and presses a
+/// control from a gap beside it, within its reach for a fingertip, and
+/// through a layer of the cells' that lies over it.
+#[allow(dead_code)] // used from commit 14
+pub(crate) struct Gate<'a> {
+    /// The face's live cells, in points.
+    live: &'a [Rect],
+    /// Where the pointer is, on a live point of a face that lights.
+    under: Option<Pos2>,
+    /// A button is held down, whatever took its press.
+    held: bool,
+}
+
+#[allow(dead_code)] // used from commit 14
+impl<'a> Gate<'a> {
+    /// This pass's gate to a face whose live cells are `live`, in points:
+    /// none where the cells hold them all. It lights under the pointer only
+    /// while `lit` (no modal and no popup up); its presses are taken either
+    /// way.
+    pub(crate) fn of(ui: &Ui, live: &'a [Rect], lit: bool) -> Gate<'a> {
+        let (at, held) = ui.input(|i| (i.pointer.hover_pos(), i.pointer.any_down()));
+        let mut gate = Gate { live, under: None, held };
+        gate.under = at.filter(|at| lit && gate.live_at(*at));
+        gate
+    }
+
+    /// Whether `at` is a live point of the face.
+    pub(crate) fn live_at(&self, at: Pos2) -> bool {
+        self.live.iter().any(|rect| within(*rect, at))
+    }
+
+    /// A control in `rect` that senses the click, where some of it is live;
+    /// nothing where none of it is, and its face draws it at rest.
+    pub(crate) fn sense(&self, ui: &Ui, rect: Rect, id: Id) -> Option<Response> {
+        let live = self.live.iter().any(|live| live.intersect(rect).is_positive());
+        live.then(|| ui.interact(rect, id, Sense::click()))
+    }
+
+    /// Whether the pointer lights a control: egui hovers it, and the pointer
+    /// is on a live point of its own, where the hand shows.
+    pub(crate) fn hot(&self, response: Option<&Response>) -> bool {
+        let Some(response) = response.filter(|r| r.hovered() && self.on(r)) else { return false };
+        let _ = hand(response.clone());
+        true
+    }
+
+    /// [`Gate::hot`] for a row with controls of its own drawn in it: it stays
+    /// lit under them, which egui hovers in its stead, as a [`Table`]'s row
+    /// does (egui's `contains_pointer` stays true under a widget of the same
+    /// layer). While a button is held only what its press came down on
+    /// lights: a grip or a thumb dragged over the rows lights none of them.
+    pub(crate) fn over(&self, response: Option<&Response>) -> bool {
+        self.hot(response) || (!self.held && response.is_some_and(|r| r.contains_pointer() && self.on(r)))
+    }
+
+    /// This pass's press, where a control took it: egui says the control was
+    /// [`pressed`], and the press came down on a live point of its own (a
+    /// tap's too, [`pass_press`]).
+    pub(crate) fn took(&self, ui: &Ui, response: Option<&Response>) -> Option<Pos2> {
+        let response = response.filter(|r| pressed(r))?;
+        pass_press(ui).filter(|at| within(response.interact_rect, *at) && self.live_at(*at))
+    }
+
+    /// Where a secondary press of this pass came down on a live point of
+    /// `rect`, the last that did: a row's right press anywhere on it, its
+    /// own controls among them.
+    pub(crate) fn context_in(&self, ui: &Ui, rect: Rect) -> Option<Pos2> {
+        pass_presses_of(ui, egui::PointerButton::Secondary).into_iter().rfind(|at| within(rect, *at) && self.live_at(*at))
+    }
+
+    /// Whether the pointer is on a live point of the control's own, on a face
+    /// that lights.
+    fn on(&self, response: &Response) -> bool {
+        self.under.is_some_and(|at| within(response.interact_rect, at))
+    }
+}
+
+/// Whether `at` is in `rect` as a point is in a cell: its left and its top
+/// edge are its own, its right and its bottom edge the next one's. So where
+/// two rows meet, a point on their edge is the lower row's alone, the one
+/// egui gives a press there.
+fn within(rect: Rect, at: Pos2) -> bool {
+    rect.min.x <= at.x && at.x < rect.max.x && rect.min.y <= at.y && at.y < rect.max.y
 }
 
 #[cfg(test)]
@@ -7805,5 +7914,270 @@ mod chrome_shared {
         let shapes = pass(&ctx, 0.1, Vec::new(), &mut |ui| rect = level_segment(ui, at, Color32::WHITE));
         assert_eq!(rect, Rect::from_min_size(pos2(at.x, at.y - LEVEL_SEG.y / 2.0), LEVEL_SEG));
         assert!(shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.rect == rect && r.corner_radius == CornerRadius::same(1))));
+    }
+}
+
+/// The Library frame's pieces, each held to what it promises.
+#[cfg(test)]
+mod frame_pieces {
+    use std::cell::{Cell, RefCell};
+
+    use egui::PointerButton::{self, Middle, Primary, Secondary};
+
+    use super::*;
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        super::super::panel::fonts(&ctx);
+        style_once(&ctx, &Pal::now());
+        dwell(&ctx);
+        ctx
+    }
+
+    const SCREEN: Vec2 = vec2(400.0, 200.0);
+
+    /// Passes over one context, a tenth of a second apart.
+    struct Rig {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            Rig { ctx: context(), time: 0.0 }
+        }
+
+        /// The next pass, with `events`: what it put out.
+        fn pass(&mut self, events: Vec<egui::Event>, run: &mut dyn FnMut(&mut Ui)) -> egui::FullOutput {
+            self.time += 0.1;
+            let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
+            let mut out = self.ctx.run_ui(input, |ui| run(ui));
+            out.textures_delta.clear();
+            out
+        }
+
+        /// The next pass, with `events`, which egui runs twice.
+        fn twice(&mut self, events: Vec<egui::Event>, run: &mut dyn FnMut(&mut Ui)) {
+            let mut runs = 0;
+            let _ = self.pass(events, &mut |ui| {
+                run(ui);
+                runs += 1;
+                ui.ctx().request_discard("a second run");
+            });
+            assert_eq!(runs, 2, "egui ran the pass again");
+        }
+    }
+
+    fn moved(at: Pos2) -> egui::Event {
+        egui::Event::PointerMoved(at)
+    }
+
+    fn button(at: Pos2, button: PointerButton, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::default() }
+    }
+
+    /// Whether a pass asked for the hand.
+    fn hand_in(out: &egui::FullOutput) -> bool {
+        out.platform_output.cursor_icon == CursorIcon::PointingHand
+    }
+
+    /// A control half of whose rect is live lights, shows the hand and takes
+    /// its press on that half alone: not on its other half, nor on the gap
+    /// beside it, though egui hovers and presses it on both; one with none
+    /// of it live is not there to egui at all. The press is taken once, on
+    /// the pass it came in: a tap's too, none while it is held, none where
+    /// egui runs the pass again. A face that is not lit lights nothing and
+    /// shows no hand, and still takes its press. On egui's word alone a nav
+    /// line lit under a cells layer, and a press on the ground beside a
+    /// control worked it.
+    #[test]
+    fn a_gate_senses_nothing_off_its_live_cells_and_takes_only_its_own_press() {
+        let mut rig = Rig::new();
+        let control = Rect::from_min_size(pos2(40.0, 20.0), vec2(60.0, 20.0));
+        let off = Rect::from_min_size(pos2(200.0, 20.0), vec2(60.0, 20.0));
+        let live = [Rect::from_min_max(Pos2::ZERO, pos2(70.0, SCREEN.y))];
+        let (own, dead, gap) = (pos2(55.0, 30.0), pos2(85.0, 30.0), pos2(37.0, 30.0));
+        let lit = Cell::new(true);
+        // What egui says of the control, and what the gate makes of it.
+        let (hovered, down, hot) = (Cell::new(false), Cell::new(false), Cell::new(false));
+        let took: RefCell<Vec<Pos2>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, lit.get());
+            assert!(gate.sense(ui, off, Id::new("probe-off")).is_none(), "none of it live: nothing to sense");
+            assert!(!gate.hot(None) && !gate.over(None) && gate.took(ui, None).is_none(), "and it answers nothing");
+            let half = gate.sense(ui, control, Id::new("probe-half")).expect("half of it is live");
+            hovered.set(half.hovered());
+            down.set(pressed(&half));
+            hot.set(gate.hot(Some(&half)));
+            took.borrow_mut().extend(gate.took(ui, Some(&half)));
+            assert!(gate.live_at(own) && gate.live_at(gap) && !gate.live_at(dead), "the live half and the gap beside it");
+        };
+        let _ = rig.pass(vec![moved(pos2(390.0, 190.0))], &mut run);
+        assert!(rig.ctx.read_response(Id::new("probe-off")).is_none(), "nothing of it for egui to hover or press");
+
+        for (at, lights, what) in [(own, true, "its live half"), (dead, false, "its other half"), (gap, false, "the gap beside it")] {
+            let out = rig.pass(vec![moved(at)], &mut run);
+            assert!(hovered.get(), "{what}: egui hovers it there");
+            assert_eq!((hot.get(), hand_in(&out)), (lights, lights), "{what}: lit, with the hand");
+            let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+            assert!(down.get(), "{what}: egui presses it there");
+            assert_eq!(took.take(), if lights { vec![at] } else { Vec::new() }, "{what}: its press");
+            let _ = rig.pass(Vec::new(), &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert!(took.take().is_empty(), "{what}: held and let go, no more");
+        }
+        let _ = rig.pass(vec![moved(own)], &mut run);
+        let _ = rig.pass(vec![button(own, Primary, true), button(own, Primary, false)], &mut run);
+        assert_eq!(took.take(), [own], "a tap inside one pass");
+        rig.twice(vec![button(own, Primary, true)], &mut run);
+        assert_eq!(took.take(), [own], "once, though egui ran the pass again");
+        let _ = rig.pass(vec![button(own, Primary, false)], &mut run);
+
+        lit.set(false);
+        let out = rig.pass(vec![moved(own)], &mut run);
+        assert!(hovered.get() && !hot.get() && !hand_in(&out), "not lit: no light and no hand");
+        let _ = rig.pass(vec![button(own, Primary, true)], &mut run);
+        assert_eq!(took.take(), [own], "its press all the same");
+    }
+
+    /// A row stays lit under a control drawn in it, which egui hovers in its
+    /// stead, and a press there is the control's alone; a point on the edge
+    /// where two rows meet is the lower one's alone. While a button is held
+    /// only what it came down on lights. Without the first a queue's item
+    /// blinked out under its own verbs, without the second two items lit at
+    /// once, and without the last a drag lit every item it crossed.
+    #[test]
+    fn a_gated_row_stays_lit_under_its_verb_and_no_other_lights_while_a_press_is_held() {
+        let mut rig = Rig::new();
+        let rows = [Rect::from_min_size(pos2(10.0, 20.0), vec2(290.0, 48.0)), Rect::from_min_size(pos2(10.0, 68.0), vec2(290.0, 48.0))];
+        let verb = Rect::from_min_size(pos2(260.0, 20.0), vec2(20.0, 16.0));
+        let (first, second, edge) = (pos2(100.0, 44.0), pos2(100.0, 92.0), pos2(100.0, 68.0));
+        let live = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        let lit = Cell::new(true);
+        // What lights: the first row, its verb, the second row.
+        let seen = Cell::new((false, false, false));
+        let took: RefCell<Vec<(&str, Pos2)>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, lit.get());
+            let [a, v, b] = [(rows[0], "first"), (verb, "verb"), (rows[1], "second")].map(|(rect, name)| (name, gate.sense(ui, rect, Id::new(name))));
+            seen.set((gate.over(a.1.as_ref()), gate.hot(v.1.as_ref()), gate.over(b.1.as_ref())));
+            for (name, response) in [a, v, b] {
+                took.borrow_mut().extend(gate.took(ui, response.as_ref()).map(|at| (name, at)));
+            }
+        };
+        let _ = rig.pass(vec![moved(pos2(390.0, 190.0))], &mut run);
+        assert_eq!(seen.get(), (false, false, false), "nothing under the pointer");
+        let out = rig.pass(vec![moved(verb.center())], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((true, true, false), true), "on the verb: its row stays lit under it");
+        let out = rig.pass(vec![moved(first)], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((true, false, false), true), "on the row itself");
+        let _ = rig.pass(vec![moved(edge)], &mut run);
+        assert_eq!(seen.get(), (false, false, true), "on the edge the two share: the lower row alone");
+        let _ = rig.pass(vec![button(edge, Primary, true)], &mut run);
+        let _ = rig.pass(vec![button(edge, Primary, false)], &mut run);
+        assert_eq!(took.take(), [("second", edge)], "its press there");
+
+        // A press on the verb is the verb's alone; held, dragged over the
+        // other row, it lights nothing; let go there, the row lights.
+        let at = verb.center();
+        let _ = rig.pass(vec![moved(at)], &mut run);
+        let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+        assert_eq!(took.take(), [("verb", at)], "the verb's, not its row's");
+        let out = rig.pass(vec![moved(second)], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((false, false, false), false), "held over the other row");
+        let _ = rig.pass(vec![button(second, Primary, false)], &mut run);
+        let _ = rig.pass(Vec::new(), &mut run);
+        assert_eq!(seen.get(), (false, false, true), "let go there");
+        assert!(took.take().is_empty(), "a release takes nothing");
+
+        // Of either button: what the press came down on stays lit under it.
+        for held in [Primary, Secondary] {
+            let _ = rig.pass(vec![moved(first)], &mut run);
+            let _ = rig.pass(vec![button(first, held, true)], &mut run);
+            assert_eq!(seen.get(), (true, false, false), "{held:?}: the row pressed");
+            let _ = rig.pass(vec![moved(second)], &mut run);
+            assert_eq!(seen.get(), (false, false, false), "{held:?}: dragged off it, nothing");
+            let _ = rig.pass(vec![button(second, held, false)], &mut run);
+        }
+        assert_eq!(took.take(), [("first", first)], "and only the primary press is a press");
+
+        lit.set(false);
+        let out = rig.pass(vec![moved(verb.center())], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((false, false, false), false), "a face that is not lit");
+    }
+
+    /// A right press is a rect's where it came down on a live point of it,
+    /// whatever control egui gave it, and once: not on a dead point of it,
+    /// nor where egui runs the pass again; a primary press is none of it,
+    /// and a right press is no control's press. Read off egui's click it
+    /// waited for the release and went to the verb under the pointer.
+    #[test]
+    fn a_gate_hears_a_right_press_on_the_live_points_of_a_rect() {
+        let mut rig = Rig::new();
+        let rows = [Rect::from_min_size(pos2(10.0, 20.0), vec2(290.0, 48.0)), Rect::from_min_size(pos2(10.0, 68.0), vec2(290.0, 48.0))];
+        let verb = Rect::from_min_size(pos2(110.0, 20.0), vec2(20.0, 16.0));
+        let live = [Rect::from_min_max(Pos2::ZERO, pos2(150.0, SCREEN.y))];
+        let heard: RefCell<Vec<(usize, Pos2)>> = RefCell::default();
+        let took = Cell::new(0);
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, true);
+            for (k, rect) in [(0, rows[0]), (2, verb), (1, rows[1])] {
+                let response = gate.sense(ui, rect, Id::new("probe").with(k));
+                took.set(took.get() + usize::from(gate.took(ui, response.as_ref()).is_some()));
+            }
+            for (k, row) in rows.iter().enumerate() {
+                heard.borrow_mut().extend(gate.context_in(ui, *row).map(|at| (k, at)));
+            }
+        };
+        let _ = rig.pass(Vec::new(), &mut run);
+        for (at, row, what) in [
+            (pos2(100.0, 44.0), Some(0), "the first row"),
+            (verb.center(), Some(0), "its verb"),
+            (pos2(100.0, 68.0), Some(1), "the edge the two share"),
+            (pos2(200.0, 44.0), None, "a dead point of the first"),
+            (pos2(100.0, 150.0), None, "no row"),
+        ] {
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let _ = rig.pass(vec![button(at, Secondary, true)], &mut run);
+            let want: Vec<(usize, Pos2)> = row.map(|row| (row, at)).into_iter().collect();
+            assert_eq!(heard.take(), want, "{what}");
+            let _ = rig.pass(vec![button(at, Secondary, false)], &mut run);
+            assert!(heard.take().is_empty(), "{what}: its release is none");
+        }
+        assert_eq!(took.get(), 0, "no control's press");
+        let at = pos2(100.0, 44.0);
+        rig.twice(vec![moved(at), button(at, Secondary, true)], &mut run);
+        assert_eq!(heard.take(), [(0, at)], "once, though egui ran the pass again");
+        let _ = rig.pass(vec![button(at, Secondary, false)], &mut run);
+        let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+        assert_eq!((heard.take().len(), took.get()), (0, 1), "a primary press is the row's press, no right press");
+    }
+
+    /// A pass hears each button's presses, in the order they came, apart
+    /// from the others', and which buttons were let go in it; a pass with
+    /// none of them, or one egui runs again, hears none. A pass that took
+    /// any button's press for the primary's would play a queue's item on a
+    /// right press; one that heard them in both runs would act twice.
+    #[test]
+    fn pass_presses_of_hears_each_button_once() {
+        let mut rig = Rig::new();
+        let (a, b, c) = (pos2(50.0, 40.0), pos2(300.0, 150.0), pos2(120.0, 90.0));
+        let heard: RefCell<Vec<([Vec<Pos2>; 3], [bool; 3])>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let buttons = [Primary, Secondary, Middle];
+            let presses = buttons.map(|of| pass_presses_of(ui, of));
+            assert_eq!(pass_presses(ui), presses[0], "the primary's, as every caller hears them");
+            heard.borrow_mut().push((presses, buttons.map(|of| pass_released(ui, of))));
+        };
+        let none = || ([Vec::new(), Vec::new(), Vec::new()], [false; 3]);
+        rig.twice(vec![moved(a), button(a, Primary, true), button(a, Primary, false), button(b, Secondary, true), button(c, Primary, true)], &mut run);
+        assert_eq!(heard.take(), [([vec![a, c], vec![b], Vec::new()], [true, false, false]), none()], "each its own, the second run none");
+        let _ = rig.pass(Vec::new(), &mut run);
+        assert_eq!(heard.take(), [none()], "held: no press");
+        rig.twice(vec![moved(b), button(b, Secondary, false), button(b, Middle, true), button(b, Middle, false)], &mut run);
+        assert_eq!(heard.take(), [([Vec::new(), Vec::new(), vec![b]], [false, true, true]), none()], "let go in this pass, wherever the pointer is");
+        let _ = rig.pass(vec![button(a, Primary, false)], &mut run);
+        assert_eq!(heard.take(), [([Vec::new(), Vec::new(), Vec::new()], [true, false, false])], "the primary's release");
     }
 }
