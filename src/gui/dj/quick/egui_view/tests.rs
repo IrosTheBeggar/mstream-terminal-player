@@ -573,6 +573,7 @@ fn a_press_on_the_strip_while_it_is_up_is_its_catchers_alone() {
             hover: false,
             lit: false,
             dragging: false,
+            back: false,
             since_key: None,
             holes: chrome::holes(gui, grid),
         };

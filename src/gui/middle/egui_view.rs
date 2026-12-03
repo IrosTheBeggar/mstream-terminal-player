@@ -52,8 +52,10 @@ pub(crate) struct FrameCtx<'a> {
     pub cells: Cells,
     /// The cells where a press on the frame is the chrome's, in points.
     pub live: &'a [egui::Rect],
-    /// What is cut out of the frame's paint, in points.
+    /// What is cut out of the paint of the nav and the banner, in points, and
+    /// out of the queue's.
     pub holes: &'a [egui::Rect],
+    pub queue_holes: &'a [egui::Rect],
     /// The frame lights under the pointer (`middle::lit`).
     pub lit: bool,
     /// The time since the last key, which hides a tooltip for the dwell.
@@ -80,7 +82,9 @@ pub(crate) struct FrameShown {
     /// Where the frame's parts and its tooltip stand, and what is cut out of
     /// each.
     pub parts: Vec<Part>,
-    /// While a tooltip waits out its dwell, how long until it shows.
+    /// How soon the next pass is owed, if it is: at once, after a control came
+    /// up under the pointer, which egui lights only from the pass after; or
+    /// when a tooltip has waited out its dwell.
     pub wake: Option<Duration>,
     /// The empty queue's Recently played chip, where it is drawn.
     pub recent_chip: Option<egui::Rect>,
@@ -91,18 +95,18 @@ pub(crate) struct FrameShown {
 pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     let gate = Gate::of(ui, cx.live, cx.lit);
     let mut frame = Gathered::default();
-    let part = frame.part(ui, cx, view.parts.nav, "frame-nav");
+    let part = frame.part(ui, cx.cells, view.parts.nav, cx.holes, "frame-nav");
     let rooms = nav::egui_view::NavCx { cells: cx.cells, bar_top: view.bar_top, gate: &gate, pal: cx.pal };
     let shown = nav::egui_view::show(&part, view.nav, &rooms);
     frame.add(Told { press: shown.press, spots: shown.spots, ..Told::default() });
     if let Some(cells) = view.parts.banner {
-        let part = frame.part(ui, cx, cells, "frame-banner");
+        let part = frame.part(ui, cx.cells, cells, cx.holes, "frame-banner");
         if let Some(words) = &view.banner {
             frame.add(banner(&part, cx.cells.rect(cells), words, view.key_hints, cx, &gate));
         }
     }
     if let Some(cells) = view.parts.queue {
-        let part = frame.part(ui, cx, cells, "frame-queue");
+        let part = frame.part(ui, cx.cells, cells, cx.queue_holes, "frame-queue");
         if let Some(panel) = &view.queue {
             let songs = queue::egui_view::QueueCx { cells: cx.cells, part: cells, gate: &gate, since_key: cx.since_key, pal: cx.pal };
             let shown = queue::egui_view::show(&part, panel, &songs);
@@ -122,15 +126,18 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
 
 /// An armed pick's banner on `row`, the row under the strip over the room's
 /// columns (Main's AIR ROW). Its words stand in the accent's semibold from
-/// the room's left edge, cut with an ellipsis before they reach the close.
-/// The close, at the right, is the kit's cross in a slot as tall as the row:
-/// dim, in the text colour under the pointer. A press on it lets the pick go,
-/// as a press on the cells' [X] does, and its tooltip is the cells'.
+/// the room's left edge, their capitals on the row's middle (the feet of
+/// their letters inside it), cut with an ellipsis before they reach the
+/// close. The close, at the right, is the kit's cross in a slot as tall as
+/// the row: dim, in the text colour under the pointer. A press on it lets the
+/// pick go, as a press on the cells' [X] does, and its tooltip is the cells'.
 fn banner(ui: &Ui, row: egui::Rect, words: &str, key_hints: bool, cx: &FrameCtx, gate: &Gate) -> Told {
     let right = row.max.x - CLOSE_IN;
     let close = egui::Rect::from_min_max(pos2(right - CLOSE_W, row.min.y), pos2(right, row.max.y));
     let room = close.min.x - CLOSE_GAP - row.min.x;
-    studio::text(ui, row.left_center(), words, studio::strong(WORDS), cx.pal.accent, room, Align2::LEFT_CENTER);
+    let font = studio::strong(WORDS);
+    let at = pos2(row.min.x, studio::caps_mid(ui, row.center().y, &font));
+    studio::text(ui, at, words, font, cx.pal.accent, room, Align2::LEFT_CENTER);
     let response = gate.sense(ui, close, Id::new("library-banner-close"));
     let hot = gate.hot(response.as_ref());
     studio::icon_look(ui, close, Icon::Close, cx.pal.dim, hot, cx.pal);
@@ -170,11 +177,11 @@ struct Gathered {
 }
 
 impl Gathered {
-    /// A part's child of `ui` over its `cells`, on the ground. It is a part
-    /// of the paint, cut as the frame is cut.
-    fn part(&mut self, ui: &mut Ui, cx: &FrameCtx, cells: Rect, salt: &str) -> Ui {
-        let rect = cx.cells.rect(cells);
-        self.shown.parts.push(Part { rect, holes: cx.holes.to_vec() });
+    /// A part's child of `ui` over its `cells` of `grid`, on the ground. It is
+    /// a part of the paint, cut round its `holes`.
+    fn part(&mut self, ui: &mut Ui, grid: Cells, cells: Rect, holes: &[egui::Rect], salt: &str) -> Ui {
+        let rect = grid.rect(cells);
+        self.shown.parts.push(Part { rect, holes: holes.to_vec() });
         chrome::part_ui(ui, rect, salt)
     }
 
@@ -189,10 +196,14 @@ impl Gathered {
         self.shown.wake = self.shown.wake.into_iter().chain(told.wake).min();
     }
 
-    /// The run's report, its presses paired with the acts that took them.
+    /// The run's report, its presses paired with the acts that took them; the
+    /// next pass owed at once where a control came up under the pointer.
     fn done(mut self, ui: &Ui, gate: &Gate) -> FrameShown {
         self.shown.presses = paired(ui, gate, PointerButton::Primary, self.presses);
         self.shown.contexts = paired(ui, gate, PointerButton::Secondary, self.contexts);
+        if gate.fresh() {
+            self.shown.wake = Some(Duration::ZERO);
+        }
         self.shown
     }
 }

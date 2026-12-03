@@ -3,7 +3,8 @@
 //! made by hand, where nothing of the cells stands over it unless a test says
 //! so. Words are measured in the face in use.
 
-use egui::{Color32, CursorIcon, Event, FontFamily, FullOutput, Modifiers, RawInput, Shape, vec2};
+use egui::emath::GuiRounding;
+use egui::{Color32, CursorIcon, Event, FontFamily, FullOutput, Modifiers, RawInput, Shape, ViewportId, vec2};
 
 use super::*;
 use crate::gui::window::panel::{STRONG, fonts_for_titles};
@@ -13,7 +14,7 @@ use crate::setup::tests::in_locale;
 const PARTS: Parts = Parts {
     nav: Rect { x: 0, y: 1, width: 17, height: 24 },
     banner: Some(Rect { x: 17, y: 1, width: 47, height: 1 }),
-    queue: Some(Rect { x: 64, y: 1, width: 36, height: 24 }),
+    queue: Some(Rect { x: 66, y: 1, width: 34, height: 24 }),
 };
 
 fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
@@ -21,13 +22,14 @@ fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
 }
 
 /// The frame's face over a window: where its cells are live, what is cut out
-/// of it, whether it lights, the banner's words, and egui's time.
+/// of its parts, whether it lights, the banner's words, and egui's time.
 struct Rig {
     ctx: egui::Context,
     cells: Cells,
     parts: Parts,
     live: Vec<egui::Rect>,
     holes: Vec<egui::Rect>,
+    queue_holes: Vec<egui::Rect>,
     lit: bool,
     banner: Option<String>,
     key_hints: bool,
@@ -49,7 +51,7 @@ impl Rig {
         let points = egui::Rect::from_min_size(Pos2::ZERO, vec2(800.0, 480.0));
         let cells = Cells { points, grid: Rect::new(0, 0, 100, 30), ppp: 1.0 };
         let live = parts.all().map(|part| cells.rect(part)).collect();
-        Rig { ctx, cells, parts, live, holes: Vec::new(), lit: true, banner: None, key_hints: false, since_key: None, time: 0.0 }
+        Rig { ctx, cells, parts, live, holes: Vec::new(), queue_holes: Vec::new(), lit: true, banner: None, key_hints: false, since_key: None, time: 0.0 }
     }
 
     /// A pass with no rooms on the nav and nothing on the queue's part: the
@@ -58,7 +60,15 @@ impl Rig {
         let pal = Pal::now();
         let lines = nav::Lines { lines: Vec::new(), rule: 2..25 };
         let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), queue: None, key_hints: self.key_hints };
-        let cx = FrameCtx { cells: self.cells, live: &self.live, holes: &self.holes, lit: self.lit, since_key: self.since_key, pal: &pal };
+        let cx = FrameCtx {
+            cells: self.cells,
+            live: &self.live,
+            holes: &self.holes,
+            queue_holes: &self.queue_holes,
+            lit: self.lit,
+            since_key: self.since_key,
+            pal: &pal,
+        };
         let mut shown = FrameShown::default();
         let full = self.run(events, &mut |ui| {
             studio::style_once(ui.ctx(), &pal);
@@ -69,7 +79,8 @@ impl Rig {
     }
 
     fn run(&self, events: Vec<Event>, run: &mut dyn FnMut(&mut Ui)) -> FullOutput {
-        let input = RawInput { screen_rect: Some(self.cells.points), time: Some(self.time), events, ..Default::default() };
+        let mut input = RawInput { screen_rect: Some(self.cells.points), time: Some(self.time), events, ..Default::default() };
+        input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.cells.ppp);
         let mut full = self.ctx.run_ui(input, |ui| run(ui));
         full.textures_delta.clear();
         full
@@ -97,7 +108,8 @@ impl Rig {
 }
 
 /// A text a pass drew: its words, its box, its first run's face and colour,
-/// whether it was cut, and the line its first letter stands on.
+/// whether it was cut, the line its first letter stands on, and where its ink
+/// ends, stood on a whole pixel as egui paints it.
 struct Drawn {
     words: String,
     rect: egui::Rect,
@@ -105,6 +117,7 @@ struct Drawn {
     color: Color32,
     cut: bool,
     baseline: f32,
+    foot: f32,
 }
 
 fn drawn(full: &FullOutput) -> Vec<Drawn> {
@@ -120,6 +133,7 @@ fn drawn(full: &FullOutput) -> Vec<Drawn> {
                     color: section.format.color,
                     cut: text.galley.elided,
                     baseline: text.pos.y + row.pos.y + row.row.glyphs.first()?.pos.y,
+                    foot: text.pos.round_to_pixels(text.galley.pixels_per_point).y + text.galley.mesh_bounds.max.y,
                 })
             }
             _ => None,
@@ -139,9 +153,10 @@ fn strokes_in(full: &FullOutput, rect: egui::Rect, color: Color32) -> usize {
 }
 
 /// Each part that stands is a part of the paint, on the ground of its own
-/// cells and cut round what is cut out of the frame; a part that does not
-/// stand, the queue folded or no pick's banner, is none, and the room between
-/// them is never painted.
+/// cells and cut round what is cut out of it: the queue's cuts are its own,
+/// as the cells lay less over the queue than over the nav. A part that does
+/// not stand, the queue folded or no pick's banner, is none, and the room
+/// between them is never painted.
 #[test]
 fn each_part_stands_on_the_ground_of_its_own_cells() {
     let ground = Pal::now().ground;
@@ -149,8 +164,10 @@ fn each_part_stands_on_the_ground_of_its_own_cells() {
         let parts = Parts { banner: PARTS.banner.filter(|_| banner), queue: PARTS.queue.filter(|_| queue), ..PARTS };
         let mut rig = Rig::new(parts);
         rig.holes = vec![egui::Rect::from_min_max(pos2(96.0, 352.0), pos2(288.0, 400.0))];
+        rig.queue_holes = vec![egui::Rect::from_min_max(pos2(600.0, 100.0), pos2(700.0, 140.0))];
         let shot = rig.pass(Vec::new());
-        let expected: Vec<Part> = parts.all().map(|part| Part { rect: rig.cells.rect(part), holes: rig.holes.clone() }).collect();
+        let cuts = |part: Rect| if Some(part) == PARTS.queue { rig.queue_holes.clone() } else { rig.holes.clone() };
+        let expected: Vec<Part> = parts.all().map(|part| Part { rect: rig.cells.rect(part), holes: cuts(part) }).collect();
         assert_eq!(shot.shown.parts, expected, "banner {banner}, queue {queue}");
         let fills: Vec<egui::Rect> = shot
             .full
@@ -240,9 +257,9 @@ fn air_row(rig: &Rig) -> (egui::Rect, egui::Rect) {
 }
 
 /// An armed pick's banner stands on the air row over the room's columns. Its
-/// words are in the accent's semibold at 13 points, from the room's left edge
-/// and on the row's middle: whole where they fit, and cut with an ellipsis
-/// where they would come within 8 points of the close. The close is the
+/// words are in the accent's semibold at 13 points, from the room's left edge,
+/// their capitals on the row's middle: whole where they fit, and cut with an
+/// ellipsis where they would come within 8 points of the close. The close is the
 /// kit's cross in its slot at the right, and a press on it, only on it, lets
 /// the pick go; a press on the words is the ground's. Without words the row
 /// is bare ground and offers no close.
@@ -260,8 +277,10 @@ fn a_picks_banner_stands_on_the_air_row_and_its_close_cancels() {
     assert_eq!((text.font, text.color), (egui::FontId::new(13.0, FontFamily::Name(STRONG.into())), pal.accent));
     assert_eq!(text.rect.min.x, row.min.x, "from the room's left edge");
     let mut middle = 0.0;
-    let _ = rig.run(Vec::new(), &mut |ui| middle = row.center().y + studio::centred_baseline(ui, 13.0));
-    assert!((text.baseline - middle).abs() <= 0.51, "on the row's middle: {} on {middle}", text.baseline);
+    let _ = rig.run(Vec::new(), &mut |ui| {
+        middle = studio::caps_mid(ui, row.center().y, &studio::strong(13.0)) + studio::centred_baseline(ui, 13.0);
+    });
+    assert!((text.baseline - middle).abs() <= 0.51, "its capitals on the row's middle: {} on {middle}", text.baseline);
     assert!(!text.cut, "whole");
     assert_eq!(strokes_in(&shot.full, close, pal.dim), 2, "the close's cross, dim");
     let closes = |shot: &Shot| shot.shown.spots.iter().filter(|(_, act)| *act == Act::CaptureCancel).map(|(rect, _)| *rect).collect::<Vec<egui::Rect>>();
@@ -314,6 +333,54 @@ fn a_picks_banner_stands_on_the_air_row_and_its_close_cancels() {
     assert_eq!(rig.press(at).presses, [(at, None)], "whose press it is");
 }
 
+/// The feet of the banner's letters stand inside its row, at every scale. A
+/// line centred on the row's middle may stand low, as Segoe UI's does: the
+/// feet ran out under the row, where the banner's part ends, and were cut
+/// off.
+#[test]
+fn the_feet_of_the_banners_letters_stand_inside_its_row() {
+    let _en = in_locale("en");
+    for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+        let mut rig = Rig::new(PARTS);
+        rig.cells.ppp = ppp;
+        rig.banner = Some("Pick the start song, gladly".into());
+        let _ = rig.pass(Vec::new());
+        let shot = rig.pass(Vec::new());
+        let (row, text) = (air_row(&rig).0, find(&shot.full, "Pick").expect("the words"));
+        assert!(text.foot <= row.max.y + 0.01, "{ppp}: to {} of {}", text.foot, row.max.y);
+    }
+}
+
+/// A control that comes up under a still pointer owes the next pass at once:
+/// the close as a popup that held its cells goes, or as a key arms a pick.
+/// egui lights only what the pass before laid out, so the close would stay
+/// dim, with the arrow on it, until something else drew. That pass lights it,
+/// and owes no other but the tooltip's.
+#[test]
+fn a_control_that_comes_up_under_a_still_pointer_owes_the_next_pass_at_once() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let dwell = crate::kit::TIP_DELAY;
+    let mut rig = Rig::new(PARTS);
+    let (_, close) = air_row(&rig);
+    let (at, live) = (close.center(), rig.live.clone());
+    let lit = |shot: &Shot| strokes_in(&shot.full, close, pal.text) == 2;
+    for popup in [true, false] {
+        // The pointer rests where the close will be, the frame's cells a
+        // popup's, or no pick armed.
+        (rig.live, rig.lit) = if popup { (Vec::new(), false) } else { (live.clone(), true) };
+        rig.banner = popup.then(|| "Pick the start song".into());
+        let _ = rig.rest(at);
+        assert_eq!(rig.pass(Vec::new()).shown.wake, None, "popup {popup}: at rest");
+        (rig.live, rig.lit) = (live.clone(), true);
+        rig.banner = Some("Pick the start song".into());
+        let shot = rig.pass(Vec::new());
+        assert_eq!((lit(&shot), shot.shown.wake), (false, Some(Duration::ZERO)), "popup {popup}: it came up");
+        let shot = rig.pass(Vec::new());
+        assert_eq!((lit(&shot), shot.shown.wake), (true, Some(dwell)), "popup {popup}: lit, its tooltip's dwell begun");
+    }
+}
+
 /// The close lights under the pointer, its cross in the text colour with the
 /// hand and no fill under it: on its live cells alone, and only while the
 /// frame may light. Off it, under something of the cells' or with the frame
@@ -363,6 +430,7 @@ fn a_banners_close_hangs_the_cells_tooltip_after_the_dwell() {
     let _en = in_locale("en");
     let mut rig = Rig::new(PARTS);
     rig.holes = vec![egui::Rect::from_min_max(pos2(0.0, 100.0), pos2(800.0, 200.0))];
+    rig.queue_holes = rig.holes.clone();
     let (row, close) = air_row(&rig);
     rig.banner = Some("Pick the start song".into());
     let dwell = crate::kit::TIP_DELAY;

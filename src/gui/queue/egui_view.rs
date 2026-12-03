@@ -91,9 +91,9 @@ const TAIL_GAP: f32 = 8.0;
 /// How far before the grip the title of the item under the pointer ends.
 const TITLE_CLEAR: f32 = 16.0;
 /// The cursor's ring: how far before and after the title's words it reaches,
-/// and how tall it is, two points past their line for the letters' feet.
+/// and how far over and under their line, for the letters' feet.
 const RING_PAD: f32 = 4.0;
-const RING_H: f32 = 18.0;
+const RING_OVER: f32 = 1.0;
 
 /// What the panel draws from: the model's own, none of it copied.
 pub(crate) struct QueueView<'a> {
@@ -117,8 +117,8 @@ pub(crate) struct QueueView<'a> {
 pub(crate) struct QueueCx<'a> {
     /// Where the grid's cells stand in points.
     pub cells: Cells,
-    /// The panel's part of the frame, in cells: the grid's last 36 columns,
-    /// from row 1 to the bar's top.
+    /// The panel's part of the frame, in cells: the grid's last 34 columns,
+    /// from the panel's rule on, from row 1 to the bar's top.
     pub part: Rect,
     /// What the pointer works of the frame this pass.
     pub gate: &'a Gate<'a>,
@@ -138,14 +138,12 @@ pub(crate) struct QueueShown {
     /// What a held press asks of the model as the pointer moves, each only
     /// where it would change it.
     pub plain: Vec<Act>,
-    /// Every control where it stands and what a press on it does, in the
-    /// order they stack, for the script's dumps.
+    /// Every control but the thumb, where it stands and what a press on it
+    /// does, in the order they stack, for the script's dumps. A press on the
+    /// thumb's track does another thing on every point of it.
     pub spots: Vec<(egui::Rect, Act)>,
-    /// The tooltip's box, while one shows.
+    /// The tooltip's box, while one shows, or how long until one does.
     pub tip: Option<egui::Rect>,
-    /// How soon the host owes the next pass, where it owes one: when a
-    /// tooltip's dwell ends, or at once, after a control came up under the
-    /// pointer, which egui lights only from the pass after.
     pub wake: Option<Duration>,
     /// Where the empty queue's Recently played chip stands.
     pub recent_chip: Option<egui::Rect>,
@@ -163,7 +161,8 @@ pub(crate) struct Geom {
     pub head: egui::Rect,
     pub head_rule_y: f32,
     /// Where the items end: before the thumb's room while the queue
-    /// overflows, else at the panel's edge.
+    /// overflows, and while they keep it ([`keep_thumb_room`]); else at the
+    /// panel's edge.
     pub items_right: f32,
     /// The thumb's track beside the items, while the queue overflows.
     pub track: Option<egui::Rect>,
@@ -290,19 +289,77 @@ fn held_at(ui: &Ui) -> Option<Pos2> {
     })
 }
 
+/// Where the hand went after its press at `press` in the very pass that hears
+/// it, up to its release: a quick drag in a slow frame may be all in one
+/// pass. None where it did not move.
+fn went_after(ui: &Ui, press: Pos2) -> Option<Pos2> {
+    ui.input(|i| {
+        let (mut held, mut went) = (false, None);
+        for event in &i.events {
+            match *event {
+                Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, .. } => (held, went) = (pos == press, None),
+                Event::PointerButton { button: PointerButton::Primary, pressed: false, .. } => held = false,
+                Event::PointerMoved(pos) if held => went = Some(pos),
+                _ => {}
+            }
+        }
+        went
+    })
+}
+
+/// The first item on view as the last pass drew the panel, which a press that
+/// this pass hears came down on; this `window`'s where the last pass drew no
+/// items. The frame may have moved the view since (the track changed, the
+/// wheel turned), and the press is of the item that was on screen when it
+/// came, as in cells, whose press goes by the frame last drawn. By this
+/// window's it would remove, or play, an item nobody saw there.
+fn pressed_first(ui: &Ui, window: Window) -> usize {
+    let id = Id::new("library-queue-first");
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.ctx().data_mut(|d| {
+        let last = d.get_temp::<(u64, usize)>(id).filter(|(drew, _)| drew + 1 == pass);
+        d.insert_temp(id, (pass, window.first));
+        last.map_or(window.first, |(_, first)| first)
+    })
+}
+
+/// While the pointer is on the panel, or was as egui last saw it, the items
+/// keep the room they left the thumb, though the queue has come to fit. An
+/// item's verbs hang from its end: a remove pressed again and again would
+/// move from under the hand with the press that brought the queue to fit, and
+/// the next would play the item it came down on. (egui is told that the
+/// pointer is gone while the cells hold a press, as a middle one there.)
+fn keep_thumb_room(ui: &Ui, cx: &QueueCx, at: &mut Geom) {
+    let id = Id::new("library-queue-thumb-room");
+    let part = cx.cells.rect(cx.part);
+    let (left, was_on) = ui.ctx().data(|d| d.get_temp::<(bool, bool)>(id)).unwrap_or_default();
+    let on = ui.input(|i| i.pointer.hover_pos()).map_or(was_on, |pos| part.contains(pos));
+    let keep = at.track.is_some() || (left && on);
+    if keep {
+        at.items_right = at.panel.max.x - THUMB_ROOM;
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, (keep, on)));
+}
+
 /// The panel on `ui`, a child over its part of the window, clipped to it,
 /// the ground painted: the rule down its side, its head and the rule under
 /// it, the items on view and their thumb. With nothing queued, the head's
 /// title alone, and under its rule what the empty queue says and offers.
 pub(crate) fn show(ui: &Ui, view: &QueueView, cx: &QueueCx) -> QueueShown {
-    let at = geom(cx.cells, cx.part, view.window, view.items.len(), view.fit);
-    let mut pen = Pen { ui, view, cx, at, out: QueueShown::default() };
+    let mut at = geom(cx.cells, cx.part, view.window, view.items.len(), view.fit);
+    keep_thumb_room(ui, cx, &mut at);
+    let first = view.window.map_or(0, |window| pressed_first(ui, window));
+    let mut pen = Pen { ui, view, cx, at, first, out: QueueShown::default() };
     studio::vrule(ui, at.rule_x, at.panel.min.y + HEAD_OVER, at.panel.max.y, cx.pal);
     pen.head();
     studio::rule(ui, at.panel.min.x, at.panel.max.x, at.head_rule_y, cx.pal);
     if let Some(window) = view.window {
-        for k in 0..window.visible {
-            pen.item(window, k);
+        // Every item's box under every item's words.
+        let stand: Vec<Option<(egui::Rect, Look)>> = (0..window.visible).map(|k| pen.stands(window, k)).collect();
+        for (k, stand) in stand.into_iter().enumerate() {
+            if let Some((rect, look)) = stand {
+                pen.item(window.first + k, k, rect, look);
+            }
         }
         pen.drag(window);
         pen.thumb(window);
@@ -318,6 +375,8 @@ struct Pen<'a> {
     view: &'a QueueView<'a>,
     cx: &'a QueueCx<'a>,
     at: Geom,
+    /// The first item a press of this pass was shown ([`pressed_first`]).
+    first: usize,
     out: QueueShown,
 }
 
@@ -339,7 +398,7 @@ impl Pen<'_> {
         let from = pos2(title.max.x + CLEAR_GAP, mid);
         let room = (head.max.x - from.x).max(1.0);
         let target = studio::quiet_rect(ui, from, &words, CLEAR_SIZE, CLEAR_H, room);
-        let clear = self.control(target, Id::new("library-queue-clear"), Act::QueueClear);
+        let clear = self.control(target, Id::new("library-queue-clear"), Act::QueueClear, Some(Act::QueueClear));
         let hot = self.cx.gate.hot(clear.as_ref());
         studio::quiet_look(ui, from, &words, CLEAR_SIZE, room, hot, pal);
         if let Some(clear) = clear.filter(|_| hot) {
@@ -364,21 +423,29 @@ impl Pen<'_> {
         }
     }
 
-    /// The item at slot `k` of the `window`, where the queue has one: raised
-    /// under the pointer, its title line ringed under the cursor, its cover
-    /// and its words, and under the pointer its verbs. A press on it plays
-    /// it, and a right press anywhere on it opens its sheet. While a grip
-    /// drags an item nothing lights under the pointer: the dragged one is
-    /// raised wherever the model has put it, and shows its grip alone, in
-    /// the text colour.
-    fn item(&mut self, window: Window, k: usize) {
+    /// The item that a press of this pass at slot `k` was shown, where the
+    /// queue has it still.
+    fn pressed(&self, k: usize) -> Option<usize> {
+        Some(self.first + k).filter(|index| *index < self.view.items.len())
+    }
+
+    /// How the item at slot `k` of the `window` stands, where the queue has
+    /// one, and its box: raised under the pointer, its title line ringed
+    /// under the cursor. A press on it plays it, and a right press anywhere
+    /// on it opens its sheet. While a grip drags an item nothing lights under
+    /// the pointer, and the dragged one is raised wherever the model has put
+    /// it.
+    fn stands(&mut self, window: Window, k: usize) -> Option<(egui::Rect, Look)> {
         let index = window.first + k;
-        let Some(item) = self.view.items.get(index) else { return };
+        if index >= self.view.items.len() {
+            return None;
+        }
         let (ui, gate, pal) = (self.ui, self.cx.gate, self.cx.pal);
         let rect = item_box(self.cx.cells, &self.at, k);
-        let response = self.control(rect, Id::new("library-queue-item").with(k), Act::QueueRow(index));
-        if let Some(at) = gate.context_in(ui, rect) {
-            self.out.context = Some((at, Act::QueueMore(index)));
+        let pressed = self.pressed(k);
+        let response = self.control(rect, Id::new("library-queue-item").with(k), Act::QueueRow(index), pressed.map(Act::QueueRow));
+        if let (Some(at), Some(pressed)) = (gate.context_in(ui, rect), pressed) {
+            self.out.context = Some((at, Act::QueueMore(pressed)));
         }
         let look = Look {
             playing: self.view.current == Some(index),
@@ -390,9 +457,18 @@ impl Pen<'_> {
             studio::raised_box(ui, rect, pal);
         }
         if look.cursor {
-            let from = pos2(rect.min.x + WORDS_IN - RING_PAD, rect.min.y);
-            studio::cursor_look(ui, egui::Rect::from_min_max(from, pos2(rect.max.x, rect.min.y + RING_H)), pal);
+            let from = pos2(rect.min.x + WORDS_IN - RING_PAD, rect.min.y - RING_OVER);
+            studio::cursor_look(ui, egui::Rect::from_min_max(from, pos2(rect.max.x, rect.min.y + LINE + RING_OVER)), pal);
         }
+        Some((rect, look))
+    }
+
+    /// Item `index` in its box `rect` at slot `k`: its cover and its words,
+    /// and under the pointer its verbs; its grip alone, in the text colour,
+    /// while that drags it.
+    fn item(&mut self, index: usize, k: usize, rect: egui::Rect, look: Look) {
+        let Some(item) = self.view.items.get(index) else { return };
+        let (ui, pal) = (self.ui, self.cx.pal);
         self.cover(item, rect, k);
         self.words(item, rect, look);
         if look.hot {
@@ -415,13 +491,17 @@ impl Pen<'_> {
 
     /// The verbs of item `index` at slot `k`, in its box `rect`: each dim,
     /// and in the text colour while the pointer is on it, or the danger red
-    /// for the remove, with its tooltip after the dwell.
+    /// for the remove, with its tooltip after the dwell. A grip takes hold
+    /// only of the item that stands there now: one the view has moved from
+    /// under the pointer would be dragged back there with no move of the
+    /// hand.
     fn verbs(&mut self, rect: egui::Rect, k: usize, index: usize) {
         let (ui, pal) = (self.ui, self.cx.pal);
         for verb in VERBS {
             let (icon, act, words) = verb.works(index);
             let slot = verb.slot(rect);
-            let response = self.control(slot, verb.id(k), act);
+            let pressed = self.pressed(k).filter(|pressed| !matches!(verb, Verb::Grip) || *pressed == index).map(|pressed| verb.works(pressed).1);
+            let response = self.control(slot, verb.id(k), act, pressed);
             let hot = self.cx.gate.hot(response.as_ref());
             studio::icon_look(ui, slot, icon, pal.dim, hot, pal);
             if let Some(response) = response.filter(|_| hot) {
@@ -439,8 +519,9 @@ impl Pen<'_> {
         cover::egui_view::picture(self.ui, Id::new("library-queue-cover").with(k), slot, art, COVER_RADIUS, self.cx.pal);
     }
 
-    /// An item's three lines in its box `rect`, each cut with an ellipsis
-    /// where its room ends.
+    /// An item's three lines in its box `rect`, each with its capitals on its
+    /// middle, so that the feet of its letters stand inside it, and cut with
+    /// an ellipsis where its room ends.
     ///
     /// The title, after a badge where the DJ picked it, one for a sonic pick
     /// and one for a classic one. Under it the artist, then the album, each
@@ -454,7 +535,10 @@ impl Pen<'_> {
     fn words(&self, item: &Queued, rect: egui::Rect, look: Look) {
         let (ui, pal) = (self.ui, self.cx.pal);
         let (left, right) = (rect.min.x + WORDS_IN, rect.max.x);
-        let mid = |line: usize| rect.min.y + LINE * (line as f32 + 0.5);
+        let mid = |line: usize| {
+            let size = if line == 0 { TITLE_SIZE } else { SUB_SIZE };
+            studio::caps_mid(ui, rect.min.y + LINE * (line as f32 + 0.5), &body(size))
+        };
         let mut x = left;
         if let Some(mark) = item.dj {
             let badge = if mark.sonic { "≈" } else { "∞" };
@@ -468,15 +552,17 @@ impl Pen<'_> {
             (false, true) => right - RING_PAD,
             (false, false) => right,
         };
-        studio::text(ui, pos2(x, mid(0)), item.title_or_file(), font, ink, end - x, Align2::LEFT_CENTER);
+        let title = studio::one_line(item.title_or_file());
+        studio::text(ui, pos2(x, mid(0)), &title, font, ink, end - x, Align2::LEFT_CENTER);
 
         let time = item.metadata.duration.map(bar::fmt_time).unwrap_or_default();
         let tail = studio::width_of(ui, &time, mono(TIME_SIZE)).max(REMOVE_W) + TAIL_GAP;
         let subs = [item.metadata.artist.as_deref(), item.metadata.album.as_deref()];
-        for (line, words) in (1..).zip(subs.into_iter().flatten().filter(|words| !words.is_empty())) {
+        let subs = subs.into_iter().flatten().map(studio::one_line).filter(|words| !words.is_empty());
+        for (line, words) in (1..).zip(subs) {
             let room = right - left - if line == 2 { tail } else { 0.0 };
             let ink = if look.playing && line == 1 { pal.ok } else { pal.dim };
-            studio::text(ui, pos2(left, mid(line)), words, body(SUB_SIZE), ink, room, Align2::LEFT_CENTER);
+            studio::text(ui, pos2(left, mid(line)), &words, body(SUB_SIZE), ink, room, Align2::LEFT_CENTER);
         }
         if !time.is_empty() && !look.hot {
             let baseline = mid(2) + studio::centred_baseline(ui, SUB_SIZE);
@@ -485,13 +571,17 @@ impl Pen<'_> {
         }
     }
 
-    /// A grip's drag, while the model has one on: over another item on view
-    /// it asks the model to move the dragged one there, and the hand shows
-    /// throughout. It goes by the pointer's place alone. The grip that began
-    /// it was pressed in a slot where another item may stand by now, and
-    /// egui hovers nothing else while it is held.
+    /// A grip's drag, while the model has one on or this pass's press begins
+    /// one: over another item on view it asks the model to move the dragged
+    /// one there, and the hand shows throughout. It goes by the pointer's
+    /// place alone. The grip that began it was pressed in a slot where another
+    /// item may stand by now, and egui hovers nothing else while it is held.
     fn drag(&mut self, window: Window) {
-        let (Some(from), Some(at)) = (self.view.dragging, held_at(self.ui)) else { return };
+        let held = match &self.out.press {
+            Some((press, Act::QueueGrip(from))) => Some(*from).zip(went_after(self.ui, *press)),
+            _ => self.view.dragging.zip(held_at(self.ui)),
+        };
+        let Some((from, at)) = held else { return };
         self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         let to = item_at(self.cx.cells, &self.at, window, self.view.items.len(), at);
         if let Some(to) = to.filter(|to| *to != from) {
@@ -523,20 +613,14 @@ impl Pen<'_> {
         self.out.recent_chip = shown.chip;
     }
 
-    /// A control of the panel's in `rect`, whose press does `act`: sensed
-    /// where some of it is live ([`Gate::sense`]), listed for the dumps, and
-    /// the press it took reported. egui lights only what the last pass laid
-    /// out, so a control that came up under the pointer in this one asks for
-    /// the next at once.
-    fn control(&mut self, rect: egui::Rect, id: Id, act: Act) -> Option<Response> {
-        let (ui, gate) = (self.ui, self.cx.gate);
-        let fresh = ui.ctx().read_response(id).is_none();
-        let response = gate.sense(ui, rect, id)?;
-        if fresh && ui.input(|i| i.pointer.hover_pos()).is_some_and(|at| rect.contains(at) && gate.live_at(at)) {
-            self.owe(Duration::ZERO);
-        }
-        if let Some(at) = gate.took(ui, Some(&response)) {
-            self.out.press = Some((at, act.clone()));
+    /// A control of the panel's in `rect`, which does `act`: sensed where some
+    /// of it is live ([`Gate::sense`]), and listed for the dumps. The press of
+    /// this pass that it took does `pressed`, what that press was shown there.
+    fn control(&mut self, rect: egui::Rect, id: Id, act: Act, pressed: Option<Act>) -> Option<Response> {
+        let gate = self.cx.gate;
+        let response = gate.sense(self.ui, rect, id)?;
+        if let Some(press) = gate.took(self.ui, Some(&response)).zip(pressed) {
+            self.out.press = Some(press);
         }
         self.out.spots.push((rect, act));
         Some(response)
@@ -546,14 +630,7 @@ impl Pen<'_> {
     fn tip(&mut self, response: &Response, words: &str) {
         let tip = studio::tip_under(response, words, self.cx.since_key, self.cx.pal);
         self.out.tip = tip.shown.or(self.out.tip);
-        if let Some(wake) = tip.wake {
-            self.owe(wake);
-        }
-    }
-
-    /// The next pass is owed `after` this long, or sooner.
-    fn owe(&mut self, after: Duration) {
-        self.out.wake = Some(self.out.wake.map_or(after, |wake| wake.min(after)));
+        self.out.wake = self.out.wake.into_iter().chain(tip.wake).min();
     }
 }
 

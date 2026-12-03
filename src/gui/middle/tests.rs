@@ -9,10 +9,11 @@ use ratatui::layout::Position;
 
 use super::*;
 use crate::api::types::{JourneyStop, Track, TrackMetadata};
+use crate::config::ServerEntry;
 use crate::gui::queue::tests::{gui_with, queued};
 use crate::gui::window::panel::Claims;
-use crate::gui::{Act, Faces, List, RowVerb, SONIC_NAV, chrome, render};
-use crate::setup::tests::in_locale;
+use crate::gui::{Act, Faces, List, RowVerb, SETTINGS_NAV, SONIC_NAV, SettingsRoom, chrome, render};
+use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
 use crate::tui::worker::ApiCmd;
 
@@ -91,7 +92,7 @@ fn grid() -> Rect {
 /// and the queue panel.
 const NAV: Rect = Rect { x: 0, y: 1, width: 17, height: 24 };
 const AIR: Rect = Rect { x: 17, y: 1, width: 47, height: 1 };
-const QUEUE: Rect = Rect { x: 64, y: 1, width: 36, height: 24 };
+const QUEUE: Rect = Rect { x: 66, y: 1, width: 34, height: 24 };
 
 /// Whether the cells drew nothing in `rect`.
 fn blank(rows: &[String], rect: Rect) -> bool {
@@ -197,9 +198,10 @@ fn the_banners_words_are_the_cells() {
     assert_eq!(view(&gui).and_then(|view| view.banner), None);
 }
 
-/// The frame's parts are the columns the room leaves, from row 1 to the bar:
-/// the queue's only while it is open, and both shorter by the tips row. The
-/// room's own columns and the bar's rows are never the frame's.
+/// The frame's parts are the nav's columns and those from the queue's rule on,
+/// from row 1 to the bar: the queue's only while it is open, and both shorter
+/// by the tips row. The room's own columns, the air between them and the rule,
+/// and the bar's rows are never the frame's.
 #[test]
 fn the_frames_parts_are_the_columns_the_room_leaves_from_row_1_to_the_bar() {
     let _en = in_locale("en");
@@ -215,7 +217,8 @@ fn the_frames_parts_are_the_columns_the_room_leaves_from_row_1_to_the_bar() {
             let room = content_rect(w, h, open, hints);
             let top = h - bar::BAR_ROWS - u16::from(hints);
             assert_eq!(parts.nav, Rect::new(0, 1, 17, top - 1), "{what}");
-            assert_eq!(parts.queue, open.then(|| Rect::new(w - 36, 1, 36, top - 1)), "{what}");
+            assert_eq!(parts.queue, open.then(|| Rect::new(w - 34, 1, 34, top - 1)), "{what}");
+            let room = Rect { width: room.width + if open { 2 } else { 0 }, ..room };
             assert!(parts.all().all(|part| !part.intersects(room)), "{what}: the room's columns");
             assert_eq!(parts.all().count(), 1 + usize::from(open), "{what}");
             assert!(parts.all().all(|part| part.bottom() == top), "{what}: down to the bar");
@@ -227,7 +230,7 @@ fn the_frames_parts_are_the_columns_the_room_leaves_from_row_1_to_the_bar() {
     }
 }
 
-/// A room's control that reaches into the frame keeps its cells: at 100
+/// A room's control that reaches over the nav keeps its cells: at 100
 /// columns with the queue open, the Sonic road's Save stands over the nav's
 /// right edge. Its cells are not the frame's to claim, the press there is
 /// Save's, and the frame's paint is cut round all of it, so the button shows
@@ -283,6 +286,74 @@ fn a_rooms_spill_still_cuts_the_frames_paint_under_a_layer_that_drops_the_regist
     assert!(question.iter().all(|rect| holes.contains(rect)), "and the question's to the question");
     assert_eq!(chrome::live(&gui, grid()).middle, Vec::<Rect>::new());
     assert!(gui.chrome.claims.context.is_empty());
+}
+
+/// The Manage servers room, its cursor on a server that is not the default
+/// and is reached by its code, which has the most verbs; the queue open, 12
+/// songs in it.
+fn servers_gui() -> Gui {
+    let mut gui = frame_gui(12);
+    for url in ["http://attic.local:3000", "mstream+iroh://endpointabcdef123456"] {
+        gui.config.servers.push(ServerEntry { url: url.into(), ..Default::default() });
+    }
+    gui.active = SETTINGS_NAV;
+    gui.settings_room = Some(SettingsRoom::Servers);
+    gui.servers.cursor = 1;
+    gui
+}
+
+/// A room's word that runs on past its columns, as far as the queue's rule, is
+/// whole and takes its press, as in cells: in English the Manage servers
+/// room's remove, on the server that is connected, ends in the air before the
+/// rule. Were the air the queue's, its ground would lie over the last letter.
+#[test]
+fn a_rooms_word_that_ends_before_the_queues_rule_is_whole() {
+    let _en = in_locale("en");
+    let mut gui = servers_gui();
+    gui.app.connected = true;
+    gui.app.session.server_id = gui.config.servers[1].url.clone();
+    let rows = draw(&mut gui);
+    let remove = registered(&gui, &Act::SrvRemove(1));
+    assert!(remove.right() > 64 && remove.right() <= QUEUE.x, "the word ends in the air: {remove:?}");
+    let word: String = rows[usize::from(remove.y)].chars().skip(usize::from(remove.x)).take(usize::from(remove.width)).collect();
+    assert_eq!(word, "remove");
+    for at in remove.positions() {
+        assert!(!gui.chrome.claims.holds(at) && gui.ui.hit(at) == Some(Act::SrvRemove(1)), "the room's at {at:?}");
+    }
+}
+
+/// A room's words that run on past the queue's rule lie under the queue, which
+/// the cells draw after the room: in Spanish the Manage servers room's remove
+/// stands on the songs' columns. The queue keeps those cells, left presses,
+/// right ones and the hand, and nothing is cut out of it: else the word would
+/// stand across a song, and a press on that song would ask to remove the
+/// server.
+#[test]
+fn a_rooms_words_that_run_under_the_queue_lie_under_it() {
+    if in_own_process(&["es"]).is_none() {
+        return;
+    }
+    let mut gui = servers_gui();
+    draw(&mut gui);
+    let remove = registered(&gui, &Act::SrvRemove(1));
+    let over = remove.intersection(QUEUE);
+    assert!(over.right() > 70, "the word reaches the songs' columns: {remove:?}");
+    for at in over.positions() {
+        assert!(gui.chrome.claims.holds(at) && gui.chrome.claims.holds_context(at), "the queue's at {at:?}");
+    }
+    let holes = chrome::holes(&gui, grid());
+    assert_eq!((holes.middle, holes.queue), (Vec::new(), Vec::new()), "nothing is cut out of the frame for it");
+    for (at, shows) in [(over.positions().last(), false), (Some(Position { x: 40, y: 12 }), true)] {
+        gui.ui.pointer = at;
+        assert_eq!(chrome::hand(&gui, true), shows, "the hand the cells ask for, at {at:?}");
+    }
+    gui.ui.pointer = None;
+
+    gui.chrome.forced = Some(Faces { middle: false, ..FRAME });
+    draw(&mut gui);
+    for at in over.positions().filter(|at| at.x >= 68) {
+        assert!(matches!(gui.ui.hit(at), Some(Act::QueueRow(_))), "in cells the song has the press at {at:?}: {:?}", gui.ui.hit(at));
+    }
 }
 
 /// Below the window's floor the mini player takes everything: the frame has

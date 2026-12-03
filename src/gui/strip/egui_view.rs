@@ -298,7 +298,7 @@ struct Item {
 
 /// Whether `at` is on a cell where the strip takes a press this frame.
 fn live_at(cx: &StripCtx, at: Pos2) -> bool {
-    cx.live.iter().any(|rect| rect.contains(at))
+    cx.live.iter().any(|rect| studio::within(*rect, at))
 }
 
 /// An item at `at` whose press is `act`, where the strip takes a press
@@ -311,12 +311,14 @@ fn live_at(cx: &StripCtx, at: Pos2) -> bool {
 /// nothing). Where none of it is live it senses nothing and is drawn at rest.
 /// Only the item's own points answer for it: egui would give it the press
 /// and the hover of a gap beside it, within its reach for a fingertip, and
-/// the cells' gaps answer nothing.
+/// the cells' gaps answer nothing. Nor is its foot its own
+/// ([`studio::within`]): that row of pixels is row 1's, where the Library's
+/// frame may stand.
 fn take(ui: &Ui, cx: &StripCtx, out: &mut StripOut, at: egui::Rect, id: Id, act: Act, live: bool) -> Item {
     if !live || !cx.live.iter().any(|rect| rect.intersect(at).is_positive()) {
         return Item { response: None, hot: false };
     }
-    let on = |pos: Pos2| at.contains(pos) && live_at(cx, pos);
+    let on = |pos: Pos2| studio::within(at, pos) && live_at(cx, pos);
     let response = ui.interact(at, id, Sense::click());
     let under = response.hover_pos().is_some_and(on);
     let response = if under { studio::hand(response) } else { response };

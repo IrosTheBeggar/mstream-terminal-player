@@ -303,8 +303,9 @@ fn card(ui: &Ui, at: &CardLayout, view: &BarView, cx: &BarCtx, hot: Option<&Act>
 /// One of the card's lines in its `row`, from the row's left, cut with an
 /// ellipsis at its end.
 fn words(ui: &Ui, row: egui::Rect, s: &str, font: FontId, color: Color32) {
+    let s = studio::one_line(s);
     if !s.is_empty() {
-        studio::text(ui, row.left_center(), s, font, color, row.width(), Align2::LEFT_CENTER);
+        studio::text(ui, row.left_center(), &s, font, color, row.width(), Align2::LEFT_CENTER);
     }
 }
 

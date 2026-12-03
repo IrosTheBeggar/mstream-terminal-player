@@ -53,7 +53,7 @@ const TEXT_X: u16 = COVER_W + 1;
 /// The panel's width from its left edge to the screen's; the separator
 /// stands two cells further left, and the rows begin under the title and
 /// its rule on rows 2 and 3.
-const PANEL_W: u16 = 32;
+pub(super) const PANEL_W: u16 = 32;
 pub(crate) const TOP: u16 = 4;
 
 /// How many covers past the view stay encoded, so a wheel back finds

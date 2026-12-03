@@ -31,7 +31,6 @@ const LINE: f32 = 16.0;
 const GAP: f32 = 8.0;
 /// The label's words, and the hint's.
 const SIZE: f32 = 13.0;
-const HINT_SIZE: f32 = 12.5;
 /// The most lines the hint takes, the cells' three.
 const HINT_LINES: usize = 3;
 
@@ -54,12 +53,12 @@ pub(crate) struct EmptyShown {
 pub(crate) fn show(ui: &Ui, panel: Rect, offers: EmptyQueue, gate: &Gate, pal: &Pal) -> EmptyShown {
     let mut out = EmptyShown::default();
     let (left, width) = (panel.min.x, panel.width());
-    let at = pos2(left, panel.min.y + LINE / 2.0);
+    let at = pos2(left, studio::caps_mid(ui, panel.min.y + LINE / 2.0, &body(SIZE)));
     studio::text(ui, at, &t!("gui.queue.empty"), body(SIZE), pal.dim, width, Align2::LEFT_CENTER);
     if !offers.armed {
         return out;
     }
-    let hint = Para::new(&t!("gui.queue.empty_dj_hint"), body(HINT_SIZE), pal.dim).spaced(LINE).rows(HINT_LINES);
+    let hint = Para::new(&t!("gui.queue.empty_dj_hint"), body(SIZE), pal.dim).spaced(LINE).rows(HINT_LINES);
     let mut top = hint.paint(ui, pos2(left, panel.min.y + LINE + GAP), width).max.y + GAP;
     for (id, words, lead, act) in [
         ("library-queue-random", t!("gui.queue.empty_dj_random"), true, Act::DjSurprise),
@@ -285,7 +284,7 @@ mod tests {
             let bar_top = bar::top(cells.grid, hints);
             let corner = |x: u16, y: u16| cells.rect(CellRect { x, y, width: 1, height: 1 }).min;
             let panel = Rect::from_min_max(corner(w - 32, 3) + vec2(0.0, 8.0), corner(w - 1, bar_top));
-            let part = cells.rect(CellRect { x: w - 36, y: 1, width: 36, height: bar_top - 1 });
+            let part = cells.rect(CellRect { x: w - 34, y: 1, width: 34, height: bar_top - 1 });
             Rig { ctx, screen, part, panel, offers, live: vec![part], lit: true, again: false }
         }
 
@@ -309,7 +308,7 @@ mod tests {
                 let gate = Gate::of(&child, &self.live, self.lit);
                 let shown = show(&child, self.panel, self.offers, &gate, &pal);
                 presses.extend(shown.press.clone());
-                last = Some((shown, studio::centred_baseline(&child, 13.0)));
+                last = Some((shown, studio::caps_mid(&child, 0.0, &body(13.0)) + studio::centred_baseline(&child, 13.0)));
                 runs += 1;
                 if again && runs == 1 {
                     ui.ctx().request_discard("a second run");
@@ -382,9 +381,9 @@ mod tests {
             let drawn = shot.find(label);
             assert_eq!((drawn.ink, drawn.font.clone(), drawn.rect.min.x), (pal.dim, body(13.0), left));
             let baseline = top + 8.0 + shot.label;
-            assert!((drawn.baseline - baseline).abs() <= 0.5, "the label on its line's baseline: {} for {baseline}", drawn.baseline);
+            assert!((drawn.baseline - baseline).abs() <= 0.5, "the label's capitals on its line's middle: {} for {baseline}", drawn.baseline);
             let drawn = shot.find(hint);
-            assert_eq!((drawn.ink, drawn.font.clone()), (pal.dim, body(12.5)));
+            assert_eq!((drawn.ink, drawn.font.clone()), (pal.dim, body(13.0)));
             assert_eq!(drawn.rect.min, pos2(left, top + 24.0), "the hint");
             assert!(!drawn.galley.elided, "whole");
             let lines = drawn.lines();

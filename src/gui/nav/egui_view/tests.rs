@@ -84,12 +84,19 @@ impl Words {
     fn drawn(&self) -> String {
         self.galley.rows.iter().flat_map(|row| row.row.glyphs.iter().map(|g| g.chr)).collect()
     }
+
+    /// Where their ink ends, drawn at `ppp` pixels a point: egui stands a
+    /// text on a whole pixel as it paints it.
+    fn foot(&self, ppp: f32) -> f32 {
+        self.rect.min.round_to_pixels(ppp).y + self.galley.mesh_bounds.max.y
+    }
 }
 
 /// What a pass of the column gave: what its last run returned, the presses
 /// its runs took added up, how many runs egui made, and what it drew; and,
 /// measured off the face in use, how far under a line's middle names and
-/// headings stand on their baseline, and a lamp beside a name is centred.
+/// headings stand on their baseline with their capitals on it, and a lamp
+/// beside a name is centred.
 struct Shot {
     shown: NavShown,
     presses: Vec<(Pos2, Act)>,
@@ -220,8 +227,9 @@ impl Rig {
             let gate = Gate::of(&child, &self.live, self.lit);
             let shown = show(&child, &self.lines, &NavCx { cells, bar_top, gate: &gate, pal: &pal });
             presses.extend(shown.press.clone());
-            let [names, headings] = [SIZE, studio::LABEL_SIZE].map(|size| studio::centred_baseline(&child, size));
-            last = Some((shown, names, headings, studio::led_mid(&child, 0.0, &body(SIZE), false)));
+            let mid = |font: &FontId| studio::caps_mid(&child, 0.0, font);
+            let [names, headings] = [body(SIZE), strong(studio::LABEL_SIZE)].map(|font| mid(&font) + studio::centred_baseline(&child, font.size));
+            last = Some((shown, names, headings, studio::led_mid(&child, mid(&body(SIZE)), &body(SIZE), false)));
             runs += 1;
             if again && runs == 1 {
                 ui.ctx().request_discard("a second run");
@@ -299,11 +307,11 @@ fn draw_cells(gui: &mut Gui, cells: Cells) {
 /// Each line on its cells' row as the boards set it, at the window's opening
 /// size, at the floor with key hints on (every heading gone, Files in row 1),
 /// wide, and in a window of larger cells: a heading in dim small capitals 8
-/// points in, a room's name 20 in, 12.5 points and dim, each on the baseline
-/// the UI face stands a line centred on the row; the room up alone on the
-/// raised fill of its whole line, under its name, with the accent's 2 points
-/// down its left edge, its name in the semibold text colour at the same
-/// place; Auto DJ's lamp, 6 points of ok green, 6 after its name while the
+/// points in, a room's name 20 in, 12.5 points and dim, each with its
+/// capitals on the row's middle; the room up alone on the raised fill of its
+/// whole line, under every name, with the accent's 2 points down its left
+/// edge, its name in the semibold text colour at the same place; Auto DJ's
+/// lamp, 6 points of ok green, 6 after its name while the
 /// DJ is armed, the room up or not; the hairline down column 15's middle
 /// from row 2 to the bar, at the floor too; and nothing else. A name set
 /// from the cells' place would move as the room came up, and a fill painted
@@ -350,14 +358,16 @@ fn the_nav_draws_each_room_on_its_line_in_the_canvas_look() {
                 assert!(at.y_range().contains(drawn.baseline), "{what}: {words} on its row");
             }
 
-            // The room up's mark, under its name.
+            // The room up's mark, under its name and every other: the lines
+            // do not stand in NAV's order, and a fill painted after the name
+            // over it would cover the feet of its letters.
             let marked = rig.line_of(up);
             assert_eq!(shot.fills(pal.raised), [marked], "{what}: one line raised");
             assert_eq!(shot.fills(pal.accent), [marked.with_max_x(2.0)], "{what}: its rule");
             let at_shape = |is: &dyn Fn(&Shape) -> bool| shot.full.shapes.iter().position(|clipped| is(&clipped.shape)).expect("drawn");
             let fill = at_shape(&|shape| matches!(shape, Shape::Rect(r) if r.fill == pal.raised));
-            let name = at_shape(&|shape| matches!(shape, Shape::Text(t) if t.galley.text() == NAV[up].label()));
-            assert!(fill < name, "{what}: the name over its fill");
+            let words = at_shape(&|shape| matches!(shape, Shape::Text(_)));
+            assert!(fill < words, "{what}: every name over the fill");
 
             // Auto DJ's lamp, on its name's small letters.
             let (line, lamps) = (rig.line_of(DJ_NAV), shot.fills(pal.ok));
@@ -583,6 +593,31 @@ fn words_too_long_for_the_column_are_cut_at_its_end_and_leave_the_lamp_its_room(
         let (name, lamps) = (shot.on(rig.line_of(DJ_NAV)).rect, shot.fills(pal.ok));
         assert_eq!(lamps.len(), 1, "Auto DJ's lamp");
         assert!((lamps[0].min.x - name.max.x - 6.0).abs() < 0.01 && lamps[0].max.x <= EDGE - 8.0 + 1.0, "after its name and before the end: {:?}", lamps[0]);
+    }
+}
+
+/// The feet of a name's letters stand inside its own line, at every scale,
+/// with each room up in turn. A line centred on the middle of a row no taller
+/// than itself may stand low, as Segoe UI's does: the last row of the g of
+/// "Settings" ran out under the bar, and a marked line's fill covered the
+/// feet of the name over it.
+#[test]
+fn the_feet_of_every_names_letters_stand_inside_its_line() {
+    let _en = in_locale("en");
+    for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+        let mut gui = every_room(false);
+        let mut rig = Rig::of(&gui, 100, 30);
+        rig.cells.ppp = ppp;
+        for (up, room) in NAV.iter().enumerate() {
+            gui.active = up;
+            rig.lines = nav::lines(&gui, rig.cells.grid);
+            let shot = rig.settle();
+            for line in &rig.lines.lines {
+                let (Line::Heading { row, .. } | Line::Room { row, .. }) = line;
+                let (at, drawn) = (rig.line(*row), shot.on(rig.line(*row)));
+                assert!(drawn.foot(ppp) <= at.max.y + 0.01, "{ppp}, {room:?} up: {} to {} of {}", drawn.text, drawn.foot(ppp), at.max.y);
+            }
+        }
     }
 }
 

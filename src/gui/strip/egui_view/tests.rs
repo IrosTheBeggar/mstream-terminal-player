@@ -591,6 +591,12 @@ fn hover_lights_only_what_would_act_with_the_hand() {
     assert_eq!(strokes(&shot.full, pal.text).iter().filter(|[a, _]| label.chevron.unwrap().contains(*a)).count(), 2, "its chevron too");
     let shot = rig.rest(&view, pos2(slots.tabs[1].max.x + APART / 2.0, 8.0));
     assert!(!hand(&shot), "nothing on a gap");
+    // The tab's foot is row 1's top edge, which may be the Library's frame:
+    // a hand there would offer a press that is the frame's.
+    let foot = pos2(slots.tabs[1].center().x, 16.0);
+    let shot = rig.rest(&view, foot);
+    assert!(!hand(&shot) && find(&drawn(&shot.full), "Stats").color == pal.dim, "nothing on its foot");
+    assert!(rig.press(&view, foot).acts.is_empty(), "nor a press there");
 
     // A cells layer over Stats' cells: lit and pressed only on the cells
     // the registry left the strip.
@@ -804,6 +810,7 @@ fn chrome_pass(ctx: &egui::Context, gui: &Gui, cells: Cells, events: Vec<Event>)
         hover: !popup,
         lit: false,
         dragging: false,
+        back: false,
         live,
         since_key: None,
         holes: chrome::holes(gui, grid),

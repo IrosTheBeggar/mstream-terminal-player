@@ -73,7 +73,7 @@ pub(crate) struct DjUi {
     /// Quick config, when it is up over the bar.
     pub quick: Option<quick::Quick>,
     /// The empty queue's Recently played list, when it is down: its cursor
-    /// row, and where it hangs (set by the panel's draw).
+    /// row, and where it hangs (set at the panel's place in the draw).
     pub recent: Option<usize>,
     recent_anchor: Option<Rect>,
     /// Whether this emptiness of the armed queue has asked for the songs

@@ -5,14 +5,16 @@
 //!
 //! The look is the canvas's (Main's PATTERN: NAV and the Nav board;
 //! decisions D2-D4). A line runs from the window's left edge to a hairline
-//! down the middle of the cells' rule. A group's heading is dim small
-//! capitals 8 points in. A room's name stands 20 in, dim, and in the text
-//! colour under the pointer, with no fill. The room up is marked: the raised
-//! fill over its line, the accent's rule down its left edge, and its name in
-//! the text colour and the semibold at the same place, so no name moves as
-//! the rooms change. Auto DJ's lamp, ok green, follows its name while the DJ
-//! is armed. A name too long for the column is cut with an ellipsis (R5).
-//! Nothing else marks a line: no digit, no tooltip, and nothing is greyed.
+//! down the middle of the cells' rule, its words' capitals on its middle, so
+//! that the feet of its letters stand inside it. A group's heading is dim
+//! small capitals 8 points in. A room's name stands 20 in, dim, and in the
+//! text colour under the pointer, with no fill. The room up is marked: the
+//! raised fill over its line, under every name, the accent's rule down its
+//! left edge, and its name in the text colour and the semibold at the same
+//! place, so no name moves as the rooms change. Auto DJ's lamp, ok green,
+//! follows its name while the DJ is armed. A name too long for the column is
+//! cut with an ellipsis (R5). Nothing else marks a line: no digit, no tooltip,
+//! and nothing is greyed.
 //!
 //! A room's target is its whole line, where the cells' is its words. It acts
 //! on the press, as the cells do, and only on the cells their registry leaves
@@ -73,11 +75,16 @@ pub(crate) fn show(ui: &Ui, lines: &Lines, cx: &NavCx) -> NavShown {
     let on_row = |y: u16| cells.rect(Rect { x: cells.grid.x, y, width: 1, height: 1 }).with_max_x(edge);
     studio::vrule(ui, edge, on_row(lines.rule.start).min.y, on_row(cx.bar_top).min.y, pal);
     for line in &lines.lines {
+        if let Line::Room { row, current: true, .. } = line {
+            studio::marked_row(ui, on_row(*row), pal);
+        }
+    }
+    for line in &lines.lines {
         match line {
             Line::Heading { row, words } => {
                 let at = on_row(*row);
-                let x = at.min.x + HEADING_IN;
-                studio::small_caps(ui, pos2(x, at.center().y), words, pal.dim, edge - END - x, Align2::LEFT_CENTER);
+                let at = pos2(at.min.x + HEADING_IN, studio::caps_mid(ui, at.center().y, &strong(studio::LABEL_SIZE)));
+                studio::small_caps(ui, at, words, pal.dim, edge - END - at.x, Align2::LEFT_CENTER);
             }
             Line::Room { row, index, label, current, armed } => {
                 let (at, act) = (on_row(*row), Act::Nav(*index));
@@ -89,10 +96,7 @@ pub(crate) fn show(ui: &Ui, lines: &Lines, cx: &NavCx) -> NavShown {
                     (false, true) => (body(SIZE), pal.text),
                     (false, false) => (body(SIZE), pal.dim),
                 };
-                if *current {
-                    studio::marked_row(ui, at, pal);
-                }
-                let (x, mid) = (at.min.x + NAME_IN, at.center().y);
+                let (x, mid) = (at.min.x + NAME_IN, studio::caps_mid(ui, at.center().y, &body(SIZE)));
                 let lamp = if *armed { LAMP_GAP + LAMP } else { 0.0 };
                 let name = studio::text(ui, pos2(x, mid), label, font, ink, edge - END - lamp - x, Align2::LEFT_CENTER);
                 if *armed {

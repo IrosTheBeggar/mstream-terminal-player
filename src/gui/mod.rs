@@ -4056,7 +4056,7 @@ impl Gui {
         self.page_preamble(at, MouseButton::Right)
     }
 
-    /// Where the queue panel begins, matched to `draw_queue`'s separator
+    /// Where the queue panel begins, matched to `queue::draw`'s separator
     /// on the last drawn frame — the wheel's queue-vs-content split.
     pub(crate) fn queue_panel_x(&self) -> u16 {
         self.last_width.saturating_sub(34)
@@ -4259,8 +4259,14 @@ impl Gui {
 
     /// Whether any modal owns the pointer — the sheet and its layers, the
     /// DJ's choosers, the sonic and playlist dialogs, the servers and
-    /// torrent surfaces.
+    /// torrent surfaces — or the quit's gate is up.
     fn modal_open(&self) -> bool {
+        self.modal_but_the_gate() || device::quit_gate_open(self)
+    }
+
+    /// Whether any modal but the quit's gate is up. The gate lays no guard:
+    /// what is under it still takes its presses.
+    fn modal_but_the_gate(&self) -> bool {
         actions::modal_open(self)
             || dj::modal_open(self)
             || sonic::modal_open(self)
@@ -4271,7 +4277,6 @@ impl Gui {
             || self.servers.modal_open()
             || self.torrent.modal_open()
             || ytdl::modal_open(self)
-            || device::quit_gate_open(self)
     }
 
     /// Which App tab the active browse room's pane rides — the bar's acts

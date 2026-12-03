@@ -87,6 +87,12 @@ pub(crate) struct ChromeUi {
     /// When the last key came: no tooltip of the chrome's shows in the
     /// dwell after one.
     pub(super) key_at: Option<Instant>,
+    /// Whether this frame reached the chrome's host, whether the frame before
+    /// did not (the mini player, which returns before it), and whether there
+    /// was a frame before.
+    hosted: bool,
+    back: bool,
+    drew: bool,
     /// The parts egui draws, whatever the window, for the tests.
     #[cfg(test)]
     pub(super) forced: Option<Faces>,
@@ -116,6 +122,8 @@ impl ChromeUi {
         self.hand = false;
         self.claims = Claims::default();
         self.hot = None;
+        let hosted = std::mem::take(&mut self.hosted);
+        self.back = std::mem::replace(&mut self.drew, true) && !hosted;
     }
 }
 
@@ -160,9 +168,10 @@ pub(super) struct Live {
     pub strip: Vec<Rect>,
     /// While a popup is up, the grid less what the cells stacked over it.
     pub popup: Vec<Rect>,
-    /// The parts of the Library's frame, less what the cells laid over them
-    /// after its slot (a room's control that reaches into one counts); none
-    /// while a popup is up. A right press there is the chrome's too.
+    /// The parts of the Library's frame, each less what the cells laid over it
+    /// after its slot (a room's control that reaches into the nav or the
+    /// banner counts); none while a popup is up. A right press there is the
+    /// chrome's too.
     pub middle: Vec<Rect>,
 }
 
@@ -201,7 +210,10 @@ fn live_with(gui: &Gui, grid: Rect, writing: bool) -> Live {
         && let Some(frame) = gui.middle.mark.as_ref().filter(|frame| gui.ui.kept(frame.mark))
     {
         let over = after(frame.mark);
-        live.middle = frame.parts.all().flat_map(|part| cut(part, &over)).collect();
+        live.middle = frame.parts.under_the_room().flat_map(|part| cut(part, &over)).collect();
+        if let (Some(part), Some(from)) = (frame.parts.queue, frame.queue_from) {
+            live.middle.extend(cut(part, &after(from)));
+        }
     }
     live
 }
@@ -269,17 +281,20 @@ pub(super) struct Holes {
     pub bar: Vec<Rect>,
     pub menu: Vec<Rect>,
     pub quick: Vec<Rect>,
-    /// The Library's frame: round the room's controls that reach into it too.
+    /// The Library's nav and banner: round the room's controls that reach
+    /// into them too.
     pub middle: Vec<Rect>,
+    /// The Library's queue panel, whose slot comes after the room.
+    pub queue: Vec<Rect>,
     pub every: Vec<Rect>,
 }
 
 /// This frame's [`Holes`]: the overlays registered after each part's slot.
-/// A room's control that reaches into the Library's frame is no overlay, so
-/// the frame is also cut round the copies its slot kept of those. While a
-/// quit waits for a sync's save the cells write the countdown on the grid's
-/// last row (the bar's bottom row with key hints off), so the bar is cut
-/// round it too.
+/// A room's control that reaches into the Library's nav or banner is no
+/// overlay, so those are also cut round the copies their slot kept of them.
+/// While a quit waits for a sync's save the cells write the countdown on the
+/// grid's last row (the bar's bottom row with key hints off), so the bar is
+/// cut round it too.
 pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
     let since = |mark: Option<Mark>| mark.map(|mark| gui.ui.overlays_since(mark).to_vec()).unwrap_or_default();
     let frame = gui.middle.mark.as_ref();
@@ -289,6 +304,7 @@ pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
         menu: since(gui.chrome.menu),
         quick: since(gui.chrome.quick),
         middle: since(frame.map(|frame| frame.mark)),
+        queue: since(frame.and_then(|frame| frame.queue_from)),
         every: since(Some(Mark::default())),
     };
     if let Some(frame) = frame {
@@ -320,6 +336,9 @@ pub(super) struct Views<'a> {
     pub lit: bool,
     /// A queue item is dragged by its grip, which any release ends.
     pub dragging: bool,
+    /// The frame before drew no chrome (the mini player had the window): a
+    /// press held since then did nothing on the Library's frame.
+    pub back: bool,
     /// The time since the last key.
     pub since_key: Option<std::time::Duration>,
     pub holes: Holes,
@@ -390,14 +409,27 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         out.parts.push(Part { rect, holes: holes(&views.holes.bar) });
     }
     if let Some(view) = &views.middle {
-        let (live, cuts) = (points(&views.live.middle), holes(&views.holes.middle));
-        let cx = FrameCtx { cells, live: &live, holes: &cuts, lit: views.lit, since_key: views.since_key, pal: &pal };
+        let live = points(&views.live.middle);
+        let (cuts, queue_cuts) = (holes(&views.holes.middle), holes(&views.holes.queue));
+        let cx = FrameCtx {
+            cells,
+            live: &live,
+            holes: &cuts,
+            queue_holes: &queue_cuts,
+            lit: views.lit,
+            since_key: views.since_key,
+            pal: &pal,
+        };
         let shown = middle::egui_view::show(ui, view, &cx);
         out.parts.extend(shown.parts);
         out.wake = out.wake.into_iter().chain(shown.wake).min();
         out.spots.extend(shown.spots);
         out.contexts.extend(shown.contexts);
-        out.plain.extend(shown.plain);
+        // Back from the mini player the pass hears what the hand did there,
+        // and its release: the release alone counts, below.
+        if !views.back {
+            out.plain.extend(shown.plain);
+        }
         out.recent_chip = shown.recent_chip;
         framed = shown.presses;
     }
@@ -470,6 +502,7 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
         hover: gui.chrome.strip.is_some_and(|(_, pointer)| pointer) && !popup,
         lit: middle::lit(gui, popup),
         dragging: gui.actions.drag.is_some(),
+        back: gui.chrome.back,
         live,
         since_key: gui.chrome.key_at.map(|at| at.elapsed()),
         holes,
@@ -482,6 +515,7 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
 /// then, where egui draws a part and the panel has a window, the pass,
 /// whose presses wait for the frame's duties ([`after_draw`]).
 pub(super) fn host(frame: &Frame, gui: &mut Gui) {
+    gui.chrome.hosted = true;
     let grid = frame.area();
     let live = live(gui, grid);
     let claims = claims(&live);
@@ -567,13 +601,12 @@ pub(super) fn after_draw(gui: &mut Gui) -> bool {
     true
 }
 
-/// The pointer's hand: on a cell a chrome popup claims, the chrome's
-/// alone (the cells beneath the popup are not what a press there works);
-/// elsewhere the cells' or the chrome's.
+/// The pointer's hand: on a cell the chrome claims, the chrome's alone (what
+/// the cells have there, under a popup or under the queue panel, is not what
+/// a press there works); elsewhere the cells' or the chrome's.
 pub(super) fn hand(gui: &Gui, cells: bool) -> bool {
-    let claims = &gui.chrome.claims;
-    let popup_cell = claims.popup && gui.ui.pointer.is_some_and(|at| claims.holds(at));
-    if popup_cell { gui.chrome.hand } else { cells || gui.chrome.hand }
+    let claimed = gui.ui.pointer.is_some_and(|at| gui.chrome.claims.holds(at));
+    if claimed { gui.chrome.hand } else { cells || gui.chrome.hand }
 }
 
 /// What a press at `at` works, for the script's dumps, where the chrome

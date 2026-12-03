@@ -138,9 +138,9 @@ pub(crate) fn lines(gui: &Gui, area: Rect) -> Lines {
 }
 
 /// The column in cells, each line where [`lines`] counts it: the headings
-/// dim; the room up in the accent, BOLD, its name two cells further left
-/// behind the forward glyph; the others dim, bright under the pointer; each
-/// room its own words' click target, Auto DJ's dot among them.
+/// dim; the room up in the accent, BOLD, the forward glyph two cells before
+/// its name, which stands where the others' do; those dim, bright under the
+/// pointer; each room its own words' click target, Auto DJ's dot among them.
 pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let forward = forward_glyph();
     let Lines { lines, rule } = lines(gui, area);

@@ -17,6 +17,8 @@
 //!
 //! Built only with the window: the terminal build has no panel to draw in.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -880,6 +882,32 @@ pub(crate) fn led_mid(ui: &Ui, mid: f32, font: &FontId, capitals: bool) -> f32 {
     let own = metrics(ui, font);
     let ink = if capitals { own.capital } else { own.small };
     mid + centred_baseline(ui, font.size) - ink / 2.0
+}
+
+/// Where a line in `font` set centred on its middle ([`text`],
+/// [`small_caps`]) has that middle for its capitals to stand centred on
+/// `mid`. For a line on a row no taller than itself, the cells' 16 points: on
+/// the row's own middle it stands about a point low in Segoe UI ([`led_mid`]
+/// says why), and the feet of its letters run out under the row, where the
+/// next row's fill, or the edge of what is painted, cuts them off. Its
+/// baseline stands on a whole pixel, the one over it where it falls between
+/// two, so egui, which rounds a text's place to the nearest, sets it no
+/// lower.
+pub(crate) fn caps_mid(ui: &Ui, mid: f32, font: &FontId) -> f32 {
+    let ppp = ui.pixels_per_point().max(f32::MIN_POSITIVE);
+    let baseline = mid + metrics(ui, font).capital / 2.0;
+    // A thousandth of a pixel is arithmetic's.
+    (baseline * ppp + 0.001).floor() / ppp - centred_baseline(ui, font.size)
+}
+
+/// `words`, a tag's, as one line: without its line breaks and other control
+/// characters, as the cells draw it, and without the selectors after a
+/// symbol that ask for its picture (U+FE0F, in "❤️"). egui ends a line at a
+/// break and says with an ellipsis that there is more, draws a tab as four
+/// spaces, and most of the others as boxes.
+pub(crate) fn one_line(words: &str) -> Cow<'_, str> {
+    let dropped = |c: char| c.is_control() || matches!(c, '\u{fe00}'..='\u{fe0f}');
+    if words.contains(dropped) { words.chars().filter(|c| !dropped(*c)).collect() } else { Cow::Borrowed(words) }
 }
 
 /// A chevron, two strokes, centred on `at`, pointing down (or up).
@@ -4869,10 +4897,9 @@ const STAR_INNER: f32 = 0.45;
 /// The cells' star — the rating's ★, its half and its empty ☆, the default
 /// server's ★ — as a shape of [`STAR_R`]'s radius, its ink's middle at
 /// `at`: filled in `color` for `fill` of it from the left (whole, half or
-/// none), its outline over that. Drawn, for none of the panel's faces has
-/// the cells' ★ or ☆ (Segoe UI, Hack and Ubuntu Light lack both), and a
-/// borrowed one would set them in another size on each platform. The fill
-/// is a fan from the middle, the star being all in sight of it; the
+/// none), its outline over that. Drawn, for a rating needs a star half
+/// filled, and each at this size and place, whatever face is in use. The
+/// fill is a fan from the middle, the star being all in sight of it; the
 /// outline's stroke smooths its edge.
 pub(crate) fn star(ui: &Ui, at: Pos2, fill: f32, color: Color32) {
     use std::f32::consts::{FRAC_PI_2, PI};
@@ -4949,6 +4976,8 @@ pub(crate) struct Gate<'a> {
     under: Option<Pos2>,
     /// A button is held down, whatever took its press.
     held: bool,
+    /// A control came up under the pointer in this pass.
+    fresh: Cell<bool>,
 }
 
 impl<'a> Gate<'a> {
@@ -4958,7 +4987,7 @@ impl<'a> Gate<'a> {
     /// way.
     pub(crate) fn of(ui: &Ui, live: &'a [Rect], lit: bool) -> Gate<'a> {
         let (at, held) = ui.input(|i| (i.pointer.hover_pos(), i.pointer.any_down()));
-        let mut gate = Gate { live, under: None, held };
+        let mut gate = Gate { live, under: None, held, fresh: Cell::new(false) };
         gate.under = at.filter(|at| lit && gate.live_at(*at));
         gate
     }
@@ -4971,8 +5000,22 @@ impl<'a> Gate<'a> {
     /// A control in `rect` that senses the click, where some of it is live;
     /// nothing where none of it is, and its face draws it at rest.
     pub(crate) fn sense(&self, ui: &Ui, rect: Rect, id: Id) -> Option<Response> {
-        let live = self.live.iter().any(|live| live.intersect(rect).is_positive());
-        live.then(|| ui.interact(rect, id, Sense::click()))
+        if !self.live.iter().any(|live| live.intersect(rect).is_positive()) {
+            return None;
+        }
+        if self.under.is_some_and(|at| within(rect, at)) && ui.ctx().read_response(id).is_none() {
+            self.fresh.set(true);
+        }
+        Some(ui.interact(rect, id, Sense::click()))
+    }
+
+    /// Whether a control came up under the pointer in this pass: a verb of
+    /// the row the pointer came onto, a control that was not live before.
+    /// egui lights only what its last pass laid out, so the host owes the
+    /// next at once: else it would stay dim, its tooltip's dwell not begun,
+    /// until something else drew.
+    pub(crate) fn fresh(&self) -> bool {
+        self.fresh.get()
     }
 
     /// Whether the pointer lights a control: egui hovers it, and the pointer
@@ -5022,7 +5065,7 @@ impl<'a> Gate<'a> {
 /// edge are its own, its right and its bottom edge the next one's. So where
 /// two rows meet, a point on their edge is the lower row's alone, the one
 /// egui gives a press there.
-fn within(rect: Rect, at: Pos2) -> bool {
+pub(crate) fn within(rect: Rect, at: Pos2) -> bool {
     rect.min.x <= at.x && at.x < rect.max.x && rect.min.y <= at.y && at.y < rect.max.y
 }
 
@@ -5186,8 +5229,6 @@ pub(crate) fn live_thumb(ui: &Ui, id: Id, track: Rect, len: usize, visible: usiz
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
     use super::*;
 
     fn context() -> egui::Context {
@@ -6459,6 +6500,55 @@ mod tests {
         let middle = (small.0 + small.1) / 2.0;
         assert!((leds[0] - middle).abs() <= 1.0, "on the small letters' middle: {leds:?}, their ink {small:?}, baseline {b_words}");
         assert!(leds[1] < leds[0], "a capital's middle is higher: {leds:?}");
+    }
+
+    /// A line's capitals stand centred where [`caps_mid`] is asked to put
+    /// them, in either weight and at any size, or up to a pixel over it, as
+    /// the letters' own ink shows; and the line's place is a whole pixel,
+    /// which egui's rounding leaves as it is.
+    #[test]
+    fn a_lines_capitals_stand_centred_on_the_middle_caps_mid_is_asked_for() {
+        let ctx = context();
+        let pal = Pal::now();
+        let lines = [(body(60.0), "HEN"), (strong(60.0), "HIM"), (body(13.0), "HUE"), (strong(12.5), "HIT")];
+        let mid = |k: usize| 60.0 + 80.0 * k as f32;
+        let out = pass(&ctx, vec2(600.0, 400.0), Vec::new(), &mut |ui| {
+            for (k, (font, words)) in lines.iter().enumerate() {
+                let at = pos2(10.0, caps_mid(ui, mid(k), font));
+                let _ = text(ui, at, words, font.clone(), pal.text, 500.0, Align2::LEFT_CENTER);
+            }
+        });
+        for (k, (font, words)) in lines.iter().enumerate() {
+            let ink = out.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.text() == *words => {
+                    let row = &t.galley.rows[0];
+                    let glyph = &row.row.glyphs[0];
+                    let top = t.pos.y + row.pos.y + glyph.pos.y + glyph.uv_rect.offset.y;
+                    Some((top, top + glyph.uv_rect.size.y, t.pos.y))
+                }
+                _ => None,
+            });
+            let (top, foot, at) = ink.expect("the line drawn");
+            let off = (top + foot) / 2.0 - mid(k);
+            assert!((-1.0..=0.02).contains(&off), "{font:?}: its H from {top} to {foot}, about {}", mid(k));
+            assert!((at - at.round()).abs() <= 0.02, "{font:?}: the line at {at}");
+        }
+    }
+
+    #[test]
+    fn a_tags_words_are_one_line_of_what_egui_draws() {
+        for (tag, line) in [
+            ("Intro", "Intro"),
+            ("Intro\n", "Intro"),
+            ("Part 1\r\nPart 2", "Part 1Part 2"),
+            ("\tA \u{7}B", "A B"),
+            ("\u{2764}\u{fe0f} Song", "\u{2764} Song"),
+            ("\n", ""),
+            ("", ""),
+        ] {
+            assert_eq!(one_line(tag), line, "{tag:?}");
+        }
+        assert!(matches!(one_line("Intro"), Cow::Borrowed(_)), "copied only where something is dropped");
     }
 
     #[test]
@@ -8408,6 +8498,43 @@ mod frame_pieces {
         lit.set(false);
         let out = rig.pass(vec![moved(verb.center())], &mut run);
         assert_eq!((seen.get(), hand_in(&out)), ((false, false, false), false), "a face that is not lit");
+    }
+
+    /// A gate says when a control came up under the pointer in its pass, where
+    /// the pass before laid it out nowhere: once, and only where the pointer
+    /// will light it, on a live point of it and on a face that is lit. Its
+    /// host draws again at once for it.
+    #[test]
+    fn a_gate_says_when_a_control_came_up_under_the_pointer() {
+        let mut rig = Rig::new();
+        let control = Rect::from_min_size(pos2(40.0, 20.0), vec2(60.0, 20.0));
+        let live = [Rect::from_min_max(Pos2::ZERO, pos2(70.0, SCREEN.y))];
+        let (there, lit, fresh) = (Cell::new(false), Cell::new(true), Cell::new(false));
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, lit.get());
+            if there.get() {
+                let _ = gate.sense(ui, control, Id::new("probe-fresh"));
+            }
+            fresh.set(gate.fresh());
+        };
+        let (own, dead, away, foot) = (pos2(55.0, 30.0), pos2(85.0, 30.0), pos2(20.0, 150.0), pos2(55.0, 40.0));
+        for (at, shines, says, what) in [
+            (own, true, true, "under the pointer"),
+            (dead, true, false, "on cells another has"),
+            (away, true, false, "elsewhere"),
+            (foot, true, false, "on its lower edge, the next control's"),
+            (own, false, false, "a face that is not lit"),
+        ] {
+            there.set(false);
+            lit.set(shines);
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            assert!(!fresh.get(), "{what}: nothing there");
+            there.set(true);
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert_eq!(fresh.get(), says, "{what}: it came up");
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(!fresh.get(), "{what}: there since");
+        }
     }
 
     /// A right press is a rect's where it came down on a live point of it,

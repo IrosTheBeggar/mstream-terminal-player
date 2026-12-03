@@ -6,15 +6,17 @@
 //!
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
 //! order ([`mark`]) instead of drawing the nav and the banner. At the queue's
-//! place in that order the panel still takes its step for this frame
-//! ([`queue_slot`]), and is not drawn. What the cells register after the mark
-//! lies over the frame, as it would lie over the cells' nav, banner and
-//! queue: the chrome claims none of those cells, and cuts the frame's paint
-//! round the overlays.
+//! place in that order, after the room's, the panel still takes its step for
+//! this frame and marks a slot of its own ([`queue_slot`]), and is not drawn.
+//! What the cells register after a part's slot lies over that part, as it
+//! would lie over the same part in cells: the chrome claims none of those
+//! cells, and cuts the part's paint round the overlays.
 //!
-//! A room may reach out of its columns with a control: the Sonic road's Save
-//! stands over the nav at 100 columns. Such a control keeps its cells
-//! ([`room_close`]).
+//! A room may reach out of its columns with a control. The Sonic road's Save
+//! stands over the nav at 100 columns, and keeps its cells there
+//! ([`room_close`]). The words of Manage Servers run on past the queue's rule
+//! in some languages, and the queue lies over them. (In cells it lies over
+//! them only where it has a song.)
 
 use ratatui::layout::Rect;
 
@@ -57,10 +59,13 @@ pub(super) struct MiddleMark {
     pub pointer: bool,
     /// The registry where the room began to draw.
     pub room_from: Option<Mark>,
-    /// The room's controls that reach into the frame, copied as the room
-    /// closed. A layer that drops the registries draws later in the frame, so
-    /// it cannot take this copy away.
+    /// The room's controls that reach into the nav or the banner, copied as
+    /// the room closed. A layer that drops the registries draws later in the
+    /// frame, so it cannot take this copy away.
     pub spill: Vec<Rect>,
+    /// The registry at the queue panel's slot, after the room; None while the
+    /// queue is folded.
+    pub queue_from: Option<Mark>,
     pub parts: Parts,
     pub nav: nav::Lines,
     /// The queue panel's window, while the queue has items.
@@ -75,15 +80,22 @@ pub(crate) struct Parts {
     pub nav: Rect,
     /// Row 1 over the room's columns, while a pick's banner stands.
     pub banner: Option<Rect>,
-    /// The queue panel: the columns right of the room's, from row 1 to the
-    /// bar, while the queue is open.
+    /// The queue panel: the columns from its rule on, from row 1 to the bar,
+    /// while the queue is open.
     pub queue: Option<Rect>,
 }
 
 impl Parts {
     /// The parts that stand.
+    #[cfg(test)]
     pub(crate) fn all(&self) -> impl Iterator<Item = Rect> {
-        [Some(self.nav), self.banner, self.queue].into_iter().flatten()
+        self.under_the_room().chain(self.queue)
+    }
+
+    /// Those that stand and that the cells draw before the room, which then
+    /// lies over them: the nav and the banner.
+    pub(crate) fn under_the_room(&self) -> impl Iterator<Item = Rect> {
+        [Some(self.nav), self.banner].into_iter().flatten()
     }
 }
 
@@ -94,16 +106,20 @@ pub(super) fn mark(gui: &mut Gui, area: Rect, banner: bool) {
     let content = content_rect(area.width, area.height, gui.queue_open, gui.footer());
     let height = bar::top(area, gui.footer()) - 1;
     let from_row_1 = |x: u16, width: u16, height: u16| Rect { x, y: 1, width, height };
+    // The air between the room and the queue's rule is the room's: a word of
+    // it may run on as far as that.
+    let rule = area.width.saturating_sub(queue::PANEL_W + 2);
     let parts = Parts {
         nav: from_row_1(0, content.x, height),
         banner: banner.then(|| from_row_1(content.x, content.width, 1)),
-        queue: gui.queue_open.then(|| from_row_1(content.right(), area.width - content.right(), height)),
+        queue: gui.queue_open.then(|| from_row_1(rule, area.width - rule, height)),
     };
     gui.middle.mark = Some(MiddleMark {
         mark: gui.ui.mark(),
         pointer: gui.ui.pointer.is_some(),
         room_from: None,
         spill: Vec::new(),
+        queue_from: None,
         parts,
         nav: nav::lines(gui, area),
         queue: None,
@@ -118,27 +134,29 @@ pub(super) fn room_open(gui: &mut Gui) {
     }
 }
 
-/// The room has drawn. Its controls that reach into a part of the frame are
-/// copied, and the frame's paint leaves them their cells (`chrome::holes`).
+/// The room has drawn. Its controls that reach into the nav or the banner are
+/// copied, and the paint of those leaves them their cells (`chrome::holes`).
 /// Their presses need no copy: the registry answers them, and where a layer
 /// drops the registries the frame takes no press at all.
 pub(super) fn room_close(gui: &mut Gui) {
     let Some(mark) = gui.middle.mark.as_mut() else { return };
     let Some(from) = mark.room_from.filter(|from| gui.ui.kept(*from)) else { return };
-    let reaches = |rect: &Rect| mark.parts.all().any(|part| part.intersects(*rect));
+    let reaches = |rect: &Rect| mark.parts.under_the_room().any(|part| part.intersects(*rect));
     mark.spill = gui.ui.clicks_since(from).iter().map(|(rect, _)| *rect).filter(reaches).collect();
 }
 
-/// The queue panel's slot, where the cells would draw it. The panel takes its
-/// step for this frame and claims its covers ([`queue::frame`]); the cells'
-/// own cover slots are let go; and the empty queue's Recently played list,
-/// which the cells draw later in this frame, is told where it hangs
-/// ([`recent_anchor`]).
+/// The queue panel's slot, where the cells would draw it: the registry as it
+/// stands. The panel takes its step for this frame and claims its covers
+/// ([`queue::frame`]); the cells' own cover slots are let go; and the empty
+/// queue's Recently played list, which the cells draw later in this frame, is
+/// told where it hangs ([`recent_anchor`]).
 pub(super) fn queue_slot(gui: &mut Gui) {
+    let from = gui.ui.mark();
     let window = queue::frame(gui, queue::fit(gui));
     queue::let_go_slots(gui);
     dj::anchor_recent(gui, recent_anchor(gui));
     if let Some(mark) = gui.middle.mark.as_mut() {
+        mark.queue_from = Some(from);
         mark.queue = window;
     }
 }
@@ -161,9 +179,11 @@ fn recent_anchor(gui: &Gui) -> Option<Rect> {
 }
 
 /// Whether hover may light the frame: the pointer stood where the Library
-/// began to draw, no popup of the chrome's holds it, and no modal is up.
+/// began to draw, no popup of the chrome's holds it, and no modal is up. The
+/// quit's gate is none here: a press works the frame under it, so the frame
+/// must show what that press would do, as the cells' does.
 pub(super) fn lit(gui: &Gui, popup: bool) -> bool {
-    !popup && !gui.modal_open() && gui.middle.mark.as_ref().is_some_and(|mark| mark.pointer)
+    !popup && !gui.modal_but_the_gate() && gui.middle.mark.as_ref().is_some_and(|mark| mark.pointer)
 }
 
 /// What the frame's face draws from, read off the Gui once the cells have
