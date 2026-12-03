@@ -68,7 +68,7 @@ fn where_egui_draws_the_chrome_the_cells_leave_its_rows_and_keep_the_bars_acts()
     }
     assert_eq!(gui.ui.hit(Position { x: layout.dj.word.x + 2, y: layout.dj.word.y + 1 }), Some(Act::AutoDj));
     assert_eq!(gui.ui.hit_context(Position { x: layout.card.rect.x + 1, y: layout.card.rect.y }), Some(Act::NowMore), "the card's right press, the demo seat's too");
-    assert_eq!(gui.chrome.claims, Claims { live: vec![row0()], popup: false });
+    assert_eq!(gui.chrome.claims, Claims { live: vec![row0()], context: Vec::new(), popup: false });
     assert!(!rows.iter().any(|row| row.contains("Cassini") || row.contains(NOTE)), "no cells words of the card's nor the note's:\n{}", rows.join("\n"));
     let now = gui.bar_now();
     let views = views(&gui, grid(), now.as_ref(), live(&gui, grid()), None, holes(&gui, grid()));

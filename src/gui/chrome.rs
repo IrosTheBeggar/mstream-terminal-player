@@ -181,7 +181,7 @@ fn live_with(gui: &Gui, grid: Rect, writing: bool) -> Live {
 
 /// [`live`] as the panel's router holds it.
 pub(super) fn claims(live: &Live) -> Claims {
-    Claims { live: live.strip.iter().chain(&live.popup).copied().collect(), popup: !live.popup.is_empty() }
+    Claims { live: live.strip.iter().chain(&live.popup).copied().collect(), context: Vec::new(), popup: !live.popup.is_empty() }
 }
 
 /// `rect` less every one of `over`: the pieces of it nothing covers.

@@ -10,21 +10,23 @@
 //!   everything it draws, popups included, stays inside the cells the page
 //!   owns; and any cells overlay that touches the region (a modal, the
 //!   cells' server menu, a tooltip) stands the whole layer down.
-//! - the CHROME layer: the GUI's own top strip, transport bar and their
-//!   popups (src/gui/chrome.rs), whose screen is the whole window, so a
-//!   popup goes anywhere. Its one pass runs at the very end of the face's
-//!   draw ([`Panel::show_chrome`]), once the cells have registered all that
-//!   stands over it; it stays painted under the cells' overlays, each part
-//!   cut around those the cells stacked over it ([`Part`]).
+//! - the CHROME layer: the GUI's own top strip, transport bar and Library
+//!   frame, and their popups (src/gui/chrome.rs), whose screen is the whole
+//!   window, so a popup goes anywhere. Its one pass runs at the very end of
+//!   the face's draw ([`Panel::show_chrome`]), once the cells have registered
+//!   all that stands over it; it stays painted under the cells' overlays,
+//!   each part cut around those the cells stacked over it ([`Part`]).
 //!
 //! Three hands meet here, all on the window's thread:
 //!
 //! - the host's (mod.rs): winit's events, fed to egui while a layer is on
 //!   screen. The router ([`Panel::route`]) gives the page the pointer inside
 //!   its region — a press there, its drag and its release, the wheel — and
-//!   the chrome the primary presses on the cells it claims ([`Claims`]);
-//!   everything else still goes to the grid as before, the keys above all,
-//!   so a page keeps its keymap and the GUI's own keys still switch rooms.
+//!   the chrome the primary presses on the cells it claims and the secondary
+//!   ones on those it claims for one ([`Claims`]); a middle press and the
+//!   wheel are never the chrome's. Everything else still goes to the grid as
+//!   before, the keys above all, so a page keeps its keymap and the GUI's own
+//!   keys still switch rooms.
 //! - the face's: while it draws, each layer's pass runs and tessellates;
 //!   the face leaves those cells blank, as it does under a cover.
 //! - the post-processor's: after the text blit and the covers, the page's
@@ -157,15 +159,25 @@ pub(crate) struct Claims {
     /// runs of row 0, and while a popup is up the whole grid less the cells
     /// of what the cells stacked over it.
     pub live: Vec<Rect>,
+    /// The cells where a secondary press is the chrome's: the Library
+    /// frame's live cells while no popup is up, where one opens a queue
+    /// item's sheet. Empty for every other part, so the strip, the menu and
+    /// quick config hear what they heard.
+    pub context: Vec<Rect>,
     /// A popup holds the pointer: the page layer hears none of it, and the
     /// hand is the chrome's alone.
     pub popup: bool,
 }
 
 impl Claims {
-    /// Whether a press on `cell` is the chrome's.
+    /// Whether a primary press on `cell` is the chrome's.
     pub(crate) fn holds(&self, cell: Position) -> bool {
         self.live.iter().any(|rect| rect.contains(cell))
+    }
+
+    /// Whether a secondary press on `cell` is the chrome's.
+    pub(crate) fn holds_context(&self, cell: Position) -> bool {
+        self.context.iter().any(|rect| rect.contains(cell))
     }
 }
 
@@ -379,11 +391,13 @@ impl Panel {
             (Some(region), Some(at)) => region.contains(at),
             _ => false,
         };
-        let claimed = match (*screen, pointer) {
-            (Some((grid, px)), Some(at)) if px.contains(at) => claims.holds(cell_under(at, px, grid)),
-            _ => false,
+        let cell = match (*screen, pointer) {
+            (Some((grid, px)), Some(at)) if px.contains(at) => Some(cell_under(at, px, grid)),
+            _ => None,
         };
-        let seat = Seat { page_on, chrome_on, in_page, claimed, popup: chrome_on && claims.popup, at: pointer.map(|at| at / ppp), ppp };
+        let claimed = cell.is_some_and(|cell| claims.holds(cell));
+        let context = cell.is_some_and(|cell| claims.holds_context(cell));
+        let seat = Seat { page_on, chrome_on, in_page, claimed, context, popup: chrome_on && claims.popup, at: pointer.map(|at| at / ppp), ppp };
         let mut holds = Holds { page: page.captured, chrome: chrome.captured, grid: *grid_held };
         let routed = route_both(raw, seat, &mut holds);
         (page.captured, chrome.captured, *grid_held) = (holds.page, holds.chrome, holds.grid);
@@ -460,10 +474,10 @@ impl Panel {
     /// it ([`Part`]), and how long until a tooltip's dwell ends, if one is
     /// waiting ([`chrome_repaint`]); a primitive in none of the parts is cut
     /// out of `every`, the safe side. From this pass to the next, a primary
-    /// press on the cells `claims` holds is the chrome's ([`Panel::route`]).
-    /// The paint waits on the board for the post-processor, after the
-    /// page's. None before there is a window, when the face draws the
-    /// chrome in cells.
+    /// press on the cells `claims` holds is the chrome's, and so is a
+    /// secondary one on those it holds for one ([`Panel::route`]). The paint
+    /// waits on the board for the post-processor, after the page's. None
+    /// before there is a window, when the face draws the chrome in cells.
     pub(crate) fn show_chrome(
         &self,
         grid: Rect,
@@ -622,8 +636,10 @@ struct Seat {
     chrome_on: bool,
     /// The pointer is inside the page's region.
     in_page: bool,
-    /// The pointer's cell is one the chrome claims.
+    /// The pointer's cell is one the chrome claims a primary press on.
     claimed: bool,
+    /// The pointer's cell is one the chrome claims a secondary press on.
+    context: bool,
     /// A chrome popup holds the pointer.
     popup: bool,
     /// The pointer, in egui's points.
@@ -657,10 +673,12 @@ struct Routed {
 ///    stays the page's, and a grid press whose release lands after a chrome
 ///    popup came up is still the grid's, so its grip or bar hears the Up.
 /// 2. A primary press is the chrome's where the chrome is on screen,
-///    nothing holds a button and the press's cell is one it claims.
+///    nothing holds a button and the press's cell is one it claims, and so
+///    is a secondary press where its cell is one it claims for one.
 /// 3. Otherwise it is the page's by the page's rules, which hears nothing
 ///    while a chrome popup holds the pointer; else the grid's.
-/// 4. A secondary or middle press and the wheel are never the chrome's.
+/// 4. A middle press and the wheel are never the chrome's; a secondary
+///    press only on a cell it claims for one ([`Claims::context`]).
 /// 5. A move reaches the chrome unless the page or the grid holds a button
 ///    (the chrome heard the pointer go at that press, and hears where it
 ///    rests at the release that lets go of the hold), and the page as its
@@ -689,7 +707,12 @@ fn route_both(raw: &Raw, seat: Seat, holds: &mut Holds) -> Routed {
                 return out;
             }
             let free = holds.page.is_none() && holds.grid.is_none();
-            if *down && pressed == egui::PointerButton::Primary && free && seat.chrome_on && seat.claimed {
+            let takes = match pressed {
+                egui::PointerButton::Primary => seat.claimed,
+                egui::PointerButton::Secondary => seat.context,
+                _ => false,
+            };
+            if *down && takes && free && seat.chrome_on {
                 if let Some(pos) = seat.at {
                     holds.chrome = Some(pressed);
                     out.chrome = vec![egui::Event::PointerButton { pos, button: pressed, pressed: true, modifiers: egui::Modifiers::default() }];
@@ -1637,9 +1660,10 @@ mod tests {
     // ── The two layers ──────────────────────────────────────────────────
 
     /// The pointer on screen with both layers up, inside the page's region
-    /// or not, on a cell the chrome claims or not.
+    /// or not, on a cell the chrome claims a primary press on or not, and
+    /// none it claims a secondary one on.
     fn seat(in_page: bool, claimed: bool) -> Seat {
-        Seat { page_on: true, chrome_on: true, in_page, claimed, popup: false, at: Some(pos2(40.0, 30.0)), ppp: PPP }
+        Seat { page_on: true, chrome_on: true, in_page, claimed, context: false, popup: false, at: Some(pos2(40.0, 30.0)), ppp: PPP }
     }
 
     fn right(down: bool) -> Raw {
@@ -1704,9 +1728,118 @@ mod tests {
         assert!(next.ours && pressed_by(&next.chrome), "free again: {next:?}");
     }
 
-    /// The chrome never takes a secondary or middle press nor the wheel,
-    /// claimed cell or not: they go where they went before. While a popup
-    /// holds the pointer the page hears none of them, nor the moves.
+    /// A right press on a cell the chrome claims for one (the Library frame's,
+    /// where it opens a queue item's sheet) is the chrome's alone, and so is
+    /// its release; the drag's moves are the chrome's and not the page's, the
+    /// page hears that the pointer went, and a primary press meanwhile is the
+    /// chrome's to swallow. Left to the grid, which registers nothing on the
+    /// frame's cells, the press would open nothing; were the release the
+    /// grid's, egui would hold its button down until the next press. Off
+    /// screen, with another button held, or with the pointer nowhere, the
+    /// chrome takes none.
+    #[test]
+    fn a_right_press_on_a_cell_the_chrome_claims_for_one_is_the_chromes_with_its_release() {
+        // The right button's press or release alone, where the pointer is.
+        let alone = |events: &[egui::Event], down: bool| {
+            let at = pos2(40.0, 30.0);
+            matches!(events, [egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, .. }] if *pos == at && *pressed == down)
+        };
+        for claimed in [true, false] {
+            let mut holds = Holds::default();
+            let press = route_both(&right(true), Seat { context: true, ..seat(false, claimed) }, &mut holds);
+            assert!(press.ours && alone(&press.chrome, true), "{press:?}");
+            assert_eq!(holds, Holds { chrome: Some(egui::PointerButton::Secondary), ..Holds::default() });
+            assert!(matches!(press.page[..], [egui::Event::PointerGone]), "the page lets go of its hover: {press:?}");
+            let moved = route_both(&Raw::Move { x: 1.0, y: 1.0 }, seat(true, false), &mut holds);
+            assert!(!moved.ours && moved.page.is_empty() && !moved.chrome.is_empty(), "the drag is the chrome's, the grid hears it too: {moved:?}");
+            for down in [true, false] {
+                let other = route_both(&button(down), seat(true, true), &mut holds);
+                assert!(other.ours && other.page.is_empty() && other.chrome.is_empty(), "another button while it is held: {other:?}");
+            }
+            let release = route_both(&right(false), seat(true, false), &mut holds);
+            assert!(release.ours && release.page.is_empty() && alone(&release.chrome, false), "{release:?}");
+            assert_eq!(holds, Holds::default());
+        }
+        // In the page's region the claimed cell is still the chrome's; off
+        // screen, under another hold, or with the pointer nowhere, it is not.
+        let context = Seat { context: true, ..seat(true, true) };
+        let press = route_both(&right(true), context, &mut Holds::default());
+        assert!(press.ours && alone(&press.chrome, true), "{press:?}");
+        for (seat, held) in [
+            (Seat { chrome_on: false, ..context }, Holds::default()),
+            (Seat { at: None, ..context }, Holds::default()),
+            (context, Holds { grid: Some(egui::PointerButton::Primary), ..Holds::default() }),
+            (context, Holds { page: Some(egui::PointerButton::Primary), ..Holds::default() }),
+        ] {
+            let mut holds = held;
+            let press = route_both(&right(true), seat, &mut holds);
+            assert!(holds.chrome.is_none() && !pressed_by(&press.chrome), "{held:?} {seat:?}: {press:?}");
+        }
+    }
+
+    /// A right press on a cell the chrome claims for a primary press alone
+    /// is still the grid's with its release, or the page's in its region:
+    /// the strip's row, the server menu and quick config claim none, so what
+    /// they heard they hear, and the cells under them keep their sheets. The
+    /// two lists are read apart: a cell may be in either, or both, or none.
+    #[test]
+    fn a_right_press_where_the_chrome_claims_only_primary_presses_is_still_the_grids() {
+        for popup in [false, true] {
+            let at = Seat { popup, ..seat(false, true) };
+            let mut holds = Holds::default();
+            let press = route_both(&right(true), at, &mut holds);
+            assert!(!press.ours && press.page.is_empty(), "{press:?}");
+            assert!(matches!(press.chrome[..], [egui::Event::PointerGone]), "the chrome hears only that it went: {press:?}");
+            assert_eq!(holds, Holds { grid: Some(egui::PointerButton::Secondary), ..Holds::default() });
+            let release = route_both(&right(false), at, &mut holds);
+            assert!(!release.ours && matches!(release.chrome[..], [egui::Event::PointerMoved(_)]), "and where it rests: {release:?}");
+            assert_eq!(holds, Holds::default());
+        }
+        let mut holds = Holds::default();
+        let page = route_both(&right(true), seat(true, true), &mut holds);
+        assert!(page.ours && pressed_by(&page.page) && holds.page == Some(egui::PointerButton::Secondary), "in the region the page's: {page:?}");
+
+        let (strip, menu, queue) = (Rect::new(0, 0, 100, 1), Rect::new(60, 1, 30, 6), Rect::new(64, 1, 36, 23));
+        let claims = Claims { live: vec![strip, queue], context: vec![queue], popup: false };
+        for (cell, primary, secondary) in [(Position { x: 5, y: 0 }, true, false), (Position { x: 70, y: 9 }, true, true), (Position { x: 30, y: 9 }, false, false)] {
+            assert_eq!((claims.holds(cell), claims.holds_context(cell)), (primary, secondary), "{cell:?}");
+        }
+        let popup = Claims { live: vec![menu], context: Vec::new(), popup: true };
+        assert!(popup.holds(Position { x: 70, y: 2 }) && !popup.holds_context(Position { x: 70, y: 2 }));
+    }
+
+    /// The wheel over a cell the chrome claims for both buttons is still the
+    /// grid's, and so is a middle press with its release: the GUI scrolls the
+    /// queue at its columns itself. In the page's region they are the page's
+    /// as before; a wheel while the chrome holds a press is no release of it.
+    #[test]
+    fn the_wheel_over_a_cell_the_chrome_claims_for_both_is_still_the_grids() {
+        let both = Seat { context: true, ..seat(false, true) };
+        for raw in [Raw::Wheel(Wheel::Lines(1.0)), Raw::Wheel(Wheel::Pixels(12.0))] {
+            let mut holds = Holds::default();
+            let out = route_both(&raw, both, &mut holds);
+            assert!(!out.ours && out.page.is_empty() && out.chrome.is_empty(), "{raw:?} is the grid's: {out:?}");
+            assert_eq!(holds, Holds::default());
+            let out = route_both(&raw, Seat { in_page: true, ..both }, &mut holds);
+            assert!(out.ours && !out.page.is_empty() && out.chrome.is_empty(), "{raw:?} in the region the page's: {out:?}");
+            route_both(&right(true), both, &mut holds);
+            let out = route_both(&raw, both, &mut holds);
+            assert!(!out.ours && out.chrome.is_empty() && holds.chrome == Some(egui::PointerButton::Secondary), "{raw:?} while the chrome holds: {out:?}");
+        }
+        let mut holds = Holds::default();
+        let middle = |down: bool| Raw::Button { button: Button::Middle, down };
+        let press = route_both(&middle(true), both, &mut holds);
+        assert!(!press.ours && matches!(press.chrome[..], [egui::Event::PointerGone]), "{press:?}");
+        assert_eq!(holds, Holds { grid: Some(egui::PointerButton::Middle), ..Holds::default() });
+        let release = route_both(&middle(false), both, &mut holds);
+        assert!(!release.ours && matches!(release.chrome[..], [egui::Event::PointerMoved(_)]), "{release:?}");
+        assert_eq!(holds, Holds::default());
+    }
+
+    /// On a cell it claims for a primary press alone the chrome takes neither
+    /// a secondary or middle press nor the wheel: they go where they went
+    /// before. While a popup holds the pointer the page hears none of them,
+    /// nor the moves.
     #[test]
     fn the_wheel_and_other_buttons_are_never_the_chromes_and_a_popup_quiets_the_page() {
         let mut holds = Holds::default();
