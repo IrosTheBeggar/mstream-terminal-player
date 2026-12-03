@@ -1191,21 +1191,25 @@ pub(crate) fn form_button_width(ui: &Ui, label: &str) -> f32 {
 /// brighten under the pointer. `label` is drawn [`bare`] of the cells'
 /// arrows, as no board draws one on a button.
 pub(crate) fn form_button(ui: &Ui, id: Id, rect: Rect, label: &str, primary: bool, pal: &Pal) -> Response {
-    let label = bare(label);
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let hovered = response.hovered();
+    form_button_look(ui, rect, label, primary, response.hovered(), pal);
+    response
+}
+
+/// A [`form_button`]'s look at `rect`, paint only, the pointer's while
+/// `hot`: for a face that takes its presses another way ([`Gate`]).
+pub(crate) fn form_button_look(ui: &Ui, rect: Rect, label: &str, primary: bool, hot: bool, pal: &Pal) {
     let color = if primary {
-        ui.painter().rect_filled(rect, square(), if hovered { pal.accent_hot } else { pal.accent });
+        ui.painter().rect_filled(rect, square(), if hot { pal.accent_hot } else { pal.accent });
         pal.on_accent
     } else {
-        if hovered {
+        if hot {
             ui.painter().rect_filled(rect, square(), pal.raised);
         }
         ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
-        if hovered { pal.text } else { pal.dim }
+        if hot { pal.text } else { pal.dim }
     };
-    caps(ui, rect.center(), label, FORM_BUTTON_SIZE, color, rect.width(), Align2::CENTER_CENTER);
-    response
+    caps(ui, rect.center(), bare(label), FORM_BUTTON_SIZE, color, rect.width(), Align2::CENTER_CENTER);
 }
 
 /// A button that is only its icon, centred on `at`: a [`HIT`]-square
@@ -3410,18 +3414,34 @@ pub(crate) fn link_card(ui: &Ui, id: Id, rect: Rect, label: &str, focused: bool,
     response
 }
 
+/// A [`quiet_button`]'s words.
+const QUIET_SIZE: f32 = 13.0;
+
 /// A button that is only its words (the canvas's QUIET BUTTON, the cells'
 /// one-row text button), their left middle at `at`: `label` in the
 /// 13-point dim with no frame and no fill, cut with an ellipsis at `max_w`,
 /// on a target as wide as the words (no wider than `max_w`) and [`HIT`]
 /// tall; under the pointer the words in the text colour and the hand.
 pub(crate) fn quiet_button(ui: &Ui, id: Id, at: Pos2, label: &str, max_w: f32, pal: &Pal) -> Response {
-    let w = width_of(ui, label, body(13.0)).min(max_w).max(8.0);
-    let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+    let rect = quiet_rect(ui, at, label, QUIET_SIZE, HIT, max_w);
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let ink = if response.hovered() { pal.text } else { pal.dim };
-    text(ui, at, label, body(13.0), ink, max_w.max(1.0), Align2::LEFT_CENTER);
+    quiet_look(ui, at, label, QUIET_SIZE, max_w, response.hovered(), pal);
     response
+}
+
+/// The target of quiet words `size` points, their left middle at `at`: as
+/// wide as `label`, no wider than `max_w`, and `h` tall.
+pub(crate) fn quiet_rect(ui: &Ui, at: Pos2, label: &str, size: f32, h: f32, max_w: f32) -> Rect {
+    let w = width_of(ui, label, body(size)).min(max_w).max(8.0);
+    Rect::from_min_size(pos2(at.x, at.y - h / 2.0), vec2(w, h))
+}
+
+/// The look of quiet words `size` points ([`quiet_button`]'s are 13), paint
+/// only: `label` dim from `at`, its left middle, cut with an ellipsis at
+/// `max_w`, in the text colour while `hot`.
+pub(crate) fn quiet_look(ui: &Ui, at: Pos2, label: &str, size: f32, max_w: f32, hot: bool, pal: &Pal) {
+    let ink = if hot { pal.text } else { pal.dim };
+    text(ui, at, label, body(size), ink, max_w.max(1.0), Align2::LEFT_CENTER);
 }
 
 /// A page's heading, as the wizard's boards set it: the title's 28-point
@@ -3503,15 +3523,9 @@ fn kept_offset(fresh: bool, last: f32, bring: Option<Rangef>, view_h: f32) -> (f
 /// inside an edge hairline, raised under the pointer with its words in the
 /// text colour and the hand; as wide as its words ([`select_chip_width`]).
 pub(crate) fn select_chip(ui: &Ui, id: Id, at: Pos2, words: &str, pal: &Pal) -> Response {
-    let w = select_chip_width(ui, words);
-    let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+    let rect = select_chip_rect(ui, at, words);
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let hovered = response.hovered();
-    ui.painter().rect_filled(rect, square(), if hovered { pal.raised } else { pal.panel });
-    ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge), StrokeKind::Inside);
-    let ink = if hovered { pal.text } else { pal.soft };
-    chevron(ui, pos2(rect.min.x + 16.0, at.y), ink, false);
-    text(ui, pos2(rect.min.x + 30.0, at.y), words, body(13.0), ink, w, Align2::LEFT_CENTER);
+    select_chip_look(ui, rect, words, response.hovered(), false, pal);
     response
 }
 
@@ -3519,6 +3533,35 @@ pub(crate) fn select_chip(ui: &Ui, id: Id, at: Pos2, words: &str, pal: &Pal) -> 
 /// the words, and 10.
 pub(crate) fn select_chip_width(ui: &Ui, words: &str) -> f32 {
     10.0 + 12.0 + 8.0 + width_of(ui, words, body(13.0)) + 10.0
+}
+
+/// The box of a [`select_chip`] of `words`, its left middle at `at`.
+pub(crate) fn select_chip_rect(ui: &Ui, at: Pos2, words: &str) -> Rect {
+    Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(select_chip_width(ui, words), HIT))
+}
+
+/// How near a lit [`select_chip_look`]'s words come to its right edge.
+const CHIP_LIT_END: f32 = 2.0;
+
+/// A [`select_chip`]'s look in `rect`, its box ([`select_chip_rect`]), paint
+/// only: the pointer's while `hot`; while `lit` (its list hangs) its words
+/// in the accent's semibold, under the pointer or not, as a [`select_box`]'s
+/// are. The box is as wide as the words at rest, so a chip keeps its place
+/// as its list opens: the wider face takes of the room after them, and is
+/// cut with an ellipsis short of the box's edge.
+pub(crate) fn select_chip_look(ui: &Ui, rect: Rect, words: &str, hot: bool, lit: bool, pal: &Pal) {
+    ui.painter().rect_filled(rect, square(), if hot { pal.raised } else { pal.panel });
+    ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge), StrokeKind::Inside);
+    let ink = if hot { pal.text } else { pal.soft };
+    let mid = rect.center().y;
+    chevron(ui, pos2(rect.min.x + 16.0, mid), ink, false);
+    let at = pos2(rect.min.x + 30.0, mid);
+    if lit {
+        let room = (rect.max.x - CHIP_LIT_END - at.x).max(1.0);
+        text(ui, at, words, strong(13.0), pal.accent, room, Align2::LEFT_CENTER);
+    } else {
+        text(ui, at, words, body(13.0), ink, select_chip_width(ui, words), Align2::LEFT_CENTER);
+    }
 }
 
 /// The marks a sentence of a list is led by in the cells: an upside's "+"
@@ -8349,6 +8392,171 @@ mod frame_pieces {
             assert!(!inked.is_empty(), "at {scale}: drawn in the edge colour");
             let column = Rect::from_min_max(pos2(x, top), pos2(x + 1.0, bottom));
             assert!(inked.iter().all(|at| column.contains(*at)), "at {scale}: on the column from {x}, {top} to {bottom}: {inked:?}");
+        }
+    }
+
+    // The form button, the quiet button and the select chip as the kit drew
+    // them whole, before their looks came apart from their presses.
+
+    fn form_button_whole(ui: &Ui, id: Id, rect: Rect, label: &str, primary: bool, pal: &Pal) -> Response {
+        let label = bare(label);
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let hovered = response.hovered();
+        let color = if primary {
+            ui.painter().rect_filled(rect, square(), if hovered { pal.accent_hot } else { pal.accent });
+            pal.on_accent
+        } else {
+            if hovered {
+                ui.painter().rect_filled(rect, square(), pal.raised);
+            }
+            ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
+            if hovered { pal.text } else { pal.dim }
+        };
+        caps(ui, rect.center(), label, FORM_BUTTON_SIZE, color, rect.width(), Align2::CENTER_CENTER);
+        response
+    }
+
+    fn quiet_button_whole(ui: &Ui, id: Id, at: Pos2, label: &str, max_w: f32, pal: &Pal) -> Response {
+        let w = width_of(ui, label, body(13.0)).min(max_w).max(8.0);
+        let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let ink = if response.hovered() { pal.text } else { pal.dim };
+        text(ui, at, label, body(13.0), ink, max_w.max(1.0), Align2::LEFT_CENTER);
+        response
+    }
+
+    fn select_chip_whole(ui: &Ui, id: Id, at: Pos2, words: &str, pal: &Pal) -> Response {
+        let w = select_chip_width(ui, words);
+        let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let hovered = response.hovered();
+        ui.painter().rect_filled(rect, square(), if hovered { pal.raised } else { pal.panel });
+        ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge), StrokeKind::Inside);
+        let ink = if hovered { pal.text } else { pal.soft };
+        chevron(ui, pos2(rect.min.x + 16.0, at.y), ink, false);
+        text(ui, pos2(rect.min.x + 30.0, at.y), words, body(13.0), ink, w, Align2::LEFT_CENTER);
+        response
+    }
+
+    /// The words `s` a pass drew: where, and the face and the ink of their
+    /// first run.
+    fn words_in(out: &egui::FullOutput, s: &str) -> (Rect, FontId, Color32) {
+        out.shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.text() == s => {
+                    let format = &t.galley.job.sections[0].format;
+                    Some((Rect::from_min_size(t.pos, t.galley.size()), format.font_id.clone(), format.color))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{s:?} drawn"))
+    }
+
+    /// The form button, the quiet button and the select chip draw, at rest
+    /// and under the pointer, shape for shape what they drew when their
+    /// paint and their press were one, on the same target with the same
+    /// hand; and each one's look alone, told what the pointer does, draws
+    /// that too and takes nothing. Quiet words of another size stand on a
+    /// target as tall as asked and as wide as they are. Without it a page's
+    /// button and a face's, the same piece, could part by a shade or a
+    /// point.
+    #[test]
+    fn the_looks_apart_from_their_presses_draw_what_the_buttons_drew() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let id = Id::new("probe-look");
+        let (rect, at) = (Rect::from_min_size(pos2(30.5, 43.25), vec2(180.0, FORM_BUTTON_H)), pos2(30.5, 60.25));
+        let (form, quiet, chip) = ("Pick a random song ▸", "Skip for now", "Recently played");
+        type Button<'a> = Box<dyn Fn(&Ui) -> Response + 'a>;
+        type Look<'a> = Box<dyn Fn(&Ui, bool) + 'a>;
+        let mut cases: Vec<(&str, Button, Button, Look)> = Vec::new();
+        for (what, primary) in [("the primary", true), ("the form's button", false)] {
+            cases.push((
+                what,
+                Box::new(move |ui: &Ui| form_button(ui, id, rect, form, primary, pal)),
+                Box::new(move |ui: &Ui| form_button_whole(ui, id, rect, form, primary, pal)),
+                Box::new(move |ui: &Ui, hot| form_button_look(ui, rect, form, primary, hot, pal)),
+            ));
+        }
+        for (what, max_w) in [("the quiet button", 300.0), ("the quiet button, cut", 40.0)] {
+            cases.push((
+                what,
+                Box::new(move |ui: &Ui| quiet_button(ui, id, at, quiet, max_w, pal)),
+                Box::new(move |ui: &Ui| quiet_button_whole(ui, id, at, quiet, max_w, pal)),
+                Box::new(move |ui: &Ui, hot| quiet_look(ui, at, quiet, 13.0, max_w, hot, pal)),
+            ));
+        }
+        cases.push((
+            "the select chip",
+            Box::new(move |ui: &Ui| select_chip(ui, id, at, chip, pal)),
+            Box::new(move |ui: &Ui| select_chip_whole(ui, id, at, chip, pal)),
+            Box::new(move |ui: &Ui, hot| select_chip_look(ui, select_chip_rect(ui, at, chip), chip, hot, false, pal)),
+        ));
+        for (what, button, whole, look) in &cases {
+            let mut drawn = Vec::new();
+            for hot in [false, true] {
+                let pointer = if hot { pos2(40.0, 60.0) } else { pos2(390.0, 190.0) };
+                let target = Cell::new(Rect::NOTHING);
+                // Once first, so the pass after it finds the pointer on it.
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| target.set(button(ui).rect));
+                let now = rig.pass(Vec::new(), &mut |ui| target.set(button(ui).rect));
+                let on = target.get();
+                let was = rig.pass(Vec::new(), &mut |ui| target.set(whole(ui).rect));
+                assert!(now.shapes == was.shapes, "{what}, hot {hot}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                assert_eq!((on, hand_in(&now), hand_in(&was)), (target.get(), hot, hot), "{what}, hot {hot}: its target and its hand");
+                let alone = rig.pass(Vec::new(), &mut |ui| look(ui, hot));
+                assert!(alone.shapes == now.shapes, "{what}, hot {hot}: the look alone: {:?} for {:?}", alone.shapes, now.shapes);
+                let alone = rig.pass(Vec::new(), &mut |ui| look(ui, hot));
+                assert!(rig.ctx.read_response(id).is_none() && !hand_in(&alone), "{what}: the look takes nothing");
+                drawn.push(now.shapes);
+            }
+            assert!(!drawn[0].is_empty() && drawn[0] != drawn[1], "{what}: the pointer changes its look");
+        }
+
+        let got = Cell::new((Rect::NOTHING, Rect::NOTHING, 0.0));
+        let _ = rig.pass(Vec::new(), &mut |ui| {
+            got.set((quiet_rect(ui, at, "clear", 12.5, 20.0, 300.0), quiet_rect(ui, at, "clear", 12.5, 20.0, 15.0), width_of(ui, "clear", body(12.5))));
+        });
+        let (whole, cut, w) = got.get();
+        assert_eq!(whole, Rect::from_min_size(pos2(at.x, at.y - 10.0), vec2(w, 20.0)), "as wide as its words, as tall as asked");
+        assert_eq!((cut.min, cut.width()), (whole.min, 15.0), "no wider than its room");
+        for (hot, ink) in [(false, pal.dim), (true, pal.text)] {
+            let out = rig.pass(Vec::new(), &mut |ui| quiet_look(ui, at, "clear", 12.5, 300.0, hot, pal));
+            let (drawn, font, color) = words_in(&out, "clear");
+            assert_eq!((font, color), (body(12.5), ink), "hot {hot}");
+            assert!(drawn.min.x == whole.min.x && (drawn.width() - w).abs() < 0.01, "on its target: {drawn:?} in {whole:?}");
+        }
+    }
+
+    /// While its list hangs a select chip's words are in the accent's
+    /// semibold, under the pointer or not, and the chip keeps the box it had
+    /// at rest, its fill, its edge and its chevron the pointer's as ever: a
+    /// wider face takes of the room after the words and is cut before the
+    /// box's edge. A box measured anew for the semibold would grow under the
+    /// list it opens.
+    #[test]
+    fn a_lit_select_chip_wears_the_accents_semibold_inside_the_box_it_had() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        for words in ["Recently played", "Songs played last, in the house and out of it"] {
+            for hot in [false, true] {
+                let boxed = Cell::new(Rect::NOTHING);
+                let mut draw = |lit: bool| {
+                    rig.pass(Vec::new(), &mut |ui| {
+                        boxed.set(select_chip_rect(ui, pos2(24.0, 60.0), words));
+                        select_chip_look(ui, boxed.get(), words, hot, lit, &pal);
+                    })
+                };
+                let (rest, lit) = (draw(false), draw(true));
+                let ((was, plain, quiet), (now, font, ink)) = (words_in(&rest, words), words_in(&lit, words));
+                assert_eq!((plain, quiet), (body(13.0), if hot { pal.text } else { pal.soft }), "{words:?}, hot {hot}: at rest");
+                assert_eq!((font, ink), (strong(13.0), pal.accent), "{words:?}, hot {hot}: lit");
+                assert_eq!(now.min.x, was.min.x, "from where they stood");
+                assert!(now.max.x <= boxed.get().max.x - 1.0, "{words:?} inside the box's edge: {now:?} in {:?}", boxed.get());
+                let beside = |out: &egui::FullOutput| out.shapes.iter().filter(|c| !matches!(c.shape, Shape::Text(_))).cloned().collect::<Vec<_>>();
+                assert!(beside(&rest) == beside(&lit), "the fill, the edge and the chevron as ever");
+            }
         }
     }
 }
