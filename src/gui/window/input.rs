@@ -194,7 +194,7 @@ impl Grid {
     /// the pixel it falls in, and that pixel shows the texel its centre
     /// samples: `(pixel + ½) / size` of the way across. In integers, so a
     /// pixel on a cell's edge falls the way the shader's does.
-    fn cell(&self, x: f64, y: f64) -> (u16, u16) {
+    pub(super) fn cell(&self, x: f64, y: f64) -> (u16, u16) {
         let at = |px: f64, size: u32, count: u16| {
             // Every pixel past the surface's far edge is over the last cell,
             // so the pixel is held to the edge before the arithmetic: a

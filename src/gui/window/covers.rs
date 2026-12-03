@@ -6,11 +6,12 @@
 //! itself, in two halves that meet at a [`Board`]:
 //!
 //! - the drawing path's half: the window installs `Graphics::hosted` in
-//!   the App, so a cover the GUI draws — the bar's card, the wall, the
-//!   queue rows, Now Playing — is recorded on the board (its cell rect and
-//!   its art) and its cells are left blank. Everything that decides WHERE
-//!   a picture goes, the mosaic under an overlay among it, is the drawing
-//!   path the terminal walks, untouched.
+//!   the App, so a cover the GUI's cells draw — the wall, Now Playing, and
+//!   where the cells draw those too the bar's card and the queue rows; egui
+//!   has textures of its own for what it draws — is recorded on the board
+//!   (its cell rect and its art) and its cells are left blank. Everything
+//!   that decides WHERE a picture goes, the mosaic under an overlay among
+//!   it, is the drawing path the terminal walks, untouched.
 //! - the GPU's half: [`CoverPost`], the backend's post-processor. It runs
 //!   ratatui-wgpu's own text blit first, unchanged, then draws one
 //!   textured quad per recorded cover over it in the same encoder.
@@ -33,7 +34,7 @@
 //! resampled down to it on the same worker, because the textures have no
 //! mipmaps and a texture sampled much smaller than itself skips texels and
 //! shimmers as the picture moves. One art drawn at two sizes at once (the
-//! wall's tile and the queue row's) keeps a texture for each.
+//! wall's tile and the track sheet's cover) keeps a texture for each.
 //!
 //! A hard-edged picture ([`Art::is_crisp`], the pairing QR code) is drawn
 //! through a nearest-neighbour sampler and resampled by nearest neighbour,
@@ -56,17 +57,17 @@ use super::panel::{Paint, Painter};
 use crate::tui::art::Art;
 use crate::tui::graphics::PictureHost;
 
-/// How many cover textures stay on the GPU. The wall's page and the queue
-/// panel together are under twenty; this keeps a page turn back and forth
-/// from uploading again.
+/// How many cover textures stay on the GPU. The wall's page and, where the
+/// cells draw it, the queue panel together are under twenty; this keeps a
+/// page turn back and forth from uploading again.
 const KEEP: usize = 48;
 
 /// And how many bytes of them, beside [`KEEP`]: a texture is as large as
 /// the box it was decoded for, so on a large display a page of big tiles
 /// is several megabytes a cover (a 1000 px square is 4 MB), and a count
 /// alone would let 48 of those hold 190 MB of GPU memory. 64 MB is a full
-/// wall at that size plus the queue's small ones; past it the textures
-/// drawn longest ago go first. A frame's own covers are never evicted, so
+/// wall at that size and small ones beside it; past it the textures drawn
+/// longest ago go first. A frame's own covers are never evicted, so
 /// one frame that needs more than this keeps it until they leave.
 const KEEP_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -120,9 +121,9 @@ pub(crate) struct Board {
     /// post-processor (panel.rs): a lock of its own, since the pass and the
     /// covers are taken at different moments.
     panel: Mutex<Paint>,
-    /// The chrome layer's pass likewise: the GUI's own strip, bar and
-    /// popups, painted after the page's. Never stood down by an overlay;
-    /// its pass cuts itself around them.
+    /// The chrome layer's pass likewise: the GUI's own strip, the Library's
+    /// frame, the bar and popups, painted after the page's. Never stood down
+    /// by an overlay; its pass cuts itself around them.
     chrome: Mutex<Paint>,
 }
 

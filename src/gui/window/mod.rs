@@ -76,7 +76,7 @@ pub(crate) mod studio;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -278,6 +278,7 @@ pub(crate) fn run(mut face: Box<dyn Face>, instance: Option<Instance>) -> i32 {
         instance,
         restore_at: None,
         last_press: None,
+        unheard: None,
         lap,
         early,
         quit_at: None,
@@ -542,6 +543,9 @@ struct App {
     /// press. A press on the queue's grip that reads as the row's click
     /// shows up here.
     last_press: Option<String>,
+    /// The last of the moves egui kept for a press it holds, which the grid
+    /// hears of once the hold is over (panel.rs, `told`).
+    unheard: Option<Raw>,
     /// The startup's stopwatch (the stats lever's): it runs from the
     /// event loop's creation to the backend's first frame.
     lap: Lap,
@@ -1444,7 +1448,7 @@ impl App {
         // before the press acts.
         let press = match raw {
             Raw::Button { button, down: true } if self.script.is_some() => {
-                let (x, y) = self.translator.pointer(grid);
+                let (x, y) = self.pointer_at(grid);
                 let hit = self.face.hit_debug(ratatui::layout::Position { x, y });
                 let hit = hit.unwrap_or_else(|| "none".to_string());
                 Some(format!("{button:?} at {x},{y}, hit {hit}"))
@@ -1452,18 +1456,28 @@ impl App {
             _ => None,
         };
         // A panel on screen sees the pointer first, and keeps what lands
-        // inside it (panel.rs): the grid never hears of that press. The
-        // translator still learns where the pointer is. The dumps hear of
-        // the press all the same: what one does on the chrome comes after
-        // the next draw, so no drag has begun yet.
-        if self.panel.route(&raw) {
+        // inside it (panel.rs): the grid never hears of that press. Nor does
+        // it hear of the moves while the chrome holds one, till the hold is
+        // over: it is told the last of them then, so what the hand came to
+        // rest on lights, and until then the wheel goes by where the press
+        // came down. The dumps hear of the press all the same: what one does
+        // on the chrome comes after the next draw, so no drag has begun yet.
+        let ours = self.panel.route(&raw);
+        let moved = panel::told(&mut self.unheard, &raw, ours, self.panel.chrome_holds());
+        let mut events = moved.map(|moved| self.translator.translate(moved, grid)).unwrap_or_default();
+        if ours {
             if let Some(press) = press {
                 self.last_press = Some(format!("{press}, taken by egui"));
+            }
+            for event in events {
+                if !self.feed(event_loop, event) {
+                    return;
+                }
             }
             self.ask_redraw();
             return;
         }
-        let events = self.translator.translate(raw, grid);
+        events.extend(self.translator.translate(raw, grid));
         let mut fed = true;
         for event in events {
             if !self.feed(event_loop, event) {
@@ -1478,6 +1492,22 @@ impl App {
         if fed {
             self.ask_redraw();
         }
+    }
+
+    /// The pixel the pointer is at, for the script's dumps: the grid hears
+    /// none of its moves while egui holds a press, and the last of them
+    /// waits.
+    fn pointer_px(&self) -> (f64, f64) {
+        match self.unheard {
+            Some(Raw::Move { x, y }) => (x, y),
+            _ => self.translator.pixel(),
+        }
+    }
+
+    /// The cell it is over.
+    fn pointer_at(&self, grid: Grid) -> (u16, u16) {
+        let (x, y) = self.pointer_px();
+        grid.cell(x, y)
     }
 
     /// The grid as the backend holds it now: the whole surface and the
@@ -1696,7 +1726,8 @@ impl App {
         let grid = self.grid();
         let Some(terminal) = self.terminal.as_ref() else { return Ok(()) };
         let mut text = terminal.backend().get_text();
-        let pointer = grid.map_or((0, 0), |grid| self.translator.pointer(grid));
+        let pointer = grid.map_or((0, 0), |grid| self.pointer_at(grid));
+        let pixel = self.pointer_px();
         let surface = grid.map_or((0, 0), |grid| (grid.width, grid.height));
         // The covers this frame painted as pictures, as x,y w×h in cells,
         // and how many more it placed under something drawn over them.
@@ -1721,8 +1752,8 @@ impl App {
              held {:?}; ime {}; minimised {minimised}; covers {covers}; last press {}\n",
             pointer.0,
             pointer.1,
-            self.translator.pixel().0,
-            self.translator.pixel().1,
+            pixel.0,
+            pixel.1,
             surface.0,
             surface.1,
             if self.hand { "hand" } else { "default" },
@@ -2349,30 +2380,41 @@ fn missing_from(bytes: &[u8], wanted: &str) -> Option<String> {
     Some(wanted.chars().filter(|&ch| charmap.map(ch).is_none()).collect())
 }
 
-/// The system face behind [`SYMBOLS`], for every language: the first on
-/// the platform's list that has all of [`BEYOND_HACK`], or failing that the
-/// one that has the most. The list is the measure of a fuller symbol face,
-/// not a need: the bundled face draws those glyphs whichever this finds,
-/// and none at all leaves only a title's rarer symbols as boxes. The maps
-/// of the faces passed over are leaked too; they are a handful of small
-/// files' address space, nothing resident past the character map read.
-fn symbol_fallback() -> Option<Font<'static>> {
-    let mut best: Option<(PathBuf, &'static [u8], String)> = None;
-    for path in symbol_faces() {
-        let Some(bytes) = map_font(&path) else { continue };
-        let Some(missing) = missing_from(bytes, BEYOND_HACK) else { continue };
-        let better = best
-            .as_ref()
-            .is_none_or(|(_, _, fewest)| missing.chars().count() < fewest.chars().count());
-        if better {
-            let done = missing.is_empty();
-            best = Some((path, bytes, missing));
-            if done {
-                break;
+/// The system face behind [`SYMBOLS`], for every language, the cells' and
+/// the chrome's (panel.rs), with its path: the first on the platform's list
+/// that has all of [`BEYOND_HACK`], or failing that the one that has the
+/// most. The list is the measure of a fuller symbol face, not a need: the
+/// bundled face draws those glyphs whichever this finds, and none at all
+/// leaves only a title's rarer symbols as boxes. Looked for once for the
+/// process. The maps of the faces passed over are leaked too; they are a
+/// handful of small files' address space, nothing resident past the
+/// character map read.
+fn symbol_face() -> Option<(PathBuf, &'static [u8])> {
+    static FOUND: OnceLock<Option<(PathBuf, &'static [u8])>> = OnceLock::new();
+    let look = || {
+        let mut best: Option<(PathBuf, &'static [u8], String)> = None;
+        for path in symbol_faces() {
+            let Some(bytes) = map_font(&path) else { continue };
+            let Some(missing) = missing_from(bytes, BEYOND_HACK) else { continue };
+            let better = best
+                .as_ref()
+                .is_none_or(|(_, _, fewest)| missing.chars().count() < fewest.chars().count());
+            if better {
+                let done = missing.is_empty();
+                best = Some((path, bytes, missing));
+                if done {
+                    break;
+                }
             }
         }
-    }
-    let Some((path, bytes, _)) = best else {
+        best.map(|(path, bytes, _)| (path, bytes))
+    };
+    FOUND.get_or_init(look).clone()
+}
+
+/// [`symbol_face`] as the backend reads it.
+fn symbol_fallback() -> Option<Font<'static>> {
+    let Some((path, bytes)) = symbol_face() else {
         eprintln!("gui --window: no system symbol face; {BEYOND_HACK} from the bundled one");
         return None;
     };
