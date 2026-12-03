@@ -127,7 +127,7 @@ impl Probe {
     /// A window of `w` by `h` cells `points` across.
     fn sized(w: u16, h: u16, points: Vec2) -> Probe {
         let ctx = egui::Context::default();
-        crate::gui::window::panel::fonts(&ctx);
+        crate::gui::window::panel::fonts_for_titles(&ctx);
         studio::style_once(&ctx, &Pal::now());
         studio::dwell(&ctx);
         let cells = Cells { points: Rect::from_min_size(Pos2::ZERO, points), grid: ratatui::layout::Rect::new(0, 0, w, h), ppp: 1.0 };

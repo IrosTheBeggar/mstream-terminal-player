@@ -257,7 +257,7 @@ fn the_pass_reports_a_press_once_with_its_act_and_its_parts() {
     let mut gui = forced_gui();
     draw(&mut gui);
     let ctx = egui::Context::default();
-    crate::gui::window::panel::fonts(&ctx);
+    crate::gui::window::panel::fonts_for_titles(&ctx);
     let cells = Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 480.0)), grid: grid(), ppp: 1.0 };
     let now = gui.bar_now();
     // One pass, its runs' presses added up, the screen's facts its last
@@ -315,7 +315,7 @@ fn the_parts_stand_in_the_cells_footprint_and_the_popups_hang_outside_it() {
         let grid = Rect::new(0, 0, w, h);
         let cells = Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(f32::from(w) * 8.0, f32::from(h) * 16.0)), grid, ppp: 1.0 };
         let ctx = egui::Context::default();
-        crate::gui::window::panel::fonts(&ctx);
+        crate::gui::window::panel::fonts_for_titles(&ctx);
         let parts = |gui: &mut Gui| -> Vec<Part> {
             draw_at(gui, w, h);
             let now = gui.bar_now();
@@ -354,7 +354,7 @@ fn the_hand_shows_over_a_popups_catcher_as_over_the_cells() {
     let mut gui = forced_gui();
     let cells = Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 480.0)), grid: grid(), ppp: 1.0 };
     let ctx = egui::Context::default();
-    crate::gui::window::panel::fonts(&ctx);
+    crate::gui::window::panel::fonts_for_titles(&ctx);
     // The pointer brought to `cell`, then passes enough for egui to hover
     // what it laid out in the pass before (an area's first is unseen).
     let cursor_at = |gui: &mut Gui, cell: Position| -> egui::CursorIcon {
@@ -420,7 +420,7 @@ fn every_face_draws_at_the_floor_and_wide() {
         draw_at(&mut gui, w, h);
         let grid = Rect::new(0, 0, w, h);
         let ctx = egui::Context::default();
-        crate::gui::window::panel::fonts(&ctx);
+        crate::gui::window::panel::fonts_for_titles(&ctx);
         let cells = Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(f32::from(w) * 8.0, f32::from(h) * 16.0)), grid, ppp: 2.0 };
         let now = gui.bar_now();
         for popup in [true, false] {

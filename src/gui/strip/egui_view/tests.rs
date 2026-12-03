@@ -29,7 +29,7 @@ const LOCALES: [&str; 10] = ["en", "de", "es", "fr", "it", "ja", "pl", "pt", "ru
 
 fn context() -> egui::Context {
     let ctx = egui::Context::default();
-    crate::gui::window::panel::fonts(&ctx);
+    crate::gui::window::panel::fonts_for_titles(&ctx);
     ctx
 }
 
