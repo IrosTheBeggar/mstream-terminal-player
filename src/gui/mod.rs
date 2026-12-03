@@ -215,7 +215,6 @@ pub(crate) enum Act {
     /// the window): the cells' drag is the input half's
     /// (`actions::drag_to`, `actions::drop`).
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
-    #[cfg_attr(feature = "window", allow(dead_code))] // used from the queue's grip drag drawn by egui
     QueueDragTo(usize),
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     QueueDrop,

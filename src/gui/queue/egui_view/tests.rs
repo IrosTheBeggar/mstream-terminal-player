@@ -104,12 +104,14 @@ struct Drawn {
     inked: egui::Rect,
 }
 
-/// What a pass of the face drew, what its last run gave, and the presses
-/// and the right presses its runs gave between them, as the host adds them.
+/// What a pass of the face drew, what its last run gave, and the presses,
+/// the right presses and the plain acts its runs gave between them, as the
+/// host adds them.
 struct Shot {
     out: QueueShown,
     presses: Vec<(Pos2, Act)>,
     contexts: Vec<(Pos2, Act)>,
+    plain: Vec<Act>,
     full: FullOutput,
 }
 
@@ -290,7 +292,7 @@ impl Rig {
         let pal = Pal::now();
         let (lit, since_key, again) = (self.lit, self.since_key, std::mem::take(&mut self.again));
         let live = self.live.clone().unwrap_or_else(|| vec![rect]);
-        let (mut presses, mut contexts, mut last, mut runs) = (Vec::new(), Vec::new(), None, 0);
+        let (mut presses, mut contexts, mut plain, mut last, mut runs) = (Vec::new(), Vec::new(), Vec::new(), None, 0);
         let mut full = self.ctx.run_ui(input(cells, self.time, events), |ui| {
             studio::style_once(ui.ctx(), &pal);
             studio::dwell(ui.ctx());
@@ -303,6 +305,7 @@ impl Rig {
             let out = show(&part_ui, &view, &cx);
             presses.extend(out.press.clone());
             contexts.extend(out.context.clone());
+            plain.extend(out.plain.clone());
             last = Some(out);
             runs += 1;
             if again && runs == 1 {
@@ -311,7 +314,7 @@ impl Rig {
         });
         assert_eq!(runs, if again { 2 } else { 1 }, "egui ran the pass as often as asked");
         full.textures_delta.clear();
-        Shot { out: last.expect("a run"), presses, contexts, full }
+        Shot { out: last.expect("a run"), presses, contexts, plain, full }
     }
 
     /// The pointer brought to `at`, and the pass after, which hovers what
@@ -443,7 +446,7 @@ fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() 
     let mut gui = gui_with(Vec::new());
     let shot = rig.press(&mut gui, pos2(LEFT + 60.0, 38.0));
     let alone: Vec<String> = shot.texts().into_iter().map(|d| d.words).collect();
-    assert_eq!(alone, [title.clone()], "{locale}: nothing queued");
+    assert_eq!(alone, [title.as_str()], "{locale}: nothing queued");
     assert!(shot.out.press.is_none() && shot.out.spots.is_empty() && !shot.hand(), "{locale}: nor anything to press");
     let hairlines = shot.strokes(pal.edge);
     assert!(hairlines.contains(&[pos2(LEFT, 52.5), pos2(RIGHT, 52.5)]), "{locale}: the rule under the head: {hairlines:?}");
@@ -654,6 +657,7 @@ fn the_playing_item_is_ok_and_semibold_and_a_dj_pick_wears_its_badge() {
             let shift = if badge.is_some() { 2 } else { 0 };
             let told = |y: u16, x: u16| (buffer_ok(&cells, x, y), cells[(x, y)].modifier.contains(Modifier::BOLD));
             assert_eq!(told(y, 75 + shift), (up, up), "the cells' title, playing {playing:?}");
+            assert!(badge.is_none_or(|badge| cells[(75, y)].symbol() == badge), "{badge:?}: the cells' badge");
             for line in [1, 2] {
                 let words: Vec<&Drawn> = lines[line].iter().filter(|d| d.font == body(12.5)).collect();
                 let in_cells = cell_words(&cells, 75, y + line as u16, 18).trim().to_string();
@@ -675,7 +679,12 @@ fn buffer_ok(buffer: &Buffer, x: u16, y: u16) -> bool {
 /// In every language the head's words stand whole, or cut with an ellipsis
 /// inside their places, in the face in use: the title from the panel's left,
 /// `clear` before the panel's right, each letter's ink inside the head's 20
-/// points, the CJK faces' among them.
+/// points, the CJK faces' among them. And an item's words tagged in kana,
+/// hanzi or hangul, in every script the system has a face for, stand on the
+/// UI face's own baseline on each of its lines, as its Latin letters show,
+/// at rest, playing and under the pointer, and the length stands on it too;
+/// the ink of each line is inside its own 16 points. On its fallback's
+/// baseline such a title stood points under the one beside it.
 #[test]
 fn every_language_lays_the_queue_out_in_its_own_face() {
     let Some(locale) = in_own_process(&LOCALES) else { return };
@@ -689,6 +698,29 @@ fn every_language_lays_the_queue_out_in_its_own_face() {
         let whole = if drawn.words == title { rig.measure(|ui| studio::small_caps_width(ui, &title)) } else { rig.width(&clear, body(12.5)) };
         assert_eq!(drawn.cut, whole > to - from + 0.01, "{locale}: {:?} whole, or cut where it would not fit", drawn.words);
         assert!(drawn.inked.min.y >= 28.0 && drawn.inked.max.y <= 48.0, "{locale}: {:?} inside the head: {:?}", drawn.words, drawn.inked);
+    }
+
+    // No space in them: egui counts one as missing.
+    for script in ["日本語の歌", "中文歌曲", "한국어노래"] {
+        if !rig.ruler.fonts_mut(|fonts| fonts.has_glyphs(&body(13.0), script)) {
+            continue;
+        }
+        let words = format!("{script} Vela");
+        let mut gui = gui_with(vec![track("Vela", Some("Vela"), Some("Vela")), track(&words, Some(&words), Some(&words))]);
+        for (playing, at, what) in [(None, AWAY, "at rest"), (Some(1), AWAY, "playing"), (None, on(1), "under the pointer")] {
+            gui.app.queue.current = playing;
+            let shot = rig.rest(&mut gui, at);
+            for (line, size) in [(0, 13.0), (1, 12.5), (2, 12.5)] {
+                let mid = top(1) + 16.0 * line as f32 + 8.0;
+                let baseline = rig.baseline(mid, size);
+                let drawn = shot.lines(1)[line].iter().find(|d| d.words == words).cloned().expect("the line's words");
+                assert!(near(drawn.baseline, baseline), "{locale}: {words:?} {what}, line {line}: on {baseline}: {}", drawn.baseline);
+                assert!(drawn.inked.min.y >= mid - 8.0 && drawn.inked.max.y <= mid + 8.0, "{locale}: {words:?} {what}, line {line}: its ink {:?} about {mid}", drawn.inked);
+            }
+            let length = shot.lines(1)[2].iter().find(|d| d.words == "4:12").map(|d| d.baseline);
+            assert_eq!(length.is_some(), at == AWAY, "{locale}: {what}: the length, or the remove in its place");
+            assert!(length.is_none_or(|baseline| near(baseline, rig.baseline(top(1) + 40.0, 12.5))), "{locale}: {what}: the length beside {words:?}: {length:?}");
+        }
     }
 }
 
@@ -902,6 +934,13 @@ fn a_press_is_the_items_until_its_verbs_have_come_up_and_then_theirs() {
     assert!(lit(&shot).is_empty() && shot.marks().is_empty(), "held over another item: nothing lights");
     let shot = rig.pass(&mut gui, vec![up(on(5))]);
     assert_eq!(lit(&shot), [boxed(5)], "let go over it");
+    // Over its neighbour, within a click's reach: egui says the item pressed
+    // was clicked, and hovers it alone.
+    let (foot, head) = (pos2(on(3).x, top(4) - 2.0), pos2(on(4).x, top(4) + 2.0));
+    let _ = rig.rest(&mut gui, foot);
+    let _ = rig.pass(&mut gui, vec![down(foot)]);
+    let shot = rig.pass(&mut gui, vec![moved(head), up(head)]);
+    assert_eq!(lit(&shot), [boxed(4)], "let go a few points on, over the next item: that one lights");
     let _ = rig.rest(&mut gui, grip.center());
     let shot = rig.pass(&mut gui, vec![down(grip.center())]);
     assert_eq!(shot.presses, [(grip.center(), Act::QueueGrip(3))], "a press on the grip takes hold");
@@ -1068,4 +1107,174 @@ fn slot_ids_keep_the_hover_on_the_item_under_the_pointer_after_a_wheel_notch() {
         assert_eq!(textures(&rig), before + 7, "{notch}: and a texture a slot");
         gui.act(Act::ScrollBy(List::Queue, 1));
     }
+}
+
+/// What the frame's duties do with what a pass gave, after its draw: its
+/// presses' acts, then what the held press asks for.
+fn apply(gui: &mut Gui, shot: &Shot) {
+    for act in shot.presses.iter().map(|(_, act)| act).chain(&shot.plain) {
+        let _ = gui.act(act.clone());
+    }
+}
+
+/// A grip's drag takes its item along by whole items. Over another item on
+/// view it reports that one's place, once; the item goes there, and the drag
+/// goes on from it. It counts anywhere right of the panel's rule, the thumb's
+/// side too, but lands on drawn items only: past the last of them, over the
+/// head and left of the rule it reports nothing. The place goes by points,
+/// for the items stand half a row over the cells' own, and one read by the
+/// cell would be half a row off.
+///
+/// While it lasts the dragged item alone has the hover's look, with its grip
+/// in the text colour, wherever the model put it; the hand shows, nothing
+/// else lights and no tooltip comes. The last move counts though the release
+/// comes in its pass, and a notch of the wheel under a still pointer counts
+/// as a move. A target told twice, as a pass egui runs again tells it, moves
+/// the item once. The playing item stays the one that plays.
+///
+/// With no button down, or in the pass of a press, it reports nothing: a
+/// drag whose release was lost would take its item along under a hand that
+/// holds nothing.
+#[test]
+fn a_grip_drag_moves_the_item_under_the_pointer_and_lands_only_on_drawn_items() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let cells = cells_at(100, 30);
+    let window = Window { first: 3, visible: 7, selected: None };
+    let at = geom(cells, Rect { x: 64, y: 1, width: 36, height: 24 }, Some(window), 12, 7);
+    for (y, item) in [(40.0, None), (55.9, None), (56.0, Some(3)), (103.9, Some(3)), (104.0, Some(4)), (391.9, Some(9)), (392.0, None), (399.0, None)] {
+        assert_eq!(item_at(cells, &at, window, 12, pos2(700.0, y)), item, "{y} down");
+    }
+    for (x, item) in [(527.9, None), (528.0, Some(5)), (789.0, Some(5)), (799.0, Some(5))] {
+        assert_eq!(item_at(cells, &at, window, 12, pos2(x, 160.0)), item, "{x} across");
+    }
+    assert_eq!(item_at(cells, &at, window, 5, pos2(700.0, 160.0)), None, "no such item");
+
+    let mut gui = tracks(12);
+    gui.app.queue.current = Some(0);
+    let mut rig = Rig::new(100, 30);
+    let button = |at: Pos2, pressed: bool| button(at, PointerButton::Primary, pressed);
+    let name = |gui: &Gui, i: usize| gui.app.queue.items[i].title_or_file().to_string();
+    let grip = verbs(6)[0].center();
+    let _ = rig.rest(&mut gui, grip);
+    let shot = rig.pass(&mut gui, vec![button(grip, true)]);
+    assert_eq!((&shot.presses[..], &shot.plain[..]), (&[(grip, Act::QueueGrip(6))][..], &[][..]), "the press takes hold and moves nothing");
+    apply(&mut gui, &shot);
+
+    // The dragged item's look at slot `k`, and nothing else lit.
+    let dragged = |shot: &Shot, k: usize, what: &str| {
+        assert_eq!(shot.fills(pal.raised), [(boxed(k), CornerRadius::same(3))], "{what}: raised alone");
+        assert_eq!((shot.marks().len(), shot.mark(verbs(k)[0])), (6, Some((6, 0, pal.text))), "{what}: its grip alone, in the text colour");
+        let title = shot.text("Track 06");
+        assert_eq!((title.font, title.ink), (strong(13.0), pal.text), "{what}: its title");
+        assert_eq!(shot.texts().iter().filter(|d| d.words == "4:12").count(), 7, "{what}: every length in its place");
+        assert!(shot.hand() && shot.out.tip.is_none() && shot.out.wake.is_none(), "{what}: the hand, no tooltip");
+    };
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert!(shot.plain.is_empty(), "held still");
+    dragged(&shot, 6, "held where it was");
+    for (to, place, playing, what) in [(on(2), 2, 0, "up"), (pos2(789.0, top(5) + 1.0), 5, 0, "down, over the thumb's side"), (pos2(530.0, top(0) + 47.0), 0, 1, "to the top")] {
+        let shot = rig.pass(&mut gui, vec![moved(to)]);
+        assert_eq!(shot.plain, [Act::QueueDragTo(place)], "{what}");
+        apply(&mut gui, &shot);
+        assert_eq!((name(&gui, place), gui.actions.drag, gui.app.queue.current), ("Track 06".into(), Some(place), Some(playing)), "{what}");
+        let shot = rig.pass(&mut gui, Vec::new());
+        assert!(shot.plain.is_empty(), "{what}: told once");
+        dragged(&shot, place, what);
+    }
+    for (to, what) in [(pos2(700.0, 396.0), "past the last item"), (pos2(700.0, 38.0), "on the head"), (pos2(520.0, 160.0), "left of the rule"), (on(0), "over itself")] {
+        let shot = rig.pass(&mut gui, vec![moved(to)]);
+        assert!(shot.plain.is_empty(), "{what}: lands nowhere: {:?}", shot.plain);
+        dragged(&shot, 0, what);
+    }
+
+    let _ = gui.act(Act::ScrollBy(List::Queue, 2));
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert_eq!(shot.plain, [Act::QueueDragTo(2)], "two notches of the wheel, the pointer still");
+    apply(&mut gui, &shot);
+    dragged(&rig.pass(&mut gui, Vec::new()), 0, "the third item, first on view");
+    rig.again = true;
+    let shot = rig.pass(&mut gui, vec![moved(on(3))]);
+    assert_eq!(shot.plain, [Act::QueueDragTo(5), Act::QueueDragTo(5)], "each of egui's two runs tells it");
+    apply(&mut gui, &shot);
+    assert_eq!((name(&gui, 5), gui.actions.drag), ("Track 06".into(), Some(5)), "and it is moved once");
+    let shot = rig.pass(&mut gui, vec![moved(on(1)), button(on(1), false)]);
+    assert_eq!(shot.plain, [Act::QueueDragTo(3)], "the last move, its release in the same pass");
+    apply(&mut gui, &shot);
+    let _ = gui.act(Act::QueueDrop);
+    assert_eq!(name(&gui, 3), "Track 06");
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert!(shot.plain.is_empty(), "let go");
+    assert_eq!((shot.fills(pal.raised).len(), shot.marks().len()), (1, 11), "the item under the pointer lights again");
+
+    // A drag that stands with no button down, then a press.
+    gui.actions.drag = Some(3);
+    let shot = rig.rest(&mut gui, on(6));
+    assert!(shot.plain.is_empty() && !shot.hand(), "no button down: {:?}", shot.plain);
+    let shot = rig.pass(&mut gui, vec![button(on(6), true)]);
+    assert!(shot.plain.is_empty(), "the pass of a press: {:?}", shot.plain);
+}
+
+/// While the queue overflows its thumb stands on the track beside the items,
+/// as long as the view's share of them and as far down as the view is, at
+/// rest in the kit's quiet dim. A press on the track brings the view there;
+/// held, the thumb moves it by whole items, told once each and only where
+/// the view would change, and no item it is dragged over lights. Where every
+/// item stands there is none, nor any track: the items run to the panel's
+/// right, at the opening size and wide.
+#[test]
+fn the_thumb_stands_only_on_overflow_and_moves_the_view_by_whole_items() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let (rest, held) = (pal.dim.gamma_multiply(studio::THUMB_REST), pal.accent);
+    let thumbs = |shot: &Shot| [rest, pal.dim, held].into_iter().flat_map(|color| shot.fills(color)).filter(|(rect, _)| rect.width() == 6.0).map(|(rect, _)| rect).collect::<Vec<_>>();
+    for (w, h, n) in [(100, 30, 7), (160, 50, 12), (160, 50, 13)] {
+        let mut gui = tracks(n);
+        let mut rig = Rig::new(w, h);
+        let right = f32::from(w - 1) * 8.0;
+        let shot = rig.rest(&mut gui, pos2(right - 3.0, top(1) + 24.0));
+        assert!(thumbs(&shot).is_empty(), "{n} of them at {w}×{h}: every one stands");
+        let lengths: Vec<f32> = shot.texts().into_iter().filter(|d| d.words == "4:12").map(|d| d.rect.max.x).collect();
+        assert!(lengths.len() == n - 1 && lengths.iter().all(|x| near(*x, right)), "{n} at {w}×{h}: the lengths at the panel's right: {lengths:?}");
+        assert_eq!(shot.fills(pal.raised).iter().map(|(rect, _)| rect.max.x).collect::<Vec<_>>(), [right], "{n} at {w}×{h}: an item takes the thumb's room");
+        let window = Window { first: 0, visible: n, selected: None };
+        let at = geom(rig.cells, part(&gui, rig.cells.grid), Some(window), n, super::super::fit(&gui));
+        assert_eq!((at.track, at.items_right), (None, right), "{n} at {w}×{h}: no track");
+    }
+
+    let mut gui = tracks(12);
+    let mut rig = Rig::new(100, 30);
+    let thumb = |top: f32| egui::Rect::from_min_size(pos2(786.0, top), vec2(6.0, 196.0));
+    // Seven of twelve in 336 points: 196 long, with 140 to run over five.
+    for (first, top) in [(0, 56.0), (3, 140.0), (5, 196.0)] {
+        gui.queue_view.scroll = first;
+        let shot = rig.rest(&mut gui, AWAY);
+        assert_eq!((thumbs(&shot), shot.fills(rest).len()), (vec![thumb(top)], 1), "the view from {first}, at rest");
+        assert!(shot.plain.is_empty() && shot.presses.is_empty());
+    }
+    let at = |y: f32| pos2(789.0, y);
+    let button = |at: Pos2, pressed: bool| button(at, PointerButton::Primary, pressed);
+    let _ = rig.rest(&mut gui, at(70.0));
+    let shot = rig.pass(&mut gui, vec![button(at(70.0), true)]);
+    assert_eq!(shot.presses, [(at(70.0), Act::ScrollTo(List::Queue, 0))], "a press on the track");
+    apply(&mut gui, &shot);
+    assert_eq!(gui.queue_view.scroll, 0);
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert_eq!((shot.fills(held).len(), shot.hand()), (1, true), "held, in the accent, with the hand");
+    let _ = rig.pass(&mut gui, vec![button(at(70.0), false)]);
+
+    let _ = rig.rest(&mut gui, at(100.0));
+    let shot = rig.pass(&mut gui, vec![button(at(100.0), true)]);
+    assert!(shot.presses.is_empty() && shot.plain.is_empty(), "a press on the thumb takes hold of it");
+    for (y, first, what) in [(128.0, Some(1), "an item's way down"), (130.0, None, "within it"), (216.0, Some(4), "three more"), (900.0, Some(5), "past the foot"), (900.0, None, "no further")] {
+        let shot = rig.pass(&mut gui, vec![moved(pos2(700.0, y))]);
+        let told: Vec<Act> = first.map(|first| Act::ScrollTo(List::Queue, first)).into_iter().collect();
+        assert_eq!(shot.plain, told, "{what}");
+        assert!(shot.fills(pal.raised).is_empty() && shot.marks().is_empty(), "{what}: no item lights under it");
+        apply(&mut gui, &shot);
+        assert!(rig.pass(&mut gui, Vec::new()).plain.is_empty(), "{what}: held still, nothing");
+    }
+    let _ = rig.pass(&mut gui, vec![button(pos2(700.0, 380.0), false)]);
+    let shot = rig.pass(&mut gui, vec![moved(pos2(700.0, 100.0))]);
+    assert!(shot.plain.is_empty() && gui.queue_view.scroll == 5, "let go");
 }

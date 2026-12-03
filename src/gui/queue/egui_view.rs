@@ -1,29 +1,37 @@
 //! The queue panel drawn by egui in the GUI's own window, a part of the
 //! Library's frame, which the chrome hosts (src/gui/middle.rs): the rule
 //! down its side, its head, the items on view with their covers, the verbs
-//! of the item under the pointer and the keyboard's cursor. The empty
-//! queue's words and the DJ's openers are a file of their own.
+//! of the item under the pointer, the keyboard's cursor, a grip's drag and
+//! the thumb. The empty queue's words and the DJ's openers are a file of
+//! their own.
 //!
 //! The look is the canvas's (Main's PATTERN: QUEUE PANEL, the Queue board's
-//! crops, the Wide board; decisions D8 to D10, D12 and D14). The panel
-//! stands in the cells' columns. Its head is a row 20 points tall round the
-//! cells' row 2: the title in small capitals, `clear` 12 points after it
-//! while something is queued, and at the right how many tracks there are and
-//! how long they play, which give way to `clear`. Under the head's rule come
-//! the items, as many as the cells fit. Each is the cells' three rows tall
-//! and half a row higher than the cells set it: the cover, then the title,
-//! the artist and the album on three 16-point lines, and the length at the
-//! right of the last. The playing item is told by the ok green and the
-//! semibold, as in the cells, and a DJ's pick by a dim badge before its
-//! title. The item under the pointer is raised and shows its grip, its
-//! sheet's dots and its remove; the cursor rings its item's title line.
+//! crops, the Wide board; decisions D8 to D12 and D14). The panel stands in
+//! the cells' columns. Its head is a row 20 points tall round the cells' row
+//! 2: the title in small capitals, `clear` 12 points after it while
+//! something is queued, and at the right how many tracks there are and how
+//! long they play, which give way to `clear`.
+//!
+//! Under the head's rule come the items, as many as the cells fit. Each is
+//! the cells' three rows tall and half a row higher than the cells set it:
+//! the cover, then the title, the artist and the album on three 16-point
+//! lines, and the length at the right of the last. The playing item is told
+//! by the ok green and the semibold, as in the cells, and a DJ's pick by a
+//! dim badge before its title. The item under the pointer is raised and
+//! shows its grip, its sheet's dots and its remove. The cursor rings its
+//! item's title line. A grip drags its item from place to place, and that
+//! item alone is raised. While the queue overflows a thumb stands beside
+//! the items.
 //!
 //! The model's list is the only scroll: the face draws the window it is
-//! handed (`queue::frame`) and keeps no place of its own. A press does what
-//! the cells' registry does there, on the press, and only on the cells the
-//! registry leaves the frame ([`Gate`]).
+//! handed (`queue::frame`) and keeps no place of its own, and the thumb asks
+//! the model for the item it wants first. A press does what the cells'
+//! registry does there, on the press, and only on the cells the registry
+//! leaves the frame ([`Gate`]). What a held press does as the pointer moves
+//! is reported only where it changes the model, for each act the host is
+//! handed makes it draw again at once.
 //!
-//! Every id is a slot's, an item's place on view, and never an item's. egui
+//! Every id is a slot's (an item's place on view), never an item's. egui
 //! finds what is under the pointer by the last pass's ids, so after a notch
 //! of the wheel the item that came under a still pointer lights at once. And
 //! it keeps a texture under each id for good (`studio::texture`), so a
@@ -33,14 +41,14 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use egui::{Align, Align2, Id, Pos2, Rangef, Response, Ui, Vec2, pos2, vec2};
+use egui::{Align, Align2, CursorIcon, Event, Id, PointerButton, Pos2, Rangef, Response, Ui, Vec2, pos2, vec2};
 use ratatui::layout::Rect;
 use rust_i18n::t;
 
 use super::{PANEL_W, ROW_H, TOP, Window};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{self, Gate, Icon, Pal, body, mono, strong};
-use crate::gui::{Act, bar, cover, dj};
+use crate::gui::{Act, List, bar, cover, dj};
 use crate::tui::app::Queued;
 use crate::tui::art::Art;
 
@@ -100,7 +108,6 @@ pub(crate) struct QueueView<'a> {
     /// The playing item.
     pub current: Option<usize>,
     /// The item a grip drags.
-    #[allow(dead_code)] // used from the grip's drag
     pub dragging: Option<usize>,
     /// What the empty queue offers, while it is empty.
     #[allow(dead_code)] // used from the empty queue's face
@@ -199,6 +206,21 @@ pub(crate) fn item_box(cells: Cells, geom: &Geom, k: usize) -> egui::Rect {
     egui::Rect::from_x_y_ranges(geom.panel.min.x..=geom.items_right, rows(cells, k))
 }
 
+/// The item a grip drag at `at` is over, of a queue of `len`: the one on view
+/// at that height, from the panel's rule rightward, where the cells follow
+/// a drag too. None over the head or past the last item on view: a drag
+/// there lands nowhere.
+pub(crate) fn item_at(cells: Cells, geom: &Geom, window: Window, len: usize, at: Pos2) -> Option<usize> {
+    if at.x < geom.rule_x {
+        return None;
+    }
+    let k = (0..window.visible).find(|k| {
+        let rows = rows(cells, *k);
+        rows.min <= at.y && at.y < rows.max
+    })?;
+    Some(window.first + k).filter(|index| *index < len)
+}
+
 /// What an item offers under the pointer: its grip and its sheet's dots at
 /// the end of its first line, its remove at the end of its last.
 #[derive(Clone, Copy)]
@@ -242,17 +264,37 @@ impl Verb {
 }
 
 /// How an item stands: whether it plays, whether the keyboard's cursor is on
-/// it, whether the pointer is.
+/// it, whether the pointer is, and whether a grip drags it.
 #[derive(Clone, Copy)]
 struct Look {
     playing: bool,
     cursor: bool,
     hot: bool,
+    dragged: bool,
+}
+
+/// Where the hand is while it holds the primary button down: the pointer's
+/// place, or in the pass that hears the release the place it let go at, so
+/// a last move that came with the release counts. None with no button down,
+/// and in the pass of a press: its act is applied first, and what the hand
+/// held before it is over.
+fn held_at(ui: &Ui) -> Option<Pos2> {
+    if studio::pass_press(ui).is_some() {
+        return None;
+    }
+    ui.input(|i| {
+        let let_go = i.events.iter().find_map(|event| match *event {
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, .. } => Some(pos),
+            _ => None,
+        });
+        let_go.or_else(|| i.pointer.latest_pos().filter(|_| i.pointer.primary_down()))
+    })
 }
 
 /// The panel on `ui`, a child over its part of the window, clipped to it,
 /// the ground painted: the rule down its side, its head and the rule under
-/// it, and the items on view. With nothing queued, the head's title alone.
+/// it, the items on view and their thumb. With nothing queued, the head's
+/// title alone.
 pub(crate) fn show(ui: &Ui, view: &QueueView, cx: &QueueCx) -> QueueShown {
     let at = geom(cx.cells, cx.part, view.window, view.items.len(), view.fit);
     let mut pen = Pen { ui, view, cx, at, out: QueueShown::default() };
@@ -263,6 +305,8 @@ pub(crate) fn show(ui: &Ui, view: &QueueView, cx: &QueueCx) -> QueueShown {
         for k in 0..window.visible {
             pen.item(window, k);
         }
+        pen.drag(window);
+        pen.thumb(window);
     }
     pen.out
 }
@@ -280,8 +324,8 @@ impl Pen<'_> {
     /// The head: the title, and while something is queued `clear` after it
     /// and the count at the panel's right, on `clear`'s baseline, its figures
     /// in the monospace. The count keeps [`COUNT_CLEAR`] from `clear`: where
-    /// it would come nearer it loses its length, and where it still would it
-    /// goes whole (D9).
+    /// it would come nearer it loses the length, and where it still would,
+    /// it is left out whole (D9).
     fn head(&mut self) {
         let (ui, pal, head) = (self.ui, self.cx.pal, self.at.head);
         let mid = head.center().y;
@@ -322,7 +366,10 @@ impl Pen<'_> {
     /// The item at slot `k` of the `window`, where the queue has one: raised
     /// under the pointer, its title line ringed under the cursor, its cover
     /// and its words, and under the pointer its verbs. A press on it plays
-    /// it, and a right press anywhere on it opens its sheet.
+    /// it, and a right press anywhere on it opens its sheet. While a grip
+    /// drags an item nothing lights under the pointer: the dragged one is
+    /// raised wherever the model has put it, and shows its grip alone, in
+    /// the text colour.
     fn item(&mut self, window: Window, k: usize) {
         let index = window.first + k;
         let Some(item) = self.view.items.get(index) else { return };
@@ -332,9 +379,13 @@ impl Pen<'_> {
         if let Some(at) = gate.context_in(ui, rect) {
             self.out.context = Some((at, Act::QueueMore(index)));
         }
-        let hot = self.view.dragging.is_none() && (gate.over(response.as_ref()) || self.on_verb(k));
-        let look = Look { playing: self.view.current == Some(index), cursor: window.selected == Some(index), hot };
-        if look.hot {
+        let look = Look {
+            playing: self.view.current == Some(index),
+            cursor: window.selected == Some(index),
+            hot: self.view.dragging.is_none() && (gate.over(response.as_ref()) || self.on_verb(k)),
+            dragged: self.view.dragging == Some(index),
+        };
+        if look.hot || look.dragged {
             studio::raised_box(ui, rect, pal);
         }
         if look.cursor {
@@ -345,6 +396,8 @@ impl Pen<'_> {
         self.words(item, rect, look);
         if look.hot {
             self.verbs(rect, k, index);
+        } else if look.dragged {
+            studio::icon_look(ui, Verb::Grip.slot(rect), Icon::Grip, pal.dim, true, pal);
         }
     }
 
@@ -395,8 +448,8 @@ impl Pen<'_> {
     /// there are cut for the wider of it and the remove that takes its
     /// place, so the pointer never moves them. The playing item's title is
     /// in the ok green and the semibold, and the line under it in the green.
-    /// Under the pointer or the cursor the title is in the semibold too, cut
-    /// short of the verbs, or inside the ring.
+    /// Under the pointer, the cursor or a drag the title is in the semibold
+    /// too, cut short of the verbs, or inside the ring.
     fn words(&self, item: &Queued, rect: egui::Rect, look: Look) {
         let (ui, pal) = (self.ui, self.cx.pal);
         let (left, right) = (rect.min.x + WORDS_IN, rect.max.x);
@@ -406,12 +459,13 @@ impl Pen<'_> {
             let badge = if mark.sonic { "≈" } else { "∞" };
             x = studio::text(ui, pos2(left, mid(0)), badge, body(TITLE_SIZE), pal.dim, right - left, Align2::LEFT_CENTER).max.x + BADGE_GAP;
         }
-        let font = if look.playing || look.cursor || look.hot { strong(TITLE_SIZE) } else { body(TITLE_SIZE) };
+        let lifted = look.hot || look.dragged;
+        let font = if look.playing || look.cursor || lifted { strong(TITLE_SIZE) } else { body(TITLE_SIZE) };
         let ink = if look.playing { pal.ok } else { pal.text };
-        let end = match look {
-            Look { hot: true, .. } => Verb::Grip.slot(rect).min.x - TITLE_CLEAR,
-            Look { cursor: true, .. } => right - RING_PAD,
-            _ => right,
+        let end = match (lifted, look.cursor) {
+            (true, _) => Verb::Grip.slot(rect).min.x - TITLE_CLEAR,
+            (false, true) => right - RING_PAD,
+            (false, false) => right,
         };
         studio::text(ui, pos2(x, mid(0)), item.title_or_file(), font, ink, end - x, Align2::LEFT_CENTER);
 
@@ -428,6 +482,34 @@ impl Pen<'_> {
             let at = pos2(right, studio::mid_on(ui, baseline, TIME_SIZE));
             studio::text(ui, at, &time, mono(TIME_SIZE), pal.dim, right - left, Align2::RIGHT_CENTER);
         }
+    }
+
+    /// A grip's drag, while the model has one on: over another item on view
+    /// it asks the model to move the dragged one there, and the hand shows
+    /// throughout. It goes by the pointer's place alone. The grip that began
+    /// it was pressed in a slot where another item may stand by now, and
+    /// egui hovers nothing else while it is held.
+    fn drag(&mut self, window: Window) {
+        let (Some(from), Some(at)) = (self.view.dragging, held_at(self.ui)) else { return };
+        self.ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        let to = item_at(self.cx.cells, &self.at, window, self.view.items.len(), at);
+        if let Some(to) = to.filter(|to| *to != from) {
+            self.out.plain.push(Act::QueueDragTo(to));
+        }
+    }
+
+    /// The thumb beside the items, while the queue overflows: a press on its
+    /// track brings the view there, and held it moves the view with the hand
+    /// ([`studio::live_thumb`]).
+    fn thumb(&mut self, window: Window) {
+        let Some(track) = self.at.track else { return };
+        let (view, cx) = (self.view, self.cx);
+        let id = Id::new("library-queue-thumb");
+        let shown = studio::live_thumb(self.ui, id, track, view.items.len(), view.fit, window.first, cx.gate, cx.pal);
+        if let Some((at, first)) = shown.jump {
+            self.out.press = Some((at, Act::ScrollTo(List::Queue, first)));
+        }
+        self.out.plain.extend(shown.drag.map(|first| Act::ScrollTo(List::Queue, first)));
     }
 
     /// A control of the panel's in `rect`, whose press does `act`: sensed

@@ -5075,7 +5075,6 @@ pub(crate) fn vrule(ui: &Ui, x: f32, top: f32, bottom: f32, pal: &Pal) {
 
 /// What a pass of a [`live_thumb`] gave its face.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[allow(dead_code)] // used from commit 18
 pub(crate) struct Thumbed {
     /// The thumb, where the list has more rows than it shows.
     pub rect: Option<Rect>,
@@ -5112,7 +5111,6 @@ struct ThumbHold {
 /// Dim at [`THUMB_REST`] at rest, the dim under the pointer on its track,
 /// the accent while held, with the hand over it and while it is held. What
 /// holds it is kept under `id`, which is its own.
-#[allow(dead_code)] // used from commit 18
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn live_thumb(ui: &Ui, id: Id, track: Rect, len: usize, visible: usize, first: usize, gate: &Gate, pal: &Pal) -> Thumbed {
     if len <= visible || !track.is_positive() {
