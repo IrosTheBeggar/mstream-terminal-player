@@ -1452,8 +1452,13 @@ impl App {
         };
         // A panel on screen sees the pointer first, and keeps what lands
         // inside it (panel.rs): the grid never hears of that press. The
-        // translator still learns where the pointer is.
+        // translator still learns where the pointer is. The dumps hear of
+        // the press all the same: what one does on the chrome comes after
+        // the next draw, so no drag has begun yet.
         if self.panel.route(&raw) {
+            if let Some(press) = press {
+                self.last_press = Some(format!("{press}, taken by egui"));
+            }
             self.ask_redraw();
             return;
         }
