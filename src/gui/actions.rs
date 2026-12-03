@@ -1189,22 +1189,32 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             gui.queue_view.stow();
             gui.actions.drag = Some(index);
         }
+        Act::QueueDragTo(to) => drag_queue_to(gui, to),
+        Act::QueueDrop => drop(gui),
         _ => return false,
     }
     true
 }
 
-/// A grip drag crossing rows (clause 18).
+/// A grip drag crossing rows (clause 18), by the cell it is over.
 pub(crate) fn drag_to(gui: &mut Gui, at: Position) {
-    let Some(from) = gui.actions.drag else { return };
-    if !gui.queue_open || at.x < gui.queue_panel_x() {
+    if at.x < gui.queue_panel_x() {
         return;
     }
     let Some(to) = super::queue::row_at(gui, at.y) else { return };
-    if to != from {
-        gui.app.drag_queue_row(from, to);
-        gui.actions.drag = Some(to);
+    drag_queue_to(gui, to);
+}
+
+/// A grip drag over item `to`, whichever face says so: the dragged item
+/// takes its place and the drag goes on with it, while the grip is held,
+/// the panel is open and `to` is an item other than the one dragged.
+pub(crate) fn drag_queue_to(gui: &mut Gui, to: usize) {
+    let Some(from) = gui.actions.drag else { return };
+    if !gui.queue_open || to == from || to >= gui.app.queue.items.len() {
+        return;
     }
+    gui.app.drag_queue_row(from, to);
+    gui.actions.drag = Some(to);
 }
 
 pub(crate) fn drop(gui: &mut Gui) {
@@ -1854,6 +1864,49 @@ mod tests {
         assert_eq!(gui.app.queue.current, Some(1), "the playing row moved with its track");
         super::drop(&mut gui);
         assert!(gui.actions.drag.is_none());
+    }
+
+    /// A drag a face reports by the item it is over keeps the cells' drag's
+    /// guards: while the grip is held and the panel open it moves the
+    /// dragged item to another's place, and goes on from there; over itself,
+    /// past the last item, with the panel folded or no grip held it moves
+    /// nothing and starts nothing; its drop ends it, and a drop with none
+    /// on is none. A target told twice, as a pass egui runs again tells it,
+    /// moves the item once: without the guard the second put back the row
+    /// the first had moved.
+    #[test]
+    fn the_queue_drag_acts_keep_drag_tos_guards() {
+        let mut gui = session_gui();
+        gui.app.queue.items = ["a", "b", "c", "d"].map(|name| queued(&format!("{name}.flac"), name)).into();
+        gui.app.queue.current = Some(0);
+        let order = |gui: &Gui| -> String { gui.app.queue.items.iter().map(|item| item.title_or_file()).collect() };
+
+        gui.act(Act::QueueDragTo(2));
+        assert_eq!((order(&gui).as_str(), gui.actions.drag), ("abcd", None), "no grip held");
+        gui.act(Act::QueueDrop);
+        assert_eq!(gui.actions.drag, None);
+
+        gui.act(Act::QueueGrip(3));
+        for (to, what) in [(3, "over itself"), (4, "past the last item"), (400, "far past it")] {
+            gui.act(Act::QueueDragTo(to));
+            assert_eq!((order(&gui).as_str(), gui.actions.drag), ("abcd", Some(3)), "{what}");
+        }
+        gui.queue_open = false;
+        gui.act(Act::QueueDragTo(1));
+        assert_eq!((order(&gui).as_str(), gui.actions.drag), ("abcd", Some(3)), "the panel folded");
+        gui.queue_open = true;
+
+        for _ in 0..2 {
+            gui.act(Act::QueueDragTo(1));
+            assert_eq!((order(&gui).as_str(), gui.actions.drag), ("adbc", Some(1)), "told again, moved once");
+        }
+        gui.act(Act::QueueDragTo(0));
+        assert_eq!((order(&gui).as_str(), gui.actions.drag), ("dabc", Some(0)), "and on from there");
+        assert_eq!(gui.app.queue.current, Some(1), "the playing item with its track");
+        gui.act(Act::QueueDrop);
+        assert_eq!(gui.actions.drag, None, "the drop");
+        gui.act(Act::QueueDragTo(3));
+        assert_eq!((order(&gui).as_str(), gui.actions.drag), ("dabc", None), "and no drag after it");
     }
 
     // ── The lead form (peer-recs contract §1.9; DS M3, L1–L4) ───────────

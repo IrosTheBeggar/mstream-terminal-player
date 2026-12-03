@@ -205,6 +205,16 @@ pub(crate) enum Act {
     QueueMore(usize),
     QueueGrip(usize),
     QueueClear,
+    /// The grip's drag over a queue item, and its end, as a face reports
+    /// them that finds the item itself (the queue panel drawn by egui in
+    /// the window): the cells' drag is the input half's
+    /// (`actions::drag_to`, `actions::drop`).
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    #[cfg_attr(feature = "window", allow(dead_code))] // used from the queue's grip drag drawn by egui
+    QueueDragTo(usize),
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    #[cfg_attr(feature = "window", allow(dead_code))] // used from the Library frame's duties on the chrome
+    QueueDrop,
     NowMore,
     /// The Now Playing screen's own pointer ways (now-playing contract,
     /// clauses 4–5): a tab of the view's strip, a step when the strip shows
@@ -3933,7 +3943,9 @@ impl Gui {
     /// grip whose release was lost (a terminal that drops the Up when the
     /// focus leaves mid-drag) ends at the press's cell, and a held arrow or
     /// a dragged thumb lost the same way lets go, untold, as a release
-    /// would have. True when the grip's end quit.
+    /// would have. So does a queue row dragged by its grip (track-actions
+    /// contract, clause 18): kept, the drag took the row along on the next
+    /// press-drag over the panel. True when the grip's end quit.
     fn press_lets_go(&mut self, at: Position) -> bool {
         if self.ui.gripping()
             && let Some(act) = self.ui.release_at(at)
@@ -3944,6 +3956,7 @@ impl Gui {
         if self.ui.holding_bar() {
             self.ui.release();
         }
+        actions::drop(self);
         false
     }
 
@@ -3967,11 +3980,11 @@ impl Gui {
         true
     }
 
-    /// What a left press in cells does before its hit, for a press the
-    /// window's chrome took (src/gui/chrome.rs), which the input half never
-    /// hears: everything [`input`] does there, in its order. False where the
-    /// press goes no further. No act quits at this commit, so the grip's end
-    /// cannot either.
+    /// What a press of `button` in cells does before its arm of [`input`],
+    /// for a press the window's chrome took (src/gui/chrome.rs), which the
+    /// input half never hears: everything [`input`] does there, in its
+    /// order. False where the press goes no further. No act quits at this
+    /// commit, so the grip's end cannot either.
     ///
     /// Of the page owners [`input`] asks before the GUI's surface, only the
     /// MP3 Player tab's ever takes a press on the cells the chrome claims:
@@ -3981,15 +3994,28 @@ impl Gui {
     /// them after a key began a write comes here, and stops where a press
     /// on the cells stops.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
-    pub(super) fn press_preamble(&mut self, at: Position) -> bool {
+    fn page_preamble(&mut self, at: Position, button: MouseButton) -> bool {
         admin::let_go_unseen(self);
         let _ = self.press_lets_go(at);
         let gripping = self.ui.gripping() || self.ui.holding_bar();
-        let press = event::MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: at.x, row: at.y, modifiers: KeyModifiers::NONE };
-        if !gripping && device::pointer(self, press) {
-            return false;
-        }
-        self.press_begins(at)
+        let press = event::MouseEvent { kind: MouseEventKind::Down(button), column: at.x, row: at.y, modifiers: KeyModifiers::NONE };
+        gripping || !device::pointer(self, press)
+    }
+
+    /// What a left press in cells does before its hit, for one the chrome
+    /// took ([`Gui::page_preamble`]): the press begins.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(super) fn press_preamble(&mut self, at: Position) -> bool {
+        self.page_preamble(at, MouseButton::Left) && self.press_begins(at)
+    }
+
+    /// What a right press in cells does before its hit, for one the chrome
+    /// took ([`Gui::page_preamble`]). It begins nothing, as [`input`]'s
+    /// right arm does not: the keys stay where they are.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    #[cfg_attr(feature = "window", allow(dead_code))] // used from the Library frame's duties on the chrome
+    pub(super) fn context_preamble(&mut self, at: Position) -> bool {
+        self.page_preamble(at, MouseButton::Right)
     }
 
     /// Where the queue panel begins, matched to `draw_queue`'s separator
@@ -5970,6 +5996,78 @@ mod tests {
         press_at(&mut gui, tab.x, tab.y);
         release_at(&mut gui, tab.x, tab.y);
         assert_eq!((gui.app.focus, gui.queue_view.held), (Focus::Browser, false), "as a press in cells does");
+    }
+
+    /// A right press the chrome takes begins nothing, as the input half's
+    /// begins none: wherever it lands, the keys stay with the queue, its
+    /// cursor up.
+    #[test]
+    fn a_right_press_the_chrome_takes_leaves_the_keys_where_they_are() {
+        use crate::tui::app::Focus;
+        let mut gui = browsing_gui();
+        draw(&mut gui);
+        for at in [Position { x: gui.queue_panel_x() + 2, y: 6 }, Position { x: 3, y: 0 }] {
+            gui.app.focus = Focus::Queue;
+            gui.queue_view.held = true;
+            assert!(gui.context_preamble(at));
+            assert_eq!((gui.app.focus, gui.queue_view.held), (Focus::Queue, true), "{at:?}");
+            pointer_at(&mut gui, MouseEventKind::Down(MouseButton::Right), at.x, at.y);
+            assert_eq!((gui.app.focus, gui.queue_view.held), (Focus::Queue, true), "{at:?}: as in cells");
+            gui.act(Act::SheetClose);
+        }
+    }
+
+    /// A press drops a queue drag that still stands: its release was lost
+    /// (a grip the window's chrome held as the mini player came up, whose
+    /// release no pass of the chrome's hears; a terminal that drops the Up).
+    /// Whatever its button, whichever face took it and on the mini player
+    /// too, and the press-drag after it over the queue's columns reorders
+    /// nothing: kept, the drag took its item along. The cells' own grip
+    /// drag, a press, the drag and the release, is as it was.
+    #[test]
+    fn a_press_while_a_queue_drag_stands_drops_it_first() {
+        let row = |i: usize| queue::tests::queued(&format!("{i}"), &format!("{i}"), None, None, 100.0, "http://host:3000");
+        let mut gui = queue::tests::gui_with((0..5).map(row).collect());
+        let order = |gui: &Gui| -> String { gui.app.queue.items.iter().map(|item| item.title_or_file()).collect() };
+        let (x, left, right) = (80, MouseEventKind::Down(MouseButton::Left), MouseEventKind::Down(MouseButton::Right));
+        let on = |item: u16| queue::TOP + 3 * item;
+
+        gui.ui.pointer = Some(Position { x, y: on(2) });
+        draw_buffer(&mut gui);
+        press_at(&mut gui, 93, on(2));
+        assert_eq!(gui.actions.drag, Some(2), "the grip in cells");
+        pointer_at(&mut gui, MouseEventKind::Drag(MouseButton::Left), x, on(0));
+        assert_eq!((order(&gui).as_str(), gui.actions.drag), ("20134", Some(0)), "its drag");
+        release_at(&mut gui, x, on(0));
+        assert_eq!(gui.actions.drag, None, "its release");
+
+        // The ground of the room, where a press works nothing.
+        let ground = Position { x: 40, y: 20 };
+        let drags_nothing = |gui: &mut Gui, what: &str| {
+            assert_eq!(gui.actions.drag, None, "{what}: the press dropped it");
+            pointer_at(gui, MouseEventKind::Drag(MouseButton::Left), x, on(1));
+            assert_eq!(order(gui), "20134", "{what}: the press-drag after it");
+            release_at(gui, x, on(1));
+        };
+        for (press, what) in [(left, "a press"), (right, "a right press")] {
+            gui.act(Act::QueueGrip(4));
+            pointer_at(&mut gui, press, ground.x, ground.y);
+            drags_nothing(&mut gui, what);
+        }
+        gui.act(Act::QueueGrip(4));
+        assert!(gui.press_preamble(ground));
+        drags_nothing(&mut gui, "a press the chrome took");
+        gui.act(Act::QueueGrip(4));
+        assert!(gui.context_preamble(ground));
+        drags_nothing(&mut gui, "a right press the chrome took");
+
+        // Carried into the mini player, whose columns reach the queue's of
+        // the last full frame.
+        gui.act(Act::QueueGrip(4));
+        let mut small = Terminal::new(TestBackend::new(90, 20)).unwrap();
+        small.draw(|frame| render(frame, &mut gui)).unwrap();
+        press_at(&mut gui, 2, 2);
+        drags_nothing(&mut gui, "a press on the mini player");
     }
 
     #[test]
