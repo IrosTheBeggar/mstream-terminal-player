@@ -15,10 +15,10 @@ use ratatui::style::Modifier;
 
 use super::*;
 use crate::gui::queue::tests::{gui_with, queued};
-use crate::gui::{Gui, render};
+use crate::gui::{Gui, List, render};
 use crate::kit::theme::th;
 use crate::setup::tests::{in_locale, in_own_process};
-use crate::tui::app::DjMark;
+use crate::tui::app::{DjMark, Focus};
 
 const HOME: &str = "http://host:3000";
 
@@ -104,9 +104,12 @@ struct Drawn {
     inked: egui::Rect,
 }
 
-/// What a pass of the face drew, and what its last run gave.
+/// What a pass of the face drew, what its last run gave, and the presses
+/// and the right presses its runs gave between them, as the host adds them.
 struct Shot {
     out: QueueShown,
+    presses: Vec<(Pos2, Act)>,
+    contexts: Vec<(Pos2, Act)>,
     full: FullOutput,
 }
 
@@ -156,6 +159,42 @@ impl Shot {
             let mid = top(k) + 16.0 * line as f32 + 8.0;
             texts.iter().filter(|d| (d.rect.center().y - mid).abs() < 4.0).cloned().collect()
         })
+    }
+
+    /// The rects filled in `color`, with their corners.
+    fn fills(&self, color: Color32) -> Vec<(egui::Rect, CornerRadius)> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.fill == color && r.fill_texture_id() == egui::TextureId::default() => Some((r.rect, r.corner_radius)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The icons' dots and strokes among the items: where each stands,
+    /// whether it is a dot, and its colour.
+    fn marks(&self) -> Vec<(Pos2, bool, Color32)> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Circle(dot) => Some((dot.center, true, dot.fill)),
+                Shape::LineSegment { points, stroke } => Some((points[0] + (points[1] - points[0]) / 2.0, false, stroke.color)),
+                _ => None,
+            })
+            .filter(|(at, ..)| at.x > LEFT && at.y >= top(0))
+            .collect()
+    }
+
+    /// The icon drawn in `slot`: its dots, its strokes and their one colour.
+    fn mark(&self, slot: egui::Rect) -> Option<(usize, usize, Color32)> {
+        let marks: Vec<_> = self.marks().into_iter().filter(|(at, ..)| slot.contains(*at)).collect();
+        let (_, _, ink) = *marks.first()?;
+        assert!(marks.iter().all(|(_, _, color)| *color == ink), "one colour in {slot:?}: {marks:?}");
+        let dots = marks.iter().filter(|(_, dot, _)| *dot).count();
+        Some((dots, marks.len() - dots, ink))
     }
 
     /// The boxes stroked with `stroke`.
@@ -209,8 +248,13 @@ struct Rig {
     /// face's own would lose what its last one laid out.
     ruler: egui::Context,
     cells: Cells,
+    /// The panel's live cells, in points, where a test leaves it only some.
+    live: Option<Vec<egui::Rect>>,
+    lit: bool,
     since_key: Option<Duration>,
     time: f64,
+    /// egui runs the next pass twice.
+    again: bool,
 }
 
 impl Rig {
@@ -220,7 +264,7 @@ impl Rig {
             crate::gui::window::panel::fonts_for_titles(&ctx);
             ctx
         };
-        Rig { ctx: context(), ruler: context(), cells: cells_at(w, h), since_key: None, time: 0.0 }
+        Rig { ctx: context(), ruler: context(), cells: cells_at(w, h), live: None, lit: true, since_key: None, time: 0.0, again: false }
     }
 
     /// The next pass, with `events`, over the frame the Gui draws now: the
@@ -244,9 +288,9 @@ impl Rig {
         let part = part(gui, grid);
         let rect = cells.rect(part);
         let pal = Pal::now();
-        let since_key = self.since_key;
-        let live = [rect];
-        let mut last = None;
+        let (lit, since_key, again) = (self.lit, self.since_key, std::mem::take(&mut self.again));
+        let live = self.live.clone().unwrap_or_else(|| vec![rect]);
+        let (mut presses, mut contexts, mut last, mut runs) = (Vec::new(), Vec::new(), None, 0);
         let mut full = self.ctx.run_ui(input(cells, self.time, events), |ui| {
             studio::style_once(ui.ctx(), &pal);
             studio::dwell(ui.ctx());
@@ -254,12 +298,20 @@ impl Rig {
             let mut part_ui = ui.new_child(builder);
             part_ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             let _ = studio::begin(&part_ui);
-            let gate = Gate::of(&part_ui, &live, true);
+            let gate = Gate::of(&part_ui, &live, lit);
             let cx = QueueCx { cells, part, gate: &gate, since_key, pal: &pal };
-            last = Some(show(&part_ui, &view, &cx));
+            let out = show(&part_ui, &view, &cx);
+            presses.extend(out.press.clone());
+            contexts.extend(out.context.clone());
+            last = Some(out);
+            runs += 1;
+            if again && runs == 1 {
+                ui.ctx().request_discard("a second run");
+            }
         });
+        assert_eq!(runs, if again { 2 } else { 1 }, "egui ran the pass as often as asked");
         full.textures_delta.clear();
-        Shot { out: last.expect("a run"), full }
+        Shot { out: last.expect("a run"), presses, contexts, full }
     }
 
     /// The pointer brought to `at`, and the pass after, which hovers what
@@ -637,5 +689,383 @@ fn every_language_lays_the_queue_out_in_its_own_face() {
         let whole = if drawn.words == title { rig.measure(|ui| studio::small_caps_width(ui, &title)) } else { rig.width(&clear, body(12.5)) };
         assert_eq!(drawn.cut, whole > to - from + 0.01, "{locale}: {:?} whole, or cut where it would not fit", drawn.words);
         assert!(drawn.inked.min.y >= 28.0 && drawn.inked.max.y <= 48.0, "{locale}: {:?} inside the head: {:?}", drawn.words, drawn.inked);
+    }
+}
+
+/// The slots of the verbs of the item at slot `k`, as the canvas sets them:
+/// the grip's, the sheet's, the remove's.
+fn verbs(k: usize) -> [egui::Rect; 3] {
+    let at = |x: f32, w: f32, line: f32| egui::Rect::from_min_size(pos2(LEFT + x, top(k) + 16.0 * line), vec2(w, 16.0));
+    [at(192.0, 16.0, 0.0), at(212.0, 20.0, 0.0), at(212.0, 20.0, 2.0)]
+}
+
+/// The box of the item at slot `k` while the queue overflows.
+fn boxed(k: usize) -> egui::Rect {
+    egui::Rect::from_min_max(pos2(LEFT, top(k)), pos2(SHORT, top(k) + 48.0))
+}
+
+/// A point of the item at slot `k` that is none of its verbs': on its artist.
+fn on(k: usize) -> Pos2 {
+    pos2(WORDS + 30.0, top(k) + 24.0)
+}
+
+/// Nowhere near the panel.
+const AWAY: Pos2 = pos2(100.0, 200.0);
+
+/// What the cells' registry works at `at`, the panel drawn in cells with the
+/// pointer on `on`: a press there, and a right press.
+fn in_registry(rig: &Rig, gui: &mut Gui, at: Pos2, on: Pos2) -> (Option<Act>, Option<Act>) {
+    gui.ui.pointer = Some(rig.cells.under(on));
+    in_cells(gui, 100, 30);
+    gui.ui.pointer = None;
+    let cell = rig.cells.under(at);
+    (gui.ui.hit(cell), gui.ui.hit_context(cell))
+}
+
+/// The item under the pointer is raised, and no other. Its title is in the
+/// semibold and ends 16 points before its verbs; the rest of its words stay
+/// where they were; the hand shows. At the end of its first line it offers
+/// the grip and the sheet's dots, and at the end of its last the remove, in
+/// the length's place. Each is dim, and in the text colour while the pointer
+/// is on it; the remove is in the danger red then, and only then (ruling 5):
+/// red with its whole item, it would warn of a press that plays. The item
+/// stays lit under them, or it would blink as the pointer reached for one.
+/// After the dwell each hangs its tooltip, in words alone, the last item's
+/// over the bar's rows. Nothing of it on a face that does not light, nor on
+/// cells that are another's.
+#[test]
+fn hover_raises_the_item_and_offers_grip_more_and_remove_red_only_under_the_pointer() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let long = "A title that runs on far past the room an item has for its words";
+    let mut gui = tracks(12);
+    gui.app.queue.items[2] = track(long, Some("Juno Hale"), Some("Haze Atlas"));
+    let mut rig = Rig::new(100, 30);
+    let rest = rig.rest(&mut gui, AWAY);
+    let [grip, more, remove] = verbs(2);
+    let raised = |shot: &Shot| shot.fills(pal.raised).into_iter().map(|(rect, _)| rect).collect::<Vec<_>>();
+    assert!(raised(&rest).is_empty() && rest.marks().is_empty() && !rest.hand(), "the pointer elsewhere");
+    assert!(rest.out.wake.is_none() && rest.out.tip.is_none(), "and no pass owed");
+
+    for (at, over, what) in [
+        (pos2(LEFT + 20.0, top(2) + 24.0), None, "its cover"),
+        (on(2), None, "its words"),
+        (grip.center(), Some(grip), "its grip"),
+        (more.center(), Some(more), "its sheet's dots"),
+        (remove.center(), Some(remove), "its remove"),
+    ] {
+        let shot = rig.rest(&mut gui, at);
+        assert_eq!(shot.fills(pal.raised), [(boxed(2), CornerRadius::same(3))], "{what}: its item is raised, and no other");
+        assert!(shot.hand(), "{what}: the hand");
+        let tone = |slot: egui::Rect, lit: Color32| if over == Some(slot) { lit } else { pal.dim };
+        let marks = [(grip, 6, 0, tone(grip, pal.text)), (more, 3, 0, tone(more, pal.text)), (remove, 0, 2, tone(remove, pal.danger))];
+        assert_eq!(shot.marks().len(), 11, "{what}: the item's own and no other's: {:?}", shot.marks());
+        for (slot, dots, strokes, ink) in marks {
+            assert_eq!(shot.mark(slot), Some((dots, strokes, ink)), "{what}: in {slot:?}");
+        }
+        let title = shot.text(long);
+        assert_eq!((title.font.clone(), title.ink), (strong(13.0), pal.text), "{what}: its title");
+        assert!(title.cut && title.rect.max.x <= grip.min.x - 16.0 + 0.01, "{what}: its title short of the grip: {:?}", title.rect);
+        for words in ["Juno Hale", "Haze Atlas"] {
+            assert_eq!(shot.text(words).rect, rest.text(words).rect, "{what}: {words} where it was");
+        }
+        let lengths = |shot: &Shot| shot.texts().iter().filter(|d| d.words == "4:12").map(|d| d.rect.center().y).collect::<Vec<_>>();
+        let others: Vec<f32> = lengths(&rest).into_iter().filter(|y| !boxed(2).y_range().contains(*y)).collect();
+        assert_eq!((others.len(), lengths(&shot)), (6, others.clone()), "{what}: its own length alone gave its place");
+    }
+
+    for (k, v, words) in [(2, 0, t!("gui.queue.grip_tip")), (2, 1, t!("gui.act.more_tip")), (2, 2, t!("gui.queue.remove_tip")), (6, 2, t!("gui.queue.remove_tip"))] {
+        let slot = verbs(k)[v];
+        let _ = rig.rest(&mut gui, AWAY);
+        let shot = rig.rest(&mut gui, slot.center());
+        assert!(shot.out.tip.is_none() && !shot.has(&words), "{words}: not in the dwell");
+        assert!(shot.out.wake.is_some_and(|wake| !wake.is_zero() && wake <= crate::kit::TIP_DELAY), "{words}: its pass owed when that ends: {:?}", shot.out.wake);
+        rig.time += crate::kit::TIP_DELAY.as_secs_f64();
+        let shot = rig.pass(&mut gui, Vec::new());
+        let tip = shot.out.tip.unwrap_or_else(|| panic!("{words}: after the dwell"));
+        assert!(shot.has(&words) && shot.out.wake.is_none(), "{words}: alone, with no key after them");
+        assert!(near(tip.min.y, slot.max.y + studio::TIP_UNDER), "{words}: under its verb: {tip:?}");
+        assert!((tip.center().x - slot.center().x).abs() <= 1.0 || tip.max.x == 800.0, "{words}: centred, or pulled in at the window's edge: {tip:?}");
+        assert_eq!(tip.max.y > 400.0, k == 6, "{words}: the last item's over the bar's rows: {tip:?}");
+        assert!(rig.cells.points.contains_rect(tip), "{words}: inside the window: {tip:?}");
+    }
+
+    rig.lit = false;
+    let shot = rig.rest(&mut gui, remove.center());
+    assert!(raised(&shot).is_empty() && shot.marks().is_empty() && !shot.hand(), "a face that does not light");
+    rig.lit = true;
+    rig.live = Some(vec![egui::Rect::from_min_max(pos2(LEFT, 16.0), pos2(RIGHT, top(2) + 20.0))]);
+    let shot = rig.rest(&mut gui, remove.center());
+    assert!(raised(&shot).is_empty() && shot.marks().is_empty() && !shot.hand(), "cells that are another's");
+    let shot = rig.rest(&mut gui, more.center());
+    assert_eq!((raised(&shot), shot.mark(more)), (vec![boxed(2)], Some((3, 0, pal.text))), "and those beside them its own");
+}
+
+/// A press does what the cells' registry does at the same place of the same
+/// item, with their pointer on it. On an item's cover or any of its lines it
+/// plays it; on its verbs it takes hold of it, opens its sheet or removes
+/// it; on the head's `clear` it clears. It is reported once, on the press,
+/// where it came down, with the item's own index wherever the view is
+/// scrolled to. The release reports nothing, nor does a press beside the
+/// items. The dumps list each control with that act, a verb over its item.
+#[test]
+fn a_press_on_an_item_works_what_the_cells_registry_works_there() {
+    let _en = in_locale("en");
+    let mut gui = tracks(12);
+    let mut rig = Rig::new(100, 30);
+    for first in [0, 3, 5] {
+        gui.queue_view.scroll = first;
+        for k in [0, 1, 6] {
+            let i = first + k;
+            let [grip, more, remove] = verbs(k);
+            let line = |line: usize| pos2(WORDS + 30.0, top(k) + 16.0 * line as f32 + 8.0);
+            for (at, act) in [
+                (line(0), Act::QueueRow(i)),
+                (line(1), Act::QueueRow(i)),
+                (line(2), Act::QueueRow(i)),
+                (pos2(LEFT + 20.0, top(k) + 24.0), Act::QueueRow(i)),
+                (grip.center(), Act::QueueGrip(i)),
+                (more.center(), Act::QueueMore(i)),
+                (remove.center(), Act::QueueRemove(i)),
+            ] {
+                let shot = rig.press(&mut gui, at);
+                assert_eq!(shot.presses, [(at, act.clone())], "view from {first}, slot {k}");
+                assert!(shot.contexts.is_empty(), "no right press");
+                assert_eq!(in_registry(&rig, &mut gui, at, on(k)).0, Some(act.clone()), "view from {first}, slot {k}: the cells");
+                let listed = shot.out.spots.iter().rev().find(|(rect, _)| rect.contains(at)).map(|(_, act)| act.clone());
+                assert_eq!(listed, Some(act), "view from {first}, slot {k}: the dumps");
+            }
+        }
+    }
+    let clear = rig.pass(&mut gui, Vec::new()).text("clear").rect.center();
+    assert_eq!(rig.press(&mut gui, clear).presses, [(clear, Act::QueueClear)]);
+    assert_eq!(in_registry(&rig, &mut gui, clear, clear).0, Some(Act::QueueClear), "the cells' clear");
+    for (at, what) in [(pos2(780.0, 200.0), "beside the items"), (pos2(700.0, 52.0), "the head's rule"), (pos2(536.0, 200.0), "before the panel"), (pos2(700.0, 396.0), "under the last item")] {
+        assert!(rig.press(&mut gui, at).presses.is_empty(), "{what}");
+    }
+
+    // Held, then let go: no more than the press.
+    let at = on(2);
+    let _ = rig.rest(&mut gui, at);
+    rig.again = true;
+    assert_eq!(rig.pass(&mut gui, vec![button(at, PointerButton::Primary, true)]).presses.len(), 1, "once, though egui ran the pass again");
+    assert!(rig.pass(&mut gui, Vec::new()).presses.is_empty(), "held");
+    assert!(rig.pass(&mut gui, vec![button(at, PointerButton::Primary, false)]).presses.is_empty(), "let go");
+}
+
+/// A press belongs to the control that stood where it came down. A tap that
+/// brings the pointer with it, where a verb would come up, is the item's, as
+/// in the cells, whose registry has no verb until a frame drew one. Once the
+/// verbs are up a press on one is the verb's, even where the pointer slipped
+/// off it, or off the item, before the pass ended. Held on it, the item
+/// stays lit under its verb, and no other lights. While a button is down
+/// egui hovers the pressed verb alone: an item lit only where egui says the
+/// pointer is on it would drop its verbs in the very pass that presses one,
+/// and the press would be nobody's.
+#[test]
+fn a_press_is_the_items_until_its_verbs_have_come_up_and_then_theirs() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut gui = tracks(12);
+    let mut rig = Rig::new(100, 30);
+    let [grip, _, remove] = verbs(3);
+    let down = |at: Pos2| button(at, PointerButton::Primary, true);
+    let up = |at: Pos2| button(at, PointerButton::Primary, false);
+
+    let _ = rig.rest(&mut gui, AWAY);
+    let at = remove.center();
+    let shot = rig.pass(&mut gui, vec![moved(at), down(at), up(at)]);
+    assert_eq!(shot.presses, [(at, Act::QueueRow(3))], "a tap where the remove would come up");
+    assert_eq!(in_registry(&rig, &mut gui, at, AWAY).0, Some(Act::QueueRow(3)), "as in the cells");
+
+    let off = pos2(remove.min.x - 4.0, at.y);
+    for (to, what) in [(at, "where it came down"), (off, "slipped onto the item"), (on(5), "slipped onto another item"), (AWAY, "slipped off the panel")] {
+        for tap in [false, true] {
+            let _ = rig.rest(&mut gui, at);
+            let mut events = vec![down(at), moved(to)];
+            if tap {
+                events.push(up(to));
+            }
+            let shot = rig.pass(&mut gui, events);
+            assert_eq!(shot.presses, [(at, Act::QueueRemove(3))], "{what}, let go there {tap}");
+            let _ = rig.pass(&mut gui, if tap { Vec::new() } else { vec![up(to)] });
+        }
+    }
+
+    let _ = rig.rest(&mut gui, at);
+    let shot = rig.pass(&mut gui, vec![down(at)]);
+    let lit = |shot: &Shot| shot.fills(pal.raised).into_iter().map(|(rect, _)| rect).collect::<Vec<_>>();
+    assert_eq!((lit(&shot), shot.mark(remove)), (vec![boxed(3)], Some((0, 2, pal.danger))), "pressed: lit as it was");
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert_eq!((lit(&shot), shot.mark(remove)), (vec![boxed(3)], Some((0, 2, pal.danger))), "held there");
+    let shot = rig.rest(&mut gui, on(5));
+    assert!(lit(&shot).is_empty() && shot.marks().is_empty(), "held over another item: nothing lights");
+    let shot = rig.pass(&mut gui, vec![up(on(5))]);
+    assert_eq!(lit(&shot), [boxed(5)], "let go over it");
+    let _ = rig.rest(&mut gui, grip.center());
+    let shot = rig.pass(&mut gui, vec![down(grip.center())]);
+    assert_eq!(shot.presses, [(grip.center(), Act::QueueGrip(3))], "a press on the grip takes hold");
+    let _ = rig.pass(&mut gui, vec![up(grip.center())]);
+}
+
+/// A control that comes up under the pointer lights a pass late, since egui
+/// hovers only what its last pass laid out. The pass it comes up in asks for
+/// the next at once: for a verb under a pointer that came onto its item in
+/// one move, and for an item under one that rested where the first track is
+/// queued. Without that the remove would stay dim, its tooltip's dwell not
+/// begun, until the player next drew for a reason of its own.
+#[test]
+fn a_control_that_comes_up_under_the_pointer_asks_for_the_pass_that_lights_it() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut gui = tracks(12);
+    let mut rig = Rig::new(100, 30);
+    let [_, _, remove] = verbs(3);
+    let _ = rig.rest(&mut gui, AWAY);
+    let shot = rig.pass(&mut gui, vec![moved(remove.center())]);
+    assert_eq!((shot.mark(remove), shot.out.wake), (Some((0, 2, pal.dim)), Some(Duration::ZERO)), "come up in this pass");
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert_eq!((shot.mark(remove), shot.out.wake), (Some((0, 2, pal.danger)), Some(crate::kit::TIP_DELAY)), "lit in the next, its dwell begun");
+    let shot = rig.rest(&mut gui, on(3));
+    assert_eq!(shot.out.wake, None, "on its words, where nothing waits");
+
+    let mut gui = gui_with(Vec::new());
+    let shot = rig.rest(&mut gui, on(0));
+    assert_eq!(shot.out.wake, None, "nothing queued");
+    gui.app.queue.items.push(track("Night Drive", Some("Moon Parade"), None));
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert!(shot.fills(pal.raised).is_empty() && shot.out.wake == Some(Duration::ZERO), "the first track under the pointer");
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert_eq!((shot.fills(pal.raised).len(), shot.out.wake), (1, None), "lit on the next pass");
+}
+
+/// A right press anywhere on an item opens its sheet, as in the cells: on
+/// its cover, its words and its verbs, out to its edges. It is reported
+/// once, on the press, where it came down, and is no control's primary
+/// press. Beside the items, on the head, or on cells that are another's, it
+/// is none.
+#[test]
+fn a_right_press_anywhere_on_an_item_reports_its_sheet() {
+    let _en = in_locale("en");
+    let mut gui = tracks(12);
+    gui.queue_view.scroll = 2;
+    let mut rig = Rig::new(100, 30);
+    let right = |at: Pos2, pressed: bool| button(at, PointerButton::Secondary, pressed);
+    for k in [0, 6] {
+        let inside = boxed(k).shrink(0.5);
+        let [grip, more, remove] = verbs(k);
+        for at in [inside.min, inside.right_top(), inside.left_bottom(), inside.max, on(k), grip.center(), more.center(), remove.center()] {
+            let _ = rig.rest(&mut gui, at);
+            rig.again = true;
+            let shot = rig.pass(&mut gui, vec![right(at, true)]);
+            assert_eq!(shot.contexts, [(at, Act::QueueMore(2 + k))], "slot {k} at {at:?}, though egui ran the pass again");
+            assert!(shot.presses.is_empty(), "no primary press");
+            assert!(rig.pass(&mut gui, vec![right(at, false)]).contexts.is_empty(), "nor is its release one");
+        }
+        assert_eq!(in_registry(&rig, &mut gui, on(k), on(k)).1, Some(Act::QueueMore(2 + k)), "slot {k}: as in the cells");
+    }
+    for at in [pos2(780.0, 200.0), pos2(789.0, 200.0), pos2(700.0, 38.0), pos2(700.0, 396.0), pos2(536.0, 200.0)] {
+        let _ = rig.rest(&mut gui, at);
+        assert!(rig.pass(&mut gui, vec![right(at, true)]).contexts.is_empty(), "no item at {at:?}");
+        let _ = rig.pass(&mut gui, vec![right(at, false)]);
+    }
+    rig.live = Some(vec![egui::Rect::from_min_max(pos2(LEFT, 16.0), pos2(RIGHT, top(1)))]);
+    let _ = rig.rest(&mut gui, on(1));
+    assert!(rig.pass(&mut gui, vec![right(on(1), true)]).contexts.is_empty(), "another's cells");
+}
+
+/// The keyboard's cursor rings its item's title line: raised, from 4 points
+/// before the words to the items' end, the title in the semibold inside it,
+/// the feet of its letters too (a ring 16 points tall ran through them). The
+/// artist under it keeps its own tone (D10; the cells set the accent
+/// behind its words). It shows only while the panel has the keys and the
+/// keyboard holds the cursor. On the playing item the title stays in the ok
+/// green; under the pointer the item is raised too, and its verbs stand over
+/// the ring.
+#[test]
+fn the_cursor_rings_the_title_line_only_while_the_queue_holds_the_keys_and_the_cursor() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let long = "Gypsy jig, a title that runs on far past the room an item has for it";
+    let mut gui = tracks(12);
+    gui.app.queue.items[2] = track(long, Some("Juno Hale"), Some("Haze Atlas"));
+    gui.app.queue.state.select(Some(2));
+    let mut rig = Rig::new(100, 30);
+    let accent = Stroke::new(1.0, pal.accent);
+    let ring = egui::Rect::from_min_max(pos2(WORDS - 4.0, top(2)), pos2(SHORT, top(2) + 18.0));
+    for (focus, held) in [(Focus::Browser, false), (Focus::Browser, true), (Focus::Queue, false)] {
+        (gui.app.focus, gui.queue_view.held) = (focus, held);
+        let shot = rig.rest(&mut gui, AWAY);
+        assert!(shot.outlined(accent).is_empty() && shot.fills(pal.raised).is_empty(), "{focus:?}, held {held}: no cursor");
+        assert_eq!(shot.text(long).font, body(13.0), "{focus:?}, held {held}");
+    }
+    (gui.app.focus, gui.queue_view.held) = (Focus::Queue, true);
+    for playing in [None, Some(2)] {
+        gui.app.queue.current = playing;
+        let shot = rig.rest(&mut gui, AWAY);
+        assert_eq!(shot.outlined(accent), [ring], "round the title line");
+        assert_eq!(shot.fills(pal.raised), [(ring, CornerRadius::same(3))], "which alone is raised");
+        let title = shot.text(long);
+        let tone = if playing.is_some() { pal.ok } else { pal.text };
+        assert_eq!((title.font.clone(), title.ink), (strong(13.0), tone), "playing {playing:?}");
+        assert!(title.cut && title.rect.max.x <= SHORT - 4.0 + 0.01, "cut inside the ring: {:?}", title.rect);
+        assert!(ring.contains_rect(title.inked), "its letters' feet inside it: {:?}", title.inked);
+        let artist = shot.text("Juno Hale");
+        assert_eq!((artist.font, artist.ink), (body(12.5), if playing.is_some() { pal.ok } else { pal.dim }), "playing {playing:?}: the artist");
+    }
+    let shot = rig.rest(&mut gui, on(2));
+    assert_eq!((shot.outlined(accent), shot.marks().len()), (vec![ring], 11), "under the pointer");
+    assert!(shot.fills(pal.raised).contains(&(boxed(2), CornerRadius::same(3))));
+    let title = shot.text(long);
+    assert!(title.rect.max.x <= verbs(2)[0].min.x - 16.0 + 0.01, "its title short of the verbs: {:?}", title.rect);
+}
+
+/// The panel keeps its controls and its covers by their slots on view, never
+/// by the items. After a notch of the wheel with the pointer still, the pass
+/// that shows the new view lights the item now under the pointer, its verbs
+/// and the press among them; and the covers that scroll past leave as many
+/// textures as there are slots. egui finds what is under the pointer from
+/// the last pass's ids, and the chrome runs no second pass after a notch:
+/// kept by its item, the hover would go with the item that moved from under
+/// the pointer, and a press there would be nobody's. And it keeps a texture
+/// under each id for good, every cover of a long queue's with them.
+#[test]
+fn slot_ids_keep_the_hover_on_the_item_under_the_pointer_after_a_wheel_notch() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut gui = tracks(12);
+    let mut rig = Rig::new(100, 30);
+    let [_, _, remove] = verbs(2);
+    for (at, what) in [(on(2), "on its words"), (remove.center(), "on its remove")] {
+        gui.queue_view.scroll = 0;
+        let shot = rig.rest(&mut gui, at);
+        assert_eq!(shot.text("Track 02").font, strong(13.0), "{what}");
+        for notch in 1..=3 {
+            gui.act(Act::ScrollBy(List::Queue, 1));
+            let shot = rig.pass(&mut gui, Vec::new());
+            assert_eq!(shot.fills(pal.raised), [(boxed(2), CornerRadius::same(3))], "{what}, {notch}: the slot under the pointer");
+            let lit: Vec<String> = shot.texts().into_iter().filter(|d| d.font == strong(13.0)).map(|d| d.words).collect();
+            assert_eq!(lit, [format!("Track {:02}", 2 + notch)], "{what}, {notch}: the item there now");
+            let ink = if at == remove.center() { pal.danger } else { pal.dim };
+            assert_eq!((shot.mark(remove), shot.hand()), (Some((0, 2, ink)), true), "{what}, {notch}");
+        }
+        gui.act(Act::ScrollBy(List::Queue, 1));
+        let shot = rig.pass(&mut gui, vec![button(at, PointerButton::Primary, true)]);
+        let act = if at == remove.center() { Act::QueueRemove(6) } else { Act::QueueRow(6) };
+        assert_eq!(shot.presses, [(at, act)], "{what}: a press in the pass of a notch, on the item there now");
+        let _ = rig.pass(&mut gui, vec![button(at, PointerButton::Primary, false)]);
+    }
+
+    for (i, item) in gui.app.queue.items.iter_mut().enumerate() {
+        item.track.metadata.album_art = Some(format!("{i}.jpeg"));
+        gui.app.art.insert(format!("{i}.jpeg"), Some(picture(128)));
+    }
+    gui.queue_view.scroll = 0;
+    let textures = |rig: &Rig| rig.ctx.tex_manager().read().num_allocated();
+    let before = textures(&rig);
+    for notch in 0..=5 {
+        assert_eq!(rig.pass(&mut gui, Vec::new()).pictures().len(), 7, "{notch}: a cover a slot");
+        assert_eq!(textures(&rig), before + 7, "{notch}: and a texture a slot");
+        gui.act(Act::ScrollBy(List::Queue, 1));
     }
 }

@@ -939,10 +939,8 @@ pub(crate) enum Icon {
     Add,
     /// A row's further actions, its sheet: three dots in a line, the cells'
     /// "[⋯]".
-    #[allow(dead_code)] // used from commit 17
     More,
     /// A row's grip, to drag it by: six dots, two by three, the cells' "≡".
-    #[allow(dead_code)] // used from commit 17
     Grip,
 }
 
@@ -4990,7 +4988,6 @@ impl<'a> Gate<'a> {
     /// does (egui's `contains_pointer` stays true under a widget of the same
     /// layer). While a button is held only what its press came down on
     /// lights: a grip or a thumb dragged over the rows lights none of them.
-    #[allow(dead_code)] // used from the queue's face
     pub(crate) fn over(&self, response: Option<&Response>) -> bool {
         self.hot(response) || (!self.held && response.is_some_and(|r| r.contains_pointer() && self.on(r)))
     }
@@ -5010,7 +5007,6 @@ impl<'a> Gate<'a> {
     /// Where a secondary press of this pass came down on a live point of
     /// `rect`, the last that did: a row's right press anywhere on it, its
     /// own controls among them.
-    #[allow(dead_code)] // used from the queue's face
     pub(crate) fn context_in(&self, ui: &Ui, rect: Rect) -> Option<Pos2> {
         pass_presses_of(ui, egui::PointerButton::Secondary).into_iter().rfind(|at| within(rect, *at) && self.live_at(*at))
     }
@@ -5054,7 +5050,6 @@ pub(crate) fn icon_look(ui: &Ui, rect: Rect, icon: Icon, tone: Color32, hot: boo
 /// The pointer's look on an item of several lines (the queue's): the raised
 /// fill over `rect` with the desk's corners. A row of one line is a
 /// [`raised_row`].
-#[allow(dead_code)] // used from commit 16
 pub(crate) fn raised_box(ui: &Ui, rect: Rect, pal: &Pal) {
     ui.painter().rect_filled(rect, square(), pal.raised);
 }

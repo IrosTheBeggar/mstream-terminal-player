@@ -1,40 +1,45 @@
 //! The queue panel drawn by egui in the GUI's own window, a part of the
 //! Library's frame, which the chrome hosts (src/gui/middle.rs): the rule
-//! down its side, its head, and the items on view with their covers. The
-//! empty queue's words and the DJ's openers are a file of their own.
+//! down its side, its head, the items on view with their covers, the verbs
+//! of the item under the pointer and the keyboard's cursor. The empty
+//! queue's words and the DJ's openers are a file of their own.
 //!
 //! The look is the canvas's (Main's PATTERN: QUEUE PANEL, the Queue board's
-//! crops, the Wide board; decisions D8, D9, D12 and D14). The panel stands
-//! in the cells' columns. Its head is a row 20 points tall round the cells'
-//! row 2: the title in small capitals, `clear` 12 points after it while
-//! something is queued, and at the right how many tracks there are and how
-//! long they play, which give way to `clear`. Under the head's rule come
+//! crops, the Wide board; decisions D8 to D10, D12 and D14). The panel
+//! stands in the cells' columns. Its head is a row 20 points tall round the
+//! cells' row 2: the title in small capitals, `clear` 12 points after it
+//! while something is queued, and at the right how many tracks there are and
+//! how long they play, which give way to `clear`. Under the head's rule come
 //! the items, as many as the cells fit. Each is the cells' three rows tall
 //! and half a row higher than the cells set it: the cover, then the title,
 //! the artist and the album on three 16-point lines, and the length at the
 //! right of the last. The playing item is told by the ok green and the
 //! semibold, as in the cells, and a DJ's pick by a dim badge before its
-//! title.
+//! title. The item under the pointer is raised and shows its grip, its
+//! sheet's dots and its remove; the cursor rings its item's title line.
 //!
 //! The model's list is the only scroll: the face draws the window it is
 //! handed (`queue::frame`) and keeps no place of its own. A press does what
 //! the cells' registry does there, on the press, and only on the cells the
 //! registry leaves the frame ([`Gate`]).
 //!
-//! Every id is a slot's, an item's place on view, and never an item's: egui
-//! keeps a texture under each id for good (`studio::texture`), so a slot's
-//! next cover must take the place of its last.
+//! Every id is a slot's, an item's place on view, and never an item's. egui
+//! finds what is under the pointer by the last pass's ids, so after a notch
+//! of the wheel the item that came under a still pointer lights at once. And
+//! it keeps a texture under each id for good (`studio::texture`), so a
+//! slot's next cover must take the place of its last.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Duration;
 
-use egui::{Align, Align2, Id, Pos2, Rangef, Response, Ui, Vec2, pos2};
+use egui::{Align, Align2, Id, Pos2, Rangef, Response, Ui, Vec2, pos2, vec2};
 use ratatui::layout::Rect;
 use rust_i18n::t;
 
 use super::{PANEL_W, ROW_H, TOP, Window};
 use crate::gui::window::panel::Cells;
-use crate::gui::window::studio::{self, Gate, Pal, body, mono, strong};
+use crate::gui::window::studio::{self, Gate, Icon, Pal, body, mono, strong};
 use crate::gui::{Act, bar, cover, dj};
 use crate::tui::app::Queued;
 use crate::tui::art::Art;
@@ -75,6 +80,12 @@ const BADGE_GAP: f32 = 4.0;
 /// item's last line, and the least room between that line's words and it.
 const REMOVE_W: f32 = 20.0;
 const TAIL_GAP: f32 = 8.0;
+/// How far before the grip the title of the item under the pointer ends.
+const TITLE_CLEAR: f32 = 16.0;
+/// The cursor's ring: how far before and after the title's words it reaches,
+/// and how tall it is, two points past their line for the letters' feet.
+const RING_PAD: f32 = 4.0;
+const RING_H: f32 = 18.0;
 
 /// What the panel draws from: the model's own, none of it copied.
 pub(crate) struct QueueView<'a> {
@@ -188,6 +199,57 @@ pub(crate) fn item_box(cells: Cells, geom: &Geom, k: usize) -> egui::Rect {
     egui::Rect::from_x_y_ranges(geom.panel.min.x..=geom.items_right, rows(cells, k))
 }
 
+/// What an item offers under the pointer: its grip and its sheet's dots at
+/// the end of its first line, its remove at the end of its last.
+#[derive(Clone, Copy)]
+enum Verb {
+    Grip,
+    More,
+    Remove,
+}
+
+const VERBS: [Verb; 3] = [Verb::Grip, Verb::More, Verb::Remove];
+
+impl Verb {
+    /// What egui keeps the verb of slot `k` by.
+    fn id(self, k: usize) -> Id {
+        let name = match self {
+            Verb::Grip => "library-queue-grip",
+            Verb::More => "library-queue-more",
+            Verb::Remove => "library-queue-remove",
+        };
+        Id::new(name).with(k)
+    }
+
+    /// Where it stands in the box of its item.
+    fn slot(self, item: egui::Rect) -> egui::Rect {
+        let (from_right, w, line) = match self {
+            Verb::Grip => (40.0, 16.0, 0.0),
+            Verb::More => (20.0, 20.0, 0.0),
+            Verb::Remove => (REMOVE_W, REMOVE_W, 2.0),
+        };
+        egui::Rect::from_min_size(pos2(item.max.x - from_right, item.min.y + line * LINE), vec2(w, LINE))
+    }
+
+    /// Its icon, what a press on it does to item `index`, and its tooltip.
+    fn works(self, index: usize) -> (Icon, Act, Cow<'static, str>) {
+        match self {
+            Verb::Grip => (Icon::Grip, Act::QueueGrip(index), t!("gui.queue.grip_tip")),
+            Verb::More => (Icon::More, Act::QueueMore(index), t!("gui.act.more_tip")),
+            Verb::Remove => (Icon::Remove, Act::QueueRemove(index), t!("gui.queue.remove_tip")),
+        }
+    }
+}
+
+/// How an item stands: whether it plays, whether the keyboard's cursor is on
+/// it, whether the pointer is.
+#[derive(Clone, Copy)]
+struct Look {
+    playing: bool,
+    cursor: bool,
+    hot: bool,
+}
+
 /// The panel on `ui`, a child over its part of the window, clipped to it,
 /// the ground painted: the rule down its side, its head and the rule under
 /// it, and the items on view. With nothing queued, the head's title alone.
@@ -257,14 +319,61 @@ impl Pen<'_> {
         }
     }
 
-    /// The item at slot `k` of the `window`, where the queue has one: its
-    /// cover and its words.
+    /// The item at slot `k` of the `window`, where the queue has one: raised
+    /// under the pointer, its title line ringed under the cursor, its cover
+    /// and its words, and under the pointer its verbs. A press on it plays
+    /// it, and a right press anywhere on it opens its sheet.
     fn item(&mut self, window: Window, k: usize) {
         let index = window.first + k;
         let Some(item) = self.view.items.get(index) else { return };
+        let (ui, gate, pal) = (self.ui, self.cx.gate, self.cx.pal);
         let rect = item_box(self.cx.cells, &self.at, k);
+        let response = self.control(rect, Id::new("library-queue-item").with(k), Act::QueueRow(index));
+        if let Some(at) = gate.context_in(ui, rect) {
+            self.out.context = Some((at, Act::QueueMore(index)));
+        }
+        let hot = self.view.dragging.is_none() && (gate.over(response.as_ref()) || self.on_verb(k));
+        let look = Look { playing: self.view.current == Some(index), cursor: window.selected == Some(index), hot };
+        if look.hot {
+            studio::raised_box(ui, rect, pal);
+        }
+        if look.cursor {
+            let from = pos2(rect.min.x + WORDS_IN - RING_PAD, rect.min.y);
+            studio::cursor_look(ui, egui::Rect::from_min_max(from, pos2(rect.max.x, rect.min.y + RING_H)), pal);
+        }
         self.cover(item, rect, k);
-        self.words(item, rect, self.view.current == Some(index));
+        self.words(item, rect, look);
+        if look.hot {
+            self.verbs(rect, k, index);
+        }
+    }
+
+    /// Whether the pointer, or this pass's press, is on a verb the last pass
+    /// drew in slot `k`. egui hovers a pressed verb alone, not the item under
+    /// it: an item lit by [`Gate::over`] only would drop its verbs in the
+    /// very pass that presses one, and the press would be nobody's.
+    fn on_verb(&self, k: usize) -> bool {
+        VERBS.iter().any(|verb| {
+            let stood = self.ui.ctx().read_response(verb.id(k));
+            self.cx.gate.hot(stood.as_ref()) || self.cx.gate.took(self.ui, stood.as_ref()).is_some()
+        })
+    }
+
+    /// The verbs of item `index` at slot `k`, in its box `rect`: each dim,
+    /// and in the text colour while the pointer is on it, or the danger red
+    /// for the remove, with its tooltip after the dwell.
+    fn verbs(&mut self, rect: egui::Rect, k: usize, index: usize) {
+        let (ui, pal) = (self.ui, self.cx.pal);
+        for verb in VERBS {
+            let (icon, act, words) = verb.works(index);
+            let slot = verb.slot(rect);
+            let response = self.control(slot, verb.id(k), act);
+            let hot = self.cx.gate.hot(response.as_ref());
+            studio::icon_look(ui, slot, icon, pal.dim, hot, pal);
+            if let Some(response) = response.filter(|_| hot) {
+                self.tip(&response, &words);
+            }
+        }
     }
 
     /// An item's cover, in the texture of slot `k`; until it is decoded, or
@@ -284,9 +393,11 @@ impl Pen<'_> {
     /// where the track has one, so a missing one lets the other rise. At the
     /// right of the last line the length, on that line's baseline; the words
     /// there are cut for the wider of it and the remove that takes its
-    /// place, so the pointer never moves them. The `playing` item's title is
+    /// place, so the pointer never moves them. The playing item's title is
     /// in the ok green and the semibold, and the line under it in the green.
-    fn words(&self, item: &Queued, rect: egui::Rect, playing: bool) {
+    /// Under the pointer or the cursor the title is in the semibold too, cut
+    /// short of the verbs, or inside the ring.
+    fn words(&self, item: &Queued, rect: egui::Rect, look: Look) {
         let (ui, pal) = (self.ui, self.cx.pal);
         let (left, right) = (rect.min.x + WORDS_IN, rect.max.x);
         let mid = |line: usize| rect.min.y + LINE * (line as f32 + 0.5);
@@ -295,18 +406,24 @@ impl Pen<'_> {
             let badge = if mark.sonic { "≈" } else { "∞" };
             x = studio::text(ui, pos2(left, mid(0)), badge, body(TITLE_SIZE), pal.dim, right - left, Align2::LEFT_CENTER).max.x + BADGE_GAP;
         }
-        let (font, ink) = if playing { (strong(TITLE_SIZE), pal.ok) } else { (body(TITLE_SIZE), pal.text) };
-        studio::text(ui, pos2(x, mid(0)), item.title_or_file(), font, ink, right - x, Align2::LEFT_CENTER);
+        let font = if look.playing || look.cursor || look.hot { strong(TITLE_SIZE) } else { body(TITLE_SIZE) };
+        let ink = if look.playing { pal.ok } else { pal.text };
+        let end = match look {
+            Look { hot: true, .. } => Verb::Grip.slot(rect).min.x - TITLE_CLEAR,
+            Look { cursor: true, .. } => right - RING_PAD,
+            _ => right,
+        };
+        studio::text(ui, pos2(x, mid(0)), item.title_or_file(), font, ink, end - x, Align2::LEFT_CENTER);
 
         let time = item.metadata.duration.map(bar::fmt_time).unwrap_or_default();
         let tail = studio::width_of(ui, &time, mono(TIME_SIZE)).max(REMOVE_W) + TAIL_GAP;
         let subs = [item.metadata.artist.as_deref(), item.metadata.album.as_deref()];
         for (line, words) in (1..).zip(subs.into_iter().flatten().filter(|words| !words.is_empty())) {
             let room = right - left - if line == 2 { tail } else { 0.0 };
-            let ink = if playing && line == 1 { pal.ok } else { pal.dim };
+            let ink = if look.playing && line == 1 { pal.ok } else { pal.dim };
             studio::text(ui, pos2(left, mid(line)), words, body(SUB_SIZE), ink, room, Align2::LEFT_CENTER);
         }
-        if !time.is_empty() {
+        if !time.is_empty() && !look.hot {
             let baseline = mid(2) + studio::centred_baseline(ui, SUB_SIZE);
             let at = pos2(right, studio::mid_on(ui, baseline, TIME_SIZE));
             studio::text(ui, at, &time, mono(TIME_SIZE), pal.dim, right - left, Align2::RIGHT_CENTER);
