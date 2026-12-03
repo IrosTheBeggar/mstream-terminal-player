@@ -33,6 +33,11 @@ use crate::kit::{dim, scroll_list, table_view};
 use super::cover::{Pace, Slot};
 use super::{Act, Gui, List, bar, bright_bold, put, sel, text_button};
 
+/// The panel drawn by egui in the GUI's own window, a part of the Library's
+/// frame (src/gui/middle.rs).
+#[cfg(feature = "window")]
+pub(super) mod egui_view;
+
 /// The cover's cells: 6x3 is square at the common 10x20 font — the
 /// now-playing card's cover, so the panel and the bar agree on a size.
 const COVER_W: u16 = 6;

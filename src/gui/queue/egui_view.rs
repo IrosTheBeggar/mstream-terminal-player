@@ -1,0 +1,351 @@
+//! The queue panel drawn by egui in the GUI's own window, a part of the
+//! Library's frame, which the chrome hosts (src/gui/middle.rs): the rule
+//! down its side, its head, and the items on view with their covers. The
+//! empty queue's words and the DJ's openers are a file of their own.
+//!
+//! The look is the canvas's (Main's PATTERN: QUEUE PANEL, the Queue board's
+//! crops, the Wide board; decisions D8, D9, D12 and D14). The panel stands
+//! in the cells' columns. Its head is a row 20 points tall round the cells'
+//! row 2: the title in small capitals, `clear` 12 points after it while
+//! something is queued, and at the right how many tracks there are and how
+//! long they play, which give way to `clear`. Under the head's rule come
+//! the items, as many as the cells fit. Each is the cells' three rows tall
+//! and half a row higher than the cells set it: the cover, then the title,
+//! the artist and the album on three 16-point lines, and the length at the
+//! right of the last. The playing item is told by the ok green and the
+//! semibold, as in the cells, and a DJ's pick by a dim badge before its
+//! title.
+//!
+//! The model's list is the only scroll: the face draws the window it is
+//! handed (`queue::frame`) and keeps no place of its own. A press does what
+//! the cells' registry does there, on the press, and only on the cells the
+//! registry leaves the frame ([`Gate`]).
+//!
+//! Every id is a slot's, an item's place on view, and never an item's: egui
+//! keeps a texture under each id for good (`studio::texture`), so a slot's
+//! next cover must take the place of its last.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use egui::{Align, Align2, Id, Pos2, Rangef, Response, Ui, Vec2, pos2};
+use ratatui::layout::Rect;
+use rust_i18n::t;
+
+use super::{PANEL_W, ROW_H, TOP, Window};
+use crate::gui::window::panel::Cells;
+use crate::gui::window::studio::{self, Gate, Pal, body, mono, strong};
+use crate::gui::{Act, bar, cover, dj};
+use crate::tui::app::Queued;
+use crate::tui::art::Art;
+
+/// How far the head's row reaches over the cells' row 2, and how far under
+/// that row the head's rule stands.
+const HEAD_OVER: f32 = 4.0;
+/// How far under the top of row 3 the first item begins, half a cell row
+/// over the cells' own.
+const ITEMS_DOWN: f32 = 8.0;
+/// The room the items leave at the panel's right while the queue overflows:
+/// the thumb's 6 points and 10 before it.
+const THUMB_ROOM: f32 = 16.0;
+/// The head's `clear`: the size of its word, how tall its target stands, how
+/// far after the title it starts, and the least room between it and the
+/// count.
+const CLEAR_SIZE: f32 = 12.5;
+const CLEAR_H: f32 = 20.0;
+const CLEAR_GAP: f32 = 12.0;
+const COUNT_CLEAR: f32 = 16.0;
+/// An item's cover: its side, how far in from the item's corner it stands,
+/// and its own corners, the desk's.
+const COVER: f32 = 40.0;
+const COVER_IN: f32 = 4.0;
+const COVER_RADIUS: u8 = 3;
+/// How far past the panel's left edge an item's words start, and how tall
+/// each of its three lines is.
+const WORDS_IN: f32 = 52.0;
+const LINE: f32 = 16.0;
+/// The words' sizes: the title's, the two lines' under it, and the lengths'
+/// in the monospace.
+const TITLE_SIZE: f32 = 13.0;
+const SUB_SIZE: f32 = 12.5;
+const TIME_SIZE: f32 = 12.0;
+/// From the badge of a DJ's pick to its title.
+const BADGE_GAP: f32 = 4.0;
+/// How wide the remove is, which takes the length's place at the end of an
+/// item's last line, and the least room between that line's words and it.
+const REMOVE_W: f32 = 20.0;
+const TAIL_GAP: f32 = 8.0;
+
+/// What the panel draws from: the model's own, none of it copied.
+pub(crate) struct QueueView<'a> {
+    /// The queue, and the covers its items name, by their files.
+    pub items: &'a [Queued],
+    pub art: &'a HashMap<String, Option<Art>>,
+    /// The items on view and the keyboard's cursor (`queue::frame`); None
+    /// while the queue is empty.
+    pub window: Option<Window>,
+    /// How many items the panel holds (`queue::fit`).
+    pub fit: usize,
+    /// The playing item.
+    pub current: Option<usize>,
+    /// The item a grip drags.
+    #[allow(dead_code)] // used from the grip's drag
+    pub dragging: Option<usize>,
+    /// What the empty queue offers, while it is empty.
+    #[allow(dead_code)] // used from the empty queue's face
+    pub empty: Option<dj::EmptyQueue>,
+}
+
+/// What the face is handed besides the view.
+pub(crate) struct QueueCx<'a> {
+    /// Where the grid's cells stand in points.
+    pub cells: Cells,
+    /// The panel's part of the frame, in cells: the grid's last 36 columns,
+    /// from row 1 to the bar's top.
+    pub part: Rect,
+    /// What the pointer works of the frame this pass.
+    pub gate: &'a Gate<'a>,
+    /// The time since the last key, which hides a tooltip for the dwell.
+    pub since_key: Option<Duration>,
+    pub pal: &'a Pal,
+}
+
+/// What one run of the face did.
+#[derive(Default)]
+pub(crate) struct QueueShown {
+    /// This pass's primary press, where a control of the panel's took it,
+    /// with its act: taken on the press, as the cells take it.
+    pub press: Option<(Pos2, Act)>,
+    /// A right press of this pass on an item, with the sheet it opens.
+    pub context: Option<(Pos2, Act)>,
+    /// What a held press asks of the model as the pointer moves, each only
+    /// where it would change it.
+    pub plain: Vec<Act>,
+    /// Every control where it stands and what a press on it does, in the
+    /// order they stack, for the script's dumps.
+    pub spots: Vec<(egui::Rect, Act)>,
+    /// The tooltip's box, while one shows.
+    pub tip: Option<egui::Rect>,
+    /// How soon the host owes the next pass, where it owes one: when a
+    /// tooltip's dwell ends, or at once, after a control came up under the
+    /// pointer, which egui lights only from the pass after.
+    pub wake: Option<Duration>,
+    /// Where the empty queue's Recently played chip stands.
+    pub recent_chip: Option<egui::Rect>,
+}
+
+/// Where the panel's pieces stand, in points: its edges are the cells', the
+/// rest is measured from them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Geom {
+    /// The left edge of the rule down the panel's side.
+    pub rule_x: f32,
+    /// The panel's words and items, from the head's top to the bar's.
+    pub panel: egui::Rect,
+    /// The head's row, and the top of the rule under it.
+    pub head: egui::Rect,
+    pub head_rule_y: f32,
+    /// Where the items end: before the thumb's room while the queue
+    /// overflows, else at the panel's edge.
+    pub items_right: f32,
+    /// The thumb's track beside the items, while the queue overflows.
+    pub track: Option<egui::Rect>,
+}
+
+/// The panel's [`Geom`] in `part`, for a queue of `len` items in a panel
+/// that holds `fit`. Its columns are the cells': the words from 32 before
+/// the grid's right edge to one before it, the rule two before the words.
+pub(crate) fn geom(cells: Cells, part: Rect, window: Option<Window>, len: usize, fit: usize) -> Geom {
+    let column = |from_right: u16| cells.rect(Rect { x: part.right().saturating_sub(from_right), y: part.y, width: 1, height: 1 }).min.x;
+    let (left, right) = (column(PANEL_W), column(1));
+    // Row 2, the cells' head.
+    let row = cells.rect(Rect { x: part.x, y: cells.grid.y + TOP - 2, width: part.width, height: 1 });
+    let top = row.min.y - HEAD_OVER;
+    let overflow = window.is_some() && len > fit;
+    let track = fit.checked_sub(1).filter(|_| overflow).map(|last| {
+        egui::Rect::from_min_max(pos2(right - studio::THUMB_W, rows(cells, 0).min), pos2(right, rows(cells, last).max))
+    });
+    Geom {
+        rule_x: column(PANEL_W + 2),
+        panel: egui::Rect::from_min_max(pos2(left, top), pos2(right, cells.rect(part).max.y)),
+        head: egui::Rect::from_min_max(pos2(left, top), pos2(right, row.max.y)),
+        head_rule_y: row.max.y + HEAD_OVER,
+        items_right: if overflow { right - THUMB_ROOM } else { right },
+        track,
+    }
+}
+
+/// The top and the foot of the item at slot `k`: three of the cells' rows,
+/// from row 3 on, moved half a row down.
+fn rows(cells: Cells, k: usize) -> Rangef {
+    let y = cells.grid.y + TOP - 1 + k as u16 * ROW_H;
+    let at = cells.rect(Rect { x: cells.grid.x, y, width: cells.grid.width, height: ROW_H });
+    Rangef::new(at.min.y + ITEMS_DOWN, at.max.y + ITEMS_DOWN)
+}
+
+/// The box of the item at slot `k`.
+pub(crate) fn item_box(cells: Cells, geom: &Geom, k: usize) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(geom.panel.min.x..=geom.items_right, rows(cells, k))
+}
+
+/// The panel on `ui`, a child over its part of the window, clipped to it,
+/// the ground painted: the rule down its side, its head and the rule under
+/// it, and the items on view. With nothing queued, the head's title alone.
+pub(crate) fn show(ui: &Ui, view: &QueueView, cx: &QueueCx) -> QueueShown {
+    let at = geom(cx.cells, cx.part, view.window, view.items.len(), view.fit);
+    let mut pen = Pen { ui, view, cx, at, out: QueueShown::default() };
+    studio::vrule(ui, at.rule_x, at.panel.min.y + HEAD_OVER, at.panel.max.y, cx.pal);
+    pen.head();
+    studio::rule(ui, at.panel.min.x, at.panel.max.x, at.head_rule_y, cx.pal);
+    if let Some(window) = view.window {
+        for k in 0..window.visible {
+            pen.item(window, k);
+        }
+    }
+    pen.out
+}
+
+/// The pass as the panel's pieces draw it, and what it gave.
+struct Pen<'a> {
+    ui: &'a Ui,
+    view: &'a QueueView<'a>,
+    cx: &'a QueueCx<'a>,
+    at: Geom,
+    out: QueueShown,
+}
+
+impl Pen<'_> {
+    /// The head: the title, and while something is queued `clear` after it
+    /// and the count at the panel's right, on `clear`'s baseline, its figures
+    /// in the monospace. The count keeps [`COUNT_CLEAR`] from `clear`: where
+    /// it would come nearer it loses its length, and where it still would it
+    /// goes whole (D9).
+    fn head(&mut self) {
+        let (ui, pal, head) = (self.ui, self.cx.pal, self.at.head);
+        let mid = head.center().y;
+        let title = studio::small_caps(ui, pos2(head.min.x, mid), &t!("gui.queue.title"), pal.dim, head.width(), Align2::LEFT_CENTER);
+        let items = self.view.items;
+        if items.is_empty() {
+            return;
+        }
+        let words = t!("gui.queue.clear");
+        let from = pos2(title.max.x + CLEAR_GAP, mid);
+        let room = (head.max.x - from.x).max(1.0);
+        let target = studio::quiet_rect(ui, from, &words, CLEAR_SIZE, CLEAR_H, room);
+        let clear = self.control(target, Id::new("library-queue-clear"), Act::QueueClear);
+        let hot = self.cx.gate.hot(clear.as_ref());
+        studio::quiet_look(ui, from, &words, CLEAR_SIZE, room, hot, pal);
+        if let Some(clear) = clear.filter(|_| hot) {
+            self.tip(&clear, &t!("gui.queue.clear_tip"));
+        }
+
+        let total: f64 = items.iter().filter_map(|item| item.metadata.duration).sum();
+        let count = match items.len() {
+            1 => t!("gui.queue.one").to_string(),
+            n => t!("gui.queue.many", n = n).to_string(),
+        };
+        let timed = (total > 0.0).then(|| format!("{count} · {}", bar::fmt_time(total)));
+        let room = head.max.x - target.max.x - COUNT_CLEAR;
+        let fits = timed
+            .into_iter()
+            .chain([count])
+            .map(|words| studio::figured(&words, &[], body(CLEAR_SIZE), mono(TIME_SIZE), pal.dim))
+            .find(|runs| studio::runs_width(ui, runs) <= room);
+        if let Some(runs) = fits {
+            let baseline = mid + studio::centred_baseline(ui, CLEAR_SIZE);
+            studio::runs_on(ui, head.max.x, baseline, &runs, room + 1.0, Align::Max);
+        }
+    }
+
+    /// The item at slot `k` of the `window`, where the queue has one: its
+    /// cover and its words.
+    fn item(&mut self, window: Window, k: usize) {
+        let index = window.first + k;
+        let Some(item) = self.view.items.get(index) else { return };
+        let rect = item_box(self.cx.cells, &self.at, k);
+        self.cover(item, rect, k);
+        self.words(item, rect, self.view.current == Some(index));
+    }
+
+    /// An item's cover, in the texture of slot `k`; until it is decoded, or
+    /// with none, the empty slot's hairline.
+    fn cover(&self, item: &Queued, rect: egui::Rect, k: usize) {
+        let slot = egui::Rect::from_min_size(rect.min + Vec2::splat(COVER_IN), Vec2::splat(COVER));
+        let file = item.metadata.album_art.as_deref();
+        let art = file.and_then(|file| self.view.art.get(file)).and_then(|art| art.as_ref());
+        cover::egui_view::picture(self.ui, Id::new("library-queue-cover").with(k), slot, art, COVER_RADIUS, self.cx.pal);
+    }
+
+    /// An item's three lines in its box `rect`, each cut with an ellipsis
+    /// where its room ends.
+    ///
+    /// The title, after a badge where the DJ picked it, one for a sonic pick
+    /// and one for a classic one. Under it the artist, then the album, each
+    /// where the track has one, so a missing one lets the other rise. At the
+    /// right of the last line the length, on that line's baseline; the words
+    /// there are cut for the wider of it and the remove that takes its
+    /// place, so the pointer never moves them. The `playing` item's title is
+    /// in the ok green and the semibold, and the line under it in the green.
+    fn words(&self, item: &Queued, rect: egui::Rect, playing: bool) {
+        let (ui, pal) = (self.ui, self.cx.pal);
+        let (left, right) = (rect.min.x + WORDS_IN, rect.max.x);
+        let mid = |line: usize| rect.min.y + LINE * (line as f32 + 0.5);
+        let mut x = left;
+        if let Some(mark) = item.dj {
+            let badge = if mark.sonic { "≈" } else { "∞" };
+            x = studio::text(ui, pos2(left, mid(0)), badge, body(TITLE_SIZE), pal.dim, right - left, Align2::LEFT_CENTER).max.x + BADGE_GAP;
+        }
+        let (font, ink) = if playing { (strong(TITLE_SIZE), pal.ok) } else { (body(TITLE_SIZE), pal.text) };
+        studio::text(ui, pos2(x, mid(0)), item.title_or_file(), font, ink, right - x, Align2::LEFT_CENTER);
+
+        let time = item.metadata.duration.map(bar::fmt_time).unwrap_or_default();
+        let tail = studio::width_of(ui, &time, mono(TIME_SIZE)).max(REMOVE_W) + TAIL_GAP;
+        let subs = [item.metadata.artist.as_deref(), item.metadata.album.as_deref()];
+        for (line, words) in (1..).zip(subs.into_iter().flatten().filter(|words| !words.is_empty())) {
+            let room = right - left - if line == 2 { tail } else { 0.0 };
+            let ink = if playing && line == 1 { pal.ok } else { pal.dim };
+            studio::text(ui, pos2(left, mid(line)), words, body(SUB_SIZE), ink, room, Align2::LEFT_CENTER);
+        }
+        if !time.is_empty() {
+            let baseline = mid(2) + studio::centred_baseline(ui, SUB_SIZE);
+            let at = pos2(right, studio::mid_on(ui, baseline, TIME_SIZE));
+            studio::text(ui, at, &time, mono(TIME_SIZE), pal.dim, right - left, Align2::RIGHT_CENTER);
+        }
+    }
+
+    /// A control of the panel's in `rect`, whose press does `act`: sensed
+    /// where some of it is live ([`Gate::sense`]), listed for the dumps, and
+    /// the press it took reported. egui lights only what the last pass laid
+    /// out, so a control that came up under the pointer in this one asks for
+    /// the next at once.
+    fn control(&mut self, rect: egui::Rect, id: Id, act: Act) -> Option<Response> {
+        let (ui, gate) = (self.ui, self.cx.gate);
+        let fresh = ui.ctx().read_response(id).is_none();
+        let response = gate.sense(ui, rect, id)?;
+        if fresh && ui.input(|i| i.pointer.hover_pos()).is_some_and(|at| rect.contains(at) && gate.live_at(at)) {
+            self.owe(Duration::ZERO);
+        }
+        if let Some(at) = gate.took(ui, Some(&response)) {
+            self.out.press = Some((at, act.clone()));
+        }
+        self.out.spots.push((rect, act));
+        Some(response)
+    }
+
+    /// The tooltip of the lit control `response`.
+    fn tip(&mut self, response: &Response, words: &str) {
+        let tip = studio::tip_under(response, words, self.cx.since_key, self.cx.pal);
+        self.out.tip = tip.shown.or(self.out.tip);
+        if let Some(wake) = tip.wake {
+            self.owe(wake);
+        }
+    }
+
+    /// The next pass is owed `after` this long, or sooner.
+    fn owe(&mut self, after: Duration) {
+        self.out.wake = Some(self.out.wake.map_or(after, |wake| wake.min(after)));
+    }
+}
+
+#[cfg(test)]
+mod tests;

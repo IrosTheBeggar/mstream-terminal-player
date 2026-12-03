@@ -68,7 +68,6 @@ pub(super) struct MiddleMark {
     pub parts: Parts,
     pub nav: nav::Lines,
     /// The queue panel's window, while the queue has items.
-    #[allow(dead_code)] // used from the queue's face
     pub queue: Option<queue::Window>,
 }
 
@@ -180,6 +179,15 @@ pub(super) fn view(gui: &Gui) -> Option<egui_view::FrameView<'_>> {
         nav: &mark.nav,
         bar_top: mark.parts.nav.bottom(),
         banner: mark.parts.banner.and_then(|_| capture_banner(gui)),
+        queue: mark.parts.queue.map(|_| queue::egui_view::QueueView {
+            items: &gui.app.queue.items,
+            art: &gui.app.art,
+            window: mark.queue,
+            fit: queue::fit(gui),
+            current: gui.app.queue.current,
+            dragging: gui.actions.drag,
+            empty: mark.queue.is_none().then(|| dj::empty_queue(gui)),
+        }),
         key_hints: gui.ui.key_hints,
     })
 }

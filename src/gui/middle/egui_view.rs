@@ -20,7 +20,7 @@ use rust_i18n::t;
 use super::Parts;
 use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
-use crate::gui::{Act, chrome, nav};
+use crate::gui::{Act, chrome, nav, queue};
 
 /// The size of the banner's words.
 const WORDS: f32 = 13.0;
@@ -40,6 +40,8 @@ pub(crate) struct FrameView<'a> {
     /// The words of an armed pick, while its banner stands: the key they end
     /// with is already cut off where key hints are off.
     pub banner: Option<String>,
+    /// What the queue panel draws from, while it is open.
+    pub queue: Option<queue::egui_view::QueueView<'a>>,
     /// Key hints are on: a tooltip names its key.
     pub key_hints: bool,
 }
@@ -100,7 +102,20 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
         }
     }
     if let Some(cells) = view.parts.queue {
-        let _ = frame.part(ui, cx, cells, "frame-queue");
+        let part = frame.part(ui, cx, cells, "frame-queue");
+        if let Some(panel) = &view.queue {
+            let songs = queue::egui_view::QueueCx { cells: cx.cells, part: cells, gate: &gate, since_key: cx.since_key, pal: cx.pal };
+            let shown = queue::egui_view::show(&part, panel, &songs);
+            frame.shown.recent_chip = shown.recent_chip;
+            frame.add(Told {
+                press: shown.press,
+                context: shown.context,
+                plain: shown.plain,
+                spots: shown.spots,
+                tip: shown.tip,
+                wake: shown.wake,
+            });
+        }
     }
     frame.done(ui, &gate)
 }

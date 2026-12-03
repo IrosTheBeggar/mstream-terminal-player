@@ -52,10 +52,12 @@ impl Rig {
         Rig { ctx, cells, parts, live, holes: Vec::new(), lit: true, banner: None, key_hints: false, since_key: None, time: 0.0 }
     }
 
+    /// A pass with no rooms on the nav and nothing on the queue's part: the
+    /// faces there have tests of their own.
     fn pass(&self, events: Vec<Event>) -> Shot {
         let pal = Pal::now();
         let lines = nav::Lines { lines: Vec::new(), rule: 2..25 };
-        let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), key_hints: self.key_hints };
+        let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), queue: None, key_hints: self.key_hints };
         let cx = FrameCtx { cells: self.cells, live: &self.live, holes: &self.holes, lit: self.lit, since_key: self.since_key, pal: &pal };
         let mut shown = FrameShown::default();
         let full = self.run(events, &mut |ui| {
