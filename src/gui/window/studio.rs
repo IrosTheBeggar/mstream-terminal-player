@@ -4315,11 +4315,21 @@ pub(crate) fn hung_over(
 /// show and no shorter than [`THUMB_MIN`], standing where the view does,
 /// `first` the line at its top.
 pub(crate) fn list_thumb(ui: &Ui, pane: Rect, rows: usize, len: usize, first: usize, pal: &Pal) {
+    thumb_look(ui, thumb_in(pane, rows, len, first), pal.dim.gamma_multiply(THUMB_REST));
+}
+
+/// Where a list's thumb stands at `pane`'s right ([`list_thumb`],
+/// [`live_thumb`]).
+fn thumb_in(pane: Rect, rows: usize, len: usize, first: usize) -> Rect {
     let h = (pane.height() * rows as f32 / len.max(1) as f32).max(THUMB_MIN).min(pane.height());
     let travel = pane.height() - h;
     let top = pane.min.y + travel * first as f32 / len.saturating_sub(rows).max(1) as f32;
-    let rect = Rect::from_min_size(pos2(pane.max.x - THUMB_W, top), vec2(THUMB_W, h));
-    ui.painter().rect_filled(rect, CornerRadius::same((THUMB_W / 2.0) as u8), pal.dim.gamma_multiply(THUMB_REST));
+    Rect::from_min_size(pos2(pane.max.x - THUMB_W, top), vec2(THUMB_W, h))
+}
+
+/// A list's thumb in `rect`, its ends rounded, in `color`.
+fn thumb_look(ui: &Ui, rect: Rect, color: Color32) {
+    ui.painter().rect_filled(rect, CornerRadius::same((THUMB_W / 2.0) as u8), color);
 }
 
 /// A card's frame as the MP3 tab's boards draw every card: a 1-point
@@ -4918,15 +4928,15 @@ pub(crate) fn level_segment(ui: &Ui, at: Pos2, color: Color32) -> Rect {
     rect
 }
 
-// ── The Library frame's pieces: a gate, short icons, a marked row ─────────
+// ── The Library frame's pieces: a gate, short icons, a live thumb ─────────
 //
 // What the Library's frame drawn by egui (src/gui/middle.rs and the faces
 // it hosts) needed first and is no face's own: the gate a face's controls
 // answer the pointer through, only on the cells the cells' registry leaves
 // the face; an icon's look in a slot too short for the kit's icon button;
 // the raised box of an item under the pointer, the mark of the row a list
-// stands at, and the rule down a column's edge. Nothing here knows the
-// Library.
+// stands at, and the rule down a column's edge; a list's thumb that takes
+// the hand. Nothing here knows the Library.
 
 /// The gate between the pointer and the controls of a face that holds only
 /// some of the window's cells (the chrome's, less what the cells laid over
@@ -5070,6 +5080,119 @@ pub(crate) fn marked_row(ui: &Ui, rect: Rect, pal: &Pal) {
 #[allow(dead_code)] // used from commit 14
 pub(crate) fn vrule(ui: &Ui, x: f32, top: f32, bottom: f32, pal: &Pal) {
     ui.painter().vline(x + 0.5, top..=bottom, Stroke::new(1.0, pal.edge));
+}
+
+/// What a pass of a [`live_thumb`] gave its face.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[allow(dead_code)] // used from commit 18
+pub(crate) struct Thumbed {
+    /// The thumb, where the list has more rows than it shows.
+    pub rect: Option<Rect>,
+    /// A press on the track beside the thumb, and the row it brings to the
+    /// view's top: the press's act.
+    pub jump: Option<(Pos2, usize)>,
+    /// The row the hand's move brings to the view's top while it holds the
+    /// thumb, where that is not the row there already.
+    pub drag: Option<usize>,
+}
+
+/// What a [`live_thumb`] keeps from pass to pass while the hand holds it:
+/// how far under its top it was taken, and the last pass that drew it.
+#[derive(Clone, Copy)]
+struct ThumbHold {
+    under: f32,
+    pass: u64,
+}
+
+/// A list's thumb that takes the hand: the kit's ([`list_thumb`]'s place and
+/// size) on `track`, a column at the list's right, over the model's rows,
+/// `visible` of its `len` from `first`; none while the list shows them all.
+/// The model keeps `first`, and the face hands it what this reports.
+///
+/// The hand works it as it works the server log's (server_log/egui_view.rs).
+/// A press on the track brings the thumb's middle under it. A press on the
+/// thumb takes it where it came down and moves nothing. Held, the thumb
+/// follows the hand by whole rows, on the track or off it, until the
+/// release, whatever comes over the face meanwhile. Only a move of the hand
+/// is reported, and only to another row: a host that draws again for every
+/// act it is handed comes to rest under a thumb held still. A thumb that no
+/// pass drew since (its list folded away under the hand) is let go of.
+///
+/// Dim at [`THUMB_REST`] at rest, the dim under the pointer on its track,
+/// the accent while held, with the hand over it and while it is held. What
+/// holds it is kept under `id`, which is its own.
+#[allow(dead_code)] // used from commit 18
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn live_thumb(ui: &Ui, id: Id, track: Rect, len: usize, visible: usize, first: usize, gate: &Gate, pal: &Pal) -> Thumbed {
+    if len <= visible || !track.is_positive() {
+        return Thumbed::default();
+    }
+    let last = len - visible;
+    let first = first.min(last);
+    let thumb = thumb_in(track, visible, len, first);
+    let travel = track.height() - thumb.height();
+    // The row at the view's top with the thumb's top at `top`.
+    let row_at = |top: f32| {
+        if travel <= 0.0 {
+            return first;
+        }
+        (((top - track.min.y) / travel).clamp(0.0, 1.0) * last as f32).round() as usize
+    };
+    let response = gate.sense(ui, track, id);
+    let (took, hot) = (gate.took(ui, response.as_ref()), gate.hot(response.as_ref()));
+
+    let pass = ui.ctx().cumulative_pass_nr();
+    let kept = ui.ctx().data(|d| d.get_temp::<ThumbHold>(id));
+    let mut held = kept.filter(|hold| hold.pass + 1 >= pass).map(|hold| hold.under);
+    let mut shown = Thumbed { rect: Some(thumb), ..Thumbed::default() };
+    // In the order they came: a press, its moves and its release can come in
+    // one pass.
+    for event in ui.input(|i| i.events.clone()) {
+        match event {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if took == Some(pos) => {
+                let under = pos.y - thumb.min.y;
+                if (0.0..=thumb.height()).contains(&under) {
+                    held = Some(under);
+                } else {
+                    // The press's act is applied before what the hand did
+                    // after it, so what it did before is over.
+                    held = Some(thumb.height() / 2.0);
+                    shown.jump = Some((pos, row_at(pos.y - thumb.height() / 2.0)));
+                    shown.drag = None;
+                }
+            }
+            egui::Event::PointerMoved(pos) => {
+                if let Some(under) = held {
+                    shown.drag = Some(row_at(pos.y - under));
+                }
+            }
+            egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. } => held = None,
+            _ => {}
+        }
+    }
+    let there = shown.jump.map_or(first, |(_, row)| row);
+    shown.drag = shown.drag.filter(|row| *row != there);
+    // A release no event told of (the window let go): nothing is held.
+    if !ui.input(|i| i.pointer.primary_down()) {
+        held = None;
+    }
+    ui.ctx().data_mut(|d| {
+        if let Some(under) = held {
+            d.insert_temp(id, ThumbHold { under, pass });
+        } else {
+            d.remove::<ThumbHold>(id);
+        }
+    });
+    let color = match (held, hot) {
+        (Some(_), _) => pal.accent,
+        (None, true) => pal.dim,
+        (None, false) => pal.dim.gamma_multiply(THUMB_REST),
+    };
+    if held.is_some() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    thumb_look(ui, thumb, color);
+    shown
 }
 
 #[cfg(test)]
@@ -8624,6 +8747,216 @@ mod frame_pieces {
                 let beside = |out: &egui::FullOutput| out.shapes.iter().filter(|c| !matches!(c.shape, Shape::Text(_))).cloned().collect::<Vec<_>>();
                 assert!(beside(&rest) == beside(&lit), "the fill, the edge and the chevron as ever");
             }
+        }
+    }
+
+    /// A list's column, its rows and how many of them show: a thumb 40
+    /// points long with 120 to run, 4 a row.
+    const TRACK: Rect = Rect { min: pos2(380.0, 20.0), max: pos2(386.0, 180.0) };
+    const ROWS: usize = 40;
+    const VIEW: usize = 10;
+
+    /// A model's list under a live thumb, which what the thumb reports moves
+    /// as the frame's duties move theirs: the press's act, then the drag.
+    struct List {
+        rig: Rig,
+        first: usize,
+        /// Whether its cells are live, and whether egui runs its passes
+        /// twice.
+        live: bool,
+        again: bool,
+    }
+
+    /// What a pass over a [`List`] gave: what its runs reported between
+    /// them, each once at most, the thumb it drew and its colour, and
+    /// whether it asked for the hand.
+    struct Step {
+        jump: Option<(Pos2, usize)>,
+        drag: Option<usize>,
+        thumb: Rect,
+        color: Color32,
+        hand: bool,
+    }
+
+    impl Step {
+        /// What it reported.
+        fn told(&self) -> (Option<(Pos2, usize)>, Option<usize>) {
+            (self.jump, self.drag)
+        }
+
+        /// How it drew the thumb: its colour, and the hand.
+        fn look(&self) -> (Color32, bool) {
+            (self.color, self.hand)
+        }
+    }
+
+    impl List {
+        fn new(first: usize) -> List {
+            List { rig: Rig::new(), first, live: true, again: false }
+        }
+
+        /// The next pass, with `events`.
+        fn step(&mut self, events: Vec<egui::Event>) -> Step {
+            let live = if self.live { vec![Rect::from_min_size(Pos2::ZERO, SCREEN)] } else { Vec::new() };
+            let (first, again) = (self.first, self.again);
+            let mut given: Vec<Thumbed> = Vec::new();
+            let out = self.rig.pass(events, &mut |ui| {
+                let gate = Gate::of(ui, &live, true);
+                given.push(live_thumb(ui, Id::new("probe-thumb"), TRACK, ROWS, VIEW, first, &gate, &Pal::now()));
+                if again {
+                    ui.ctx().request_discard("a second run");
+                }
+            });
+            assert_eq!(given.len(), if again { 2 } else { 1 });
+            let jumps: Vec<(Pos2, usize)> = given.iter().filter_map(|run| run.jump).collect();
+            let drags: Vec<usize> = given.iter().filter_map(|run| run.drag).collect();
+            assert!(jumps.len() <= 1 && drags.len() <= 1, "reported once: {given:?}");
+            let drawn = fills(&out);
+            assert_eq!(drawn.len(), 1, "the thumb alone: {drawn:?}");
+            let (thumb, corners, color) = drawn[0];
+            assert_eq!((corners, given.last().unwrap().rect), (CornerRadius::same(3), Some(thumb)));
+            self.first = jumps.first().map_or(self.first, |(_, row)| *row);
+            self.first = drags.first().copied().unwrap_or(self.first);
+            Step { jump: jumps.first().copied(), drag: drags.first().copied(), thumb, color, hand: hand_in(&out) }
+        }
+    }
+
+    /// The point of [`TRACK`] `y` down the screen.
+    fn on_track(y: f32) -> Pos2 {
+        pos2(TRACK.center().x, y)
+    }
+
+    /// The hand works a live thumb as it works the server log's: a press on
+    /// the track brings its middle under it, one on the thumb takes it where
+    /// it came down and moves nothing, and held it follows the hand by whole
+    /// rows, on the track or off it and no further than its ends, to the
+    /// release, its accent and the hand kept. Held still, or moved within
+    /// its row, it reports nothing: reported on every pass, a scroll to
+    /// where the view stood redrew the player a hundred times a second under
+    /// a thumb no one moved.
+    #[test]
+    fn a_live_thumb_jumps_takes_and_lets_go_by_whole_rows() {
+        let pal = Pal::now();
+        let (rest, held) = (pal.dim.gamma_multiply(THUMB_REST), (pal.accent, true));
+        let on = on_track;
+        let mut list = List::new(0);
+        let _ = list.step(vec![moved(on(140.0))]);
+        let step = list.step(vec![button(on(140.0), Primary, true)]);
+        assert_eq!((step.told(), step.look()), ((Some((on(140.0), 25)), None), held), "a press on the track: a jump, and the thumb in the hand");
+        let step = list.step(Vec::new());
+        assert_eq!((step.told(), step.thumb.center().y), ((None, None), 140.0), "held still: nothing more, its middle under the hand");
+        for (to, row, what) in [
+            (on(141.0), None, "moved within its row"),
+            (pos2(200.0, 100.0), Some(15), "moved off the track"),
+            (pos2(200.0, -50.0), Some(0), "over its top"),
+            (on(500.0), Some(30), "past its foot"),
+        ] {
+            let step = list.step(vec![moved(to)]);
+            assert_eq!((step.told(), step.look()), ((None, row), held), "{what}");
+            let step = list.step(Vec::new());
+            assert_eq!((step.told(), step.look()), ((None, None), held), "{what}, then still");
+        }
+        let step = list.step(vec![button(on(500.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((None, None), (rest, false)), "let go");
+        assert_eq!(list.step(vec![moved(on(60.0))]).told(), (None, None), "and followed no more");
+
+        // The thumb, at the list's end: 140 to 180.
+        let _ = list.step(vec![moved(on(150.0))]);
+        let step = list.step(vec![button(on(150.0), Primary, true)]);
+        assert_eq!((step.told(), step.look()), ((None, None), held), "a press on the thumb takes it and moves nothing");
+        assert_eq!(list.step(vec![moved(on(130.0))]).told(), (None, Some(25)), "20 points up, five rows: held where it was taken");
+        let step = list.step(vec![moved(on(110.0)), button(on(110.0), Primary, false), moved(on(60.0))]);
+        assert_eq!((step.told(), step.look()), ((None, Some(20)), (pal.dim, true)), "a move, the release and a move in one pass: the first move alone");
+
+        // Presses whose release or moves come in the same pass.
+        let step = list.step(vec![button(on(40.0), Primary, true), button(on(40.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((Some((on(40.0), 0)), None), (pal.dim, true)), "a tap: a jump, and nothing held");
+        assert_eq!(list.step(vec![moved(on(90.0))]).told(), (None, None));
+        let step = list.step(vec![button(on(140.0), Primary, true), moved(on(40.0))]);
+        assert_eq!((step.told(), list.first), ((Some((on(140.0), 25)), Some(0)), 0), "a press and a move back: the jump, then the way back from it");
+        let _ = list.step(vec![button(on(40.0), Primary, false)]);
+        let _ = list.step(vec![button(on(30.0), Primary, true)]);
+        let step = list.step(vec![moved(on(90.0)), button(on(90.0), Primary, false), button(on(170.0), Primary, true)]);
+        assert_eq!((step.told(), list.first), ((Some((on(170.0), 30)), None), 30), "a move before the press is over: where the press brings it");
+        let _ = list.step(vec![button(on(170.0), Primary, false)]);
+
+        // Passes egui runs twice: [`List::step`] holds each to one report.
+        list.again = true;
+        assert_eq!(list.step(vec![button(on(60.0), Primary, true)]).told(), (Some((on(60.0), 5)), None), "a press");
+        let step = list.step(vec![moved(on(100.0))]);
+        assert_eq!((step.told(), step.look()), ((None, Some(15)), held), "a move, the thumb still in the hand");
+        let step = list.step(vec![button(on(100.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((None, None), (pal.dim, true)), "the release");
+    }
+
+    /// At rest a live thumb is the kit's, where `list_thumb` stands it, the
+    /// dim under the pointer with the hand, and none is drawn while the list
+    /// shows its every row. Over dead cells it lights nothing and takes no
+    /// press, while a hold that began over live ones goes on to its release.
+    /// A thumb that no pass drew since is let go of: its release came while
+    /// its list was folded away, and kept, the hold moved the list with no
+    /// button down once the list was back.
+    #[test]
+    fn a_live_thumb_is_the_kits_at_rest_and_keeps_no_hold_it_did_not_draw() {
+        let pal = Pal::now();
+        let (rest, lit, held) = ((pal.dim.gamma_multiply(THUMB_REST), false), (pal.dim, true), (pal.accent, true));
+        let on = on_track;
+        for first in [0, 7, 30] {
+            let mut list = List::new(first);
+            let kit = list.rig.pass(vec![moved(pos2(10.0, 10.0))], &mut |ui| list_thumb(ui, TRACK, VIEW, ROWS, first, &pal));
+            let step = list.step(Vec::new());
+            assert_eq!(fills(&kit), [(step.thumb, CornerRadius::same(3), step.color)], "row {first} at its top: the kit's thumb");
+            assert_eq!((step.told(), step.look()), ((None, None), rest), "at rest");
+            let step = list.step(vec![moved(on(170.0))]);
+            assert_eq!((step.told(), step.look()), ((None, None), lit), "the pointer on its track");
+        }
+        let mut rig = Rig::new();
+        for (len, visible, track) in [(VIEW, VIEW, TRACK), (3, VIEW, TRACK), (0, 0, TRACK), (ROWS, VIEW, TRACK.with_max_y(TRACK.min.y))] {
+            let given = Cell::new(Thumbed { rect: Some(TRACK), ..Thumbed::default() });
+            let out = rig.pass(Vec::new(), &mut |ui| {
+                let gate = Gate::of(ui, &[], true);
+                given.set(live_thumb(ui, Id::new("probe-none"), track, len, visible, 0, &gate, &pal));
+            });
+            assert!(given.get() == Thumbed::default() && out.shapes.is_empty(), "{len} rows, {visible} in view of {track:?}: none");
+        }
+        // As short as a thumb gets, and still on its track at either end.
+        for first in [0, 3990] {
+            let given = Cell::new(None);
+            let _ = rig.pass(Vec::new(), &mut |ui| {
+                let gate = Gate::of(ui, &[], true);
+                given.set(live_thumb(ui, Id::new("probe-long"), TRACK, 4000, VIEW, first, &gate, &pal).rect);
+            });
+            let thumb = given.get().expect("a thumb");
+            assert!(thumb.height() == THUMB_MIN && TRACK.expand(0.01).contains_rect(thumb), "from row {first}: {thumb:?}");
+        }
+
+        let mut list = List::new(0);
+        list.live = false;
+        let step = list.step(vec![moved(on(140.0))]);
+        assert_eq!((step.told(), step.look()), ((None, None), rest), "dead cells: no light and no hand");
+        let step = list.step(vec![button(on(140.0), Primary, true)]);
+        assert_eq!((step.told(), step.look()), ((None, None), rest), "and no press");
+        assert_eq!(list.step(vec![moved(on(100.0))]).told(), (None, None));
+        let _ = list.step(vec![button(on(100.0), Primary, false)]);
+        list.live = true;
+        let _ = list.step(vec![moved(on(30.0))]);
+        let _ = list.step(vec![button(on(30.0), Primary, true)]);
+        list.live = false;
+        let step = list.step(vec![moved(on(50.0))]);
+        assert_eq!((step.told(), step.look()), ((None, Some(5)), held), "a hold begun over live cells goes on");
+        let step = list.step(vec![button(on(50.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((None, None), rest), "to its release");
+
+        // Held while its list is folded away, the button let go there or
+        // not: nothing is held when it is back.
+        for released in [true, false] {
+            let mut list = List::new(0);
+            let _ = list.step(vec![moved(on(30.0))]);
+            assert_eq!(list.step(vec![button(on(30.0), Primary, true)]).look(), held);
+            let away = if released { vec![button(on(30.0), Primary, false)] } else { Vec::new() };
+            let _ = list.rig.pass(away, &mut |_| {});
+            let step = list.step(vec![moved(on(90.0))]);
+            assert_eq!((step.told(), step.color == pal.accent), ((None, None), false), "released {released}: let go of");
         }
     }
 }
