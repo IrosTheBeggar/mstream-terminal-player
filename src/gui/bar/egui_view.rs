@@ -333,32 +333,11 @@ fn rating_line(ui: &Ui, row: egui::Rect, now: &Now, pal: &Pal) {
     }
 }
 
-/// The cover in `slot` (D15): the playing track's picture as a texture, made
-/// once for each picture at the size the slot draws it (`studio::halvings`,
-/// as the window's other pictures are fitted down) and drawn whole with the
-/// desk's corners; until it is decoded, the empty slot, a hairline in the
-/// strong edge.
+/// The cover in `slot` (D15): the playing track's picture, drawn whole with
+/// the desk's corners, or until it is decoded the empty slot, by the recipe
+/// any cover egui draws has (`cover::egui_view::picture`).
 fn cover(ui: &Ui, slot: egui::Rect, art: Option<&Art>, pal: &Pal) {
-    let picture = art.and_then(|art| {
-        let crisp = art.is_crisp();
-        let size = vec2(art.width() as f32, art.height() as f32);
-        let halvings = if crisp { 0 } else { studio::halvings(size, slot, ui.ctx().pixels_per_point()) };
-        studio::texture(ui.ctx(), Id::new("bar-cover").with(halvings), art.id(), crisp, || {
-            let mut image = egui::ColorImage::from_rgb([art.width() as usize, art.height() as usize], art.rgb());
-            for _ in 0..halvings {
-                image = studio::halved(&image);
-            }
-            Some(image)
-        })
-    });
-    match picture {
-        Some(texture) => {
-            studio::picture_in(ui, slot, &texture, COVER_RADIUS);
-        }
-        None => {
-            ui.painter().rect_stroke(slot, studio::square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
-        }
-    }
+    crate::gui::cover::egui_view::picture(ui, Id::new("bar-cover"), slot, art, COVER_RADIUS, pal);
 }
 
 #[cfg(test)]
