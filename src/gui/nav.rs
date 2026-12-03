@@ -22,6 +22,10 @@ use super::{
     YOUTUBE_NAV, bar, bright_bold, content_rect, discover, forward_glyph, peer_recs, put, ytdl,
 };
 
+/// The column drawn by egui in the GUI's own window, in the Library's frame.
+#[cfg(feature = "window")]
+pub(super) mod egui_view;
+
 /// The TOOLS group's rooms, top to bottom (not `NAV`'s order: the sonic
 /// room's index is below Auto DJ's, and Peer recs is last in the array but
 /// drawn under Discover; peer-recs contract §1.1).

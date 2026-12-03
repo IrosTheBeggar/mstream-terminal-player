@@ -5066,7 +5066,6 @@ const MARK_RULE: f32 = 2.0;
 /// fill over `rect`, square, and the accent's rule [`MARK_RULE`] points wide
 /// down its left edge, as the strip's marked tab has its rule along the
 /// foot.
-#[allow(dead_code)] // used from commit 14
 pub(crate) fn marked_row(ui: &Ui, rect: Rect, pal: &Pal) {
     ui.painter().rect_filled(rect, 0.0, pal.raised);
     ui.painter().rect_filled(rect.with_max_x(rect.min.x + MARK_RULE), 0.0, pal.accent);
@@ -5075,7 +5074,6 @@ pub(crate) fn marked_row(ui: &Ui, rect: Rect, pal: &Pal) {
 /// A rule down a column's edge from `top` to `bottom` (the nav's, the
 /// queue's): a hairline in the edge colour, on the pixel column from `x`, as
 /// [`rule`] is one on a pixel row.
-#[allow(dead_code)] // used from commit 14
 pub(crate) fn vrule(ui: &Ui, x: f32, top: f32, bottom: f32, pal: &Pal) {
     ui.painter().vline(x + 0.5, top..=bottom, Stroke::new(1.0, pal.edge));
 }

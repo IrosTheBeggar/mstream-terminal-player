@@ -34,10 +34,8 @@ const CLOSE_GAP: f32 = 8.0;
 pub(crate) struct FrameView<'a> {
     pub parts: Parts,
     /// The nav's lines, as the cells count them.
-    #[allow(dead_code)] // used from the nav's face
     pub nav: &'a nav::Lines,
     /// The bar's first row, where the frame ends.
-    #[allow(dead_code)] // used from the nav's face
     pub bar_top: u16,
     /// The words of an armed pick, while its banner stands: the key they end
     /// with is already cut off where key hints are off.
@@ -91,7 +89,10 @@ pub(crate) struct FrameShown {
 pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     let gate = Gate::of(ui, cx.live, cx.lit);
     let mut frame = Gathered::default();
-    let _ = frame.part(ui, cx, view.parts.nav, "frame-nav");
+    let part = frame.part(ui, cx, view.parts.nav, "frame-nav");
+    let rooms = nav::egui_view::NavCx { cells: cx.cells, bar_top: view.bar_top, gate: &gate, pal: cx.pal };
+    let shown = nav::egui_view::show(&part, view.nav, &rooms);
+    frame.add(Told { press: shown.press, spots: shown.spots, ..Told::default() });
     if let Some(cells) = view.parts.banner {
         let part = frame.part(ui, cx, cells, "frame-banner");
         if let Some(words) = &view.banner {
