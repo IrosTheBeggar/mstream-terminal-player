@@ -36,6 +36,7 @@ mod library;
 mod log_file;
 mod moods;
 mod mini;
+mod nav;
 mod now;
 mod opener;
 pub(crate) mod peer_recs;
@@ -1848,7 +1849,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     let banner = capture_banner(gui);
     match gui.screen {
         Screen::Library => {
-            draw_nav(frame, gui, area);
+            nav::draw(frame, gui, area);
             // The content column, between the nav rule and the queue (when
             // open). Exhaustive over the nav, like the wheel: a room cannot
             // ship without a body.
@@ -2230,113 +2231,6 @@ fn draw_capture_banner(frame: &mut Frame, gui: &mut Gui, at: Rect, text: &str) {
     put(frame, close.x, at.y, "[X]", if hover { bright_bold() } else { dim() });
     gui.ui.click(close, Act::CaptureCancel);
     gui.ui.tip_keyed(close, t!("gui.bar.pick_cancel_tip").to_string());
-}
-
-/// The TOOLS group's rooms, top to bottom (not `NAV`'s order: the sonic
-/// room's index is below Auto DJ's, and Peer recs is last in the array but
-/// drawn under Discover; peer-recs contract §1.1).
-const TOOLS: [usize; 6] = [DJ_NAV, SONIC_NAV, DISCOVER_NAV, PEER_RECS_NAV, TORRENT_NAV, YOUTUBE_NAV];
-
-/// Whether the nav draws room `i`: absent is absent, never greyed.
-fn nav_shown(gui: &Gui, i: usize) -> bool {
-    match i {
-        // The sonic room rides the ping's flag: no placeholder row, and
-        // digit 9 goes dead with it (contract §1).
-        SONIC_NAV => gui.app.capabilities.discovery_path,
-        // The Discover room likewise, and not for a peer's guest, who has
-        // no history there (discovery-page clause 1).
-        DISCOVER_NAV => discover::gate(&gui.app),
-        // The Peer recs room rides the four flags and an own session, until
-        // a re-ping says the network is off (peer-recs contract §1.1). No
-        // `connected` term, as Discover has none: a short disconnect keeps
-        // the row (plan D31).
-        PEER_RECS_NAV => peer_recs::gate(&gui.app),
-        // Add YouTube shows where its room can work (add-from-youtube
-        // clause 1).
-        YOUTUBE_NAV => ytdl::available(gui),
-        // A peer has no playlists, no play counts for its guest
-        // (library-rooms clause 23) and no ratings (clause 37).
-        PLAYLISTS_NAV | LAST_PLAYED_NAV | MOST_PLAYED_NAV | RATED_NAV => gui.app.session.peer.is_none(),
-        _ => true,
-    }
-}
-
-fn draw_nav(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    // Files and Search at the top; the LIBRARY group's eight rooms, each
-    // on its own line (the rows a peer hides are its last four); then the
-    // tools, the record's desktop-rail group: Auto DJ, the
-    // capability-gated sonic room, the Discover room, the Peer recs room,
-    // Add torrent and the gated Add YouTube, packed — a hidden room's line
-    // goes to the rooms under it, so the group never shows a hole. With all
-    // six, nineteen rows, to Add YouTube's 20. Where Settings, on the
-    // content's last row, would meet the last of them, the rooms rise a
-    // line at a time and only as far as they must: into the blank under
-    // Search, then over the TOOLS heading, then over the LIBRARY heading,
-    // and last, with all six tools at the 100 × 24 floor with key hints on,
-    // into the blank row under the top tabs, Files and Search with them —
-    // so Settings keeps the last row alone (discovery-page clause 2,
-    // peer-recs contract §1.1).
-    let forward = forward_glyph();
-    // The Settings row sits on the content's last row, above the bar.
-    let set_y = content_rect(area.width, area.height, gui.queue_open, gui.footer()).bottom() - 1;
-    let tools: Vec<usize> = TOOLS.into_iter().filter(|&i| nav_shown(gui, i)).collect();
-    // How many lines the rooms rise: the last tool, on 14 + its count
-    // (Add YouTube's 20 with all six), ends above Settings. The LIBRARY
-    // group rises past the blank and, on the third line, its heading; the
-    // tools past the TOOLS heading as well; on the fourth, everything from
-    // Files down moves into row 1. The rule `│` still starts on row 2.
-    let rise = (15 + tools.len() as u16).saturating_sub(set_y).min(4);
-    let lift = rise.min(1) + u16::from(rise >= 3) + u16::from(rise == 4);
-    let top = u16::from(rise == 4);
-    if rise < 3 {
-        put(frame, 1, 5 - lift, &t!("gui.nav.library"), dim());
-    }
-    if rise < 2 {
-        put(frame, 1, 14 - lift, &t!("gui.nav.tools"), dim());
-    }
-    for (i, id) in NAV.iter().enumerate() {
-        if !nav_shown(gui, i) {
-            continue;
-        }
-        // A tool's line is its place among the tools shown.
-        let tool = tools.iter().position(|&t| t == i);
-        let y = match (i, tool) {
-            (_, Some(n)) => 15 - rise + n as u16,
-            (FILES_NAV, _) => 2 - top,
-            (SEARCH_NAV, _) => 3 - top,
-            (ALBUMS_NAV..=RECENT_NAV, _) => 5 + i as u16 - lift,
-            (RATED_NAV, _) => 10 - lift,
-            (PLAYLISTS_NAV, _) => 11 - lift,
-            (LAST_PLAYED_NAV, _) => 12 - lift,
-            (MOST_PLAYED_NAV, _) => 13 - lift,
-            _ => set_y,
-        };
-        let label = id.label();
-        let active = i == gui.active;
-        let x = if active { 1 } else { 3 };
-        let text = if active { format!("{forward} {label}") } else { label };
-        // The Auto DJ row wears the DJ's live state, the record's card
-        // line: a dot in the ok colour while it is armed anywhere.
-        let dot = (i == DJ_NAV && gui.app.dj_armed()).then_some(" •");
-        let text_w = text.chars().count() as u16;
-        let width = text_w + dot.map_or(0, |d| d.chars().count() as u16);
-        let rect = Rect { x, y, width, height: 1 };
-        let hover = gui.ui.hovers(rect);
-        let style = match (active, hover) {
-            (true, _) => Style::default().fg(th().accent).add_modifier(Modifier::BOLD),
-            (false, true) => bright_bold(),
-            (false, false) => dim(),
-        };
-        put(frame, x, y, &text, style);
-        if let Some(dot) = dot {
-            put(frame, x + text_w, y, dot, Style::default().fg(th().ok));
-        }
-        gui.ui.click(rect, Act::Nav(i));
-    }
-    // The rule between the nav and the content runs down to the bar.
-    for y in 2..bar::top(area, gui.footer()) {
-        put(frame, 15, y, "│", dim());
-    }
 }
 
 /// The Files browser: the App's Files pane, drawn kit-style. Clicking a
@@ -6887,7 +6781,7 @@ mod tests {
             (NavId::Torrent, NavId::YouTube, NavId::PeerRecs)
         );
         assert_eq!(NAV.len(), PEER_RECS_NAV + 1);
-        assert!(TOOLS.iter().position(|&i| i == PEER_RECS_NAV) == Some(3), "drawn under Discover");
+        assert!(nav::TOOLS.iter().position(|&i| i == PEER_RECS_NAV) == Some(3), "drawn under Discover");
         assert_eq!(NAV[..9], [
             NavId::Files,
             NavId::Albums,
@@ -7036,6 +6930,164 @@ mod tests {
             assert_eq!(hit(first + 3), Some(Act::Nav(PEER_RECS_NAV)), "{size}");
             if rise < 4 {
                 assert_eq!(hit(1), None, "{size}: row 1 holds nothing below the fourth rise");
+            }
+        }
+    }
+
+    /// Where `nav::lines` counts a line is where the cells draw it and take
+    /// its press, at every height from the floor's 24 rows to 30, key hints
+    /// on and off: with all six tools and the DJ armed, with the two tools no
+    /// gate hides, and as a peer's guest, whose LIBRARY group keeps four
+    /// rooms and leaves the other lines blank while its tools pack. The rows
+    /// are the rise's own table (DS §1.1's), written out here; every cell of
+    /// the column, and every press on it, is the one its line says. The
+    /// window's face draws the column from these lines, and one counted a row
+    /// off the cells would stand a room where a terminal opens another.
+    #[test]
+    fn nav_lines_are_the_rows_the_cells_draw_at_every_height_and_footer() {
+        let _en = crate::setup::tests::in_locale("en");
+        const HOST: &str = "http://host:3000";
+        struct Session {
+            name: &'static str,
+            seat: fn() -> Gui,
+            /// The room up, and whether the DJ is armed.
+            active: usize,
+            armed: bool,
+            /// The tools shown, and how many of the LIBRARY group's rooms.
+            tools: &'static [usize],
+            library: usize,
+            /// The lines the rooms rise at 24 to 30 rows: key hints on, off.
+            rises: [(u16, u16); 7],
+        }
+        let sessions = [
+            Session {
+                name: "all six tools, the DJ armed",
+                seat: || {
+                    let mut gui = six_tools_gui();
+                    gui.app.dj_server = Some(HOST.into());
+                    gui
+                },
+                active: DJ_NAV,
+                armed: true,
+                tools: &[DJ_NAV, SONIC_NAV, DISCOVER_NAV, PEER_RECS_NAV, TORRENT_NAV, YOUTUBE_NAV],
+                library: 8,
+                rises: [(4, 3), (3, 2), (2, 1), (1, 0), (0, 0), (0, 0), (0, 0)],
+            },
+            Session {
+                name: "the two tools no gate hides",
+                seat: || {
+                    let mut gui = every_room_gui();
+                    gui.app.capabilities.discovery_path = false;
+                    gui.app.capabilities.discovery_taste = 0;
+                    gui.app.libraries.clear();
+                    gui
+                },
+                active: FILES_NAV,
+                armed: false,
+                tools: &[DJ_NAV, TORRENT_NAV],
+                library: 8,
+                rises: [(0, 0); 7],
+            },
+            Session {
+                name: "a peer's guest",
+                seat: || {
+                    let mut gui = six_tools_gui();
+                    gui.app.session.peer = Some((HOST.into(), 7));
+                    gui
+                },
+                active: SETTINGS_NAV,
+                armed: false,
+                tools: &[DJ_NAV, SONIC_NAV, TORRENT_NAV],
+                library: 4,
+                rises: [(1, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)],
+            },
+        ];
+        // The LIBRARY group's rooms top to bottom: a peer's are the first four.
+        let library =
+            [ALBUMS_NAV, ARTISTS_NAV, GENRES_NAV, RECENT_NAV, RATED_NAV, PLAYLISTS_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV];
+        for session in &sessions {
+            for (height, (hinted, plain)) in (24u16..).zip(session.rises) {
+                for (footer, rise) in [(true, hinted), (false, plain)] {
+                    let size = format!("{}, 100×{height}, footer {footer}", session.name);
+                    let mut gui = (session.seat)();
+                    gui.active = session.active;
+                    gui.config.gui.key_hints = footer;
+                    gui.ui.key_hints = footer;
+                    // Settings on the content's last row, the bar under it.
+                    let settings = height - 6 - u16::from(footer);
+                    let (files, library_y, albums, tools_y, first) = match rise {
+                        0 => (2, Some(5), 6, Some(14), 15),
+                        1 => (2, Some(4), 5, Some(13), 14),
+                        2 => (2, Some(4), 5, None, 13),
+                        3 => (2, None, 4, None, 12),
+                        _ => (1, None, 3, None, 11),
+                    };
+                    let mut rooms = vec![(FILES_NAV, files), (SEARCH_NAV, files + 1), (SETTINGS_NAV, settings)];
+                    rooms.extend(library.into_iter().take(session.library).zip(albums..));
+                    rooms.extend(session.tools.iter().copied().zip(first..));
+                    // In the cells' order: the headings, then NAV's.
+                    rooms.sort();
+                    let headings = [(library_y, "LIBRARY"), (tools_y, "TOOLS")];
+                    let headings = headings
+                        .into_iter()
+                        .filter_map(|(row, words)| Some(nav::Line::Heading { row: row?, words: words.into() }));
+                    let rooms = rooms.into_iter().map(|(index, row)| nav::Line::Room {
+                        row,
+                        index,
+                        label: NAV[index].label(),
+                        current: index == session.active,
+                        armed: index == DJ_NAV && session.armed,
+                    });
+                    let want = nav::Lines { lines: headings.chain(rooms).collect(), rule: 2..settings + 1 };
+                    assert_eq!(nav::lines(&gui, Rect::new(0, 0, 100, height)), want, "{size}");
+
+                    // The column's sixteen cells as those lines say them, and
+                    // the room a press on each opens.
+                    let mut column = vec![[(' ', Style::default()); 16]; usize::from(settings) + 1];
+                    let mut presses = vec![[None; 16]; usize::from(settings) + 1];
+                    let mut paint = |x: u16, y: u16, words: &str, style: Style| {
+                        for (cell, c) in column[usize::from(y)][usize::from(x)..].iter_mut().zip(words.chars()) {
+                            *cell = (c, style);
+                        }
+                    };
+                    for line in &want.lines {
+                        match line {
+                            nav::Line::Heading { row, words } => paint(1, *row, words, dim()),
+                            nav::Line::Room { row, index, label, current, armed } => {
+                                let (x, words, style) = if *current {
+                                    (1, format!("▸ {label}"), accent().add_modifier(Modifier::BOLD))
+                                } else {
+                                    (3, label.clone(), dim())
+                                };
+                                let end = x + words.chars().count() as u16;
+                                paint(x, *row, &words, style);
+                                if *armed {
+                                    paint(end, *row, " •", Style::default().fg(th().ok));
+                                }
+                                let end = end + if *armed { 2 } else { 0 };
+                                presses[usize::from(*row)][usize::from(x)..usize::from(end)].fill(Some(*index));
+                            }
+                        }
+                    }
+                    for y in want.rule.clone() {
+                        paint(15, y, "│", dim());
+                    }
+                    let mut terminal = Terminal::new(TestBackend::new(100, height)).unwrap();
+                    terminal.draw(|frame| render(frame, &mut gui)).unwrap();
+                    let buffer = terminal.backend().buffer();
+                    for y in 1..=settings {
+                        for x in 0..16 {
+                            let (c, style) = column[usize::from(y)][usize::from(x)];
+                            let cell = &buffer[(x, y)];
+                            assert_eq!(cell.symbol(), c.to_string(), "{size}: {x},{y}:\n{}", rows(&terminal).join("\n"));
+                            if c != ' ' {
+                                assert_eq!((Some(cell.fg), cell.modifier), (style.fg, style.add_modifier), "{size}: {x},{y}");
+                            }
+                            let opens = presses[usize::from(y)][usize::from(x)].map(Act::Nav);
+                            assert_eq!(gui.ui.hit(Position { x, y }), opens, "{size}: a press at {x},{y}");
+                        }
+                    }
+                }
             }
         }
     }
