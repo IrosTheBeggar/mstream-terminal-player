@@ -109,7 +109,8 @@ from ONE server: the DJ's.
    opening song — choose a track anywhere in the library"; the DJ switches
    on when a row lands, not before; the pick is track one and the sonic
    seed; the user stays where the pick was made. Esc cancels the pick and
-   leaves the DJ off.
+   leaves the DJ off. In the desktop window the banner, clause 65's too,
+   stands on the row under the strip (library-shell.md clause 8).
 5. The opening seed is **one-shot**: it opens exactly one session and is
    consumed by the queue clear that starts it, so no later empty-queue
    start can replay it. A seed that cannot open (its track gone, its
@@ -1024,6 +1025,18 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
     at rest (clause 58). `MSTREAM_WINDOW_CELLS=1`, a terminal and the
     frames before the window exists keep it in cells, as clause 58 tells
     it.
+68. **In the GUI's desktop window egui also draws the DJ's parts of the
+    Library's frame** (library-shell.md clauses 6–11).
+    - **The armed empty queue** (clauses 16, 62): the hint, dim, in three
+      lines at most; `Pick a random song` and `Choose a song` as form
+      buttons the panel's width, the first the primary; and `Recently
+      played` as a select chip, its words in the accent's semibold while its
+      list is down.
+    - **That list** stays the cells'. It hangs under the chip, or higher,
+      over the openers, where it would show fewer than five of its songs
+      above the bar, and its catcher takes every press meanwhile.
+    - **The nav's `•`** (entry point 2) is an LED in the ok green, and the
+      frame rests with the Library under the DJ's layers (clause 58).
 
 ## Wording
 
@@ -2545,3 +2558,12 @@ where this player differs, the build settled it so:
   join the modals under which the Library draws without the pointer, in
   both faces; the Files room lit its rows' verbs and ripened their
   tooltips under quick config, where a press only put it away.
+- **2026-12-03 — The DJ's parts of the Library's frame drawn by egui in
+  the window** (clauses 4, 16, 58, 62 and 65, entry point 2; clause 68).
+  The openers as two form buttons and a select chip are the canvas's
+  choice (its Queue board; the Library plan's D13), where the cells have
+  three text buttons. The Recently played list is the cells' until the
+  plan's third slice, and a press outside it closes it, then as now (the
+  owner's ruling 3 of 2026-12-01). It hangs higher near the bar because
+  the egui chip stands lower than the cells' opener: under the chip it
+  would show one song or two at the GUI's floor (D19).

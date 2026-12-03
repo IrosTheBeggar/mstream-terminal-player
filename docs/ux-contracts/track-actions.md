@@ -144,7 +144,8 @@ drags it; `clear` empties the queue and ends playback.
 18. **Reorder by drag**: press on the grip, move, release — the row
     follows the pointer between its neighbours as it goes, and the playing
     row keeps its identity wherever it lands (`move_row`). The DJ's badge
-    travels with the row.
+    travels with the row. A press of any button while a drag still stands
+    ends the drag first: its release was lost.
 19. **Reorder by key**: a click on a row gives the panel the keyboard (the
     App's focus goes to the queue, the TUI's rule) but highlights nothing
     — the highlight is the keyboard's cursor alone (the kit's list-cursor
@@ -165,6 +166,14 @@ drags it; `clear` empties the queue and ends playback.
     leaves playback alone.
 22. **Persistence**: the queue's order and badges are saved as today;
     a reorder or a removal is a save.
+
+    *This surface, in the desktop window:* egui draws the panel
+    (library-shell.md clause 9), and its rows do what these clauses say.
+    On the item under the pointer the `≡` and the `[⋯]` are icons, and the
+    `[x]` a cross that goes red only while the pointer is on it; a right
+    press anywhere on the item opens its sheet. A grip's drag draws the
+    moved item and nothing else, the keyboard's cursor rings the title's
+    line alone, and the list's thumb drags by whole items.
 
 ### The lead form (2026-11-20)
 
@@ -346,3 +355,13 @@ while the queue has focus and stop when a browse click takes it back;
   sheet's existing word). Clause 9 widens with it: the sheet now makes
   the room beneath it inert in every room, as the kit's modal law
   already said; before, it did not.
+- **2026-12-03 — The queue panel drawn by egui in the window** (clauses
+  17–22; library-shell.md clause 9, the "Library Screen in egui" canvas's
+  Queue board). It carries out two of the owner's rulings of 2026-12-01:
+  the cross that removes is red only under the pointer (5), and tooltips
+  are words alone (7). *Where the two faces part*: the cursor rings the
+  title's line and the artist stays dim, where the cells lay the
+  selection's colour under the artist's words too; and the thumb has no
+  ends to press. *Fixed on the way, in both faces* (clause 18): a drag
+  whose release was lost stood on, and moved its row again at the next
+  press-drag over the queue's columns. Now the next press ends it.

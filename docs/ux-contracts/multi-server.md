@@ -277,6 +277,13 @@ parent changes a peer's label only.
     appended.
 34. **The panel** is headed QUEUE with "{n} tracks"; empty reads "Queue is
     empty"; the playing row is marked.
+
+    *This surface, in the desktop window:* egui draws the panel
+    (library-shell.md clause 9). Its head is QUEUE in small capitals,
+    `clear`, and the count with the total time, which give way to `clear`
+    where they would meet. A row is an item 48 points tall, with the three
+    lines of the log's 2026-09-20 entry; the playing one is told by colour
+    and weight, and the empty queue reads "(nothing queued yet)".
 35. **Removing a server removes its queued tracks, silently.** Playback
     lands on the current track's new position when it survives, else the
     first survivor after it, else the last survivor; playing state,
@@ -727,3 +734,16 @@ additions to drawn idioms. Revisit if discussion disagrees.
   strip, and under the open menu a press on it is the catcher's
   (mp3-player-screen.md's deviation of 2026-11-28 has the strip's whole
   answer).
+- **2026-12-03 — The panel drawn by egui in the window (clause 34).** The
+  rows of the 2026-09-20 entry are items of 48 points, as many as the
+  cells show, and their covers egui's textures. The count gives way to
+  `clear`, where the cells write it over `clear` in a long language. The
+  looks are library-shell.md's (clause 9), under the owner's rulings 5
+  and 7 of 2026-12-01.
+
+  Left for the owner, drawn as the code behaves (the Library plan's R4):
+  the empty queue reads "(nothing queued yet)", where clause 34 and the
+  wording table say "Queue is empty"; and the translation notes still
+  give the queue's keys as "x remove · i info" and "a modifier + ↑↓",
+  where they are `d` to remove, `<` and `>` to move, and `i` to go to the
+  playing row (track-actions.md clause 19).
