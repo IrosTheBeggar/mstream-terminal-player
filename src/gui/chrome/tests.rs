@@ -1456,3 +1456,60 @@ fn the_window_keeps_the_terminals_library_without_the_panel() {
     let item = Position { x: 80, y: 4 };
     assert_eq!((gui.ui.hit(item), gui.ui.hit_context(item)), (Some(Act::QueueRow(0)), Some(Act::QueueMore(0))));
 }
+
+/// In every language the frame's words stand inside their own part, each
+/// whole or cut with an ellipsis: at the window's opening size, at the floor
+/// with the tips row, and wide, at three scales; over a queue that overflows,
+/// tagged in long names and in other scripts, under a pick's banner with the
+/// DJ armed, and over the armed empty queue's openers; with the pointer off
+/// it, on the nav and on an item. A word that ran out of its part would be
+/// drawn over the room, or cut off by the part's edge with nothing to say so.
+#[test]
+fn every_language_lays_the_frame_out_inside_its_parts_at_every_size() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let long = "Words that run on far past the room any panel of any width in any face has for them";
+    for (w, h, hints) in [(100, 30, false), (100, 24, true), (160, 50, false)] {
+        for ppp in [1.0, 1.25, 2.0] {
+            for empty in [false, true] {
+                let mut gui = if empty { openers_gui(3) } else { frame_gui(20) };
+                gui.config.gui.key_hints = hints;
+                gui.ui.key_hints = hints;
+                gui.app.dj_server = Some("http://host:3000".into());
+                if !empty {
+                    gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+                    gui.app.queue.current = Some(0);
+                    for (item, words) in gui.app.queue.items.iter_mut().zip([long, "夜の窓と雨上がりの街", "한밤의 라디오 방송", "中文电台的夜晚", long]) {
+                        let tags = &mut item.track.metadata;
+                        (tags.title, tags.artist, tags.album) = (Some(words.into()), Some(words.into()), Some(words.into()));
+                    }
+                }
+                let stage = Stage::sized(w, h, ppp);
+                for at in [egui::pos2(300.0, 200.0), egui::pos2(60.0, 120.0), egui::pos2(f32::from(w) * 8.0 - 170.0, 80.0)] {
+                    let what = format!("{locale}, {w}×{h}, hints {hints}, at {ppp}, empty {empty}, the pointer at {at:?}");
+                    gui.ui.pointer = Some(stage.cells.under(at));
+                    draw_at(&mut gui, w, h);
+                    let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
+                    let (out, full) = stage.shot(&gui, Vec::new(), false);
+                    let parts = gui.middle.mark.as_ref().expect("the frame's slot").parts;
+                    let parts: Vec<egui::Rect> = parts.all().map(|part| stage.cells.rect(part)).collect();
+                    let mut words = 0;
+                    for clipped in full.shapes.iter().filter(|clipped| parts.contains(&clipped.clip_rect)) {
+                        let egui::Shape::Text(text) = &clipped.shape else { continue };
+                        words += 1;
+                        let (rect, part) = (egui::Rect::from_min_size(text.pos, text.galley.size()), clipped.clip_rect);
+                        let says = text.galley.text();
+                        assert!(rect.min.x >= part.min.x - 0.5 && rect.max.x <= part.max.x + 0.5, "{what}: {says:?} in {rect:?}, its part {part:?}");
+                        assert!(part.y_range().shrink(4.0).contains(rect.center().y), "{what}: {says:?} in {rect:?}, its part {part:?}");
+                        if text.galley.elided {
+                            let last = text.galley.rows.last().and_then(|row| row.row.glyphs.last()).map(|glyph| glyph.chr);
+                            assert_eq!(last, Some('…'), "{what}: {says:?} is cut");
+                        }
+                    }
+                    assert!(words > 12, "{what}: {words} lines of words");
+                    let mut controls = out.spots.iter().filter(|(_, act)| the_frames(act));
+                    assert!(controls.all(|(rect, _)| parts.iter().any(|part| part.expand(0.01).contains_rect(*rect))), "{what}: each control in its part");
+                }
+            }
+        }
+    }
+}
