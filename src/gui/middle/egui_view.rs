@@ -86,8 +86,8 @@ pub(crate) struct FrameShown {
     pub recent_chip: Option<egui::Rect>,
 }
 
-/// The frame on `ui`, the whole window: each part that stands, in its child
-/// on the ground. A part is bare ground until its own face is drawn in it.
+/// The frame on `ui`, the whole window: each part that stands, drawn by its
+/// face in its child, on the ground.
 pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     let gate = Gate::of(ui, cx.live, cx.lit);
     let mut frame = Gathered::default();

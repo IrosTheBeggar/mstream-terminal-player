@@ -33,8 +33,7 @@
 //! its slot ([`holes`]), so a modal stays over the bar and the menu stays
 //! over a layer the cells draw under it. Where there is no window yet, it
 //! has no size, or `MSTREAM_WINDOW_CELLS=1` set the panel aside, the cells
-//! draw every part as they always have ([`faces`]). They draw the Library's
-//! frame everywhere until its egui faces are drawn (`middle::FRAME_ON`).
+//! draw every part as they always have ([`faces`]).
 
 use std::time::Instant;
 
@@ -121,18 +120,16 @@ impl ChromeUi {
 }
 
 /// Which of the chrome's parts egui draws this frame: every one, once the
-/// window's panel would run a pass (a window attached, of some size), but
-/// the Library's frame only once its faces are drawn (`middle::FRAME_ON`);
-/// none without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The
-/// strip covers its tooltips and the server menu. A test may force any of
-/// them.
+/// window's panel would run a pass (a window attached, of some size); none
+/// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
+/// covers its tooltips and the server menu. A test may force any of them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready, middle: ready && middle::FRAME_ON }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.

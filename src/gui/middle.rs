@@ -23,10 +23,6 @@ use crate::kit::Mark;
 
 pub(crate) mod egui_view;
 
-/// Whether egui draws the frame once the window's panel is ready. Off until
-/// the frame's faces are drawn: the cells draw the frame till then.
-pub(super) const FRAME_ON: bool = false;
-
 /// The Recently played list's width, as the cells hang it; and how many songs
 /// it always has room for above the bar, as many as the cells show in the
 /// smallest window that draws the screens.

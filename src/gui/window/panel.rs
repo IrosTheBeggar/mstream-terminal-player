@@ -156,8 +156,9 @@ impl Cells {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Claims {
     /// The cells where a primary press is the chrome's: the strip's live
-    /// runs of row 0, and while a popup is up the whole grid less the cells
-    /// of what the cells stacked over it.
+    /// runs of row 0 and the Library frame's live cells, and while a popup
+    /// is up the whole grid less the cells of what the cells stacked over
+    /// it.
     pub live: Vec<Rect>,
     /// The cells where a secondary press is the chrome's: the Library
     /// frame's live cells while no popup is up, where one opens a queue

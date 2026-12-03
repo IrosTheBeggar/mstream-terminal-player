@@ -538,8 +538,9 @@ struct App {
     /// When the script's `minimise` restores the window.
     restore_at: Option<Instant>,
     /// The last button press, as the dump reports it: the cell, what the
-    /// GUI's hit found there, and whether a drag began. A press on the
-    /// queue's grip that reads as the row's click shows up here.
+    /// GUI's hit found there, and whether a drag began or egui took the
+    /// press. A press on the queue's grip that reads as the row's click
+    /// shows up here.
     last_press: Option<String>,
     /// The startup's stopwatch (the stats lever's): it runs from the
     /// event loop's creation to the backend's first frame.

@@ -593,12 +593,12 @@ fn before_the_frame(gui: &Gui, grid: Rect) -> (Live, Claims, Holes) {
     (live, claims, holes)
 }
 
-/// With the frame in cells, as every window has it until its faces are drawn,
-/// the strip, the bar, the menu and quick config claim and are cut as they
-/// were before the frame was a part of the chrome, and no right press is the
-/// chrome's. With the frame in egui nothing of theirs changes either. Checked
-/// with nothing up, with a pick armed, under a popup, a modal, a sheet and a
-/// layer that drops the cells' registries, and on another screen.
+/// With the frame in cells the strip, the bar, the menu and quick config claim
+/// and are cut as they were before the frame was a part of the chrome, and no
+/// right press is the chrome's. With the frame in egui nothing of theirs
+/// changes either. Checked with nothing up, with a pick armed, under a popup,
+/// a modal, a sheet and a layer that drops the cells' registries, and on
+/// another screen.
 #[test]
 fn with_the_frame_off_every_part_claims_and_cuts_as_on_main() {
     let _en = crate::setup::tests::in_locale("en");
@@ -945,7 +945,7 @@ fn any_release_the_chrome_hears_ends_a_grip_drag() {
     assert!(out.plain.is_empty(), "no drag on, and the press came in an earlier pass");
 
     // A tap, nothing dragged before it. The act of its press is put in by
-    // hand: the grip's, as the queue's face will report it.
+    // hand: the grip's, as the queue's face reports it.
     let mut out = stage.pass(&gui, vec![button(at, left, true), button(at, left, false)]);
     assert_eq!((out.presses.len(), out.plain.as_slice()), (1, [Act::QueueDrop].as_slice()));
     out.presses[0].1 = Some(Act::QueueGrip(2));
@@ -1088,4 +1088,371 @@ fn the_recently_played_list_hangs_from_the_chip_the_pass_drew() {
         let (presses, ..) = stage.press(&mut gui, at, left);
         assert_eq!(presses, [(at, Some(Act::DjRecentOpen))], "{what}: closed, its chip's press is its own again");
     }
+}
+
+/// What a pass drew on the Library frame's parts, and whether it asked for
+/// the hand.
+fn on_the_frame(stage: &Stage, gui: &Gui, full: &egui::FullOutput) -> (Vec<egui::Shape>, bool) {
+    let parts = gui.middle.mark.as_ref().expect("the frame's slot").parts;
+    let parts: Vec<egui::Rect> = parts.all().map(|part| stage.cells.rect(part)).collect();
+    let shapes = full.shapes.iter().filter(|clipped| parts.contains(&clipped.clip_rect)).map(|clipped| clipped.shape.clone()).collect();
+    (shapes, full.platform_output.cursor_icon == egui::CursorIcon::PointingHand)
+}
+
+/// Where the verbs of the queue's item at slot `k` stand while the queue
+/// overflows at 100 columns, and it is under the pointer: the grip's middle,
+/// the sheet's dots' and the remove's.
+fn verbs(k: usize) -> [egui::Pos2; 3] {
+    let top = 56.0 + 48.0 * k as f32;
+    [egui::pos2(744.0, top + 8.0), egui::pos2(766.0, top + 8.0), egui::pos2(766.0, top + 40.0)]
+}
+
+/// Whether `act` is one that a press on a control of the frame works.
+fn the_frames(act: &Act) -> bool {
+    matches!(
+        act,
+        Act::Nav(_) | Act::CaptureCancel | Act::QueueRow(_) | Act::QueueGrip(_) | Act::QueueMore(_) | Act::QueueRemove(_) | Act::QueueClear | Act::ScrollTo(..)
+    )
+}
+
+/// Each control of the frame works through the window's loop as its cells
+/// work it: the press taken by the pass, its act applied by the frame's
+/// duties. A room's line opens its room and gives the keys back from the
+/// queue; an item plays and takes them; its dots and a right press anywhere
+/// on it open its sheet; its remove removes it; a press on the thumb's track
+/// and a drag of the thumb scroll the items; `clear` empties the panel. A
+/// grip's drag takes its item along and the release ends it, as a tap on a
+/// grip, press and release in one pass, ends at once.
+#[test]
+fn the_frames_controls_work_through_the_pass_and_the_duties() {
+    let _en = crate::setup::tests::in_locale("en");
+    let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+    let stage = Stage::new();
+    let mut gui = frame_gui(9);
+    stage.turn(&mut gui, Vec::new());
+    // The middle of the cells of the control that works `act`.
+    let at = |gui: &Gui, act: Act| -> egui::Pos2 {
+        let spot = gui.chrome.spots.iter().find(|(_, a)| *a == act);
+        stage.cells.rect(spot.unwrap_or_else(|| panic!("{act:?} drawn")).0).center()
+    };
+    let item = |k: usize| egui::pos2(630.0, 56.0 + 48.0 * k as f32 + 24.0);
+
+    assert_eq!(stage.press(&mut gui, item(2), left).0, [(item(2), Some(Act::QueueRow(2)))]);
+    assert_eq!((gui.app.queue.current, gui.app.focus), (Some(2), Focus::Queue), "the item plays, and the queue has the keys");
+    let albums = at(&gui, Act::Nav(ALBUMS_NAV));
+    assert_eq!(stage.press(&mut gui, albums, left).0, [(albums, Some(Act::Nav(ALBUMS_NAV)))]);
+    assert_eq!((gui.active, gui.app.focus), (ALBUMS_NAV, Focus::Browser), "the room opens, and the queue gives the keys back");
+
+    for (point, of, what) in [(verbs(1)[1], left, "its dots"), (item(1), right, "a right press on its words"), (verbs(1)[2], right, "a right press on its remove")] {
+        stage.press(&mut gui, point, of);
+        assert!(gui.actions.sheet.is_some(), "{what}: the item's sheet");
+        assert_eq!(order(&gui), "012345678", "{what}");
+        gui.act(Act::SheetClose);
+    }
+    assert_eq!(stage.press(&mut gui, verbs(1)[2], left).0, [(verbs(1)[2], Some(Act::QueueRemove(1)))]);
+    assert_eq!(order(&gui), "02345678", "removed");
+
+    // A grip's drag, over two items and let go.
+    let grip = verbs(4)[0];
+    for _ in 0..2 {
+        stage.turn(&mut gui, vec![egui::Event::PointerMoved(grip)]);
+    }
+    stage.turn(&mut gui, vec![button(grip, left, true)]);
+    assert_eq!((gui.actions.drag, gui.app.focus), (Some(4), Focus::Queue), "the grip is held");
+    for (k, songs) in [(2, "02534678"), (0, "50234678")] {
+        let (_, _, plain) = stage.turn(&mut gui, vec![egui::Event::PointerMoved(item(k))]);
+        assert_eq!(plain, [Act::QueueDragTo(k)]);
+        assert_eq!((order(&gui).as_str(), gui.actions.drag), (songs, Some(k)));
+        assert_eq!(stage.turn(&mut gui, Vec::new()).2, [], "held still");
+    }
+    assert_eq!(stage.turn(&mut gui, vec![button(item(0), left, false)]).2, [Act::QueueDrop]);
+    assert_eq!((order(&gui).as_str(), gui.actions.drag), ("50234678", None), "let go");
+    stage.turn(&mut gui, vec![egui::Event::PointerMoved(item(3))]);
+    assert_eq!(order(&gui), "50234678", "and dragged no more");
+
+    // A tap on a grip: its press and its release in one pass, as egui runs it
+    // once or again.
+    for again in [false, true] {
+        let grip = verbs(3)[0];
+        for _ in 0..2 {
+            stage.turn(&mut gui, vec![egui::Event::PointerMoved(grip)]);
+        }
+        draw(&mut gui);
+        let out = stage.pass_again(&gui, vec![button(grip, left, true), button(grip, left, false)], again);
+        assert_eq!((out.presses.as_slice(), out.plain.as_slice()), ([(grip, Some(Act::QueueGrip(3)))].as_slice(), [Act::QueueDrop].as_slice()), "run again: {again}");
+        note_pass(&mut gui, stage.cells, out);
+        assert!(after_draw(&mut gui));
+        assert_eq!((order(&gui).as_str(), gui.actions.drag), ("50234678", None), "run again: {again}");
+    }
+
+    // The thumb: eight songs, seven on view.
+    let track = egui::pos2(789.0, 390.0);
+    assert_eq!(stage.press(&mut gui, track, left).0, [(track, Some(Act::ScrollTo(crate::gui::List::Queue, 1)))]);
+    assert_eq!(gui.queue_view.scroll, 1, "its track brings the view there");
+    for _ in 0..2 {
+        stage.turn(&mut gui, vec![egui::Event::PointerMoved(egui::pos2(789.0, 300.0))]);
+    }
+    stage.turn(&mut gui, vec![button(egui::pos2(789.0, 300.0), left, true)]);
+    assert_eq!(stage.turn(&mut gui, vec![egui::Event::PointerMoved(egui::pos2(789.0, 100.0))]).2, [Act::ScrollTo(crate::gui::List::Queue, 0)]);
+    assert_eq!(gui.queue_view.scroll, 0, "dragged to the top");
+    stage.turn(&mut gui, vec![button(egui::pos2(789.0, 100.0), left, false)]);
+
+    let clear = at(&gui, Act::QueueClear);
+    assert_eq!(stage.press(&mut gui, clear, left).0, [(clear, Some(Act::QueueClear))]);
+    assert!(gui.app.queue.items.is_empty(), "cleared");
+    stage.turn(&mut gui, Vec::new());
+    assert!(gui.chrome.spots.iter().all(|(_, act)| matches!(act, Act::Nav(_)) || !the_frames(act)), "and nothing of the queue's left to press: {:?}", gui.chrome.spots);
+}
+
+/// Under a modal of the cells' or a popup of the chrome's the frame answers
+/// nothing: it is drawn as it is with the pointer elsewhere, under a modal it
+/// asks for no hand, and no control of it takes a press or a right press. The
+/// cells stash the pointer under most of their modals, but not under a
+/// playlist's gate or a Sonic dialog, and their own nav lights under those:
+/// the queue would offer a remove under a modal that has every press.
+#[test]
+fn nothing_of_the_frame_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
+    let _en = crate::setup::tests::in_locale("en");
+    let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+    type Up = fn(&mut Gui);
+    let states: [(&str, bool, Up); 7] = [
+        ("a song's sheet", false, |gui| {
+            gui.act(Act::QueueMore(0));
+        }),
+        ("a playlist's delete gate", false, |gui| gui.playlists.confirm = Some("Road trip".into())),
+        ("a Sonic dialog", false, |gui| gui.sonic.menu = Some(SonicSide::Start)),
+        ("the add form", false, |gui| {
+            gui.act(Act::SrvAdd);
+        }),
+        ("the DJ's question", false, |gui| gui.app.dj_chooser = Some(Default::default())),
+        ("the server menu", true, |gui| gui.servers.drop_open = true),
+        ("quick config", true, |gui| {
+            gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+        }),
+    ];
+    // A line of the nav, an item's words, its remove, `clear`, the thumb.
+    let points = [egui::pos2(60.0, 56.0), egui::pos2(630.0, 130.0), verbs(1)[2], egui::pos2(604.0, 38.0), egui::pos2(789.0, 100.0)];
+    // The pointer brought to `at`, and what the pass after it drew of the
+    // frame.
+    let see = |stage: &Stage, gui: &mut Gui, at: egui::Pos2| {
+        gui.ui.pointer = Some(stage.cells.under(at));
+        draw(gui);
+        let _ = stage.pass(gui, vec![egui::Event::PointerMoved(at)]);
+        let (_, full) = stage.shot(gui, Vec::new(), false);
+        on_the_frame(stage, gui, &full)
+    };
+    let away = egui::pos2(300.0, 470.0);
+
+    // With nothing up, each of them answers.
+    let (stage, mut gui) = (Stage::new(), frame_gui(12));
+    let rest = see(&stage, &mut gui, away);
+    for at in points {
+        let seen = see(&stage, &mut gui, at);
+        assert!(seen.1 && seen.0 != rest.0, "nothing up: {at:?} lights");
+        let out = stage.pass(&gui, vec![button(at, left, true), button(at, left, false)]);
+        let works = out.presses.iter().any(|(_, act)| act.as_ref().is_some_and(the_frames));
+        assert!(works || at.x == 789.0, "nothing up: a press at {at:?}, or the thumb taken: {:?}", out.presses);
+    }
+
+    for (what, popup, up) in states {
+        let (stage, mut gui) = (Stage::new(), frame_gui(12));
+        up(&mut gui);
+        let rest = see(&stage, &mut gui, away);
+        assert_eq!(live(&gui, grid()).middle, Vec::<Rect>::new(), "{what}: none of the frame's cells are its own");
+        for at in points {
+            let (shapes, hand) = see(&stage, &mut gui, at);
+            assert!(shapes == rest.0, "{what}: at {at:?} the frame is drawn as with the pointer elsewhere");
+            assert!(popup || !hand, "{what}: no hand at {at:?}");
+            for of in [left, right] {
+                let out = stage.pass(&gui, vec![button(at, of, true), button(at, of, false)]);
+                assert!(!out.presses.iter().any(|(_, act)| act.as_ref().is_some_and(the_frames)), "{what}: a press at {at:?}: {:?}", out.presses);
+                assert!(out.contexts.is_empty(), "{what}: a right press at {at:?}");
+                assert!(out.plain.iter().all(|act| *act == Act::QueueDrop), "{what}: at {at:?}: {:?}", out.plain);
+            }
+        }
+    }
+}
+
+/// The frame stands in the cells' own footprint at the window's opening size,
+/// at the floor with the tips row and without it, and wide, at every scale.
+/// Each part is the very cells the room and the bar leave, its edges on whole
+/// pixels, and after the strip and the bar they are all the paint there is:
+/// nothing is drawn outside them, in the room least of all. Each control
+/// stands inside a part, and there are as many of the queue's items as the
+/// cells set rows.
+#[test]
+fn the_frame_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale() {
+    let _en = crate::setup::tests::in_locale("en");
+    for (w, h, hints) in [(100, 30, false), (100, 24, true), (100, 24, false), (160, 50, false)] {
+        for (open, banner) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut gui = frame_gui(20);
+            gui.config.gui.key_hints = hints;
+            gui.ui.key_hints = hints;
+            gui.queue_open = open;
+            gui.app.capture = banner.then_some(Capture::Sonic(SonicSide::Start));
+            for ppp in [1.0, 1.25, 1.5, 2.0] {
+                let what = format!("{w}×{h}, hints {hints}, queue {open}, banner {banner}, at {ppp}");
+                let stage = Stage::sized(w, h, ppp);
+                draw_at(&mut gui, w, h);
+                let _ = stage.pass(&gui, Vec::new());
+                let (out, full) = stage.shot(&gui, Vec::new(), false);
+                let grid = stage.cells.grid;
+                let (room, top) = (crate::gui::content_rect(w, h, open, hints), bar::top(grid, hints));
+                let mut cells = vec![Rect::new(0, 0, w, 1), Rect::new(0, top, w, bar::BAR_ROWS), Rect::new(0, 1, 17, top - 1)];
+                if banner {
+                    cells.push(Rect::new(room.x, 1, room.width, 1));
+                }
+                if open {
+                    cells.push(Rect::new(w - 36, 1, 36, top - 1));
+                }
+                let parts: Vec<egui::Rect> = cells.into_iter().map(|rect| stage.cells.rect(rect)).collect();
+                assert_eq!(out.parts.iter().map(|part| part.rect).collect::<Vec<_>>(), parts, "{what}");
+                for edge in parts.iter().flat_map(|rect| [rect.min.x, rect.min.y, rect.max.x, rect.max.y]) {
+                    assert!((edge * ppp - (edge * ppp).round()).abs() < 0.01, "{what}: {edge} is on no whole pixel");
+                }
+                for clipped in &full.shapes {
+                    let inside = parts.iter().any(|part| part.expand(0.01).contains_rect(clipped.clip_rect));
+                    assert!(inside || matches!(clipped.shape, egui::Shape::Noop), "{what}: drawn in {:?}: {:?}", clipped.clip_rect, clipped.shape);
+                }
+                let controls: Vec<&(egui::Rect, Act)> = out.spots.iter().filter(|(_, act)| the_frames(act)).collect();
+                for (rect, act) in &controls {
+                    assert!(parts[2..].iter().any(|part| part.expand(0.01).contains_rect(*rect)), "{what}: {act:?} in {rect:?}");
+                }
+                let count = |of: fn(&Act) -> bool| controls.iter().filter(|(_, act)| of(act)).count();
+                let items = if open { crate::gui::queue::fit(&gui) } else { 0 };
+                assert_eq!(count(|act| matches!(act, Act::QueueRow(_))), items, "{what}: the queue's items");
+                assert_eq!(count(|act| *act == Act::CaptureCancel), usize::from(banner), "{what}: the banner's close");
+                assert!(count(|act| matches!(act, Act::Nav(_))) > 8, "{what}: the nav's rooms");
+            }
+        }
+    }
+}
+
+/// At rest, the pointer off it, on a room's line or on an item's words, the
+/// frame asks for no pass. On a control with a tooltip it asks for the one
+/// the cells' dwell ends in, which hangs the tooltip as a part with nothing
+/// cut out of it, and none after that. A thumb held still reports nothing, so
+/// the frame's duties owe no frame: each act they run makes the next come at
+/// once, and one reported in every pass would draw the player a hundred times
+/// a second.
+#[test]
+fn the_frame_asks_no_pass_at_rest_and_its_tooltips_wake_it() {
+    let _en = crate::setup::tests::in_locale("en");
+    let left = egui::PointerButton::Primary;
+    let stage = Stage::new();
+    let mut gui = frame_gui(12);
+    let mut settle = |at: egui::Pos2| {
+        gui.ui.pointer = Some(stage.cells.under(at));
+        draw(&mut gui);
+        let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
+        let _ = stage.pass(&gui, Vec::new());
+        stage.shot(&gui, Vec::new(), false)
+    };
+    for (at, what) in [(egui::pos2(300.0, 200.0), "off it"), (egui::pos2(60.0, 120.0), "on a room's line"), (egui::pos2(630.0, 130.0), "on an item's words")] {
+        let (out, full) = settle(at);
+        assert_eq!(out.wake, None, "{what}");
+        assert_eq!(full.viewport_output[&egui::ViewportId::ROOT].repaint_delay, std::time::Duration::MAX, "{what}: nor does egui ask for one");
+    }
+    let dwell = crate::kit::TIP_DELAY;
+    for (at, words) in [(verbs(1)[0], "drag to reorder"), (egui::pos2(604.0, 38.0), "clear")] {
+        let (out, _) = settle(at);
+        let parts = out.parts.len();
+        assert!(out.wake.is_some_and(|wake| wake > std::time::Duration::ZERO && wake <= dwell), "{words}: {:?}", out.wake);
+        stage.clock.set(stage.clock.get() + dwell.as_secs_f64());
+        let (out, _) = settle(at);
+        assert_eq!((out.parts.len(), out.wake), (parts + 1, None), "{words}: its tooltip, a part of its own");
+        assert!(out.parts.last().is_some_and(|part| part.holes.is_empty()), "{words}: with nothing cut out of it");
+    }
+
+    // The thumb: seven of twelve on view, 196 points long from 56 down.
+    let thumb = egui::pos2(789.0, 100.0);
+    let _ = settle(thumb);
+    let out = stage.pass(&gui, vec![button(thumb, left, true)]);
+    note_pass(&mut gui, stage.cells, out);
+    after_draw(&mut gui);
+    gui.hot = false;
+    for _ in 0..3 {
+        let out = stage.pass(&gui, Vec::new());
+        assert!(out.plain.is_empty() && out.presses.is_empty(), "held still");
+        note_pass(&mut gui, stage.cells, out);
+        assert!(!after_draw(&mut gui) && !gui.hot, "no frame is owed for it");
+    }
+    let out = stage.pass(&gui, vec![egui::Event::PointerMoved(egui::pos2(789.0, 128.0))]);
+    assert_eq!(out.plain, [Act::ScrollTo(crate::gui::List::Queue, 1)], "moved an item's way");
+    note_pass(&mut gui, stage.cells, out);
+    assert!(after_draw(&mut gui) && gui.hot);
+}
+
+/// The script's dumps name the frame's controls by what a press there works,
+/// a verb over the item it stands in, and nothing on the frame's ground. On
+/// the room's cells the cells' registry answers.
+#[test]
+fn hit_debug_names_the_frames_controls() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let mut gui = frame_gui(9);
+    let over = verbs(1)[1];
+    for _ in 0..3 {
+        gui.ui.pointer = Some(stage.cells.under(over));
+        stage.turn(&mut gui, vec![egui::Event::PointerMoved(over)]);
+    }
+    let named = |at: Position| hit_debug(&gui, at);
+    let lines = gui.middle.mark.as_ref().expect("the frame's slot").nav.lines.clone();
+    let mut rooms = 0;
+    for line in lines {
+        let (row, act) = match line {
+            crate::gui::nav::Line::Heading { row, .. } => (row, None),
+            crate::gui::nav::Line::Room { row, index, .. } => (row, Some(Act::Nav(index))),
+        };
+        rooms += usize::from(act.is_some());
+        for x in [0, 3, 14] {
+            assert_eq!(named(Position { x, y: row }), Some(act.clone()), "the nav's row {row}, at {x}");
+        }
+        assert_eq!(named(Position { x: 16, y: row }), Some(None), "past the nav's rule, row {row}");
+    }
+    assert!(rooms > 8, "the nav's rooms: {rooms}");
+    // An item begins half a row down: of its rows the first and the last are
+    // shared with its neighbours, and go by the lower item, which the middle
+    // of such a cell is on. The two between are its own.
+    for k in 0..7_u16 {
+        for y in [4, 5] {
+            assert_eq!(named(Position { x: 80, y: y + 3 * k }), Some(Some(Act::QueueRow(usize::from(k)))), "the item at {k}");
+        }
+        assert_eq!(named(Position { x: 80, y: 3 + 3 * k }), Some(Some(Act::QueueRow(usize::from(k)))), "its first row, shared");
+    }
+    for (x, y, act) in [(93, 7, Act::QueueGrip(1)), (95, 7, Act::QueueMore(1)), (95, 8, Act::QueueRemove(1))] {
+        assert_eq!(named(Position { x, y }), Some(Some(act.clone())), "{act:?} over its item");
+    }
+    assert_eq!(named(stage.cells.under(egui::pos2(604.0, 38.0))), Some(Some(Act::QueueClear)));
+    assert_eq!(named(Position { x: 66, y: 10 }), Some(None), "the ground before the items");
+    assert_eq!(named(Position { x: 30, y: 10 }), None, "the room's cells are the cells' to answer");
+}
+
+/// Without a panel, as `MSTREAM_WINDOW_CELLS=1` leaves the window, the cells
+/// draw and register the Library's frame as a terminal has it: the nav's
+/// rooms on their rows, a pick's banner over the room a row under the strip's
+/// air, the queue's head and its items; and the chrome claims none of it.
+#[test]
+fn the_window_keeps_the_terminals_library_without_the_panel() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = frame_gui(9);
+    gui.chrome.forced = None;
+    gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+    assert_eq!(faces(&gui), Faces::default());
+    let rows = draw(&mut gui);
+    assert!(gui.middle.mark.is_none() && gui.chrome.claims == Claims::default());
+    for line in crate::gui::nav::lines(&gui, grid()).lines {
+        let (row, words) = match &line {
+            crate::gui::nav::Line::Heading { row, words } => (*row, words),
+            crate::gui::nav::Line::Room { row, label, .. } => (*row, label),
+        };
+        assert!(rows[usize::from(row)].starts_with(&format!("  {words}")) || rows[usize::from(row)].contains(words.as_str()), "{words:?} on row {row}: {:?}", rows[usize::from(row)]);
+        if let crate::gui::nav::Line::Room { row, index, .. } = line {
+            assert_eq!(gui.ui.hit(Position { x: 3, y: row }), Some(Act::Nav(index)), "row {row}");
+        }
+    }
+    assert!(rows[2].contains("Pick the start song") && !rows[1].contains("Pick"), "the banner on the room's row: {:?}", &rows[1..3]);
+    assert!(rows[2].contains("QUEUE") && rows[2].contains("clear"), "the queue's head: {:?}", rows[2]);
+    let item = Position { x: 80, y: 4 };
+    assert_eq!((gui.ui.hit(item), gui.ui.hit_context(item)), (Some(Act::QueueRow(0)), Some(Act::QueueMore(0))));
 }
