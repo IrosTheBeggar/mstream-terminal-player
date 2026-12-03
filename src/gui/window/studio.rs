@@ -923,7 +923,8 @@ pub(crate) fn pointer(ui: &Ui, at: Pos2, color: Color32) {
     ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
-/// The canvas's small icons, drawn in 12 points with 1.6-point strokes.
+/// The canvas's small icons, drawn in 12 points with 1.6-point strokes or
+/// in filled dots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
     /// A window's close: the cross.
@@ -936,6 +937,13 @@ pub(crate) enum Icon {
     Download,
     /// An add: the plus, the top bar's [+].
     Add,
+    /// A row's further actions, its sheet: three dots in a line, the cells'
+    /// "[⋯]".
+    #[allow(dead_code)] // used from commit 17
+    More,
+    /// A row's grip, to drag it by: six dots, two by three, the cells' "≡".
+    #[allow(dead_code)] // used from commit 17
+    Grip,
 }
 
 /// `icon` in `color`, centred on `at`.
@@ -966,6 +974,21 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
         Icon::Add => {
             painter.line_segment([p(6.0, 1.5), p(6.0, 10.5)], stroke);
             painter.line_segment([p(1.5, 6.0), p(10.5, 6.0)], stroke);
+        }
+        // Circles of 1.2 at 2.5, 6 and 9.5 across.
+        Icon::More => {
+            for x in [2.5, 6.0, 9.5] {
+                painter.circle_filled(p(x, 6.0), 1.2, color);
+            }
+        }
+        // Circles of 1.1 at 3 and 7 across a box 10 points wide, 2.5, 6 and
+        // 9.5 down it.
+        Icon::Grip => {
+            for y in [2.5, 6.0, 9.5] {
+                for x in [3.0, 7.0] {
+                    painter.circle_filled(p(x + 1.0, y), 1.1, color);
+                }
+            }
         }
     }
 }
@@ -1191,14 +1214,22 @@ pub(crate) fn form_button(ui: &Ui, id: Id, rect: Rect, label: &str, primary: boo
 pub(crate) fn icon_button(ui: &Ui, id: Id, at: Pos2, icon: Icon, tone: Color32, pal: &Pal) -> Response {
     let rect = Rect::from_center_size(at, Vec2::splat(HIT));
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let color = if response.hovered() {
+    let hot = response.hovered();
+    if hot {
         ui.painter().rect_filled(rect, square(), pal.raised);
-        if icon == Icon::Remove { pal.danger } else { pal.text }
-    } else {
-        tone
-    };
-    draw_icon(ui, at, icon, color);
+    }
+    draw_icon(ui, at, icon, icon_ink(icon, tone, hot, pal));
     response
+}
+
+/// The ink an icon that takes the click wears: its `tone` at rest, the text
+/// colour under the pointer — or the danger red, for a remove.
+fn icon_ink(icon: Icon, tone: Color32, hot: bool, pal: &Pal) -> Color32 {
+    match (hot, icon) {
+        (false, _) => tone,
+        (true, Icon::Remove) => pal.danger,
+        (true, _) => pal.text,
+    }
 }
 
 /// What a [`tool_button`] takes of the pointer.
@@ -4844,12 +4875,15 @@ pub(crate) fn level_segment(ui: &Ui, at: Pos2, color: Color32) -> Rect {
     rect
 }
 
-// ── The Library frame's pieces: a gate ────────────────────────────────────
+// ── The Library frame's pieces: a gate, short icons, a marked row ─────────
 //
 // What the Library's frame drawn by egui (src/gui/middle.rs and the faces
 // it hosts) needed first and is no face's own: the gate a face's controls
 // answer the pointer through, only on the cells the cells' registry leaves
-// the face. Nothing here knows the Library.
+// the face; an icon's look in a slot too short for the kit's icon button;
+// the raised box of an item under the pointer, the mark of the row a list
+// stands at, and the rule down a column's edge. Nothing here knows the
+// Library.
 
 /// The gate between the pointer and the controls of a face that holds only
 /// some of the window's cells (the chrome's, less what the cells laid over
@@ -4938,6 +4972,44 @@ impl<'a> Gate<'a> {
 /// egui gives a press there.
 fn within(rect: Rect, at: Pos2) -> bool {
     rect.min.x <= at.x && at.x < rect.max.x && rect.min.y <= at.y && at.y < rect.max.y
+}
+
+/// An icon button's look in a slot of any size, paint only ([`icon_button`]
+/// is a [`HIT`] square that takes the click): `icon` at the middle of `rect`
+/// in `tone`, in the text colour while `hot` — or the danger red, for a
+/// remove — and never a fill. A verb on a 16-point line.
+#[allow(dead_code)] // used from commit 15
+pub(crate) fn icon_look(ui: &Ui, rect: Rect, icon: Icon, tone: Color32, hot: bool, pal: &Pal) {
+    draw_icon(ui, rect.center(), icon, icon_ink(icon, tone, hot, pal));
+}
+
+/// The pointer's look on an item of several lines (the queue's): the raised
+/// fill over `rect` with the desk's corners. A row of one line is a
+/// [`raised_row`].
+#[allow(dead_code)] // used from commit 16
+pub(crate) fn raised_box(ui: &Ui, rect: Rect, pal: &Pal) {
+    ui.painter().rect_filled(rect, square(), pal.raised);
+}
+
+/// How wide a [`marked_row`]'s rule is.
+const MARK_RULE: f32 = 2.0;
+
+/// The look of the row a list stands at, the nav's current room: the raised
+/// fill over `rect`, square, and the accent's rule [`MARK_RULE`] points wide
+/// down its left edge, as the strip's marked tab has its rule along the
+/// foot.
+#[allow(dead_code)] // used from commit 14
+pub(crate) fn marked_row(ui: &Ui, rect: Rect, pal: &Pal) {
+    ui.painter().rect_filled(rect, 0.0, pal.raised);
+    ui.painter().rect_filled(rect.with_max_x(rect.min.x + MARK_RULE), 0.0, pal.accent);
+}
+
+/// A rule down a column's edge from `top` to `bottom` (the nav's, the
+/// queue's): a hairline in the edge colour, on the pixel column from `x`, as
+/// [`rule`] is one on a pixel row.
+#[allow(dead_code)] // used from commit 14
+pub(crate) fn vrule(ui: &Ui, x: f32, top: f32, bottom: f32, pal: &Pal) {
+    ui.painter().vline(x + 0.5, top..=bottom, Stroke::new(1.0, pal.edge));
 }
 
 #[cfg(test)]
@@ -8179,5 +8251,104 @@ mod frame_pieces {
         assert_eq!(heard.take(), [([Vec::new(), Vec::new(), vec![b]], [false, true, true]), none()], "let go in this pass, wherever the pointer is");
         let _ = rig.pass(vec![button(a, Primary, false)], &mut run);
         assert_eq!(heard.take(), [([Vec::new(), Vec::new(), Vec::new()], [true, false, false])], "the primary's release");
+    }
+
+    /// An icon's look in a short slot draws the canvas's paths about the
+    /// slot's middle, inside its 12 points and the slot: More's three dots
+    /// in a line, Grip's six, two by three. Each icon is in its tone at rest
+    /// and in the text colour under the pointer, only Remove in the danger
+    /// red there, and none of them fills its slot. Grip's dots stand in a
+    /// box 10 points wide: set from the left of a 12-point one, they stand a
+    /// point beside the line's middle. A red that is not Remove's, or not
+    /// the pointer's, warns of nothing.
+    #[test]
+    fn icon_look_inks_more_grip_and_remove_as_the_canvas_does() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let slot = Rect::from_min_size(pos2(100.0, 40.0), vec2(20.0, 16.0));
+        let mid = slot.center();
+        let mut look = |icon: Icon, hot: bool| rig.pass(Vec::new(), &mut |ui| icon_look(ui, slot, icon, pal.dim, hot, &pal)).shapes;
+        let pair = |y: f32| [vec2(-2.0, y), vec2(2.0, y)];
+        for (icon, radius, places) in [
+            (Icon::More, 1.2, vec![vec2(-3.5, 0.0), Vec2::ZERO, vec2(3.5, 0.0)]),
+            (Icon::Grip, 1.1, [pair(-3.5), pair(0.0), pair(3.5)].concat()),
+        ] {
+            let dots: Vec<(Vec2, f32)> = look(icon, false)
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    Shape::Circle(dot) => Some((dot.center - mid, dot.radius)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(dots, places.into_iter().map(|at| (at, radius)).collect::<Vec<_>>(), "{icon:?}: the canvas's dots about the middle");
+        }
+        for icon in [Icon::More, Icon::Grip, Icon::Remove, Icon::Close, Icon::Add] {
+            for (hot, ink) in [(false, pal.dim), (true, if icon == Icon::Remove { pal.danger } else { pal.text })] {
+                let shapes = look(icon, hot);
+                let inks = shapes.iter().map(|c| match &c.shape {
+                    Shape::Circle(dot) => dot.fill,
+                    Shape::LineSegment { stroke, .. } => stroke.color,
+                    other => panic!("{icon:?}: neither a dot nor a stroke: {other:?}"),
+                });
+                assert!(inks.clone().count() > 0 && inks.clone().all(|c| c == ink), "{icon:?}, hot {hot}: {:?}", inks.collect::<Vec<_>>());
+                let span = shapes.iter().map(|c| c.shape.visual_bounding_rect()).fold(Rect::NOTHING, |a, b| a.union(b));
+                assert!(slot.contains_rect(span) && Rect::from_center_size(mid, Vec2::splat(12.0)).contains_rect(span), "{icon:?} in its box: {span:?}");
+                assert!((span.center() - mid).length() < 0.01, "{icon:?} at the slot's middle: {span:?}");
+            }
+        }
+    }
+
+    /// Every rect a pass filled, in order, with its corners and its colour;
+    /// it drew nothing else.
+    fn fills(out: &egui::FullOutput) -> Vec<(Rect, CornerRadius, Color32)> {
+        out.shapes
+            .iter()
+            .map(|c| match &c.shape {
+                Shape::Rect(r) if r.stroke.is_empty() => (r.rect, r.corner_radius, r.fill),
+                other => panic!("no filled rect: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The marked row is the raised fill over the whole of its rect, its
+    /// corners square, under the accent's rule 2 points wide down its left
+    /// edge; the raised box is that fill with the desk's corners. A vertical
+    /// rule inks the point-wide column from where it is asked for, between
+    /// its two ends and in the edge colour, at 100, 125 and 200 %: set on
+    /// the column's left edge, it stands a pixel to its left at 200 %.
+    #[test]
+    fn the_marked_row_has_a_left_rule_and_vrule_stands_on_its_pixel_column() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let row = Rect::from_min_size(pos2(0.0, 32.0), vec2(124.0, 16.0));
+        let out = rig.pass(Vec::new(), &mut |ui| marked_row(ui, row, &pal));
+        let rule = Rect::from_min_size(row.min, vec2(2.0, 16.0));
+        assert_eq!(fills(&out), [(row, CornerRadius::ZERO, pal.raised), (rule, CornerRadius::ZERO, pal.accent)], "the fill, then its rule at the left");
+        let item = Rect::from_min_size(pos2(20.0, 56.0), vec2(232.0, 48.0));
+        let out = rig.pass(Vec::new(), &mut |ui| raised_box(ui, item, &pal));
+        assert_eq!(fills(&out), [(item, CornerRadius::same(3), pal.raised)], "the canvas's corners of 3");
+
+        let (x, top, bottom) = (124.0, 32.0, 152.0);
+        for scale in [1.0, 1.25, 2.0] {
+            let mut rig = Rig::new();
+            rig.ctx.set_zoom_factor(scale);
+            let _ = rig.pass(Vec::new(), &mut |_| {});
+            let out = rig.pass(Vec::new(), &mut |ui| vrule(ui, x, top, bottom, &pal));
+            assert_eq!(out.pixels_per_point, scale);
+            let inked: Vec<Pos2> = rig
+                .ctx
+                .tessellate(out.shapes, out.pixels_per_point)
+                .into_iter()
+                .flat_map(|job| match job.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) => mesh.vertices,
+                    _ => Vec::new(),
+                })
+                .filter(|v| v.color == pal.edge)
+                .map(|v| v.pos)
+                .collect();
+            assert!(!inked.is_empty(), "at {scale}: drawn in the edge colour");
+            let column = Rect::from_min_max(pos2(x, top), pos2(x + 1.0, bottom));
+            assert!(inked.iter().all(|at| column.contains(*at)), "at {scale}: on the column from {x}, {top} to {bottom}: {inked:?}");
+        }
     }
 }
