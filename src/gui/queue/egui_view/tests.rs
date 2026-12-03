@@ -428,7 +428,7 @@ fn head_words(count: usize, total: &str) -> (String, String) {
 }
 
 /// The head in every language. With nothing queued it is the title alone,
-/// with nothing to press. With a queue `clear` stands 12 points after the
+/// over the empty panel's label, with nothing to press. With a queue `clear` stands 12 points after the
 /// title as it measures, dim, its target as wide as its word, and a press on
 /// it clears; under the pointer its word is in the text colour, with the
 /// hand, and after the dwell its tooltip hangs under it. The count ends at
@@ -446,7 +446,7 @@ fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() 
     let mut gui = gui_with(Vec::new());
     let shot = rig.press(&mut gui, pos2(LEFT + 60.0, 38.0));
     let alone: Vec<String> = shot.texts().into_iter().map(|d| d.words).collect();
-    assert_eq!(alone, [title.as_str()], "{locale}: nothing queued");
+    assert_eq!(alone, [title.clone(), t!("gui.queue.empty").to_string()], "{locale}: nothing queued");
     assert!(shot.out.press.is_none() && shot.out.spots.is_empty() && !shot.hand(), "{locale}: nor anything to press");
     let hairlines = shot.strokes(pal.edge);
     assert!(hairlines.contains(&[pos2(LEFT, 52.5), pos2(RIGHT, 52.5)]), "{locale}: the rule under the head: {hairlines:?}");
@@ -520,6 +520,42 @@ fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() 
     gui.app.queue.items[0].track.metadata.duration = None;
     let shot = rig.pass(&mut gui, Vec::new());
     assert!(shot.has(&one) && !shot.texts().iter().any(|d| d.words.contains('·')), "{locale}: no length known, none told");
+}
+
+/// With nothing queued the panel says so where its first item would begin,
+/// and while the DJ is armed hangs the DJ's openers under that: each one's
+/// press and spot are the panel's, and the Recently played chip's box is
+/// handed back for its list. From the panel's own top the label would stand
+/// on the head's rule. With a song queued nothing of it is left.
+#[test]
+fn an_empty_queue_says_so_where_its_first_item_would_begin_and_hands_its_chip_back() {
+    let _en = in_locale("en");
+    let mut gui = gui_with(Vec::new());
+    let mut rig = Rig::new(100, 30);
+    let label = t!("gui.queue.empty").to_string();
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert!(near(shot.text(&label).rect.center().y, top(0) + 8.0), "on the first item's first line: {:?}", shot.text(&label).rect);
+    assert!(shot.out.spots.is_empty() && shot.out.recent_chip.is_none(), "the DJ off");
+
+    gui.app.dj_server = Some(HOME.into());
+    gui.app.dj_recent = Some((HOME.into(), Some(vec![track("Manor", None, None).track])));
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert!(near(shot.text(&label).rect.center().y, top(0) + 8.0), "the label where it was");
+    let spots = shot.out.spots.clone();
+    let panel = egui::Rect::from_min_max(pos2(LEFT, top(0)), pos2(RIGHT, 400.0));
+    assert!(spots.iter().all(|(rect, _)| panel.contains_rect(*rect)), "each in the panel: {spots:?}");
+    assert_eq!(spots.iter().map(|(_, act)| act.clone()).collect::<Vec<_>>(), [Act::DjSurprise, Act::DjPick, Act::DjRecentOpen]);
+    assert_eq!(shot.out.recent_chip, Some(spots[2].0), "the chip's box, for its list");
+    for (rect, act) in spots {
+        let shot = rig.press(&mut gui, rect.center());
+        assert_eq!(shot.presses, [(rect.center(), act.clone())], "{act:?}");
+        assert!(shot.contexts.is_empty() && shot.plain.is_empty(), "{act:?}: no more than the press");
+    }
+
+    gui.app.queue.items.push(track("Night Drive", Some("Moon Parade"), None));
+    let shot = rig.pass(&mut gui, Vec::new());
+    assert!(!shot.has(&label) && shot.out.recent_chip.is_none(), "a song queued");
+    assert!(shot.out.spots.iter().all(|(_, act)| !matches!(act, Act::DjSurprise | Act::DjPick | Act::DjRecentOpen)), "its openers gone: {:?}", shot.out.spots);
 }
 
 /// An item wears its cover at the canvas's 40 points and its words on three

@@ -452,19 +452,30 @@ fn every_face_draws_at_the_floor_and_wide() {
 const NAV: Rect = Rect { x: 0, y: 1, width: 17, height: 24 };
 const QUEUE: Rect = Rect { x: 64, y: 1, width: 36, height: 24 };
 
+/// What a pass heard: its presses and its right presses, each where it came
+/// down with the act it works, and what a held press did.
+type Heard = (Vec<(egui::Pos2, Option<Act>)>, Vec<(egui::Pos2, Option<Act>)>, Vec<Act>);
+
 /// The chrome's pass, run headless over the window a Gui was drawn for: a
-/// context of its own with the chrome's faces, 8 by 16 points a cell.
+/// context of its own with the chrome's faces, 8 by 16 points a cell, and a
+/// clock that each pass puts on by a tenth of a second.
 struct Stage {
     ctx: egui::Context,
     cells: Cells,
+    clock: std::cell::Cell<f64>,
 }
 
 impl Stage {
     fn new() -> Stage {
+        Stage::sized(100, 30, 1.0)
+    }
+
+    /// [`Stage::new`] over a window of `w` by `h` cells, `ppp` pixels a point.
+    fn sized(w: u16, h: u16, ppp: f32) -> Stage {
         let ctx = egui::Context::default();
         crate::gui::window::panel::fonts_for_titles(&ctx);
-        let points = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 480.0));
-        Stage { ctx, cells: Cells { points, grid: grid(), ppp: 1.0 } }
+        let points = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(f32::from(w) * 8.0, f32::from(h) * 16.0));
+        Stage { ctx, cells: Cells { points, grid: Rect::new(0, 0, w, h), ppp }, clock: Default::default() }
     }
 
     /// One pass over `gui` as its last frame left it, hearing `events`: what
@@ -476,10 +487,18 @@ impl Stage {
     /// [`Stage::pass`], which egui runs twice if `again`, both runs drawn into
     /// the one report as the host draws them.
     fn pass_again(&self, gui: &Gui, events: Vec<egui::Event>, again: bool) -> Out {
-        let live = live(gui, grid());
+        self.shot(gui, events, again).0
+    }
+
+    /// [`Stage::pass_again`], and what egui drew.
+    fn shot(&self, gui: &Gui, events: Vec<egui::Event>, again: bool) -> (Out, egui::FullOutput) {
+        let grid = self.cells.grid;
+        let live = live(gui, grid);
         let now = gui.bar_now();
-        let views = views(gui, grid(), now.as_ref(), live, gui.chrome.hot.clone(), holes(gui, grid()));
-        let input = egui::RawInput { screen_rect: Some(self.cells.points), events, ..Default::default() };
+        let views = views(gui, grid, now.as_ref(), live, gui.chrome.hot.clone(), holes(gui, grid));
+        self.clock.set(self.clock.get() + 0.1);
+        let mut input = egui::RawInput { screen_rect: Some(self.cells.points), time: Some(self.clock.get()), events, ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(self.cells.ppp);
         let (mut out, mut runs) = (Out::default(), 0);
         let mut output = self.ctx.run_ui(input, |ui| {
             super::draw(ui, self.cells, &views, &mut out);
@@ -490,7 +509,30 @@ impl Stage {
         });
         output.textures_delta.clear();
         assert_eq!(runs, 1 + usize::from(again), "egui's runs of the pass");
-        out
+        (out, output)
+    }
+
+    /// A turn of the window's loop: the frame drawn, its pass, which hears
+    /// `events`, and the duties for what it took. What the pass heard: the
+    /// presses, the right presses and what a held press did.
+    fn turn(&self, gui: &mut Gui, events: Vec<egui::Event>) -> Heard {
+        draw_at(gui, self.cells.grid.width, self.cells.grid.height);
+        let out = self.pass(gui, events);
+        let heard = (out.presses.clone(), out.contexts.clone(), out.plain.clone());
+        note_pass(gui, self.cells, out);
+        after_draw(gui);
+        heard
+    }
+
+    /// The pointer brought to `at`, a press of `of` there and its release, a
+    /// turn of the loop each: the press's turn.
+    fn press(&self, gui: &mut Gui, at: egui::Pos2, of: egui::PointerButton) -> Heard {
+        for _ in 0..2 {
+            self.turn(gui, vec![egui::Event::PointerMoved(at)]);
+        }
+        let heard = self.turn(gui, vec![button(at, of, true)]);
+        self.turn(gui, vec![button(at, of, false)]);
+        heard
     }
 
     /// The middle of the cell at (`x`, `y`).
@@ -1000,4 +1042,50 @@ fn what_a_pass_gave_is_put_on_the_gui_in_cells() {
     assert_eq!(gui.chrome.spots, [(Rect::new(0, 4, 15, 1), Act::Nav(2))]);
     assert_eq!(gui.servers.drop_scroll, 4);
     assert_eq!(gui.middle.recent_chip, None, "the last pass drew none");
+}
+
+/// A press on the empty queue's Recently played chip, as the pass drew it,
+/// opens the list, which hangs from it in the next frame: from its last row
+/// on the panel's columns, or at the floor from higher up, so that it shows
+/// five songs in any language. It stands from frame to frame, the chip under
+/// it, and has every press while it does; once it is closed the chip's press
+/// is its own again.
+#[test]
+fn the_recently_played_list_hangs_from_the_chip_the_pass_drew() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let left = egui::PointerButton::Primary;
+    // The songs the list shows, and its box.
+    let list = |gui: &Gui| -> (usize, Rect) {
+        let songs = gui.ui.clicks_since(Mark::default()).iter().filter(|(_, act)| matches!(act, Act::DjRecentPick(_))).count();
+        let boxes = gui.ui.overlays_since(Mark::default());
+        assert_eq!(boxes.len(), 1, "{locale}: the list alone is up: {boxes:?}");
+        (songs, boxes[0])
+    };
+    for (w, h, hints) in [(100, 30, false), (100, 24, false), (100, 24, true), (160, 50, false)] {
+        let what = format!("{locale}, {w}×{h}, hints {hints}");
+        let stage = Stage::sized(w, h, 1.0);
+        let mut gui = openers_gui(20);
+        gui.config.gui.key_hints = hints;
+        gui.ui.key_hints = hints;
+        stage.turn(&mut gui, Vec::new());
+        let chip = gui.middle.recent_chip.unwrap_or_else(|| panic!("{what}: the chip is drawn"));
+        let at = stage.cells.rect(chip).center();
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, Some(Act::DjRecentOpen))], "{what}: a press on the chip");
+        assert_eq!(gui.dj.recent, Some(0), "{what}: opens the list");
+
+        let (songs, hung) = list(&gui);
+        let bar_top = bar::top(stage.cells.grid, hints);
+        assert_eq!((hung.x, hung.width), (w - 32, 31), "{what}: on the panel's columns");
+        assert!(songs >= 5 && hung.bottom() <= bar_top, "{what}: {songs} songs in {hung:?}, the bar at {bar_top}");
+        assert_eq!(hung.y, chip.bottom().min(bar_top - 7), "{what}: from the chip's last row {chip:?}, or high enough for five");
+        assert_eq!(gui.middle.recent_chip, Some(chip), "{what}: the chip where it was, under it");
+        assert_eq!(gui.chrome.claims, Claims::default(), "{what}: the list has every press");
+        stage.turn(&mut gui, Vec::new());
+        assert_eq!(list(&gui), (songs, hung), "{what}: and the frame after");
+
+        gui.act(Act::DjRecentClose);
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, Some(Act::DjRecentOpen))], "{what}: closed, its chip's press is its own again");
+    }
 }

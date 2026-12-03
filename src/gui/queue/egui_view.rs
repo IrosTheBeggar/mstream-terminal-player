@@ -2,8 +2,8 @@
 //! Library's frame, which the chrome hosts (src/gui/middle.rs): the rule
 //! down its side, its head, the items on view with their covers, the verbs
 //! of the item under the pointer, the keyboard's cursor, a grip's drag and
-//! the thumb. The empty queue's words and the DJ's openers are a file of
-//! their own.
+//! the thumb. What it says while nothing is queued, and the DJ's openers,
+//! are a file of their own (queue/empty.rs).
 //!
 //! The look is the canvas's (Main's PATTERN: QUEUE PANEL, the Queue board's
 //! crops, the Wide board; decisions D8 to D12 and D14). The panel stands in
@@ -45,7 +45,7 @@ use egui::{Align, Align2, CursorIcon, Event, Id, PointerButton, Pos2, Rangef, Re
 use ratatui::layout::Rect;
 use rust_i18n::t;
 
-use super::{PANEL_W, ROW_H, TOP, Window};
+use super::{PANEL_W, ROW_H, TOP, Window, empty};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{self, Gate, Icon, Pal, body, mono, strong};
 use crate::gui::{Act, List, bar, cover, dj};
@@ -110,7 +110,6 @@ pub(crate) struct QueueView<'a> {
     /// The item a grip drags.
     pub dragging: Option<usize>,
     /// What the empty queue offers, while it is empty.
-    #[allow(dead_code)] // used from the empty queue's face
     pub empty: Option<dj::EmptyQueue>,
 }
 
@@ -294,7 +293,7 @@ fn held_at(ui: &Ui) -> Option<Pos2> {
 /// The panel on `ui`, a child over its part of the window, clipped to it,
 /// the ground painted: the rule down its side, its head and the rule under
 /// it, the items on view and their thumb. With nothing queued, the head's
-/// title alone.
+/// title alone, and under its rule what the empty queue says and offers.
 pub(crate) fn show(ui: &Ui, view: &QueueView, cx: &QueueCx) -> QueueShown {
     let at = geom(cx.cells, cx.part, view.window, view.items.len(), view.fit);
     let mut pen = Pen { ui, view, cx, at, out: QueueShown::default() };
@@ -307,6 +306,8 @@ pub(crate) fn show(ui: &Ui, view: &QueueView, cx: &QueueCx) -> QueueShown {
         }
         pen.drag(window);
         pen.thumb(window);
+    } else if let Some(offers) = view.empty {
+        pen.empty(offers);
     }
     pen.out
 }
@@ -510,6 +511,16 @@ impl Pen<'_> {
             self.out.press = Some((at, Act::ScrollTo(List::Queue, first)));
         }
         self.out.plain.extend(shown.drag.map(|first| Act::ScrollTo(List::Queue, first)));
+    }
+
+    /// The empty queue's words and the openers of the armed DJ ([`empty`]),
+    /// from where the first item would begin down to the bar.
+    fn empty(&mut self, offers: dj::EmptyQueue) {
+        let panel = self.at.panel.with_min_y(rows(self.cx.cells, 0).min);
+        let shown = empty::show(self.ui, panel, offers, self.cx.gate, self.cx.pal);
+        self.out.press = shown.press;
+        self.out.spots.extend(shown.spots);
+        self.out.recent_chip = shown.chip;
     }
 
     /// A control of the panel's in `rect`, whose press does `act`: sensed

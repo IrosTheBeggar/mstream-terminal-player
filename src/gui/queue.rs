@@ -38,6 +38,11 @@ use super::{Act, Gui, List, bar, bright_bold, put, sel, text_button};
 #[cfg(feature = "window")]
 pub(super) mod egui_view;
 
+/// The empty panel drawn by egui there: what it says, and the armed DJ's
+/// openers.
+#[cfg(feature = "window")]
+mod empty;
+
 /// The cover's cells: 6x3 is square at the common 10x20 font — the
 /// now-playing card's cover, so the panel and the bar agree on a size.
 const COVER_W: u16 = 6;
