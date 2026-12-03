@@ -8300,21 +8300,22 @@ mod frame_pieces {
     /// after it in the same pass: the verb's when it slipped off the verb
     /// onto its row, the row's when it slipped onto the verb, and theirs
     /// still when it went further than a click may, its release with it or
-    /// not; under a control of a higher layer it is neither's. Told by where
-    /// the pointer stood as the pass ended, a press on an item's remove that
-    /// slipped a few points played the item, and a thumb pressed on the move
-    /// was not taken.
+    /// not. Of two presses in a pass the last is taken, by its control
+    /// alone; on a verb that moved away since, or under a control of a
+    /// higher layer, it is neither's. Told by where the pointer stood as the
+    /// pass ended, a press on an item's remove that slipped a few points
+    /// played the item, and a thumb pressed on the move was not taken.
     #[test]
     fn a_gates_press_is_the_controls_it_came_down_on_wherever_the_pointer_went_after() {
         let mut rig = Rig::new();
         let row = Rect::from_min_size(pos2(10.0, 20.0), vec2(290.0, 48.0));
         let verb = Rect::from_min_size(pos2(260.0, 20.0), vec2(20.0, 16.0));
         let live = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
-        let covered = Cell::new(false);
+        let (moved_by, covered) = (Cell::new(0.0), Cell::new(false));
         let took: RefCell<Vec<(&str, Pos2)>> = RefCell::default();
         let mut run = |ui: &mut Ui| {
             let gate = Gate::of(ui, &live, true);
-            for (name, rect) in [("row", row), ("verb", verb)] {
+            for (name, rect) in [("row", row), ("verb", verb.translate(vec2(moved_by.get(), 0.0)))] {
                 let response = gate.sense(ui, rect, Id::new(name));
                 took.borrow_mut().extend(gate.took(ui, response.as_ref()).map(|at| (name, at)));
             }
@@ -8337,6 +8338,14 @@ mod frame_pieces {
                 assert!(took.take().is_empty(), "once");
             }
         }
+        let _ = rig.pass(vec![moved(on_row), button(on_row, Primary, true), button(on_row, Primary, false), button(on_verb, Primary, true)], &mut run);
+        let _ = rig.pass(vec![button(on_verb, Primary, false)], &mut run);
+        assert_eq!(took.take(), [("verb", on_verb)], "of two presses the last, its control's alone");
+        moved_by.set(-100.0);
+        let _ = rig.pass(vec![button(on_verb, Primary, true)], &mut run);
+        assert!(took.take().is_empty(), "where the verb stood a pass ago: lost, not its row's");
+        moved_by.set(0.0);
+        let _ = rig.pass(vec![button(on_verb, Primary, false)], &mut run);
         covered.set(true);
         let _ = rig.pass(Vec::new(), &mut run);
         for (at, who) in [(on_verb, None), (on_row, Some("row"))] {
@@ -8466,9 +8475,11 @@ mod frame_pieces {
     /// right press; one that heard them in both runs would act twice.
     #[test]
     fn pass_presses_of_hears_each_button_once() {
+        /// Where each button's presses came down, and which were let go.
+        type Heard = ([Vec<Pos2>; 3], [bool; 3]);
         let mut rig = Rig::new();
         let (a, b, c) = (pos2(50.0, 40.0), pos2(300.0, 150.0), pos2(120.0, 90.0));
-        let heard: RefCell<Vec<([Vec<Pos2>; 3], [bool; 3])>> = RefCell::default();
+        let heard: RefCell<Vec<Heard>> = RefCell::default();
         let mut run = |ui: &mut Ui| {
             let buttons = [Primary, Secondary, Middle];
             let presses = buttons.map(|of| pass_presses_of(ui, of));
@@ -8746,6 +8757,11 @@ mod frame_pieces {
                 assert!(now.max.x <= boxed.get().max.x - 1.0, "{words:?} inside the box's edge: {now:?} in {:?}", boxed.get());
                 let beside = |out: &egui::FullOutput| out.shapes.iter().filter(|c| !matches!(c.shape, Shape::Text(_))).cloned().collect::<Vec<_>>();
                 assert!(beside(&rest) == beside(&lit), "the fill, the edge and the chevron as ever");
+                // A face so much wider that they cannot stand whole.
+                let narrow = boxed.get().with_max_x(boxed.get().max.x - 20.0);
+                let out = rig.pass(Vec::new(), &mut |ui| select_chip_look(ui, narrow, words, hot, true, &pal));
+                let (cut, ..) = words_in(&out, words);
+                assert!(cut.max.x <= narrow.max.x - 1.0 && cut.width() < now.width(), "{words:?} cut inside the edge: {cut:?} in {narrow:?}");
             }
         }
     }
@@ -8919,8 +8935,9 @@ mod frame_pieces {
             });
             assert!(given.get() == Thumbed::default() && out.shapes.is_empty(), "{len} rows, {visible} in view of {track:?}: none");
         }
-        // As short as a thumb gets, and still on its track at either end.
-        for first in [0, 3990] {
+        // As short as a thumb gets, and still on its track at either end,
+        // and where the list has shortened under its view.
+        for first in [0, 3990, 4100] {
             let given = Cell::new(None);
             let _ = rig.pass(Vec::new(), &mut |ui| {
                 let gate = Gate::of(ui, &[], true);
@@ -8928,6 +8945,16 @@ mod frame_pieces {
             });
             let thumb = given.get().expect("a thumb");
             assert!(thumb.height() == THUMB_MIN && TRACK.expand(0.01).contains_rect(thumb), "from row {first}: {thumb:?}");
+        }
+        // A track no longer than its thumb: held, it has nowhere to go.
+        let live = [TRACK.with_max_y(TRACK.min.y + 10.0)];
+        let given = Cell::new(Thumbed::default());
+        for events in [vec![moved(on(25.0))], vec![button(on(25.0), Primary, true)], vec![moved(on(90.0))], vec![button(on(90.0), Primary, false)]] {
+            let _ = rig.pass(events, &mut |ui| {
+                let gate = Gate::of(ui, &live, true);
+                given.set(live_thumb(ui, Id::new("probe-short"), live[0], ROWS, VIEW, 7, &gate, &pal));
+            });
+            assert_eq!(given.get(), Thumbed { rect: Some(live[0]), ..Thumbed::default() }, "as long as its track, and still");
         }
 
         let mut list = List::new(0);
