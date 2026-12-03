@@ -470,14 +470,32 @@ impl Stage {
     /// One pass over `gui` as its last frame left it, hearing `events`: what
     /// it gave.
     fn pass(&self, gui: &Gui, events: Vec<egui::Event>) -> Out {
+        self.pass_again(gui, events, false)
+    }
+
+    /// [`Stage::pass`], which egui runs twice if `again`, both runs drawn into
+    /// the one report as the host draws them.
+    fn pass_again(&self, gui: &Gui, events: Vec<egui::Event>, again: bool) -> Out {
         let live = live(gui, grid());
         let now = gui.bar_now();
         let views = views(gui, grid(), now.as_ref(), live, gui.chrome.hot.clone(), holes(gui, grid()));
         let input = egui::RawInput { screen_rect: Some(self.cells.points), events, ..Default::default() };
-        let mut out = Out::default();
-        let mut output = self.ctx.run_ui(input, |ui| super::draw(ui, self.cells, &views, &mut out));
+        let (mut out, mut runs) = (Out::default(), 0);
+        let mut output = self.ctx.run_ui(input, |ui| {
+            super::draw(ui, self.cells, &views, &mut out);
+            runs += 1;
+            if again && runs == 1 {
+                ui.ctx().request_discard("a second run");
+            }
+        });
         output.textures_delta.clear();
+        assert_eq!(runs, 1 + usize::from(again), "egui's runs of the pass");
         out
+    }
+
+    /// The middle of the cell at (`x`, `y`).
+    fn at(&self, x: u16, y: u16) -> egui::Pos2 {
+        self.cells.rect(Rect { x, y, width: 1, height: 1 }).center()
     }
 
     /// The part of the pass over `rect`'s cells.
@@ -710,4 +728,229 @@ fn the_frame_is_cut_round_every_overlay_after_its_slot() {
     draw(&mut gui);
     let cuts = cut_round(&gui, "a tooltip");
     assert!(cuts.len() == 1 && cuts[0].intersects(NAV), "over the nav: {cuts:?}");
+}
+
+fn button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::default() }
+}
+
+/// The queue's songs in order, by their numbers ("01234").
+fn order(gui: &Gui) -> String {
+    gui.app.queue.items.iter().map(|item| item.title_or_file().trim_start_matches("Song ").to_string()).collect()
+}
+
+/// The frame's duties run what the passes took in one order: the presses, the
+/// right presses, then what a held press did. A press runs the left press's
+/// preamble: on the nav it gives the keys back from the queue, on the queue
+/// it leaves them there. A right press runs its own, which leaves the keys
+/// alone, and opens its sheet only while no modal is up, as in cells. What a
+/// held press did runs no preamble. Each runs once, and the next frame comes
+/// briskly.
+#[test]
+fn the_frames_duties_run_presses_then_right_presses_then_plain_acts() {
+    let _en = crate::setup::tests::in_locale("en");
+    let (nav, queue) = (Position { x: 5, y: 10 }, Position { x: 80, y: 20 });
+    // Five songs, the keys with the queue and its cursor up.
+    let fresh = || {
+        let mut gui = frame_gui(5);
+        draw(&mut gui);
+        gui.app.focus = Focus::Queue;
+        gui.queue_view.held = true;
+        gui.hot = false;
+        gui
+    };
+    let keys = |gui: &Gui| (gui.app.focus, gui.queue_view.held);
+    let (with_the_queue, given_back) = ((Focus::Queue, true), (Focus::Browser, false));
+
+    let mut gui = fresh();
+    gui.chrome.presses = vec![(queue, None)];
+    assert!(after_draw(&mut gui));
+    assert_eq!(keys(&gui), with_the_queue, "a press on the queue");
+    gui.chrome.presses = vec![(nav, None)];
+    assert!(after_draw(&mut gui));
+    assert_eq!(keys(&gui), given_back, "a press on the nav");
+    assert!(gui.hot, "the next frame comes briskly");
+
+    let mut gui = fresh();
+    gui.chrome.contexts = vec![(nav, None)];
+    assert!(after_draw(&mut gui));
+    assert_eq!(keys(&gui), with_the_queue, "a right press leaves the keys, wherever it lands");
+    assert!(gui.hot, "the next frame comes briskly");
+    gui.chrome.contexts = vec![(queue, Some(Act::QueueMore(1)))];
+    assert!(after_draw(&mut gui));
+    assert!(gui.actions.sheet.is_some(), "its sheet, with nothing up");
+
+    // Under a modal a right press opens nothing: under one that was up, and
+    // under one that a press of the same duties put up, which comes first.
+    let mut gui = fresh();
+    gui.act(Act::SrvAdd);
+    gui.chrome.contexts = vec![(queue, Some(Act::QueueMore(1)))];
+    assert!(after_draw(&mut gui));
+    assert!(gui.servers.form.is_some() && gui.actions.sheet.is_none(), "the add form was up");
+    let mut gui = fresh();
+    gui.chrome.presses = vec![(nav, Some(Act::SrvAdd))];
+    gui.chrome.contexts = vec![(queue, Some(Act::QueueMore(1)))];
+    assert!(after_draw(&mut gui));
+    assert!(gui.servers.form.is_some() && gui.actions.sheet.is_none(), "a press put the add form up first");
+
+    // A grip pressed, dragged and let go within one pass: the press arms the
+    // drag, which moves the song and is then dropped.
+    let mut gui = fresh();
+    gui.chrome.presses = vec![(queue, Some(Act::QueueGrip(3)))];
+    gui.chrome.acts = vec![Act::QueueDragTo(0), Act::QueueDrop];
+    assert!(after_draw(&mut gui));
+    assert_eq!((order(&gui).as_str(), gui.actions.drag), ("30124", None));
+    assert!(!after_draw(&mut gui), "each runs once");
+    assert_eq!(order(&gui), "30124");
+
+    // A right press lets go of a drag whose release was lost, as any press
+    // does, before the held press's acts run.
+    let mut gui = fresh();
+    gui.actions.drag = Some(3);
+    gui.chrome.contexts = vec![(queue, None)];
+    gui.chrome.acts = vec![Act::QueueDragTo(0)];
+    assert!(after_draw(&mut gui));
+    assert_eq!((order(&gui).as_str(), gui.actions.drag), ("01234", None));
+
+    // What a held press did, alone.
+    let mut gui = fresh();
+    gui.actions.drag = Some(3);
+    gui.chrome.acts = vec![Act::QueueDragTo(1)];
+    assert!(after_draw(&mut gui));
+    assert_eq!((order(&gui).as_str(), gui.actions.drag), ("03124", Some(1)), "no preamble lets go of the drag");
+    assert_eq!(keys(&gui), with_the_queue, "nor moves the keys");
+    assert!(gui.hot, "the next frame comes briskly");
+    assert!(!after_draw(&mut gui), "each runs once");
+}
+
+/// Each press of a pass gets its own act. Two presses on the frame's ground
+/// and one on a tab in the same pass are told apart by where they came down;
+/// paired in turn, as they were, the first press on the ground would open the
+/// tab's screen from where it landed. A press is reported once though egui
+/// runs the pass again, and so is a right press.
+#[test]
+fn a_press_on_the_frame_counts_once_and_pairs_with_its_own_act() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let mut gui = frame_gui(3);
+    draw(&mut gui);
+    let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+    let laid = stage.pass(&gui, Vec::new());
+    let tab = laid.spots.iter().find(|(_, act)| *act == Act::Screen(Screen::Stats)).expect("the Stats tab").0.center();
+    // The ground of each: right of the nav's rule, and under the songs.
+    let (nav, queue) = (stage.at(16, 10), stage.at(80, 20));
+    let tap = |at: egui::Pos2| vec![button(at, left, true), button(at, left, false)];
+    for again in [false, true] {
+        let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(nav)]);
+        let events = [tap(nav), tap(queue), vec![egui::Event::PointerMoved(tab), button(tab, left, true)]].concat();
+        let out = stage.pass_again(&gui, events, again);
+        assert_eq!(out.presses, [(nav, None), (queue, None), (tab, Some(Act::Screen(Screen::Stats)))], "run again: {again}");
+        let _ = stage.pass(&gui, vec![button(tab, left, false), egui::Event::PointerMoved(queue)]);
+
+        let out = stage.pass_again(&gui, vec![button(queue, right, true)], again);
+        assert_eq!(out.contexts, [(queue, None)], "run again: {again}, the right press");
+        assert!(out.presses.is_empty(), "run again: {again}, it is no primary press");
+        let _ = stage.pass(&gui, vec![button(queue, right, false)]);
+    }
+}
+
+/// Any release of the primary button that the pass hears ends a grip's drag:
+/// on the frame, on another screen, in a pass egui runs twice, and in the
+/// very pass of its press (a tap on a grip). Otherwise a release reports
+/// nothing: not another button's, and not one with no drag on and no press in
+/// its pass, so a click on a tab owes no frame for its release. Nor one with
+/// the button down again as the pass ends: the press after it lets go of the
+/// old drag, and may begin a new one, which must stand.
+#[test]
+fn any_release_the_chrome_hears_ends_a_grip_drag() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+    // On the queue's ground, under the songs; and off the frame, in the room.
+    let (at, aside) = (stage.at(80, 22), stage.at(30, 12));
+    for (what, screen, again) in [
+        ("on the Library", Screen::Library, false),
+        ("in a pass egui runs twice", Screen::Library, true),
+        ("on another screen", Screen::NowPlaying, false),
+    ] {
+        let mut gui = frame_gui(5);
+        draw(&mut gui);
+        let press = stage.pass(&gui, vec![egui::Event::PointerMoved(at), button(at, left, true)]);
+        assert!(press.plain.is_empty(), "{what}: the press's own pass");
+        gui.act(Act::Screen(screen));
+        draw(&mut gui);
+        gui.actions.drag = Some(1);
+        let moved = stage.pass(&gui, vec![egui::Event::PointerMoved(aside)]);
+        assert!(moved.plain.is_empty(), "{what}: a move ends nothing");
+        let other = stage.pass(&gui, vec![button(aside, right, true), button(aside, right, false)]);
+        assert!(other.plain.is_empty(), "{what}: nor does another button");
+        let out = stage.pass_again(&gui, vec![button(aside, left, false)], again);
+        assert_eq!(out.plain, [Act::QueueDrop], "{what}: the release, once");
+        note_pass(&mut gui, stage.cells, out);
+        assert!(after_draw(&mut gui), "{what}");
+        assert_eq!(gui.actions.drag, None, "{what}: the drag is over");
+        assert!(stage.pass(&gui, Vec::new()).plain.is_empty(), "{what}: and nothing more is owed for it");
+    }
+
+    let mut gui = frame_gui(5);
+    draw(&mut gui);
+    gui.actions.drag = Some(1);
+    let other = stage.pass(&gui, vec![button(at, right, true), button(at, right, false)]);
+    assert!(other.plain.is_empty(), "another button's release, the primary one up");
+    gui.actions.drag = None;
+    let _ = stage.pass(&gui, vec![button(at, left, true)]);
+    let out = stage.pass(&gui, vec![button(at, left, false)]);
+    assert!(out.plain.is_empty(), "no drag on, and the press came in an earlier pass");
+
+    // A tap, nothing dragged before it. The act of its press is put in by
+    // hand: the grip's, as the queue's face will report it.
+    let mut out = stage.pass(&gui, vec![button(at, left, true), button(at, left, false)]);
+    assert_eq!((out.presses.len(), out.plain.as_slice()), (1, [Act::QueueDrop].as_slice()));
+    out.presses[0].1 = Some(Act::QueueGrip(2));
+    note_pass(&mut gui, stage.cells, out);
+    assert!(after_draw(&mut gui));
+    assert_eq!(gui.actions.drag, None, "the tap's own release ends what its press began");
+
+    // Let go of one grip and press another, in one pass.
+    gui.actions.drag = Some(0);
+    let _ = stage.pass(&gui, vec![button(at, left, true)]);
+    let mut out = stage.pass(&gui, vec![button(at, left, false), button(at, left, true)]);
+    assert!(out.plain.is_empty(), "the button is down again");
+    out.presses[0].1 = Some(Act::QueueGrip(4));
+    note_pass(&mut gui, stage.cells, out);
+    assert!(after_draw(&mut gui));
+    assert_eq!(gui.actions.drag, Some(4), "the second grip's drag stands");
+}
+
+/// What a pass gave is put on the Gui in cells. What it heard joins what
+/// waits for the duties already, so two passes between them (the script's
+/// dump runs one of its own) lose nothing. What describes the screen takes
+/// the place of the last pass's, the chip that is drawn no more among it.
+#[test]
+fn what_a_pass_gave_is_put_on_the_gui_in_cells() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let mut gui = frame_gui(3);
+    draw(&mut gui);
+    let (nav, queue) = (Position { x: 5, y: 10 }, Position { x: 80, y: 20 });
+    let gave = |press: Act| Out {
+        presses: vec![(stage.at(nav.x, nav.y), Some(press))],
+        contexts: vec![(stage.at(queue.x, queue.y), Some(Act::QueueMore(1)))],
+        plain: vec![Act::QueueDragTo(2)],
+        spots: vec![(stage.cells.rect(Rect::new(0, 4, 15, 1)), Act::Nav(2))],
+        scroll: Some(4),
+        // Where the board has the chip under a hint of two lines: from inside
+        // row 12 to inside row 14.
+        recent_chip: Some(egui::Rect::from_min_max(egui::pos2(544.0, 204.0), egui::pos2(668.0, 232.0))),
+        ..Out::default()
+    };
+    note_pass(&mut gui, stage.cells, gave(Act::Nav(2)));
+    assert_eq!(gui.middle.recent_chip, Some(Rect::new(68, 12, 16, 3)), "every cell the chip touches");
+    note_pass(&mut gui, stage.cells, Out { recent_chip: None, ..gave(Act::Nav(3)) });
+    assert_eq!(gui.chrome.presses, [(nav, Some(Act::Nav(2))), (nav, Some(Act::Nav(3)))]);
+    assert_eq!(gui.chrome.contexts, vec![(queue, Some(Act::QueueMore(1))); 2]);
+    assert_eq!(gui.chrome.acts, vec![Act::QueueDragTo(2); 2]);
+    assert_eq!(gui.chrome.spots, [(Rect::new(0, 4, 15, 1), Act::Nav(2))]);
+    assert_eq!(gui.servers.drop_scroll, 4);
+    assert_eq!(gui.middle.recent_chip, None, "the last pass drew none");
 }

@@ -218,7 +218,6 @@ pub(crate) enum Act {
     #[cfg_attr(feature = "window", allow(dead_code))] // used from the queue's grip drag drawn by egui
     QueueDragTo(usize),
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
-    #[cfg_attr(feature = "window", allow(dead_code))] // used from the Library frame's duties on the chrome
     QueueDrop,
     NowMore,
     /// The Now Playing screen's own pointer ways (now-playing contract,
@@ -3632,9 +3631,9 @@ where
             gui.hot = true;
         }
     }
-    // The presses the window's chrome took, which the input half never
-    // heard: each runs the cells' press preamble, then its act, as a press
-    // on the cells does (src/gui/chrome.rs).
+    // What the window's chrome took of the pointer, which the input half
+    // never heard: each press runs the cells' press preamble, then its act,
+    // as a press on the cells does (src/gui/chrome.rs).
     #[cfg(feature = "window")]
     if chrome::after_draw(gui) {
         ctx.dirty = true;
@@ -4054,7 +4053,6 @@ impl Gui {
     /// took ([`Gui::page_preamble`]). It begins nothing, as [`input`]'s
     /// right arm does not: the keys stay where they are.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
-    #[cfg_attr(feature = "window", allow(dead_code))] // used from the Library frame's duties on the chrome
     pub(super) fn context_preamble(&mut self, at: Position) -> bool {
         self.page_preamble(at, MouseButton::Right)
     }

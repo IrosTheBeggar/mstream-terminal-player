@@ -4764,7 +4764,6 @@ pub(crate) fn pass_presses(ui: &Ui) -> Vec<Pos2> {
 /// Whether `button` was let go in this pass, wherever the pointer was, read
 /// off the pass's events as its presses are ([`pass_presses_of`]): a pass
 /// egui runs again hears no release either.
-#[allow(dead_code)] // used from commit 13
 pub(crate) fn pass_released(ui: &Ui, button: egui::PointerButton) -> bool {
     ui.input(|i| i.events.iter().any(|event| matches!(*event, egui::Event::PointerButton { button: of, pressed: false, .. } if of == button)))
 }
