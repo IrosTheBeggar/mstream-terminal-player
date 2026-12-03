@@ -94,11 +94,74 @@ pub(crate) fn row_at(gui: &Gui, y: u16) -> Option<usize> {
     // Only the rows on screen: a drag past the last drawn row lands nowhere,
     // not on a row nobody can see.
     let row = usize::from((y - TOP) / ROW_H);
-    if row >= rows_that_fit(gui.last_height, gui.footer()) {
+    if row >= fit(gui) {
         return None;
     }
     let index = gui.queue_view.scroll + row;
     (index < gui.app.queue.items.len()).then_some(index)
+}
+
+/// The panel's window this frame, whichever face draws it: its first item,
+/// how many show, and the keyboard's cursor, shown only while the panel has
+/// the keys and the keyboard holds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub first: usize,
+    pub visible: usize,
+    pub selected: Option<usize>,
+}
+
+/// How many items fit in the last drawn frame ([`rows_that_fit`]).
+pub(crate) fn fit(gui: &Gui) -> usize {
+    rows_that_fit(gui.last_height, gui.footer())
+}
+
+/// The panel's step for this frame, `fit` items fitting, whichever face
+/// draws it: the playing row revealed when the playing TRACK changes and
+/// the cursor's when it moves, the scroll clamped and kept, the covers on
+/// view claimed. Once a frame, at the panel's place in the draw. None with
+/// an empty queue, which moves nothing.
+pub(crate) fn frame(gui: &mut Gui, fit: usize) -> Option<Window> {
+    let len = gui.app.queue.items.len();
+    if len == 0 {
+        return None;
+    }
+    // The view: the playing row is revealed only when it CHANGES, so the
+    // wheel roams freely in between (the kit's table contract).
+    let current = gui.app.queue.current;
+    // The panel's cursor shows only while it has the keys AND the keyboard
+    // holds the cursor (the kit's list-cursor law): a click hands the keys
+    // over unlit, ↓ lights the row it played.
+    let focused = gui.app.focus == crate::tui::app::Focus::Queue;
+    let selected = if focused { gui.queue_view.shown(gui.app.queue.state.selected()) } else { None };
+    // The playing TRACK, not its index: a row removed above it moves the
+    // index and not the music, and must not yank the view.
+    let playing_now = current.and_then(|i| gui.app.queue.items.get(i)).map(|t| t.filepath.clone());
+    let started = playing_now != gui.last_playing;
+    let reveal = started
+        .then_some(current)
+        .flatten()
+        .or_else(|| (selected != gui.last_qsel).then_some(selected).flatten());
+    gui.last_playing = playing_now;
+    gui.last_qsel = selected;
+    let (first, visible) = table_view(len, reveal, gui.queue_view.scroll, fit);
+    gui.queue_view.scroll = first;
+
+    // The covers these rows still owe the cache, claimed through the App's
+    // own fetch in one batch — hashmap lookups after the first frame. The
+    // rows go on record with it: what the panel shows is what the cache
+    // must not evict (performance audit #91).
+    let fetches = gui.app.claim_queue_art(first..first + visible);
+    gui.pend(fetches);
+    Some(Window { first, visible, selected })
+}
+
+/// The cells' cover slots, let go while egui draws the panel: a slot holds
+/// the picture it last drew, and egui draws its covers in none of them.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+#[cfg_attr(feature = "window", allow(dead_code))] // used from the Library frame's queue slot on the chrome
+pub(crate) fn let_go_slots(gui: &mut Gui) {
+    gui.queue.slots.clear();
 }
 
 pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
@@ -133,34 +196,10 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let head = if total > 0.0 { format!("{count} · {}", bar::fmt_time(total)) } else { count };
     put(frame, area.width - 2 - head.chars().count() as u16, 2, &head, dim());
 
-    // The view: the playing row is revealed only when it CHANGES, so the
-    // wheel roams freely in between (the kit's table contract).
     let current = gui.app.queue.current;
-    // The panel's cursor shows only while it has the keys AND the keyboard
-    // holds the cursor (the kit's list-cursor law): a click hands the keys
-    // over unlit, ↓ lights the row it played.
-    let focused = gui.app.focus == crate::tui::app::Focus::Queue;
-    let selected = if focused { gui.queue_view.shown(gui.app.queue.state.selected()) } else { None };
-    // The playing TRACK, not its index: a row removed above it moves the
-    // index and not the music, and must not yank the view.
-    let playing_now = current.and_then(|i| gui.app.queue.items.get(i)).map(|t| t.filepath.clone());
-    let started = playing_now != gui.last_playing;
-    let reveal = started
-        .then_some(current)
-        .flatten()
-        .or_else(|| (selected != gui.last_qsel).then_some(selected).flatten());
-    gui.last_playing = playing_now;
-    gui.last_qsel = selected;
-    let (first, visible) = table_view(len, reveal, gui.queue_view.scroll, rows_that_fit(area.height, footer));
-    gui.queue_view.scroll = first;
-
-    // The covers these rows still owe the cache, claimed through the App's
-    // own fetch in one batch — hashmap lookups after the first frame. The
-    // rows go on record with it: what the panel shows is what the cache
-    // must not evict (performance audit #91).
-    let fetches = gui.app.claim_queue_art(first..first + visible);
-    gui.pend(fetches);
-
+    let Some(Window { first, visible, selected }) = self::frame(gui, rows_that_fit(area.height, footer)) else {
+        return;
+    };
 
     // Split borrows: the rows are READ from the App while each slot's
     // caches are written — disjoint fields of the one Gui, the wall's
@@ -331,7 +370,7 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -352,7 +391,7 @@ mod tests {
     const TEXT: usize = 75;
     const BAR: u16 = 99;
 
-    fn queued(
+    pub(crate) fn queued(
         filepath: &str,
         title: &str,
         artist: Option<&str>,
@@ -377,7 +416,7 @@ mod tests {
     }
 
     /// A connected session on HOME with these rows queued.
-    fn gui_with(rows: Vec<Queued>) -> Gui {
+    pub(crate) fn gui_with(rows: Vec<Queued>) -> Gui {
         let mut gui = Gui::new(Config::default(), false, App::new(None, None, None));
         gui.app.connected = true;
         gui.app.session.server = HOME.into();
@@ -653,6 +692,116 @@ mod tests {
         assert_eq!(gui.queue_view.scroll, 3, "and the offset is written back clamped");
     }
 
+    /// The panel's step is one for either face: `frame` called on its own, as
+    /// a face other than the cells' calls it, leaves the panel where the
+    /// cells' draw leaves it. The playing row is revealed once, when the
+    /// TRACK changes and not when its index does; the cursor's row when it
+    /// moves, and only while the panel has the keys and the keyboard holds
+    /// it; in between the wheel's scroll is kept, clamped; each cover that
+    /// comes into view is asked for once. An empty queue has no window and
+    /// moves nothing. A face with a step of its own would yank the view from
+    /// the wheel, or leave covers unasked for and free to be let go.
+    #[test]
+    fn the_queue_window_is_the_cells_window() {
+        use crate::tui::app::Focus;
+        use super::Window;
+        let ten = || {
+            let row = |i: usize| queued(&format!("{i}.mp3"), &format!("Track {i:02}"), None, Some(&format!("c{i}.jpeg")), 100.0, HOME);
+            gui_with((0..10).map(row).collect())
+        };
+        // What happens; then the first of the seven rows on view, the
+        // cursor's row, and the covers asked for on the way.
+        type Step = (&'static str, fn(&mut Gui), usize, Option<usize>, std::ops::Range<usize>);
+        let steps: [Step; 13] = [
+            ("at rest", |_| {}, 0, None, 0..7),
+            ("nothing new", |_| {}, 0, None, 0..0),
+            ("a track starts below the view", |gui| gui.app.queue.current = Some(9), 3, None, 7..10),
+            ("the wheel leaves it", |gui| gui.queue_view.scroll = 0, 0, None, 0..0),
+            (
+                "a row above it goes: its index moves, not the music",
+                |gui| {
+                    gui.app.queue.items.remove(0);
+                    gui.app.queue.current = Some(8);
+                },
+                0,
+                None,
+                0..0,
+            ),
+            (
+                "the panel takes the keys, its cursor stowed",
+                |gui| {
+                    gui.app.focus = Focus::Queue;
+                    gui.app.queue.state.select(Some(8));
+                },
+                0,
+                None,
+                0..0,
+            ),
+            ("the keyboard picks the cursor up", |gui| gui.queue_view.held = true, 2, Some(8), 0..0),
+            ("the wheel leaves it", |gui| gui.queue_view.scroll = 0, 0, Some(8), 0..0),
+            ("the cursor walks up a row", |gui| gui.app.queue.state.select(Some(7)), 1, Some(7), 0..0),
+            (
+                "the cursor walks as a track starts: the track's row is the one revealed",
+                |gui| {
+                    gui.app.queue.state.select(Some(8));
+                    gui.app.queue.current = Some(0);
+                },
+                0,
+                Some(8),
+                0..0,
+            ),
+            ("the wheel turns past the end", |gui| gui.queue_view.scroll = 99, 2, Some(8), 0..0),
+            ("the keys leave the panel", |gui| gui.app.focus = Focus::Browser, 2, None, 0..0),
+            ("the music stops", |gui| gui.app.queue.current = None, 2, None, 0..0),
+        ];
+        let (mut drawn, mut stepped) = (ten(), ten());
+        // What the shell keeps of the frame before the panel's place in it.
+        (stepped.last_width, stepped.last_height) = (100, 30);
+        assert_eq!(super::fit(&stepped), 7, "the rows the cells fit at 30");
+        let kept = |gui: &Gui| (gui.queue_view.scroll, gui.last_playing.clone(), gui.last_qsel, art_asks(gui));
+        for (what, step, first, selected, asked) in steps {
+            for gui in [&mut drawn, &mut stepped] {
+                gui.pending.clear();
+                step(gui);
+            }
+            let fit = super::fit(&stepped);
+            let window = super::frame(&mut stepped, fit).expect("rows queued");
+            assert_eq!(window, Window { first, visible: 7, selected }, "{what}");
+            let mut covers = art_asks(&stepped);
+            covers.sort();
+            let owed: Vec<(String, Option<String>)> = asked.map(|i| (format!("c{i}.jpeg"), None)).collect();
+            assert_eq!(covers, owed, "{what}: the covers asked for");
+
+            let buffer = draw(&mut drawn);
+            assert_eq!(kept(&stepped), kept(&drawn), "{what}: as the cells leave it");
+            let shown = lines(&buffer);
+            for k in 0..window.visible {
+                let (title, y) = (drawn.app.queue.items[first + k].title_or_file(), 4 + 3 * k);
+                assert_eq!(cells(&shown[y], TEXT, 8), title, "{what}: the cells' row {k}");
+                let lit = buffer[(TEXT as u16, y as u16)].bg == th().accent;
+                assert_eq!(lit, window.selected == Some(first + k), "{what}: the cells' cursor, row {k}");
+            }
+        }
+
+        // The queue ran out: no window, and nothing the panel keeps moves.
+        for gui in [&mut drawn, &mut stepped] {
+            gui.app.queue.items.clear();
+            gui.queue_view.scroll = 2;
+            (gui.last_playing, gui.last_qsel) = (Some("5.mp3".into()), Some(5));
+            gui.pending.clear();
+        }
+        let before = kept(&stepped);
+        assert_eq!(super::frame(&mut stepped, 7), None);
+        assert_eq!(kept(&stepped), before, "an empty queue moves nothing");
+        draw(&mut drawn);
+        assert_eq!(kept(&drawn), before, "nor do the cells");
+
+        // Fewer rows on a shorter frame, a row less under the tips line.
+        stepped.last_height = 24;
+        stepped.config.gui.key_hints = true;
+        assert_eq!(super::fit(&stepped), 4);
+    }
+
     #[test]
     fn the_scrollbar_stands_on_overflow_and_its_ends_and_track_answer() {
         let mut gui = ten_rows();
@@ -730,6 +879,21 @@ mod tests {
         }
         assert_eq!(gui.queue.encodes(), 10, "every cover encoded once on its way through");
         assert!(gui.queue.slots.len() <= 5 + super::SLACK, "{} slots", gui.queue.slots.len());
+    }
+
+    /// The cells' cover slots go whole once another face draws the panel,
+    /// their pictures with them, and the cells' next draw makes them again:
+    /// kept, they would hold every cover the cells last drew while nothing
+    /// draws in them.
+    #[test]
+    fn the_cover_slots_let_go_are_made_again_by_the_cells_next_draw() {
+        let mut gui = ten_covered_rows();
+        settle(&mut gui);
+        assert_eq!((gui.queue.slots.len(), gui.queue.encodes()), (7, 7));
+        super::let_go_slots(&mut gui);
+        assert!(gui.queue.slots.is_empty());
+        settle(&mut gui);
+        assert_eq!((gui.queue.slots.len(), gui.queue.encodes()), (7, 7), "seven new slots, an encode each");
     }
 
     #[test]
