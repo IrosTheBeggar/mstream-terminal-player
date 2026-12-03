@@ -10,7 +10,7 @@ use crate::api::types::MoodFilter;
 use crate::config::{Config, ServerEntry};
 use crate::gui::middle::tests::{FRAME, frame_gui, openers_gui};
 use crate::gui::window::panel::Cells;
-use crate::gui::{ALBUMS_NAV, Screen, demo_now, moods, render};
+use crate::gui::{ALBUMS_NAV, SONIC_NAV, Screen, demo_now, moods, render};
 use crate::tui::app::{App, Capture, Focus, SonicSide, Tab};
 use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
 
@@ -920,6 +920,53 @@ fn any_release_the_chrome_hears_ends_a_grip_drag() {
     note_pass(&mut gui, stage.cells, out);
     assert!(after_draw(&mut gui));
     assert_eq!(gui.actions.drag, Some(4), "the second grip's drag stands");
+}
+
+/// A press on the close of a pick's banner lets the pick go, through the pass
+/// and the frame's duties, and the pick goes home as the cells' [X] sends it.
+/// After a press on a tab in the same pass it keeps its own act: paired in
+/// turn, the press on the tab would have had it. The script's dumps name the
+/// close, and nothing on the banner's words.
+#[test]
+fn a_press_on_a_picks_close_lets_it_go_through_the_duties() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let mut gui = frame_gui(3);
+    gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+    draw(&mut gui);
+    let left = egui::PointerButton::Primary;
+    let laid = stage.pass(&gui, Vec::new());
+    let spot = |act: Act| laid.spots.iter().find(|(_, a)| *a == act).unwrap_or_else(|| panic!("{act:?} drawn")).0.center();
+    let (close, tab) = (spot(Act::CaptureCancel), spot(Act::Screen(Screen::Stats)));
+    note_pass(&mut gui, stage.cells, laid);
+    assert_eq!(hit_debug(&gui, stage.cells.under(close)), Some(Some(Act::CaptureCancel)), "the dumps name it");
+    assert_eq!(hit_debug(&gui, Position { x: 20, y: 1 }), Some(None), "and nothing on its words");
+
+    let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(tab)]);
+    let events = vec![button(tab, left, true), button(tab, left, false), egui::Event::PointerMoved(close), button(close, left, true)];
+    let out = stage.pass_again(&gui, events, true);
+    assert_eq!(out.presses, [(tab, None), (close, Some(Act::CaptureCancel))]);
+    let _ = stage.pass(&gui, vec![button(close, left, false)]);
+
+    // The pointer on it. Where the cells did not see it as the Library drew
+    // (a modal stashes it) the frame may not light; else the close's tooltip
+    // waits out its dwell, and the pass says how long.
+    for (seen, wake) in [(None, None), (Some(stage.cells.under(close)), Some(crate::kit::TIP_DELAY))] {
+        gui.ui.pointer = seen;
+        draw(&mut gui);
+        let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(tab)]);
+        assert_eq!(stage.pass(&gui, vec![egui::Event::PointerMoved(close)]).wake, wake, "{seen:?}");
+    }
+
+    let out = stage.pass(&gui, vec![button(close, left, true)]);
+    assert_eq!(out.presses, [(close, Some(Act::CaptureCancel))]);
+    note_pass(&mut gui, stage.cells, out);
+    assert!(after_draw(&mut gui));
+    assert_eq!((gui.app.capture, gui.active, gui.screen), (None, SONIC_NAV, Screen::Library), "let go, and home");
+    draw(&mut gui);
+    let out = stage.pass(&gui, vec![button(close, left, false)]);
+    assert!(out.spots.iter().all(|(_, act)| *act != Act::CaptureCancel), "no banner");
+    assert!(out.parts.iter().all(|part| part.rect != stage.cells.rect(Rect::new(17, 1, 47, 1))), "nor its part");
 }
 
 /// What a pass gave is put on the Gui in cells. What it heard joins what

@@ -13,13 +13,22 @@
 
 use std::time::Duration;
 
-use egui::{PointerButton, Pos2, Ui};
+use egui::{Align2, Id, PointerButton, Pos2, Ui, pos2};
 use ratatui::layout::Rect;
+use rust_i18n::t;
 
 use super::Parts;
 use crate::gui::window::panel::{Cells, Part};
-use crate::gui::window::studio::{self, Gate, Pal};
+use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
 use crate::gui::{Act, chrome, nav};
+
+/// The size of the banner's words.
+const WORDS: f32 = 13.0;
+/// The slot of the banner's close: its width, how far it stands in from the
+/// room's right edge, and the gap the words leave before it.
+const CLOSE_W: f32 = 20.0;
+const CLOSE_IN: f32 = 8.0;
+const CLOSE_GAP: f32 = 8.0;
 
 /// What the frame's face draws from.
 pub(crate) struct FrameView<'a> {
@@ -32,10 +41,8 @@ pub(crate) struct FrameView<'a> {
     pub bar_top: u16,
     /// The words of an armed pick, while its banner stands: the key they end
     /// with is already cut off where key hints are off.
-    #[allow(dead_code)] // used from the banner's face
     pub banner: Option<String>,
     /// Key hints are on: a tooltip names its key.
-    #[allow(dead_code)] // used from the banner's face
     pub key_hints: bool,
 }
 
@@ -50,9 +57,7 @@ pub(crate) struct FrameCtx<'a> {
     /// The frame lights under the pointer (`middle::lit`).
     pub lit: bool,
     /// The time since the last key, which hides a tooltip for the dwell.
-    #[allow(dead_code)] // used from the banner's face
     pub since_key: Option<Duration>,
-    #[allow(dead_code)] // used from the banner's face
     pub pal: &'a Pal,
 }
 
@@ -88,7 +93,10 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     let mut frame = Gathered::default();
     let _ = frame.part(ui, cx, view.parts.nav, "frame-nav");
     if let Some(cells) = view.parts.banner {
-        let _ = frame.part(ui, cx, cells, "frame-banner");
+        let part = frame.part(ui, cx, cells, "frame-banner");
+        if let Some(words) = &view.banner {
+            frame.add(banner(&part, cx.cells.rect(cells), words, view.key_hints, cx, &gate));
+        }
     }
     if let Some(cells) = view.parts.queue {
         let _ = frame.part(ui, cx, cells, "frame-queue");
@@ -96,10 +104,36 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     frame.done(ui, &gate)
 }
 
+/// An armed pick's banner on `row`, the row under the strip over the room's
+/// columns (Main's AIR ROW). Its words stand in the accent's semibold from
+/// the room's left edge, cut with an ellipsis before they reach the close.
+/// The close, at the right, is the kit's cross in a slot as tall as the row:
+/// dim, in the text colour under the pointer. A press on it lets the pick go,
+/// as a press on the cells' [X] does, and its tooltip is the cells'.
+fn banner(ui: &Ui, row: egui::Rect, words: &str, key_hints: bool, cx: &FrameCtx, gate: &Gate) -> Told {
+    let right = row.max.x - CLOSE_IN;
+    let close = egui::Rect::from_min_max(pos2(right - CLOSE_W, row.min.y), pos2(right, row.max.y));
+    let room = close.min.x - CLOSE_GAP - row.min.x;
+    studio::text(ui, row.left_center(), words, studio::strong(WORDS), cx.pal.accent, room, Align2::LEFT_CENTER);
+    let response = gate.sense(ui, close, Id::new("library-banner-close"));
+    let hot = gate.hot(response.as_ref());
+    studio::icon_look(ui, close, Icon::Close, cx.pal.dim, hot, cx.pal);
+    let tip = match &response {
+        Some(response) if hot => studio::tip_keyed(ui, response, &t!("gui.bar.pick_cancel_tip"), key_hints, cx.since_key, cx.pal),
+        _ => Tip::default(),
+    };
+    Told {
+        press: gate.took(ui, response.as_ref()).map(|at| (at, Act::CaptureCancel)),
+        spots: vec![(close, Act::CaptureCancel)],
+        tip: tip.shown,
+        wake: tip.wake,
+        ..Told::default()
+    }
+}
+
 /// What one part's face reported of a run, in the one shape the frame
 /// gathers. Each face fills in what it has.
 #[derive(Default)]
-#[allow(dead_code)] // used from the banner's face
 struct Told {
     /// The press a control took, with its act; and a right press likewise.
     press: Option<(Pos2, Act)>,
@@ -130,7 +164,6 @@ impl Gathered {
 
     /// What a part's face reported. A tooltip is a part of its own with
     /// nothing cut out of it, as the cells' tooltips stand over everything.
-    #[allow(dead_code)] // used from the banner's face
     fn add(&mut self, told: Told) {
         self.presses.extend(told.press);
         self.contexts.extend(told.context);

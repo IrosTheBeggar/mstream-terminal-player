@@ -4953,7 +4953,6 @@ pub(crate) struct Gate<'a> {
     held: bool,
 }
 
-#[allow(dead_code)] // used from commit 14
 impl<'a> Gate<'a> {
     /// This pass's gate to a face whose live cells are `live`, in points:
     /// none where the cells hold them all. It lights under the pointer only
@@ -4991,6 +4990,7 @@ impl<'a> Gate<'a> {
     /// does (egui's `contains_pointer` stays true under a widget of the same
     /// layer). While a button is held only what its press came down on
     /// lights: a grip or a thumb dragged over the rows lights none of them.
+    #[allow(dead_code)] // used from the queue's face
     pub(crate) fn over(&self, response: Option<&Response>) -> bool {
         self.hot(response) || (!self.held && response.is_some_and(|r| r.contains_pointer() && self.on(r)))
     }
@@ -5010,6 +5010,7 @@ impl<'a> Gate<'a> {
     /// Where a secondary press of this pass came down on a live point of
     /// `rect`, the last that did: a row's right press anywhere on it, its
     /// own controls among them.
+    #[allow(dead_code)] // used from the queue's face
     pub(crate) fn context_in(&self, ui: &Ui, rect: Rect) -> Option<Pos2> {
         pass_presses_of(ui, egui::PointerButton::Secondary).into_iter().rfind(|at| within(rect, *at) && self.live_at(*at))
     }
@@ -5046,7 +5047,6 @@ fn pressed_at(response: &Response, at: Pos2) -> bool {
 /// is a [`HIT`] square that takes the click): `icon` at the middle of `rect`
 /// in `tone`, in the text colour while `hot` — or the danger red, for a
 /// remove — and never a fill. A verb on a 16-point line.
-#[allow(dead_code)] // used from commit 15
 pub(crate) fn icon_look(ui: &Ui, rect: Rect, icon: Icon, tone: Color32, hot: bool, pal: &Pal) {
     draw_icon(ui, rect.center(), icon, icon_ink(icon, tone, hot, pal));
 }

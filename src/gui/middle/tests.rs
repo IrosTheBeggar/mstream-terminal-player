@@ -177,6 +177,26 @@ fn under_a_picks_banner_a_cells_room_still_starts_a_row_lower() {
     assert_eq!((parts.nav, parts.queue), (NAV, Some(QUEUE)), "the nav and the queue do not move");
 }
 
+/// The banner's face is handed the words the cells would draw: the key at
+/// their end only while key hints are on, and none with no pick armed.
+#[test]
+fn the_banners_words_are_the_cells() {
+    let _en = in_locale("en");
+    let mut gui = frame_gui(3);
+    gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+    let words = "Pick the start song — click a track anywhere in the library";
+    for (hints, words) in [(false, words.to_string()), (true, format!("{words} · Esc cancels"))] {
+        gui.config.gui.key_hints = hints;
+        gui.ui.key_hints = hints;
+        draw(&mut gui);
+        let view = view(&gui).expect("the frame's view");
+        assert_eq!((view.banner, view.key_hints), (Some(words), hints));
+    }
+    gui.app.capture = None;
+    draw(&mut gui);
+    assert_eq!(view(&gui).and_then(|view| view.banner), None);
+}
+
 /// The frame's parts are the columns the room leaves, from row 1 to the bar:
 /// the queue's only while it is open, and both shorter by the tips row. The
 /// room's own columns and the bar's rows are never the frame's.
