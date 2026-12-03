@@ -4987,12 +4987,16 @@ impl<'a> Gate<'a> {
         self.hot(response) || (!self.held && response.is_some_and(|r| r.contains_pointer() && self.on(r)))
     }
 
-    /// This pass's press, where a control took it: egui says the control was
-    /// [`pressed`], and the press came down on a live point of its own (a
-    /// tap's too, [`pass_press`]).
+    /// This pass's press ([`pass_press`]), where a control took it: it came
+    /// down on a live point of the control's own, and no other control stood
+    /// over it there ([`pressed_at`]). Wherever the pointer went after it in
+    /// the same pass: egui's word ([`pressed`]) is for where the pointer
+    /// stood as the pass ended, so a press on a row's verb that slipped off
+    /// it was the row's, and one that went further than a click may was no
+    /// control's.
     pub(crate) fn took(&self, ui: &Ui, response: Option<&Response>) -> Option<Pos2> {
-        let response = response.filter(|r| pressed(r))?;
-        pass_press(ui).filter(|at| within(response.interact_rect, *at) && self.live_at(*at))
+        let response = response?;
+        pass_press(ui).filter(|at| within(response.interact_rect, *at) && self.live_at(*at) && pressed_at(response, *at))
     }
 
     /// Where a secondary press of this pass came down on a live point of
@@ -5015,6 +5019,19 @@ impl<'a> Gate<'a> {
 /// egui gives a press there.
 fn within(rect: Rect, at: Pos2) -> bool {
     rect.min.x <= at.x && at.x < rect.max.x && rect.min.y <= at.y && at.y < rect.max.y
+}
+
+/// Whether a press at `at` is `response`'s control's, by where the last pass
+/// laid the controls that sense the click: it is the last of its layer's
+/// there, and no higher layer (a popup) has one over it.
+fn pressed_at(response: &Response, at: Pos2) -> bool {
+    let takes = |w: &egui::WidgetRect| w.enabled && w.sense.senses_click() && within(w.interact_rect, at);
+    response.ctx.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        let covered = widgets.layers().any(|(layer, rects)| layer.order > response.layer_id.order && rects.iter().any(takes));
+        let top = widgets.get_layer(response.layer_id).filter(|w| takes(w)).last();
+        !covered && top.is_some_and(|w| w.id == response.id)
+    })
 }
 
 /// An icon button's look in a slot of any size, paint only ([`icon_button`]
@@ -8154,6 +8171,56 @@ mod frame_pieces {
         assert!(hovered.get() && !hot.get() && !hand_in(&out), "not lit: no light and no hand");
         let _ = rig.pass(vec![button(own, Primary, true)], &mut run);
         assert_eq!(took.take(), [own], "its press all the same");
+    }
+
+    /// A press is the control's it came down on, wherever the pointer went
+    /// after it in the same pass: the verb's when it slipped off the verb
+    /// onto its row, the row's when it slipped onto the verb, and theirs
+    /// still when it went further than a click may, its release with it or
+    /// not; under a control of a higher layer it is neither's. Told by where
+    /// the pointer stood as the pass ended, a press on an item's remove that
+    /// slipped a few points played the item, and a thumb pressed on the move
+    /// was not taken.
+    #[test]
+    fn a_gates_press_is_the_controls_it_came_down_on_wherever_the_pointer_went_after() {
+        let mut rig = Rig::new();
+        let row = Rect::from_min_size(pos2(10.0, 20.0), vec2(290.0, 48.0));
+        let verb = Rect::from_min_size(pos2(260.0, 20.0), vec2(20.0, 16.0));
+        let live = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        let covered = Cell::new(false);
+        let took: RefCell<Vec<(&str, Pos2)>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, true);
+            for (name, rect) in [("row", row), ("verb", verb)] {
+                let response = gate.sense(ui, rect, Id::new(name));
+                took.borrow_mut().extend(gate.took(ui, response.as_ref()).map(|at| (name, at)));
+            }
+            if covered.get() {
+                let area = egui::Area::new(Id::new("probe-over")).order(egui::Order::Foreground).fixed_pos(Pos2::ZERO).constrain(false).fade_in(false);
+                area.show(ui.ctx(), |ui| ui.interact(verb, Id::new("probe-popup"), Sense::click()));
+            }
+        };
+        let (on_verb, on_row, far) = (pos2(262.0, 28.0), pos2(258.0, 28.0), pos2(50.0, 150.0));
+        let _ = rig.pass(vec![moved(on_row)], &mut run);
+        for (down, to, who) in [(on_verb, on_row, "verb"), (on_row, on_verb, "row"), (on_verb, far, "verb"), (on_row, far, "row")] {
+            for tap in [false, true] {
+                let mut events = vec![moved(down), button(down, Primary, true), moved(to)];
+                if tap {
+                    events.push(button(to, Primary, false));
+                }
+                let _ = rig.pass(events, &mut run);
+                assert_eq!(took.take(), [(who, down)], "from {down:?} to {to:?}, let go there {tap}");
+                let _ = rig.pass(if tap { Vec::new() } else { vec![button(to, Primary, false)] }, &mut run);
+                assert!(took.take().is_empty(), "once");
+            }
+        }
+        covered.set(true);
+        let _ = rig.pass(Vec::new(), &mut run);
+        for (at, who) in [(on_verb, None), (on_row, Some("row"))] {
+            let _ = rig.pass(vec![moved(at), button(at, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert_eq!(took.take(), who.map(|who| (who, at)).into_iter().collect::<Vec<_>>(), "a popup's control over the verb alone");
+        }
     }
 
     /// A row stays lit under a control drawn in it, which egui hovers in its
