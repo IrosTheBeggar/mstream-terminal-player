@@ -10,21 +10,23 @@
 //!   everything it draws, popups included, stays inside the cells the page
 //!   owns; and any cells overlay that touches the region (a modal, the
 //!   cells' server menu, a tooltip) stands the whole layer down.
-//! - the CHROME layer: the GUI's own top strip, transport bar and their
-//!   popups (src/gui/chrome.rs), whose screen is the whole window, so a
-//!   popup goes anywhere. Its one pass runs at the very end of the face's
-//!   draw ([`Panel::show_chrome`]), once the cells have registered all that
-//!   stands over it; it stays painted under the cells' overlays, each part
-//!   cut around those the cells stacked over it ([`Part`]).
+//! - the CHROME layer: the GUI's own top strip, transport bar and Library
+//!   frame, and their popups (src/gui/chrome.rs), whose screen is the whole
+//!   window, so a popup goes anywhere. Its one pass runs at the very end of
+//!   the face's draw ([`Panel::show_chrome`]), once the cells have registered
+//!   all that stands over it; it stays painted under the cells' overlays,
+//!   each part cut around those the cells stacked over it ([`Part`]).
 //!
 //! Three hands meet here, all on the window's thread:
 //!
 //! - the host's (mod.rs): winit's events, fed to egui while a layer is on
 //!   screen. The router ([`Panel::route`]) gives the page the pointer inside
 //!   its region — a press there, its drag and its release, the wheel — and
-//!   the chrome the primary presses on the cells it claims ([`Claims`]);
-//!   everything else still goes to the grid as before, the keys above all,
-//!   so a page keeps its keymap and the GUI's own keys still switch rooms.
+//!   the chrome the primary presses on the cells it claims and the secondary
+//!   ones on those it claims for one ([`Claims`]), each with its drag and its
+//!   release; a middle press and the wheel are never the chrome's. Everything
+//!   else still goes to the grid as before, the keys above all, so a page
+//!   keeps its keymap and the GUI's own keys still switch rooms.
 //! - the face's: while it draws, each layer's pass runs and tessellates;
 //!   the face leaves those cells blank, as it does under a cover.
 //! - the post-processor's: after the text blit and the covers, the page's
@@ -77,6 +79,30 @@ pub(crate) fn cell_under(at: egui::Pos2, points: egui::Rect, cells: Rect) -> Pos
     }
 }
 
+/// What arithmetic may be off by, in pixels, where an edge between two cells
+/// falls in the very middle of a pixel. Such a pixel is the later cell's,
+/// whose texel its centre samples (input.rs, `Grid::cell`, in integers).
+const NOISE: f32 = 0.001;
+
+/// The cell of `grid`, the cells of the whole window of `px` physical pixels,
+/// that the pixel under `at` shows: the one its centre is on, as the
+/// translator reads it (input.rs, `Grid::cell`). An edge between two cells
+/// may fall inside a pixel, and that pixel is the cell's that most of it
+/// shows, where [`edge_px`] puts the edge. By the pixel's corner it was the
+/// other's here, and a press on it was the chrome's to take and nothing of
+/// the chrome's to act on.
+fn cell_at(at: egui::Pos2, px: egui::Rect, grid: Rect) -> Position {
+    let centre = |v: f32| v.floor() + 0.5 + NOISE;
+    cell_under(pos2(centre(at.x), centre(at.y)), px, grid)
+}
+
+/// The whole pixel where an edge between two cells stands, `px` pixels from
+/// the window's corner: the first one that shows the later cell
+/// ([`cell_at`]).
+fn edge_px(px: f32) -> f32 {
+    (px - 0.5 - NOISE).ceil()
+}
+
 /// The cell a caret stands in, by its foot as a page's egui pass reports
 /// it (`crate::admin::EguiShown`, the setup wizard's view): the foot is the
 /// caret's bottom edge rather than a point of it, so the cell is the one
@@ -114,11 +140,12 @@ impl Cells {
         )
     }
 
-    /// `cells` in points, each edge on the whole pixel [`Panel::show`]
-    /// rounds a region's edge to, so the strip's foot is row 1's top and a
-    /// part meets the page beside it with no seam.
+    /// `cells` in points, each edge on the whole pixel where the cells' own
+    /// stands ([`edge_px`]), as [`Panel::show`] sets a region's, so the
+    /// strip's foot is row 1's top and a part meets the page beside it with
+    /// no seam.
     pub(crate) fn rect(&self, cells: Rect) -> egui::Rect {
-        self.edges(cells, f32::round, f32::round)
+        self.edges(cells, edge_px, edge_px)
     }
 
     /// `cells` in points with its edges rounded out to whole pixels: a hole
@@ -143,9 +170,12 @@ impl Cells {
         )
     }
 
-    /// The cell under `at`.
+    /// The cell that the pixel under `at` shows ([`cell_at`]). A point read
+    /// off a pixel may stand a rounding short of it.
     pub(crate) fn under(&self, at: egui::Pos2) -> Position {
-        cell_under(at, self.points, self.grid)
+        let ppp = self.ppp.max(f32::MIN_POSITIVE);
+        let px = |v: f32| v * ppp + NOISE;
+        cell_at(pos2(px(at.x), px(at.y)), self.points * ppp, self.grid)
     }
 }
 
@@ -154,25 +184,37 @@ impl Cells {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Claims {
     /// The cells where a primary press is the chrome's: the strip's live
-    /// runs of row 0, and while a popup is up the whole grid less the cells
-    /// of what the cells stacked over it.
+    /// runs of row 0 and the Library frame's live cells, and while a popup
+    /// is up the whole grid less the cells of what the cells stacked over
+    /// it.
     pub live: Vec<Rect>,
+    /// The cells where a secondary press is the chrome's: the Library
+    /// frame's live cells while no popup is up, where one opens a queue
+    /// item's sheet. Empty for every other part, so the strip, the menu and
+    /// quick config hear what they heard.
+    pub context: Vec<Rect>,
     /// A popup holds the pointer: the page layer hears none of it, and the
     /// hand is the chrome's alone.
     pub popup: bool,
 }
 
 impl Claims {
-    /// Whether a press on `cell` is the chrome's.
+    /// Whether a primary press on `cell` is the chrome's.
     pub(crate) fn holds(&self, cell: Position) -> bool {
         self.live.iter().any(|rect| rect.contains(cell))
     }
+
+    /// Whether a secondary press on `cell` is the chrome's.
+    pub(crate) fn holds_context(&self, cell: Position) -> bool {
+        self.context.iter().any(|rect| rect.contains(cell))
+    }
 }
 
-/// A part of the chrome's paint — the strip, the bar, a popup, a tooltip —
-/// by where it stands, in points, and the rects in points cut out of it
-/// (what the cells stacked over that part this frame, [`Cells::hole`]). A
-/// primitive belongs to the part whose rect holds its clip rect.
+/// A part of the chrome's paint — the strip, the bar, the nav, a pick's
+/// banner, the queue panel, a popup, a tooltip — by where it stands, in
+/// points, and the rects in points cut out of it (what the cells stacked over
+/// that part this frame, [`Cells::hole`]). A primitive belongs to the part
+/// whose rect holds its clip rect.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Part {
     pub rect: egui::Rect,
@@ -180,7 +222,8 @@ pub(crate) struct Part {
 }
 
 /// What the chrome's pass drew, for the face's frame: whether the pointer
-/// is over something it would act on, on a cell the chrome claims.
+/// is over something it would act on, on a cell the chrome claims, or
+/// anywhere while the chrome holds a press that shows the hand.
 pub(crate) struct ChromeShown {
     pub hand: bool,
 }
@@ -244,8 +287,10 @@ struct Live {
     /// A press the grid took, of this button: the chrome takes nothing
     /// until its release.
     grid_held: Option<egui::PointerButton>,
-    /// The pointer, in physical pixels, as winit last placed it.
+    /// The pointer, in physical pixels, as winit last placed it, and whether
+    /// it left the window since.
     cursor: Option<(f32, f32)>,
+    left: bool,
     /// The areas the chrome's last pass showed: one new in a pass was laid
     /// out unseen in it, and the next pass is owed at once.
     areas: HashSet<egui::LayerId>,
@@ -268,6 +313,7 @@ impl Panel {
             claims: Claims::default(),
             grid_held: None,
             cursor: None,
+            left: false,
             areas: HashSet::new(),
         };
         Panel { board, live: Mutex::new(live) }
@@ -297,7 +343,8 @@ impl Panel {
         live.window = Some(window);
         let lang = rust_i18n::locale().to_string();
         let _ = std::thread::Builder::new().name("window-faces".into()).spawn(move || {
-            let _ = definitions(&lang);
+            // The chrome's, which hold every face of the page's.
+            let _ = definitions(&lang, true);
         });
     }
 
@@ -354,8 +401,8 @@ impl Panel {
     /// a person's or the script's), egui's to see while a layer is on
     /// screen ([`route_both`]). True when it is egui's alone and the grid
     /// must not see it: a press a layer took, the release of a press one
-    /// took, the wheel over the page. A move goes to the grid too, so the
-    /// GUI's hovers let go.
+    /// took, the wheel over the page, a move while the chrome holds a press.
+    /// Any other move goes to the grid too, so the GUI's hovers let go.
     pub(super) fn route(&self, raw: &Raw) -> bool {
         let page_on = self.board.panel_on_screen();
         let chrome_on = self.board.chrome_on_screen();
@@ -364,8 +411,10 @@ impl Panel {
         // overlay over the page, or no layer up): a press that comes after
         // with no move between, on a layer back on screen, lands where it is
         // and not where the pointer stood before the stand-down.
-        if let Raw::Move { x, y } = raw {
-            live.cursor = Some((*x as f32, *y as f32));
+        match raw {
+            Raw::Move { x, y } => (live.cursor, live.left) = (Some((*x as f32, *y as f32)), false),
+            Raw::Leave => live.left = true,
+            _ => {}
         }
         let Live { page, chrome, window, region, screen, claims, grid_held, cursor, .. } = &mut *live;
         let Some(window) = window.as_deref() else { return false };
@@ -378,11 +427,13 @@ impl Panel {
             (Some(region), Some(at)) => region.contains(at),
             _ => false,
         };
-        let claimed = match (*screen, pointer) {
-            (Some((grid, px)), Some(at)) if px.contains(at) => claims.holds(cell_under(at, px, grid)),
-            _ => false,
+        let cell = match (*screen, pointer) {
+            (Some((grid, px)), Some(at)) if px.contains(at) => Some(cell_at(at, px, grid)),
+            _ => None,
         };
-        let seat = Seat { page_on, chrome_on, in_page, claimed, popup: chrome_on && claims.popup, at: pointer.map(|at| at / ppp), ppp };
+        let claimed = cell.is_some_and(|cell| claims.holds(cell));
+        let context = cell.is_some_and(|cell| claims.holds_context(cell));
+        let seat = Seat { page_on, chrome_on, in_page, claimed, context, popup: chrome_on && claims.popup, at: pointer.map(|at| at / ppp), ppp };
         let mut holds = Holds { page: page.captured, chrome: chrome.captured, grid: *grid_held };
         let routed = route_both(raw, seat, &mut holds);
         (page.captured, chrome.captured, *grid_held) = (holds.page, holds.chrome, holds.grid);
@@ -399,6 +450,11 @@ impl Panel {
         let chrome_on = self.board.chrome_on_screen();
         let live = self.lock();
         (page_on && live.page.owed()) || (chrome_on && live.chrome.owed())
+    }
+
+    /// Whether the chrome holds a press.
+    pub(super) fn chrome_holds(&self) -> bool {
+        self.lock().chrome.captured.is_some()
     }
 
     /// When egui wants its next pass, of a layer on screen.
@@ -431,8 +487,8 @@ impl Panel {
         let (cols, rows) = (f32::from(grid.width.max(1)), f32::from(grid.height.max(1)));
         let (w, h) = (size.width as f32, size.height as f32);
         let px = egui::Rect::from_min_max(
-            pos2((f32::from(area.x) / cols * w).round(), (f32::from(area.y) / rows * h).round()),
-            pos2((f32::from(area.right()) / cols * w).round(), (f32::from(area.bottom()) / rows * h).round()),
+            pos2(edge_px(f32::from(area.x) / cols * w), edge_px(f32::from(area.y) / rows * h)),
+            pos2(edge_px(f32::from(area.right()) / cols * w), edge_px(f32::from(area.bottom()) / rows * h)),
         );
         *region = Some(px);
         let ppp = window.scale_factor() as f32 * ctx.zoom_factor();
@@ -459,10 +515,10 @@ impl Panel {
     /// it ([`Part`]), and how long until a tooltip's dwell ends, if one is
     /// waiting ([`chrome_repaint`]); a primitive in none of the parts is cut
     /// out of `every`, the safe side. From this pass to the next, a primary
-    /// press on the cells `claims` holds is the chrome's ([`Panel::route`]).
-    /// The paint waits on the board for the post-processor, after the
-    /// page's. None before there is a window, when the face draws the
-    /// chrome in cells.
+    /// press on the cells `claims` holds is the chrome's, and so is a
+    /// secondary one on those it holds for one ([`Panel::route`]). The paint
+    /// waits on the board for the post-processor, after the page's. None
+    /// before there is a window, when the face draws the chrome in cells.
     pub(crate) fn show_chrome(
         &self,
         grid: Rect,
@@ -471,10 +527,11 @@ impl Panel {
         run: &mut dyn FnMut(&mut egui::Ui, Cells) -> (Vec<Part>, Option<Duration>),
     ) -> Option<ChromeShown> {
         let page_on = self.board.panel_on_screen();
+        let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
-        let Live { page, chrome, window, screen, claims: kept, cursor, areas, .. } = &mut *live;
+        let Live { page, chrome, window, screen, claims: kept, grid_held, cursor, left, areas, .. } = &mut *live;
         if !chrome.fonts_set {
-            fonts(&chrome.ctx);
+            fonts_for_titles(&chrome.ctx);
             chrome.fonts_set = true;
         }
         let (Some(state), Some(window)) = (chrome.state.as_mut(), window.clone()) else { return None };
@@ -487,6 +544,10 @@ impl Panel {
         let cells = Cells { points: egui::Rect::from_min_max(px.min / ppp, px.max / ppp), grid, ppp };
         let mut input = state.take_egui_input(&window);
         input.screen_rect = Some(cells.points);
+        if !chrome_on {
+            let free = page.captured.is_none() && grid_held.is_none();
+            back_on_screen(&mut input.events, cursor.filter(|_| free && !*left), ppp);
+        }
         let (mut parts, mut wake) = (Vec::new(), None);
         let mut output = chrome.ctx.run_ui(input, |ui| (parts, wake) = run(ui, cells));
         chrome.pending = false;
@@ -497,10 +558,12 @@ impl Panel {
         chrome.repaint_at = chrome_repaint(delay, appeared, wake).map(|delay| Instant::now() + delay);
         // egui shows the hand over its own rows wherever they are; the cells
         // under a hole cut for an overlay of theirs have no control of the
-        // chrome's, so the hand stops at what the chrome claims.
+        // chrome's, so the hand stops at what the chrome claims. But a press
+        // the chrome holds is its own wherever the hand takes it: a grip's
+        // drag keeps the hand over the room.
         let at = cursor.map(|(x, y)| pos2(x, y)).filter(|at| px.contains(*at));
-        let claimed = at.is_some_and(|at| claims.holds(cell_under(at, px, grid)));
-        let hand = claimed && output.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
+        let claimed = at.is_some_and(|at| claims.holds(cell_at(at, px, grid)));
+        let hand = (claimed || chrome.captured.is_some()) && output.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
         let jobs = chrome.ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
         let every: Vec<egui::Rect> = every.iter().map(|rect| cells.hole(*rect)).collect();
         let jobs = holed(jobs, &parts, &every);
@@ -515,6 +578,16 @@ impl Panel {
         self.board.chrome_drawn(grid, paint);
         Some(ChromeShown { hand })
     }
+}
+
+/// What egui hears last in the chrome's first pass after one that was not on
+/// screen (the mini player, the cells), behind the `events` that waited for
+/// it, in `ppp` pixels a point: where the pointer stands now, at the pixel
+/// `rest`, or that it is gone, where it left the window or something else
+/// holds its press. egui was told of none of its moves meanwhile but the one
+/// a release came with, and would light what stands where the pointer was.
+fn back_on_screen(events: &mut Vec<egui::Event>, rest: Option<(f32, f32)>, ppp: f32) {
+    events.push(rest.map_or(egui::Event::PointerGone, |(x, y)| egui::Event::PointerMoved(pos2(x, y) / ppp)));
 }
 
 /// When the chrome's next pass is owed, after one whose egui asked for one
@@ -621,8 +694,10 @@ struct Seat {
     chrome_on: bool,
     /// The pointer is inside the page's region.
     in_page: bool,
-    /// The pointer's cell is one the chrome claims.
+    /// The pointer's cell is one the chrome claims a primary press on.
     claimed: bool,
+    /// The pointer's cell is one the chrome claims a secondary press on.
+    context: bool,
     /// A chrome popup holds the pointer.
     popup: bool,
     /// The pointer, in egui's points.
@@ -656,15 +731,20 @@ struct Routed {
 ///    stays the page's, and a grid press whose release lands after a chrome
 ///    popup came up is still the grid's, so its grip or bar hears the Up.
 /// 2. A primary press is the chrome's where the chrome is on screen,
-///    nothing holds a button and the press's cell is one it claims.
+///    nothing holds a button and the press's cell is one it claims, and so
+///    is a secondary press where its cell is one it claims for one.
 /// 3. Otherwise it is the page's by the page's rules, which hears nothing
 ///    while a chrome popup holds the pointer; else the grid's.
-/// 4. A secondary or middle press and the wheel are never the chrome's.
+/// 4. A middle press and the wheel are never the chrome's; a secondary
+///    press only on a cell it claims for one ([`Claims::context`]).
 /// 5. A move reaches the chrome unless the page or the grid holds a button
 ///    (the chrome heard the pointer go at that press, and hears where it
 ///    rests at the release that lets go of the hold), and the page as its
 ///    rules say unless a popup holds the pointer or the chrome holds a
-///    button; the grid always hears it.
+///    button. The grid hears it unless the chrome, on screen, holds a button:
+///    the queue's thumb, or a grip, dragged over the room lights none of its
+///    rows (in cells a thumb lights none either, a grip those it passes). It
+///    hears the last of those moves once the hold is over ([`told`]).
 /// 6. The pointer leaving the window lets go of every hold.
 fn route_both(raw: &Raw, seat: Seat, holds: &mut Holds) -> Routed {
     let page_on = seat.page_on && !seat.popup;
@@ -688,7 +768,12 @@ fn route_both(raw: &Raw, seat: Seat, holds: &mut Holds) -> Routed {
                 return out;
             }
             let free = holds.page.is_none() && holds.grid.is_none();
-            if *down && pressed == egui::PointerButton::Primary && free && seat.chrome_on && seat.claimed {
+            let takes = match pressed {
+                egui::PointerButton::Primary => seat.claimed,
+                egui::PointerButton::Secondary => seat.context,
+                _ => false,
+            };
+            if *down && takes && free && seat.chrome_on {
                 if let Some(pos) = seat.at {
                     holds.chrome = Some(pressed);
                     out.chrome = vec![egui::Event::PointerButton { pos, button: pressed, pressed: true, modifiers: egui::Modifiers::default() }];
@@ -730,6 +815,7 @@ fn route_both(raw: &Raw, seat: Seat, holds: &mut Holds) -> Routed {
             if seat.chrome_on && holds.page.is_none() && holds.grid.is_none() {
                 out.chrome = seat.at.map(egui::Event::PointerMoved).into_iter().collect();
             }
+            out.ours = seat.chrome_on && holds.chrome.is_some();
         }
         _ => (out.page, out.ours) = page(raw, holds),
     }
@@ -803,6 +889,23 @@ fn let_go(captured: &mut Option<egui::PointerButton>, at: Option<egui::Pos2>, un
     let moved = unseen.then_some(egui::Event::PointerMoved(pos));
     let release = egui::Event::PointerButton { pos, button, pressed: false, modifiers: egui::Modifiers::default() };
     moved.into_iter().chain([release]).collect()
+}
+
+/// The move that the grid is told beside `raw`, which is egui's alone (`ours`)
+/// or the grid's too, and after which the chrome holds a press or not
+/// (`held`). A move that is egui's alone waits in `unheard`, the last of them;
+/// the grid is told it once the hold is over, at the release that ends it or
+/// as the pointer leaves the window. One the grid hears itself replaces it.
+pub(super) fn told(unheard: &mut Option<Raw>, raw: &Raw, ours: bool, held: bool) -> Option<Raw> {
+    match raw {
+        Raw::Move { .. } => {
+            *unheard = ours.then(|| raw.clone());
+            None
+        }
+        Raw::Button { down: false, .. } if !held => unheard.take(),
+        Raw::Leave => unheard.take(),
+        _ => None,
+    }
 }
 
 fn pointer_button(button: &Button) -> egui::PointerButton {
@@ -970,7 +1073,19 @@ impl Painter {
 /// the way egui will read it, since egui panics on one it cannot parse. A
 /// page's tests lay it out with the same.
 pub(crate) fn fonts(ctx: &egui::Context) {
-    install_fonts(ctx, &rust_i18n::locale());
+    install_fonts(ctx, &rust_i18n::locale(), false);
+}
+
+/// The chrome's faces: [`fonts`]' and, behind them, symbols, kana, hanzi and
+/// hangul in every language: the language's own script as [`fonts`] sets it
+/// (Japanese's and Chinese's), the cells' two symbol faces, then one face
+/// for each other script in the cells' order (`script_fallbacks`), found by
+/// family in the cells' own lists and mapped, not read. The bar's card and
+/// the Library's frame set titles in whatever script they were tagged in,
+/// not the one the player speaks, and with the symbols they were tagged
+/// with (☯, ★). The chrome's tests lay it out with the same.
+pub(crate) fn fonts_for_titles(ctx: &egui::Context) {
+    install_fonts(ctx, &rust_i18n::locale(), true);
 }
 
 /// [`fonts`] with a CJK face behind the others whatever the language: for
@@ -981,20 +1096,23 @@ pub(crate) fn fonts(ctx: &egui::Context) {
 /// Han draws Chinese's name too.
 pub(crate) fn fonts_every_script(ctx: &egui::Context) {
     let lang = if &*rust_i18n::locale() == "zh" { "zh" } else { "ja" };
-    install_fonts(ctx, lang);
+    install_fonts(ctx, lang, false);
 }
 
 /// The faces [`fonts`] describes, with the CJK one for `lang` where it has
-/// one.
-fn install_fonts(ctx: &egui::Context, lang: &str) {
-    ctx.set_fonts(definitions(lang));
+/// one; with the symbols' and the other scripts' behind it for the `titles`
+/// ([`fonts_for_titles`]).
+fn install_fonts(ctx: &egui::Context, lang: &str, titles: bool) {
+    ctx.set_fonts(definitions(lang, titles));
 }
 
 /// [`install_fonts`]'s faces as egui is given them: the system's borrowed
-/// from the shared copy read once for the process ([`readable`]), so the
-/// page's context and the chrome's, and a page's faces set again, hold one
-/// copy of each between them.
-fn definitions(lang: &str) -> FontDefinitions {
+/// from the shared copy read once for the process ([`readable`]), the
+/// titles' other scripts' from the one map of each ([`mapped`]), their
+/// symbols' from the binary and from the map the cells hold
+/// (`symbol_face`), so the page's context and the chrome's, and a page's
+/// faces set again, hold one copy of each between them.
+fn definitions(lang: &str, titles: bool) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     fonts.font_data.insert("Ubuntu-Light".into(), Arc::new(FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT)));
     fonts.font_data.insert("Hack".into(), Arc::new(FontData::from_static(epaint_default_fonts::HACK_REGULAR)));
@@ -1015,13 +1133,12 @@ fn definitions(lang: &str) -> FontDefinitions {
         list.push("Hack".into());
     }
     let mut monospace = vec!["Hack".to_string(), "Ubuntu-Light".to_string()];
-    let cjk = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| readable(&path, index));
-    if let Some(mut face) = cjk {
+    for (name, mut face, sample) in faces_behind(lang, titles) {
         let words = fonts.font_data.get(&proportional[0]);
-        face.tweak.y_offset_factor = words.and_then(|words| cjk_drop(words, &face)).unwrap_or(0.0);
-        fonts.font_data.insert("system-cjk".into(), Arc::new(face));
+        face.tweak.y_offset_factor = words.and_then(|words| script_drop(words, &face, sample)).unwrap_or(0.0);
+        fonts.font_data.insert(name.clone(), Arc::new(face));
         for list in [&mut proportional, &mut bold, &mut monospace] {
-            list.push("system-cjk".into());
+            list.push(name.clone());
         }
     }
     fonts.families.insert(FontFamily::Proportional, proportional);
@@ -1030,28 +1147,102 @@ fn definitions(lang: &str) -> FontDefinitions {
     fonts
 }
 
+/// The faces behind the UI face and egui's own, in the order egui asks
+/// them, each by its name and the letters its ink is measured on
+/// ([`script_drop`]): the language's own CJK face where it has one, read
+/// ([`readable`]), and for the `titles` what the cells ask behind Hack, in
+/// the cells' order: the bundled symbol face, the system's
+/// (`symbol_face`), and one for each of their other scripts
+/// (`script_faces`, [`mapped_faces`]). The language's own is looked up by
+/// family among these only where its face is missing: a family finds another
+/// face of the same file, on Windows Yu Gothic UI's Semilight and YaHei UI,
+/// where the panel sets Japanese in Yu Gothic and Chinese in YaHei.
+fn faces_behind(lang: &str, titles: bool) -> Vec<(String, FontData, &'static str)> {
+    let mut behind = Vec::new();
+    let mut opened = Vec::new();
+    let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| Some((readable(&path, index)?, path)));
+    if let Some((face, path)) = own {
+        opened.push((path, face.index));
+        behind.push(("system-cjk".to_string(), face, IDEOGRAPHS));
+    }
+    if titles {
+        let own = !behind.is_empty();
+        behind.push(("symbols".to_string(), FontData::from_static(super::SYMBOLS), STAR));
+        if let Some((path, bytes)) = super::symbol_face() {
+            opened.push((path, 0));
+            behind.push(("system-symbols".to_string(), FontData::from_static(bytes), STAR));
+        }
+        let mut scripts = Vec::from(super::script_faces());
+        scripts.sort_by_key(|(script, _)| *script != lang);
+        scripts.retain(|(script, _)| !own || *script != lang);
+        behind.extend(mapped_faces(scripts, opened));
+    }
+    behind
+}
+
+/// One face for each of `scripts` in turn: the first of its list the system
+/// has, found by family at the index its file keeps it, as the cells find it
+/// (`script_fallbacks`), and mapped ([`mapped`]); none where the system has
+/// none of them. A face that stands for two scripts (Arial Unicode,
+/// WenQuanYi), or is `opened` already as the language's own or the symbols',
+/// is asked once.
+fn mapped_faces(
+    scripts: Vec<(&'static str, Vec<(PathBuf, &'static str)>)>,
+    mut opened: Vec<(PathBuf, u32)>,
+) -> Vec<(String, FontData, &'static str)> {
+    let mut faces = Vec::new();
+    for (script, list) in scripts {
+        let found = list.into_iter().find_map(|(path, family)| {
+            let bytes = mapped(&path)?;
+            let index = super::face_of(bytes, family)?;
+            skrifa::FontRef::from_index(bytes, index).ok()?;
+            Some((path, index, bytes))
+        });
+        let Some((path, index, bytes)) = found else { continue };
+        if opened.contains(&(path.clone(), index)) {
+            continue;
+        }
+        opened.push((path, index));
+        let mut face = FontData::from_static(bytes);
+        face.index = index;
+        faces.push((format!("script-{script}"), face, if script == "ko" { HANGUL } else { IDEOGRAPHS }));
+    }
+    faces
+}
+
 /// Ideographs that Japanese and Chinese share, whose ink together spans
 /// the square an ideograph is drawn in.
 const IDEOGRAPHS: &str = "日本語中文";
 
-/// How far the CJK face `cjk` is set down behind `words`, the face its
-/// glyphs share a line with, as a share of the size (its tweak's
-/// `y_offset_factor`), so that its ideographs stand centred on the capitals
-/// of `words`, as a Latin name and a CJK one stand on one row of a list.
-/// egui sets a fallback face's baseline where the two faces' line boxes
-/// share a middle, which stands each CJK face as high or as low as its line
-/// box is deep: Yu Gothic's ideographs rode 3 points over Segoe UI's
-/// capitals at 14 points and YaHei's 2 under them with the one share the
-/// panel used to give every face. Read off both faces' own metrics and
-/// outlines ([`ink_under_middle`]); none where either cannot say. One face
-/// takes one share, so the monospace's lines, Hack's, take the UI face's,
-/// which stands their ideographs about a point under Hack's capitals'
-/// middle at the 12.5 points the pages set paths in, a twelfth of the size
-/// (they stood over 2 points off before); a share of their own would take a
+/// Syllables whose ink together spans the square hangul is drawn in, what a
+/// Korean face is measured on: Malgun Gothic and Apple SD Gothic Neo need
+/// not carry the ideographs.
+const HANGUL: &str = "한국어";
+
+/// What a symbol face is measured on: a symbol that stands on no baseline,
+/// its ink about its middle.
+const STAR: &str = "★";
+
+/// How far `face`, a CJK or a symbol one, is set down behind `words`, the
+/// face its glyphs share a line with, as a share of the size (its tweak's
+/// `y_offset_factor`), so that its letters, `sample`'s ([`IDEOGRAPHS`],
+/// [`HANGUL`] for a Korean face, or [`STAR`] for a symbol one), stand
+/// centred on the capitals of `words`, as a Latin name and a CJK one stand
+/// on one row of a list. egui sets a
+/// fallback face's baseline where the two faces' line boxes share a middle,
+/// which stands each CJK face as high or as low as its line box is deep: Yu
+/// Gothic's ideographs rode 3 points over Segoe UI's capitals at 14 points
+/// and YaHei's 2 under them with the one share the panel used to give every
+/// face. Read off both faces' own metrics and outlines
+/// ([`ink_under_middle`]); none where either cannot say. One face takes one
+/// share, so the monospace's lines, Hack's, take the UI face's, which
+/// stands their ideographs about a point under Hack's capitals' middle at
+/// the 12.5 points the pages set paths in, a twelfth of the size (they
+/// stood over 2 points off before); a share of their own would take a
 /// second copy of the CJK collection, 14 megabytes for Yu Gothic and 20
 /// for YaHei.
-fn cjk_drop(words: &FontData, cjk: &FontData) -> Option<f32> {
-    Some(ink_under_middle(words, "H")? - ink_under_middle(cjk, IDEOGRAPHS)?)
+fn script_drop(words: &FontData, face: &FontData, sample: &str) -> Option<f32> {
+    Some(ink_under_middle(words, "H")? - ink_under_middle(face, sample)?)
 }
 
 /// How far under the middle of the line box egui gives `face` the middle
@@ -1078,13 +1269,16 @@ fn ink_under_middle(face: &FontData, sample: &str) -> Option<f32> {
     Some((middle - (ink.y_min + ink.y_max) / 2.0) / em)
 }
 
+/// Faces' bytes by path, kept for the process's life.
+type ByPath = Vec<(PathBuf, Option<&'static [u8]>)>;
+
 /// The faces read from disk, once each for the process's life, by path:
 /// their bytes leaked, so egui borrows them (`FontData::from_static`),
 /// where it would copy owned bytes into every set of fonts it builds — one
 /// copy of a 14 to 20 megabyte CJK collection for each context, and again
 /// for each install. At most a UI face's pair and a CJK collection or two
 /// are ever read. None for a path that would not read.
-static FACES: Mutex<Vec<(PathBuf, Option<&'static [u8]>)>> = Mutex::new(Vec::new());
+static FACES: Mutex<ByPath> = Mutex::new(Vec::new());
 
 /// A face egui can read, from `path`'s `index`th, borrowed from the shared
 /// copy ([`FACES`]), which the first ask reads; an ask while another
@@ -1107,6 +1301,23 @@ fn readable(path: &Path, index: u32) -> Option<FontData> {
     let mut face = FontData::from_static(bytes);
     face.index = index;
     Some(face)
+}
+
+/// The faces mapped, once each for the process's life, by path, as
+/// [`FACES`] keeps the ones read. None for a path that would not map.
+static MAPS: Mutex<ByPath> = Mutex::new(Vec::new());
+
+/// A system face mapped once for the process, by path, borrowed by every
+/// context: a map costs address space, not memory (`super::map_font`),
+/// where a read of each script's face would hold 13 to 55 megabytes of it.
+fn mapped(path: &Path) -> Option<&'static [u8]> {
+    let mut maps = MAPS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((_, bytes)) = maps.iter().find(|(mapped, _)| mapped == path) {
+        return *bytes;
+    }
+    let bytes = super::map_font(path);
+    maps.push((path.to_path_buf(), bytes));
+    bytes
 }
 
 /// Where each platform keeps its UI face, regular and semibold, best first.
@@ -1160,6 +1371,52 @@ mod tests {
         (top + foot) / 2.0
     }
 
+    /// The UI face [`script_drop`] measures the others against.
+    fn ui_face() -> FontData {
+        let words = system_ui_faces().0.into_iter().find_map(|path| readable(&path, 0));
+        words.unwrap_or_else(|| FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT))
+    }
+
+    /// `sample`'s ink, in the faces for `lang` (the chrome's with `titles`,
+    /// else a page's), stands centred on the capitals of the UI face,
+    /// regular and semibold, and as far off the monospace's as the two
+    /// faces' capitals stand off their lines' middles.
+    fn stands_centred(lang: &str, titles: bool, sample: &str) {
+        let (words, hack) = (ui_face(), FontData::from_static(epaint_default_fonts::HACK_REGULAR));
+        let share = ink_under_middle(&words, "H").expect("the UI face's capitals") - ink_under_middle(&hack, "H").expect("Hack's capitals");
+        let ctx = egui::Context::default();
+        install_fonts(&ctx, lang, titles);
+        ctx.set_pixels_per_point(FINE);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let off = |font: egui::FontId| ink_middle(ui, sample, font.clone()) - ink_middle(ui, "H", font);
+            for size in [12.0, 12.5, 13.0, 14.0, 16.0, 22.0] {
+                for font in [egui::FontId::proportional(size), egui::FontId::new(size, FontFamily::Name(STRONG.into()))] {
+                    let off = off(font.clone());
+                    assert!(off.abs() <= 0.25, "{lang} {font:?}: the middle of {sample} {off} under the capitals'");
+                }
+                let (off, want) = (off(egui::FontId::monospace(size)), share * size);
+                assert!((off - want).abs() <= 0.25, "{lang} the monospace at {size}: the middle of {sample} {off} under the capitals', not the UI face's {want}");
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    /// The face of `fonts` that egui draws every letter of `sample` in, in
+    /// the UI face's family: the first asked that has each of them; None
+    /// where none has, or two share them.
+    fn drawn_in<'f>(fonts: &'f FontDefinitions, sample: &str) -> Option<&'f str> {
+        use skrifa::MetadataProvider;
+        let first = |c: char| {
+            fonts.families[&FontFamily::Proportional].iter().find(|name| {
+                let face = &fonts.font_data[*name];
+                skrifa::FontRef::from_index(&face.font, face.index).is_ok_and(|face| face.charmap().map(c).is_some_and(|glyph| glyph != skrifa::GlyphId::NOTDEF))
+            })
+        };
+        let face = sample.chars().next().and_then(first)?;
+        sample.chars().all(|c| first(c) == Some(face)).then_some(face.as_str())
+    }
+
     /// A CJK name stands centred on the capitals of a Latin one beside it,
     /// whichever CJK face the system lends (Yu Gothic for Japanese, YaHei
     /// for Chinese on Windows), as the language list's rows set 日本語 and
@@ -1172,35 +1429,218 @@ mod tests {
     /// two faces' capitals stand off their lines' middles, read off their
     /// own outlines and metrics, within the same quarter of a point — about
     /// a twelfth of the size under them in Segoe UI, a seventh over them in
-    /// a face as short over its baseline as Calibri. A system with no CJK
-    /// face has nothing to check.
+    /// a face as short over its baseline as Calibri. On a page and on the
+    /// chrome alike; and on an English chrome, in the face the cells find
+    /// for the script (Yu Gothic UI on Windows). A system with no CJK face
+    /// has nothing to check.
     #[test]
     fn a_cjk_name_stands_centred_on_the_capitals_beside_it() {
-        let words = system_ui_faces().0.into_iter().find_map(|path| readable(&path, 0));
-        let words = words.unwrap_or_else(|| FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT));
-        let hack = FontData::from_static(epaint_default_fonts::HACK_REGULAR);
-        let share = ink_under_middle(&words, "H").expect("the UI face's capitals") - ink_under_middle(&hack, "H").expect("Hack's capitals");
         for lang in ["ja", "zh"] {
             if !crate::viz_window::overlay::cjk_faces(lang).into_iter().any(|(path, index)| readable(&path, index).is_some()) {
                 continue;
             }
-            let ctx = egui::Context::default();
-            install_fonts(&ctx, lang);
-            ctx.set_pixels_per_point(FINE);
-            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
-            let mut out = ctx.run_ui(Default::default(), |ui| {
-                let off = |font: egui::FontId| ink_middle(ui, IDEOGRAPHS, font.clone()) - ink_middle(ui, "H", font);
-                for size in [12.0, 12.5, 13.0, 14.0, 16.0, 22.0] {
-                    for font in [egui::FontId::proportional(size), egui::FontId::new(size, FontFamily::Name(STRONG.into()))] {
-                        let off = off(font.clone());
-                        assert!(off.abs() <= 0.25, "{lang} {font:?}: the ideographs' middle {off} under the capitals'");
-                    }
-                    let (off, want) = (off(egui::FontId::monospace(size)), share * size);
-                    assert!((off - want).abs() <= 0.25, "{lang} the monospace at {size}: the ideographs' middle {off} under the capitals', not the UI face's {want}");
-                }
-            });
-            out.textures_delta.clear();
+            for titles in [false, true] {
+                stands_centred(lang, titles, IDEOGRAPHS);
+            }
         }
+        if drawn_in(&definitions("en", true), IDEOGRAPHS) == Some("script-ja") {
+            stands_centred("en", true, IDEOGRAPHS);
+        }
+    }
+
+    /// A hangul name stands centred on the capitals beside it on the chrome,
+    /// whatever its language, as a CJK name does: in every face within the
+    /// same quarter of a point, the Korean face set down by its own
+    /// syllables. With no share Malgun Gothic's would ride a third of a
+    /// point over Segoe UI's capitals at 14 points and half a point at 22,
+    /// and stand a point under Arial's. A system with no Korean face, or
+    /// with another script's that draws hangul before it, has nothing to
+    /// check.
+    #[test]
+    fn a_hangul_name_stands_centred_on_the_capitals_beside_it() {
+        for lang in ["en", "ja", "zh"] {
+            if drawn_in(&definitions(lang, true), HANGUL) == Some("script-ko") {
+                stands_centred(lang, true, HANGUL);
+            }
+        }
+    }
+
+    /// Each script's face among the titles' is set down by the ink of its
+    /// own letters, never by another's share, and the symbol faces by their
+    /// star's: the Chinese one too, which draws only what the Japanese one
+    /// before it lacks and so stands in no line the centring tests measure.
+    #[test]
+    fn each_of_the_titles_faces_is_set_down_by_its_own_letters() {
+        let chrome = definitions("en", true);
+        let capitals = ink_under_middle(&ui_face(), "H").expect("the UI face's capitals");
+        let faces = [("symbols", STAR), ("system-symbols", STAR), ("script-ja", IDEOGRAPHS), ("script-zh", IDEOGRAPHS), ("script-ko", HANGUL)];
+        for (name, sample) in faces {
+            let Some(face) = chrome.font_data.get(name) else { continue };
+            let drop = ink_under_middle(face, sample).map_or(0.0, |ink| capitals - ink);
+            assert_eq!(face.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{name}");
+        }
+        assert!(ink_under_middle(&chrome.font_data["symbols"], STAR).is_some(), "the bundled face has the star");
+    }
+
+    /// The chrome draws the symbols a title may carry wherever the cells do:
+    /// what the bundled symbol face has, and what the system's has, in the UI
+    /// face, its semibold and the monospace alike. A system with no symbol
+    /// face has the first alone.
+    #[test]
+    fn the_chrome_draws_the_symbols_that_the_cells_draw() {
+        use skrifa::MetadataProvider;
+        // Read off the faces: egui counts a glyph of the face its own box
+        // comes from as missing, which may be the UI face.
+        let has = |face: &FontData, c: char| {
+            skrifa::FontRef::from_index(&face.font, face.index).is_ok_and(|face| face.charmap().map(c).is_some_and(|glyph| glyph != skrifa::GlyphId::NOTDEF))
+        };
+        let chrome = definitions("en", true);
+        let mut wanted: Vec<char> = super::super::BEYOND_HACK.chars().collect();
+        if let Some((path, bytes)) = super::super::symbol_face() {
+            // A yin and yang, a moon, a star, two hearts, a skull, a cross.
+            let symbols = "\u{262f}\u{263e}\u{2726}\u{2764}\u{2665}\u{2620}\u{271d}";
+            let face = FontData::from_static(bytes);
+            let its: Vec<char> = symbols.chars().filter(|c| has(&face, *c)).collect();
+            assert!(!its.is_empty(), "{}", path.display());
+            wanted.extend(its);
+        }
+        for family in [FontFamily::Proportional, FontFamily::Name(STRONG.into()), FontFamily::Monospace] {
+            for c in &wanted {
+                assert!(chrome.families[&family].iter().any(|name| has(&chrome.font_data[name], *c)), "{family:?}: {c:?}");
+            }
+        }
+    }
+
+    /// An English chrome sets a title's kana, hanzi and hangul, every script
+    /// the cells find a face of the system's for, behind the UI face, its
+    /// semibold and the monospace alike, where it drew a box for each
+    /// letter; and its own words stand as a page's, as tall and as wide,
+    /// since the faces behind serve only what the ones before them lack. A
+    /// system with no such face has no letters to check.
+    #[test]
+    fn an_english_chrome_sets_kana_hanzi_and_hangul_beside_its_words() {
+        let _en = crate::setup::tests::in_locale("en");
+        let context = |install: fn(&egui::Context)| {
+            let ctx = egui::Context::default();
+            install(&ctx);
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+            ctx
+        };
+        let (page, chrome) = (context(fonts), context(fonts_for_titles));
+        let faces = [egui::FontId::proportional(13.0), egui::FontId::new(13.0, FontFamily::Name(STRONG.into())), egui::FontId::monospace(13.0)];
+        for (script, list) in super::super::script_faces() {
+            let found = list.iter().any(|(path, family)| super::super::map_font(path).is_some_and(|bytes| super::super::face_of(bytes, family).is_some()));
+            if !found {
+                continue;
+            }
+            // No space among them: egui counts a letter of the face its
+            // own box comes from, Hack's, as missing.
+            let words = match script {
+                "ja" => "かなカナ日本語",
+                "zh" => "中文汉语",
+                _ => HANGUL,
+            };
+            for font in &faces {
+                assert!(chrome.fonts_mut(|fonts| fonts.has_glyphs(font, words)), "{script} in {font:?}: {words}");
+            }
+        }
+        for font in &faces {
+            let set = |ctx: &egui::Context| {
+                ctx.fonts_mut(|fonts| (fonts.row_height(font), fonts.layout_no_wrap("Library: Auto DJ 47:13".to_string(), font.clone(), egui::Color32::WHITE).size()))
+            };
+            assert_eq!(set(&chrome), set(&page), "{font:?}: its own words stand as a page's");
+        }
+    }
+
+    /// A face that stands for two scripts (Arial Unicode on a Mac, WenQuanYi
+    /// on Linux), or is asked already (the language's own, the symbols'), is
+    /// asked once; a file the system lacks, or one with no face of the
+    /// family, gives way to the next of its list; and a script whose list has
+    /// none is left out.
+    #[test]
+    fn a_face_that_stands_for_two_scripts_is_asked_once() {
+        let face = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts/mStreamSymbols-Regular.ttf");
+        let lacked = (PathBuf::from("no such folder/no such face.ttf"), "mStream Symbols");
+        let found = (face.clone(), "mStream Symbols");
+        let scripts = vec![
+            ("zh", vec![lacked.clone(), (face.clone(), "no such family"), found.clone()]),
+            ("ja", vec![found]),
+            ("ko", vec![lacked]),
+        ];
+        let named = |opened: Vec<(PathBuf, u32)>| -> Vec<String> { mapped_faces(scripts.clone(), opened).into_iter().map(|(name, ..)| name).collect() };
+        assert_eq!(named(Vec::new()), ["script-zh"], "the first script's, and no second copy of it");
+        assert!(named(vec![(face, 0)]).is_empty(), "the language's own, opened already");
+    }
+
+    /// Whether two faces borrow one copy of the same bytes.
+    fn one_copy(a: &FontData, b: &FontData) -> bool {
+        let (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Borrowed(b)) = (&a.font, &b.font) else { return false };
+        std::ptr::eq(*a, *b)
+    }
+
+    /// The pages' faces (Stats, the MP3 tab, Admin: [`fonts`]) are as they
+    /// were, and so is the chrome's own script. A page asks the UI face,
+    /// egui's own and, in Japanese and Chinese alone, the CJK face at the
+    /// path and index `cjk_faces` names, set down as far as it was; never a
+    /// face of the titles', in any language, nor does the wizard. The
+    /// chrome asks the very faces a page does first, in a page's order, and
+    /// the titles' after them in the cells' (the two symbol faces, then
+    /// Japanese, Chinese, Korean: the first draws the ideographs they
+    /// share), its own script's face never among those: by family Japanese
+    /// would have turned to Yu Gothic UI's Semilight and Chinese to YaHei UI
+    /// on Windows, where the strip and the bar's card are set in Yu Gothic
+    /// and YaHei.
+    #[test]
+    fn the_pages_faces_and_the_chromes_own_script_are_as_they_were() {
+        let (regular, strong) = system_ui_faces();
+        let found = |paths: Vec<PathBuf>| paths.iter().any(|path| readable(path, 0).is_some());
+        let (regular, strong) = (found(regular), found(strong));
+        for lang in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
+            let (page, chrome) = (definitions(lang, false), definitions(lang, true));
+            let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| readable(&path, index));
+            let asked = |faces: &[(&'static str, bool)]| -> Vec<&'static str> { faces.iter().filter(|(_, found)| *found).map(|(name, _)| *name).collect() };
+            let behind = [("Ubuntu-Light", true), ("Hack", true), ("system-cjk", own.is_some())];
+            let mut scripts = ["ja", "zh", "ko"];
+            scripts.sort_by_key(|script| *script != lang);
+            let scripts = scripts.iter().map(|script| format!("script-{script}")).filter(|name| chrome.font_data.contains_key(name));
+            let symbols = [("symbols", true), ("system-symbols", super::super::symbol_face().is_some())];
+            let behind_them: Vec<String> = asked(&symbols).into_iter().map(String::from).chain(scripts).collect();
+            for (family, want) in [
+                (FontFamily::Proportional, asked(&[&[("system-ui", regular)][..], &behind].concat())),
+                (FontFamily::Name(STRONG.into()), asked(&[&[("system-ui-strong", strong), ("system-ui", regular)][..], &behind].concat())),
+                (FontFamily::Monospace, asked(&[("Hack", true), ("Ubuntu-Light", true), ("system-cjk", own.is_some())])),
+            ] {
+                assert_eq!(page.families[&family], want, "{lang} {family:?}: a page's faces");
+                let (first, titles) = chrome.families[&family].split_at(want.len());
+                assert_eq!(first, &want[..], "{lang} {family:?}: the chrome asks a page's first");
+                assert_eq!(titles, &behind_them[..], "{lang} {family:?}: then the titles', in the cells' order");
+            }
+            let a_titles = |name: &String| name.starts_with("script-") || name.ends_with("symbols");
+            assert!(!page.font_data.keys().any(a_titles), "{lang}: no title's face on a page");
+            for (name, face) in &page.font_data {
+                let same = &chrome.font_data[name];
+                assert!(one_copy(face, same) && (face.index, &face.tweak) == (same.index, &same.tweak), "{lang} {name}: the chrome's as a page's");
+            }
+            let Some(own) = own else { continue };
+            assert!(matches!(lang, "ja" | "zh"), "{lang} borrows no CJK face");
+            let cjk = &chrome.font_data["system-cjk"];
+            assert!(one_copy(cjk, &own) && cjk.index == own.index, "{lang}: the face at cjk_faces' path and index");
+            let (capitals, ink) = (ink_under_middle(&ui_face(), "H"), ink_under_middle(&own, IDEOGRAPHS));
+            let drop = capitals.zip(ink).map_or(0.0, |(capitals, ink)| capitals - ink);
+            assert_eq!(cjk.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang}: set down as far as it was");
+            assert!(!chrome.font_data.contains_key(&format!("script-{lang}")), "{lang}: its own script is not asked by family too");
+        }
+        let _en = crate::setup::tests::in_locale("en");
+        let installed = |install: fn(&egui::Context)| -> Vec<String> {
+            let ctx = egui::Context::default();
+            install(&ctx);
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+            ctx.fonts(|fonts| fonts.definitions().font_data.keys().cloned().collect())
+        };
+        let named = |fonts: FontDefinitions| -> Vec<String> { fonts.font_data.into_keys().collect() };
+        assert_eq!(installed(fonts), named(definitions("en", false)), "a page's");
+        assert_eq!(installed(fonts_every_script), named(definitions("ja", false)), "the wizard's");
+        assert_eq!(installed(fonts_for_titles), named(definitions("en", true)), "the chrome's");
     }
 
     /// The pointer's events in order, the panel on screen or stood down for
@@ -1349,9 +1789,10 @@ mod tests {
     // ── The two layers ──────────────────────────────────────────────────
 
     /// The pointer on screen with both layers up, inside the page's region
-    /// or not, on a cell the chrome claims or not.
+    /// or not, on a cell the chrome claims a primary press on or not, and
+    /// none it claims a secondary one on.
     fn seat(in_page: bool, claimed: bool) -> Seat {
-        Seat { page_on: true, chrome_on: true, in_page, claimed, popup: false, at: Some(pos2(40.0, 30.0)), ppp: PPP }
+        Seat { page_on: true, chrome_on: true, in_page, claimed, context: false, popup: false, at: Some(pos2(40.0, 30.0)), ppp: PPP }
     }
 
     fn right(down: bool) -> Raw {
@@ -1363,8 +1804,10 @@ mod tests {
     }
 
     /// A primary press on a cell the chrome claims is the chrome's alone,
-    /// and so are its drag's moves and its release; the page hears that the
-    /// pointer went; a second button meanwhile is the chrome's to swallow.
+    /// and so are its drag's moves and its release: were the moves the grid's
+    /// too, a queue item dragged over the room would light its rows. The page
+    /// hears that the pointer went; a second button meanwhile is the chrome's
+    /// to swallow.
     #[test]
     fn a_primary_press_on_a_claimed_cell_is_the_chromes_with_its_release() {
         let mut holds = Holds::default();
@@ -1373,7 +1816,10 @@ mod tests {
         assert_eq!(holds.chrome, Some(egui::PointerButton::Primary));
         assert!(matches!(press.page[..], [egui::Event::PointerGone]), "the page lets go of its hover: {press:?}");
         let moved = route_both(&Raw::Move { x: 1.0, y: 1.0 }, seat(true, false), &mut holds);
-        assert!(!moved.ours && moved.page.is_empty() && !moved.chrome.is_empty(), "the drag is the chrome's, the grid hears it too: {moved:?}");
+        assert!(moved.ours && moved.page.is_empty() && !moved.chrome.is_empty(), "the drag is the chrome's alone: {moved:?}");
+        // The mini player came up under the hand: its cells hear the moves.
+        let off = route_both(&Raw::Move { x: 1.0, y: 1.0 }, Seat { chrome_on: false, ..seat(false, false) }, &mut holds);
+        assert!(!off.ours && off.chrome.is_empty(), "off screen it hears none: {off:?}");
         let other = route_both(&right(true), seat(true, false), &mut holds);
         assert!(other.ours && other.page.is_empty() && other.chrome.is_empty(), "another button while it is held: {other:?}");
         let release = route_both(&button(false), seat(true, false), &mut holds);
@@ -1416,9 +1862,118 @@ mod tests {
         assert!(next.ours && pressed_by(&next.chrome), "free again: {next:?}");
     }
 
-    /// The chrome never takes a secondary or middle press nor the wheel,
-    /// claimed cell or not: they go where they went before. While a popup
-    /// holds the pointer the page hears none of them, nor the moves.
+    /// A right press on a cell the chrome claims for one (the Library frame's,
+    /// where it opens a queue item's sheet) is the chrome's alone, and so is
+    /// its release; the drag's moves are the chrome's and not the page's, the
+    /// page hears that the pointer went, and a primary press meanwhile is the
+    /// chrome's to swallow. Left to the grid, which registers nothing on the
+    /// frame's cells, the press would open nothing; were the release the
+    /// grid's, egui would hold its button down until the next press. Off
+    /// screen, with another button held, or with the pointer nowhere, the
+    /// chrome takes none.
+    #[test]
+    fn a_right_press_on_a_cell_the_chrome_claims_for_one_is_the_chromes_with_its_release() {
+        // The right button's press or release alone, where the pointer is.
+        let alone = |events: &[egui::Event], down: bool| {
+            let at = pos2(40.0, 30.0);
+            matches!(events, [egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, .. }] if *pos == at && *pressed == down)
+        };
+        for claimed in [true, false] {
+            let mut holds = Holds::default();
+            let press = route_both(&right(true), Seat { context: true, ..seat(false, claimed) }, &mut holds);
+            assert!(press.ours && alone(&press.chrome, true), "{press:?}");
+            assert_eq!(holds, Holds { chrome: Some(egui::PointerButton::Secondary), ..Holds::default() });
+            assert!(matches!(press.page[..], [egui::Event::PointerGone]), "the page lets go of its hover: {press:?}");
+            let moved = route_both(&Raw::Move { x: 1.0, y: 1.0 }, seat(true, false), &mut holds);
+            assert!(moved.ours && moved.page.is_empty() && !moved.chrome.is_empty(), "the drag is the chrome's alone: {moved:?}");
+            for down in [true, false] {
+                let other = route_both(&button(down), seat(true, true), &mut holds);
+                assert!(other.ours && other.page.is_empty() && other.chrome.is_empty(), "another button while it is held: {other:?}");
+            }
+            let release = route_both(&right(false), seat(true, false), &mut holds);
+            assert!(release.ours && release.page.is_empty() && alone(&release.chrome, false), "{release:?}");
+            assert_eq!(holds, Holds::default());
+        }
+        // In the page's region the claimed cell is still the chrome's; off
+        // screen, under another hold, or with the pointer nowhere, it is not.
+        let context = Seat { context: true, ..seat(true, true) };
+        let press = route_both(&right(true), context, &mut Holds::default());
+        assert!(press.ours && alone(&press.chrome, true), "{press:?}");
+        for (seat, held) in [
+            (Seat { chrome_on: false, ..context }, Holds::default()),
+            (Seat { at: None, ..context }, Holds::default()),
+            (context, Holds { grid: Some(egui::PointerButton::Primary), ..Holds::default() }),
+            (context, Holds { page: Some(egui::PointerButton::Primary), ..Holds::default() }),
+        ] {
+            let mut holds = held;
+            let press = route_both(&right(true), seat, &mut holds);
+            assert!(holds.chrome.is_none() && !pressed_by(&press.chrome), "{held:?} {seat:?}: {press:?}");
+        }
+    }
+
+    /// A right press on a cell the chrome claims for a primary press alone
+    /// is still the grid's with its release, or the page's in its region:
+    /// the strip's row, the server menu and quick config claim none, so what
+    /// they heard they hear, and the cells under them keep their sheets. The
+    /// two lists are read apart: a cell may be in either, or both, or none.
+    #[test]
+    fn a_right_press_where_the_chrome_claims_only_primary_presses_is_still_the_grids() {
+        for popup in [false, true] {
+            let at = Seat { popup, ..seat(false, true) };
+            let mut holds = Holds::default();
+            let press = route_both(&right(true), at, &mut holds);
+            assert!(!press.ours && press.page.is_empty(), "{press:?}");
+            assert!(matches!(press.chrome[..], [egui::Event::PointerGone]), "the chrome hears only that it went: {press:?}");
+            assert_eq!(holds, Holds { grid: Some(egui::PointerButton::Secondary), ..Holds::default() });
+            let release = route_both(&right(false), at, &mut holds);
+            assert!(!release.ours && matches!(release.chrome[..], [egui::Event::PointerMoved(_)]), "and where it rests: {release:?}");
+            assert_eq!(holds, Holds::default());
+        }
+        let mut holds = Holds::default();
+        let page = route_both(&right(true), seat(true, true), &mut holds);
+        assert!(page.ours && pressed_by(&page.page) && holds.page == Some(egui::PointerButton::Secondary), "in the region the page's: {page:?}");
+
+        let (strip, menu, queue) = (Rect::new(0, 0, 100, 1), Rect::new(60, 1, 30, 6), Rect::new(64, 1, 36, 23));
+        let claims = Claims { live: vec![strip, queue], context: vec![queue], popup: false };
+        for (cell, primary, secondary) in [(Position { x: 5, y: 0 }, true, false), (Position { x: 70, y: 9 }, true, true), (Position { x: 30, y: 9 }, false, false)] {
+            assert_eq!((claims.holds(cell), claims.holds_context(cell)), (primary, secondary), "{cell:?}");
+        }
+        let popup = Claims { live: vec![menu], context: Vec::new(), popup: true };
+        assert!(popup.holds(Position { x: 70, y: 2 }) && !popup.holds_context(Position { x: 70, y: 2 }));
+    }
+
+    /// The wheel over a cell the chrome claims for both buttons is still the
+    /// grid's, and so is a middle press with its release: the GUI scrolls the
+    /// queue at its columns itself. In the page's region they are the page's
+    /// as before; a wheel while the chrome holds a press is no release of it.
+    #[test]
+    fn the_wheel_over_a_cell_the_chrome_claims_for_both_is_still_the_grids() {
+        let both = Seat { context: true, ..seat(false, true) };
+        for raw in [Raw::Wheel(Wheel::Lines(1.0)), Raw::Wheel(Wheel::Pixels(12.0))] {
+            let mut holds = Holds::default();
+            let out = route_both(&raw, both, &mut holds);
+            assert!(!out.ours && out.page.is_empty() && out.chrome.is_empty(), "{raw:?} is the grid's: {out:?}");
+            assert_eq!(holds, Holds::default());
+            let out = route_both(&raw, Seat { in_page: true, ..both }, &mut holds);
+            assert!(out.ours && !out.page.is_empty() && out.chrome.is_empty(), "{raw:?} in the region the page's: {out:?}");
+            route_both(&right(true), both, &mut holds);
+            let out = route_both(&raw, both, &mut holds);
+            assert!(!out.ours && out.chrome.is_empty() && holds.chrome == Some(egui::PointerButton::Secondary), "{raw:?} while the chrome holds: {out:?}");
+        }
+        let mut holds = Holds::default();
+        let middle = |down: bool| Raw::Button { button: Button::Middle, down };
+        let press = route_both(&middle(true), both, &mut holds);
+        assert!(!press.ours && matches!(press.chrome[..], [egui::Event::PointerGone]), "{press:?}");
+        assert_eq!(holds, Holds { grid: Some(egui::PointerButton::Middle), ..Holds::default() });
+        let release = route_both(&middle(false), both, &mut holds);
+        assert!(!release.ours && matches!(release.chrome[..], [egui::Event::PointerMoved(_)]), "{release:?}");
+        assert_eq!(holds, Holds::default());
+    }
+
+    /// On a cell it claims for a primary press alone the chrome takes neither
+    /// a secondary or middle press nor the wheel: they go where they went
+    /// before. While a popup holds the pointer the page hears none of them,
+    /// nor the moves.
     #[test]
     fn the_wheel_and_other_buttons_are_never_the_chromes_and_a_popup_quiets_the_page() {
         let mut holds = Holds::default();
@@ -1457,6 +2012,92 @@ mod tests {
         assert!(gone.chrome.iter().any(|e| release_at(e).is_some()), "a release that may never come is made now: {gone:?}");
         assert!(matches!(gone.chrome.last(), Some(egui::Event::PointerGone)));
         assert_eq!(holds, Holds::default());
+    }
+
+    /// Every pixel of a window is one cell's, whoever reads it: the router's,
+    /// the translator's and the one whose edges hold it, in windows that are
+    /// no whole number of cells, at every scale. Read by the pixel's corner,
+    /// the row of pixels on the bar's top edge was the frame's to claim and
+    /// nothing of the frame's to act on: a press on it was nobody's. At
+    /// 1730×1010 the edge of a column falls in the middle of a pixel.
+    #[test]
+    fn every_pixel_is_the_same_cells_for_the_router_the_translator_and_the_edges() {
+        use super::super::input::{Grid, Translator};
+        let mut sizes = vec![(1920, 1017, 1.0), (1600, 960, 2.0), (1730, 1010, 2.0)];
+        for (k, ppp) in [1.0_f32, 1.25, 1.5, 1.75, 2.0].into_iter().cycle().take(60).enumerate() {
+            sizes.push((1600 + 23 * k as u32, 960 + 17 * k as u32, ppp));
+        }
+        for (w, h, ppp) in sizes {
+            let (cols, rows) = ((w as f32 / (8.0 * ppp)) as u16, (h as f32 / (16.0 * ppp)) as u16);
+            let grid = Rect::new(0, 0, cols, rows);
+            let px = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32));
+            let cells = Cells { points: egui::Rect::from_min_max(px.min / ppp, px.max / ppp), grid, ppp };
+            let surface = Grid { width: w, height: h, cols, rows };
+            let mut translator = Translator::new();
+            let mut told = |x: u32, y: u32| {
+                translator.translate(Raw::Move { x: f64::from(x), y: f64::from(y) }, surface);
+                let (x, y) = translator.pointer(surface);
+                Position { x, y }
+            };
+            let pixels = (0..w).map(|x| (x, 7)).chain((0..h).map(|y| (9, y)));
+            for (x, y) in pixels {
+                let at = pos2(x as f32, y as f32);
+                let cell = cell_at(at, px, grid);
+                assert_eq!(cell, told(x, y), "{w}×{h} at {ppp}: the translator's at {at:?}");
+                assert_eq!(cell, cells.under(at / ppp), "{w}×{h} at {ppp}: a point's at {at:?}");
+                let edges = cells.rect(Rect { x: cell.x, y: cell.y, width: 1, height: 1 });
+                let inside = |v: f32, from: f32, to: f32| from * ppp - 0.01 <= v && v < to * ppp - 0.01;
+                assert!(inside(at.x, edges.min.x, edges.max.x) && inside(at.y, edges.min.y, edges.max.y), "{w}×{h} at {ppp}: {at:?} in {edges:?}");
+            }
+        }
+    }
+
+    /// Back on screen, egui is told where the pointer is now, the pixel it
+    /// rests on or that it is gone, and after all that waited: the release
+    /// made in the mini player, and the move it came with. Told before them,
+    /// it would go by the older place, and a thumb still held there would
+    /// take the pointer's place now for a move of the hand.
+    #[test]
+    fn the_chrome_back_on_screen_hears_last_where_the_pointer_is() {
+        let at = pos2(10.0, 20.0);
+        let release = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::default() };
+        let waited = [egui::Event::PointerMoved(at), release];
+        for (rest, last) in [(Some((300.0, 160.0)), egui::Event::PointerMoved(pos2(150.0, 80.0))), (None, egui::Event::PointerGone)] {
+            let mut events = waited.to_vec();
+            back_on_screen(&mut events, rest, 2.0);
+            assert_eq!(events, [&waited[..], &[last]].concat());
+        }
+    }
+
+    /// The grid hears of the moves egui kept for a hold once it is over, the
+    /// last of them and once: at the release that ends it, or as the pointer
+    /// leaves, where a click may come back with no move before it. Not at
+    /// another button's release, pressed and let go while the first is held:
+    /// the room would light under the drag, and take the wheel. A move the
+    /// grid hears itself takes the place of one that waits.
+    #[test]
+    fn the_grid_hears_the_last_kept_move_once_the_hold_is_over() {
+        let (mut holds, mut unheard) = (Holds::default(), None);
+        let on = seat(false, true);
+        let mut tell = |raw: Raw, seat: Seat, holds: &mut Holds| {
+            let routed = route_both(&raw, seat, holds);
+            told(&mut unheard, &raw, routed.ours, holds.chrome.is_some())
+        };
+        let at = |x: f64| Raw::Move { x, y: 1.0 };
+        for over in [button(false), Raw::Leave] {
+            assert_eq!(tell(button(true), on, &mut holds), None);
+            for x in [1.0, 2.0] {
+                assert_eq!(tell(at(x), on, &mut holds), None, "{over:?}: kept");
+                assert_eq!((tell(right(true), on, &mut holds), tell(right(false), on, &mut holds)), (None, None), "{over:?}: another button");
+            }
+            assert_eq!(tell(over.clone(), on, &mut holds), Some(at(2.0)), "{over:?}: the last of them");
+            assert_eq!(tell(Raw::Leave, on, &mut holds), None, "{over:?}: and once");
+        }
+        // The mini player came up under the hand: its cells hear the moves.
+        assert_eq!(tell(button(true), on, &mut holds), None);
+        assert_eq!(tell(at(1.0), on, &mut holds), None);
+        assert_eq!(tell(at(2.0), Seat { chrome_on: false, ..on }, &mut holds), None);
+        assert_eq!(tell(button(false), Seat { chrome_on: false, ..on }, &mut holds), None, "the grid has heard where it is");
     }
 
     fn mesh_job(clip: egui::Rect) -> ClippedPrimitive {
@@ -1570,16 +2211,15 @@ mod tests {
     }
 
     /// Two contexts' faces, and a page's set again, borrow one copy of
-    /// each face's bytes.
+    /// each face's bytes; two chromes', one map of each of the titles'.
     #[test]
     fn every_context_borrows_one_copy_of_each_face() {
-        let (one, two) = (definitions("ja"), definitions("ja"));
-        assert_eq!(one.font_data.len(), two.font_data.len());
-        for (name, data) in &one.font_data {
-            let (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Borrowed(b)) = (&data.font, &two.font_data[name].font) else {
-                panic!("{name} is borrowed, never owned");
-            };
-            assert!(std::ptr::eq(*a, *b), "{name}: one copy");
+        for titles in [false, true] {
+            let (one, two) = (definitions("ja", titles), definitions("ja", titles));
+            assert_eq!(one.font_data.len(), two.font_data.len());
+            for (name, data) in &one.font_data {
+                assert!(one_copy(data, &two.font_data[name]), "{name} is borrowed, one copy, never owned");
+            }
         }
     }
 }

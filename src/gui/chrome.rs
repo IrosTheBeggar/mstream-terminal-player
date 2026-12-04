@@ -1,21 +1,29 @@
 //! The GUI's own chrome drawn by egui in its window: the top strip (row 0,
-//! its tooltips and the server menu), the transport bar and quick config,
-//! on the panel's chrome layer (window/panel.rs), whose screen is the whole
-//! window and whose one pass runs at the very end of the frame's draw, once
-//! the cells have registered everything that stands over it.
+//! its tooltips and the server menu), the transport bar, quick config, and
+//! the Library's frame round its room (the nav, an armed pick's banner and
+//! the queue panel; src/gui/middle.rs), on the panel's chrome layer
+//! (window/panel.rs), whose screen is the whole window and whose one pass
+//! runs at the very end of the frame's draw, once the cells have registered
+//! everything that stands over it.
 //!
 //! The Gui's state stays the model, and the keys never reach egui. Each
 //! part draws from the view its cells face draws from (`strip::view`,
-//! `servers::menu_view`, `bar::layout`, `quick::view`), and what a press on
-//! it does is what a press on its cells does, through the same path:
+//! `servers::menu_view`, `bar::layout`, `quick::view`, `middle::view`), and
+//! what a press on it does is what a press on its cells does, through the
+//! same path:
 //!
-//! - the strip and the popups take the pointer in egui, but only on the
-//!   cells the cells' registry leaves them ([`claims`]): a part's slot in
-//!   the cells' draw order is marked as the frame draws (`kit::Mark`), and
-//!   whatever the cells registered after that mark — a modal's guard, a
-//!   whole-screen catcher, a sheet's backdrop — keeps its cells. A press the
-//!   chrome takes runs the cells' press preamble, then its act through
-//!   `Gui::act`, after the frame's draw ([`after_draw`]).
+//! - the strip, the Library's frame and the popups take the pointer in egui,
+//!   but only on the cells the cells' registry leaves them ([`claims`]): a
+//!   part's slot in the cells' draw order is marked as the frame draws
+//!   (`kit::Mark`), and whatever the cells registered after that mark — a
+//!   modal's guard, a whole-screen catcher, a sheet's backdrop, a room's
+//!   control that reaches over the nav — keeps its cells. A press the chrome
+//!   takes runs the cells' press preamble, then its act through `Gui::act`,
+//!   after the frame's draw ([`after_draw`]). The Library's frame also takes
+//!   the right presses on its cells, except under a popup; one runs as a
+//!   right press in cells does, its preamble first, then its act only while
+//!   no modal is up. What a held press does as the pointer moves (a grip's
+//!   drag, a thumb's) runs last.
 //! - the bar takes no pointer at all: the cells draw and register it as
 //!   always, then blank its rows, and egui paints the very layout they
 //!   registered, lit from what the registry says the pointer is over
@@ -35,11 +43,12 @@ use ratatui::layout::{Position, Rect};
 
 use super::bar::{self, BarLayout, BarView, Now};
 use super::dj::quick::{self, QuickView};
+use super::middle::egui_view::{FrameCtx, FrameView};
 use super::servers::{self, MenuView};
 use super::strip::{self, StripView};
 use super::window::panel::{Cells, Claims, Part};
 use super::window::studio::{self, Pal};
-use super::{Act, Faces, Gui, device};
+use super::{Act, Faces, Gui, device, middle};
 use crate::kit::Mark;
 
 /// The chrome's state on the Gui: where the cells would have drawn each
@@ -59,6 +68,13 @@ pub(crate) struct ChromeUi {
     /// The presses the chrome's passes took since the frame's duties last
     /// ran, each at its cell with the act a face reported for it.
     pub(super) presses: Vec<(Position, Option<Act>)>,
+    /// The right presses they took on the Library's frame since then, each at
+    /// its cell with the act a face reported for it (a queue item's sheet).
+    pub(super) contexts: Vec<(Position, Option<Act>)>,
+    /// What a press held on the Library's frame did since then as the pointer
+    /// moved, and the release that ended it: the items a grip was dragged
+    /// over and its drop, a thumb's scroll.
+    pub(super) acts: Vec<Act>,
     /// The pointer is over something of the chrome's that a press works.
     pub(super) hand: bool,
     /// What the last pass claimed of the pointer.
@@ -71,6 +87,12 @@ pub(crate) struct ChromeUi {
     /// When the last key came: no tooltip of the chrome's shows in the
     /// dwell after one.
     pub(super) key_at: Option<Instant>,
+    /// Whether this frame reached the chrome's host, whether the frame before
+    /// did not (the mini player, which returns before it), and whether there
+    /// was a frame before.
+    hosted: bool,
+    back: bool,
+    drew: bool,
     /// The parts egui draws, whatever the window, for the tests.
     #[cfg(test)]
     pub(super) forced: Option<Faces>,
@@ -89,8 +111,8 @@ impl ChromeUi {
     /// A frame begins to draw: the last one's marks, items, claims, lit
     /// control and hand are gone, so a frame that draws no chrome (the mini
     /// player, which returns before the host) claims nothing of the pointer
-    /// and leaves the hand and the script's dumps to the cells. The presses
-    /// wait for the frame's duties.
+    /// and leaves the hand and the script's dumps to the cells. The presses,
+    /// the right presses and a held press's acts wait for the frame's duties.
     pub(super) fn begin_frame(&mut self) {
         self.strip = None;
         self.bar = None;
@@ -100,6 +122,8 @@ impl ChromeUi {
         self.hand = false;
         self.claims = Claims::default();
         self.hot = None;
+        let hosted = std::mem::take(&mut self.hosted);
+        self.back = std::mem::replace(&mut self.drew, true) && !hosted;
     }
 }
 
@@ -113,7 +137,7 @@ pub(super) fn faces(gui: &Gui) -> Faces {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.
@@ -144,6 +168,11 @@ pub(super) struct Live {
     pub strip: Vec<Rect>,
     /// While a popup is up, the grid less what the cells stacked over it.
     pub popup: Vec<Rect>,
+    /// The parts of the Library's frame, each less what the cells laid over it
+    /// after its slot (a room's control that reaches into the nav or the
+    /// banner counts); none while a popup is up. A right press there is the
+    /// chrome's too.
+    pub middle: Vec<Rect>,
 }
 
 /// Where the chrome takes the pointer this frame, read off the registry at
@@ -176,12 +205,27 @@ fn live_with(gui: &Gui, grid: Rect, writing: bool) -> Live {
             live.popup.extend(cut(grid, &after(mark)));
         }
     }
+    if faces.middle
+        && live.popup.is_empty()
+        && let Some(frame) = gui.middle.mark.as_ref().filter(|frame| gui.ui.kept(frame.mark))
+    {
+        let over = after(frame.mark);
+        live.middle = frame.parts.under_the_room().flat_map(|part| cut(part, &over)).collect();
+        if let (Some(part), Some(from)) = (frame.parts.queue, frame.queue_from) {
+            live.middle.extend(cut(part, &after(from)));
+        }
+    }
     live
 }
 
-/// [`live`] as the panel's router holds it.
+/// [`live`] as the panel's router holds it. Right presses are the chrome's on
+/// the Library's frame alone.
 pub(super) fn claims(live: &Live) -> Claims {
-    Claims { live: live.strip.iter().chain(&live.popup).copied().collect(), popup: !live.popup.is_empty() }
+    Claims {
+        live: live.strip.iter().chain(&live.popup).chain(&live.middle).copied().collect(),
+        context: live.middle.clone(),
+        popup: !live.popup.is_empty(),
+    }
 }
 
 /// `rect` less every one of `over`: the pieces of it nothing covers.
@@ -237,22 +281,35 @@ pub(super) struct Holes {
     pub bar: Vec<Rect>,
     pub menu: Vec<Rect>,
     pub quick: Vec<Rect>,
+    /// The Library's nav and banner: round the room's controls that reach
+    /// into them too.
+    pub middle: Vec<Rect>,
+    /// The Library's queue panel, whose slot comes after the room.
+    pub queue: Vec<Rect>,
     pub every: Vec<Rect>,
 }
 
 /// This frame's [`Holes`]: the overlays registered after each part's slot.
-/// While a quit waits for a sync's save the cells write the countdown on
-/// the grid's last row (the bar's bottom row with key hints off), so the
-/// bar is cut round it too.
+/// A room's control that reaches into the Library's nav or banner is no
+/// overlay, so those are also cut round the copies their slot kept of them.
+/// While a quit waits for a sync's save the cells write the countdown on the
+/// grid's last row (the bar's bottom row with key hints off), so the bar is
+/// cut round it too.
 pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
     let since = |mark: Option<Mark>| mark.map(|mark| gui.ui.overlays_since(mark).to_vec()).unwrap_or_default();
+    let frame = gui.middle.mark.as_ref();
     let mut holes = Holes {
         strip: since(gui.chrome.strip.map(|(mark, _)| mark)),
         bar: since(gui.chrome.bar.as_ref().map(|mark| mark.after)),
         menu: since(gui.chrome.menu),
         quick: since(gui.chrome.quick),
+        middle: since(frame.map(|frame| frame.mark)),
+        queue: since(frame.and_then(|frame| frame.queue_from)),
         every: since(Some(Mark::default())),
     };
+    if let Some(frame) = frame {
+        holes.middle.extend(&frame.spill);
+    }
     if device::quit_words(gui).is_some() && grid.height > 0 {
         let row = Rect { x: grid.x + 1, y: grid.bottom() - 1, width: grid.width.saturating_sub(2), height: 1 };
         holes.bar.push(row);
@@ -269,42 +326,59 @@ pub(super) struct Views<'a> {
     pub bar: Option<(BarView<'a>, &'a BarLayout)>,
     pub hot: Option<(Rect, Act)>,
     pub quick: Option<QuickView>,
+    /// The Library's frame, while it is egui's and the Library is up.
+    pub middle: Option<FrameView<'a>>,
     pub live: Live,
     /// The strip lights under the pointer: the pointer stood as the cells
     /// would have drawn it, and no popup holds it.
     pub hover: bool,
+    /// The Library's frame lights under the pointer (`middle::lit`).
+    pub lit: bool,
+    /// A queue item is dragged by its grip, which any release ends.
+    pub dragging: bool,
+    /// The frame before drew no chrome (the mini player had the window): a
+    /// press held since then did nothing on the Library's frame.
+    pub back: bool,
     /// The time since the last key.
     pub since_key: Option<std::time::Duration>,
     pub holes: Holes,
 }
 
-/// What one run of the chrome's pass gave: the presses it heard, each with
-/// the act a face reported for it (egui may run a pass twice, and only the
-/// first run hears them, so these add up across runs); and what describes
-/// the screen, which is the last run's: the items, the menu's scroll, the
-/// parts of the paint, and when a strip tooltip's dwell ends, the pass it
-/// is owed then.
+/// What a pass of the chrome gave. egui may run a pass twice; both runs are
+/// drawn into this one report. Only the first run hears the pass's events, so
+/// each run adds what it heard: the presses, each with the act a face
+/// reported for it, and on the Library's frame the right presses and what a
+/// held press did. The rest describes the screen and is the last run's: the
+/// items, the menu's scroll, the parts of the paint, how long until a tooltip
+/// is due, and the empty queue's Recently played chip.
 #[derive(Default)]
 pub(super) struct Out {
     pub presses: Vec<(egui::Pos2, Option<Act>)>,
+    pub contexts: Vec<(egui::Pos2, Option<Act>)>,
+    pub plain: Vec<Act>,
     pub spots: Vec<(egui::Rect, Act)>,
     pub scroll: Option<usize>,
     pub parts: Vec<Part>,
     pub wake: Option<std::time::Duration>,
+    pub recent_chip: Option<egui::Rect>,
 }
 
 /// The pass's body on `ui`, the whole window: the strip in row 0, the bar
-/// in its rows, each in a child clipped to its cells on the ground, then
-/// the open popup over them. The presses are read off the pass's events
-/// first (`studio::pass_presses`), as a tap's press and release may come
-/// in one pass; each is paired with the act a face reported (none where it
-/// pressed nothing, a gap of row 0 or a popup's frame). Testable without a
-/// window: a test runs it in `Context::run_ui`.
+/// in its rows and the Library's frame in its parts, each in a child clipped
+/// to its cells on the ground, then the open popup over them. The presses
+/// are read off the pass's events first (`studio::pass_presses`), as a tap's
+/// press and release may come in one pass. Each is paired with the act a face
+/// reported for it, or with none where it pressed nothing: a gap of row 0, a
+/// popup's frame, the ground of the Library's frame. The Library's frame says
+/// which presses are its own, by the point each came down on; the other
+/// parts' acts go to the other presses in turn. Testable without a window: a
+/// test runs it in `Context::run_ui`.
 pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out) {
     out.spots.clear();
     out.parts.clear();
     out.scroll = None;
     out.wake = None;
+    out.recent_chip = None;
     let presses = studio::pass_presses(ui);
     let pal = Pal::now();
     studio::style_once(ui.ctx(), &pal);
@@ -312,6 +386,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
     let points = |rects: &[Rect]| rects.iter().map(|rect| cells.rect(*rect)).collect::<Vec<egui::Rect>>();
     let holes = |rects: &[Rect]| rects.iter().map(|rect| cells.hole(*rect)).collect::<Vec<egui::Rect>>();
     let mut acts: Vec<Act> = Vec::new();
+    let mut framed: Vec<(egui::Pos2, Option<Act>)> = Vec::new();
     if let Some(view) = &views.strip {
         let rect = cells.rect(Rect { x: cells.grid.x, y: cells.grid.y, width: cells.grid.width, height: 1 });
         let mut part = part_ui(ui, rect, "chrome-strip");
@@ -333,6 +408,31 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         bar::egui_view::show(&mut part, view, layout, &cx);
         out.parts.push(Part { rect, holes: holes(&views.holes.bar) });
     }
+    if let Some(view) = &views.middle {
+        let live = points(&views.live.middle);
+        let (cuts, queue_cuts) = (holes(&views.holes.middle), holes(&views.holes.queue));
+        let cx = FrameCtx {
+            cells,
+            live: &live,
+            holes: &cuts,
+            queue_holes: &queue_cuts,
+            lit: views.lit,
+            since_key: views.since_key,
+            pal: &pal,
+        };
+        let shown = middle::egui_view::show(ui, view, &cx);
+        out.parts.extend(shown.parts);
+        out.wake = out.wake.into_iter().chain(shown.wake).min();
+        out.spots.extend(shown.spots);
+        out.contexts.extend(shown.contexts);
+        // Back from the mini player the pass hears what the hand did there,
+        // and its release: the release alone counts, below.
+        if !views.back {
+            out.plain.extend(shown.plain);
+        }
+        out.recent_chip = shown.recent_chip;
+        framed = shown.presses;
+    }
     let live = points(&views.live.popup);
     if let Some(view) = &views.menu {
         let cx = strip::egui_view::MenuCtx { cells, live: &live, pal: &pal };
@@ -353,12 +453,23 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         out.spots.extend(shown.items);
         acts.extend(shown.act);
     }
+    // A release ends a grip's drag: one that was on, or one that a press of
+    // this same pass begins. If the button is down again as the pass ends, a
+    // press came after the release: that press ends the old drag, and may
+    // begin a new one, which must stand.
+    let up = !ui.input(|i| i.pointer.primary_down());
+    if (views.dragging || !presses.is_empty()) && up && studio::pass_released(ui, egui::PointerButton::Primary) {
+        out.plain.push(Act::QueueDrop);
+    }
     let mut acts = acts.into_iter();
-    out.presses.extend(presses.into_iter().map(|at| (at, acts.next())));
+    out.presses.extend(presses.into_iter().map(|at| {
+        let own = framed.iter().position(|(pos, _)| *pos == at).map(|k| framed.remove(k).1);
+        (at, own.unwrap_or_else(|| acts.next()))
+    }));
 }
 
 /// A part's child of `ui` over `rect`, clipped to it, on the ground.
-fn part_ui(ui: &mut egui::Ui, rect: egui::Rect, salt: &str) -> egui::Ui {
+pub(super) fn part_ui(ui: &mut egui::Ui, rect: egui::Rect, salt: &str) -> egui::Ui {
     let mut part = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(rect).layout(Layout::top_down(Align::Min)));
     part.set_clip_rect(rect.intersect(ui.clip_rect()));
     let _ = studio::begin(&part);
@@ -387,7 +498,11 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
         bar,
         hot,
         quick: if faces.quick { quick::view(gui, grid) } else { None },
+        middle: middle::view(gui),
         hover: gui.chrome.strip.is_some_and(|(_, pointer)| pointer) && !popup,
+        lit: middle::lit(gui, popup),
+        dragging: gui.actions.drag.is_some(),
+        back: gui.chrome.back,
         live,
         since_key: gui.chrome.key_at.map(|at| at.elapsed()),
         holes,
@@ -400,6 +515,7 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
 /// then, where egui draws a part and the panel has a window, the pass,
 /// whose presses wait for the frame's duties ([`after_draw`]).
 pub(super) fn host(frame: &Frame, gui: &mut Gui) {
+    gui.chrome.hosted = true;
     let grid = frame.area();
     let live = live(gui, grid);
     let claims = claims(&live);
@@ -408,46 +524,59 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
     gui.chrome.claims = claims.clone();
     gui.chrome.hot = hot.clone();
     let faces = gui.faces;
-    if !(faces.strip || faces.bar || faces.quick) {
+    if !(faces.strip || faces.bar || faces.quick || faces.middle) {
         return;
     }
     let Some(panel) = gui.panel.clone() else { return };
     let now = gui.bar_now();
-    let mut presses: Vec<(Position, Option<Act>)> = Vec::new();
-    let mut spots: Vec<(Rect, Act)> = Vec::new();
-    let mut scroll = None;
+    let (mut pass, mut stood) = (Out::default(), None);
     let shown = {
         let views = views(gui, grid, now.as_ref(), live, hot, holes);
         panel.show_chrome(grid, claims, &views.holes.every, &mut |ui, cells| {
-            let mut run = Out::default();
-            draw(ui, cells, &views, &mut run);
-            presses.extend(run.presses.into_iter().map(|(at, act)| (cells.under(at), act)));
-            spots = run.spots.into_iter().map(|(rect, act)| (cells_of(cells, rect), act)).collect();
-            scroll = run.scroll;
-            (run.parts, run.wake)
+            draw(ui, cells, &views, &mut pass);
+            stood = Some(cells);
+            (std::mem::take(&mut pass.parts), pass.wake)
         })
     };
-    // Appended, not set: a pass run outside the loop's frame (the script's
-    // dump draws the face into a test terminal) leaves its press for the
-    // next frame's duties.
-    gui.chrome.presses.extend(presses);
-    gui.chrome.spots = spots;
     gui.chrome.hand = shown.is_some_and(|shown| shown.hand);
-    if let Some(scroll) = scroll {
+    if let Some(cells) = stood {
+        note_pass(gui, cells, pass);
+    }
+}
+
+/// What a pass gave, put on the Gui in cells. What it heard is added to what
+/// already waits for the frame's duties, not set: a pass run outside the
+/// loop's frame (the script's dump draws the face into a test terminal)
+/// leaves its press for the next frame's duties. The rest describes the
+/// screen and replaces the last pass's.
+fn note_pass(gui: &mut Gui, cells: Cells, pass: Out) {
+    let in_cells = |(at, act): (egui::Pos2, Option<Act>)| (cells.under(at), act);
+    gui.chrome.presses.extend(pass.presses.into_iter().map(in_cells));
+    gui.chrome.contexts.extend(pass.contexts.into_iter().map(in_cells));
+    gui.chrome.acts.extend(pass.plain);
+    gui.chrome.spots = pass.spots.into_iter().map(|(rect, act)| (cells_of(cells, rect), act)).collect();
+    gui.middle.recent_chip = pass.recent_chip.map(|rect| cells_of(cells, rect));
+    if let Some(scroll) = pass.scroll {
         gui.servers.drop_scroll = scroll;
     }
 }
 
-/// The frame's duties for the presses the chrome's passes took, after the
-/// draw, in order: each runs the cells' press preamble (the keys handed back
-/// from the queue, a lost grip's end), then its act through `Gui::act`, the
-/// path a press on the cells takes. True when there were any: the next frame
-/// is owed at the brisk pace, which shows what they did (a popup they
-/// opened among it). No act quits at this commit; a quit from one would end
-/// the face through `Face::ended`.
+/// The frame's duties for what the chrome's passes took, run after the draw
+/// in three steps. First the presses, in order: each runs the cells' press
+/// preamble (the keys handed back from the queue, a lost grip's end), then
+/// its act through `Gui::act`, the path a press on the cells takes. Then the
+/// right presses: each runs a right press's preamble, then its act, but only
+/// while no modal is up, as in cells. Last, what a held press did as the
+/// pointer moved, with no preamble: a tap on a grip must begin the drag
+/// before its release ends it. True when there was anything: the next frame
+/// is owed at the brisk pace, which shows what they did (a popup they opened
+/// among it). No act quits at this commit; a quit from one would end the face
+/// through `Face::ended`.
 pub(super) fn after_draw(gui: &mut Gui) -> bool {
     let presses = std::mem::take(&mut gui.chrome.presses);
-    if presses.is_empty() {
+    let contexts = std::mem::take(&mut gui.chrome.contexts);
+    let acts = std::mem::take(&mut gui.chrome.acts);
+    if presses.is_empty() && contexts.is_empty() && acts.is_empty() {
         return false;
     }
     for (at, act) in presses {
@@ -457,17 +586,27 @@ pub(super) fn after_draw(gui: &mut Gui) -> bool {
             let _ = gui.act(act);
         }
     }
+    for (at, act) in contexts {
+        if gui.context_preamble(at)
+            && !gui.modal_open()
+            && let Some(act) = act
+        {
+            let _ = gui.act(act);
+        }
+    }
+    for act in acts {
+        let _ = gui.act(act);
+    }
     gui.hot = true;
     true
 }
 
-/// The pointer's hand: on a cell a chrome popup claims, the chrome's
-/// alone (the cells beneath the popup are not what a press there works);
-/// elsewhere the cells' or the chrome's.
+/// The pointer's hand: on a cell the chrome claims, the chrome's alone (what
+/// the cells have there, under a popup or under the queue panel, is not what
+/// a press there works); elsewhere the cells' or the chrome's.
 pub(super) fn hand(gui: &Gui, cells: bool) -> bool {
-    let claims = &gui.chrome.claims;
-    let popup_cell = claims.popup && gui.ui.pointer.is_some_and(|at| claims.holds(at));
-    if popup_cell { gui.chrome.hand } else { cells || gui.chrome.hand }
+    let claimed = gui.ui.pointer.is_some_and(|at| gui.chrome.claims.holds(at));
+    if claimed { gui.chrome.hand } else { cells || gui.chrome.hand }
 }
 
 /// What a press at `at` works, for the script's dumps, where the chrome

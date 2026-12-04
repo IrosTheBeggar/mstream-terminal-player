@@ -153,7 +153,9 @@ answer and the visit (the session generation, clause 31).
    tabs, and row 2 (Discover 13, Settings 17; the nav's rule still starts
    on row 2). That is the only size, and six tools the only count, where
    Files and Search move. Settings stands alone from its row down to the
-   bar at every size, whichever rooms show.
+   bar at every size, whichever rooms show. In the desktop window egui
+   draws the nav on these same rows, and it rises the same way
+   (library-shell.md clause 7).
 3. **`G` opens it** wherever the Library screen takes keys; the hosted
    screens' key tables (Now Playing, Stats, Admin) are not touched — this
    is a room, not a screen (plan §4.3). `G` does nothing while the row is
@@ -2589,7 +2591,7 @@ Data is never translated: titles, artists, album and server names.
 
 | Record (plan · canvas) | Here |
 |---|---|
-| A TOOLS room "under Sonic path" (§2.9; canvas row 17) | `NavId::Discover`, index 12 of `NAV` (last until 2026-10-31); `draw_nav` gates it like the sonic row and hides it for a peer like the play lists; rows TOOLS 14 · Auto DJ 15 · Sonic 16 · Discover 17 · Add torrent 18 · Add YouTube 19 · Settings on the content's last row (since 2026-11-09; since 2026-10-31 the Rated row above them; 13 · 14 · 15 · 16 before that; on short terminals the block rising in clause 2's steps); with the Peer recs room (`NAV[16]`, since 2026-11-20) Peer recs 18 · Add torrent 19 · Add YouTube 20, and the fourth step into row 1; `G` in the Library screen's global table, recorded in `gui.tips.base`; `render`'s match over `NAV` and `Gui::wheel` get their arms |
+| A TOOLS room "under Sonic path" (§2.9; canvas row 17) | `NavId::Discover`, index 12 of `NAV` (last until 2026-10-31); `nav::shown` gates it like the sonic row and hides it for a peer like the play lists; rows TOOLS 14 · Auto DJ 15 · Sonic 16 · Discover 17 · Add torrent 18 · Add YouTube 19 · Settings on the content's last row (since 2026-11-09; since 2026-10-31 the Rated row above them; 13 · 14 · 15 · 16 before that; on short terminals the block rising in clause 2's steps); with the Peer recs room (`NAV[16]`, since 2026-11-20) Peer recs 18 · Add torrent 19 · Add YouTube 20, and the fourth step into row 1; `G` in the Library screen's global table, recorded in `gui.tips.base`; `render`'s match over `NAV` and `Gui::wheel` get their arms |
 | The room's own rows | **Its own row model** (`App.taste`), the sonic room's precedent: `List::Discover` maps to no pane (`List::tab()` → `None`), and the verbs call App methods that build the queue rows themselves — play from here, play now, add next, add to the end, play / queue / shuffle all — stamping `self.origin()` on Library rows and the peer origin on Connected servers rows (`TasteState::peer_lines`, the rows that play now). The TUI's `Tab::Discover` pane is never written |
 | A federation row | Flat (`artist`, `title`, `album`, `year`, `duration`, `filepath` = the **peer's** path, `peer: {id, name}`), not the `{filepath, metadata}` envelope: the App builds the queue row's `Track` metadata from those fields, which is also the play report's snapshot |
 | Two calls (§3.1) | `ApiCmd::Taste { seq, generation, half, body }` → `Event::Taste { seq, generation, half, answer }` — one command, a half on it (the D7 habit: a destination on the command, not a second command); arms in `worker::answer`, `web/api_worker.rs` and `App::apply_event` (the prefs command and the "another pick" `random-songs` command left on 2026-10-14) |
@@ -4548,3 +4550,7 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     second player beside main. The Out of scope line that said the engine
     plays no external URL is reworded; a connected server's song still
     plays in full, and this room offers no preview.
+- **2026-12-03 — The nav drawn by egui in the window** (clause 2;
+  library-shell.md clause 7). The rows and the rise are the cells' own; the
+  looks are library-shell.md's. The translation notes name the nav's gates
+  by their new home, `nav::shown`.

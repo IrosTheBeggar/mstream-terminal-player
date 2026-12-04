@@ -127,7 +127,7 @@ impl Probe {
     /// A window of `w` by `h` cells `points` across.
     fn sized(w: u16, h: u16, points: Vec2) -> Probe {
         let ctx = egui::Context::default();
-        crate::gui::window::panel::fonts(&ctx);
+        crate::gui::window::panel::fonts_for_titles(&ctx);
         studio::style_once(&ctx, &Pal::now());
         studio::dwell(&ctx);
         let cells = Cells { points: Rect::from_min_size(Pos2::ZERO, points), grid: ratatui::layout::Rect::new(0, 0, w, h), ppp: 1.0 };
@@ -568,8 +568,12 @@ fn a_press_on_the_strip_while_it_is_up_is_its_catchers_alone() {
             bar: None,
             hot: None,
             quick: view(gui, grid),
+            middle: None,
             live: chrome::live(gui, grid),
             hover: false,
+            lit: false,
+            dragging: false,
+            back: false,
             since_key: None,
             holes: chrome::holes(gui, grid),
         };

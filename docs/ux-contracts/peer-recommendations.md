@@ -183,7 +183,9 @@ The nav's rule `│` still starts on row 2. With six tools the rise
 is 4 at 100×24 with hints on, 3 at 100×24 off and 100×25 on, 2 at
 100×25 off and 100×26 on, 1 at 100×26 off and 100×27 on, and 0
 from 100×27 off. Rise 4 happens only there, only with all six
-tools; Settings stands alone on its row at every size.
+tools; Settings stands alone on its row at every size. In the
+desktop window egui draws the nav on these same rows, and it rises
+the same way (library-shell.md clause 7).
 
 1.1.5 **`R` opens it** wherever the Library screen takes keys. While the
 room is up, `R` and a click on its row are New seeds (§1.4.5), as
@@ -1136,7 +1138,7 @@ glyphs live in code, beside the words (docs/ui-kit.md, Glyphs).
 
 | Record (plan · web · phone) | Here |
 |---|---|
-| Web: the sidenav row under Discover; phone: the LISTEN card after Discover | `NavId::PeerRecs`, `NAV[16]`, TOOLS row 18 under Discover; `R`; `peer_recs::gate` in `nav_shown`; the fourth rise in `draw_nav` (§1.1.4) |
+| Web: the sidenav row under Discover; phone: the LISTEN card after Discover | `NavId::PeerRecs`, `NAV[16]`, TOOLS row 18 under Discover; `R`; `peer_recs::gate` in `nav::shown`; the fourth rise in `nav::lines` (§1.1.4) |
 | T1/T3 of the plan: `TastePart::Network` on Discover's `TasteRequest` | Its own body type, `NetworkTasteRequest` (`src/api/types/peer_recs.rs`), sent through the room's door: Discover's types, golden bodies and matches stay untouched, and a room failure never becomes `Event::Error` (which would clear Discover's waits) |
 | The web's and phone's per-call fetches | One door: `ApiCmd::PeerRecs { generation, cmd: PeerRecsCmd }` → `Event::PeerRecs { generation, event }`, with `Taste`, `Peers`, `Add`, `Gate`, `Preview`, `Lookup`, `Job`, `Start` and `Probe`, shaped once by `peer_recs()` in `src/api/peer_recs_door.rs` for the native and the browser worker |
 | The re-ping (web `m.js`, phone D8) | The door's `Probe`, answered `Probed { on }`; a failed ping is off (Discover's probe would turn it into `Event::Error`) |
@@ -1389,3 +1391,11 @@ after a failed ask, and the terminal keeps the new one (D15).
   in a different order; the stage's `noop-acquire` job is done by the
   first poll, so `downloading…` (L1) never shows there and the unit
   test covers that frame.
+
+### 2026-12-03 — The nav drawn by egui in the window
+
+§1.1's rows and its fourth step are the cells' own; the looks are
+library-shell.md's (clause 7). The translation notes name the nav's gates
+and rows by their new home, `nav::shown` and `nav::lines`. The band stays
+the cells': the owner's ruling 9 of 2026-12-01 (it stays bright under a
+lead's sheet) waits for the modals' egui layer.

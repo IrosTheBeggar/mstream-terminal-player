@@ -58,7 +58,8 @@
 //!   next (10 ms later) would otherwise replace
 //! - `dump <path>`: the window's text, then the pointer's state, the
 //!   covers painted as pictures and the last press: its cell, the action
-//!   the GUI's hit found there (or none) and whether a drag began
+//!   the GUI's hit found there (or none), and whether a drag began, or that
+//!   egui took the press, whose act comes after the next frame
 //! - `say <text>`: the text on stderr, for whatever is watching
 //! - `quit`: as if the close button was pressed
 //!
