@@ -6248,29 +6248,38 @@ mod tests {
         engine.play_source(track.clone(), None).unwrap();
         tick_for(&engine, Duration::from_millis(400));
 
-        stage.opens_take(SLOW_OPEN / 2);
+        // The open is out for twice as long as a silence goes unexplained:
+        // long enough, on a machine with every core busy, for the old
+        // stream to be heard asking again before the new one arrives.
+        stage.opens_take(SLOW_OPEN * 2);
         stage.go_quiet();
         tick_until(&engine, |_, _| stage.asked() == 2);
         // The open is still out: the newest stream is the one that went
         // quiet.
         stage.speak_again();
-        tick_for(&engine, SLOW_OPEN);
-        let until = Instant::now() + Duration::from_secs(5);
-        while stage.open_on().len() != 1 {
-            assert!(Instant::now() < until, "still open: {:?}", stage.open_on());
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        // The stream that arrives is let go at the tick that finds its open
+        // answered, so the ticks go on until it has come and gone. A set
+        // time of them was once all there was: on a machine busy enough
+        // for the open to answer after it, no tick came for the answer and
+        // nobody closed its stream.
+        let watched =
+            tick_until(&engine, |_, _| stage.opened() == 2 && stage.open_on().len() == 1);
+        assert!(watched.heard.is_empty(), "nothing to announce: {:?}", watched.said());
+        // Nor do the ticks after it say or open anything more.
+        tick_for(&engine, SLOW_OPEN / 2);
         assert!(engine.take_device_notices().is_empty(), "nothing to announce");
         assert_eq!(stage.asked(), 2, "and nothing more opened");
 
         // It is the old stream that plays: silencing the newest one — the
-        // one that was let go — changes nothing.
+        // one that was let go — changes nothing. The music goes on, at
+        // whatever pace the machine allows, and on no stream opened to
+        // bring it back.
         stage.go_quiet();
         let from = engine.status().position;
-        tick_for(&engine, Duration::from_millis(500));
-        let played = engine.status();
-        assert!(played.playing && played.position > from + 0.2, "{from:.2} then {:.2}", played.position);
-        assert!(engine.take_device_notices().is_empty());
+        let watched = tick_until(&engine, |engine, _| engine.status().position > from + 0.2);
+        assert!(engine.status().playing);
+        assert!(watched.heard.is_empty(), "and nothing is said: {:?}", watched.said());
+        assert_eq!(stage.asked(), 2, "nor opened");
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
