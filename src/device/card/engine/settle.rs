@@ -22,7 +22,9 @@ use super::super::contract::msmf::{self, Pick};
 use super::super::contract::mptg::Tags;
 use super::super::contract::mspd::{self, OP_WRITE};
 use super::super::contract::prim::{qfp, qfp_ranges};
-use super::super::volume::{self, CardFs, CardWrite, Item, Private, RESUME_VERSION, Root, STATE_VERSION};
+use super::super::volume::{
+    self, CardFs, CardWrite, Item, Private, RESUME_VERSION, Root, STATE_VERSION, device_of,
+};
 use super::bind::Bound;
 use super::resume::Parts;
 use super::survey::key_path;
@@ -119,9 +121,10 @@ pub(super) fn newer(card: &dyn CardFs) -> io::Result<Vec<String>> {
 /// `/.player/device.txt`, or its no-file values (2.15). The software reads
 /// it and nothing else there (2.11). A read that fails is neither: it would
 /// read as a player that lists no format, and the run's commit would drop the
-/// indexes that player reads.
+/// indexes that player reads. A folder has no player: a computer reads it,
+/// whatever lies there ([`device_of`]).
 pub(super) fn device_txt(card: &dyn CardFs) -> io::Result<DeviceTxt> {
-    Ok(DeviceTxt::read(card.read("/.player/device.txt", 64 * 1024)?.as_deref()))
+    device_of(card)
 }
 
 /// The card's reads for the settling: a failure kept for after the

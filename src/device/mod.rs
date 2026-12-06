@@ -145,6 +145,23 @@ enum DeviceCmd {
     // maps them and saves and posts nothing.
     #[command(hide = true)]
     CardPlays(CardPlaysArgs),
+    // The two below are a folder's, on any drive of this computer: the
+    // library copied there as the server has it, for a computer to read
+    // (src/device/card/volume/folder.rs). Hidden as the card commands above
+    // were before their contract: the listener's own way in is still to be
+    // designed. They take the card commands' flags, the path of the folder
+    // where those take a volume.
+    //
+    // Makes the folder one the transfer syncs (`music`, the empty first
+    // commit, its state file, which says it is a folder's) and prints what it
+    // found and did as JSON; the folder itself is made when it isn't there.
+    #[command(hide = true)]
+    FolderSetup(CardSetupArgs),
+    // Syncs a set-up folder from the server of the saved session and prints
+    // the plan and what came of it as JSON: every file as the server has it,
+    // dated as the server's is; `--dry-run` plans and writes nothing.
+    #[command(hide = true)]
+    FolderSync(CardSyncArgs),
 }
 
 /// What `device card` does to the card.
@@ -725,6 +742,22 @@ pub fn run(args: DeviceArgs) -> i32 {
             Ok(ask) => {
                 let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
                 card::sync::command(&args.volume, &ask, &mut out, &mut err)
+            }
+            Err(why) => {
+                eprintln!("mstream-player: {why}");
+                2
+            }
+        },
+        DeviceCmd::FolderSetup(args) => {
+            let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+            let label = args.label.as_deref();
+            let (new_identity, dry_run) = (args.new_identity, args.dry_run);
+            card::setup::folder_command(&args.volume, label, new_identity, dry_run, &mut out, &mut err)
+        }
+        DeviceCmd::FolderSync(args) => match args.ask() {
+            Ok(ask) => {
+                let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+                card::sync::folder_command(&args.volume, &ask, &mut out, &mut err)
             }
             Err(why) => {
                 eprintln!("mstream-player: {why}");
@@ -1791,6 +1824,33 @@ mod tests {
         let words = "setup: a card for you, or for someone else \
                      (no Auto DJ index or mood scores, plays not sent)";
         assert_eq!(gift.as_deref(), Some(words));
+    }
+
+    /// A folder's two commands take the card commands' flags, a folder's path
+    /// where those take a volume, and stay out of the help until the
+    /// listener's own way in is designed.
+    #[test]
+    fn the_folder_commands_parse_and_stay_out_of_the_help() {
+        use clap::CommandFactory;
+        let parse = |args: &[&str]| {
+            Line::try_parse_from(["mstream-player"].iter().chain(args)).map(|l| l.what)
+        };
+        let setup = parse(&["folder-setup", "/Volumes/Big/Lib", "--label", "Library", "--dry-run"]);
+        let Ok(DeviceCmd::FolderSetup(args)) = setup else { panic!("folder-setup") };
+        assert_eq!((args.volume.as_str(), args.label.as_deref()), ("/Volumes/Big/Lib", Some("Library")));
+        assert!(args.dry_run && !args.new_identity);
+        let flags = ["--library", "Rock", "--removal", "mirror", "--adopt", "true"];
+        let sync = [&["folder-sync", "D:\\Library"][..], &flags[..]].concat();
+        let Ok(DeviceCmd::FolderSync(args)) = parse(&sync) else { panic!("folder-sync") };
+        let ask = args.ask().expect("words it takes");
+        assert_eq!(args.volume, "D:\\Library");
+        assert_eq!(ask.libraries.as_deref(), Some(&["Rock".to_string()][..]));
+        assert_eq!(ask.change.removal, Some(card::engine::Removal::Mirror));
+        assert_eq!((ask.answers.adopt, ask.dry_run, ask.whole), (Some(true), false, false));
+        // A folder, always.
+        assert!(parse(&["folder-sync"]).is_err() && parse(&["folder-setup"]).is_err());
+        let help = Line::command().render_help().to_string();
+        assert!(help.contains("releases") && !help.contains("folder-"), "{help}");
     }
 
     /// The card probe answers to its name and stays out of the help, as the

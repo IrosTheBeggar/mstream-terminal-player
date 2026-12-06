@@ -460,6 +460,13 @@ pub(crate) fn serial(point: &str) -> std::io::Result<Option<Serial>> {
     serial_at(&sys::Tool, point)
 }
 
+/// The size, free space and block of the volume `path` is on (statfs),
+/// whatever kind of volume: a folder's ([`super::folder::space_at`]).
+#[cfg(target_os = "macos")]
+pub(crate) fn space_at(path: &str) -> Option<Space> {
+    Diskutil::space(&sys::Tool, path)
+}
+
 #[cfg(target_os = "macos")]
 mod sys {
     use std::ffi::CString;

@@ -10,6 +10,12 @@
 //! makes a file a `device.txt` at all. `history` (the play log's majors)
 //! comes with the firmware that keeps the log (2.20); none writes it yet.
 //! `read.mpwf` comes with the firmware that opens the waveform index (2.21).
+//!
+//! A folder on one of this computer's drives has no player and no such
+//! file: what reads its files is a computer ([`DeviceTxt::computer`]), which
+//! is said here in the player's terms so that every rule that asks "does its
+//! reader take this?" has one thing to ask. No file says it: [`DeviceTxt::read`]
+//! never makes one.
 
 use super::{mpdj, mpwf};
 
@@ -46,6 +52,14 @@ pub(crate) struct DeviceTxt {
     /// so its clock is worth setting. 0 (no key, or none listed): it keeps
     /// none. The software reads the log files whatever this says (2.15).
     pub(crate) history: u32,
+    /// No player at all: a computer reads the files (a folder target). It
+    /// decodes every codec and lists every extension, walks folders as deep
+    /// as they go, and holds as many tracks as the ledger does. Set by
+    /// [`DeviceTxt::computer`] alone, never read from a file.
+    pub(crate) computer: bool,
+    /// The files are on a FAT volume, whose folders hold 65,536 entries at
+    /// most (2.8.4): every card's, and a folder's where its drive is FAT.
+    pub(crate) fat: bool,
 }
 
 /// The longest value kept: a list of every codec there is fits many times.
@@ -72,6 +86,33 @@ impl DeviceTxt {
             max_rate: 48_000,
             max_channels: 2,
             history: 0,
+            computer: false,
+            fat: true,
+        }
+    }
+
+    /// The reader of a folder on one of this computer's drives: a computer.
+    /// Every codec and extension, any rate and any number of channels, and
+    /// none of the player's own files (no Auto DJ index, no waveform index,
+    /// no thumbnails, no play log). The ledger's formats it is written in
+    /// are the software's own to read (majors 1). `fat`: its volume is FAT.
+    pub(crate) fn computer(fat: bool) -> DeviceTxt {
+        DeviceTxt {
+            present: true,
+            contract: 1,
+            firmware: String::new(),
+            read_msmf: 1,
+            read_mptg: 1,
+            read_mpdj: 0,
+            read_mpwf: 0,
+            read_mpth: 0,
+            codecs: String::new(),
+            extensions: String::new(),
+            max_rate: u32::MAX,
+            max_channels: u32::MAX,
+            history: 0,
+            computer: true,
+            fat,
         }
     }
 
@@ -143,14 +184,15 @@ impl DeviceTxt {
         mpwf::writes_v1(self.read_mpwf)
     }
 
-    /// `name` is one of `codecs`, ignoring ASCII case.
+    /// `name` is one of `codecs`, ignoring ASCII case; any, for a computer.
     pub(crate) fn decodes(&self, codec: &str) -> bool {
-        list_has(&self.codecs, codec)
+        self.computer || list_has(&self.codecs, codec)
     }
 
-    /// The walk lists files of this extension (no dot) as audio.
+    /// The walk lists files of this extension (no dot) as audio; a computer
+    /// takes a file under any extension, or none.
     pub(crate) fn lists(&self, extension: &str) -> bool {
-        list_has(&self.extensions, extension)
+        self.computer || list_has(&self.extensions, extension)
     }
 
     /// The text the firmware writes for these values, keys in 2.15's order

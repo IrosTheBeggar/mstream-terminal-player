@@ -33,6 +33,14 @@
 //! the card (at least 256 MB); and the 20,000-track cap, past which the player
 //! shows no library at all. A run that adds no file needs nothing but a
 //! waveform index the card lacks.
+//!
+//! **A folder a computer reads** (`DeviceTxt::computer`) keeps every file as
+//! the server has it, whatever its format: there is no player to convert
+//! for, so "only what the player can't play" converts nothing. A file of
+//! 4 GiB or more is left out, never converted to fit: its record has no room
+//! for its size. Its fit counts no player's room and no track cap, and keeps
+//! a margin of 1% of the drive between 256 MB and 2 GB: the drive is the
+//! listener's own, with more on it than this.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -282,11 +290,22 @@ pub(crate) fn decide(
     c: &Conversion,
     transcode: Option<&TranscodeInfo>,
 ) -> Decision {
+    // A computer reads every format, so nothing is converted for it, and a
+    // file's name stays the server's (an Opus stream in an `.ogg` too). A
+    // file past the ledger's size is left out, not made smaller.
+    if device.computer && c.convert == Convert::Unplayable {
+        return match names::fits_fat32(f.size) {
+            true => Decision::Original { ogg_opus: false },
+            false => Decision::Skip(Skip::TooBig),
+        };
+    }
     let rate = f.sample_rate.is_none_or(|r| r <= device.max_rate);
     let channels = f.channels.is_none_or(|n| n as u32 <= device.max_channels);
     let codec = native(f).filter(|(codec, ext)| device.decodes(codec) && device.lists(ext));
     let plays = codec.is_some() && rate && channels && names::fits_fat32(f.size);
-    let ogg_opus = matches!(f.ext.as_str(), "ogg" | "oga") && f.ogg_opus == Some(true);
+    // On a computer's copy a name is never changed for what its bytes are.
+    let ogg = matches!(f.ext.as_str(), "ogg" | "oga");
+    let ogg_opus = !device.computer && ogg && f.ogg_opus == Some(true);
     let keep = match c.convert {
         Convert::Unplayable => plays,
         Convert::Everything => {
@@ -706,6 +725,9 @@ const PLAYER_PER_TRACK: u64 = 330;
 const PLAYER_FIXED: u64 = (1 << 20) + 1_048_480;
 /// The margin the card keeps: 1% of it, at least this.
 const MARGIN_MIN: u64 = 256 << 20;
+/// And at most this on a drive a computer reads the folder from: 1% of a
+/// 4 TB disk is 40 GB the listener may well want for the library itself.
+const MARGIN_MOST_COMPUTER: u64 = 2 << 30;
 
 /// Whether a run fits the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -716,6 +738,9 @@ pub(crate) struct Fit {
     pub(crate) room: u64,
     /// The card's tracks after the run.
     pub(crate) tracks: usize,
+    /// The most tracks its reader holds: [`TRACK_CAP`] for a player, and no
+    /// cap (`usize::MAX`) for a computer.
+    pub(crate) cap: usize,
 }
 
 impl Fit {
@@ -729,7 +754,7 @@ impl Fit {
     }
 
     pub(crate) fn over_cap(&self) -> bool {
-        self.tracks > TRACK_CAP
+        self.tracks > self.cap
     }
 }
 
@@ -749,16 +774,25 @@ pub(crate) enum WaveFit {
 /// index: that run's commit is the file's own, and it needs the file and the
 /// next tags file beside the last. No margin for those: they take a few
 /// megabytes of a card that adds no music, and a nearly full card gets its
-/// shapes too.
-pub(crate) fn fit(space: &Space, fp: &Footprint, auto_dj: bool, waves: WaveFit) -> Fit {
+/// shapes too. `reader`: who reads the files, the card's player or a
+/// computer, which has no cap, no room of its own to keep and a smaller
+/// margin (the module's note).
+pub(crate) fn fit(
+    space: &Space,
+    fp: &Footprint,
+    auto_dj: bool,
+    waves: WaveFit,
+    reader: &DeviceTxt,
+) -> Fit {
     let cluster = (space.cluster as u64).max(512);
     let up = |b: u64| b.div_ceil(cluster) * cluster;
     let room = space.free + fp.freed.iter().map(|&b| up(b)).sum::<u64>();
+    let cap = if reader.computer { usize::MAX } else { TRACK_CAP };
     if fp.writes.is_empty() {
         let tracks = fp.records as u64;
         let (tags, file) = (TAGS_PER_TRACK * tracks, WAVES_FIXED + WAVES_PER_TRACK * tracks);
         let needed = if waves == WaveFit::Missing { up(tags) + up(file) } else { 0 };
-        return Fit { needed, room, tracks: fp.records };
+        return Fit { needed, room, tracks: fp.records, cap };
     }
     let music: u64 = fp.writes.iter().map(|(_, size)| up(*size)).sum();
     // Directory entries: each new name in its folder, every folder's growth
@@ -782,9 +816,15 @@ pub(crate) fn fit(space: &Space, fp: &Footprint, auto_dj: bool, waves: WaveFit) 
     mstream += albums.len() as u64 * cluster;
     mstream += fp.writes.iter().map(|(_, size)| up(*size)).max().unwrap_or(0);
     let added = fp.records.saturating_sub(fp.records_before) as u64;
-    let player = PLAYER_PER_TRACK * added + if fp.records_before == 0 { PLAYER_FIXED } else { 0 };
-    let margin = (space.size / 100).max(MARGIN_MIN);
-    Fit { needed: music + dirs + mstream + player + margin, room, tracks: fp.records }
+    let player = match reader.computer {
+        true => 0,
+        false => PLAYER_PER_TRACK * added + if fp.records_before == 0 { PLAYER_FIXED } else { 0 },
+    };
+    let margin = match reader.computer {
+        true => (space.size / 100).clamp(MARGIN_MIN, MARGIN_MOST_COMPUTER),
+        false => (space.size / 100).max(MARGIN_MIN),
+    };
+    Fit { needed: music + dirs + mstream + player + margin, room, tracks: fp.records, cap }
 }
 
 /// What a track takes of a card beside its bytes: the next tags file's
@@ -892,6 +932,84 @@ mod tests {
 
         assert!(ogg_is_opus(&crate::device::card::source::length::tests::opus_bytes(1000, 2, true)));
         assert!(!ogg_is_opus(b"OggS\0\x02 not opus at all, not at all, no"));
+    }
+
+    #[test]
+    fn a_computer_takes_every_file_as_it_is_and_none_past_the_ledgers_size() {
+        let computer = DeviceTxt::computer(false);
+        let unplayable = Conversion::default();
+        let old = TranscodeInfo::default();
+        let original = Decision::Original { ogg_opus: false };
+        // Whatever the format, the rate or the channels, and whether or not
+        // the server converts: nothing is converted for a player's sake.
+        let cases = [
+            facts("flac", 192_000, 2, 9000),
+            facts("wav", 44_100, 2, 1411),
+            facts("m4a", 44_100, 2, 256),
+            facts("wma", 44_100, 2, 128),
+            facts("ogg", 44_100, 2, 160),
+            facts("flac", 48_000, 6, 4000),
+            Facts { ext: String::new(), size: 1 << 20, ..Facts::default() },
+        ];
+        for f in cases {
+            assert_eq!(decide(&f, &computer, &unplayable, Some(&old)), original, "{f:?}");
+            assert_eq!(decide(&f, &computer, &unplayable, None), original, "{f:?}, no ffmpeg");
+        }
+        // An Ogg whose bytes are Opus keeps the server's name for it.
+        let ogg_opus = Facts { ogg_opus: Some(true), ..facts("ogg", 48_000, 2, 128) };
+        assert_eq!(decide(&ogg_opus, &computer, &unplayable, Some(&old)), original);
+        // 4 GiB or more: left out, never converted to fit (a card converts).
+        let huge = Facts { size: 1 << 32, ..facts("flac", 44_100, 2, 900) };
+        assert_eq!(decide(&huge, &computer, &unplayable, Some(&old)), Decision::Skip(Skip::TooBig));
+        let just = Facts { size: (1 << 32) - 1, ..huge.clone() };
+        assert_eq!(decide(&just, &computer, &unplayable, Some(&old)), original);
+        // On a FAT drive the same: the limit is the ledger's and FAT32's both.
+        let on_fat = DeviceTxt::computer(true);
+        assert_eq!(decide(&huge, &on_fat, &unplayable, None), Decision::Skip(Skip::TooBig));
+
+        // "Everything", should a folder's settings ever say so, still means
+        // it: to the codec, but a file already in it at no more.
+        let everything =
+            Conversion { convert: Convert::Everything, bitrate: TransferBitrate::K128, ..unplayable };
+        let all = |f: &Facts| decide(f, &computer, &everything, Some(&old));
+        let opus128 = Decision::Convert(TransferCodec::Opus, TransferBitrate::K128);
+        assert_eq!(all(&facts("flac", 44_100, 2, 900)), opus128);
+        assert_eq!(all(&facts("m4a", 44_100, 2, 256)), opus128);
+        assert_eq!(all(&facts("opus", 48_000, 2, 96)), original);
+        // And an Ogg kept under it is never renamed for its bytes.
+        let kept = Facts { ogg_opus: Some(true), ..facts("opus", 48_000, 2, 96) };
+        assert_eq!(all(&kept), original);
+    }
+
+    #[test]
+    fn a_computers_fit_has_no_cap_no_room_of_a_players_and_a_margin_that_stops_at_2_gb() {
+        let fp = Footprint {
+            writes: vec![("Rock/A/B/01.flac".into(), 30_000_000)],
+            folders: vec!["Rock".into(), "Rock/A".into(), "Rock/A/B".into()],
+            freed: Vec::new(),
+            records_before: 0,
+            records: TRACK_CAP + 1,
+        };
+        let (player, computer) = (DeviceTxt::defaults(), DeviceTxt::computer(false));
+        // A 4 TB drive: a card's margin would be 40 GB of it.
+        let big = Space { size: 4_000_000_000_000, free: 3_000_000_000_000, cluster: 4096, clusters: 0 };
+        let card = fit(&big, &fp, false, WaveFit::Off, &player);
+        let folder = fit(&big, &fp, false, WaveFit::Off, &computer);
+        // 20,001 tracks: the player's cap, not a computer's.
+        assert!(card.over_cap() && !folder.over_cap());
+        assert_eq!(folder.cap, usize::MAX);
+        let players_room = PLAYER_PER_TRACK * (TRACK_CAP as u64 + 1) + PLAYER_FIXED;
+        let margins = 40_000_000_000 - MARGIN_MOST_COMPUTER;
+        assert_eq!(card.needed - folder.needed, players_room + margins);
+        // A small drive keeps the card's floor of 256 MB.
+        let small = Space { size: 8_000_000_000, free: 6_000_000_000, cluster: 4096, clusters: 0 };
+        let card = fit(&small, &fp, false, WaveFit::Off, &player);
+        let folder = fit(&small, &fp, false, WaveFit::Off, &computer);
+        assert_eq!(card.needed - folder.needed, players_room, "256 MB either way");
+        // A run that writes nothing needs nothing, and is under no cap either.
+        let idle = Footprint { writes: Vec::new(), folders: Vec::new(), ..fp };
+        let at_rest = fit(&small, &idle, false, WaveFit::Off, &computer);
+        assert!(at_rest.needed == 0 && !at_rest.over_cap());
     }
 
     #[test]
@@ -1108,7 +1226,7 @@ mod tests {
             records_before: 0,
             records: 2,
         };
-        let f = fit(&space, &fp, true, WaveFit::Beside);
+        let f = fit(&space, &fp, true, WaveFit::Beside, &DeviceTxt::defaults());
         let c = 32 * 1024u64;
         let music = 30_015_488 + c;
         // The growth of `/music` (A), A (B) and A/B (the two files), a
@@ -1123,23 +1241,23 @@ mod tests {
         assert!(f.fits() && !f.over_cap());
         // A card that lacks the file counts the same; a player that doesn't
         // read one, none.
-        assert_eq!(fit(&space, &fp, true, WaveFit::Missing).needed, f.needed);
-        assert_eq!(fit(&space, &fp, true, WaveFit::Off).needed, f.needed - (256 + 2 * 256));
+        assert_eq!(fit(&space, &fp, true, WaveFit::Missing, &DeviceTxt::defaults()).needed, f.needed);
+        assert_eq!(fit(&space, &fp, true, WaveFit::Off, &DeviceTxt::defaults()).needed, f.needed - (256 + 2 * 256));
 
         // A full card: short by the difference.
         let tight = Space { free: f.needed - c - 10, ..space };
-        let f2 = fit(&tight, &fp, true, WaveFit::Beside);
+        let f2 = fit(&tight, &fp, true, WaveFit::Beside, &DeviceTxt::defaults());
         assert!(!f2.fits());
         assert_eq!(f2.short(), 10);
         // A run that fetches nothing always fits; the cap counts tracks.
         fp.writes.clear();
-        assert!(fit(&tight, &fp, true, WaveFit::Beside).fits());
+        assert!(fit(&tight, &fp, true, WaveFit::Beside, &DeviceTxt::defaults()).fits());
         fp.records = TRACK_CAP + 1;
-        assert!(fit(&space, &fp, false, WaveFit::Off).over_cap());
+        assert!(fit(&space, &fp, false, WaveFit::Off, &DeviceTxt::defaults()).over_cap());
         // A small card's margin is 256 MB.
         let small = Space { size: 2 << 30, free: 2 << 30, cluster: 0, clusters: 0 };
         let one = Footprint { writes: vec![("x.mp3".into(), 1)], records: 1, ..Footprint::default() };
-        assert!(fit(&small, &one, false, WaveFit::Off).needed > 256 << 20);
+        assert!(fit(&small, &one, false, WaveFit::Off, &DeviceTxt::defaults()).needed > 256 << 20);
     }
 
     #[test]
@@ -1147,7 +1265,7 @@ mod tests {
         let space = Space { size: 64 << 30, free: 100 << 20, cluster: 32 * 1024, clusters: 0 };
         let fp = Footprint { records: 19_388, records_before: 19_388, ..Footprint::default() };
         let c = 32 * 1024u64;
-        let f = fit(&space, &fp, true, WaveFit::Missing);
+        let f = fit(&space, &fp, true, WaveFit::Missing, &DeviceTxt::defaults());
         // The file, 256 + 256 × tracks, and the next tags file beside the last,
         // each to its cluster.
         assert_eq!(f.needed, 4_980_736 + 6_848_512);
@@ -1156,10 +1274,10 @@ mod tests {
         assert_eq!(f.tracks, 19_388);
         // The rest of the card is what it's short of, nothing more.
         let full = Space { free: f.needed - 10, ..space };
-        assert_eq!(fit(&full, &fp, true, WaveFit::Missing).short(), 10);
+        assert_eq!(fit(&full, &fp, true, WaveFit::Missing, &DeviceTxt::defaults()).short(), 10);
         // A card that has one, or whose player reads none, needs nothing.
-        assert_eq!(fit(&full, &fp, true, WaveFit::Beside).needed, 0);
-        assert_eq!(fit(&full, &fp, true, WaveFit::Off).needed, 0);
+        assert_eq!(fit(&full, &fp, true, WaveFit::Beside, &DeviceTxt::defaults()).needed, 0);
+        assert_eq!(fit(&full, &fp, true, WaveFit::Off, &DeviceTxt::defaults()).needed, 0);
     }
 
     #[test]

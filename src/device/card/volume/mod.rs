@@ -25,8 +25,15 @@
 //! The words the listener reads are the UX contract's, still to come: until
 //! then the reasons are codes, and the hidden `device card-probe` prints
 //! them ([`probe`]).
+//!
+//! **A folder** ([`folder`]) is the other thing a run may write: a folder
+//! the listener names on any drive, for a copy of the library a computer
+//! reads. The rule above isn't asked about it and isn't changed by it: a
+//! folder is opened by its own door ([`folder::Folder`]), never as a
+//! [`Mounted`] card, and says what it is to the run ([`CardFs::target`]).
 
 pub(crate) mod eject;
+pub(crate) mod folder;
 pub(crate) mod linux;
 pub(crate) mod macos;
 pub(crate) mod windows;
@@ -89,6 +96,17 @@ impl Fs {
     /// The player's FatFs is built for FAT16 and FAT32 cards (2.2).
     fn player_reads(&self) -> bool {
         matches!(self, Fs::Fat32 | Fs::Fat16)
+    }
+
+    /// FAT of any width, the one the player reads none of among them
+    /// ([`Fs::fat_of_clusters`]): its folders hold 65,536 entries at most
+    /// and its stamps are local wall-clock time. exFAT and NTFS are neither.
+    pub(crate) fn fat(&self) -> bool {
+        match self {
+            Fs::Fat32 | Fs::Fat16 | Fs::Fat12 => true,
+            Fs::Other(name) => name.starts_with("FAT,"),
+            Fs::ExFat | Fs::Ntfs => false,
+        }
     }
 }
 
@@ -378,11 +396,43 @@ pub(crate) struct Item {
     pub(crate) fat_time: u32,
 }
 
+/// What a run writes to, which says who reads the files it leaves: a
+/// player, by the card's `device.txt`, or a computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// A player's card: everything the contract says of one holds.
+    Card,
+    /// A folder on one of this computer's drives ([`folder::Folder`]): the
+    /// library as the server has it, for a computer to read. `fat`: its
+    /// volume is FAT, whose folders hold 65,536 entries at most.
+    Folder { fat: bool },
+}
+
+impl Target {
+    pub(crate) fn folder(self) -> bool {
+        matches!(self, Target::Folder { .. })
+    }
+}
+
+/// Who reads what a run leaves on `card`: its player, by its
+/// `/.player/device.txt` or the no-file values (2.15); for a folder, a
+/// computer ([`DeviceTxt::computer`]), whatever file lies there.
+pub(crate) fn device_of(card: &dyn CardFs) -> io::Result<DeviceTxt> {
+    match card.target() {
+        Target::Card => Ok(DeviceTxt::read(card.read("/.player/device.txt", 64 * 1024)?.as_deref())),
+        Target::Folder { fat } => Ok(DeviceTxt::computer(fat)),
+    }
+}
+
 /// A card, read as the device reads it: paths are card paths (`/music/…`,
 /// `/.mstream/manifest.bin`; `/` the volume's root), every name is listed as
 /// the card stores it (2.8.5), every stamp as its raw FAT fields (2.3.4).
 /// The read half; [`CardWrite`] is the write half a run drives.
 pub(crate) trait CardFs {
+    /// What this is: a card, unless it says otherwise.
+    fn target(&self) -> Target {
+        Target::Card
+    }
     /// The entries of a folder, in no particular order.
     fn list(&self, dir: &str) -> io::Result<Vec<Item>>;
     /// One entry, None when there is none.
@@ -400,6 +450,10 @@ pub(crate) trait CardFs {
 pub(crate) struct Mounted {
     root: PathBuf,
     clock: Clock,
+    /// A folder's files ([`folder::Folder`], which alone makes one so): no
+    /// card in a reader, so no volume serial to hold a run to, and names as
+    /// this computer's own file systems spell them.
+    folder: bool,
 }
 
 impl Mounted {
@@ -407,18 +461,18 @@ impl Mounted {
     /// transfer never opens.
     pub(crate) fn of(found: &Found) -> Option<Mounted> {
         let (root, clock) = (found.volume.path.clone(), found.volume.clock);
-        found.accepted().then_some(Mounted { root, clock })
+        found.accepted().then_some(Mounted { root, clock, folder: false })
     }
 
     /// A card path's place on this computer: names only, each one that means
-    /// itself here ([`plain_name`]). The paths come from the card's own files
-    /// (a ledger, a plan), so none of them, however made, leaves the volume
-    /// or opens another file on it.
+    /// itself here ([`plain_name`]; in a folder, [`host_name`]). The paths
+    /// come from the card's own files (a ledger, a plan), so none of them,
+    /// however made, leaves the volume or opens another file on it.
     fn host(&self, card: &str) -> io::Result<PathBuf> {
         let refused = || io::Error::new(io::ErrorKind::InvalidInput, "not a card path");
         let mut path = self.root.clone();
         for name in card.split('/').filter(|n| !n.is_empty()) {
-            if !plain_name(name) {
+            if !(plain_name(name) || self.folder && host_name(name)) {
                 return Err(refused());
             }
             path.push(name);
@@ -488,6 +542,13 @@ pub(crate) trait CardFile: Read + Write + Seek {
     /// the card before anything names it or a rename moves it.
     fn sync(&mut self) -> io::Result<()>;
     fn set_len(&mut self, len: u64) -> io::Result<()>;
+    /// The file dated `unix_ms`, once its last byte is written: the day the
+    /// server's file was last changed, which a folder's copy keeps
+    /// ([`Target::Folder`]). A card's files are dated when they were
+    /// written, and a card that isn't a mounted one keeps its own clock.
+    fn set_modified(&mut self, _unix_ms: u64) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl CardFile for std::fs::File {
@@ -497,6 +558,10 @@ impl CardFile for std::fs::File {
 
     fn set_len(&mut self, len: u64) -> io::Result<()> {
         std::fs::File::set_len(self, len)
+    }
+
+    fn set_modified(&mut self, unix_ms: u64) -> io::Result<()> {
+        std::fs::File::set_modified(self, UNIX_EPOCH + std::time::Duration::from_millis(unix_ms))
     }
 }
 
@@ -596,6 +661,12 @@ impl CardWrite for Mounted {
     }
 
     fn serial(&self) -> io::Result<Option<Serial>> {
+        // A folder is held to its own files (run.lock, the root's ids), not
+        // to the volume it is on: moved to another drive, it is the same
+        // folder, and its place is no volume's mount point to ask about.
+        if self.folder {
+            return Ok(None);
+        }
         #[cfg(windows)]
         return windows::serial(&self.root);
         #[cfg(target_os = "linux")]
@@ -666,6 +737,16 @@ pub(crate) fn same_entry(a: &str, b: &str) -> bool {
 fn plain_name(name: &str) -> bool {
     let plain = name != "." && name != ".." && !name.contains(['\\', ':', '\0']);
     plain && !(cfg!(windows) && win32_alias(name))
+}
+
+/// A name a folder's path may hold beside the plain ones: on Linux and
+/// macOS a `\` or a `:` is a character like any other (a Mac's Finder shows
+/// the `:` of `AC:DC` as a `/`), and a folder that was there before the
+/// transfer may have files so named, which a run must be able to list and
+/// leave alone. Never `.` or `..`, and no NUL. On Windows only the plain
+/// names: what [`plain_name`] refuses there opens another file.
+fn host_name(name: &str) -> bool {
+    !cfg!(windows) && name != "." && name != ".." && !name.contains('\0')
 }
 
 /// A name Windows opens as another: see [`plain_name`].
@@ -828,7 +909,8 @@ pub(crate) fn inspect(card: &dyn CardFs) -> io::Result<Inspection> {
             newer.push(file.clone());
         }
     }
-    let device = DeviceTxt::read(card.read("/.player/device.txt", 64 * 1024).ok().flatten().as_deref());
+    // A file that can't be read is absent, as for the device.
+    let device = device_of(card).unwrap_or_else(|_| DeviceTxt::read(None));
     let listed: HashSet<&str> = match root.as_ref().map(|r| &r.tags) {
         Some(Ok(tags)) => {
             tags.records.iter().filter(|e| e.ledger.is_some()).map(|e| e.path.as_str()).collect()
@@ -1657,7 +1739,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("mstream-card-read-{}", std::process::id()));
         std::fs::create_dir_all(root.join(".mstream")).unwrap();
         std::fs::write(root.join(".mstream/manifest.bin"), b"a whole root").unwrap();
-        let card = Mounted { root: root.clone(), clock: Clock::Offset(0) };
+        let card = Mounted { root: root.clone(), clock: Clock::Offset(0), folder: false };
         let whole = card.read("/.mstream/manifest.bin", usize::MAX);
         let capped = card.read("/.mstream/manifest.bin", 4);
         let _ = std::fs::remove_dir_all(&root);
@@ -1668,7 +1750,7 @@ mod tests {
     #[test]
     fn a_card_path_is_names_under_the_volume_and_nothing_else() {
         let root = std::env::temp_dir().join("mstream-card-root");
-        let card = Mounted { root: root.clone(), clock: Clock::Offset(0) };
+        let card = Mounted { root: root.clone(), clock: Clock::Offset(0), folder: false };
         let path = card.host("/music/A B/01 - Title.mp3").unwrap();
         assert_eq!(path, root.join("music").join("A B").join("01 - Title.mp3"));
         assert_eq!(card.host("/").unwrap(), root);
