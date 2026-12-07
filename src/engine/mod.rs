@@ -5905,7 +5905,10 @@ mod tests {
     }
 
     /// Tick the way a driver does until `done` says so, or fail after ten
-    /// seconds of it never saying so.
+    /// seconds of it never saying so, with what there is to go on: the
+    /// notices heard, where an aside clip stands and how any ended (a clip
+    /// that failed to open never reaches the phase its test waits for),
+    /// where main is, and whether the stream is awake.
     pub(super) fn tick_until(
         engine: &Engine,
         mut done: impl FnMut(&Engine, &[DeviceNotice]) -> bool,
@@ -5920,7 +5923,15 @@ mod tests {
             if done(engine, &watched.heard) {
                 return watched;
             }
-            assert!(Instant::now() < until, "it never happened; heard {:?}", watched.heard);
+            assert!(
+                Instant::now() < until,
+                "it never happened; heard {:?}; the clip {:?}, ended {:?}; main at {:.2}; awake {}",
+                watched.heard,
+                engine.aside_status(),
+                engine.take_aside_ends(),
+                engine.status().position,
+                engine.output_awake()
+            );
             std::thread::sleep(Duration::from_millis(20));
         }
     }
