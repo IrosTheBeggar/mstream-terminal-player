@@ -1303,10 +1303,12 @@ fn rows_stand_20_pt_from_the_head_and_end_bar_room_short_always() {
 /// the monospace, ending 8 points before the row's end on the name's
 /// baseline. The playing track's triangle and name are in the ok green, the
 /// name in the semibold. At rest a name is cut 8 points before the wider of
-/// its length and "99:59", so names stand cut alike down the list, and a
-/// track of over 100 minutes cuts its own a little sooner. Guards a length
-/// off the name's baseline, a name run under its length, and the cells'
-/// glyph for the playing mark.
+/// its length and "99:59", at the whole points under that room, where egui
+/// cuts, so names stand cut alike down the list, and a track of over 100
+/// minutes cuts its own a little sooner. Guards a length off the name's
+/// baseline, a name run under its length, a name half a point into its
+/// room where the figures leave it a fraction, and the cells' glyph for the
+/// playing mark.
 #[test]
 fn a_row_wears_its_lead_name_and_length_by_its_kind() {
     let _en = in_locale("en");
@@ -1349,9 +1351,11 @@ fn a_row_wears_its_lead_name_and_length_by_its_kind() {
     for (name, length) in names.iter().zip(["4:12", "123:45"]) {
         let room = ROWS_END - 8.0 - figures(length).max(figures("99:59")) - 8.0 - name_at;
         let drawn = shot.text(name);
-        let cut = rig.measure(|ui| studio::cut_width(ui, name, body(13.0), room));
-        assert!(drawn.cut && near(drawn.rect.width(), cut), "beside {length}: cut to {room} points: {drawn:?}");
-        assert!(drawn.rect.max.x <= shot.text(length).rect.min.x - 8.0 + 0.01, "beside {length}: 8 before it");
+        // egui cuts at whole points, the nearest to the width it is asked.
+        let cut = rig.measure(|ui| studio::cut_width(ui, name, body(13.0), room.floor()));
+        assert!(drawn.cut && near(drawn.rect.width(), cut), "beside {length}: cut to the whole points of {room}: {drawn:?}");
+        let figures_at = shot.text(length);
+        assert!(drawn.rect.max.x <= figures_at.rect.min.x - 8.0 + 0.01, "beside {length}: 8 before it: {drawn:?} {figures_at:?}");
         ends.push(name_at + room);
     }
     assert!(ends[1] < ends[0], "a track of over 100 minutes cuts its name sooner: {ends:?}");
