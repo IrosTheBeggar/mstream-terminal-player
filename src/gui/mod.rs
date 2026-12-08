@@ -1407,7 +1407,13 @@ impl Gui {
             }
             Act::BarBack => {
                 self.app.tab = self.browse_tab();
+                let before = self.files_place();
                 self.forward(Action::Back);
+                // A climb restores the row it came through: bring it into
+                // view, as a held cursor must be (Q-S2-2).
+                if self.browse_tab() == Tab::Files && self.files_place() != before {
+                    self.files_view.reveal = true;
+                }
             }
             Act::BarFilter => {
                 self.app.tab = self.browse_tab();
@@ -3137,10 +3143,23 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         KeyCode::Up if files => gui.walk(List::Files, Action::Up),
         KeyCode::PageDown if files => gui.walk(List::Files, Action::PageDown),
         KeyCode::PageUp if files => gui.walk(List::Files, Action::PageUp),
-        KeyCode::Enter if files => gui.row_verb(List::Files, Action::Activate),
+        // Enter and back bring the cursor into view, so no key acts on a
+        // row nobody sees (Q-S2-2): Enter where it was held — stowed, it
+        // does nothing — and back where Files' place moved.
+        KeyCode::Enter if files => {
+            let held = gui.files_view.held;
+            gui.row_verb(List::Files, Action::Activate);
+            if held {
+                gui.files_view.reveal = true;
+            }
+        }
         KeyCode::Char('h') | KeyCode::Backspace if files => {
             gui.seat(List::Files);
+            let before = gui.files_place();
             gui.forward(Action::Back);
+            if gui.files_place() != before {
+                gui.files_view.reveal = true;
+            }
         }
         KeyCode::Char('a') if files => gui.row_verb(List::Files, Action::AddToQueue),
         KeyCode::Char('N') if files => gui.row_verb(List::Files, Action::AddNext),
@@ -4116,6 +4135,14 @@ impl Gui {
     /// and keys seat it before forwarding (docs/ux-contracts/browser-top-bar.md).
     fn browse_tab(&self) -> Tab {
         if self.active == FILES_NAV { Tab::Files } else { Tab::Library }
+    }
+
+    /// Where Files stands: its path and how deep its trail runs. A drill, a
+    /// climb and a trail drained at the top each move it; a press or a key
+    /// that did nothing leaves it, so what follows a move asks this before
+    /// and after.
+    fn files_place(&self) -> (String, usize) {
+        (self.app.path.clone(), self.app.files.trail.len())
     }
 
     /// Whether the active room wears the browse bar at all.
@@ -6571,6 +6598,89 @@ mod tests {
         gui.act(Act::BarBack);
         assert!(gui.app.files.trail.is_empty(), "back drained it");
         assert!(line_one(&mut gui).starts_with("Files ▸ music"), "and goes with it");
+    }
+
+    /// Back and Enter bring Files' held cursor into view (Q-S2-2): Enter
+    /// into a folder lands on its first row, and ◂, h or Backspace out of
+    /// it on the row it came through, each on screen, where the list used
+    /// to keep the old scroll and leave the cursor off it. Enter with the
+    /// cursor stowed does nothing and h at the browse root goes nowhere,
+    /// and neither scrolls. Guards a key acting on a row nobody sees, and
+    /// a key that did nothing moving the list. Files' egui face windows the
+    /// same view, so this holds for both faces.
+    #[test]
+    fn back_and_enter_bring_files_cursor_into_view_in_either_face() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let key = |gui: &mut Gui, code: KeyCode| {
+            handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        let folders = |n: usize| -> Vec<Entry> {
+            let folder = |i: usize| Entry::Dir { label: format!("Folder {i:02}"), path: format!("music/Folder {i:02}") };
+            std::iter::once(Entry::Parent).chain((0..n).map(folder)).collect()
+        };
+        // The cursor's row is among the rows drawn under the bar.
+        let on_view = |gui: &mut Gui| {
+            let rows = draw(gui);
+            let at = gui.app.files.state.selected().expect("a cursor");
+            let label = gui.app.files.entries[at].label().to_string();
+            rows[5..].iter().any(|row| row.contains(&label))
+        };
+        // Enter on "Folder 30" with the cursor held there, and its listing.
+        let drill = |gui: &mut Gui| {
+            assert!(gui.files_view.held);
+            key(gui, KeyCode::Enter);
+            assert_eq!(gui.app.path, "music/Folder 30");
+            let inner = (0..40).map(|i| DirEntry { name: format!("Inner {i:02}") }).collect();
+            let listing = DirListing { path: "/music/Folder 30".into(), directories: inner, files: vec![] };
+            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            gui.pend(effects);
+        };
+
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        gui.app.files.set(folders(40));
+        gui.app.files.state.select(Some(31));
+        gui.files_view.pick_up();
+        assert!(on_view(&mut gui), "picked up on Folder 30, far down");
+        assert!(gui.files_view.scroll > 1, "the list scrolled to it: {}", gui.files_view.scroll);
+        drill(&mut gui);
+        assert_eq!(gui.app.files.state.selected(), Some(1), "the folder's first row");
+        assert!(on_view(&mut gui), "Enter into a folder: its cursor on view");
+        for how in ["h", "Backspace", "\u{25c2}"] {
+            match how {
+                "h" => key(&mut gui, KeyCode::Char('h')),
+                "Backspace" => key(&mut gui, KeyCode::Backspace),
+                _ => {
+                    gui.act(Act::BarBack);
+                }
+            }
+            assert_eq!(gui.app.path, "music", "{how}: out");
+            assert_eq!(gui.app.files.state.selected(), Some(31), "{how}: on the row it came through");
+            assert!(on_view(&mut gui), "{how}: the held cursor on view");
+            drill(&mut gui);
+            assert!(on_view(&mut gui), "{how}, then Enter: on view");
+        }
+
+        // A one-library server's top, its rows held off view.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.libraries = vec!["music".into()];
+        gui.app.path = "music".into();
+        gui.app.files.set(folders(40)[1..].to_vec());
+        gui.app.files.state.select(Some(2));
+        gui.files_view.scroll = 15;
+        draw(&mut gui);
+        key(&mut gui, KeyCode::Enter);
+        assert_eq!(gui.app.path, "music", "stowed: Enter does nothing");
+        draw(&mut gui);
+        assert_eq!(gui.files_view.scroll, 15, "and nothing scrolls");
+        gui.files_view.held = true;
+        key(&mut gui, KeyCode::Char('h'));
+        assert_eq!(gui.app.path, "music", "h at the browse root goes nowhere");
+        draw(&mut gui);
+        assert_eq!(gui.files_view.scroll, 15, "and nothing scrolls");
     }
 
     #[test]
