@@ -133,11 +133,14 @@ const STATE_LINE: f32 = 24.0;
 const STATE_HINT: f32 = 48.0;
 const STATE_BUTTON: f32 = 76.0;
 
+/// How far in from the filter's left its words, and an empty field's
+/// caret, start.
+const FILTER_IN: f32 = 27.0;
 /// The filter on line two in the field's look: words of 13, the magnifier
-/// 9 in (the edge and 8), the words and an empty field's caret 27 in. The
-/// open field keeps its clear's room at its right (RoomHead.dc.html:97-101).
-const AT_REST: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, 27.0)), end: 0.0 };
-const OPEN: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, 27.0)), end: CLOSE_IN + CLOSE };
+/// 9 in (the edge and 8), the words [`FILTER_IN`]. The open field keeps its
+/// clear's room at its right (RoomHead.dc.html:97-101).
+const AT_REST: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: 0.0 };
+const OPEN: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: CLOSE_IN + CLOSE };
 
 /// What the room's face draws from: the model's own, none of it copied but
 /// its words.
@@ -237,6 +240,9 @@ pub(crate) struct FilesShown {
     /// The tooltip's box, while one shows, or how long until one does.
     pub tip: Option<egui::Rect>,
     pub wake: Option<Duration>,
+    /// The open filter's caret foot, while it is drawn: where the input
+    /// method floats its words.
+    pub caret: Option<Pos2>,
 }
 
 /// Where the room's pieces stand, in points: its edges are the cells', its
@@ -276,6 +282,13 @@ pub(crate) fn geom(cells: Cells, part: Rect) -> Geom {
         rows,
         fit: ModelRows::fit(rows, ROW_H),
     }
+}
+
+/// Where the open filter's caret stands before a letter, on the middle of
+/// line two, in the room laid out by `at`: the room's slot notes the cell
+/// under it as the caret's until a pass says where the caret was drawn.
+pub(crate) fn filter_start(at: &Geom) -> Pos2 {
+    pos2(at.left + FILTER_IN, at.line_two.center())
 }
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
@@ -670,12 +683,13 @@ impl Pen<'_> {
     /// before a letter the caret alone, with no placeholder (D-S2-30). The
     /// clear inside its right end. The keys work it: its words take no
     /// press and it has no look under the pointer, which shows the arrow.
+    /// Its caret's foot goes to the host, where the input method floats.
     fn open_field(&mut self, controls: &Controls) {
         let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
         let rect = egui::Rect::from_x_y_ranges(at.left..=at.right - IN, at.line_two);
         let value = studio::one_line(controls.filter);
         let input = Input::new(&value, value.chars().count()).focused(true, controls.composition);
-        studio::field_look(ui, Id::new("library-files-filter"), rect, &input, &OPEN, false, pal);
+        self.out.caret = studio::field_look(ui, Id::new("library-files-filter"), rect, &input, &OPEN, false, pal);
         self.clear(rect.max.x - CLOSE_IN);
     }
 

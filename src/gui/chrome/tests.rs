@@ -903,6 +903,68 @@ fn the_room_is_cut_round_every_overlay_after_the_frames_mark() {
     assert!(cuts.iter().any(|cut| cut.intersects(ROOM)), "over the room: {cuts:?}");
 }
 
+/// The open filter's caret in Files' room is where the window floats the
+/// input method's words, and is nobody's while a modal holds the keys. The
+/// room's slot notes it in the cells' order, where their field would: before
+/// any pass in the cell where the field's words start on line two, and
+/// after one in the cell the last pass drew it in. After a pass the cell
+/// under the caret's foot is noted, past the letters typed, where nothing
+/// drawn after the slot touched the caret. Under a song's sheet over the
+/// open filter the caret is nobody's, before the pass and after it, though
+/// egui still draws the field; under Add from YouTube's window it is the
+/// window's own field's, and the pass leaves it there. With the filter shut
+/// there is none, and the pass draws none. Noted after the pass alone, the
+/// caret would turn the input method back on under a modal and let a paste
+/// into a field without the keys.
+#[test]
+fn the_live_filters_caret_is_noted_where_the_cells_note_it_and_refined_after_the_pass() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let slot = |gui: &Gui| gui.middle.mark.as_ref().and_then(|mark| mark.room.clone()).expect("the room's slot");
+    let cell = |foot: egui::Pos2| crate::gui::window::panel::caret_cell(foot, stage.cells.points, stage.cells.grid);
+    let mut gui = frame_gui(3);
+    gui.app.files.apply_filter("night drive".into());
+    gui.app.filtering = true;
+    draw(&mut gui);
+    let start = Position { x: 20, y: 4 };
+    assert_eq!(slot(&gui).caret, Some((start, gui.ui.caret_seq())), "the slot's note, where the field's words start");
+    assert_eq!(gui.ui.caret_at(), Some(start), "noted on the surface");
+
+    let out = stage.pass(&gui, Vec::new());
+    let foot = out.caret.expect("the open field's caret");
+    assert!(foot.x > 136.0 + 27.0 + 20.0 && cell(foot) != start, "after the letters: {foot:?}");
+    note_pass(&mut gui, stage.cells, out);
+    assert_eq!((gui.ui.caret_at(), gui.middle.caret), (Some(cell(foot)), Some(cell(foot))), "the cell under its foot");
+    draw(&mut gui);
+    assert_eq!(gui.ui.caret_at(), Some(cell(foot)), "the next frame's slot notes where the last pass drew it");
+
+    gui.act(Act::More(Tab::Files, 0));
+    assert!(gui.actions.sheet.is_some() && gui.app.filtering, "a song's sheet over the open filter");
+    draw(&mut gui);
+    assert_eq!(gui.ui.caret_at(), None, "the sheet holds the keys");
+    let out = stage.pass(&gui, Vec::new());
+    assert!(out.caret.is_some(), "the field still drawn under it");
+    note_pass(&mut gui, stage.cells, out);
+    assert_eq!(gui.ui.caret_at(), None, "and the pass notes nothing under it");
+    gui.act(Act::SheetClose);
+
+    gui.app.filtering = false;
+    draw(&mut gui);
+    assert_eq!((slot(&gui).caret, gui.middle.caret, gui.ui.caret_at()), (None, None, None), "the filter shut");
+    assert_eq!(stage.pass(&gui, Vec::new()).caret, None, "and no caret drawn");
+
+    let mut gui = door_gui();
+    open_the_door(&mut gui);
+    gui.app.filtering = true;
+    draw(&mut gui);
+    let window = gui.ui.caret_at().expect("the window's own field holds the keys");
+    assert!(slot(&gui).caret.is_some(), "the room's slot noted the filter's before the window drew");
+    let out = stage.pass(&gui, Vec::new());
+    assert!(out.caret.is_some(), "the field drawn under the window");
+    note_pass(&mut gui, stage.cells, out);
+    assert_eq!(gui.ui.caret_at(), Some(window), "the window's field keeps its caret");
+}
+
 fn button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
     egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::default() }
 }

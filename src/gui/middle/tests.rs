@@ -382,6 +382,25 @@ fn the_rooms_slot_windows_the_files_view_once_by_whole_20_pt_rows() {
     assert!(gui.files_view.reveal, "still asked");
 }
 
+/// While Files' open filter is egui's, its caret is noted for the input
+/// method and nothing asks the surface's blink: egui's caret is steady, so
+/// no frame is owed for a flip nobody sees. With the room's face off the
+/// cells' own open filter blinks, and keeps its clock as ever. Asked by the
+/// room's slot, the blink would wake the player twice a second for nothing.
+#[test]
+fn the_room_keeps_no_blink_clock() {
+    let _en = in_locale("en");
+    let mut gui = frame_gui(3);
+    gui.app.files.apply_filter("night".into());
+    gui.app.filtering = true;
+    draw(&mut gui);
+    assert!(gui.ui.caret_at().is_some(), "the open filter's caret noted");
+    assert_eq!(gui.ui.caret_next_flip(), None, "and no blink owed");
+    gui.chrome.forced = Some(Faces { room: false, ..FRAME });
+    draw(&mut gui);
+    assert!(gui.ui.caret_at().is_some() && gui.ui.caret_next_flip().is_some(), "the cells' field blinks");
+}
+
 /// The banner's face is handed the words the cells would draw: the key at
 /// their end only while key hints are on, and none with no pick armed.
 #[test]

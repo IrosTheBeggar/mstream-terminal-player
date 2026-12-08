@@ -351,7 +351,8 @@ pub(super) struct Views<'a> {
 /// reported for it, and on the Library's frame the right presses and what a
 /// held press did. The rest describes the screen and is the last run's: the
 /// items, the menu's scroll, the parts of the paint, how long until a tooltip
-/// is due, and the empty queue's Recently played chip.
+/// is due, the empty queue's Recently played chip, and the foot of the caret
+/// of Files' open filter.
 #[derive(Default)]
 pub(super) struct Out {
     pub presses: Vec<(egui::Pos2, Option<Act>)>,
@@ -362,6 +363,7 @@ pub(super) struct Out {
     pub parts: Vec<Part>,
     pub wake: Option<std::time::Duration>,
     pub recent_chip: Option<egui::Rect>,
+    pub caret: Option<egui::Pos2>,
 }
 
 /// The pass's body on `ui`, the whole window: the strip in row 0, the bar
@@ -380,6 +382,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
     out.scroll = None;
     out.wake = None;
     out.recent_chip = None;
+    out.caret = None;
     let presses = studio::pass_presses(ui);
     let pal = Pal::now();
     studio::style_once(ui.ctx(), &pal);
@@ -432,6 +435,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
             out.plain.extend(shown.plain);
         }
         out.recent_chip = shown.recent_chip;
+        out.caret = shown.caret;
         framed = shown.presses;
     }
     let live = points(&views.live.popup);
@@ -549,7 +553,9 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
 /// already waits for the frame's duties, not set: a pass run outside the
 /// loop's frame (the script's dump draws the face into a test terminal)
 /// leaves its press for the next frame's duties. The rest describes the
-/// screen and replaces the last pass's.
+/// screen and replaces the last pass's. The cell of Files' open filter's
+/// caret goes to the room, which notes it only where nothing drawn after
+/// its slot touched the caret (`middle::caret_after_pass`).
 fn note_pass(gui: &mut Gui, cells: Cells, pass: Out) {
     let in_cells = |(at, act): (egui::Pos2, Option<Act>)| (cells.under(at), act);
     gui.chrome.presses.extend(pass.presses.into_iter().map(in_cells));
@@ -559,6 +565,9 @@ fn note_pass(gui: &mut Gui, cells: Cells, pass: Out) {
     gui.middle.recent_chip = pass.recent_chip.map(|rect| cells_of(cells, rect));
     if let Some(scroll) = pass.scroll {
         gui.servers.drop_scroll = scroll;
+    }
+    if let Some(foot) = pass.caret {
+        middle::caret_after_pass(gui, super::window::panel::caret_cell(foot, cells.points, cells.grid));
     }
 }
 

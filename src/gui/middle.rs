@@ -18,7 +18,7 @@
 //! in some languages, and the queue lies over them. (In cells it lies over
 //! them only where it has a song.)
 
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 
 use super::window::panel::Cells;
 use super::{FILES_NAV, Gui, bar, capture_banner, content_rect, dj, files, nav, queue};
@@ -46,6 +46,10 @@ pub(crate) struct MiddleUi {
     /// Where the chrome's last pass drew the empty queue's Recently played
     /// chip, in cells; None where it drew none.
     pub(super) recent_chip: Option<Rect>,
+    /// The cell the open filter's caret stood in as the last pass drew it,
+    /// which the room's slot notes as the caret's before this frame's pass;
+    /// None while the filter does not take the keys.
+    pub(super) caret: Option<Position>,
 }
 
 impl MiddleUi {
@@ -125,13 +129,15 @@ impl Parts {
 pub(crate) struct RoomSlot {
     /// Where the window's cells stood in points as the slot ran
     /// (`Panel::cells`), and the room's geometry on them.
-    #[allow(dead_code)] // used from commit 18
     pub cells: Cells,
-    #[allow(dead_code)] // used from commit 18
     pub geom: files::egui_view::Geom,
     /// Files' window on its list, `(first, visible)`: while a session is up
     /// and its folder listed something, as the cells' draw windows it.
     pub window: Option<(usize, usize)>,
+    /// While the filter takes the keys, the cell the slot noted as its
+    /// caret's and the surface's caret count once it was noted: the pass
+    /// may refine the cell only where nothing has touched the caret since.
+    pub caret: Option<(Position, u32)>,
 }
 
 /// The frame's slot, where the Library begins to draw in a window `area`
@@ -181,6 +187,15 @@ pub(super) fn room_is_egui(gui: &Gui) -> bool {
 /// Once a frame, here: a keyboard move's or a click's reveal is spent on the
 /// rows the face shows, and waits while a folder lists. No panel stands in
 /// the tests, whose cells are the window's opening size's at every scale.
+///
+/// While the filter takes the keys the slot also notes its caret, here in
+/// the cells' order, where their field would: in the cell the last pass drew
+/// it in, or before any pass where the field's words start. A modal drawn
+/// after it lays itself over the note, as over a cells field's, and the
+/// window turns the input method off. The pass, which runs after every
+/// modal, may only refine the cell ([`caret_after_pass`]). The slot never
+/// asks the surface's blink: the face's caret is steady, and no frame is
+/// owed for it.
 pub(super) fn room_slot(gui: &mut Gui) {
     let Some(part) = gui.middle.mark.as_ref().and_then(|mark| mark.parts.room) else { return };
     let grid = Rect { x: 0, y: 0, width: gui.last_width, height: gui.last_height };
@@ -192,8 +207,30 @@ pub(super) fn room_slot(gui: &mut Gui) {
     } else {
         None
     };
+    let mut slot = RoomSlot { cells, geom, window, caret: None };
+    if gui.app.connected && gui.app.filtering && gui.browse_room() {
+        let at = gui.middle.caret.unwrap_or_else(|| slot.cells.under(files::egui_view::filter_start(&slot.geom)));
+        gui.ui.note_caret(at);
+        slot.caret = Some((at, gui.ui.caret_seq()));
+    } else {
+        gui.middle.caret = None;
+    }
     if let Some(mark) = gui.middle.mark.as_mut() {
-        mark.room = Some(RoomSlot { cells, geom, window });
+        mark.room = Some(slot);
+    }
+}
+
+/// The pass drew the open filter's caret with its foot in `cell`: noted
+/// there, where nothing since the room's slot noted it touched the caret.
+/// A modal laid over the room since, or a field of its own that took the
+/// keys, moved the surface's caret count, and the note stands as they left
+/// it; noted after them, the caret would turn the input method back on
+/// under a modal, and let a paste into a field without the keys.
+pub(super) fn caret_after_pass(gui: &mut Gui, cell: Position) {
+    let noted = gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()).and_then(|slot| slot.caret);
+    if noted.is_some_and(|(_, seq)| seq == gui.ui.caret_seq()) {
+        gui.ui.note_caret(cell);
+        gui.middle.caret = Some(cell);
     }
 }
 

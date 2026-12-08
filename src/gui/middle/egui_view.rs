@@ -90,6 +90,8 @@ pub(crate) struct FrameShown {
     pub wake: Option<Duration>,
     /// The empty queue's Recently played chip, where it is drawn.
     pub recent_chip: Option<egui::Rect>,
+    /// The open filter's caret foot in Files' room, while it is drawn.
+    pub caret: Option<Pos2>,
 }
 
 /// The frame on `ui`, the whole window: each part that stands, drawn by its
@@ -120,6 +122,7 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
                 pal: cx.pal,
             };
             let shown = files::egui_view::show(&part, room, &fx);
+            frame.shown.caret = shown.caret;
             frame.add(Told {
                 press: shown.press,
                 context: shown.context,

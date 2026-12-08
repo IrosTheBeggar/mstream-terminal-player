@@ -624,7 +624,7 @@ impl<A: Clone> Surface<A> {
     /// noted a caret before the layers that draw after it can tell whether
     /// any of them touched it since (the GUI window's Files room, whose face
     /// egui draws after every modal of the frame).
-    #[allow(dead_code)] // used from commit 18
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub fn caret_seq(&self) -> u32 {
         self.caret_seq
     }
