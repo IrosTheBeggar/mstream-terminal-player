@@ -5242,6 +5242,176 @@ pub(crate) fn live_thumb(ui: &Ui, id: Id, track: Rect, len: usize, visible: usiz
     shown
 }
 
+/// Rows over a model's window (the kit's `ListView`), never a scroll of
+/// egui's: `visible` rows of `row_h` from the band's top, each a slot whose
+/// id is its place on view, not its entry's, so the row a still pointer
+/// stands on lights at once after a notch of the wheel; the band's last
+/// [`BAR_ROOM`] kept for the thumb whether it stands or not, so nothing hung
+/// from a row's end moves when the list comes to fit; the live thumb there
+/// while the list overflows. The model keeps the scroll, and the face hands
+/// it what this reports.
+#[allow(dead_code)] // used from commit 16
+pub(crate) struct ModelRows<'a> {
+    pub id: Id,
+    /// From the rows' top to the bar's, the room's left to its right.
+    pub band: Rect,
+    pub row_h: f32,
+    /// The model's window: the entry at the top of the view, how many are
+    /// on view, of how many.
+    pub first: usize,
+    pub visible: usize,
+    pub len: usize,
+    /// The keyboard's cursor, only while it holds it.
+    pub cursor: Option<usize>,
+    /// The most verbs a row hangs, whose ids the rows hand out
+    /// ([`RowLook::verb_id`]).
+    pub verbs: usize,
+    pub gate: &'a Gate<'a>,
+}
+
+/// How a row of [`ModelRows`] stands this pass, handed to the face that
+/// draws its words and its verbs.
+#[allow(dead_code)] // used from commit 16
+pub(crate) struct RowLook {
+    pub rect: Rect,
+    /// Its place on view, and the entry it shows.
+    pub slot: usize,
+    pub index: usize,
+    /// The entry a press of this pass on this slot acts on: the one the last
+    /// pass drew there, if it still stands at its index; None, and the press
+    /// is lost.
+    pub pressed: Option<usize>,
+    /// Raised: the pointer on the row or on one of its verbs, or this pass's
+    /// press on one.
+    pub hot: bool,
+    /// The keyboard's cursor is on it, and it wears the ring.
+    pub cursor: bool,
+    /// Some of the row is live, and it was sensed ([`Gate::sense`]): the face
+    /// lists its spot for the dumps, before its verbs'.
+    pub sensed: bool,
+    /// The rows' id, which its verbs' are made from.
+    id: Id,
+}
+
+impl RowLook {
+    /// The id of the row's verb `j`, by its slot: the rows ask the last pass
+    /// whether the pointer or a press was on it.
+    #[allow(dead_code)] // used from commit 16
+    pub(crate) fn verb_id(&self, j: usize) -> Id {
+        verb_id(self.id, self.slot, j)
+    }
+}
+
+/// The id of verb `j` of slot `k` of the rows `id` ([`RowLook::verb_id`]).
+fn verb_id(id: Id, k: usize, j: usize) -> Id {
+    id.with(("verb", k, j))
+}
+
+/// What a pass of [`ModelRows`] gave its face.
+#[allow(dead_code)] // used from commit 16
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RowsShown {
+    /// A press on a row's body, where it came down, and the entry it acts on.
+    pub pressed: Option<(Pos2, usize)>,
+    /// A right press anywhere on a row, its verbs too, and its entry.
+    pub context: Option<(Pos2, usize)>,
+    pub thumb: Thumbed,
+}
+
+/// What a pass of [`ModelRows`] drew, kept for the next: the pass, and in
+/// each slot the entry and its key.
+type Drawn = (u64, Vec<(usize, u64)>);
+
+impl ModelRows<'_> {
+    /// How many whole rows `row_h` tall `band` holds, none where not one
+    /// fits; a rounding short of a row is a row. No `Ui`: a slot windows its
+    /// list by it before the pass runs.
+    #[allow(dead_code)] // used from commit 14
+    pub(crate) fn fit(band: Rect, row_h: f32) -> usize {
+        if row_h <= 0.0 || band.height() <= 0.0 {
+            return 0;
+        }
+        ((band.height() + 0.01) / row_h).floor() as usize
+    }
+
+    /// Slot `k`'s box: the band's left to its right less [`BAR_ROOM`],
+    /// `row_h` tall.
+    #[allow(dead_code)] // used from commit 16
+    pub(crate) fn slot(&self, k: usize) -> Rect {
+        let top = self.band.min.y + self.row_h * k as f32;
+        Rect::from_min_max(pos2(self.band.min.x, top), pos2(self.band.max.x - BAR_ROOM, top + self.row_h))
+    }
+
+    /// The thumb's column, [`THUMB_W`] at the band's right, beside the rows
+    /// on view.
+    #[allow(dead_code)] // used from commit 16
+    pub(crate) fn track(&self) -> Rect {
+        let bottom = self.band.min.y + self.row_h * self.visible as f32;
+        Rect::from_min_max(pos2(self.band.max.x - THUMB_W, self.band.min.y), pos2(self.band.max.x, bottom))
+    }
+
+    /// The rows on view: each sensed through the gate in its slot, ringed
+    /// under the cursor or raised where lit, then `row` for its words and its
+    /// verbs; then the thumb. `key` names the entry at an index, so a press
+    /// goes to the entry the last pass drew in its slot, never to whatever
+    /// stands at its index now. Between the pass that drew a row and the one
+    /// that hears its press the view may have moved (the wheel, a key), and
+    /// the press is still the entry's that was there; or the list may have
+    /// been replaced (a drill, a relist, a filter's keystroke), and the press
+    /// is lost, never played on a track that came to stand there. Where the
+    /// last pass drew no rows it is this pass's entry's.
+    #[allow(dead_code)] // used from commit 16
+    pub(crate) fn show(self, ui: &Ui, pal: &Pal, key: impl Fn(usize) -> u64, mut row: impl FnMut(&Ui, &RowLook)) -> RowsShown {
+        let gate = self.gate;
+        let memory = self.id.with("drawn");
+        let pass = ui.ctx().cumulative_pass_nr();
+        let last = ui.ctx().data(|d| d.get_temp::<Drawn>(memory)).filter(|(drew, _)| drew + 1 == pass).map(|(_, drawn)| drawn);
+        let mut drawn = Vec::with_capacity(self.visible);
+        let mut shown = RowsShown::default();
+        for (k, index) in (self.first..self.len).take(self.visible).enumerate() {
+            let rect = self.slot(k);
+            let pressed = match &last {
+                Some(last) => last.get(k).filter(|(i, was)| *i < self.len && key(*i) == *was).map(|(i, _)| *i),
+                None => Some(index),
+            };
+            let response = gate.sense(ui, rect, self.id.with(k));
+            if let (Some(at), Some(entry)) = (gate.took(ui, response.as_ref()), pressed) {
+                shown.pressed = Some((at, entry));
+            }
+            if let (Some(at), Some(entry)) = (gate.context_in(ui, rect), pressed) {
+                shown.context = Some((at, entry));
+            }
+            // egui hovers a verb alone, not the row under it: lit by the gate
+            // alone, a row would drop its verbs in the very pass that presses
+            // one, and the press would be nobody's.
+            let on_verb = (0..self.verbs).any(|j| {
+                let stood = ui.ctx().read_response(verb_id(self.id, k, j));
+                gate.hot(stood.as_ref()) || gate.took(ui, stood.as_ref()).is_some()
+            });
+            let look = RowLook {
+                rect,
+                slot: k,
+                index,
+                pressed,
+                hot: gate.over(response.as_ref()) || on_verb,
+                cursor: self.cursor == Some(index),
+                sensed: response.is_some(),
+                id: self.id,
+            };
+            if look.cursor {
+                cursor_look(ui, rect, pal);
+            } else if look.hot {
+                raised_box(ui, rect, pal);
+            }
+            row(ui, &look);
+            drawn.push((index, key(index)));
+        }
+        ui.ctx().data_mut(|d| d.insert_temp::<Drawn>(memory, (pass, drawn)));
+        shown.thumb = live_thumb(ui, self.id.with("thumb"), self.track(), self.len, self.visible, self.first, gate, pal);
+        shown
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -9149,5 +9319,238 @@ mod frame_pieces {
             let step = list.step(vec![moved(on(90.0))]);
             assert_eq!((step.told(), step.color == pal.accent), ((None, None), false), "released {released}: let go of");
         }
+    }
+
+    /// The band a model's rows stand in, eight rows of [`ROW_H`].
+    const BAND: Rect = Rect { min: pos2(40.0, 20.0), max: pos2(340.0, 180.0) };
+    const ROW_H: f32 = 20.0;
+
+    /// Slot `k`'s box in [`BAND`].
+    fn slot_box(k: usize) -> Rect {
+        Rect::from_min_size(pos2(BAND.min.x, BAND.min.y + ROW_H * k as f32), vec2(BAND.width() - BAR_ROOM, ROW_H))
+    }
+
+    /// The middle of slot `k`'s words, well off its verb.
+    fn on_slot(k: usize) -> Pos2 {
+        pos2(100.0, slot_box(k).center().y)
+    }
+
+    /// How a row stood for its face: its slot, its entry, the entry its press
+    /// goes to, and whether it was lit, ringed and sensed.
+    type Stood = (usize, usize, Option<usize>, bool, bool, bool);
+
+    /// What one run of a pass over a [`Model`] gave: its report, how each row
+    /// stood, and where a lit row's verb took a press.
+    struct Run {
+        shown: RowsShown,
+        stood: Vec<Stood>,
+        verb: Option<(usize, Pos2)>,
+    }
+
+    impl Run {
+        /// The rows lit: their slots and entries.
+        fn lit(&self) -> Vec<(usize, usize)> {
+            self.stood.iter().filter(|s| s.3).map(|s| (s.0, s.1)).collect()
+        }
+    }
+
+    /// A model's list under [`ModelRows`] over [`BAND`]: its entries' keys,
+    /// the window the model gives each pass, its cursor and the live points.
+    /// A lit row hangs one verb, 20 points wide 2 in from its end.
+    struct Model {
+        rig: Rig,
+        keys: Vec<u64>,
+        first: usize,
+        cursor: Option<usize>,
+        live: Vec<Rect>,
+    }
+
+    impl Model {
+        fn new(len: u64) -> Model {
+            Model { rig: Rig::new(), keys: (100..100 + len).collect(), first: 0, cursor: None, live: vec![Rect::from_min_size(Pos2::ZERO, SCREEN)] }
+        }
+
+        fn id() -> Id {
+            Id::new("probe-rows")
+        }
+
+        /// The next pass, with `events`, which egui runs twice if `again`:
+        /// each run's, and what the pass put out.
+        fn pass(&mut self, events: Vec<egui::Event>, again: bool) -> (Vec<Run>, egui::FullOutput) {
+            let visible = ModelRows::fit(BAND, ROW_H).min(self.keys.len());
+            let (keys, first, cursor, live) = (&self.keys, self.first, self.cursor, &self.live);
+            let pal = Pal::now();
+            let mut runs = Vec::new();
+            let out = self.rig.pass(events, &mut |ui| {
+                let gate = Gate::of(ui, live, true);
+                let rows = ModelRows { id: Model::id(), band: BAND, row_h: ROW_H, first, visible, len: keys.len(), cursor, verbs: 1, gate: &gate };
+                let (mut stood, mut verb) = (Vec::new(), None);
+                let shown = rows.show(ui, &pal, |i| keys[i], |ui, look| {
+                    stood.push((look.slot, look.index, look.pressed, look.hot, look.cursor, look.sensed));
+                    if look.hot {
+                        let at = Rect::from_min_size(pos2(look.rect.max.x - 22.0, look.rect.min.y), vec2(20.0, ROW_H));
+                        let response = gate.sense(ui, at, look.verb_id(0));
+                        verb = verb.or(gate.took(ui, response.as_ref()).map(|at| (look.slot, at)));
+                    }
+                });
+                runs.push(Run { shown, stood, verb });
+                if again && runs.len() == 1 {
+                    ui.ctx().request_discard("a second run");
+                }
+            });
+            assert_eq!(runs.len(), 1 + usize::from(again), "egui's runs of the pass");
+            (runs, out)
+        }
+    }
+
+    /// Rows over a model fit whole rows to their band, as many as the Files
+    /// room's bands hold at every window a board draws, none where not one
+    /// fits, and a row where a rounding is short of one. Each slot ends
+    /// [`BAR_ROOM`] short of the band, the thumb's column stands at its right
+    /// beside the rows on view, and the thumb in it only while the list
+    /// overflows. A row's id is its slot's: a notch of the wheel under a
+    /// still pointer lights the entry that came into that slot at once, which
+    /// by the entry's id would wait for the pointer to move. Only a row with
+    /// live points is sensed, and only it lights; the cursor's row wears the
+    /// raised fill and the ring, a lit one the raised fill, and no other row
+    /// is filled.
+    #[test]
+    fn model_rows_fit_whole_rows_and_name_each_slot_by_place() {
+        let band = |top: f32, bottom: f32| Rect::from_min_max(pos2(136.0, top), pos2(512.0, bottom));
+        let boards = [
+            (80.0, 400.0, 16),
+            (96.0, 396.0, 15),
+            (80.0, 380.0, 15),
+            (96.0, 376.0, 14),
+            (80.0, 280.0, 10),
+            (96.0, 276.0, 9),
+            (80.0, 300.0, 11),
+            (80.0, 720.0, 32),
+            (80.0, 700.0, 31),
+        ];
+        for (top, bottom, rows) in boards {
+            assert_eq!(ModelRows::fit(band(top, bottom), 20.0), rows, "{top} to {bottom}");
+        }
+        assert_eq!(ModelRows::fit(band(80.0, 399.995), 20.0), 16, "a rounding short of a row is a row");
+        assert_eq!(ModelRows::fit(band(80.0, 399.0), 20.0), 15, "a point short is not");
+        assert_eq!(ModelRows::fit(band(80.0, 99.0), 20.0), 0, "not one row");
+        assert_eq!(ModelRows::fit(band(80.0, 60.0), 20.0), 0, "a band upside down");
+        assert_eq!(ModelRows::fit(band(80.0, 400.0), 0.0), 0, "rows of no height");
+
+        let mut model = Model::new(30);
+        let boxes = Cell::new([Rect::NOTHING; 4]);
+        let _ = model.rig.pass(Vec::new(), &mut |ui| {
+            let gate = Gate::of(ui, &[], true);
+            let rows = |visible: usize| ModelRows { id: Model::id(), band: BAND, row_h: ROW_H, first: 0, visible, len: 30, cursor: None, verbs: 0, gate: &gate };
+            boxes.set([rows(8).slot(0), rows(8).slot(3), rows(8).track(), rows(3).track()]);
+        });
+        let [first, fourth, track, short] = boxes.get();
+        assert_eq!(first, Rect::from_min_max(BAND.min, pos2(BAND.max.x - BAR_ROOM, BAND.min.y + ROW_H)), "BAR_ROOM short of the band");
+        assert_eq!(fourth, first.translate(vec2(0.0, 3.0 * ROW_H)), "a row down a slot");
+        assert_eq!(track, Rect::from_min_max(pos2(BAND.max.x - THUMB_W, BAND.min.y), BAND.max), "the thumb's column");
+        assert_eq!(short, track.with_max_y(BAND.min.y + 3.0 * ROW_H), "beside the rows on view");
+        let (runs, _) = model.pass(Vec::new(), false);
+        let thumb = runs[0].shown.thumb.rect.expect("thirty entries overflow eight rows");
+        assert!(track.expand(0.01).contains_rect(thumb), "{thumb:?} in {track:?}");
+        let (runs, _) = Model::new(8).pass(Vec::new(), false);
+        assert_eq!(runs[0].shown.thumb, Thumbed::default(), "eight fit: no thumb");
+
+        // The pointer still on slot 2, and the wheel's notch.
+        let still = on_slot(2);
+        let (runs, _) = model.pass(vec![moved(still)], false);
+        assert_eq!(runs[0].lit(), [(2, 2)], "the pointer's row");
+        model.first = 1;
+        let (runs, _) = model.pass(Vec::new(), false);
+        assert_eq!(runs[0].lit(), [(2, 3)], "a notch: the next entry lit in its slot at once");
+        assert!(model.rig.ctx.read_response(Model::id().with(2)).is_some(), "a row's id is its slot's");
+
+        // Live cells over the first three rows alone.
+        model.live = vec![Rect::from_min_max(BAND.min, pos2(BAND.max.x, BAND.min.y + 3.0 * ROW_H))];
+        let (runs, _) = model.pass(vec![moved(on_slot(4))], false);
+        let sensed: Vec<usize> = runs[0].stood.iter().filter(|s| s.5).map(|s| s.0).collect();
+        assert_eq!((sensed, runs[0].stood.len()), (vec![0, 1, 2], 8), "only the rows with live points sensed, every row drawn");
+        assert!(runs[0].lit().is_empty(), "the pointer on a dead row lights it not");
+
+        let pal = Pal::now();
+        model.live = vec![Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        model.cursor = Some(2);
+        let _ = model.pass(vec![moved(on_slot(3))], false);
+        let (runs, out) = model.pass(Vec::new(), false);
+        let ringed: Vec<usize> = runs[0].stood.iter().filter(|s| s.4).map(|s| s.0).collect();
+        assert_eq!(ringed, [1], "entry 2 in slot 1");
+        let raised: Vec<Rect> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == pal.raised => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(raised, [slot_box(1), slot_box(3)], "the cursor's row and the lit one");
+        let ring = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.rect == slot_box(1) && r.stroke.color == pal.accent));
+        assert!(ring, "the cursor's ring");
+    }
+
+    /// Rows over a model give a press to the entry the last pass drew in its
+    /// slot. Where the view stepped between the pass that drew and the one
+    /// that heard the press (a notch, a key), the press is that entry's, not
+    /// the one at its index now, and so is a right press, which is no press.
+    /// Where the list was replaced under it (a drill, a relist, a filter's
+    /// keystroke) or shortened past it, the press is lost. With no record of
+    /// the last pass it is this pass's entry's, and a run egui makes again
+    /// hears none of it. A press on a row's verb is the verb's, and the row
+    /// stays lit in that pass, so the verb it went to is still drawn. By the
+    /// index alone a press on a folder that a drill replaced would play the
+    /// track that came to stand there.
+    #[test]
+    fn model_rows_give_a_press_to_what_the_last_pass_drew_there() {
+        let mut model = Model::new(30);
+        let at = on_slot(0);
+        let _ = model.pass(Vec::new(), false);
+        let _ = model.pass(vec![moved(at)], false);
+        model.first = 2;
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], false);
+        assert_eq!(runs[0].shown.pressed, Some((at, 0)), "the view stepped two: the entry the last pass drew there");
+        assert_eq!((runs[0].stood[0].1, runs[0].stood[0].2), (2, Some(0)), "and the row's look says so, entry 2 in its slot now");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        model.first = 3;
+        let (runs, _) = model.pass(vec![button(at, Secondary, true)], false);
+        assert_eq!((runs[0].shown.context, runs[0].shown.pressed), (Some((at, 2)), None), "a right press: the entry drawn there, and no press");
+        let _ = model.pass(vec![button(at, Secondary, false)], false);
+
+        model.keys = (500..530).collect();
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], false);
+        assert_eq!((runs[0].shown.pressed, runs[0].stood[0].2), (None, None), "the list replaced: lost");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        model.keys.truncate(3);
+        model.first = 0;
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], false);
+        assert_eq!((runs[0].shown.pressed, runs[0].stood[0].2), (None, None), "the list shortened past the entry: lost");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        model.rig.ctx.data_mut(|d| d.remove::<Drawn>(Model::id().with("drawn")));
+        let second = on_slot(1);
+        let (runs, _) = model.pass(vec![moved(second), button(second, Primary, true)], false);
+        assert_eq!(runs[0].shown.pressed, Some((second, 1)), "no record: this pass's entry");
+        let _ = model.pass(vec![button(second, Primary, false)], false);
+
+        model.keys = (100..130).collect();
+        let _ = model.pass(vec![moved(at)], false);
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], true);
+        assert_eq!((runs[0].shown.pressed, runs[1].shown.pressed), (Some((at, 0)), None), "heard once, though egui ran the pass again");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        // The verb of slot 0, 2 in from its end: the pointer onto it, then
+        // its press.
+        let verb = pos2(slot_box(0).max.x - 12.0, at.y);
+        let _ = model.pass(vec![moved(verb)], false);
+        let (runs, _) = model.pass(Vec::new(), false);
+        assert_eq!(runs[0].lit(), [(0, 0)], "the row lit under its verb");
+        let (runs, _) = model.pass(vec![button(verb, Primary, true)], false);
+        assert_eq!((runs[0].verb, runs[0].shown.pressed), (Some((0, verb)), None), "the verb's press, not its row's");
+        assert_eq!(runs[0].lit(), [(0, 0)], "and its row lit in the pass that presses it");
+        let _ = model.pass(vec![button(verb, Primary, false)], false);
     }
 }
