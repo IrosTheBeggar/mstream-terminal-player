@@ -1015,7 +1015,6 @@ pub(crate) enum Icon {
     Folder,
     /// A filter's magnifier: a ring and its handle, stroked 1.4. The admin
     /// rooms' search box draws a 14-point one of its own ([`field_box`]).
-    #[allow(dead_code)] // used from commit 15
     Glass,
 }
 
@@ -2167,14 +2166,43 @@ pub(crate) fn field_beside(ui: &mut Ui, id: Id, label: &str, input: &Input, box_
 /// accent while a lit field is focused, bullets for a masked one, a
 /// composition underlined before the caret, and a steady 1-point caret
 /// while focused. The line is windowed so the caret stays in view, the
-/// window kept from pass to pass under `id` as a text field's is.
+/// window kept from pass to pass under `id` as a text field's is. Its look
+/// is [`field_look`] at [`FIELD_H`]: words of 14 points, 10 points in, and
+/// for a search box the admin rooms' 14-point magnifier, the words 30 in.
 pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -> Typed {
     let sense = if input.enabled { Sense::click() } else { Sense::hover() };
     let mut response = ui.interact(rect, id, sense);
     if input.enabled {
         response = response.on_hover_cursor(CursorIcon::Text);
     }
-    let hovered = input.enabled && response.hovered();
+    let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0 };
+    let caret = field_look(ui, id, rect, input, &style, response.hovered(), pal);
+    Typed { response, caret }
+}
+
+/// How a field's box is drawn at a size of its own ([`field_look`]).
+pub(crate) struct FieldStyle {
+    /// The words' size in the UI face; the monospace keeps its 12.5.
+    pub size: f32,
+    /// The room inside the edge before the words, and after them.
+    pub pad: f32,
+    /// A magnifier, `pad` in: its box's size, and how far in from the edge
+    /// the words start after it.
+    pub glass: Option<(f32, f32)>,
+    /// What the box keeps at its right inside the edge for a control of its
+    /// own (a clear), where that is more than `pad`: the words end there.
+    pub end: f32,
+}
+
+/// A field's box at `rect` as [`field_box`] draws it, at the size `style`
+/// gives, paint only: a face senses it through its own gate and says
+/// whether the pointer lights it (`hot`), the strong edge turning dim
+/// then. The magnifier, the placeholder dim while the line is empty, the
+/// value windowed to the caret and the steady caret stand as `style`
+/// puts them. The caret's foot while focused, where the host floats the
+/// input method's candidates.
+pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &FieldStyle, hot: bool, pal: &Pal) -> Option<Pos2> {
+    let hovered = input.enabled && hot;
     let focused = input.enabled && input.focused;
     let (fill, edge, ink) = if input.enabled {
         let edge = if hovered {
@@ -2191,25 +2219,20 @@ pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -
     ui.painter().rect_filled(rect, square(), fill);
     ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
 
-    let mut view = rect.shrink2(vec2(FIELD_PAD, 0.0));
-    if input.search {
-        // The canvas's 14-point magnifier: a ring r 4.2 at 6,6 and its
-        // handle to 12.5,12.5, stroked 1.4, the words 30 points in.
-        let o = pos2(rect.min.x + 10.0, rect.center().y - 7.0);
-        let stroke = Stroke::new(1.4, pal.dim);
-        ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
-        ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
-        view.min.x = rect.min.x + 30.0;
+    let mut view = rect.shrink2(vec2(style.pad, 0.0)).with_max_x(rect.max.x - style.pad.max(style.end));
+    if let Some((side, words_in)) = style.glass {
+        magnifier(ui, pos2(rect.min.x + style.pad, rect.center().y - side / 2.0), side, pal.dim);
+        view.min.x = rect.min.x + words_in;
     }
 
-    let font = if input.mono { mono(12.5) } else { body(14.0) };
+    let font = if input.mono { mono(12.5) } else { body(style.size) };
     let (line, caret_at, composing) = field_line(input);
     let clip = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
     // A line's first letter may reach left of where it stands (a "V", a
     // "W" or a quote in some faces, Tahoma's among them): where the line
     // starts at the view's edge, the clip leaves it half the box's padding,
     // so its ink is never cut there.
-    let reach = ui.painter().with_clip_rect(view.with_min_x(view.min.x - FIELD_PAD / 2.0).intersect(ui.clip_rect()));
+    let reach = ui.painter().with_clip_rect(view.with_min_x(view.min.x - style.pad / 2.0).intersect(ui.clip_rect()));
     if line.is_empty() && !input.placeholder.is_empty() {
         let galley = ui.painter().layout_no_wrap(input.placeholder.to_string(), font.clone(), pal.dim);
         reach.galley(pos2(view.min.x, rect.center().y - galley.size().y / 2.0), galley, pal.dim);
@@ -2242,14 +2265,27 @@ pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -
         reach.galley(origin, galley, ink);
     }
 
-    let caret = focused.then(|| {
+    focused.then(|| {
         let x = (origin.x + caret_x).round();
         let h = font.size + 5.0;
         let bar = Rect::from_min_size(pos2(x, rect.center().y - h / 2.0), vec2(1.0, h));
         ui.painter().rect_filled(bar, 0.0, pal.accent);
         pos2(x, bar.max.y)
-    });
-    Typed { response, caret }
+    })
+}
+
+/// The canvas's magnifier in `color` in its box `side` points square from
+/// `o`: the admin rooms' 14-point one, a ring of 4.2 at 6,6 and its handle
+/// to 12.5,12.5, stroked 1.4; in a smaller box the Library's 12-point
+/// [`Icon::Glass`], centred in it.
+fn magnifier(ui: &Ui, o: Pos2, side: f32, color: Color32) {
+    if side < 14.0 {
+        draw_icon(ui, o + Vec2::splat(side / 2.0), Icon::Glass, color);
+        return;
+    }
+    let stroke = Stroke::new(1.4, color);
+    ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+    ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
 }
 
 /// Where the first letter whole in view starts on a field's line scrolled
@@ -3946,7 +3982,15 @@ pub(crate) fn tall_button(ui: &Ui, id: Id, rect: Rect, label: &str, enabled: boo
     let acts = enabled && live;
     let response = ui.interact(rect, id, if acts { Sense::click() } else { Sense::hover() });
     let response = if acts { hand(response) } else { response };
-    let ink = match (enabled, acts && response.hovered()) {
+    tall_button_look(ui, rect, label, enabled, acts && response.hovered(), pal);
+    response
+}
+
+/// [`tall_button`]'s look at `rect`, paint only: a face senses it through
+/// its own gate and says whether the pointer lights it (`hot`), the frame,
+/// the words and the pointer heating to the hot accent then.
+pub(crate) fn tall_button_look(ui: &Ui, rect: Rect, label: &str, enabled: bool, hot: bool, pal: &Pal) {
+    let ink = match (enabled, hot) {
         (false, _) => pal.dim,
         (true, true) => pal.accent_hot,
         (true, false) => pal.accent,
@@ -3961,7 +4005,6 @@ pub(crate) fn tall_button(ui: &Ui, id: Id, rect: Rect, label: &str, enabled: boo
     if enabled {
         pointer(ui, pos2(drawn.max.x + 10.0 + 2.5, led_mid(ui, rect.center().y, &strong(TALL_SIZE), true)), ink);
     }
-    response
 }
 
 /// How many of a meter's `count` segments `permille` lights, as the cells
@@ -9231,6 +9274,259 @@ mod frame_pieces {
             let (drawn, font, color) = words_in(&out, "clear");
             assert_eq!((font, color), (body(12.5), ink), "hot {hot}");
             assert!(drawn.min.x == whole.min.x && (drawn.width() - w).abs() < 0.01, "on its target: {drawn:?} in {whole:?}");
+        }
+    }
+
+    // The field box and the tall primary as the kit drew them whole, before
+    // their looks came apart from their sensing.
+
+    fn field_box_whole(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -> Typed {
+        let sense = if input.enabled { Sense::click() } else { Sense::hover() };
+        let mut response = ui.interact(rect, id, sense);
+        if input.enabled {
+            response = response.on_hover_cursor(CursorIcon::Text);
+        }
+        let hovered = input.enabled && response.hovered();
+        let focused = input.enabled && input.focused;
+        let (fill, edge, ink) = if input.enabled {
+            let edge = if hovered {
+                pal.dim
+            } else if focused {
+                pal.accent
+            } else {
+                pal.edge_strong
+            };
+            (pal.ground, edge, if focused && input.lit { pal.accent } else { pal.text })
+        } else {
+            (pal.panel, pal.edge, pal.dim)
+        };
+        ui.painter().rect_filled(rect, square(), fill);
+        ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
+
+        let mut view = rect.shrink2(vec2(FIELD_PAD, 0.0));
+        if input.search {
+            let o = pos2(rect.min.x + 10.0, rect.center().y - 7.0);
+            let stroke = Stroke::new(1.4, pal.dim);
+            ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+            ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
+            view.min.x = rect.min.x + 30.0;
+        }
+
+        let font = if input.mono { mono(12.5) } else { body(14.0) };
+        let (line, caret_at, composing) = field_line(input);
+        let clip = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
+        let reach = ui.painter().with_clip_rect(view.with_min_x(view.min.x - FIELD_PAD / 2.0).intersect(ui.clip_rect()));
+        if line.is_empty() && !input.placeholder.is_empty() {
+            let galley = ui.painter().layout_no_wrap(input.placeholder.to_string(), font.clone(), pal.dim);
+            reach.galley(pos2(view.min.x, rect.center().y - galley.size().y / 2.0), galley, pal.dim);
+        }
+        let mut job = field_job(&line, composing, font.clone(), ink);
+        if !focused {
+            job.wrap = TextWrapping::truncate_at_width(view.width().max(1.0));
+        }
+        let galley = ui.painter().layout_job(job);
+        let caret_x = galley.pos_from_cursor(CCursor::new(caret_at)).min.x;
+        let memory = id.with("window");
+        let offset = if focused {
+            let last = ui.ctx().data(|d| d.get_temp::<f32>(memory)).unwrap_or(0.0);
+            let offset = scroll_to_caret(last, caret_x, galley.size().x, view.width());
+            ui.ctx().data_mut(|d| d.insert_temp(memory, offset));
+            offset
+        } else {
+            ui.ctx().data_mut(|d| d.remove::<f32>(memory));
+            0.0
+        };
+        let origin = pos2(view.min.x - offset, rect.center().y - galley.size().y / 2.0);
+        if offset > 0.0 {
+            let from = view.min.x + whole_glyph(&galley, offset) - offset;
+            clip.with_clip_rect(clip.clip_rect().with_min_x(from.max(clip.clip_rect().min.x))).galley(origin, galley, ink);
+        } else {
+            reach.galley(origin, galley, ink);
+        }
+
+        let caret = focused.then(|| {
+            let x = (origin.x + caret_x).round();
+            let h = font.size + 5.0;
+            let bar = Rect::from_min_size(pos2(x, rect.center().y - h / 2.0), vec2(1.0, h));
+            ui.painter().rect_filled(bar, 0.0, pal.accent);
+            pos2(x, bar.max.y)
+        });
+        Typed { response, caret }
+    }
+
+    fn tall_button_whole(ui: &Ui, id: Id, rect: Rect, label: &str, enabled: bool, live: bool, pal: &Pal) -> Response {
+        let acts = enabled && live;
+        let response = ui.interact(rect, id, if acts { Sense::click() } else { Sense::hover() });
+        let response = if acts { hand(response) } else { response };
+        let ink = match (enabled, acts && response.hovered()) {
+            (false, _) => pal.dim,
+            (true, true) => pal.accent_hot,
+            (true, false) => pal.accent,
+        };
+        ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, ink), StrokeKind::Inside);
+        let label = bare(label);
+        let words = caps_width(ui, label, TALL_SIZE);
+        let mark = if enabled { TALL_MARK } else { 0.0 };
+        let left = (rect.center().x - (words + mark) / 2.0).max(rect.min.x + 1.0);
+        let room = (rect.max.x - left - mark).max(1.0);
+        let drawn = caps(ui, pos2(left, rect.center().y), label, TALL_SIZE, ink, room, Align2::LEFT_CENTER);
+        if enabled {
+            pointer(ui, pos2(drawn.max.x + 10.0 + 2.5, led_mid(ui, rect.center().y, &strong(TALL_SIZE), true)), ink);
+        }
+        response
+    }
+
+    /// The field box draws every kind of field, at rest and under the
+    /// pointer, shape for shape as it did when its paint and its sensing
+    /// were one, with the same target, caret and cursor; and its look alone,
+    /// told whether the pointer lights it, draws that too and takes nothing.
+    /// A field's look at Files' 24 points, words of 13, stands its 12-point
+    /// magnifier 9 in and its words, its placeholder and its caret 27 in, the
+    /// caret 18 tall; its edge is strong at rest, dim under the pointer and
+    /// the accent's while focused; a long value is windowed to its caret
+    /// short of the clear the box keeps at its end, and cut with an ellipsis
+    /// there at rest. Without the twin a field of Admin's or the MP3 tab's
+    /// could move by a point when Files' came apart from it.
+    #[test]
+    fn a_field_look_at_24_pt_and_field_box_draws_what_it_drew() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let id = Id::new("probe-field-look");
+        let rect = Rect::from_min_size(pos2(20.5, 40.25), vec2(260.0, FIELD_H));
+        let long = "/Volumes/NAS/Field Recordings 2024/a very long folder name/track.flac";
+        let inputs = [
+            ("empty, with a placeholder", Input::new("", 0).placeholder("Search the library")),
+            ("a value at rest", Input::new("Field Recordings", 5)),
+            ("focused", Input::new("Field Recordings", 5).focused(true, "")),
+            ("long, focused at its end", Input::new(long, long.chars().count()).focused(true, "")),
+            ("long at rest, in the monospace", Input::new(long, 0).mono()),
+            ("searching", Input::new("cassini", 7).focused(true, "").search()),
+            ("searching, empty", Input::new("", 0).search().placeholder("filter")),
+            ("composing", Input::new("ab", 1).focused(true, "\u{304b}\u{306a}")),
+            ("masked", Input::new("secret", 6).focused(true, "").masked()),
+            ("lit", Input::new("track.flac", 3).focused(true, "").lit()),
+            ("disabled", Input::new("Field Recordings", 5).enabled(false)),
+        ];
+        for (what, input) in &inputs {
+            let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0 };
+            for hot in [false, true] {
+                let pointer = if hot { rect.center() } else { pos2(390.0, 190.0) };
+                let typed = RefCell::new(None);
+                let probe = |ui: &Ui, whole: bool| {
+                    let got = if whole { field_box_whole(ui, id, rect, input, pal) } else { field_box(ui, id, rect, input, pal) };
+                    *typed.borrow_mut() = Some((got.response.rect, got.caret));
+                };
+                // Once first, so the pass after it finds the pointer on it.
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| probe(ui, false));
+                let now = rig.pass(Vec::new(), &mut |ui| probe(ui, false));
+                let now_typed = typed.take();
+                let was = rig.pass(Vec::new(), &mut |ui| probe(ui, true));
+                assert!(now.shapes == was.shapes, "{what}, hot {hot}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                assert_eq!(now_typed, typed.take(), "{what}, hot {hot}: its target and its caret");
+                assert_eq!(now.platform_output.cursor_icon, was.platform_output.cursor_icon, "{what}, hot {hot}: its cursor");
+                let lit = hot && input.enabled;
+                let alone = rig.pass(Vec::new(), &mut |ui| {
+                    let _ = field_look(ui, id, rect, input, &style, lit, pal);
+                });
+                assert!(alone.shapes == now.shapes, "{what}, hot {hot}: the look alone: {:?} for {:?}", alone.shapes, now.shapes);
+                let alone = rig.pass(Vec::new(), &mut |ui| {
+                    let _ = field_look(ui, id, rect, input, &style, lit, pal);
+                });
+                assert!(rig.ctx.read_response(id).is_none() && alone.platform_output.cursor_icon == CursorIcon::Default, "{what}: the look takes nothing");
+            }
+        }
+
+        // Files' filter: 24 points tall, words of 13, the 12-point magnifier
+        // 9 in and the words 27, a clear kept at its end.
+        let files = FieldStyle { size: 13.0, pad: 9.0, glass: Some((12.0, 27.0)), end: 22.0 };
+        let field = Rect::from_min_max(pos2(20.0, 52.0), pos2(388.0, 76.0));
+        let (left, mid) = (field.min.x, field.center().y);
+        let look = |rig: &mut Rig, input: Input, hot: bool| {
+            let caret = Cell::new(None);
+            let out = rig.pass(Vec::new(), &mut |ui| caret.set(field_look(ui, id, field, &input, &files, hot, pal)));
+            (out, caret.get())
+        };
+        let edge = |out: &egui::FullOutput| {
+            out.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.rect == field && r.stroke.width == 1.0 => Some(r.stroke.color),
+                _ => None,
+            })
+        };
+
+        let (out, caret) = look(&mut rig, Input::new("", 0).focused(true, ""), false);
+        assert_eq!(caret, Some(pos2(left + 27.0, mid + 9.0)), "before a letter: the caret 27 in, its foot 9 under the middle");
+        let bar = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == pal.accent && r.rect == Rect::from_min_size(pos2(left + 27.0, mid - 9.0), vec2(1.0, 18.0))));
+        assert!(bar, "a steady caret 18 tall");
+        assert_eq!(edge(&out), Some(pal.accent), "the accent's edge while focused");
+        let o = pos2(left + 9.0, mid - 6.0);
+        let ring = out.shapes.iter().any(|c| match &c.shape {
+            Shape::Circle(ring) => (ring.center - (o + vec2(5.0, 5.0))).length() < 1e-3 && ring.radius == 3.5 && ring.stroke == Stroke::new(1.4, pal.dim),
+            _ => false,
+        });
+        assert!(ring, "the 12-point magnifier 9 in, dim");
+        assert!(!out.shapes.iter().any(|c| matches!(&c.shape, Shape::Text(t) if !t.galley.text().is_empty())), "no words before a letter");
+
+        let (out, caret) = look(&mut rig, Input::new("cassini v", 9).focused(true, ""), true);
+        let (words, font, ink) = words_in(&out, "cassini v");
+        assert_eq!((words.min.x, font, ink), (left + 27.0, body(13.0), pal.text), "the value 27 in, in words of 13");
+        assert!(caret.is_some_and(|foot| foot.x >= words.max.x - 0.5 && foot.y == mid + 9.0), "the caret after it: {caret:?} {words:?}");
+        assert_eq!(edge(&out), Some(pal.dim), "the pointer's edge wins, as field_box's does");
+
+        for (hot, ink) in [(false, pal.edge_strong), (true, pal.dim)] {
+            let (out, caret) = look(&mut rig, Input::new("", 0).placeholder("filter"), hot);
+            let (words, font, color) = words_in(&out, "filter");
+            assert_eq!((words.min.x, font, color, caret), (left + 27.0, body(13.0), pal.dim, None), "hot {hot}: the placeholder dim, 27 in");
+            assert_eq!(edge(&out), Some(ink), "hot {hot}: its edge");
+        }
+
+        let end = field.max.x - 22.0;
+        let (out, caret) = look(&mut rig, Input::new(long, long.chars().count()).focused(true, ""), false);
+        let foot = caret.expect("focused");
+        assert!(foot.x <= end && foot.x > end - 4.0, "the caret windowed into view short of the clear: {foot:?}");
+        let clip = out.shapes.iter().find_map(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == long).then_some(c.clip_rect));
+        assert_eq!(clip.map(|clip| clip.max.x), Some(end), "the value clipped where the clear begins");
+        let (out, _) = look(&mut rig, Input::new(long, 0), false);
+        let cut = out.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if t.galley.text().starts_with("/Volumes") => Some(t.galley.size().x),
+            _ => None,
+        });
+        assert!(cut.is_some_and(|w| w <= end - (left + 27.0) + 0.5), "at rest cut with an ellipsis before the clear: {cut:?}");
+    }
+
+    /// The tall primary draws, enabled or not, live or not, at rest and under
+    /// the pointer, shape for shape as it did when its paint and its press
+    /// were one, on the same target with the same hand; and its look alone,
+    /// told whether the pointer lights it, draws that too and takes nothing.
+    /// Without the twin Try again and Add a server in Files' egui face, which
+    /// sense through the frame's gate, could part from every page's primary
+    /// by a shade.
+    #[test]
+    fn the_tall_buttons_look_apart_from_its_press_draws_what_it_drew() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let id = Id::new("probe-tall-look");
+        let rect = Rect::from_min_size(pos2(30.5, 40.25), vec2(180.0, TALL_H));
+        let label = "Try again";
+        for (enabled, live) in [(true, true), (false, true), (true, false)] {
+            let mut drawn = Vec::new();
+            for hot in [false, true] {
+                let pointer = if hot { rect.center() } else { pos2(390.0, 190.0) };
+                let target = Cell::new(Rect::NOTHING);
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| target.set(tall_button(ui, id, rect, label, enabled, live, pal).rect));
+                let now = rig.pass(Vec::new(), &mut |ui| target.set(tall_button(ui, id, rect, label, enabled, live, pal).rect));
+                let on = target.get();
+                let was = rig.pass(Vec::new(), &mut |ui| target.set(tall_button_whole(ui, id, rect, label, enabled, live, pal).rect));
+                let what = format!("enabled {enabled}, live {live}, hot {hot}");
+                assert!(now.shapes == was.shapes, "{what}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                let acts = enabled && live && hot;
+                assert_eq!((on, hand_in(&now), hand_in(&was)), (target.get(), acts, acts), "{what}: its target and its hand");
+                let alone = rig.pass(Vec::new(), &mut |ui| tall_button_look(ui, rect, label, enabled, acts, pal));
+                assert!(alone.shapes == now.shapes, "{what}: the look alone: {:?} for {:?}", alone.shapes, now.shapes);
+                let alone = rig.pass(Vec::new(), &mut |ui| tall_button_look(ui, rect, label, enabled, acts, pal));
+                assert!(rig.ctx.read_response(id).is_none() && !hand_in(&alone), "{what}: the look takes nothing");
+                drawn.push(now.shapes);
+            }
+            assert_eq!(drawn[0] != drawn[1], enabled && live, "enabled {enabled}, live {live}: the pointer lights it only where it acts");
         }
     }
 
