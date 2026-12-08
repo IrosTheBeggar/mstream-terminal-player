@@ -6814,6 +6814,76 @@ mod tests {
         assert!(rows[6].trim().is_empty(), "and nothing under it: {:?}", rows[6]);
     }
 
+    /// While a folder lists, line one counts nothing (Q-S2-4): a drill
+    /// empties the pane before its reply, and "0 items" said the folder was
+    /// empty. The own server's line, the door's and a peer's crumb each
+    /// draw no count until the listing lands — the own server's crumb
+    /// running to where the count would have ended, one cell in, and cut
+    /// there — nor "n of m" with the filter opened meanwhile; then the
+    /// count is back. Guards a folder read as empty while its rows are on
+    /// the way. Files' egui face reads the same count.
+    #[test]
+    fn while_a_folder_lists_line_one_counts_nothing_in_either_face() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let one = discover::plural("gui.files.items", 1);
+        // Line one, in the room's columns.
+        let line_one = |gui: &mut Gui| {
+            let rows = draw(gui);
+            let c = gui.room_rect();
+            rows[2].chars().skip(usize::from(c.x)).take(usize::from(c.width)).collect::<String>()
+        };
+        // A press on the folder at `row`: Files lists it.
+        let drill = |gui: &mut Gui, row: usize| {
+            gui.act(Act::PaneRow(List::Files, row, RowVerb::Open));
+            assert!(gui.app.files.loading && gui.app.files.entries.is_empty(), "the folder lists");
+        };
+        // Its listing lands: one folder under `..`.
+        let land = |gui: &mut Gui| {
+            let path = format!("/{}", gui.app.path);
+            let listing = DirListing { path, directories: vec![DirEntry { name: "Drift".into() }], files: vec![] };
+            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            gui.pend(effects);
+        };
+
+        // The own server's line at 47 cells, into a folder whose crumb is cut.
+        let long = "music/The Long Way Round, Recorded Live at the Harbour";
+        let mut gui = browsing_gui();
+        gui.queue_open = true;
+        gui.app.path = "music".into();
+        gui.app.files.set(vec![Entry::Parent, Entry::Dir { label: "The Long Way Round".into(), path: long.into() }]);
+        drill(&mut gui, 1);
+        let line = line_one(&mut gui);
+        let crumb = clip_lead(&format!("Files {} {long}", forward_glyph()), 44);
+        assert_eq!(line.trim_end(), format!("{} {crumb}", back_glyph()), "no count, the crumb cut one cell in");
+        assert_eq!(crate::kit::width(line.trim_end()), 46);
+        gui.act(Act::BarFilter);
+        assert!(!line_one(&mut gui).contains(" of "), "nor n of m with the filter open");
+        gui.act(Act::BarClear);
+        land(&mut gui);
+        assert!(line_one(&mut gui).trim_end().ends_with(&one), "the listing landed: the count is back");
+
+        // The door's line.
+        let mut gui = ytdl_here::tests::files_gui(1);
+        drill(&mut gui, 1);
+        let line = line_one(&mut gui);
+        assert!(line.contains(&*t!("gui.ytdl.door")) && !line.contains("item"), "the door's line, no count: {line:?}");
+        land(&mut gui);
+        let line = line_one(&mut gui);
+        assert!(line.contains(&*t!("gui.ytdl.door")) && line.trim_end().ends_with(&one), "the count is back: {line:?}");
+
+        // A peer's crumb.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.session.peer = Some(("Friend".into(), 7));
+        gui.app.path = "music".into();
+        drill(&mut gui, 1);
+        let line = line_one(&mut gui);
+        assert!(line.contains("music/Ambient \u{b7} read-only") && !line.contains("item"), "a peer's, no count: {line:?}");
+        land(&mut gui);
+        assert!(line_one(&mut gui).trim_end().ends_with(&one), "the count is back");
+    }
+
     #[test]
     fn a_drill_lets_go_of_the_filter() {
         // Clause 24: a filter describes the list it was typed against.

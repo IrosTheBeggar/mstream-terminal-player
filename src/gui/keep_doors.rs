@@ -468,10 +468,10 @@ impl<'a> Head<'a> {
     /// A connected server's Files crumb (§4.5): back ◂ and a space where
     /// `back` has somewhere to go (not at a one-library server's top), then
     /// `prefix` ("Files ▸ ") and the path — at `/` the room's name alone —
-    /// then `tail` (" · read-only"), the count at the right. Short, the
-    /// prefix goes and back stays.
+    /// then `tail` (" · read-only"), the count at the right (none while the
+    /// folder lists). Short, the prefix goes and back stays.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn crumb(width: u16, back: bool, prefix: &str, path: &'a str, files: &'a str, tail: &str, count: &str, spot: u16) -> Head<'a> {
+    pub(super) fn crumb(width: u16, back: bool, prefix: &str, path: &'a str, files: &'a str, tail: &str, count: Option<&str>, spot: u16) -> Head<'a> {
         let back = if back { 2 } else { 0 };
         let at_top = path.is_empty();
         Head {
@@ -480,7 +480,7 @@ impl<'a> Head<'a> {
             subject: if at_top { Subject::Title(files) } else { Subject::Path(path) },
             credit: None,
             tail: cells(tail),
-            count: cells(count),
+            count: count.map_or(0, cells),
             inline: false,
             pager: 0,
             spot,
@@ -1601,8 +1601,8 @@ mod tests {
                     ("album page", Head::album_page(width, &albums, "Borrowed Tapes", Some("Boukmanflow"), &items, spot), "Borrowed Tapes"),
                     ("from the artist", Head::album_page(width, "◂ Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"), &items, spot), "Borrowed Tapes"),
                     ("artist's wall", Head::artist_wall(width, &artists, "▸ ", "Boukmanflow", Some(&count), 8, spot), "Boukmanflow"),
-                    ("Files", Head::crumb(width, true, &prefix, "peerlib/Boukmanflow", &files, &tail, &items, spot), "peerlib/Boukmanflow"),
-                    ("Files deeper", Head::crumb(width, true, &prefix, deep, &files, &tail, &items, spot), "/Borrowed Tapes"),
+                    ("Files", Head::crumb(width, true, &prefix, "peerlib/Boukmanflow", &files, &tail, Some(items.as_str()), spot), "peerlib/Boukmanflow"),
+                    ("Files deeper", Head::crumb(width, true, &prefix, deep, &files, &tail, Some(items.as_str()), spot), "/Borrowed Tapes"),
                 ];
                 for (what, head, whole) in lines {
                     let plan = if what == "from the artist" { album(&head, true) } else { super::fit(&head) };

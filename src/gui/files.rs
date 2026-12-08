@@ -136,6 +136,18 @@ pub(super) fn has_back(gui: &Gui) -> bool {
     gui.app.files_has_back()
 }
 
+/// Files' count on line one (browser-top-bar clause 3): its items, or "n of
+/// m" while a filter narrows them — and none while a folder lists, since a
+/// drill empties the pane before its reply and "0 items" said the folder
+/// was empty (Q-S2-4). Every Files line one reads it: the own server's, the
+/// door's and a peer's crumb.
+pub(super) fn count(gui: &Gui) -> Option<String> {
+    if gui.app.files.loading {
+        return None;
+    }
+    Some(bar_count(gui, discover::plural("gui.files.items", gui.app.files.counts().1 as u64)))
+}
+
 /// The Files room's bar: line 1 the crumb row it always was — back ◂, the
 /// path, the honest count — line 2 the shared controls.
 fn draw_bar(frame: &mut Frame, gui: &mut Gui, content: Rect) {
@@ -146,14 +158,22 @@ fn draw_bar(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         return;
     }
     let y = content.y;
-    let count = bar_count(gui, discover::plural("gui.files.items", gui.app.files.counts().1 as u64));
+    let count = count(gui);
     if gui.app.session.peer.is_some() {
-        draw_peer_crumb(frame, gui, content, &count);
+        draw_peer_crumb(frame, gui, content, count.as_deref());
         draw_bar_controls(frame, gui, content, content.y + 1);
         return;
     }
-    let count_x = right_at(content, &count);
-    put(frame, count_x, y, &count, dim());
+    // The crumb ends two cells before the count; with none while the
+    // folder lists, where the count would have ended.
+    let end = match &count {
+        Some(count) => {
+            let count_x = right_at(content, count);
+            put(frame, count_x, y, count, dim());
+            count_x.saturating_sub(2)
+        }
+        None => right_at(content, ""),
+    };
 
     let forward_glyph = forward_glyph();
     let mut x = content.x;
@@ -165,19 +185,19 @@ fn draw_bar(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     } else {
         format!("{} {} {}", t!("gui.nav.files"), forward_glyph, gui.app.path)
     };
-    put(frame, x, y, &clip_lead(&crumb, count_x.saturating_sub(x + 2) as usize), dim());
+    put(frame, x, y, &clip_lead(&crumb, end.saturating_sub(x) as usize), dim());
 
     draw_bar_controls(frame, gui, content, content.y + 1);
 }
 
 /// A connected server's crumb line (contract clause 26: a peer is read-only,
 /// and the crumb says so; keep-a-copy spec §4.5, §4.11): back ◂ where it
-/// has somewhere to go ([`has_back`]),
-/// "Files ▸ {path} · read-only", the key word or the open folder's copy
-/// state 3 cells after, the count at the right — giving way as §4.1.4 says,
-/// " · read-only" first and the path by whole leading segments, so the
-/// folder you are in is always on screen.
-fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: &str) {
+/// has somewhere to go ([`has_back`]), "Files ▸ {path} · read-only", the
+/// key word or the open folder's copy state 3 cells after, the count at
+/// the right ([`count`]: none while the folder lists) — giving way as
+/// §4.1.4 says, " · read-only" first and the path by whole leading
+/// segments, so the folder you are in is always on screen.
+fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: Option<&str>) {
     let y = content.y;
     let cells = |text: &str| crate::kit::width(text) as u16;
     let path = gui.app.path.clone();
@@ -204,7 +224,7 @@ fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: &str)
         put(frame, x, y, &tail, dim());
         x += cells(&tail);
     }
-    if plan.count {
+    if let Some(count) = count.filter(|_| plan.count) {
         put(frame, right_at(content, count), y, count, dim());
     }
     if let Some(shown) = spot.shown.filter(|_| plan.spot) {

@@ -423,10 +423,11 @@ pub(crate) fn door_spot(gui: &Gui) -> Option<SpotWords> {
 
 /// Line one of the Files bar with the door (F1, Row 2): back ◂, the crumb,
 /// the spot's word three cells after it ([`door_spot`]), the count at the
-/// right. Short of room the count goes first, then the crumb clips from
-/// the left, then the word — `y` still works. Under a modal or a popup the
-/// line stands as it was, its word at rest with no press. False where the
-/// door is absent or gave way: the bar draws its own line one.
+/// right (none while the folder lists). Short of room the count goes
+/// first, then the crumb clips from the left, then the word — `y` still
+/// works. Under a modal or a popup the line stands as it was, its word at
+/// rest with no press. False where the door is absent or gave way: the bar
+/// draws its own line one.
 pub(super) fn draw_line(frame: &mut Frame, gui: &mut Gui, content: Rect) -> bool {
     let Some(SpotWords { words, tone, ticked, act }) = door_spot(gui) else {
         return false;
@@ -438,23 +439,28 @@ pub(super) fn draw_line(frame: &mut Frame, gui: &mut Gui, content: Rect) -> bool
         SpotTone::Ok => Style::default().fg(th().ok),
         SpotTone::Gold => Style::default().fg(th().gold),
     };
-    let count = super::bar_count(gui, super::discover::plural("gui.files.items", gui.app.files.counts().1 as u64));
-    let count_x = super::right_at(content, &count);
+    // The count and where it starts; none while the folder lists.
+    let count = super::files::count(gui).map(|count| (super::right_at(content, &count), count));
     // The crumb starts past the back ◂ (a folder below a root has one).
     let x = content.x + 2;
     let crumb = format!("{} {} {}", t!("gui.nav.files"), super::forward_glyph(), gui.app.path);
     let word_w = width(&word) as u16;
     let after = x + width(&crumb) as u16 + SPOT_GAP;
-    let (shown, word_x) = if after + word_w + 2 <= count_x {
-        put(frame, count_x, y, &count, dim());
-        (crumb, after)
-    } else {
-        let word_x = after.min(super::right_at(content, &word));
-        let budget = usize::from(word_x.saturating_sub(x + SPOT_GAP));
-        if budget < CRUMB_FLOOR.min(width(&crumb)) {
-            return false;
+    let (shown, word_x) = match count {
+        Some((count_x, count)) if after + word_w + 2 <= count_x => {
+            put(frame, count_x, y, &count, dim());
+            (crumb, after)
         }
-        (super::clip_lead(&crumb, budget), word_x)
+        // The count gone, or none to give: the word ends one cell in at
+        // the latest, and the crumb gives way from its left.
+        _ => {
+            let word_x = after.min(super::right_at(content, &word));
+            let budget = usize::from(word_x.saturating_sub(x + SPOT_GAP));
+            if budget < CRUMB_FLOOR.min(width(&crumb)) {
+                return false;
+            }
+            (super::clip_lead(&crumb, budget), word_x)
+        }
     };
     super::draw_bar_back(frame, gui, content.x, y);
     put(frame, x, y, &shown, dim());
