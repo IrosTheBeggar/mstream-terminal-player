@@ -966,8 +966,19 @@ pub(crate) fn pointer(ui: &Ui, at: Pos2, color: Color32) {
     ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
+/// The step between a crumb's places, its 7 by 8 box centred on `at`: a
+/// solid triangle 3.5 by 6 pointing right (`M1.5 1l3.5 3-3.5 3z`, the
+/// Library canvas's), smaller than [`pointer`]'s.
+#[allow(dead_code)] // used from commit 15
+pub(crate) fn small_pointer(ui: &Ui, at: Pos2, color: Color32) {
+    let o = at - vec2(3.5, 4.0);
+    let points = vec![o + vec2(1.5, 1.0), o + vec2(5.0, 4.0), o + vec2(1.5, 7.0)];
+    ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
 /// The canvas's small icons, drawn in 12 points with 1.6-point strokes or
-/// in filled dots.
+/// in filled dots; the Library's own in their boards' boxes, some of 10
+/// points, and their strokes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
     /// A window's close: the cross.
@@ -985,13 +996,36 @@ pub(crate) enum Icon {
     More,
     /// A row's grip, to drag it by: six dots, two by three, the cells' "≡".
     Grip,
+    /// Back: a chevron pointing left in a 10-point box, stroked 1.5.
+    #[allow(dead_code)] // used from commit 15
+    Back,
+    /// Play now, and line two's play: a solid triangle in a 10-point box,
+    /// not the transport's play mark.
+    #[allow(dead_code)] // used from commit 15
+    Play,
+    /// Add next: a double chevron pointing right, stroked 1.5.
+    #[allow(dead_code)] // used from commit 16
+    AddNext,
+    /// Queue all: a plus in a 10-point box, stroked 1.5; `Add` is the
+    /// 12-point one.
+    #[allow(dead_code)] // used from commit 15
+    AddAll,
+    /// A folder's outline, stroked 1.3.
+    #[allow(dead_code)] // used from commit 16
+    Folder,
+    /// A filter's magnifier: a ring and its handle, stroked 1.4. The admin
+    /// rooms' search box draws a 14-point one of its own ([`field_box`]).
+    #[allow(dead_code)] // used from commit 15
+    Glass,
 }
 
 /// `icon` in `color`, centred on `at`.
 fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
-    // The canvas's 12-point boxes, their paths verbatim.
+    // The canvas's 12-point boxes, their paths verbatim; the Library's
+    // 10-point ones (`q`) about the same middle.
     let o = at - vec2(6.0, 6.0);
     let p = |x: f32, y: f32| o + vec2(x, y);
+    let q = |x: f32, y: f32| at + vec2(x - 5.0, y - 5.0);
     let stroke = Stroke::new(1.6, color);
     let painter = ui.painter();
     match icon {
@@ -1030,6 +1064,37 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
                     painter.circle_filled(p(x + 1.0, y), 1.1, color);
                 }
             }
+        }
+        // M6.5 1.5L3 5l3.5 3.5, in 10.
+        Icon::Back => {
+            painter.add(Shape::line(vec![q(6.5, 1.5), q(3.0, 5.0), q(6.5, 8.5)], Stroke::new(1.5, color)));
+        }
+        // M2.5 1.5l6 3.5-6 3.5z, in 10.
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(vec![q(2.5, 1.5), q(8.5, 5.0), q(2.5, 8.5)], color, Stroke::NONE));
+        }
+        // M2.5 2.5L6 6l-3.5 3.5M6.5 2.5L10 6l-3.5 3.5.
+        Icon::AddNext => {
+            let stroke = Stroke::new(1.5, color);
+            painter.add(Shape::line(vec![p(2.5, 2.5), p(6.0, 6.0), p(2.5, 9.5)], stroke));
+            painter.add(Shape::line(vec![p(6.5, 2.5), p(10.0, 6.0), p(6.5, 9.5)], stroke));
+        }
+        // M5 1v8M1 5h8, in 10.
+        Icon::AddAll => {
+            let stroke = Stroke::new(1.5, color);
+            painter.line_segment([q(5.0, 1.0), q(5.0, 9.0)], stroke);
+            painter.line_segment([q(1.0, 5.0), q(9.0, 5.0)], stroke);
+        }
+        // M1.5 3h3.4l1.2 1.4h4.4v5.6h-9z.
+        Icon::Folder => {
+            let points = vec![p(1.5, 3.0), p(4.9, 3.0), p(6.1, 4.4), p(10.5, 4.4), p(10.5, 10.0), p(1.5, 10.0)];
+            painter.add(Shape::closed_line(points, Stroke::new(1.3, color)));
+        }
+        // A ring of 3.5 at 5,5 and M7.7 7.7l3 3.
+        Icon::Glass => {
+            let stroke = Stroke::new(1.4, color);
+            painter.circle_stroke(p(5.0, 5.0), 3.5, stroke);
+            painter.line_segment([p(7.7, 7.7), p(10.7, 10.7)], stroke);
         }
     }
 }
@@ -4639,15 +4704,30 @@ pub(crate) enum Mark {
 /// `mark` in `color`, centred on `at`: the solid ones filled, repeat's and
 /// shuffle's arrows in 1.6-point strokes.
 pub(crate) fn mark(ui: &Ui, at: Pos2, mark: Mark, color: Color32) {
-    let k = 14.0 / 16.0;
-    let o = at - vec2(7.0, 7.0);
+    mark_in(ui, at, mark, 14.0, 1.6, color);
+}
+
+/// [`mark`] at `size` points from the same 16-unit paths, its strokes
+/// scaled with them, 1.6 for every 16 points: line two's shuffle at 12 is
+/// stroked 1.2, as the board strokes it. The transport's marks keep their
+/// 1.6 at 14.
+#[allow(dead_code)] // used from commit 15
+pub(crate) fn mark_sized(ui: &Ui, at: Pos2, mark: Mark, size: f32, color: Color32) {
+    mark_in(ui, at, mark, size, 1.6 * size / 16.0, color);
+}
+
+/// `mark` in `color` in a box `size` points square centred on `at`, its
+/// arrows in `weight`-point strokes.
+fn mark_in(ui: &Ui, at: Pos2, mark: Mark, size: f32, weight: f32, color: Color32) {
+    let k = size / 16.0;
+    let o = at - vec2(size / 2.0, size / 2.0);
     let p = |x: f32, y: f32| o + vec2(x, y) * k;
     let painter = ui.painter();
     let solid = |points: Vec<Pos2>| {
         painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
     };
     let bar = |x: f32, w: f32| painter.rect_filled(Rect::from_min_max(p(x, 3.0), p(x + w, 13.0)), CornerRadius::ZERO, color);
-    let stroke = Stroke::new(1.6, color);
+    let stroke = Stroke::new(weight, color);
     let path = |points: Vec<Pos2>| {
         painter.add(Shape::line(points, stroke));
     };
@@ -8874,6 +8954,96 @@ mod frame_pieces {
                 assert!((span.center() - mid).length() < 0.01, "{icon:?} at the slot's middle: {span:?}");
             }
         }
+    }
+
+    /// What a pass inked, shape by shape: the box its points span (a ring's
+    /// whole circle), the width it is stroked in or none for a fill, and its
+    /// ink.
+    fn inked(out: &egui::FullOutput) -> Vec<(Rect, Option<f32>, Color32)> {
+        let solid = |mode: &egui::epaint::ColorMode| match mode {
+            egui::epaint::ColorMode::Solid(color) => *color,
+            _ => panic!("a path in one ink"),
+        };
+        out.shapes
+            .iter()
+            .map(|c| match &c.shape {
+                Shape::LineSegment { points, stroke } => (Rect::from_two_pos(points[0], points[1]), Some(stroke.width), stroke.color),
+                Shape::Path(path) if path.fill == Color32::TRANSPARENT => (Rect::from_points(&path.points), Some(path.stroke.width), solid(&path.stroke.color)),
+                Shape::Path(path) => (Rect::from_points(&path.points), None, path.fill),
+                Shape::Circle(ring) => (Rect::from_center_size(ring.center, Vec2::splat(2.0 * ring.radius)), Some(ring.stroke.width), ring.stroke.color),
+                Shape::Rect(r) => (r.rect, None, r.fill),
+                other => panic!("no mark's shape: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Whether two boxes are one, to a rounding.
+    fn same_box(a: Rect, b: Rect) -> bool {
+        (a.min - b.min).length() < 1e-3 && (a.max - b.max).length() < 1e-3
+    }
+
+    /// The Library's icons ink their boards' paths about the middle of their
+    /// boxes, inside them, each in its board's stroke: back's chevron and
+    /// play's solid triangle in 10 points, add next's double chevron in 12,
+    /// queue all's plus in 10 (the 12-point add stays the top bar's), the
+    /// folder's outline in 12 and the filter's magnifier in 12; at rest in
+    /// their tone, under the pointer in the text colour. A mark at a size
+    /// scales its strokes with its paths: shuffle at line two's 12 points is
+    /// stroked 1.2 and stays in its box, and every mark at 14 draws the
+    /// transport's paths, whose own keep their 1.6. The crumb's step is a
+    /// triangle 3.5 by 6, smaller than the pointer's 6 by 8. In the
+    /// transport's stroke a mark at 12 weighs a third over the board's.
+    #[test]
+    fn the_new_icons_and_marks_ink_inside_their_boxes_as_the_boards_draw_them() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let at = pos2(100.0, 50.0);
+        let slot = Rect::from_center_size(at, Vec2::splat(20.0));
+        let span = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        // Each icon, its box, and its board's pieces in that box: what each
+        // spans, and its stroke, or none for a fill.
+        let icons = [
+            (Icon::Back, 10.0, vec![(span(3.0, 1.5, 6.5, 8.5), Some(1.5))]),
+            (Icon::Play, 10.0, vec![(span(2.5, 1.5, 8.5, 8.5), None)]),
+            (Icon::AddNext, 12.0, vec![(span(2.5, 2.5, 6.0, 9.5), Some(1.5)), (span(6.5, 2.5, 10.0, 9.5), Some(1.5))]),
+            (Icon::AddAll, 10.0, vec![(span(5.0, 1.0, 5.0, 9.0), Some(1.5)), (span(1.0, 5.0, 9.0, 5.0), Some(1.5))]),
+            (Icon::Folder, 12.0, vec![(span(1.5, 3.0, 10.5, 10.0), Some(1.3))]),
+            (Icon::Glass, 12.0, vec![(span(1.5, 1.5, 8.5, 8.5), Some(1.4)), (span(7.7, 7.7, 10.7, 10.7), Some(1.4))]),
+        ];
+        for (icon, side, pieces) in icons {
+            let corner = (at - Vec2::splat(side / 2.0)).to_vec2();
+            let out = rig.pass(Vec::new(), &mut |ui| icon_look(ui, slot, icon, pal.dim, false, &pal));
+            let drawn = inked(&out);
+            assert_eq!(drawn.len(), pieces.len(), "{icon:?}: {drawn:?}");
+            for (got, (want, stroke)) in drawn.iter().zip(pieces) {
+                let want = want.translate(corner);
+                assert!(same_box(got.0, want) && got.1 == stroke && got.2 == pal.dim, "{icon:?}: {got:?} for {want:?} stroked {stroke:?}");
+            }
+            let ink = out.shapes.iter().map(|c| c.shape.visual_bounding_rect()).fold(Rect::NOTHING, |a, b| a.union(b));
+            assert!(Rect::from_center_size(at, Vec2::splat(side)).contains_rect(ink), "{icon:?} inside its {side}-point box: {ink:?}");
+            let hot = rig.pass(Vec::new(), &mut |ui| icon_look(ui, slot, icon, pal.dim, true, &pal));
+            assert!(inked(&hot).iter().all(|got| got.2 == pal.text), "{icon:?} in the text colour under the pointer");
+        }
+
+        let small = rig.pass(Vec::new(), &mut |ui| mark_sized(ui, at, Mark::Shuffle, 12.0, pal.dim));
+        let strokes: Vec<f32> = inked(&small).iter().filter_map(|got| got.1).collect();
+        assert!(!strokes.is_empty() && strokes.iter().all(|w| (w - 1.2).abs() < 1e-6), "shuffle at 12 stroked 1.2: {strokes:?}");
+        let ink = small.shapes.iter().map(|c| c.shape.visual_bounding_rect()).fold(Rect::NOTHING, |a, b| a.union(b));
+        assert!(Rect::from_center_size(at, Vec2::splat(12.0)).contains_rect(ink), "in its 12 points: {ink:?}");
+        for mark in [Mark::Prev, Mark::Next, Mark::Play, Mark::Pause, Mark::Repeat, Mark::Shuffle] {
+            let transport = inked(&rig.pass(Vec::new(), &mut |ui| self::mark(ui, at, mark, pal.dim)));
+            let sized = inked(&rig.pass(Vec::new(), &mut |ui| mark_sized(ui, at, mark, 14.0, pal.dim)));
+            let paths = |drawn: &[(Rect, Option<f32>, Color32)]| drawn.iter().map(|got| got.0).collect::<Vec<_>>();
+            assert_eq!(paths(&transport), paths(&sized), "{mark:?}: at 14 the transport's paths");
+            assert!(transport.iter().all(|got| got.1.is_none_or(|w| w == 1.6)), "{mark:?}: the transport's keep 1.6");
+            assert!(sized.iter().all(|got| got.1.is_none_or(|w| (w - 1.4).abs() < 1e-6)), "{mark:?}: 1.6 for every 16 points");
+        }
+
+        let step = inked(&rig.pass(Vec::new(), &mut |ui| small_pointer(ui, at, pal.dim)));
+        let want = Rect::from_min_max(at + vec2(-2.0, -3.0), at + vec2(1.5, 3.0));
+        assert!(step.len() == 1 && same_box(step[0].0, want) && step[0].1.is_none() && step[0].2 == pal.dim, "a solid 3.5 by 6: {step:?}");
+        let pick = inked(&rig.pass(Vec::new(), &mut |ui| pointer(ui, at, pal.dim)));
+        assert_eq!(pick[0].0.size(), vec2(6.0, 8.0), "the pointer's 6 by 8");
     }
 
     /// Every rect a pass filled, in order, with its corners and its colour;
