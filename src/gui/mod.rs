@@ -1410,9 +1410,11 @@ impl Gui {
                 let before = self.files_place();
                 self.forward(Action::Back);
                 // A climb restores the row it came through: bring it into
-                // view, as a held cursor must be (Q-S2-2).
+                // view, as a held cursor must be (Q-S2-2), and shut the
+                // filter's prompt, typed against the folder left (Q-S2-5).
                 if self.browse_tab() == Tab::Files && self.files_place() != before {
                     self.files_view.reveal = true;
+                    self.app.filtering = false;
                 }
             }
             Act::BarFilter => {
@@ -1443,9 +1445,20 @@ impl Gui {
                 self.pend(effects);
             }
             Act::PaneRow(list, i, verb) => {
+                let before = self.files_place();
                 self.aim(list, i);
                 match verb {
-                    RowVerb::Open => self.forward_capturing(Action::Activate),
+                    RowVerb::Open => {
+                        self.forward_capturing(Action::Activate);
+                        // A drill or a climb by the pointer shuts the
+                        // filter's prompt, typed against the folder left
+                        // (browser-top-bar clause 24; Q-S2-5): by keys Enter
+                        // is the prompt's own first. A track plays and
+                        // leaves it be.
+                        if list == List::Files && self.files_place() != before {
+                            self.app.filtering = false;
+                        }
+                    }
                     RowVerb::Queue => self.forward(Action::AddToQueue),
                     RowVerb::Next => self.forward(Action::AddNext),
                     RowVerb::Now => self.forward(Action::PlayNow),
@@ -6681,6 +6694,68 @@ mod tests {
         assert_eq!(gui.app.path, "music", "h at the browse root goes nowhere");
         draw(&mut gui);
         assert_eq!(gui.files_view.scroll, 15, "and nothing scrolls");
+    }
+
+    /// A drill or a climb by the pointer shuts the filter's prompt
+    /// (Q-S2-5, browser-top-bar clause 24): with the prompt open, a press
+    /// on a folder, on `..` and on ◂ each leave it shut, its value gone and
+    /// line two at rest; a press on a track plays and leaves the prompt as
+    /// it was. Guards the next `p`, `a` or `h` typed into a prompt left
+    /// open, empty, on a listing it was never typed against.
+    #[test]
+    fn a_drill_or_a_climb_by_the_pointer_closes_the_filters_prompt() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let typing = |gui: &mut Gui, text: &str| {
+            gui.act(Act::BarFilter);
+            for c in text.chars() {
+                handle_key(gui, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            }
+            assert!(gui.app.filtering && gui.app.files.filter == text, "the prompt open on {text:?}");
+        };
+        let shut = |gui: &mut Gui, how: &str| {
+            assert!(!gui.app.filtering, "{how}: the prompt shut");
+            assert!(gui.app.files.filter.is_empty(), "{how}: its value gone");
+            let line_two: String = draw(gui)[3].chars().skip(17).collect();
+            assert!(line_two.starts_with("/ filter"), "{how}: line two at rest: {line_two:?}");
+        };
+        // A press on the row that reads `label`.
+        let open = |gui: &mut Gui, label: &str| {
+            let at = gui.app.files.entries.iter().position(|e| e.label() == label).unwrap();
+            gui.act(Act::PaneRow(List::Files, at, RowVerb::Open));
+        };
+        // A press on Ambient, and its listing.
+        let into_ambient = |gui: &mut Gui| {
+            open(gui, "Ambient");
+            assert_eq!(gui.app.path, "music/Ambient");
+            let drift = vec![DirEntry { name: "Drift".into() }];
+            let listing = DirListing { path: "/music/Ambient".into(), directories: drift, files: vec![] };
+            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            gui.pend(effects);
+        };
+
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        typing(&mut gui, "amb");
+        into_ambient(&mut gui);
+        shut(&mut gui, "a press on a folder");
+
+        typing(&mut gui, "dr");
+        open(&mut gui, "..");
+        assert_eq!(gui.app.path, "music");
+        shut(&mut gui, "a press on `..`");
+
+        into_ambient(&mut gui);
+        typing(&mut gui, "dr");
+        gui.act(Act::BarBack);
+        assert_eq!(gui.app.path, "music");
+        shut(&mut gui, "a press on back");
+
+        typing(&mut gui, "au");
+        open(&mut gui, "Aurora");
+        assert_eq!(gui.app.queue.items.len(), 1, "the track plays");
+        assert!(gui.app.filtering && gui.app.files.filter == "au", "and the prompt stays as it was");
     }
 
     #[test]
