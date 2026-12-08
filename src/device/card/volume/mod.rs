@@ -21,6 +21,12 @@
 //!   FAT32 or FAT16, on MBR or on no partition table; writable; and on
 //!   Linux mounted so that names list as the card stores them (2.8.5).
 //!
+//! **A Mac's twins.** macOS marks what some programs write, and on a card
+//! keeps the mark as a `._name` file beside each entry. A mounted card's
+//! writes take their own away again ([`macos::Twin`]), and a file that is
+//! only read is opened to read alone ([`CardWrite::open_read`]): opened to
+//! write, it would get one.
+//!
 //! Every reason a volume fails is kept ([`Refusal`]), not only the first.
 //! The words the listener reads are the UX contract's, still to come: until
 //! then the reasons are codes, and the hidden `device card-probe` prints
@@ -534,6 +540,13 @@ pub(crate) trait CardWrite: CardFs {
     fn serial(&self) -> io::Result<Option<Serial>>;
     /// A file there already, to read (and write) in place.
     fn open(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>>;
+    /// A file there already, to read alone: what a run asks for the files it
+    /// only reads, the listener's own in `/music` among them. A mounted
+    /// card opens it so, and nothing of the card changes ([`macos::Twin`]);
+    /// any other card's is its [`CardWrite::open`].
+    fn open_read(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>> {
+        self.open(path)
+    }
     /// A new file, or one there emptied.
     fn create(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>>;
     fn delete(&self, path: &str) -> io::Result<()>;
@@ -548,13 +561,65 @@ pub(crate) trait CardWrite: CardFs {
     fn lock_file(&self, path: &str) -> io::Result<Box<dyn LockFile + '_>>;
 }
 
+/// A file of a mounted card open to write, and the twin a Mac may have
+/// given it ([`macos::Twin`]): the fields drop in this order, so the twin
+/// goes once the handle is closed.
+struct Tidy {
+    file: std::fs::File,
+    _twin: macos::Twin,
+}
+
+impl Tidy {
+    /// The handle as a run gets it: the file alone where it has no twin to
+    /// take away, which is every file off a Mac.
+    fn of(file: std::fs::File, twin: macos::Twin) -> Box<dyn CardFile> {
+        if twin.none() { Box::new(file) } else { Box::new(Tidy { file, _twin: twin }) }
+    }
+}
+
+impl Read for Tidy {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buf)
+    }
+}
+
+impl Write for Tidy {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl Seek for Tidy {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.file.seek(pos)
+    }
+}
+
+impl CardFile for Tidy {
+    fn sync(&mut self) -> io::Result<()> {
+        CardFile::sync(&mut self.file)
+    }
+
+    fn set_len(&mut self, len: u64) -> io::Result<()> {
+        CardFile::set_len(&mut self.file, len)
+    }
+}
+
 /// [`LockFile`] on a mounted card: std's own advisory lock, `LockFileEx` on
 /// Windows and `flock` elsewhere.
-struct MountedLock(std::fs::File);
+struct MountedLock {
+    file: std::fs::File,
+    /// Dropped after the handle, as [`Tidy`]'s is.
+    _twin: macos::Twin,
+}
 
 impl LockFile for MountedLock {
     fn try_lock(&mut self) -> io::Result<bool> {
-        match self.0.try_lock() {
+        match self.file.try_lock() {
             Ok(()) => Ok(true),
             Err(std::fs::TryLockError::WouldBlock) => Ok(false),
             Err(std::fs::TryLockError::Error(e)) => Err(e),
@@ -563,20 +628,20 @@ impl LockFile for MountedLock {
 
     fn read_all(&mut self) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        self.0.seek(SeekFrom::Start(0))?;
-        (&mut self.0).take(64 * 1024).read_to_end(&mut bytes)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        (&mut self.file).take(64 * 1024).read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 
     fn replace(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.0.set_len(0)?;
-        self.0.seek(SeekFrom::Start(0))?;
-        self.0.write_all(bytes)?;
-        self.0.sync_all()
+        self.file.set_len(0)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        self.file.write_all(bytes)?;
+        self.file.sync_all()
     }
 
     fn alive(&mut self) -> bool {
-        self.0.metadata().is_ok()
+        self.file.metadata().is_ok()
     }
 }
 
@@ -586,7 +651,7 @@ impl Drop for MountedLock {
     /// shares every descriptor until its exec. Closed meanwhile, the lock
     /// stayed held past the handle, and the next run found the card Busy.
     fn drop(&mut self) {
-        let _ = self.0.unlock();
+        let _ = self.file.unlock();
     }
 }
 
@@ -607,13 +672,21 @@ impl CardWrite for Mounted {
     }
 
     fn open(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>> {
-        Ok(Box::new(std::fs::File::options().read(true).write(true).open(self.host(path)?)?))
+        let host = self.host(path)?;
+        let twin = macos::Twin::before(path, &host);
+        Ok(Tidy::of(std::fs::File::options().read(true).write(true).open(host)?, twin))
+    }
+
+    fn open_read(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>> {
+        Ok(Box::new(std::fs::File::open(self.host(path)?)?))
     }
 
     fn create(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>> {
+        let host = self.host(path)?;
+        let twin = macos::Twin::before(path, &host);
         let mut options = std::fs::File::options();
         options.read(true).write(true).create(true).truncate(true);
-        Ok(Box::new(options.open(self.host(path)?)?))
+        Ok(Tidy::of(options.open(host)?, twin))
     }
 
     fn delete(&self, path: &str) -> io::Result<()> {
@@ -632,7 +705,10 @@ impl CardWrite for Mounted {
     }
 
     fn mkdir(&self, path: &str) -> io::Result<()> {
-        std::fs::create_dir(self.host(path)?)
+        let host = self.host(path)?;
+        // Dropped once the folder is made: the twin it came with goes.
+        let _twin = macos::Twin::before(path, &host);
+        std::fs::create_dir(host)
     }
 
     fn rmdir(&self, path: &str) -> io::Result<()> {
@@ -640,9 +716,11 @@ impl CardWrite for Mounted {
     }
 
     fn lock_file(&self, path: &str) -> io::Result<Box<dyn LockFile + '_>> {
+        let host = self.host(path)?;
+        let twin = macos::Twin::before(path, &host);
         let mut options = std::fs::File::options();
         options.read(true).write(true).create(true).truncate(false);
-        Ok(Box::new(MountedLock(options.open(self.host(path)?)?)))
+        Ok(Box::new(MountedLock { file: options.open(host)?, _twin: twin }))
     }
 }
 
@@ -1838,5 +1916,175 @@ mod tests {
         assert!(card.create("/../escape").is_err());
         assert!(card.rename("/.mstream/B.bin", "/../B.bin").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_read_alone_is_opened_to_read_alone() {
+        let dir = std::env::temp_dir().join(format!("mstream-card-alone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("music/Artist")).unwrap();
+        let song = dir.join("music/Artist/01.mp3");
+        std::fs::write(&song, b"the listener's bytes").unwrap();
+        let card = Mounted::of(&Found::new(card_volume(&dir), card_disk())).unwrap();
+
+        let mut file = card.open_read("/music/Artist/01.mp3").unwrap();
+        let mut back = Vec::new();
+        file.seek(SeekFrom::Start(4)).unwrap();
+        file.read_to_end(&mut back).unwrap();
+        assert_eq!(back, b"listener's bytes");
+        assert!(file.write_all(b"x").is_err(), "nothing is written through it");
+        // It keeps no twin: one beside its file is none of its doing.
+        let twin = dir.join("music/Artist/._01.mp3");
+        std::fs::write(&twin, macos::made_up_twin()).unwrap();
+        drop(file);
+        assert!(twin.exists());
+        assert_eq!(std::fs::read(&song).unwrap(), b"the listener's bytes");
+        assert!(card.open_read("/music/none.mp3").is_err());
+        assert!(card.open_read("/music/../escape").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every entry below `dir`, by its path from it.
+    #[cfg(target_os = "macos")]
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut folders = vec![dir.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    folders.push(entry.path());
+                }
+                let path = entry.path();
+                names.push(path.strip_prefix(dir).unwrap().to_string_lossy().into_owned());
+            }
+        }
+        names.sort();
+        names
+    }
+
+    /// The twins are written here by hand at the moment macOS would write
+    /// them: a test's own process is seldom one it marks, and its folder
+    /// stores extended attributes.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mounted_cards_writes_take_their_twins_away_and_leave_the_listeners() {
+        let dir = std::env::temp_dir().join(format!("mstream-card-twins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("music/Artist")).unwrap();
+        let card = Mounted::of(&Found::new(card_volume(&dir), card_disk())).unwrap();
+        let bytes = macos::made_up_twin();
+        let twin = |at: &str| std::fs::write(dir.join(at), &bytes).unwrap();
+        let there = |at: &str| dir.join(at).exists();
+
+        // A folder made: its twin goes with the making. In `/.mstream` one
+        // that was there goes too; elsewhere that one is the listener's.
+        twin("._.mstream");
+        card.mkdir("/.mstream").unwrap();
+        assert!(there("._.mstream"), "at the card's root, and there before");
+        twin(".mstream/._stage");
+        twin("music/._Album");
+        card.mkdir("/.mstream/stage").unwrap();
+        card.mkdir("/music/Album").unwrap();
+        assert!(!there(".mstream/._stage") && there("music/._Album"));
+
+        // A file made, truncated and flushed: its twin goes at the close,
+        // and no rename finds one to take along.
+        let mut file = card.create("/.mstream/stage/00000000.tmp").unwrap();
+        twin(".mstream/stage/._00000000.tmp");
+        file.write_all(b"bytes and more").unwrap();
+        file.set_len(5).unwrap();
+        file.sync().unwrap();
+        assert!(there(".mstream/stage/._00000000.tmp"), "while it is open");
+        drop(file);
+        assert!(!there(".mstream/stage/._00000000.tmp"));
+        card.rename("/.mstream/stage/00000000.tmp", "/music/Album/01.mp3").unwrap();
+        assert_eq!(card.read("/music/Album/01.mp3", 99).unwrap(), Some(b"bytes".to_vec()));
+
+        // A file opened to write: the twin it brings goes, the one the
+        // listener's Mac gave their file stays.
+        std::fs::write(dir.join("music/Artist/02.mp3"), b"theirs").unwrap();
+        twin("music/Artist/._02.mp3");
+        drop(card.open("/music/Artist/02.mp3").unwrap());
+        assert!(there("music/Artist/._02.mp3"));
+        let mut file = card.open("/music/Album/01.mp3").unwrap();
+        twin("music/Album/._01.mp3");
+        file.write_all(b"B").unwrap();
+        drop(file);
+        assert!(!there("music/Album/._01.mp3"));
+        assert_eq!(card.read("/music/Album/01.mp3", 99).unwrap(), Some(b"Bytes".to_vec()));
+
+        // run.lock: its twin goes when the lock is let go.
+        let mut lock = card.lock_file("/.mstream/run.lock").unwrap();
+        twin(".mstream/._run.lock");
+        assert!(lock.try_lock().unwrap());
+        lock.replace(b"{}").unwrap();
+        drop(lock);
+        assert!(!there(".mstream/._run.lock") && there(".mstream/run.lock"));
+
+        let twins = |path: &String| path.rsplit('/').next().is_some_and(|n| n.starts_with("._"));
+        let left: Vec<String> = entries(&dir).into_iter().filter(twins).collect();
+        assert_eq!(left, ["._.mstream", "music/._Album", "music/Artist/._02.mp3"], "the listener's");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same on a real volume, where macOS writes the twins itself. It
+    /// needs a volume that stores no extended attributes (FAT32, exFAT: a
+    /// card, or a disk image of one) and a process macOS marks, which one
+    /// started from a downloaded terminal or editor is:
+    ///
+    /// ```text
+    /// MSTREAM_TWIN_VOLUME=/Volumes/CARD cargo test --locked -- --ignored on_a_real_volume
+    /// ```
+    ///
+    /// It works in a folder of its own on the volume, and takes it away.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs a FAT or exFAT volume and a process macOS marks; see the doc comment"]
+    fn on_a_real_volume_a_marked_process_leaves_no_twin() {
+        let volume = std::env::var_os("MSTREAM_TWIN_VOLUME");
+        let volume = volume.expect("MSTREAM_TWIN_VOLUME names the volume");
+        let dir = Path::new(&volume).join(format!("mstream-twin-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // What this checks has to be there to see: a plain write leaves a
+        // twin. None: the volume stores attributes, or macOS doesn't mark
+        // this process.
+        std::fs::write(dir.join("plain.txt"), b"plain").unwrap();
+        let marked = dir.join("._plain.txt").exists();
+        std::fs::remove_file(dir.join("plain.txt")).unwrap();
+        if !marked {
+            let _ = std::fs::remove_dir_all(&dir);
+            panic!("a plain write left no twin on this volume: there is nothing to check");
+        }
+
+        let card = Mounted::of(&Found::new(card_volume(&dir), card_disk())).unwrap();
+        for folder in ["/.mstream", "/.mstream/stage", "/music", "/music/Artist"] {
+            card.mkdir(folder).unwrap();
+        }
+        let mut lock = card.lock_file("/.mstream/run.lock").unwrap();
+        assert!(lock.try_lock().unwrap());
+        lock.replace(b"{}").unwrap();
+        let mut file = card.create("/.mstream/stage/00000000.tmp").unwrap();
+        file.write_all(&[7; 100_000]).unwrap();
+        file.set_len(50_000).unwrap();
+        file.sync().unwrap();
+        drop(file);
+        card.rename("/.mstream/stage/00000000.tmp", "/music/Artist/01.mp3").unwrap();
+        let mut file = card.open_read("/music/Artist/01.mp3").unwrap();
+        let mut back = Vec::new();
+        file.read_to_end(&mut back).unwrap();
+        assert_eq!(back.len(), 50_000);
+        drop(file);
+        let mut file = card.open("/music/Artist/01.mp3").unwrap();
+        file.set_len(40_000).unwrap();
+        drop(file);
+        card.delete("/.mstream/run.lock").unwrap();
+        drop(lock);
+
+        let left = entries(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let whole = [".mstream", ".mstream/stage", "music", "music/Artist", "music/Artist/01.mp3"];
+        assert_eq!(left, whole, "what the writes made, and no twin of any of it");
     }
 }
