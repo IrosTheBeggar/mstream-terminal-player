@@ -9369,6 +9369,9 @@ mod frame_pieces {
     /// pointer, shape for shape as it did when its paint and its sensing
     /// were one, with the same target, caret and cursor; and its look alone,
     /// told whether the pointer lights it, draws that too and takes nothing.
+    /// A long value's window, kept from pass to pass, stays where it stood
+    /// as the caret steps back inside it, as it did, and only the memory
+    /// keeps it there.
     /// A field's look at Files' 24 points, words of 13, stands its 12-point
     /// magnifier 9 in and its words, its placeholder and its caret 27 in, the
     /// caret 18 tall; its edge is strong at rest, dim under the pointer and
@@ -9424,6 +9427,33 @@ mod frame_pieces {
                 assert!(rig.ctx.read_response(id).is_none() && alone.platform_output.cursor_icon == CursorIcon::Default, "{what}: the look takes nothing");
             }
         }
+
+        // The window kept from pass to pass: a long value focused at its end,
+        // then its caret six letters back, still in view, under one id; drawn
+        // by the field box and by its twin, each from no memory.
+        let memory = id.with("window");
+        let _ = rig.pass(vec![moved(pos2(390.0, 190.0))], &mut |_| {});
+        let end = long.chars().count();
+        let mut kept = Vec::new();
+        for whole in [false, true] {
+            rig.ctx.data_mut(|d| d.remove::<f32>(memory));
+            let mut passes = Vec::new();
+            for caret in [end, end - 6] {
+                let input = Input::new(long, caret).focused(true, "");
+                let foot = Cell::new(None);
+                let out = rig.pass(Vec::new(), &mut |ui| {
+                    let typed = if whole { field_box_whole(ui, id, rect, &input, pal) } else { field_box(ui, id, rect, &input, pal) };
+                    foot.set(typed.caret);
+                });
+                passes.push((out.shapes, foot.get()));
+            }
+            kept.push(passes);
+        }
+        assert!(kept[0] == kept[1], "the window kept as it was: {:?} for {:?}", kept[0], kept[1]);
+        rig.ctx.data_mut(|d| d.remove::<f32>(memory));
+        let fresh = Cell::new(None);
+        let _ = rig.pass(Vec::new(), &mut |ui| fresh.set(field_box(ui, id, rect, &Input::new(long, end - 6).focused(true, ""), pal).caret));
+        assert_ne!(fresh.get(), kept[0][1].1, "from no memory the caret stands elsewhere: the memory held it");
 
         // Files' filter: 24 points tall, words of 13, the 12-point magnifier
         // 9 in and the words 27, a clear kept at its end.
