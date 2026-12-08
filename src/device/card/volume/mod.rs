@@ -863,18 +863,27 @@ pub(crate) fn head_of(card: &dyn CardFs, path: &str) -> io::Result<Option<Head>>
 
 /// The card id of the card's root, by its manifests alone (2.5.4's
 /// election, no companion read): None for a card with no root.
+///
+/// It may be asked of a card a run is writing: the worker asks it of a
+/// card whose serial came late, its sync under way. A commit deletes
+/// `manifest.bin` and renames `manifest.tmp` onto it (2.12.1), so a read of
+/// the one and then of the other can fall on either side of the rename
+/// and find neither, on a card that had a root at every moment. A card
+/// that shows none is read once more.
 pub(crate) fn root_card_id(card: &dyn CardFs) -> Option<u64> {
     let read = |name: &str| card.read(&format!("/.mstream/{name}"), MAX_FILE).ok().flatten();
     let valid = |name| read(name).and_then(|b| Manifest::read(&b, msmf::Uses::ALL).ok());
-    let (bin, tmp) = (valid("manifest.bin"), valid("manifest.tmp"));
-    let Election { pick, .. } =
-        msmf::elect(bin.as_ref().map(Manifest::candidate), tmp.as_ref().map(Manifest::candidate));
-    let manifest = match pick {
-        Pick::Bin => bin,
-        Pick::Tmp => tmp,
-        Pick::None => None,
+    let look = || {
+        let (bin, tmp) = (valid("manifest.bin"), valid("manifest.tmp"));
+        let candidate = |m: &Option<Manifest>| m.as_ref().map(Manifest::candidate);
+        let manifest = match msmf::elect(candidate(&bin), candidate(&tmp)).pick {
+            Pick::Bin => bin,
+            Pick::Tmp => tmp,
+            Pick::None => None,
+        };
+        manifest.map(|m| m.header.card_id)
     };
-    manifest.map(|m| m.header.card_id)
+    look().or_else(look)
 }
 
 /// 2.5.4: both roots validated, the election, then the companions the
@@ -1305,6 +1314,51 @@ mod tests {
             let start = (offset as usize).min(bytes.len());
             Ok(bytes[start..(start + len).min(bytes.len())].to_vec())
         }
+    }
+
+    /// A card read while a run commits to it: `manifest.bin` is read just
+    /// after the commit deleted it, and `manifest.tmp` just after the commit
+    /// renamed it into place. Every read after those two is the card's.
+    struct Committing {
+        card: Card,
+        reads: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl CardFs for Committing {
+        fn list(&self, dir: &str) -> io::Result<Vec<Item>> {
+            self.card.list(dir)
+        }
+
+        fn stat(&self, path: &str) -> io::Result<Option<Item>> {
+            self.card.stat(path)
+        }
+
+        fn read(&self, path: &str, max: usize) -> io::Result<Option<Vec<u8>>> {
+            let mut reads = self.reads.borrow_mut();
+            reads.push(path.to_string());
+            if reads.len() <= 2 { Ok(None) } else { self.card.read(path, max) }
+        }
+
+        fn read_at(&self, path: &str, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+            self.card.read_at(path, offset, len)
+        }
+    }
+
+    #[test]
+    fn a_root_read_across_a_commits_rename_is_read_once_more() {
+        let mut card = Card::default();
+        card.golden("manifest.bin", "manifest.bin");
+        let id = root_card_id(&card).expect("the card's root");
+        // The card has a root at every moment, and the two reads fall on
+        // either side of the rename: neither file is where it is looked for.
+        let committing = Committing { card, reads: Default::default() };
+        assert_eq!(root_card_id(&committing), Some(id), "read again, it is the card it was");
+        let (bin, tmp) = ("/.mstream/manifest.bin", "/.mstream/manifest.tmp");
+        assert_eq!(*committing.reads.borrow(), [bin, tmp, bin, tmp]);
+        // A card with no root has none at the second look either.
+        let empty = Committing { card: Card::default(), reads: Default::default() };
+        assert_eq!(root_card_id(&empty), None);
+        assert_eq!(*empty.reads.borrow(), [bin, tmp, bin, tmp]);
     }
 
     fn card_disk() -> Disk {

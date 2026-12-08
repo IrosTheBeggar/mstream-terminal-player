@@ -538,6 +538,8 @@ mod tests {
     //! device's pace, and the clips come from local servers. Clips are one
     //! to four seconds of WAV, and the test build's timers are short.
 
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::super::tests::{
         bare_state, counting_wav_server, held_wav_server, settled_somewhere, stalled_url,
         staged, tick_for, tick_until, wav_bytes,
@@ -573,17 +575,22 @@ mod tests {
     }
 
     /// A server that promises a WAV of `seconds`, sends the first `sent`
-    /// of them and hangs up, and refuses to take it up again: a CDN that
-    /// cut the stream.
-    fn cut_clip(seconds: usize, sent: f64) -> String {
+    /// of them, hangs up once the flag it hands back is raised, and
+    /// refuses to take the stream up again: a CDN that cut it. It used to
+    /// hang up as soon as it had sent, which raced the clip's open: on a
+    /// busy machine the download failed first, the open with it, and the
+    /// clip never sounded.
+    fn cut_clip(seconds: usize, sent: f64) -> (String, Arc<AtomicBool>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let body = Arc::new(wav_bytes(seconds));
         let cut = 44 + (sent * 44_100.0) as usize * 4;
+        let hang_up = Arc::new(AtomicBool::new(false));
+        let told = hang_up.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let body = body.clone();
+                let (body, told) = (body.clone(), told.clone());
                 std::thread::spawn(move || {
                     let mut stream = stream;
                     let mut head = [0u8; 2048];
@@ -603,10 +610,18 @@ mod tests {
                     );
                     let _ = stream.write_all(sent.as_bytes());
                     let _ = stream.write_all(&body[..cut]);
+                    let _ = stream.flush();
+                    // Held open until it is told to hang up, or the other
+                    // end has: a read of nothing.
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
+                    let mut hung_up = false;
+                    while !told.load(Ordering::Acquire) && !hung_up {
+                        hung_up = matches!(stream.read(&mut [0u8; 16]), Ok(0));
+                    }
                 });
             }
         });
-        format!("http://{addr}/cut.wav")
+        (format!("http://{addr}/cut.wav"), hang_up)
     }
 
     /// `seconds` of WAV at a path of this test's own, for main.
@@ -1140,8 +1155,12 @@ mod tests {
     #[test]
     fn a_clip_that_breaks_off_early_is_failed_not_ran_out() {
         let (engine, _stage) = staged("Speakers");
-        engine.play_aside(1, &cut_clip(10, 0.8), AsideThen::Restore).unwrap();
+        let (url, hang_up) = cut_clip(10, 0.8);
+        engine.play_aside(1, &url, AsideThen::Restore).unwrap();
         until_clip(&engine, 1, AsidePhase::Playing);
+        // Cut once it sounds. A stream cut while its clip still opens fails
+        // the open, which is another end and no clip at all.
+        hang_up.store(true, Ordering::Release);
         let mut ends = Vec::new();
         assert_eq!(
             until_ended(&engine, &mut ends),
