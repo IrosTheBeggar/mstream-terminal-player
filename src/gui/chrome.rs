@@ -1,7 +1,8 @@
 //! The GUI's own chrome drawn by egui in its window: the top strip (row 0,
 //! its tooltips and the server menu), the transport bar, quick config, and
-//! the Library's frame round its room (the nav, an armed pick's banner and
-//! the queue panel; src/gui/middle.rs), on the panel's chrome layer
+//! the Library's frame (the nav, an armed pick's banner and the queue panel
+//! round the room, and Files on the session's own server as a room of its
+//! own; src/gui/middle.rs), on the panel's chrome layer
 //! (window/panel.rs), whose screen is the whole window and whose one pass
 //! runs at the very end of the frame's draw, once the cells have registered
 //! everything that stands over it.
@@ -130,15 +131,16 @@ impl ChromeUi {
 /// Which of the chrome's parts egui draws this frame: every one, once the
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
-/// covers its tooltips and the server menu. The room's face waits for
-/// [`middle::ROOM_ON`] as well. A test may force any of them.
+/// covers its tooltips and the server menu, the Library's frame the room
+/// that has a face of its own (Files on the session's own server). A test
+/// may force any of them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready && middle::ROOM_ON }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.

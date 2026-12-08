@@ -1,22 +1,27 @@
 //! The Library's frame drawn by egui in the GUI's window: the nav column, an
 //! armed pick's banner on the row under the strip, and the queue panel, round
-//! a room that the cells draw as they always have. It is a part of the
-//! chrome's pass (src/gui/chrome.rs), and its face is `egui_view`; what is
-//! here happens in the cells' own draw.
+//! the room. Files on the session's own server is a part of the frame too,
+//! drawn by egui (src/gui/files/egui_view.rs); a peer's Files and every other
+//! room the cells draw as they always have. It is a part of the chrome's pass
+//! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
+//! the cells' own draw.
 //!
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
-//! order ([`mark`]) instead of drawing the nav and the banner. At the queue's
-//! place in that order, after the room's, the panel still takes its step for
-//! this frame and marks a slot of its own ([`queue_slot`]), and is not drawn.
+//! order ([`mark`]) instead of drawing the nav and the banner. Where Files is
+//! egui's, the room's slot stands where the cells would draw it
+//! ([`room_slot`]): it windows Files' list and notes the open filter's caret
+//! as their draw would, and draws and registers nothing. At the queue's place
+//! in that order, after the room's, the panel still takes its step for this
+//! frame and marks a slot of its own ([`queue_slot`]), and is not drawn.
 //! What the cells register after a part's slot lies over that part, as it
 //! would lie over the same part in cells: the chrome claims none of those
 //! cells, and cuts the part's paint round the overlays.
 //!
-//! A room may reach out of its columns with a control. The Sonic road's Save
-//! stands over the nav at 100 columns, and keeps its cells there
-//! ([`room_close`]). The words of Manage Servers run on past the queue's rule
-//! in some languages, and the queue lies over them. (In cells it lies over
-//! them only where it has a song.)
+//! A room the cells draw may reach out of its columns with a control. The
+//! Sonic road's Save stands over the nav at 100 columns, and keeps its cells
+//! there ([`room_close`]). The words of Manage Servers run on past the
+//! queue's rule in some languages, and the queue lies over them. (In cells it
+//! lies over them only where it has a song.)
 
 use ratatui::layout::{Position, Rect};
 
@@ -25,11 +30,6 @@ use super::{FILES_NAV, Gui, bar, capture_banner, content_rect, dj, files, nav, q
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
-
-/// Whether Files' egui face draws its room once egui draws the frame: not
-/// until the face is whole, and the cells draw Files inside the frame
-/// meanwhile. The tests force it on (`Faces.room`).
-pub(super) const ROOM_ON: bool = false;
 
 /// The Recently played list's width, as the cells hang it; and how many songs
 /// it always has room for above the bar, as many as the cells show in the

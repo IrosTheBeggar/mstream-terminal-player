@@ -11,11 +11,12 @@
 //!   owns; and any cells overlay that touches the region (a modal, the
 //!   cells' server menu, a tooltip) stands the whole layer down.
 //! - the CHROME layer: the GUI's own top strip, transport bar and Library
-//!   frame, and their popups (src/gui/chrome.rs), whose screen is the whole
-//!   window, so a popup goes anywhere. Its one pass runs at the very end of
-//!   the face's draw ([`Panel::show_chrome`]), once the cells have registered
-//!   all that stands over it; it stays painted under the cells' overlays,
-//!   each part cut around those the cells stacked over it ([`Part`]).
+//!   frame with Files' room in it, and their popups (src/gui/chrome.rs),
+//!   whose screen is the whole window, so a popup goes anywhere. Its one
+//!   pass runs at the very end of the face's draw ([`Panel::show_chrome`]),
+//!   once the cells have registered all that stands over it; it stays
+//!   painted under the cells' overlays, each part cut around those the cells
+//!   stacked over it ([`Part`]).
 //!
 //! Three hands meet here, all on the window's thread:
 //!
@@ -1998,6 +1999,54 @@ mod tests {
         let release = route_both(&middle(false), both, &mut holds);
         assert!(!release.ours && matches!(release.chrome[..], [egui::Event::PointerMoved(_)]), "{release:?}");
         assert_eq!(holds, Holds::default());
+    }
+
+    /// Files' room drawn by egui scrolls under the wheel as the cells' Files
+    /// did. A notch over its line one, its line two or its rows lands on
+    /// cells the chrome claims for both presses, and is the grid's there,
+    /// never egui's; the GUI moves the list a row a notch, and the room's
+    /// slot windows the list from there, for the face keeps no scroll of its
+    /// own. A notch back brings it back. Under a song's sheet the wheel moves
+    /// nothing. Read by egui, the wheel would scroll a copy of the list the
+    /// model never saw, and the keys and the face would part.
+    #[test]
+    fn the_wheel_scrolls_files_a_row_a_notch_and_never_reaches_egui() {
+        use crate::api::types::{Track, TrackMetadata};
+        use crate::gui::middle::tests::{draw_at, frame_gui};
+        use crate::gui::{Act, Gui};
+        use crate::tui::app::{Entry, Tab};
+        let _en = crate::setup::tests::in_locale("en");
+        let song = |i: usize| {
+            let (label, metadata) = (format!("Song {i:02}"), TrackMetadata::default());
+            Entry::Track { label, track: Box::new(Track { filepath: format!("music/{i:02}.mp3"), metadata }) }
+        };
+        let mut gui = frame_gui(3);
+        gui.app.files.set((0..40).map(song).collect());
+        draw_at(&mut gui, 100, 30);
+        let first = |gui: &Gui| gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()).and_then(|slot| slot.window).map(|(first, _)| first);
+        assert_eq!(first(&gui), Some(0));
+        // Line one, line two and a row, at 100×30.
+        let cells = [(Position { x: 30, y: 2 }, "line one"), (Position { x: 30, y: 4 }, "line two"), (Position { x: 30, y: 12 }, "a row")];
+        for (k, (cell, what)) in cells.into_iter().enumerate() {
+            let claims = gui.chrome.claims.clone();
+            assert!(claims.holds(cell) && claims.holds_context(cell), "{what}: the chrome's for both presses");
+            let seat = Seat { context: true, ..seat(false, true) };
+            for raw in [Raw::Wheel(Wheel::Lines(-1.0)), Raw::Wheel(Wheel::Pixels(-12.0))] {
+                let out = route_both(&raw, seat, &mut Holds::default());
+                assert!(!out.ours && out.chrome.is_empty(), "{what}: {raw:?} is the grid's: {out:?}");
+            }
+            gui.wheel(cell, 1);
+            draw_at(&mut gui, 100, 30);
+            assert_eq!(first(&gui), Some(k + 1), "{what}: a row a notch");
+        }
+        gui.wheel(Position { x: 30, y: 12 }, -1);
+        draw_at(&mut gui, 100, 30);
+        assert_eq!(first(&gui), Some(2), "a notch back");
+        gui.act(Act::More(Tab::Files, 3));
+        assert!(gui.actions.sheet.is_some(), "a song's sheet");
+        gui.wheel(Position { x: 30, y: 12 }, 1);
+        draw_at(&mut gui, 100, 30);
+        assert_eq!(first(&gui), Some(2), "nothing moves under the sheet");
     }
 
     /// On a cell it claims for a primary press alone the chrome takes neither

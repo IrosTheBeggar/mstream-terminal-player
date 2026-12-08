@@ -274,12 +274,13 @@ fn where_egui_draws_files_the_cells_draw_and_register_nothing_in_its_columns() {
     assert_eq!(tips(&mut gui), cells, "the tips row, the cells' still");
 }
 
-/// With the room's face off, as the window has it until that face is whole
-/// (`ROOM_ON`), Files is the cells' inside the egui frame, as it was before
-/// the frame had a room: drawn from column 17, its rows' presses and a
-/// song's right press registered, a row lower under a pick's banner; no room
-/// part, no slot, no view, the chrome claiming the nav and the queue alone.
-/// Else the window would show a blank Files until the face is done.
+/// With the room's face off and the frame's on, which only a test asks for
+/// now (the window turns both on together), Files is the cells' inside the
+/// egui frame, as a peer's Files is and as it was before the frame had a
+/// room: drawn from column 17, its rows' presses and a song's right press
+/// registered, a row lower under a pick's banner; no room part, no slot, no
+/// view, the chrome claiming the nav and the queue alone. It is the oracle
+/// the room's controls are held to (`chrome::tests`).
 #[test]
 fn with_the_room_off_files_is_the_cells_inside_the_frame() {
     let _en = in_locale("en");

@@ -1,7 +1,8 @@
 //! The Library frame's egui face in the GUI's own window, hosted by the
-//! chrome (src/gui/chrome.rs): the nav, an armed pick's banner and the queue
+//! chrome (src/gui/chrome.rs): the nav, an armed pick's banner, Files' room
+//! on the session's own server (src/gui/files/egui_view.rs) and the queue
 //! panel, each in a child of the chrome's pass clipped to its cells, on the
-//! ground. The room between them is the cells'.
+//! ground. Any other room between them is the cells'.
 //!
 //! A control of the frame answers the pointer only on the cells that the
 //! cells' registry leaves the frame (`studio::Gate`). Each part's face
