@@ -112,6 +112,16 @@ fn marks(gui: &mut Gui, (first, visible): (usize, usize)) {
     });
 }
 
+/// Back stands where Files has somewhere to go: below the browse root, or
+/// a trail to drain ([`App::files_has_back`]). A one-library server's top
+/// is its library, so neither the own server's line nor a peer's crumb
+/// shows a back there that would do nothing (browser-top-bar clause 1).
+///
+/// [`App::files_has_back`]: crate::tui::app::App::files_has_back
+pub(super) fn has_back(gui: &Gui) -> bool {
+    gui.app.files_has_back()
+}
+
 /// The Files room's bar: line 1 the crumb row it always was — back ◂, the
 /// path, the honest count — line 2 the shared controls.
 fn draw_bar(frame: &mut Frame, gui: &mut Gui, content: Rect) {
@@ -133,7 +143,7 @@ fn draw_bar(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 
     let forward_glyph = forward_glyph();
     let mut x = content.x;
-    if !gui.app.path.is_empty() {
+    if has_back(gui) {
         x += draw_bar_back(frame, gui, x, y);
     }
     let crumb = if gui.app.path.is_empty() {
@@ -147,7 +157,8 @@ fn draw_bar(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 }
 
 /// A connected server's crumb line (contract clause 26: a peer is read-only,
-/// and the crumb says so; keep-a-copy spec §4.5, §4.11): back ◂,
+/// and the crumb says so; keep-a-copy spec §4.5, §4.11): back ◂ where it
+/// has somewhere to go ([`has_back`]),
 /// "Files ▸ {path} · read-only", the key word or the open folder's copy
 /// state 3 cells after, the count at the right — giving way as §4.1.4 says,
 /// " · read-only" first and the path by whole leading segments, so the
@@ -159,18 +170,19 @@ fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: &str)
     let files = t!("gui.nav.files").to_string();
     let prefix = format!("{files} {} ", forward_glyph());
     let tail = format!(" · {}", t!("gui.srv.read_only"));
-    let back = !path.is_empty();
+    let back = has_back(gui);
     let spot = keep_doors::page_spot(gui);
     // The count ends one cell in (browser-top-bar clause 1).
-    let head = keep_doors::Head::crumb(content.width.saturating_sub(1), &prefix, &path, &files, &tail, count, spot.cells);
+    let width = content.width.saturating_sub(1);
+    let head = keep_doors::Head::crumb(width, back, &prefix, &path, &files, &tail, count, spot.cells);
     let plan = keep_doors::fit(&head);
     let mut x = content.x;
     if back {
         x += draw_bar_back(frame, gui, x, y);
-        if !plan.short {
-            put(frame, x, y, &prefix, dim());
-            x += cells(&prefix);
-        }
+    }
+    if !path.is_empty() && !plan.short {
+        put(frame, x, y, &prefix, dim());
+        x += cells(&prefix);
     }
     put(frame, x, y, &plan.subject, dim());
     x += cells(&plan.subject);

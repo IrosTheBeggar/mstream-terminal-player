@@ -465,15 +465,19 @@ impl<'a> Head<'a> {
         }
     }
 
-    /// A connected server's Files crumb (§4.5): back ◂ and a space, then
+    /// A connected server's Files crumb (§4.5): back ◂ and a space where
+    /// `back` has somewhere to go (not at a one-library server's top), then
     /// `prefix` ("Files ▸ ") and the path — at `/` the room's name alone —
-    /// then `tail` (" · read-only"), the count at the right.
-    pub(super) fn crumb(width: u16, prefix: &str, path: &'a str, files: &'a str, tail: &str, count: &str, spot: u16) -> Head<'a> {
-        let back = !path.is_empty();
+    /// then `tail` (" · read-only"), the count at the right. Short, the
+    /// prefix goes and back stays.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn crumb(width: u16, back: bool, prefix: &str, path: &'a str, files: &'a str, tail: &str, count: &str, spot: u16) -> Head<'a> {
+        let back = if back { 2 } else { 0 };
+        let at_top = path.is_empty();
         Head {
             width,
-            lead: if back { (2 + cells(prefix), 2) } else { (0, 0) },
-            subject: if back { Subject::Path(path) } else { Subject::Title(files) },
+            lead: if at_top { (back, back) } else { (back + cells(prefix), back) },
+            subject: if at_top { Subject::Title(files) } else { Subject::Path(path) },
             credit: None,
             tail: cells(tail),
             count: cells(count),
@@ -1328,10 +1332,13 @@ mod tests {
         assert_eq!(view.subject.folder.as_ref().map(|f| f.name.as_str()), Some("Borrowed Tapes"));
         key(&mut gui, KeyCode::Esc);
         // The library's top: no word, `c` stowed inert; its folder rows keep.
+        // The peer serves one library, so its top is the browse root: no
+        // back there (Q-S2-1).
         let mut gui = peer_gui();
         files_at(&mut gui, "peerlib", vec![dir("peerlib/Boukmanflow"), dir("peerlib/Color Out")]);
         let shown = draw(&mut gui);
-        assert!(shown[2].contains("◂ Files ▸ peerlib · read-only") && !shown[2].contains("keep a copy"), "{}", shown[2]);
+        assert_eq!(cells(&shown, 2, 17, 27), "Files ▸ peerlib · read-only", "{}", shown[2]);
+        assert!(!shown[2].contains("keep a copy"), "{}", shown[2]);
         key(&mut gui, KeyCode::Char('c'));
         assert!(gui.app.keep.flow.is_none());
         key(&mut gui, KeyCode::Down);
@@ -1594,8 +1601,8 @@ mod tests {
                     ("album page", Head::album_page(width, &albums, "Borrowed Tapes", Some("Boukmanflow"), &items, spot), "Borrowed Tapes"),
                     ("from the artist", Head::album_page(width, "◂ Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"), &items, spot), "Borrowed Tapes"),
                     ("artist's wall", Head::artist_wall(width, &artists, "▸ ", "Boukmanflow", Some(&count), 8, spot), "Boukmanflow"),
-                    ("Files", Head::crumb(width, &prefix, "peerlib/Boukmanflow", &files, &tail, &items, spot), "peerlib/Boukmanflow"),
-                    ("Files deeper", Head::crumb(width, &prefix, deep, &files, &tail, &items, spot), "/Borrowed Tapes"),
+                    ("Files", Head::crumb(width, true, &prefix, "peerlib/Boukmanflow", &files, &tail, &items, spot), "peerlib/Boukmanflow"),
+                    ("Files deeper", Head::crumb(width, true, &prefix, deep, &files, &tail, &items, spot), "/Borrowed Tapes"),
                 ];
                 for (what, head, whole) in lines {
                     let plan = if what == "from the artist" { album(&head, true) } else { super::fit(&head) };

@@ -6527,6 +6527,52 @@ mod tests {
         assert!(!lines[2].contains("◂"), "at the root there is nowhere to go: {:?}", lines[2]);
     }
 
+    /// Back stands only where Files has somewhere to go (Q-S2-1): a
+    /// one-library server's top is its library, so at "music" line one
+    /// starts with the crumb at the room's left and nothing answers back
+    /// there; below it back stands, and at the top too while a stranded
+    /// trail column waits for back to drain it. A peer serving one library
+    /// shows none at its top either. Guards the dead back on the screen
+    /// most one-library servers open on, which `step_out` refused.
+    #[test]
+    fn a_one_library_servers_top_shows_no_back_in_either_face() {
+        let _en = crate::setup::tests::in_locale("en");
+        let line_one = |gui: &mut Gui| draw(gui)[2].chars().skip(17).collect::<String>();
+        let back = Position { x: 17, y: 2 };
+        for peer in [false, true] {
+            let mut gui = browsing_gui();
+            gui.queue_open = false;
+            gui.app.libraries = vec!["music".into()];
+            if peer {
+                gui.app.session.peer = Some(("Friend".into(), 7));
+            }
+            let tail = if peer { " · read-only" } else { "" };
+            let case = if peer { "a peer's" } else { "the own server's" };
+
+            gui.app.path = "music".into();
+            let line = line_one(&mut gui);
+            assert!(line.starts_with(&format!("Files ▸ music{tail}")), "{case} top: no back: {line:?}");
+            assert_ne!(gui.ui.hit(back), Some(Act::BarBack), "{case} top: nothing answers back");
+
+            gui.app.path = "music/Ambient".into();
+            let line = line_one(&mut gui);
+            assert!(line.starts_with(&format!("◂ Files ▸ music/Ambient{tail}")), "{case} folder: {line:?}");
+            assert_eq!(gui.ui.hit(back), Some(Act::BarBack), "{case} folder: back");
+        }
+
+        // A trail column stranded at the top: back stands, and drains it.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.libraries = vec!["music".into()];
+        gui.app.path = "music".into();
+        let stranded = vec![Entry::Dir { label: "Jazz".into(), path: "music/Jazz".into() }];
+        gui.app.files.trail.push(crate::tui::app::Trail { entries: stranded, chosen: 0 });
+        assert!(line_one(&mut gui).starts_with("◂ Files ▸ music"), "a trail to drain");
+        gui.act(Act::BarBack);
+        assert!(gui.app.files.trail.is_empty(), "back drained it");
+        assert!(line_one(&mut gui).starts_with("Files ▸ music"), "and goes with it");
+    }
+
     #[test]
     fn a_drill_lets_go_of_the_filter() {
         // Clause 24: a filter describes the list it was typed against.
