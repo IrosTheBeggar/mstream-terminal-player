@@ -699,24 +699,27 @@ fn the_door_line_gives_way_count_first_then_the_crumb_then_the_word() {
         assert!(seen.contains(&way), "{way:?} among {seen:?}");
     }
 
-    // The room a column narrower at a time: the count 8 points nearer the
-    // word each time, so once 8 to 16 points from it, where it stands. It
-    // goes nearer than 8, and comes back with the plain line.
+    // The room a column narrower at a time, from one wide enough in the face
+    // in use to leave 16 points or more between the word and the count: the
+    // count 8 points nearer the word each time, so once 8 to 16 points from
+    // it, where it stands. It goes nearer than 8, and comes back with the
+    // plain line.
+    let mut narrowing = Rig::sized(160, 30, true);
     let lines = Lines::at("music/Cassini", Some(door()));
-    let (crumb, word_w) = (rig.crumb_width(&lines.path), rig.width(&door().words, strong(13.0)));
+    let (crumb, word_w) = (narrowing.crumb_width(&lines.path), narrowing.width(&door().words, strong(13.0)));
+    let after = AFTER_BACK + crumb + 24.0;
+    let roomy = ((after + word_w + 16.0 + count_w + 8.0) / 8.0).ceil() as u16 - narrowing.part.x;
     let mut reserve = false;
-    for width in (30..=47).rev() {
-        rig.part.width = width;
-        let right = f32::from(rig.part.right()) * 8.0 - 8.0;
-        let after = AFTER_BACK + crumb + 24.0;
+    for width in (30..=roomy.max(47)).rev() {
+        narrowing.part.width = width;
+        let right = f32::from(narrowing.part.right()) * 8.0 - 8.0;
         let room = right - count_w - (after + word_w);
         let plain = room < 8.0 && after > right - word_w && right - word_w - 24.0 - AFTER_BACK < crumb.min(96.0);
-        let shot = rig.pass(&lines.view(), Vec::new());
+        let shot = narrowing.pass(&lines.view(), Vec::new());
         assert_eq!(shot.has("10 items"), room >= 8.0 || plain, "{width} columns: {room} points from the word to the count");
         reserve |= (8.0..16.0).contains(&room);
     }
     assert!(reserve, "a room that left the count 8 to 16 points from the word");
-    rig.part.width = 47;
 
     // The pointer on the word.
     let lines = Lines::at("a/b", Some(door()));
@@ -1048,19 +1051,25 @@ fn a_standing_filter_is_a_chip_as_wide_as_its_words_with_its_clear_inside() {
 
 /// The whole-list verbs stand only while the list holds tracks and the
 /// filter does not take the keys: play, queue all and shuffle, each its
-/// mark, 6, its word, 6 points either side, 4 apart, ending 8 in. Play's
-/// mark and word in the accent, the others dim, all in the body at rest;
-/// under the pointer each in the text colour and the semibold, with the
-/// hand and no fill, nothing moving. Queue all's mark is the 10-point plus,
-/// shuffle's drawn at 12 points stroked 1.2. Where a chip crowds them they
-/// go from the tail while less than 16 points would stand between them,
-/// shuffle first; the widest chip leaves play alone. Guards verbs moving
-/// under the pointer, play popped, and every verb alike.
+/// mark, 6, its word, 6 points either side, 4 apart, ending 8 in. In a room
+/// wide enough for all three, play's mark and word in the accent, the
+/// others dim, all in the body at rest; under the pointer each in the text
+/// colour and the semibold, with the hand and no fill, nothing moving.
+/// Queue all's mark is the 10-point plus, shuffle's drawn at 12 points
+/// stroked 1.2. Where the filter at rest or a chip crowds them they go from
+/// the tail while less than 16 points would stand between them, shuffle
+/// first: at 800×480 beside the filter at rest as many stand as the face
+/// leaves room for, all three in Segoe UI; the widest chip leaves play
+/// alone. Guards verbs moving under the pointer, play popped, and every
+/// verb alike.
 #[test]
 fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_under_the_pointer() {
     let _en = in_locale("en");
     let pal = Pal::now();
     let mut rig = Rig::new();
+    // 1280×800's room, ending at 984: wide enough for all three in any face.
+    let mut roomy = Rig::sized(160, 30, true);
+    let end = 984.0;
     let verbs = [
         (Act::BarPlay, t!("gui.bar.play").to_string(), 10.0),
         (Act::BarQueueAll, t!("gui.bar.queue").to_string(), 10.0),
@@ -1076,10 +1085,10 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
     let wide = |k: usize| boxed[k];
 
     let main = Lines::main();
-    let shot = rig.pass(&main.view(), Vec::new());
+    let shot = roomy.pass(&main.view(), Vec::new());
     let boxes = stood(&shot);
     assert_eq!(boxes.iter().map(|(act, _)| act.clone()).collect::<Vec<_>>(), acts, "all three beside the filter at rest");
-    assert!(near(boxes[2].1.max.x, END), "ending 8 in");
+    assert!(near(boxes[2].1.max.x, end), "ending 8 in");
     assert!(shot.fills(pal.raised).is_empty(), "no fill");
     for (k, (_, words, mark)) in verbs.iter().enumerate() {
         let rect = boxes[k].1;
@@ -1103,13 +1112,13 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
 
     for (k, (act, words, mark)) in verbs.iter().enumerate() {
         let at = boxes[k].1.center();
-        let hot = rig.rest(&main.view(), at);
+        let hot = roomy.rest(&main.view(), at);
         assert_eq!(stood(&hot), boxes, "{words}: nothing moves under the pointer");
         let text = hot.text(words);
         let inked = hot.inked_in(egui::Rect::from_x_y_ranges(boxes[k].1.min.x..=boxes[k].1.min.x + 12.0 + mark, TWO));
         assert!(text.font == strong(13.0) && text.ink == pal.text && inked.iter().all(|(.., ink)| *ink == pal.text), "{words}: lit");
         assert!(hot.hand() && hot.fills(pal.raised).is_empty(), "{words}: the hand, no fill");
-        assert_eq!(rig.press(&main.view(), at).presses, [(at, act.clone())], "{words}: its press");
+        assert_eq!(roomy.press(&main.view(), at).presses, [(at, act.clone())], "{words}: its press");
     }
 
     for (lines, what) in [(Lines { verbs: false, ..Lines::main() }, "no tracks"), (Lines { live: true, ..Lines::main() }, "the filter open")] {
@@ -1117,18 +1126,19 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
         assert!(stood(&shot).is_empty() && verbs.iter().all(|(_, words, _)| !shot.has(words)), "{what}: none");
     }
 
+    // At 800×480 beside the filter at rest, a chip, and the widest chip.
     let sixty: String = "Symphony No 9 in D minor Op 125 Choral ".repeat(2).chars().take(60).collect();
-    for filter in ["08 cassini viii.flac".to_string(), sixty] {
+    for filter in [String::new(), "08 cassini viii.flac".to_string(), sixty] {
         let shot = rig.pass(&Lines { filter: filter.clone(), ..Lines::main() }.view(), Vec::new());
-        let chip = shot.outlined(Stroke::new(1.0, pal.edge_strong)).into_iter().find(|rect| near(rect.min.y, TWO.min)).expect("the chip");
+        let field = shot.outlined(Stroke::new(1.0, pal.edge_strong)).into_iter().find(|rect| near(rect.min.y, TWO.min)).expect("the field");
         let boxes = stood(&shot);
         let n = boxes.len();
         assert!(n >= 1 && boxes.iter().map(|(act, _)| act.clone()).eq(acts[..n].iter().cloned()), "{filter:?}: from the tail: {boxes:?}");
         assert!(near(boxes[n - 1].1.max.x, END), "{filter:?}: ending 8 in");
         let left = boxes[0].1.min.x;
-        assert!(n == 1 || left - chip.max.x >= 16.0 - 0.01, "{filter:?}: 16 points from the chip");
+        assert!(n == 1 || left - field.max.x >= 16.0 - 0.01, "{filter:?}: 16 points from the field");
         if n < 3 {
-            assert!(left - 4.0 - wide(n) - chip.max.x < 16.0, "{filter:?}: another would come within 16 points of the chip");
+            assert!(left - 4.0 - wide(n) - field.max.x < 16.0, "{filter:?}: another would come within 16 points of the field");
         }
     }
     let widest = rig.pass(&Lines { filter: "Symphony No 9 in D minor Op 125 Choral ".repeat(2), ..Lines::main() }.view(), Vec::new());
@@ -1863,12 +1873,14 @@ fn disconnected(state: servers::Disconnected) -> FilesView<'static> {
 }
 
 /// What the room says with no list stands where the Rows board puts it. A
-/// folder listing, under the head: the searching shape's ten unlit segments
-/// 5 by 10, 2 apart, at the room's left on the first row's line, 80 to 100
-/// at 800×480, and "listing…" in the accent 10 after them. An empty folder:
-/// the empty words, dim, there. With no session line one is "Files" alone,
-/// dim, and there is no line two. A connect out: "reaching the server…" in
-/// the accent on 56 to 76. A server that would not answer: its line in the
+/// folder listing, under the head, which stands as it does over the
+/// folder's rows, whatever of it the face leaves room for: the searching
+/// shape's ten unlit segments 5 by 10, 2 apart, at the room's left on the
+/// first row's line, 80 to 100 at 800×480, and "listing…" in the accent 10
+/// after them. An empty folder: the empty words, dim, there, under the head
+/// likewise. With no session line one is "Files" alone, dim, and there is
+/// no line two. A connect out: "reaching the server…" in the accent on 56
+/// to 76. A server that would not answer: its line in the
 /// gold, led by "! ", there, and the hint, dim, on 80 to 100, each cut with
 /// an ellipsis 8 in from the room's right; then Try again, the kit's tall
 /// primary, at the room's left from 108 to 152, as wide as its words want,
@@ -1884,6 +1896,16 @@ fn listing_empty_and_disconnected_say_so_where_the_boards_put_them() {
     let mut rig = Rig::new();
     let first = rig.baseline(row(0));
     let main = Lines::main();
+    // The head as it stands over a folder's rows in the face in use: line
+    // one's words and line two's, and the controls on both, which no body
+    // under them moves.
+    let head = |shot: &Shot| {
+        let words: Vec<(String, egui::Rect)> = shot.line(ONE).into_iter().chain(shot.line(TWO)).map(|t| (t.words, t.rect)).collect();
+        let controls: Vec<(egui::Rect, Act)> = shot.out.spots.iter().filter(|(rect, _)| rect.max.y <= TWO.max).cloned().collect();
+        (words, controls)
+    };
+    let over_rows = head(&Rig::new().pass(&Listed::main().view(), Vec::new()));
+    assert!(over_rows.1.iter().any(|(_, act)| *act == Act::BarFilter), "the head over rows: {over_rows:?}");
 
     let shot = rig.pass(&FilesView { body: Body::Listing, ..main.view() }, Vec::new());
     let words = shot.text(&t!("busy.listing"));
@@ -1895,12 +1917,12 @@ fn listing_empty_and_disconnected_say_so_where_the_boards_put_them() {
     columns.dedup_by(|a, b| near(*a, *b));
     let apart: Vec<f32> = (0..10).map(|k| LEFT + 7.0 * k as f32).collect();
     assert!(columns.len() == 10 && columns.iter().zip(&apart).all(|(x, at)| near(*x, *at)), "ten segments, 2 apart: {columns:?}");
-    assert!(shot.has("10 items") && shot.spot(&Act::BarFilter).is_some(), "under the head");
+    assert_eq!(head(&shot), over_rows, "listing: under the head");
 
     let shot = rig.pass(&main.view(), Vec::new());
     let empty = shot.text(&t!("gui.files.empty"));
     assert!(near(empty.rect.min.x, LEFT) && empty.ink == pal.dim && empty.font == body(13.0) && near(empty.baseline, first), "{empty:?}");
-    assert!(shot.has("10 items") && shot.spot(&Act::BarFilter).is_some(), "under the head");
+    assert_eq!(head(&shot), over_rows, "empty: under the head");
 
     let (said, under) = (rig.baseline(Rangef::new(56.0, 76.0)), rig.baseline(Rangef::new(80.0, 100.0)));
     let shot = rig.pass(&disconnected(servers::Disconnected::Reaching), Vec::new());
