@@ -969,7 +969,6 @@ pub(crate) fn pointer(ui: &Ui, at: Pos2, color: Color32) {
 /// The step between a crumb's places, its 7 by 8 box centred on `at`: a
 /// solid triangle 3.5 by 6 pointing right (`M1.5 1l3.5 3-3.5 3z`, the
 /// Library canvas's), smaller than [`pointer`]'s.
-#[allow(dead_code)] // used from commit 15
 pub(crate) fn small_pointer(ui: &Ui, at: Pos2, color: Color32) {
     let o = at - vec2(3.5, 4.0);
     let points = vec![o + vec2(1.5, 1.0), o + vec2(5.0, 4.0), o + vec2(1.5, 7.0)];
@@ -997,18 +996,15 @@ pub(crate) enum Icon {
     /// A row's grip, to drag it by: six dots, two by three, the cells' "≡".
     Grip,
     /// Back: a chevron pointing left in a 10-point box, stroked 1.5.
-    #[allow(dead_code)] // used from commit 15
     Back,
     /// Play now, and line two's play: a solid triangle in a 10-point box,
     /// not the transport's play mark.
-    #[allow(dead_code)] // used from commit 15
     Play,
     /// Add next: a double chevron pointing right, stroked 1.5.
     #[allow(dead_code)] // used from commit 16
     AddNext,
     /// Queue all: a plus in a 10-point box, stroked 1.5; `Add` is the
     /// 12-point one.
-    #[allow(dead_code)] // used from commit 15
     AddAll,
     /// A folder's outline, stroked 1.3.
     #[allow(dead_code)] // used from commit 16
@@ -4754,7 +4750,6 @@ pub(crate) fn mark(ui: &Ui, at: Pos2, mark: Mark, color: Color32) {
 /// scaled with them, 1.6 for every 16 points: line two's shuffle at 12 is
 /// stroked 1.2, as the board strokes it. The transport's marks keep their
 /// 1.6 at 14.
-#[allow(dead_code)] // used from commit 15
 pub(crate) fn mark_sized(ui: &Ui, at: Pos2, mark: Mark, size: f32, color: Color32) {
     mark_in(ui, at, mark, size, 1.6 * size / 16.0, color);
 }

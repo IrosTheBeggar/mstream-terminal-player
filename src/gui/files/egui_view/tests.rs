@@ -1,8 +1,22 @@
 //! Files' room drawn by egui, headless: its geometry on the cells, which the
-//! room's slot and the chrome's pass both lay it out by.
+//! room's slot and the chrome's pass both lay it out by; and its face alone
+//! on a plain Ui, handed a view built by hand or read off a Gui the cells
+//! drew, styled and timed as the chrome runs it, over the cells of a window
+//! 8 by 16 points a cell. Every measure is taken from the face in use: the
+//! room is set in the system's UI face, which is not Segoe UI on every
+//! machine.
+
+use egui::epaint::Shape;
+use egui::{CursorIcon, Event, FontId, FullOutput, Modifiers, PointerButton, RawInput, ViewportId};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 
 use super::*;
-use crate::gui::{bar, content_rect};
+use crate::gui::middle::tests::{FRAME, frame_gui};
+use crate::gui::ytdl::{YtAct, yt};
+use crate::gui::ytdl_here::HereAct;
+use crate::gui::{Gui, bar, chrome, content_rect, middle, render};
+use crate::setup::tests::in_locale;
 
 /// The room's part of a window `w` by `h` cells, as the frame's slot gives
 /// it: the content's columns from the row over the room's first (the
@@ -67,4 +81,1013 @@ fn the_rooms_geometry_stands_on_the_cells_and_its_rows_stop_over_the_bar() {
         assert!(at.fit > 0 && foot(at.fit) <= bar + 0.01, "{what}: {} rows end at {}, the bar at {bar}", at.fit, foot(at.fit));
         assert!(foot(at.fit + 1) > bar + 0.01, "{what}: another row would fit");
     }
+}
+
+// ── The head: line one and line two ────────────────────────────────────────
+
+/// The room's edges at 100 columns of 8 points with the queue open: its
+/// left, where the crumb starts after back, and where what ends at its right
+/// ends, 8 in from it.
+const LEFT: f32 = 136.0;
+const AFTER_BACK: f32 = 160.0;
+const END: f32 = 504.0;
+/// Line one and line two at 100×30, round the top of the room's first row
+/// (32) and under it.
+const ONE: Rangef = Rangef { min: 28.0, max: 48.0 };
+const TWO: Rangef = Rangef { min: 52.0, max: 76.0 };
+
+/// The room's two lines as a test hands them to the face, owned.
+#[derive(Clone)]
+struct Lines {
+    back: bool,
+    path: String,
+    count: Option<String>,
+    door: Option<SpotWords>,
+    filter: String,
+    live: bool,
+    verbs: bool,
+    composition: String,
+}
+
+impl Lines {
+    /// Main's head (Main.dc.html's ROOM HEAD and CONTROLS): a folder below a
+    /// library's root with Add from YouTube's door working, ten items with
+    /// tracks among them, the filter at rest.
+    fn main() -> Lines {
+        Lines {
+            back: true,
+            path: "music/Vela/Cassini".into(),
+            count: Some("10 items".into()),
+            door: Some(door()),
+            filter: String::new(),
+            live: false,
+            verbs: true,
+            composition: String::new(),
+        }
+    }
+
+    /// Main's head in the folder `path`, the door's spot `door` on it.
+    fn at(path: &str, door: Option<SpotWords>) -> Lines {
+        Lines { path: path.into(), door, ..Lines::main() }
+    }
+
+    /// What the face draws from: these lines, over a body it does not draw.
+    fn view(&self) -> FilesView<'_> {
+        let head = Head { back: self.back, path: &self.path, count: self.count.clone(), door: self.door.clone() };
+        let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, composition: &self.composition };
+        FilesView { head: Some(head), controls: Some(controls), body: Body::Empty }
+    }
+}
+
+/// The door's own word, which opens Add from YouTube's window.
+fn door() -> SpotWords {
+    SpotWords { words: t!("gui.ytdl.door").to_string(), tone: SpotTone::Accent, ticked: false, act: Some(yt(YtAct::Here(HereAct::Open))) }
+}
+
+/// A text a pass drew: its words, where, its first run's face and ink and
+/// every run's ink, where its line's own letters stand on their baseline,
+/// whether it was cut, and the words of its underlined runs.
+#[derive(Clone, Debug)]
+struct Drawn {
+    words: String,
+    rect: egui::Rect,
+    font: FontId,
+    ink: Color32,
+    inks: Vec<Color32>,
+    baseline: f32,
+    cut: bool,
+    underlined: Vec<String>,
+}
+
+/// A piece of a mark a pass inked: the box its points span (a ring's whole
+/// circle), the width it is stroked in or none for a fill, and its ink.
+type Inked = (egui::Rect, Option<f32>, Color32);
+
+/// What a pass of the face drew, what its last run gave, and the presses its
+/// runs took, as the host adds them up.
+struct Shot {
+    out: FilesShown,
+    presses: Vec<(Pos2, Act)>,
+    full: FullOutput,
+}
+
+impl Shot {
+    fn texts(&self) -> Vec<Drawn> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if !t.galley.text().is_empty() => {
+                    let job = &t.galley.job;
+                    let format = &job.sections.first()?.format;
+                    let row = t.galley.rows.first()?;
+                    let glyphs = &row.row.glyphs;
+                    let glyph = glyphs.iter().find(|g| g.chr.is_ascii_alphanumeric()).or(glyphs.first())?;
+                    let under = job.sections.iter().filter(|s| s.format.underline.width > 0.0);
+                    Some(Drawn {
+                        words: t.galley.text().to_string(),
+                        rect: egui::Rect::from_min_size(t.pos, t.galley.size()),
+                        font: format.font_id.clone(),
+                        ink: format.color,
+                        inks: job.sections.iter().map(|s| s.format.color).collect(),
+                        baseline: t.pos.y + row.pos.y + glyph.pos.y,
+                        cut: t.galley.elided,
+                        underlined: under.map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_string()).collect(),
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn text(&self, words: &str) -> Drawn {
+        let texts = self.texts();
+        let drawn: Vec<&str> = texts.iter().map(|d| d.words.as_str()).collect();
+        texts.iter().find(|d| d.words == words).cloned().unwrap_or_else(|| panic!("{words:?} drawn: {drawn:?}"))
+    }
+
+    fn has(&self, words: &str) -> bool {
+        self.texts().iter().any(|d| d.words == words)
+    }
+
+    /// The texts with their middle on `line`, from the left, none of a
+    /// tooltip's.
+    fn line(&self, line: Rangef) -> Vec<Drawn> {
+        let tip = self.out.tip.unwrap_or(egui::Rect::NOTHING);
+        let mut on: Vec<Drawn> =
+            self.texts().into_iter().filter(|d| line.contains(d.rect.center().y) && !tip.contains(d.rect.center())).collect();
+        on.sort_by(|a, b| a.rect.min.x.total_cmp(&b.rect.min.x));
+        on
+    }
+
+    /// Every piece of a mark the pass inked: strokes, fills and rings.
+    fn inked(&self) -> Vec<Inked> {
+        let solid = |mode: &egui::epaint::ColorMode| match mode {
+            egui::epaint::ColorMode::Solid(color) => *color,
+            _ => panic!("a path in one ink"),
+        };
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::LineSegment { points, stroke } => Some((egui::Rect::from_two_pos(points[0], points[1]), Some(stroke.width), stroke.color)),
+                Shape::Path(path) if path.fill == Color32::TRANSPARENT => {
+                    Some((egui::Rect::from_points(&path.points), Some(path.stroke.width), solid(&path.stroke.color)))
+                }
+                Shape::Path(path) => Some((egui::Rect::from_points(&path.points), None, path.fill)),
+                Shape::Circle(ring) => {
+                    Some((egui::Rect::from_center_size(ring.center, egui::Vec2::splat(2.0 * ring.radius)), Some(ring.stroke.width), ring.stroke.color))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Those whose box has its middle in `area`.
+    fn inked_in(&self, area: egui::Rect) -> Vec<Inked> {
+        self.inked().into_iter().filter(|(rect, ..)| area.contains(rect.center())).collect()
+    }
+
+    /// The rects filled in `color`.
+    fn fills(&self, color: Color32) -> Vec<egui::Rect> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.fill == color => Some(r.rect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The boxes stroked with `stroke`.
+    fn outlined(&self, stroke: Stroke) -> Vec<egui::Rect> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.stroke == stroke => Some(r.rect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Where the control that does `act` stands, as the pass listed it.
+    fn spot(&self, act: &Act) -> Option<egui::Rect> {
+        self.out.spots.iter().find(|(_, a)| a == act).map(|(rect, _)| *rect)
+    }
+
+    /// The tooltip's words, while one shows.
+    fn tip(&self) -> Option<String> {
+        let tip = self.out.tip?;
+        Some(self.texts().into_iter().filter(|d| tip.contains(d.rect.center())).map(|d| d.words).collect())
+    }
+
+    /// Whether the pass asked for the hand.
+    fn hand(&self) -> bool {
+        self.full.platform_output.cursor_icon == CursorIcon::PointingHand
+    }
+}
+
+/// Passes of the face over one context, a tenth of a second apart, each over
+/// the room's part of a window 8 by 16 points a cell, all of it live and lit
+/// unless a test says otherwise.
+struct Rig {
+    ctx: egui::Context,
+    /// A context in the same faces, for a test to measure in: a pass of the
+    /// face's own would lose what its last one laid out.
+    ruler: egui::Context,
+    cells: Cells,
+    part: Rect,
+    /// The live cells, in points, where a test leaves the room only some.
+    live: Option<Vec<egui::Rect>>,
+    lit: bool,
+    key_hints: bool,
+    time: f64,
+}
+
+impl Rig {
+    /// Over the room at 100×30 with the queue open.
+    fn new() -> Rig {
+        Rig::sized(100, 30, true)
+    }
+
+    /// Over the room of a window `w` by `h` cells, the queue open or folded.
+    fn sized(w: u16, h: u16, open: bool) -> Rig {
+        let context = || {
+            let ctx = egui::Context::default();
+            crate::gui::window::panel::fonts_for_titles(&ctx);
+            ctx
+        };
+        let cells = Cells::opening(Rect::new(0, 0, w, h));
+        Rig { ctx: context(), ruler: context(), cells, part: part(w, h, false, false, open), live: None, lit: true, key_hints: false, time: 0.0 }
+    }
+
+    /// The next pass, hearing `events`.
+    fn pass(&mut self, view: &FilesView, events: Vec<Event>) -> Shot {
+        self.time += 0.1;
+        let (cells, part, lit, key_hints) = (self.cells, self.part, self.lit, self.key_hints);
+        let rect = cells.rect(part);
+        let live = self.live.clone().unwrap_or_else(|| vec![rect]);
+        let pal = Pal::now();
+        let (mut presses, mut last) = (Vec::new(), None);
+        let mut full = self.ctx.run_ui(input(cells, self.time, events), |ui| {
+            studio::style_once(ui.ctx(), &pal);
+            studio::dwell(ui.ctx());
+            let builder = egui::UiBuilder::new().id_salt("frame-room").max_rect(rect).layout(egui::Layout::top_down(Align::Min));
+            let mut room = ui.new_child(builder);
+            room.set_clip_rect(rect.intersect(ui.clip_rect()));
+            let _ = studio::begin(&room);
+            let gate = Gate::of(&room, &live, lit);
+            let cx = FilesCx { cells, part, gate: &gate, key_hints, since_key: None, pal: &pal };
+            let out = show(&room, view, &cx);
+            presses.extend(out.press.clone());
+            last = Some(out);
+        });
+        full.textures_delta.clear();
+        Shot { out: last.expect("a run"), presses, full }
+    }
+
+    /// The pointer brought to `at`, and the pass after, which hovers what the
+    /// move's pass laid out.
+    fn rest(&mut self, view: &FilesView, at: Pos2) -> Shot {
+        let _ = self.pass(view, vec![Event::PointerMoved(at)]);
+        self.pass(view, Vec::new())
+    }
+
+    /// The pointer brought to `at` and a press there, then its release: the
+    /// press's pass.
+    fn press(&mut self, view: &FilesView, at: Pos2) -> Shot {
+        let _ = self.rest(view, at);
+        let shot = self.pass(view, vec![button(at, true)]);
+        let _ = self.pass(view, vec![button(at, false)]);
+        shot
+    }
+
+    /// The pointer kept still for the cells' tooltip dwell.
+    fn dwell(&mut self) {
+        self.time += crate::kit::TIP_DELAY.as_secs_f64();
+    }
+
+    /// What `read` says in the rig's faces.
+    fn measure<R>(&self, read: impl Fn(&Ui) -> R) -> R {
+        let mut read_off = None;
+        let mut full = self.ruler.run_ui(input(self.cells, 0.0, Vec::new()), |ui| read_off = Some(read(ui)));
+        full.textures_delta.clear();
+        read_off.expect("a run")
+    }
+
+    /// How wide `s` lays out in `font`.
+    fn width(&self, s: &str, font: FontId) -> f32 {
+        self.measure(|ui| studio::width_of(ui, s, font.clone()))
+    }
+
+    /// How wide a count lays out, its figures in the monospace.
+    fn count_width(&self, count: &str) -> f32 {
+        self.measure(|ui| studio::runs_width(ui, &studio::figured(count, &[], body(13.0), mono(12.0), Color32::WHITE)))
+    }
+
+    /// How wide the crumb of `path` stands whole: "Files", the step's 17
+    /// points, the path's head and its leaf, each as it is drawn.
+    fn crumb_width(&self, path: &str) -> f32 {
+        let leaf = path.rfind('/').map_or(0, |at| at + 1);
+        let w = |s: &str| self.width(s, body(13.0));
+        w(&t!("gui.nav.files")) + 17.0 + w(&path[..leaf]) + w(&path[leaf..])
+    }
+
+    /// Where a line of the body's 13 points stands on its baseline in
+    /// `line`, its capitals on the line's middle.
+    fn baseline(&self, line: Rangef) -> f32 {
+        self.measure(|ui| studio::caps_mid(ui, line, &body(13.0)) + studio::centred_baseline(ui, 13.0))
+    }
+}
+
+/// A pass's input over `cells`, at their pixels a point.
+fn input(cells: Cells, time: f64, events: Vec<Event>) -> RawInput {
+    let mut input = RawInput { screen_rect: Some(cells.points), time: Some(time), events, ..Default::default() };
+    input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(cells.ppp);
+    input
+}
+
+fn button(at: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::default() }
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn same(a: egui::Rect, b: egui::Rect) -> bool {
+    (a.min - b.min).length() < 0.01 && (a.max - b.max).length() < 0.01
+}
+
+/// One frame of the Gui's at 100×30, drawn in cells as the window draws it
+/// before the chrome's pass.
+fn drawn(gui: &mut Gui) {
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| render(frame, gui)).unwrap();
+}
+
+/// The frame's live cells of `gui`, in the rig's points, and whether the
+/// frame lights, as the chrome's pass hands them to its gate.
+fn hosted(rig: &mut Rig, gui: &Gui) {
+    let live = chrome::live(gui, rig.cells.grid);
+    rig.lit = middle::lit(gui, !live.popup.is_empty());
+    rig.live = Some(live.middle.iter().map(|cells| rig.cells.rect(*cells)).collect());
+}
+
+/// The room's view of `gui` as its frame was last drawn.
+fn room(gui: &Gui) -> FilesView<'_> {
+    middle::view(gui).and_then(|frame| frame.room).expect("Files' room drawn by egui")
+}
+
+/// Main's line one stands where the boards put it. Back's chevron in its
+/// 20-point slot at the room's left, dim and with no fill, in the text
+/// colour with the hand under the pointer. The crumb 4 after it: "Files"
+/// and the path in the body's 13 points, dim, its leaf soft, the step
+/// between them the kit's small pointer, a solid 3.5 by 6, not the
+/// pointer's 6 by 8. The count dim, its figures in the monospace, ending 8
+/// in from the room's right. The door's word in the accent 24 after the
+/// crumb as measured, where the count can stand beside it; in a face too
+/// wide for both, the count gives way and the word ends 8 in at the latest.
+/// All on the line's one baseline. Guards a width written in, the count off
+/// its inset, and the transport's pointer for the step.
+#[test]
+fn line_one_stands_back_crumb_door_and_count_where_the_boards_put_them() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let baseline = rig.baseline(ONE);
+    let plain = Lines { door: None, ..Lines::main() };
+    let shot = rig.pass(&plain.view(), Vec::new());
+
+    // Back: M6.5 1.5L3 5l3.5 3.5 in a 10-point box about its slot's middle.
+    let slot = egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, ONE);
+    assert_eq!(shot.spot(&Act::BarBack), Some(slot), "back's slot");
+    let chevron = egui::Rect::from_min_max(pos2(LEFT + 8.0, 34.5), pos2(LEFT + 11.5, 41.5));
+    let back = shot.inked_in(slot);
+    assert!(matches!(back[..], [(rect, Some(w), ink)] if same(rect, chevron) && w == 1.5 && ink == pal.dim), "back's chevron, dim: {back:?}");
+    assert!(shot.fills(pal.raised).is_empty(), "no fill");
+    let hot = rig.rest(&plain.view(), slot.center());
+    let lit = hot.inked_in(slot);
+    assert!(!lit.is_empty() && lit.iter().all(|(.., ink)| *ink == pal.text) && hot.hand(), "back in the text colour, with the hand");
+    assert!(hot.fills(pal.raised).is_empty(), "and still no fill");
+
+    // The crumb.
+    let files = shot.text(&t!("gui.nav.files"));
+    assert!(near(files.rect.min.x, AFTER_BACK) && files.ink == pal.dim && files.font == body(13.0), "4 after back, dim: {files:?}");
+    let step = shot.inked_in(egui::Rect::from_x_y_ranges(files.rect.max.x..=files.rect.max.x + 17.0, ONE));
+    let small = |rect: egui::Rect| near(rect.width(), 3.5) && near(rect.height(), 6.0) && near(rect.min.x, files.rect.max.x + 6.5);
+    assert!(matches!(step[..], [(rect, None, ink)] if small(rect) && ink == pal.dim), "the small pointer's solid 3.5 by 6, 5 on: {step:?}");
+    let (head, leaf) = (shot.text("music/Vela/"), shot.text("Cassini"));
+    assert!(near(head.rect.min.x, files.rect.max.x + 17.0) && head.ink == pal.dim, "the path 5 after the step: {head:?}");
+    assert!(near(leaf.rect.min.x, head.rect.max.x) && leaf.ink == pal.soft, "its leaf soft, after it: {leaf:?}");
+    assert!(near(leaf.rect.max.x, AFTER_BACK + rig.crumb_width("music/Vela/Cassini")), "as wide as it measures");
+
+    // The count.
+    let count = shot.text("10 items");
+    assert!(near(count.rect.max.x, END) && count.font == mono(12.0), "ending 8 in, its figures in the monospace: {count:?}");
+    assert!(count.inks.iter().all(|ink| *ink == pal.dim), "dim: {count:?}");
+    for text in [&files, &head, &leaf, &count] {
+        assert!(near(text.baseline, baseline), "{:?} on line one's baseline {baseline}: {}", text.words, text.baseline);
+    }
+
+    // The door's word.
+    let mut rig = Rig::new();
+    let main = Lines::main();
+    let shot = rig.pass(&main.view(), Vec::new());
+    let words = t!("gui.ytdl.door").to_string();
+    let (word, word_w) = (shot.text(&words), rig.width(&words, strong(13.0)));
+    let after = AFTER_BACK + rig.crumb_width(&main.path) + 24.0;
+    assert!(word.ink == pal.accent && word.font == body(13.0) && near(word.baseline, baseline), "in the accent: {word:?}");
+    if after + word_w + 8.0 <= END - rig.count_width("10 items") {
+        assert!(near(word.rect.min.x, after) && shot.has("10 items"), "24 after the crumb, the count beside it: {word:?}");
+    } else {
+        let at = after.min(END - word_w);
+        assert!(near(word.rect.min.x, at) && !shot.has("10 items"), "a face too wide: the count gone, the word at {at}: {word:?}");
+    }
+}
+
+/// While a folder lists, line one counts nothing (Q-S2-4): the room's view
+/// of a Gui whose folder is listing has no count, and the face draws nothing
+/// at the count's place; once the listing is in the count is back. With no
+/// count the plain line's crumb runs to 8 in from the room's right, where
+/// with one it ends 16 before it, and the door's word stands 24 after the
+/// crumb where it fits before that. Guards "0 items" over a folder that is
+/// only listing, and a crumb cut short for a count that is not there.
+#[test]
+fn while_a_folder_lists_the_rooms_line_one_counts_nothing() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    let mut gui = frame_gui(0);
+    gui.app.files.loading = true;
+    drawn(&mut gui);
+    let view = room(&gui);
+    assert_eq!(view.head.as_ref().map(|head| head.count.clone()), Some(None), "no count while the folder lists");
+    let shot = rig.pass(&view, Vec::new());
+    assert!(shot.line(ONE).iter().all(|text| !text.words.contains("item")), "nothing at the count's place: {:?}", shot.line(ONE));
+    gui.app.files.loading = false;
+    drawn(&mut gui);
+    assert!(rig.pass(&room(&gui), Vec::new()).has("2 items"), "the listing in, the count is back");
+
+    let path = format!("music/{}Cassini", "Vela/".repeat(12));
+    let crumb_end = |shot: &Shot| shot.line(ONE).iter().filter(|t| t.words != "10 items").map(|t| t.rect.max.x).fold(0.0, f32::max);
+    let counted = rig.pass(&Lines::at(&path, None).view(), Vec::new());
+    let count_left = counted.text("10 items").rect.min.x;
+    assert!(crumb_end(&counted) <= count_left - 16.0 + 0.01, "with a count the crumb ends 16 before it");
+    let shot = rig.pass(&Lines { count: None, ..Lines::at(&path, None) }.view(), Vec::new());
+    let end = crumb_end(&shot);
+    assert!(end <= END + 0.01 && END - end < 13.0 && end > count_left, "with none it runs to 8 in: it ends at {end}");
+
+    let main = Lines { count: None, ..Lines::main() };
+    let shot = rig.pass(&main.view(), Vec::new());
+    let words = t!("gui.ytdl.door").to_string();
+    let (word, word_w) = (shot.text(&words), rig.width(&words, strong(13.0)));
+    let after = AFTER_BACK + rig.crumb_width(&main.path) + 24.0;
+    assert!(near(word.rect.min.x, after.min(END - word_w)), "the door's word 24 after the crumb, 8 in at the latest: {word:?}");
+}
+
+/// At a library's top the crumb is "Files" alone in the soft ink, at the
+/// room's left, with no back. At a one-library server's top, which is its
+/// library, there is no back either (Q-S2-1), as the room's view of such a
+/// Gui says: "Files ▸ music" from the room's left, "music" soft. Below it
+/// back stands, and the crumb moves 24 over. Guards the dead back, and a
+/// top that reads as a folder.
+#[test]
+fn at_the_top_the_crumb_is_files_alone_in_soft_with_no_back() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let files = t!("gui.nav.files").to_string();
+    let slot = egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, ONE);
+    let top = Lines { back: false, path: String::new(), door: None, ..Lines::main() };
+    let shot = rig.pass(&top.view(), Vec::new());
+    let alone = shot.text(&files);
+    assert!(near(alone.rect.min.x, LEFT) && alone.ink == pal.soft && alone.font == body(13.0), "\"Files\" alone, soft: {alone:?}");
+    assert!(shot.spot(&Act::BarBack).is_none() && shot.inked_in(slot).is_empty(), "no back");
+    assert_eq!(shot.line(ONE).len(), 2, "\"Files\" and the count: {:?}", shot.line(ONE));
+
+    let mut gui = frame_gui(0);
+    gui.app.libraries = vec!["music".into()];
+    for (path, back) in [("music", false), ("music/Ambient", true)] {
+        gui.app.path = path.into();
+        drawn(&mut gui);
+        let view = room(&gui);
+        assert_eq!(view.head.as_ref().map(|head| head.back), Some(back), "{path}: back where there is somewhere to go");
+        let shot = rig.pass(&view, Vec::new());
+        assert_eq!(shot.spot(&Act::BarBack).is_some(), back, "{path}: back");
+        let crumb = shot.text(&files);
+        assert!(near(crumb.rect.min.x, if back { AFTER_BACK } else { LEFT }) && crumb.ink == pal.dim, "{path}: {crumb:?}");
+        let leaf = shot.text(path.rsplit('/').next().unwrap_or(path));
+        assert_eq!(leaf.ink, pal.soft, "{path}: its leaf soft");
+    }
+}
+
+/// The door's line gives way in points, in the cells' order. With the count
+/// beside it the door's word stands 24 after the crumb while 8 points stand
+/// between the word, measured in its semibold, and the count (Q-S2-7).
+/// Short of that the count goes, and the word ends 8 in at the latest, the
+/// crumb cut from its left to end 24 before it. Where that would leave the
+/// crumb less than 96 points, or less than itself, the line is the plain
+/// one: the word gone, the count back. Deeper and deeper paths, under the
+/// door's word and under one wider than the boards', step it through all
+/// three; a room narrower column by column brings the count 8 to 16 points
+/// from the word, and there it stands. The pointer on the word lights it
+/// in the semibold it was measured in, and moves nothing on the line. Over
+/// a Gui's Files, line one stands still as the track sheet, the server menu,
+/// quick config or the quit's gate comes up over it (Q-S2-6): back, the
+/// crumb, the word and the count where they stood, the word at rest under
+/// the pointer and sensed by nothing, a press on it nobody's. Guards the
+/// cells' give-way in counted cells, a count that flickers under the
+/// pointer, and line one jumping beside a popup.
+#[test]
+fn the_door_line_gives_way_count_first_then_the_crumb_then_the_word() {
+    #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+    enum Way {
+        Whole,
+        Cut,
+        Plain,
+    }
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let count_w = rig.count_width("10 items");
+    let count_left = END - count_w;
+    let mut wide = t!("gui.ytdl.door").to_string();
+    while rig.width(&wide, strong(13.0)) <= END - AFTER_BACK - 24.0 - 96.0 {
+        wide.push_str(" here");
+    }
+    let paths: Vec<String> = std::iter::once("a/b".to_string()).chain((0..12).map(|k| format!("music/{}Cassini", "Vela/".repeat(k)))).collect();
+    let mut seen = Vec::new();
+    for words in [door().words, wide] {
+        let spot = SpotWords { words: words.clone(), ..door() };
+        let word_w = rig.width(&words, strong(13.0));
+        let mut was = Way::Whole;
+        for path in &paths {
+            let what = format!("{words:?} after {path:?}");
+            let shot = rig.pass(&Lines::at(path, Some(spot.clone())).view(), Vec::new());
+            let crumb = rig.crumb_width(path);
+            let after = AFTER_BACK + crumb + 24.0;
+            let word_x = after.min(END - word_w);
+            let way = if after + word_w + 8.0 <= count_left {
+                Way::Whole
+            } else if word_x >= after || word_x - 24.0 - AFTER_BACK >= crumb.min(96.0) {
+                Way::Cut
+            } else {
+                Way::Plain
+            };
+            let ends = shot.line(ONE).iter().filter(|t| t.words != words && t.words != "10 items").map(|t| t.rect.max.x).fold(0.0, f32::max);
+            match way {
+                Way::Whole => {
+                    let (word, count) = (shot.text(&words), shot.text("10 items"));
+                    assert!(near(word.rect.min.x, after) && near(count.rect.max.x, END), "{what}: all of it stands");
+                    assert!(count.rect.min.x - (word.rect.min.x + word_w) >= 8.0 - 0.01, "{what}: 8 points before the count");
+                    assert!(near(ends, after - 24.0), "{what}: the crumb whole, to {ends}");
+                }
+                Way::Cut => {
+                    assert!(near(shot.text(&words).rect.min.x, word_x) && !shot.has("10 items"), "{what}: the count gone, the word at {word_x}");
+                    assert!(ends <= word_x - 24.0 + 0.01, "{what}: the crumb ends 24 before it, at {ends}");
+                }
+                Way::Plain => {
+                    assert!(!shot.has(&words) && near(shot.text("10 items").rect.max.x, END), "{what}: the plain line, its count");
+                    assert!(shot.out.spots.iter().all(|(_, act)| !matches!(act, Act::Yt(_))), "{what}: and no door to press");
+                    assert!(ends <= count_left - 16.0 + 0.01, "{what}: the crumb 16 before the count, to {ends}");
+                }
+            }
+            assert!(way >= was, "{what}: {way:?} after {was:?}");
+            was = way;
+            seen.push(way);
+        }
+    }
+    for way in [Way::Whole, Way::Cut, Way::Plain] {
+        assert!(seen.contains(&way), "{way:?} among {seen:?}");
+    }
+
+    // The room a column narrower at a time: the count 8 points nearer the
+    // word each time, so once 8 to 16 points from it, where it stands. It
+    // goes nearer than 8, and comes back with the plain line.
+    let lines = Lines::at("music/Cassini", Some(door()));
+    let (crumb, word_w) = (rig.crumb_width(&lines.path), rig.width(&door().words, strong(13.0)));
+    let mut reserve = false;
+    for width in (30..=47).rev() {
+        rig.part.width = width;
+        let right = f32::from(rig.part.right()) * 8.0 - 8.0;
+        let after = AFTER_BACK + crumb + 24.0;
+        let room = right - count_w - (after + word_w);
+        let plain = room < 8.0 && after > right - word_w && right - word_w - 24.0 - AFTER_BACK < crumb.min(96.0);
+        let shot = rig.pass(&lines.view(), Vec::new());
+        assert_eq!(shot.has("10 items"), room >= 8.0 || plain, "{width} columns: {room} points from the word to the count");
+        reserve |= (8.0..16.0).contains(&room);
+    }
+    assert!(reserve, "a room that left the count 8 to 16 points from the word");
+    rig.part.width = 47;
+
+    // The pointer on the word.
+    let lines = Lines::at("a/b", Some(door()));
+    let rest = rig.pass(&lines.view(), Vec::new());
+    let at = rest.text(&door().words).rect.center();
+    let hot = rig.rest(&lines.view(), at);
+    let lit = hot.text(&door().words);
+    assert!(lit.font == strong(13.0) && lit.ink == pal.text && hot.hand(), "lit in the semibold, with the hand: {lit:?}");
+    let places = |shot: &Shot| shot.line(ONE).into_iter().map(|t| (t.words, t.rect.min.x)).collect::<Vec<_>>();
+    assert_eq!(places(&hot), places(&rest), "and nothing on the line moves");
+
+    // Over a Gui's Files, what comes up over the door.
+    let door_gui = || {
+        let mut gui = crate::gui::ytdl_here::tests::files_gui(1);
+        gui.queue_open = true;
+        gui.chrome.forced = Some(FRAME);
+        gui
+    };
+    // Line one as a pass drew it: each text's words, box, face and ink, and
+    // back's.
+    let line_one = |shot: &Shot| {
+        let texts: Vec<(String, egui::Rect, FontId, Color32)> = shot.line(ONE).into_iter().map(|t| (t.words, t.rect, t.font, t.ink)).collect();
+        (texts, shot.inked_in(egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, ONE)))
+    };
+    let mut gui = door_gui();
+    drawn(&mut gui);
+    let mut rig = Rig::new();
+    hosted(&mut rig, &gui);
+    let spot = room(&gui).head.and_then(|head| head.door).expect("the door works");
+    let rest = rig.pass(&room(&gui), Vec::new());
+    let stood = line_one(&rest);
+    let at = rest.text(&spot.words).rect.center();
+    gui.ui.pointer = Some(rig.cells.under(at));
+    drawn(&mut gui);
+    hosted(&mut rig, &gui);
+    let lit = rig.rest(&room(&gui), at);
+    assert!(lit.hand() && lit.text(&spot.words).font == strong(13.0), "with nothing up the word lights");
+    let open = spot.act.clone().expect("the door's press");
+    assert_eq!(rig.press(&room(&gui), at).presses, [(at, open)], "and a press on it opens the door's window");
+
+    type Up = fn(&mut Gui);
+    let states: [(&str, Up); 4] = [
+        ("the track sheet", |gui| {
+            gui.act(Act::NowMore);
+        }),
+        ("the server menu", |gui| {
+            gui.act(Act::SrvMenu);
+        }),
+        ("quick config", |gui| {
+            gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+        }),
+        ("the quit's gate", |gui| gui.device.quit_gate = true),
+    ];
+    for (what, up) in states {
+        let mut gui = door_gui();
+        gui.ui.pointer = Some(rig.cells.under(at));
+        up(&mut gui);
+        drawn(&mut gui);
+        let mut rig = Rig::new();
+        hosted(&mut rig, &gui);
+        let view = room(&gui);
+        assert_eq!(view.head.as_ref().and_then(|head| head.door.clone()), Some(SpotWords { act: None, ..spot.clone() }), "{what}: the spot stands, dead");
+        let shot = rig.rest(&view, at);
+        assert_eq!(line_one(&shot), stood, "{what}: back, the crumb, the word and the count where they stood, at rest");
+        assert!(!shot.hand() && shot.out.spots.iter().all(|(_, act)| !matches!(act, Act::Yt(_))), "{what}: the word sensed by nothing");
+        assert!(rig.press(&view, at).presses.is_empty(), "{what}: a press on the word is nobody's");
+    }
+}
+
+/// The plain line keeps its count, 8 in from the room's right, and cuts the
+/// crumb from its left to end 16 points before it: whole while it fits; then
+/// "Files ▸" goes whole, an ellipsis in its place before the path; then the
+/// path loses its first graphemes, as few as will do and never a part of
+/// one, in Japanese and with combining accents as in English. The leaf
+/// stays soft, or all after the ellipsis once the cut reaches into it.
+/// Guards a torn grapheme, the leaf lost, and a sliver of "Files" left.
+#[test]
+fn the_plain_line_keeps_its_count_and_cuts_the_crumb_from_the_left() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let (files, ellipsis) = (t!("gui.nav.files").to_string(), "\u{2026}");
+    let deeper = "Vela/Ring/Moon/Dust/".repeat(4);
+    let accented = "Cafe\u{301} Re\u{301}sume\u{301} ".repeat(6);
+    let mut paths: Vec<String> = (0..deeper.len()).map(|k| format!("music/{}Cassini", &deeper[..k])).collect();
+    paths.push(format!("{}/東京の夜の窓", "夜の窓と雨上がりの街".repeat(3)));
+    paths.push(format!("music/{accented}/{accented}"));
+    let (mut whole, mut went, mut cut) = (false, false, false);
+    for path in &paths {
+        let shot = rig.pass(&Lines::at(path, None).view(), Vec::new());
+        let count = shot.text("10 items");
+        assert!(near(count.rect.max.x, END), "{path:?}: the count stands 8 in");
+        let room = count.rect.min.x - 16.0 - AFTER_BACK;
+        let crumb: Vec<Drawn> = shot.line(ONE).into_iter().filter(|t| t.words != count.words).collect();
+        let (last, shown) = (crumb.last().expect("a crumb"), crumb.iter().map(|t| t.words.as_str()).collect::<String>());
+        assert!(last.rect.max.x <= AFTER_BACK + room + 0.01, "{path:?}: the crumb ends 16 before the count: {shown:?}");
+        assert_eq!(last.ink, pal.soft, "{path:?}: its end soft");
+        let step = shot.inked_in(egui::Rect::from_x_y_ranges(AFTER_BACK..=END, ONE));
+        let leaf_at = path.rfind('/').map_or(0, |at| at + 1);
+        if shown.starts_with(&files) {
+            whole = true;
+            assert_eq!(shown, format!("{files}{path}"), "{path:?}: whole");
+            assert!(rig.crumb_width(path) <= room + 0.01 && step.len() == 1, "{path:?}: whole where it fits, the step in it");
+            continue;
+        }
+        let tail = shown.strip_prefix(ellipsis).unwrap_or_else(|| panic!("{path:?}: cut with an ellipsis: {shown:?}"));
+        let from = path.len() - tail.len();
+        assert!(path.ends_with(tail) && path.grapheme_indices(true).any(|(at, _)| at == from), "{path:?}: whole graphemes off its head: {shown:?}");
+        assert!(rig.crumb_width(path) > room && step.is_empty(), "{path:?}: cut only where it does not fit, \"Files\" and its step gone");
+        // The cut's two pieces, dim to the leaf and soft from it, as wide as
+        // they stand.
+        let pieces = |from: usize| {
+            let soft = from.max(leaf_at);
+            rig.width(&format!("{ellipsis}{}", &path[from..soft]), body(13.0)) + rig.width(&path[soft..], body(13.0))
+        };
+        if from == 0 {
+            went = true;
+        } else {
+            cut = true;
+            let back = path[..from].grapheme_indices(true).next_back().map_or(0, |(at, _)| at);
+            assert!(pieces(back) > room, "{path:?}: as few graphemes gone as will do: {shown:?}");
+        }
+        assert_eq!(last.words, path[from.max(leaf_at)..], "{path:?}: soft to the leaf, or from the ellipsis");
+        assert!(crumb[..crumb.len() - 1].iter().all(|t| t.ink == pal.dim), "{path:?}: dim before it");
+    }
+    assert!(whole && went && cut, "whole {whole}, \"Files\" gone {went}, the path cut {cut}");
+}
+
+/// The door's spot says what it is in one word, in its tone, where the
+/// door's word stands: the door's own word in the accent, a press on it
+/// opening Add from YouTube's window; `adding` in the accent and `added`
+/// led by the kit's check in the ok green, neither taking a press; `!
+/// failed` in the gold, a press on it opening the room, where its row is.
+/// Only a spot with a press lights under the pointer, in the text colour
+/// and the semibold, with the hand. None has a tooltip. Guards a press on
+/// words that only say, and the cells' glyph for the check.
+#[test]
+fn the_door_spot_says_its_job_in_one_word_with_its_tone_and_its_press() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let spot = |words: String, tone, ticked, act| SpotWords { words, tone, ticked, act };
+    let spots = [
+        (door(), pal.accent),
+        (spot(t!("gui.ytdl.word.adding").to_string(), SpotTone::Accent, false, None), pal.accent),
+        (spot(t!("gui.ytdl.word.added").to_string(), SpotTone::Ok, true, None), pal.ok),
+        (spot(format!("! {}", t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List))), pal.gold),
+    ];
+    for (spot, tone) in spots {
+        let what = spot.words.clone();
+        let mut rig = Rig::new();
+        let lines = Lines::at("music/Vela", Some(spot.clone()));
+        let shot = rig.pass(&lines.view(), Vec::new());
+        let word = shot.text(&spot.words);
+        let x = AFTER_BACK + rig.crumb_width("music/Vela") + 24.0;
+        assert!(word.ink == tone && word.font == body(13.0), "{what}: in its tone: {word:?}");
+        let tick = shot.inked_in(egui::Rect::from_x_y_ranges(x..=x + 10.0, ONE));
+        if spot.ticked {
+            assert!(near(word.rect.min.x, x + 16.0), "{what}: 6 after the check");
+            assert!(matches!(tick[..], [(_, Some(_), ink)] if ink == pal.ok), "{what}: the kit's check in the ok green: {tick:?}");
+        } else {
+            assert!(near(word.rect.min.x, x) && tick.is_empty(), "{what}: 24 after the crumb");
+        }
+        let sensed = shot.out.spots.iter().find(|(_, act)| matches!(act, Act::Yt(_))).map(|(_, act)| act.clone());
+        assert_eq!(sensed, spot.act, "{what}: sensed only with a press");
+
+        let at = word.rect.center();
+        let hot = rig.rest(&lines.view(), at);
+        let (lit, acts) = (hot.text(&spot.words), spot.act.is_some());
+        assert_eq!((lit.font == strong(13.0), lit.ink == pal.text, hot.hand()), (acts, acts, acts), "{what}: lit only with a press");
+        rig.dwell();
+        let still = rig.pass(&lines.view(), Vec::new());
+        assert!(still.out.tip.is_none() && still.out.wake.is_none(), "{what}: no tooltip");
+        let pressed = rig.press(&lines.view(), at);
+        assert_eq!(pressed.presses, spot.act.map(|act| (at, act)).into_iter().collect::<Vec<_>>(), "{what}: its press");
+    }
+}
+
+/// The filter at rest is a field 120 points wide and 24 tall at the room's
+/// left, which never grows with the room: on the ground in the strong edge,
+/// its magnifier 9 in and "filter" 27 in, both dim. Under the pointer its
+/// edge turns dim, with the hand; a press opens the filter; after the dwell
+/// its tooltip is "filter", and "filter — f" with key hints on. Guards a
+/// glyph in the tip, and the field growing in a wide room.
+#[test]
+fn the_filter_at_rest_is_a_field_that_opens_the_filter() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let lines = Lines::main();
+    let field = egui::Rect::from_x_y_ranges(LEFT..=LEFT + 120.0, TWO);
+    let glass = egui::Rect::from_x_y_ranges(LEFT + 9.0..=LEFT + 21.0, 58.0..=70.0);
+    let word = t!("gui.bar.filter").to_string();
+    for open in [true, false] {
+        let mut rig = Rig::sized(100, 30, open);
+        let shot = rig.pass(&lines.view(), Vec::new());
+        assert_eq!(shot.spot(&Act::BarFilter), Some(field), "the queue open {open}: 120 points wide");
+        assert!(shot.outlined(Stroke::new(1.0, pal.edge_strong)).contains(&field), "the strong edge");
+        let ring = shot.inked_in(glass);
+        assert!(ring.len() == 2 && ring.iter().all(|(.., ink)| *ink == pal.dim), "the magnifier 9 in, dim: {ring:?}");
+        let words = shot.text(&word);
+        assert!(near(words.rect.min.x, LEFT + 27.0) && words.ink == pal.dim && words.font == body(13.0), "{words:?}");
+    }
+
+    let mut rig = Rig::new();
+    let at = pos2(LEFT + 60.0, 64.0);
+    let hot = rig.rest(&lines.view(), at);
+    assert!(hot.outlined(Stroke::new(1.0, pal.dim)).contains(&field) && hot.hand(), "its edge dim under the pointer, with the hand");
+    for hints in [false, true] {
+        rig.key_hints = hints;
+        let _ = rig.rest(&lines.view(), at);
+        rig.dwell();
+        let tip = rig.pass(&lines.view(), Vec::new()).tip();
+        let want = if hints { format!("{word} \u{2014} f") } else { word.clone() };
+        assert_eq!(tip, Some(want), "key hints {hints}");
+        let _ = rig.rest(&lines.view(), pos2(300.0, 300.0));
+    }
+    assert_eq!(rig.press(&lines.view(), at).presses, [(at, Act::BarFilter)], "a press opens the filter");
+}
+
+/// While the filter takes the keys line two is its field, to 8 in from the
+/// room's right: the accent's edge, the magnifier dim 9 in, what was typed
+/// from 27 in in the text colour, not the accent, what the input method
+/// composes underlined after it and the caret after that, 18 points tall in
+/// the accent and steady from pass to pass. Before a letter no placeholder,
+/// the caret 27 in. A long value is windowed so the caret shows. The clear
+/// stands inside its right end and lets the filter go; a press on the words
+/// is nobody's and shows no hand; no verbs stand. Guards a press on the
+/// field doing something, the caret off view, and field_box's lit accent or
+/// placeholder.
+#[test]
+fn the_live_filter_is_the_whole_line_with_its_value_caret_composition_and_clear() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let field = egui::Rect::from_x_y_ranges(LEFT..=END, TWO);
+    let carets = |shot: &Shot| shot.fills(pal.accent).into_iter().filter(|r| near(r.width(), 1.0)).collect::<Vec<_>>();
+    let live = |filter: &str, composition: &str| Lines { live: true, filter: filter.into(), composition: composition.into(), ..Lines::main() };
+    let words_in = LEFT + 27.0;
+
+    let typed = live("cassini v", "");
+    let shot = rig.pass(&typed.view(), Vec::new());
+    assert!(shot.outlined(Stroke::new(1.0, pal.accent)).contains(&field), "the whole line, in the accent's edge");
+    let ring = shot.inked_in(egui::Rect::from_x_y_ranges(LEFT + 9.0..=LEFT + 21.0, 58.0..=70.0));
+    assert!(ring.len() == 2 && ring.iter().all(|(.., ink)| *ink == pal.dim), "the magnifier dim: {ring:?}");
+    let value = shot.text("cassini v");
+    assert!(near(value.rect.min.x, words_in) && value.ink == pal.text && value.font == body(13.0), "the value: {value:?}");
+    let caret = carets(&shot);
+    let after = (words_in + rig.width("cassini v", body(13.0))).round();
+    assert!(matches!(caret[..], [bar] if near(bar.height(), 18.0) && near(bar.min.x, after)), "the caret after it: {caret:?}");
+    rig.time += 0.6;
+    assert_eq!(carets(&rig.pass(&typed.view(), Vec::new())), caret, "steady");
+    let verbs = [t!("gui.bar.play").to_string(), t!("gui.bar.queue").to_string(), t!("gui.shuffle_word").to_string()];
+    assert!(verbs.iter().all(|verb| !shot.has(verb)) && shot.spot(&Act::BarPlay).is_none(), "no verbs");
+    let clear = egui::Rect::from_x_y_ranges(END - 22.0..=END - 2.0, 54.0..=74.0);
+    assert_eq!(shot.spot(&Act::BarClear), Some(clear), "the clear inside its right end");
+    let cross = shot.inked_in(clear);
+    assert!(cross.len() == 2 && cross.iter().all(|(_, width, ink)| *width == Some(1.6) && *ink == pal.dim), "the cross, dim: {cross:?}");
+
+    let empty = rig.pass(&live("", "").view(), Vec::new());
+    assert!(empty.line(TWO).is_empty(), "before a letter no placeholder: {:?}", empty.line(TWO));
+    assert!(matches!(carets(&empty)[..], [bar] if near(bar.min.x, words_in)), "the caret 27 in");
+
+    let composing = rig.pass(&live("cassini", "\u{304b}").view(), Vec::new());
+    let line = composing.text("cassini\u{304b}");
+    assert_eq!(line.underlined, ["\u{304b}"], "the composition underlined after what was typed");
+    let after = (words_in + rig.width("cassini\u{304b}", body(13.0))).round();
+    assert!(matches!(carets(&composing)[..], [bar] if (bar.min.x - after).abs() <= 1.0), "the caret after the composition");
+
+    let long = live(&"cassini viii ".repeat(12), "");
+    let caret = carets(&rig.pass(&long.view(), Vec::new()));
+    assert!(matches!(caret[..], [bar] if bar.min.x >= words_in && bar.max.x <= END - 22.0), "windowed to the caret: {caret:?}");
+
+    let on_words = pos2(LEFT + 60.0, 64.0);
+    assert!(!rig.rest(&typed.view(), on_words).hand(), "the arrow over the words");
+    assert!(rig.press(&typed.view(), on_words).presses.is_empty(), "a press on the words is nobody's");
+    assert_eq!(rig.press(&typed.view(), clear.center()).presses, [(clear.center(), Act::BarClear)], "the clear lets it go");
+}
+
+/// A filter kept stands as a chip 52 points wider than its words: the strong
+/// edge on the ground, the magnifier 8 in and the words 26 in, both in the
+/// accent's semibold at rest and in the text colour under the pointer, with
+/// the hand. A press on the magnifier, on the words or on the 4 points after
+/// them opens the filter on them again; the clear inside its right end lets
+/// it go. Words past 192 points are cut with an ellipsis, and play still
+/// stands beside the widest chip. Guards a press on the chip's magnifier
+/// lost, and a chip that pushes play out.
+#[test]
+fn a_standing_filter_is_a_chip_as_wide_as_its_words_with_its_clear_inside() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let chip = Lines { filter: "cassini v".into(), ..Lines::main() };
+    let w = rig.width("cassini v", strong(13.0));
+    let shot = rig.pass(&chip.view(), Vec::new());
+    let frame = egui::Rect::from_x_y_ranges(LEFT..=LEFT + 52.0 + w, TWO);
+    let edges = shot.outlined(Stroke::new(1.0, pal.edge_strong));
+    assert!(edges.iter().any(|rect| same(*rect, frame)), "as wide as its words and 52: {edges:?}");
+    let glass = egui::Rect::from_x_y_ranges(LEFT + 8.0..=LEFT + 20.0, 58.0..=70.0);
+    let ring = shot.inked_in(glass);
+    assert!(ring.len() == 2 && ring.iter().all(|(.., ink)| *ink == pal.accent), "the magnifier 8 in, in the accent: {ring:?}");
+    let words = shot.text("cassini v");
+    assert!(near(words.rect.min.x, LEFT + 26.0) && words.font == strong(13.0) && words.ink == pal.accent, "{words:?}");
+
+    let hot = rig.rest(&chip.view(), words.rect.center());
+    let lit = hot.inked_in(glass).iter().all(|(.., ink)| *ink == pal.text);
+    assert!(hot.text("cassini v").ink == pal.text && lit && hot.hand(), "both in the text colour under the pointer");
+    for (at, what) in [(glass.center(), "the magnifier"), (words.rect.center(), "the words"), (pos2(LEFT + 26.0 + w + 2.0, 64.0), "the room after them")] {
+        assert_eq!(rig.press(&chip.view(), at).presses, [(at, Act::BarFilter)], "a press on {what}");
+    }
+    let clear = egui::Rect::from_x_y_ranges(LEFT + 30.0 + w..=LEFT + 50.0 + w, 54.0..=74.0);
+    assert!(shot.spot(&Act::BarClear).is_some_and(|rect| same(rect, clear)), "the clear inside its right end");
+    assert_eq!(rig.press(&chip.view(), clear.center()).presses, [(clear.center(), Act::BarClear)]);
+
+    let sixty: String = "Symphony No 9 in D minor Op 125 Choral ".repeat(2).chars().take(60).collect();
+    let long = Lines { filter: sixty, ..Lines::main() };
+    let shot = rig.pass(&long.view(), Vec::new());
+    let cut = shot.line(TWO).into_iter().find(|t| t.font == strong(13.0)).expect("the chip's words");
+    assert!(cut.cut && cut.rect.width() <= 192.0 + 0.01, "cut at 192 points: {cut:?}");
+    let frame = shot.outlined(Stroke::new(1.0, pal.edge_strong)).into_iter().find(|rect| near(rect.min.y, TWO.min)).expect("the chip");
+    assert!(frame.width() <= 244.0 + 0.01, "the widest chip: {frame:?}");
+    assert!(shot.spot(&Act::BarPlay).is_some(), "play stands beside it");
+}
+
+/// The whole-list verbs stand only while the list holds tracks and the
+/// filter does not take the keys: play, queue all and shuffle, each its
+/// mark, 6, its word, 6 points either side, 4 apart, ending 8 in. Play's
+/// mark and word in the accent, the others dim, all in the body at rest;
+/// under the pointer each in the text colour and the semibold, with the
+/// hand and no fill, nothing moving. Queue all's mark is the 10-point plus,
+/// shuffle's drawn at 12 points stroked 1.2. Where a chip crowds them they
+/// go from the tail while less than 16 points would stand between them,
+/// shuffle first; the widest chip leaves play alone. Guards verbs moving
+/// under the pointer, play popped, and every verb alike.
+#[test]
+fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_under_the_pointer() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let verbs = [
+        (Act::BarPlay, t!("gui.bar.play").to_string(), 10.0),
+        (Act::BarQueueAll, t!("gui.bar.queue").to_string(), 10.0),
+        (Act::BarShuffle, t!("gui.shuffle_word").to_string(), 12.0),
+    ];
+    let acts: Vec<Act> = verbs.iter().map(|(act, ..)| act.clone()).collect();
+    let stood = |shot: &Shot| -> Vec<(Act, egui::Rect)> {
+        shot.out.spots.iter().filter(|(_, act)| acts.contains(act)).map(|(rect, act)| (act.clone(), *rect)).collect()
+    };
+    // Each verb's box: its mark and its word in the semibold, 6 either side
+    // and between.
+    let boxed: Vec<f32> = verbs.iter().map(|(_, words, mark)| 6.0 + mark + 6.0 + rig.width(words, strong(13.0)) + 6.0).collect();
+    let wide = |k: usize| boxed[k];
+
+    let main = Lines::main();
+    let shot = rig.pass(&main.view(), Vec::new());
+    let boxes = stood(&shot);
+    assert_eq!(boxes.iter().map(|(act, _)| act.clone()).collect::<Vec<_>>(), acts, "all three beside the filter at rest");
+    assert!(near(boxes[2].1.max.x, END), "ending 8 in");
+    assert!(shot.fills(pal.raised).is_empty(), "no fill");
+    for (k, (_, words, mark)) in verbs.iter().enumerate() {
+        let rect = boxes[k].1;
+        assert!(near(rect.width(), wide(k)) && rect.y_range() == TWO, "{words}: {rect:?}");
+        if k > 0 {
+            assert!(near(rect.min.x - boxes[k - 1].1.max.x, 4.0), "{words}: 4 after the one before");
+        }
+        let tone = if k == 0 { pal.accent } else { pal.dim };
+        let text = shot.text(words);
+        assert!(text.ink == tone && text.font == body(13.0) && near(text.rect.min.x, rect.min.x + 12.0 + mark), "{words}: {text:?}");
+        let inked = shot.inked_in(egui::Rect::from_x_y_ranges(rect.min.x..=rect.min.x + 12.0 + mark, TWO));
+        assert!(!inked.is_empty() && inked.iter().all(|(.., ink)| *ink == tone), "{words}: its mark in its tone: {inked:?}");
+        let piece = |(r, w, _): &Inked| (near(r.width(), 0.0) || near(r.height(), 0.0)) && near(r.width().max(r.height()), 8.0) && *w == Some(1.5);
+        let span = inked.iter().fold(egui::Rect::NOTHING, |all, (r, ..)| all.union(*r));
+        match k {
+            0 => assert!(matches!(inked[..], [(r, None, _)] if near(r.width(), 6.0) && near(r.height(), 7.0)), "play's triangle: {inked:?}"),
+            1 => assert!(inked.len() == 2 && inked.iter().all(piece), "queue all's 10-point plus: {inked:?}"),
+            _ => assert!(inked.iter().all(|(_, w, _)| *w == Some(1.2)) && span.width() <= 12.0 && span.height() <= 12.0, "shuffle at 12: {inked:?}"),
+        }
+    }
+
+    for (k, (act, words, mark)) in verbs.iter().enumerate() {
+        let at = boxes[k].1.center();
+        let hot = rig.rest(&main.view(), at);
+        assert_eq!(stood(&hot), boxes, "{words}: nothing moves under the pointer");
+        let text = hot.text(words);
+        let inked = hot.inked_in(egui::Rect::from_x_y_ranges(boxes[k].1.min.x..=boxes[k].1.min.x + 12.0 + mark, TWO));
+        assert!(text.font == strong(13.0) && text.ink == pal.text && inked.iter().all(|(.., ink)| *ink == pal.text), "{words}: lit");
+        assert!(hot.hand() && hot.fills(pal.raised).is_empty(), "{words}: the hand, no fill");
+        assert_eq!(rig.press(&main.view(), at).presses, [(at, act.clone())], "{words}: its press");
+    }
+
+    for (lines, what) in [(Lines { verbs: false, ..Lines::main() }, "no tracks"), (Lines { live: true, ..Lines::main() }, "the filter open")] {
+        let shot = rig.pass(&lines.view(), Vec::new());
+        assert!(stood(&shot).is_empty() && verbs.iter().all(|(_, words, _)| !shot.has(words)), "{what}: none");
+    }
+
+    let sixty: String = "Symphony No 9 in D minor Op 125 Choral ".repeat(2).chars().take(60).collect();
+    for filter in ["08 cassini viii.flac".to_string(), sixty] {
+        let shot = rig.pass(&Lines { filter: filter.clone(), ..Lines::main() }.view(), Vec::new());
+        let chip = shot.outlined(Stroke::new(1.0, pal.edge_strong)).into_iter().find(|rect| near(rect.min.y, TWO.min)).expect("the chip");
+        let boxes = stood(&shot);
+        let n = boxes.len();
+        assert!(n >= 1 && boxes.iter().map(|(act, _)| act.clone()).eq(acts[..n].iter().cloned()), "{filter:?}: from the tail: {boxes:?}");
+        assert!(near(boxes[n - 1].1.max.x, END), "{filter:?}: ending 8 in");
+        let left = boxes[0].1.min.x;
+        assert!(n == 1 || left - chip.max.x >= 16.0 - 0.01, "{filter:?}: 16 points from the chip");
+        if n < 3 {
+            assert!(left - 4.0 - wide(n) - chip.max.x < 16.0, "{filter:?}: another would come within 16 points of the chip");
+        }
+    }
+    let widest = rig.pass(&Lines { filter: "Symphony No 9 in D minor Op 125 Choral ".repeat(2), ..Lines::main() }.view(), Vec::new());
+    assert_eq!(stood(&widest).iter().map(|(act, _)| act.clone()).collect::<Vec<_>>(), [Act::BarPlay], "the widest chip leaves play alone");
 }

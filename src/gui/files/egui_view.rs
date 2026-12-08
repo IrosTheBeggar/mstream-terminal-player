@@ -10,6 +10,14 @@
 //! row, line two under it, then the rows, whole rows of 20 points down to
 //! the bar ([`geom`]).
 //!
+//! Line one is back, the crumb, Add from YouTube's door word and the count;
+//! line two the filter (a field at rest, the whole line while it takes the
+//! keys, a chip once kept) and the whole-list verbs. Each gives way in
+//! points, in the cells' order: on the door's line the count first, then
+//! the crumb from its left, then the word; on the plain line the crumb
+//! alone; on line two the verbs from the tail. What lights under the
+//! pointer is measured in the semibold it lights in, so nothing moves then.
+//!
 //! The model's list is the only scroll. The room's slot in the cells' draw
 //! order windows Files' list once a frame by the rows this geometry holds
 //! (`middle::room_slot`), and the face draws the window it is handed and
@@ -19,11 +27,14 @@
 
 use std::time::Duration;
 
-use egui::{Pos2, Rangef, Ui, pos2};
+use egui::{Align, Align2, Color32, Id, Pos2, Rangef, Response, Stroke, StrokeKind, Ui, pos2};
 use ratatui::layout::Rect;
+use rust_i18n::t;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::gui::window::panel::Cells;
-use crate::gui::window::studio::{Gate, ModelRows, Pal};
+use crate::gui::window::studio::{self, FieldStyle, Gate, Icon, Input, Mark, ModelRows, Pal, Run, body, mono, strong};
+use crate::gui::ytdl_here::{SpotTone, SpotWords};
 use crate::gui::{Act, servers, ytdl_here};
 use crate::tui::app::Entry;
 
@@ -41,6 +52,62 @@ const TWO_H: f32 = 24.0;
 const ROWS_DOWN: f32 = 48.0;
 const ROW_H: f32 = 20.0;
 
+/// Every word of the room, and the figures of its count (Main.dc.html:70,
+/// 74, 77).
+const WORDS: f32 = 13.0;
+const FIGURES: f32 = 12.0;
+/// How far in from the room's right what ends there ends: the count, line
+/// two's verbs, the open filter (Main.dc.html:65, 82; RoomHead.dc.html:97).
+const IN: f32 = 8.0;
+/// Back's slot, and the crumb that far after it (RoomHead.dc.html:42).
+const BACK: f32 = 20.0;
+const BACK_GAP: f32 = 4.0;
+/// The crumb's step: its box, and the room either side of it
+/// (Main.dc.html:70-71).
+const STEP_W: f32 = 7.0;
+const STEP_GAP: f32 = 5.0;
+/// The door's word after the crumb (the cells' 3 cells); the least room the
+/// crumb is cut to while the word can still stand (their 12); the room the
+/// word keeps before the count (Q-S2-7: the cells keep 2 cells, and Main's
+/// count would go); and the room the plain line's crumb keeps before it
+/// (their 2).
+const SPOT_GAP: f32 = 24.0;
+const CRUMB_FLOOR: f32 = 96.0;
+const DOOR_ROOM: f32 = 8.0;
+const COUNT_ROOM: f32 = 16.0;
+/// `added`'s check before its word: the kit's 10-point box and the room
+/// after it, a verb's mark's (D-S2-23).
+const TICK: f32 = 10.0;
+const TICK_GAP: f32 = 6.0;
+/// The filter at rest, which never grows with the room (Main.dc.html:79;
+/// Wide.dc.html:73).
+const FIELD_W: f32 = 120.0;
+/// The filter's magnifier, as the boards draw it on line two.
+const GLASS: f32 = 12.0;
+/// The clear inside the open field and the chip: its slot, and how far in
+/// from the box's edge it stands (RoomHead.dc.html:101, 125).
+const CLOSE: f32 = 20.0;
+const CLOSE_IN: f32 = 2.0;
+/// The chip: its magnifier and its words from its left, the most its words
+/// run (the cells cut them at 24 characters), and the room after them
+/// that the chip's press keeps (RoomHead.dc.html:121-123).
+const CHIP_GLASS: f32 = 8.0;
+const CHIP_WORDS_IN: f32 = 26.0;
+const CHIP_WORDS: f32 = 192.0;
+const CHIP_PAD: f32 = 4.0;
+/// A verb of line two: the room before its mark, between its mark and its
+/// word, and after its word; between two verbs; and the least room they
+/// leave the filter before them (the cells' 2 cells) (Main.dc.html:82-83).
+const VERB_PAD: f32 = 6.0;
+const VERB_GAP: f32 = 4.0;
+const VERBS_ROOM: f32 = 16.0;
+
+/// The filter on line two in the field's look: words of 13, the magnifier
+/// 9 in (the edge and 8), the words and an empty field's caret 27 in. The
+/// open field keeps its clear's room at its right (RoomHead.dc.html:97-101).
+const AT_REST: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, 27.0)), end: 0.0 };
+const OPEN: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, 27.0)), end: CLOSE_IN + CLOSE };
+
 /// What the room's face draws from: the model's own, none of it copied but
 /// its words.
 #[allow(dead_code)] // used from commit 16
@@ -54,7 +121,6 @@ pub(crate) struct FilesView<'a> {
 }
 
 /// Line one: back, the crumb, Add from YouTube's door and the count.
-#[allow(dead_code)] // used from commit 15
 pub(crate) struct Head<'a> {
     /// Files has somewhere to go back to (`files::has_back`).
     pub back: bool,
@@ -68,7 +134,6 @@ pub(crate) struct Head<'a> {
 }
 
 /// The browse bar's line two, Files' for now.
-#[allow(dead_code)] // used from commit 15
 pub(crate) struct Controls<'a> {
     /// What the filter holds.
     pub filter: &'a str,
@@ -113,7 +178,6 @@ pub(crate) struct Rows<'a> {
 }
 
 /// What the face is handed besides the view.
-#[allow(dead_code)] // used from commit 15
 pub(crate) struct FilesCx<'a> {
     /// Where the grid's cells stand in points.
     pub cells: Cells,
@@ -188,11 +252,469 @@ pub(crate) fn geom(cells: Cells, part: Rect) -> Geom {
 }
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
-/// the ground the part was laid on (`chrome::part_ui`). Its lines, its rows
-/// and what it says with no list are still to draw; until they are, the
-/// window keeps the cells' Files (`middle::ROOM_ON`).
-pub(crate) fn show(_ui: &Ui, _view: &FilesView, _cx: &FilesCx) -> FilesShown {
-    FilesShown::default()
+/// the ground the part was laid on (`chrome::part_ui`): line one, and line
+/// two while a session is up. Its rows and what it says with no list are
+/// still to draw; until they are, the window keeps the cells' Files
+/// (`middle::ROOM_ON`).
+pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &FilesCx) -> FilesShown {
+    let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part), out: FilesShown::default() };
+    match &view.head {
+        Some(head) => pen.head(head),
+        None => pen.alone(),
+    }
+    if let Some(controls) = &view.controls {
+        pen.controls(controls);
+    }
+    pen.out
+}
+
+/// How line one stands, measured: the door's line, its word at `word` and
+/// the crumb in `crumb` points, the count standing or gone; or the plain
+/// line, its crumb in `crumb` points before the count, which stands.
+enum One {
+    Door { word: f32, crumb: f32, count: bool },
+    Plain { crumb: f32 },
+}
+
+/// A piece of the crumb: words in their ink, or the step between "Files"
+/// and the path.
+enum Piece {
+    Words(String, Color32),
+    Step,
+}
+
+/// The crumb whole: "Files", the step and `path`, its leaf (after its last
+/// '/') in the soft ink. At a library's top "Files" alone, soft too, for it
+/// is the leaf there (D-S2-16).
+fn crumb(path: &str, pal: &Pal) -> Vec<Piece> {
+    let files = t!("gui.nav.files").to_string();
+    if path.is_empty() {
+        return vec![Piece::Words(files, pal.soft)];
+    }
+    let leaf = path.rfind('/').map_or(0, |at| at + 1);
+    vec![
+        Piece::Words(files, pal.dim),
+        Piece::Step,
+        Piece::Words(path[..leaf].to_string(), pal.dim),
+        Piece::Words(path[leaf..].to_string(), pal.soft),
+    ]
+}
+
+/// The crumb cut to `room` points from its left, in two steps (D-S2-17):
+/// "Files ▸" goes whole, an ellipsis in its place, then as few of the
+/// path's first graphemes as will do, never a part of one. A sliver of
+/// "Files" would say nothing, and the step is no letter to cut. The soft
+/// keeps to the leaf, or to all after the ellipsis once the cut reaches
+/// into it.
+fn cut_crumb(ui: &Ui, path: &str, room: f32, pal: &Pal) -> Vec<Piece> {
+    let whole = crumb(path, pal);
+    if path.is_empty() || width(ui, &whole) <= room {
+        return whole;
+    }
+    let leaf = path.rfind('/').map_or(0, |at| at + 1);
+    let from = |at: usize| {
+        let soft = at.max(leaf);
+        vec![Piece::Words(format!("\u{2026}{}", &path[at..soft]), pal.dim), Piece::Words(path[soft..].to_string(), pal.soft)]
+    };
+    // The narrower the tail the likelier it fits: the fewest graphemes off
+    // the path's head, found by halves.
+    let starts: Vec<usize> = path.grapheme_indices(true).map(|(at, _)| at).chain([path.len()]).collect();
+    let (mut lo, mut hi) = (0, starts.len() - 1);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if width(ui, &from(starts[mid])) <= room {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    from(starts[lo])
+}
+
+/// How wide the crumb's `pieces` stand, each as it is drawn.
+fn width(ui: &Ui, pieces: &[Piece]) -> f32 {
+    let wide = |piece: &Piece| match piece {
+        Piece::Words(words, _) => studio::width_of(ui, words, body(WORDS)),
+        Piece::Step => STEP_GAP + STEP_W + STEP_GAP,
+    };
+    pieces.iter().map(wide).sum()
+}
+
+/// How wide the door's spot stands: `added`'s check, and its words in the
+/// semibold they light in, so the pointer on it moves nothing on the line.
+fn door_width(ui: &Ui, door: &SpotWords) -> f32 {
+    let tick = if door.ticked { TICK + TICK_GAP } else { 0.0 };
+    tick + studio::width_of(ui, &door.words, strong(WORDS))
+}
+
+/// Line two's whole-list verbs, in the order they stand, the last going
+/// first where the line is short of room.
+#[derive(Clone, Copy)]
+enum Verb {
+    Play,
+    QueueAll,
+    Shuffle,
+}
+
+const VERBS: [Verb; 3] = [Verb::Play, Verb::QueueAll, Verb::Shuffle];
+
+impl Verb {
+    /// Its word.
+    fn words(self) -> String {
+        match self {
+            Verb::Play => t!("gui.bar.play"),
+            Verb::QueueAll => t!("gui.bar.queue"),
+            Verb::Shuffle => t!("gui.shuffle_word"),
+        }
+        .to_string()
+    }
+
+    /// Its mark's box: play's and queue all's 10 points, shuffle's 12
+    /// (Main.dc.html:84, 87, 90).
+    fn mark_w(self) -> f32 {
+        if let Verb::Shuffle = self { 12.0 } else { 10.0 }
+    }
+
+    /// What a press on it does, the key its tooltip names, and what egui
+    /// keeps it by.
+    fn works(self) -> (Act, &'static str, &'static str) {
+        match self {
+            Verb::Play => (Act::BarPlay, "p", "library-files-play"),
+            Verb::QueueAll => (Act::BarQueueAll, "A", "library-files-queue-all"),
+            Verb::Shuffle => (Act::BarShuffle, "S", "library-files-shuffle"),
+        }
+    }
+
+    /// Its mark in `ink`, centred on `at`: play's triangle, queue all's
+    /// plus, shuffle's arrows stroked for their 12 points.
+    fn mark(self, ui: &Ui, at: Pos2, ink: Color32) {
+        match self {
+            Verb::Play => studio::icon(ui, at, Icon::Play, ink),
+            Verb::QueueAll => studio::icon(ui, at, Icon::AddAll, ink),
+            Verb::Shuffle => studio::mark_sized(ui, at, Mark::Shuffle, self.mark_w(), ink),
+        }
+    }
+}
+
+/// The pass as the room's pieces draw it, and what it gave.
+struct Pen<'a> {
+    ui: &'a Ui,
+    cx: &'a FilesCx<'a>,
+    at: Geom,
+    out: FilesShown,
+}
+
+impl Pen<'_> {
+    /// Where line one's words stand centred: their capitals on its middle.
+    fn one(&self) -> f32 {
+        studio::caps_mid(self.ui, self.at.line_one, &body(WORDS))
+    }
+
+    /// Where line two's words stand centred, likewise.
+    fn two(&self) -> f32 {
+        studio::caps_mid(self.ui, self.at.line_two, &body(WORDS))
+    }
+
+    /// Line one with no session: "Files" alone, dim, at the room's left.
+    fn alone(&self) {
+        let (at, pal) = (self.at, self.cx.pal);
+        let room = at.right - IN - at.left;
+        studio::text(self.ui, pos2(at.left, self.one()), &t!("gui.nav.files"), body(WORDS), pal.dim, room, Align2::LEFT_CENTER);
+    }
+
+    /// Line one: back where Files has somewhere to go, the crumb after it
+    /// (at the room's left without it), the door's word 24 after the crumb
+    /// where it stands, the count at the right. Short of room, measured in
+    /// points (D-S2-18): with the door the count goes first, then the crumb
+    /// is cut from its left, to 96 points at the least, then the door's line
+    /// gives way to the plain one; on the plain line the count stands and the
+    /// crumb is cut 16 before it. With no count, while a folder lists, the
+    /// line is laid out as though the count had already gone (Q-S2-4).
+    fn head(&mut self, head: &Head) {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        if head.back {
+            self.back();
+        }
+        let x0 = if head.back { at.left + BACK + BACK_GAP } else { at.left };
+        let path = studio::one_line(head.path);
+        let count = head.count.as_deref().map(|count| studio::figured(count, &[], body(WORDS), mono(FIGURES), pal.dim));
+        let count_w = count.as_deref().map(|runs| studio::runs_width(ui, runs));
+        let whole = width(ui, &crumb(&path, pal));
+        match self.lay_one(head.door.as_ref(), x0, whole, count_w) {
+            One::Door { word, crumb, count: stands } => {
+                self.crumb(&path, x0, crumb);
+                if let Some(door) = &head.door {
+                    self.door(door, word);
+                }
+                if let Some(runs) = count.filter(|_| stands) {
+                    self.count(&runs);
+                }
+            }
+            One::Plain { crumb } => {
+                self.crumb(&path, x0, crumb);
+                if let Some(runs) = count {
+                    self.count(&runs);
+                }
+            }
+        }
+    }
+
+    /// How line one stands with a crumb `whole` points wide from `x0`, a
+    /// count `count` wide, and the door's spot where it is shown. The word's
+    /// room is the semibold's, so a hover never puts the count out.
+    fn lay_one(&self, door: Option<&SpotWords>, x0: f32, whole: f32, count: Option<f32>) -> One {
+        let right = self.at.right - IN;
+        let count_left = count.map(|w| right - w);
+        if let Some(door) = door {
+            let word_w = door_width(self.ui, door);
+            let after = x0 + whole + SPOT_GAP;
+            if count_left.is_some_and(|left| after + word_w + DOOR_ROOM <= left) {
+                return One::Door { word: after, crumb: whole, count: true };
+            }
+            // The count gone, or none to give: the word ends 8 in at the
+            // latest, and the crumb gives way from its left. Where the word
+            // keeps its place the crumb is whole, its room not worked back
+            // out of it, a hair short.
+            let word = after.min(right - word_w);
+            if word >= after {
+                return One::Door { word, crumb: whole, count: false };
+            }
+            let room = word - SPOT_GAP - x0;
+            if room >= CRUMB_FLOOR.min(whole) {
+                return One::Door { word, crumb: room, count: false };
+            }
+        }
+        One::Plain { crumb: count_left.map_or(right, |left| left - COUNT_ROOM) - x0 }
+    }
+
+    /// Back, in its slot at the room's left: dim, in the text colour under
+    /// the pointer, never a fill. A press goes back, as `h` does.
+    fn back(&mut self) {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        let slot = egui::Rect::from_x_y_ranges(at.left..=at.left + BACK, at.line_one);
+        let response = self.control(slot, Id::new("library-files-back"), Act::BarBack);
+        let hot = self.cx.gate.hot(response.as_ref());
+        studio::icon_look(ui, slot, Icon::Back, pal.dim, hot, pal);
+        if let Some(response) = response.filter(|_| hot) {
+            self.tip(&response, &t!("gui.bar.back_tip"));
+        }
+    }
+
+    /// The crumb from `x`, cut to `room` points ([`cut_crumb`]), in the
+    /// body's 13 points: its words dim, its leaf soft, its step the kit's
+    /// small pointer with its middle on the capitals', as the board centres
+    /// it on the line. It takes no press.
+    fn crumb(&self, path: &str, x: f32, room: f32) {
+        let (ui, pal) = (self.ui, self.cx.pal);
+        let (mid, end) = (self.one(), x + room);
+        let mut x = x;
+        for piece in cut_crumb(ui, path, room, pal) {
+            match piece {
+                // Measured to fit, it stands whole: only "Files" alone, at a
+                // library's top in a room narrower than it, is cut here.
+                Piece::Words(words, ink) if !words.is_empty() => {
+                    let room = (end - x).max(0.0) + 0.5;
+                    x = studio::text(ui, pos2(x, mid), &words, body(WORDS), ink, room, Align2::LEFT_CENTER).max.x;
+                }
+                Piece::Words(..) => {}
+                Piece::Step => {
+                    let at = pos2(x + STEP_GAP + STEP_W / 2.0, studio::led_mid(ui, mid, &body(WORDS), true));
+                    studio::small_pointer(ui, at, pal.dim);
+                    x += STEP_GAP + STEP_W + STEP_GAP;
+                }
+            }
+        }
+    }
+
+    /// The door's spot at `x` on line one, in its tone: Add from YouTube's
+    /// word, or the job it started there in a word, `added` led by the kit's
+    /// check. A spot that does something (the door's own word, `! failed`)
+    /// lights under the pointer in the text colour and the semibold, with the
+    /// hand, and a press does it. One that only says (`adding`, `added`),
+    /// and any spot under a modal, a popup or the quit's gate (Q-S2-6),
+    /// stands at rest, sensed by nothing. No tooltip: the word says it.
+    fn door(&mut self, door: &SpotWords, x: f32) {
+        let (ui, pal) = (self.ui, self.cx.pal);
+        let w = door_width(ui, door);
+        let rect = egui::Rect::from_x_y_ranges(x..=x + w, self.at.line_one);
+        let response = door.act.clone().and_then(|act| self.control(rect, Id::new("library-files-door"), act));
+        let hot = self.cx.gate.hot(response.as_ref());
+        let tone = match door.tone {
+            SpotTone::Accent => pal.accent,
+            SpotTone::Ok => pal.ok,
+            SpotTone::Gold => pal.gold,
+        };
+        let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (tone, body(WORDS)) };
+        let mid = self.one();
+        let mut from = x;
+        if door.ticked {
+            studio::check(ui, pos2(from + TICK / 2.0, studio::led_mid(ui, mid, &body(WORDS), false)), ink);
+            from += TICK + TICK_GAP;
+        }
+        studio::text(ui, pos2(from, mid), &door.words, font, ink, x + w - from + 1.0, Align2::LEFT_CENTER);
+    }
+
+    /// The count, its figures in the monospace, dim, ending 8 in from the
+    /// room's right on line one's baseline. It takes no press.
+    fn count(&self, runs: &[Run]) {
+        let ui = self.ui;
+        let baseline = self.one() + studio::centred_baseline(ui, WORDS);
+        studio::runs_on(ui, self.at.right - IN, baseline, runs, studio::runs_width(ui, runs) + 1.0, Align::Max);
+    }
+
+    /// Line two: the filter, and while the list holds tracks and the filter
+    /// does not take the keys, the whole-list verbs.
+    fn controls(&mut self, controls: &Controls) {
+        if controls.live {
+            self.open_field(controls);
+            return;
+        }
+        let ends = if controls.filter.is_empty() { self.rest_field() } else { self.chip(controls.filter) };
+        if controls.verbs {
+            self.verbs(ends);
+        }
+    }
+
+    /// The filter at rest: a field 120 points wide at the room's left, its
+    /// magnifier and "filter" dim, its edge dim under the pointer. A press
+    /// opens the filter, as `f` does. Its right edge.
+    fn rest_field(&mut self) -> f32 {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        let rect = egui::Rect::from_x_y_ranges(at.left..=at.left + FIELD_W, at.line_two);
+        let id = Id::new("library-files-filter");
+        let response = self.control(rect, id, Act::BarFilter);
+        let hot = self.cx.gate.hot(response.as_ref());
+        let word = t!("gui.bar.filter");
+        studio::field_look(ui, id, rect, &Input::new("", 0).placeholder(&word), &AT_REST, hot, pal);
+        if let Some(response) = response.filter(|_| hot) {
+            self.tip(&response, &format!("{word} \u{2014} f"));
+        }
+        rect.max.x
+    }
+
+    /// The open filter: the whole line to 8 in, the accent's edge, the
+    /// magnifier dim, what was typed in the text colour and what the input
+    /// method composes underlined after it, windowed to the steady caret;
+    /// before a letter the caret alone, with no placeholder (D-S2-30). The
+    /// clear inside its right end. The keys work it: its words take no
+    /// press and it has no look under the pointer, which shows the arrow.
+    fn open_field(&mut self, controls: &Controls) {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        let rect = egui::Rect::from_x_y_ranges(at.left..=at.right - IN, at.line_two);
+        let value = studio::one_line(controls.filter);
+        let input = Input::new(&value, value.chars().count()).focused(true, controls.composition);
+        studio::field_look(ui, Id::new("library-files-filter"), rect, &input, &OPEN, false, pal);
+        self.clear(rect.max.x - CLOSE_IN);
+    }
+
+    /// A filter kept (Enter): a box as wide as its words, the strong edge,
+    /// the magnifier and the words in the accent's semibold, the words cut
+    /// at 192 points (D-S2-19), the clear inside its right end. A press on
+    /// the magnifier or the words opens the filter on them again, and the
+    /// pointer there lights both in the text colour (D-S2-29); no tooltip.
+    /// Its right edge.
+    fn chip(&mut self, filter: &str) -> f32 {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        let (left, line) = (at.left, at.line_two);
+        let words = studio::one_line(filter);
+        let font = strong(WORDS);
+        let words_end = left + CHIP_WORDS_IN + studio::cut_width(ui, &words, font.clone(), CHIP_WORDS);
+        let rect = egui::Rect::from_x_y_ranges(left..=words_end + CHIP_PAD + CLOSE + CLOSE_IN, line);
+        ui.painter().rect_filled(rect, studio::square(), pal.ground);
+        ui.painter().rect_stroke(rect, studio::square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
+        // The board's button: the magnifier, the words and the room after
+        // them, inside the edge.
+        let target = egui::Rect::from_x_y_ranges(left + 1.0..=words_end + CHIP_PAD, line.min + 1.0..=line.max - 1.0);
+        let response = self.control(target, Id::new("library-files-chip"), Act::BarFilter);
+        let ink = if self.cx.gate.hot(response.as_ref()) { pal.text } else { pal.accent };
+        studio::icon(ui, pos2(left + CHIP_GLASS + GLASS / 2.0, line.center()), Icon::Glass, ink);
+        studio::text(ui, pos2(left + CHIP_WORDS_IN, self.two()), &words, font, ink, CHIP_WORDS, Align2::LEFT_CENTER);
+        self.clear(rect.max.x - CLOSE_IN);
+        rect.max.x
+    }
+
+    /// The clear, its slot ending at `end` inside a box on line two: dim, in
+    /// the text colour under the pointer. A press lets the filter go, as Esc
+    /// does.
+    fn clear(&mut self, end: f32) {
+        let (ui, line, pal) = (self.ui, self.at.line_two, self.cx.pal);
+        let slot = egui::Rect::from_x_y_ranges(end - CLOSE..=end, line.min + CLOSE_IN..=line.max - CLOSE_IN);
+        let response = self.control(slot, Id::new("library-files-clear"), Act::BarClear);
+        let hot = self.cx.gate.hot(response.as_ref());
+        studio::icon_look(ui, slot, Icon::Close, pal.dim, hot, pal);
+        if let Some(response) = response.filter(|_| hot) {
+            self.tip(&response, &t!("gui.bar.clear_tip"));
+        }
+    }
+
+    /// The whole-list verbs, ending 8 in from the room's right, 4 apart.
+    /// Where they would come within 16 points of `ends`, the filter's right
+    /// edge, they go from the tail, shuffle first; play stays. Each is as
+    /// wide as it stands in the semibold, so none moves when one lights.
+    fn verbs(&mut self, ends: f32) {
+        let ui = self.ui;
+        let verbs: Vec<(Verb, String, f32)> = VERBS
+            .iter()
+            .map(|verb| {
+                let words = verb.words();
+                let w = VERB_PAD + verb.mark_w() + VERB_PAD + studio::width_of(ui, &words, strong(WORDS)) + VERB_PAD;
+                (*verb, words, w)
+            })
+            .collect();
+        let span = |n: usize| verbs[..n].iter().map(|(_, _, w)| w).sum::<f32>() + VERB_GAP * (n - 1) as f32;
+        let right = self.at.right - IN;
+        let mut n = verbs.len();
+        while n > 1 && right - span(n) - ends < VERBS_ROOM {
+            n -= 1;
+        }
+        let mut x = right - span(n);
+        for (verb, words, w) in &verbs[..n] {
+            self.verb(*verb, words, x, *w);
+            x += w + VERB_GAP;
+        }
+    }
+
+    /// `verb` in its box from `x`, `w` wide: its mark, then its word, play in
+    /// the accent and the others dim; under the pointer in the text colour
+    /// and the semibold, with the hand, never a fill. Its mark stands on the
+    /// middle of the word's small letters.
+    fn verb(&mut self, verb: Verb, words: &str, x: f32, w: f32) {
+        let (ui, pal) = (self.ui, self.cx.pal);
+        let (act, key, id) = verb.works();
+        let rect = egui::Rect::from_x_y_ranges(x..=x + w, self.at.line_two);
+        let response = self.control(rect, Id::new(id), act);
+        let hot = self.cx.gate.hot(response.as_ref());
+        let tone = if let Verb::Play = verb { pal.accent } else { pal.dim };
+        let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (tone, body(WORDS)) };
+        let mid = self.two();
+        verb.mark(ui, pos2(x + VERB_PAD + verb.mark_w() / 2.0, studio::led_mid(ui, mid, &body(WORDS), false)), ink);
+        let from = x + VERB_PAD + verb.mark_w() + VERB_PAD;
+        studio::text(ui, pos2(from, mid), words, font, ink, x + w - from, Align2::LEFT_CENTER);
+        if let Some(response) = response.filter(|_| hot) {
+            self.tip(&response, &format!("{words} \u{2014} {key}"));
+        }
+    }
+
+    /// A control of the room's in `rect`, which does `act`: sensed where some
+    /// of it is live ([`Gate::sense`]), its press of this pass taken there,
+    /// and listed for the dumps.
+    fn control(&mut self, rect: egui::Rect, id: Id, act: Act) -> Option<Response> {
+        let gate = self.cx.gate;
+        let response = gate.sense(self.ui, rect, id)?;
+        if let Some(at) = gate.took(self.ui, Some(&response)) {
+            self.out.press = Some((at, act.clone()));
+        }
+        self.out.spots.push((rect, act));
+        Some(response)
+    }
+
+    /// The tooltip of the lit control `response`: its words alone, and
+    /// " — key" after them while key hints are on (D-S2-22).
+    fn tip(&mut self, response: &Response, words: &str) {
+        let tip = studio::tip_keyed(self.ui, response, words, self.cx.key_hints, self.cx.since_key, self.cx.pal);
+        self.out.tip = tip.shown.or(self.out.tip);
+        self.out.wake = self.out.wake.into_iter().chain(tip.wake).min();
+    }
 }
 
 #[cfg(test)]
