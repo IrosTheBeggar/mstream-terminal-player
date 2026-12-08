@@ -130,6 +130,14 @@ border, pointing at the target) · `█▀▄` half-blocks (QR only).
   draws `<` `>`.
 - `ratatui-image` is reserved for album-art surfaces only — never chrome,
   never icons — so screens render identically over SSH and in ratzilla.
+- In the desktop window the Studio kit draws its marks as vectors, never
+  as glyphs (`studio::Icon`, `window/studio.rs`): among them the cross,
+  the plus, the three dots and the grip, and since 2026-12-08 Files'
+  back chevron, play's triangle, add next's double chevron, queue all's
+  plus, a folder's outline and the filter's magnifier. `small_pointer` is
+  a crumb's step, and `mark_sized` draws the transport's marks at any
+  size, their strokes scaled with them. A face that lacks a symbol never
+  shows a box for one.
 - Glyphs live in code, never in the locale strings: a string that carries
   one bypasses the console gate (`legacy_conhost`) and draws as a question
   mark on bare conhost. The GUI's `forward_glyph`, `check_glyphs`,
@@ -399,6 +407,16 @@ rate 0, Alacritty's `Never`, Apple Terminal ignoring the escape), and a
 caret that only sometimes blinks is worse than one that always does. The
 wizard, the admin rooms and the web shell still draw the steady `▏`;
 they can adopt the clock the same way.
+**A field in the desktop window** is the Studio kit's `field_look`
+(`window/studio.rs`, 2026-12-08): one look at any height and size, the
+ground in a hairline, the accent's while it holds the keys and a
+brighter one under the pointer, a magnifier and a clear inside it where
+it has them, the input method's words underlined before a steady caret
+in the accent, the line windowed to the caret. `field_box` is that look
+at the pages' size with a press of its own (the admin rooms, the MP3
+tab, the setup window); Files' filter draws the look alone and is sensed
+through the Library frame's gate (docs/ux-contracts/library-shell.md,
+clause 14).
 
 **A settings room's rows: one row per setting, one sheet behind each**
 (the Auto DJ room, from the canvas "Auto DJ Panel · GUI", 2026-11-10, and
@@ -611,14 +629,21 @@ Files' cursor is seated lit and held on the row an add made or the song
 Show in folder went to, clauses 34 and 42.) **The row verbs want the
 cursor up**: Enter, `a`, `N`, `P`, `d`, `<` `>`, `e`, `x` do nothing while
 it is stowed (`m` falls to the playing track), so no key ever acts on a
-row nobody can see.
+row nobody can see. Nor does a drill or a climb leave a held cursor off
+screen: in Files, back by `◂`, h or Backspace brings the row it came
+through into view, and Enter into a folder the held cursor, as the
+library rooms' Back does (2026-12-08; before, both kept the old scroll,
+and Enter, `a`, `N` or `P` could act on a row out of view).
 Keyboard-selected row: bg ACCENT fg ON-ACCENT; hover only brightens. The
 tips line, when it is on, names how to pick the cursor up while it is
 stowed and the row verbs only once it is up. `ListView { scroll, reveal,
 held }` carries all three across frames — `pick_up`, `stow`, and
 `shown(cursor)`, the row to paint: the list's cursor gated by `held`. The
 viewport's reveal keeps using the real cursor, so a click's drill still
-scrolls the new listing to its top.
+scrolls the new listing to its top. In the desktop window the kit's
+`ModelRows` (`window/studio.rs`) draws the cursor from the same
+`ListView::shown`, over the window the model keeps; it never scrolls by
+itself (Files' rows, 2026-12-08).
 
 ### Table
 ratatui's `Table`: header row fg DarkGray UPPERCASE over a single `─`

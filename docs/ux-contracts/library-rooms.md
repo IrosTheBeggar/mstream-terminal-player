@@ -63,7 +63,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    name with its track count at the right, dim (the webapp's `(n)`), in
    the server's order. Recent: track rows exactly as the drilled album's —
    the title (the file name when there is none), the duration at the
-   right, the playing row marked, the hover verbs — newest first.
+   right, the playing row marked, the hover verbs — newest first. Files'
+   rows, which share these looks in cells, are egui's in the window
+   (library-shell.md clause 15); the library rooms' stay the cells' until
+   their own faces are drawn.
 3. **Counts** read `n items` in the header (the wall keeps `n albums`),
    `1 item` and `1 album` in their plural forms (clause 38); under the
    text filter, `n of m`.
@@ -78,7 +81,9 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    from the pane's trail — cursor, scroll and all — without asking the
    server again. The cursor is drawn only while the keyboard holds it
    (the kit's list-cursor law): a room opens with no row lit, ↓ shows the
-   cursor where the pane rests it, a click on a row stows it.
+   cursor where the pane rests it, a click on a row stows it. Files' back,
+   by key or by `◂`, brings the row it came through into view the same
+   way, and Enter into a folder a held cursor (2026-12-08).
 
 ### The artist's albums
 
@@ -637,3 +642,11 @@ forms (ru 2, 5, 21; pl 1, 2, 5; ja one form).
   rooms, their rows and the rise (`nav::lines`) serves both faces. The
   owner's ruling 1 of 2026-12-01 (20-point rows) is for the rooms' lists:
   the nav keeps 16 points, so that all its lines fit the opening window.
+- **2026-12-08 — Files' rows drawn by egui in the window** (clauses 2 and
+  6; library-shell.md clause 15). Files' rows share this contract's looks
+  in cells; in the window they are egui's, 20 points tall under ruling 1,
+  and the library rooms' rows stay the cells' until their own faces are
+  drawn. With the owner's answer to Q-S2-2, Files' back now brings the
+  row it came through into view, as clause 6's Back has done here since
+  2026-09-26, and Enter into a folder brings a held cursor with it; a key
+  that moved nothing scrolls nothing.

@@ -38,19 +38,33 @@ when they would do something*.
    item of line one ends one cell in from the content's last — x62 at the
    queue's 47 cells, x95 at 80 — measured in cells, not chars, so a CJK
    count does not run a cell long *(2026-10-31: the lists' counts ended at
-   x63)*.
+   x63)*. In Files a server of one library opens at that library, its
+   root, so its top has no back, nor a peer's; back stands there only
+   while the pane's trail still holds a folder to go back to *(2026-12-08:
+   it stood there and did nothing)*.
 2. **Line two carries the controls.** The **filter** affordance leads it
    on the left — always there; finding a folder or an album by name is as
    real as finding a track. The verbs sit right: **Play, Queue all and
    Shuffle appear only while the list holds playable rows** (the record's
    rule: lists of containers — the albums wall, the playlists — keep a
    clean line, and there is never a play button with nothing to play).
+
+   *In the desktop window* Files' bar is drawn by egui (library-shell.md
+   clauses 13 and 14): back, the crumb and the count measured in points,
+   the filter's affordance a box 120 points wide, the open filter the
+   whole line with its close inside, a kept filter a chip with its close
+   inside, and the verbs led by marks, not glyphs, giving way from the
+   tail. Its tooltips are the words alone. The other browse rooms' bars
+   stay the cells' until their own faces are drawn.
 3. The count reads `n items` (the wall keeps its `n albums`), in the
    locale's plural form — `1 item`, `1 album`, and ru's and pl's few and
    many; under an active filter it reads **`n of m`** — the narrowed view
    never impersonates the whole. Under a mood filter the count is the
    filtered list's own total: `n of m` belongs to the text filter alone.
-   The count is never dropped for another control.
+   The count is never dropped for another control, but for Add from
+   YouTube's door (the 2026-11-09 entry). In Files it is not there while
+   a folder lists, nor `n of m`: the list is empty until the server
+   answers, and `0 items` would call the folder empty *(2026-12-08)*.
 4. On the **albums wall** the filter narrows the grid itself: pages,
    cells, the keyboard cursor and the cover prefetch all follow the
    narrowed view, and a click on a filtered cell opens the album it
@@ -93,12 +107,22 @@ when they would do something*.
 24. Navigation clears the filter: a filter describes the list it was typed
     against. The App enforces this on drill and back; the GUI's nav does
     it on a room change too — the prompt closes and the value goes
-    *(added 2026-08-31: switching rooms had left the field standing)*.
+    *(added 2026-08-31: switching rooms had left the field standing)*. In
+    Files a press on a folder, on `..` or on back closes the prompt where
+    Files' place moves, and a press on a track leaves it open *(added
+    2026-12-08: a drill or a climb by the pointer left the prompt open
+    and empty on the new listing, and the next `p`, `a` or `h` typed into
+    it)*. Whether the other browse rooms share the old way is for their
+    own bars.
 
 ### Empty results
 
 30. A filter that matches nothing shows the empty words under the bar and
-    `0 of m` in it — the way back (clause 23) is one key.
+    `0 of m` in it — the way back (clause 23) is one key. Below a
+    library's root `..` survives every filter, being the way out, so in
+    Files the words stand on the row under it, where the room holds two
+    rows *(2026-12-08: `..` stood alone with no words, and read as a
+    list)*.
 
 ## Wording
 
@@ -186,3 +210,31 @@ drawing, the keys, and the three verbs composed from public App pieces
   word `add from YouTube`, then clips the crumb from the left, then drops
   the word (`y` still opens the window) — clause 3's "never dropped for
   another control" yields to the way in.
+- **2026-12-08 — Files' bar drawn by egui** (clauses 1–3, 20–24 and 30;
+  docs/ux-contracts/library-shell.md, clauses 13 and 14). The give-way is
+  the cells', in points: with the door the count goes first, where less
+  than 8 points would stand between it and the word (the cells keep two
+  cells), then the crumb is cut from the left, then the word; the plain
+  line keeps its count. A cut drops "Files ▸" whole, then the path's first
+  letters. A kept filter's chip is cut at 192 points, where the cells cut
+  at 24 letters, and is pressed on its magnifier or its words. Every
+  width is measured in the face in use, where the cells count characters
+  and the second cell of a wide letter took no press; the verbs are
+  measured in the semibold they light in, so none moves under the
+  pointer. The tooltips are words alone, where the cells' lead with a
+  glyph.
+
+  Fixed in both faces, the owner's answers of the same day: back is gone
+  from a one-library server's top, a peer's too (Q-S2-1, clause 1); while
+  a folder lists line one counts nothing, where it said `0 items` (Q-S2-4,
+  answered against the plan's lean, clause 3); a drill or a climb by the
+  pointer closes the prompt (Q-S2-5, clause 24); a filter that leaves
+  only `..` has the empty words on the row under it (Q-S2-3, clause 30);
+  and back and Enter into a folder bring Files' cursor into view (Q-S2-2;
+  docs/ui-kit.md, List cursor). Left as the code behaves, the cells' too:
+  Ctrl and a letter types the letter into the open filter; PgUp, PgDn,
+  Home, End and Tab do nothing there; while the queue holds the keys the
+  open filter still types; and where a filter leaves only `..`, the typed
+  letters pick the cursor up on it, so type, Enter, Enter climbs out of
+  the folder. In German, at the opening size in Segoe UI, the verbs give
+  way with the filter at rest.
