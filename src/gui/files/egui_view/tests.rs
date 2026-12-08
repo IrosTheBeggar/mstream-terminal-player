@@ -896,10 +896,11 @@ fn the_door_spot_says_its_job_in_one_word_with_its_tone_and_its_press() {
 
 /// The filter at rest is a field 120 points wide and 24 tall at the room's
 /// left, which never grows with the room: on the ground in the strong edge,
-/// its magnifier 9 in and "filter" 27 in, both dim. Under the pointer its
-/// edge turns dim, with the hand; a press opens the filter; after the dwell
-/// its tooltip is "filter", and "filter — f" with key hints on. Guards a
-/// glyph in the tip, and the field growing in a wide room.
+/// its magnifier 9 in and "filter" 27 in, both dim, "filter" on the baseline
+/// of the verbs beside it. Under the pointer its edge turns dim, with the
+/// hand; a press opens the filter; after the dwell its tooltip is "filter",
+/// and "filter — f" with key hints on. Guards a glyph in the tip, the field
+/// growing in a wide room, and its words a pixel off the line's.
 #[test]
 fn the_filter_at_rest_is_a_field_that_opens_the_filter() {
     let _en = in_locale("en");
@@ -917,6 +918,8 @@ fn the_filter_at_rest_is_a_field_that_opens_the_filter() {
         assert!(ring.len() == 2 && ring.iter().all(|(.., ink)| *ink == pal.dim), "the magnifier 9 in, dim: {ring:?}");
         let words = shot.text(&word);
         assert!(near(words.rect.min.x, LEFT + 27.0) && words.ink == pal.dim && words.font == body(13.0), "{words:?}");
+        let play = shot.text(&t!("gui.bar.play"));
+        assert!(near(words.baseline, play.baseline), "the queue open {open}: on the verbs' baseline: {words:?} {play:?}");
     }
 
     let mut rig = Rig::new();
@@ -937,14 +940,15 @@ fn the_filter_at_rest_is_a_field_that_opens_the_filter() {
 
 /// While the filter takes the keys line two is its field, to 8 in from the
 /// room's right: the accent's edge, the magnifier dim 9 in, what was typed
-/// from 27 in in the text colour, not the accent, what the input method
-/// composes underlined after it and the caret after that, 18 points tall in
-/// the accent and steady from pass to pass. Before a letter no placeholder,
-/// the caret 27 in. A long value is windowed so the caret shows. The clear
+/// from 27 in in the text colour, not the accent, on the baseline of the
+/// verbs and of the chip Enter makes of it, what the input method composes
+/// underlined after it and the caret after that, 18 points tall in the
+/// accent and steady from pass to pass. Before a letter no placeholder, the
+/// caret 27 in. A long value is windowed so the caret shows. The clear
 /// stands inside its right end and lets the filter go; a press on the words
 /// is nobody's and shows no hand; no verbs stand. Guards a press on the
-/// field doing something, the caret off view, and field_box's lit accent or
-/// placeholder.
+/// field doing something, the caret off view, field_box's lit accent or
+/// placeholder, and words that jump a pixel as Enter keeps them.
 #[test]
 fn the_live_filter_is_the_whole_line_with_its_value_caret_composition_and_clear() {
     let _en = in_locale("en");
@@ -962,6 +966,9 @@ fn the_live_filter_is_the_whole_line_with_its_value_caret_composition_and_clear(
     assert!(ring.len() == 2 && ring.iter().all(|(.., ink)| *ink == pal.dim), "the magnifier dim: {ring:?}");
     let value = shot.text("cassini v");
     assert!(near(value.rect.min.x, words_in) && value.ink == pal.text && value.font == body(13.0), "the value: {value:?}");
+    let kept = rig.pass(&Lines { filter: "cassini v".into(), ..Lines::main() }.view(), Vec::new());
+    let (chip, play) = (kept.text("cassini v"), kept.text(&t!("gui.bar.play")));
+    assert!(near(value.baseline, play.baseline) && near(value.baseline, chip.baseline), "on the verbs' baseline, as Enter's chip: {play:?} {chip:?}");
     let caret = carets(&shot);
     let after = (words_in + rig.width("cassini v", body(13.0))).round();
     assert!(matches!(caret[..], [bar] if near(bar.height(), 18.0) && near(bar.min.x, after)), "the caret after it: {caret:?}");
