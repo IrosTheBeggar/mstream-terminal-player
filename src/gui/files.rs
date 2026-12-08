@@ -88,6 +88,20 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         Act::ScrollBy(List::Files, 1),
         |first| Act::ScrollTo(List::Files, first),
     );
+    // A filter that left only the way out says so under it (Q-S2-3).
+    if nothing_matched(gui) && list.height > 1 {
+        put(frame, list.x, list.y + 1, &t!("gui.files.empty"), dim());
+    }
+}
+
+/// A filter left only the way out: it is not empty, and nothing but `..`
+/// survives it (`..` survives every filter, the way out of the folder,
+/// not a result in it). Below a library's root every folder has one, so
+/// without a word the lone row read as a list; both faces say the empty
+/// words under it (browser-top-bar clause 30).
+fn nothing_matched(gui: &Gui) -> bool {
+    let files = &gui.app.files;
+    !files.filter.is_empty() && files.counts().0 == 0 && !files.entries.is_empty()
 }
 
 /// The Files room's marks on a connected server, asked of the App's holder

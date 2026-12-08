@@ -6758,6 +6758,62 @@ mod tests {
         assert!(gui.app.filtering && gui.app.files.filter == "au", "and the prompt stays as it was");
     }
 
+    /// A filter that leaves only the way out says nothing matched (Q-S2-3,
+    /// browser-top-bar clause 30): below a library's root `..` survives
+    /// every filter, so one that matches nothing leaves it alone on the
+    /// first row — and the empty words stand dim on the row under it, with
+    /// "0 of 3" on line one, while typing and once the filter stands. At a
+    /// root with no `..` the empty list says so on its first row, as
+    /// before. Guards a lone `..` read as a list.
+    #[test]
+    fn a_filter_that_leaves_only_the_way_out_says_nothing_matched_in_either_face() {
+        let _en = crate::setup::tests::in_locale("en");
+        let empty = t!("gui.files.empty").to_string();
+        let key = |gui: &mut Gui, code: KeyCode| {
+            handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        let filter = |gui: &mut Gui| {
+            gui.act(Act::BarFilter);
+            for c in "zzz".chars() {
+                key(gui, KeyCode::Char(c));
+            }
+        };
+        // The room's rows, drawn: line one is row 2, the list's first row 5.
+        let room = |gui: &mut Gui| {
+            let b = draw_buffer(gui);
+            let c = gui.room_rect();
+            let rows: Vec<String> =
+                (0..b.area.height).map(|y| (c.x..c.right()).map(|x| b[(x, y)].symbol()).collect()).collect();
+            (b, rows)
+        };
+        let alone = |gui: &mut Gui, how: &str| {
+            let (b, rows) = room(gui);
+            assert!(rows[2].contains("0 of 3"), "{how}: line one counts none: {:?}", rows[2]);
+            assert_eq!(rows[5].trim(), "..", "{how}: the way out on the first row");
+            assert!(rows[6].starts_with(&empty), "{how}: the empty words under it: {:?}", rows[6]);
+            assert_eq!(b[(17, 6)].fg, th().dim, "{how}: dim");
+        };
+
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        filter(&mut gui);
+        alone(&mut gui, "typing");
+        key(&mut gui, KeyCode::Enter);
+        assert!(!gui.app.filtering && gui.app.files.filter == "zzz", "the filter stands");
+        alone(&mut gui, "standing");
+
+        // A root has no `..`: the empty list says so on its first row.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        let rows = gui.app.files.entries[1..].to_vec();
+        gui.app.files.set(rows);
+        filter(&mut gui);
+        let (_, rows) = room(&mut gui);
+        assert!(rows[5].starts_with(&empty), "the empty list: {:?}", rows[5]);
+        assert!(rows[6].trim().is_empty(), "and nothing under it: {:?}", rows[6]);
+    }
+
     #[test]
     fn a_drill_lets_go_of_the_filter() {
         // Clause 24: a filter describes the list it was typed against.
