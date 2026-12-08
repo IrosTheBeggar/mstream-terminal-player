@@ -17,8 +17,10 @@
 //!
 //! The door is drawn by [`draw_line`], one hook in `files::draw_bar`, so
 //! the browse bar's own line one is untouched where the door is absent: at
-//! a library root, on a peer, under the gates (hidden, never greyed),
-//! while a window or the filter has the keys.
+//! a library root, on a peer, under the gates (hidden, never greyed). Of
+//! what takes the keys, the filter alone takes the door's line away; under
+//! a modal or a popup (this window among them) the line stands, its word
+//! at rest and taking no press.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event as TermEvent, KeyCode, KeyEvent, KeyModifiers};
