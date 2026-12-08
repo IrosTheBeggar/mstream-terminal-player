@@ -135,7 +135,6 @@ impl Cells {
     /// The cells of `grid` at the window's opening scale, 8 by 16 points,
     /// one pixel a point: what a slot lays out by where no panel stands (the
     /// headless tests, whose chrome keeps that size at every scale).
-    #[allow(dead_code)] // used from commit 14
     pub(crate) fn opening(grid: Rect) -> Cells {
         let size = egui::vec2(f32::from(grid.width) * 8.0, f32::from(grid.height) * 16.0);
         Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, size), grid, ppp: 1.0 }
@@ -382,7 +381,6 @@ impl Panel {
     /// pass agree. It takes the lock once, so never inside a pass, which
     /// holds it. None before a window, or with no size, where no pass runs
     /// either.
-    #[allow(dead_code)] // used from commit 14
     pub(crate) fn cells(&self, grid: Rect) -> Option<Cells> {
         let live = self.lock();
         let window = live.window.as_ref()?;

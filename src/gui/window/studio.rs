@@ -5449,7 +5449,6 @@ impl ModelRows<'_> {
     /// How many whole rows `row_h` tall `band` holds, none where not one
     /// fits; a rounding short of a row is a row. No `Ui`: a slot windows its
     /// list by it before the pass runs.
-    #[allow(dead_code)] // used from commit 14
     pub(crate) fn fit(band: Rect, row_h: f32) -> usize {
         if row_h <= 0.0 || band.height() <= 0.0 {
             return 0;

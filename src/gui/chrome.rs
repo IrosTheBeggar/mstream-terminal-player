@@ -130,14 +130,15 @@ impl ChromeUi {
 /// Which of the chrome's parts egui draws this frame: every one, once the
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
-/// covers its tooltips and the server menu. A test may force any of them.
+/// covers its tooltips and the server menu. The room's face waits for
+/// [`middle::ROOM_ON`] as well. A test may force any of them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready, middle: ready }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready && middle::ROOM_ON }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.
@@ -168,10 +169,10 @@ pub(super) struct Live {
     pub strip: Vec<Rect>,
     /// While a popup is up, the grid less what the cells stacked over it.
     pub popup: Vec<Rect>,
-    /// The parts of the Library's frame, each less what the cells laid over it
-    /// after its slot (a room's control that reaches into the nav or the
-    /// banner counts); none while a popup is up. A right press there is the
-    /// chrome's too.
+    /// The parts of the Library's frame, an egui room among them, each less
+    /// what the cells laid over it after its slot (a room's control that
+    /// reaches into the nav or the banner counts); none while a popup is up.
+    /// A right press there is the chrome's too.
     pub middle: Vec<Rect>,
 }
 
@@ -210,7 +211,7 @@ fn live_with(gui: &Gui, grid: Rect, writing: bool) -> Live {
         && let Some(frame) = gui.middle.mark.as_ref().filter(|frame| gui.ui.kept(frame.mark))
     {
         let over = after(frame.mark);
-        live.middle = frame.parts.under_the_room().flat_map(|part| cut(part, &over)).collect();
+        live.middle = frame.parts.before_the_queue().flat_map(|part| cut(part, &over)).collect();
         if let (Some(part), Some(from)) = (frame.parts.queue, frame.queue_from) {
             live.middle.extend(cut(part, &after(from)));
         }
@@ -281,8 +282,8 @@ pub(super) struct Holes {
     pub bar: Vec<Rect>,
     pub menu: Vec<Rect>,
     pub quick: Vec<Rect>,
-    /// The Library's nav and banner: round the room's controls that reach
-    /// into them too.
+    /// The Library's nav and banner, and a room egui draws: round a cells
+    /// room's controls that reach into the nav or the banner too.
     pub middle: Vec<Rect>,
     /// The Library's queue panel, whose slot comes after the room.
     pub queue: Vec<Rect>,

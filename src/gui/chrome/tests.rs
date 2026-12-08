@@ -10,13 +10,13 @@ use crate::api::types::MoodFilter;
 use crate::config::{Config, ServerEntry};
 use crate::gui::middle::tests::{FRAME, frame_gui, openers_gui};
 use crate::gui::window::panel::Cells;
-use crate::gui::{ALBUMS_NAV, SONIC_NAV, Screen, demo_now, moods, render};
+use crate::gui::{ALBUMS_NAV, SETTINGS_NAV, SONIC_NAV, Screen, demo_now, moods, render};
 use crate::tui::app::{App, Capture, Focus, SonicSide, Tab};
 use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
 
-/// Every part but the Library's frame, whose own tests take all four
-/// (`middle::tests::FRAME`).
-const EVERY: Faces = Faces { strip: true, bar: true, quick: true, middle: false };
+/// Every part but the Library's frame and its room, whose own tests take
+/// them all (`middle::tests::FRAME`).
+const EVERY: Faces = Faces { strip: true, bar: true, quick: true, middle: false, room: false };
 
 /// The demo seat playing, the faces forced on.
 fn forced_gui() -> Gui {
@@ -447,9 +447,10 @@ fn every_face_draws_at_the_floor_and_wide() {
 
 // ── The Library's frame, a part of the chrome ───────────────────────────────
 
-/// The frame's parts at 100×30 with the queue open: the nav's columns and
-/// the queue panel's, from row 1 to the bar.
+/// The frame's parts at 100×30 with the queue open: the nav's columns, Files'
+/// room's and the queue panel's, from row 1 to the bar.
 const NAV: Rect = Rect { x: 0, y: 1, width: 17, height: 24 };
+const ROOM: Rect = Rect { x: 17, y: 1, width: 47, height: 24 };
 const QUEUE: Rect = Rect { x: 66, y: 1, width: 34, height: 24 };
 
 /// What a pass heard: its presses and its right presses, each where it came
@@ -652,34 +653,34 @@ fn with_the_frame_off_every_part_claims_and_cuts_as_on_main() {
 }
 
 /// The frame takes its presses, left and right, where the registry leaves
-/// it: on all of its parts with nothing up, a pick's banner among them and
-/// the queue's only while it is open; less a click the cells laid over one;
-/// and nowhere under a sheet's backdrop, where a layer dropped the
-/// registries since its slot (the mood Filters), during an MP3 write, or
+/// it: on all of its parts with nothing up, a pick's banner and Files' room
+/// among them and the queue's only while it is open; less a click the cells
+/// laid over one; and nowhere under a sheet's backdrop, where a layer dropped
+/// the registries since its slot (the mood Filters), during an MP3 write, or
 /// while a popup of the chrome's is up, which holds the grid itself.
 #[test]
 fn the_frame_is_live_where_the_registry_leaves_it() {
     let _en = crate::setup::tests::in_locale("en");
     let mut gui = frame_gui(3);
     draw(&mut gui);
-    assert_eq!(live(&gui, grid()).middle, [NAV, QUEUE]);
-    assert_eq!(gui.chrome.claims, Claims { live: vec![row0(), NAV, QUEUE], context: vec![NAV, QUEUE], popup: false });
+    assert_eq!(live(&gui, grid()).middle, [NAV, ROOM, QUEUE]);
+    assert_eq!(gui.chrome.claims, Claims { live: vec![row0(), NAV, ROOM, QUEUE], context: vec![NAV, ROOM, QUEUE], popup: false });
     assert_eq!(live_with(&gui, grid(), true), Live::default(), "a write holds every press");
 
     let over = Rect::new(2, 5, 10, 2);
     gui.ui.click(over, Act::Guard);
     let left = live(&gui, grid()).middle;
     for at in grid().positions() {
-        let part = NAV.contains(at) || QUEUE.contains(at);
+        let part = NAV.contains(at) || ROOM.contains(at) || QUEUE.contains(at);
         assert_eq!(left.iter().any(|rect| rect.contains(at)), part && !over.contains(at), "a click laid over the nav: {at:?}");
     }
 
     gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
     gui.queue_open = false;
     draw(&mut gui);
-    let banner = Rect::new(17, 1, 80, 1);
-    assert_eq!(live(&gui, grid()).middle, [NAV, banner], "a pick's banner over the wider room, the queue folded");
-    assert_eq!(gui.chrome.claims.context, [NAV, banner]);
+    let (banner, room) = (Rect::new(17, 1, 80, 1), Rect::new(17, 2, 80, 23));
+    assert_eq!(live(&gui, grid()).middle, [NAV, banner, room], "a pick's banner over the wider room, the queue folded");
+    assert_eq!(gui.chrome.claims.context, [NAV, banner, room]);
     gui.app.capture = None;
     gui.queue_open = true;
 
@@ -699,7 +700,7 @@ fn the_frame_is_live_where_the_registry_leaves_it() {
     nothing(&mut gui, "quick config");
     gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
     draw(&mut gui);
-    assert_eq!(live(&gui, grid()).middle, [NAV, QUEUE], "all of them put away");
+    assert_eq!(live(&gui, grid()).middle, [NAV, ROOM, QUEUE], "all of them put away");
     gui.ui.clear_registries();
     gui.ui.click(over, Act::Guard);
     assert_eq!(live(&gui, grid()).middle, Vec::<Rect>::new(), "the registries dropped, however little was laid after");
@@ -777,6 +778,129 @@ fn the_frame_is_cut_round_every_overlay_after_its_slot() {
     draw(&mut gui);
     let cuts = cut_round(&gui, "a tooltip");
     assert!(cuts.len() == 1 && cuts[0].intersects(NAV), "over the nav: {cuts:?}");
+}
+
+/// Files on a folder below a library's root, where Add from YouTube's door
+/// stands, the queue open, the frame and its room egui's.
+fn door_gui() -> Gui {
+    let mut gui = crate::gui::ytdl_here::tests::files_gui(1);
+    gui.queue_open = true;
+    gui.chrome.forced = Some(FRAME);
+    gui
+}
+
+/// Add from YouTube's window opened over the folder, as its door's press
+/// opens it.
+fn open_the_door(gui: &mut Gui) {
+    use crate::gui::{ytdl, ytdl_here};
+    gui.act(ytdl::yt(ytdl::YtAct::Here(ytdl_here::HereAct::Open)));
+    assert!(ytdl_here::window_up(gui), "the window is up");
+}
+
+/// Files' room on the session's own server is a part of the frame, the
+/// chrome's to take the presses on, left and right, where the registry
+/// leaves it, as it takes the nav's and the queue's: all of it with nothing
+/// up, less a click the cells laid over it, and none of it under a song's
+/// sheet, the servers' add form, Add from YouTube's window over the folder,
+/// the server menu, after a layer dropped the registries, or during an MP3
+/// write. A right press on its ground is the frame's, with no act. Left to
+/// the cells there, a press would reach nothing, the cells having drawn
+/// nothing; claimed under a modal, it would work the room through the modal.
+#[test]
+fn the_room_is_live_where_the_registry_leaves_it_and_takes_its_right_presses() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = frame_gui(3);
+    draw(&mut gui);
+    assert_eq!(live(&gui, grid()).middle, [NAV, ROOM, QUEUE]);
+    assert_eq!(gui.chrome.claims.context, [NAV, ROOM, QUEUE], "its right presses");
+    assert_eq!(live_with(&gui, grid(), true), Live::default(), "a write holds every press");
+
+    let over = Rect::new(30, 8, 12, 3);
+    gui.ui.click(over, Act::Guard);
+    let left = live(&gui, grid()).middle;
+    for at in ROOM.positions() {
+        assert_eq!(left.iter().any(|rect| rect.contains(at)), !over.contains(at), "a click laid over the room: {at:?}");
+    }
+
+    let stage = Stage::new();
+    draw(&mut gui);
+    let (at, right) = (stage.at(40, 12), egui::PointerButton::Secondary);
+    let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
+    let out = stage.pass(&gui, vec![button(at, right, true), button(at, right, false)]);
+    assert_eq!((out.contexts, out.presses), (vec![(at, None)], Vec::new()), "a right press on the room's ground");
+
+    let nothing = |gui: &mut Gui, what: &str| {
+        draw(gui);
+        assert_eq!(live(gui, grid()).middle, Vec::<Rect>::new(), "{what}");
+        assert_eq!(gui.chrome.claims.context, Vec::<Rect>::new(), "{what}");
+    };
+    gui.act(Act::More(Tab::Files, 1));
+    assert!(gui.actions.sheet.is_some(), "the song's sheet");
+    nothing(&mut gui, "the song's sheet");
+    gui.act(Act::SheetClose);
+    gui.act(Act::SrvAdd);
+    nothing(&mut gui, "the add form");
+    gui.act(Act::FormCancel);
+    gui.servers.drop_open = true;
+    nothing(&mut gui, "the server menu");
+    gui.servers.drop_open = false;
+    draw(&mut gui);
+    assert_eq!(live(&gui, grid()).middle, [NAV, ROOM, QUEUE], "all of them put away");
+    gui.ui.clear_registries();
+    gui.ui.click(over, Act::Guard);
+    assert_eq!(live(&gui, grid()).middle, Vec::<Rect>::new(), "the registries dropped");
+
+    let mut gui = door_gui();
+    draw(&mut gui);
+    assert_eq!(live(&gui, grid()).middle, [NAV, ROOM, QUEUE], "a folder the door stands on");
+    open_the_door(&mut gui);
+    nothing(&mut gui, "Add from YouTube's window");
+}
+
+/// The room is cut round every overlay the cells registered after the
+/// frame's mark, as the nav and the banner are: a song's sheet, a tooltip of
+/// the cells' hung over it, Add from YouTube's window over the folder. Its
+/// part of the pass carries the cuts, in points rounded out to whole pixels.
+/// Uncut, egui's room would paint over the cells' modal.
+#[test]
+fn the_room_is_cut_round_every_overlay_after_the_frames_mark() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let cut_round = |gui: &Gui, what: &str| -> Vec<Rect> {
+        let cuts = holes(gui, grid()).middle;
+        let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+        assert_eq!(cuts, gui.ui.overlays_since(mark.mark), "{what}");
+        let out = stage.pass(gui, Vec::new());
+        let points: Vec<egui::Rect> = cuts.iter().map(|rect| stage.cells.hole(*rect)).collect();
+        assert_eq!(stage.part(&out, ROOM).holes, points, "{what}: the room's part");
+        cuts
+    };
+
+    let mut gui = frame_gui(3);
+    draw(&mut gui);
+    assert!(cut_round(&gui, "nothing up").is_empty());
+    gui.act(Act::More(Tab::Files, 1));
+    draw(&mut gui);
+    let cuts = cut_round(&gui, "the song's sheet");
+    assert!(cuts.iter().any(|cut| cut.intersects(ROOM)), "over the room: {cuts:?}");
+
+    let mut gui = frame_gui(3);
+    draw(&mut gui);
+    let target = Rect::new(30, 6, 3, 1);
+    gui.ui.tip(target, "A tooltip of the cells' over the room");
+    gui.ui.pointer = Some(Position { x: 31, y: 6 });
+    gui.ui.dwell_tick();
+    gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+    draw(&mut gui);
+    let cuts = cut_round(&gui, "a tooltip");
+    assert!(cuts.len() == 1 && cuts[0].intersects(ROOM), "over the room: {cuts:?}");
+
+    let mut gui = door_gui();
+    draw(&mut gui);
+    open_the_door(&mut gui);
+    draw(&mut gui);
+    let cuts = cut_round(&gui, "Add from YouTube's window");
+    assert!(cuts.iter().any(|cut| cut.intersects(ROOM)), "over the room: {cuts:?}");
 }
 
 fn button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
@@ -1332,11 +1456,12 @@ fn nothing_of_the_frame_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup()
 
 /// The frame stands in the cells' own footprint at the window's opening size,
 /// at the floor with the tips row and without it, and wide, at every scale.
-/// Each part is the very cells the room and the bar leave, its edges on whole
-/// pixels, and after the strip and the bar they are all the paint there is:
-/// nothing is drawn outside them, in the room least of all. Each control
-/// stands inside a part, and there are as many of the queue's items as the
-/// cells set rows.
+/// Each part is the very cells the cells would draw it in (the nav's, a
+/// pick's banner's, Files' room's from the row over its first, the queue's),
+/// its edges on whole pixels, and after the strip and the bar they are all
+/// the paint there is: nothing is drawn outside them, in the air before the
+/// queue's rule least of all. Each control stands inside a part, and there
+/// are as many of the queue's items as the cells set rows.
 #[test]
 fn the_frame_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale() {
     let _en = crate::setup::tests::in_locale("en");
@@ -1359,6 +1484,8 @@ fn the_frame_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale(
                 if banner {
                     cells.push(Rect::new(room.x, 1, room.width, 1));
                 }
+                let under = 1 + u16::from(banner);
+                cells.push(Rect::new(room.x, under, room.width, top - under));
                 if open {
                     cells.push(Rect::new(w - 34, 1, 34, top - 1));
                 }
@@ -1469,8 +1596,9 @@ fn a_line_that_comes_up_under_a_still_pointer_lights_in_the_pass_it_owes() {
 }
 
 /// The script's dumps name the frame's controls by what a press there works,
-/// a verb over the item it stands in, and nothing on the frame's ground. On
-/// the room's cells the cells' registry answers.
+/// a verb over the item it stands in, and nothing on the frame's ground,
+/// Files' room's among it. On a room the cells draw the cells' registry
+/// answers.
 #[test]
 fn hit_debug_names_the_frames_controls() {
     let _en = crate::setup::tests::in_locale("en");
@@ -1510,7 +1638,12 @@ fn hit_debug_names_the_frames_controls() {
     }
     assert_eq!(named(stage.cells.under(egui::pos2(604.0, 38.0))), Some(Some(Act::QueueClear)));
     assert_eq!(named(Position { x: 66, y: 10 }), Some(None), "the ground before the items");
-    assert_eq!(named(Position { x: 30, y: 10 }), None, "the room's cells are the cells' to answer");
+    assert_eq!(named(Position { x: 30, y: 10 }), Some(None), "the room's ground, under its two rows");
+
+    let mut gui = frame_gui(9);
+    gui.active = SETTINGS_NAV;
+    stage.turn(&mut gui, Vec::new());
+    assert_eq!(hit_debug(&gui, Position { x: 30, y: 10 }), None, "a cells room's cells are the cells' to answer");
 }
 
 /// Without a panel, as `MSTREAM_WINDOW_CELLS=1` leaves the window, the cells

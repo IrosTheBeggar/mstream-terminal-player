@@ -574,8 +574,9 @@ fn fmt_blend(seconds: f32) -> String {
 
 /// Which of the chrome's parts egui draws this frame, in the GUI's own
 /// window (src/gui/chrome.rs): the strip (with its tooltips and the server
-/// menu), the bar, quick config, and the Library's frame (the nav, a pick's
-/// banner and the queue panel; src/gui/middle.rs). None in a terminal, and
+/// menu), the bar, quick config, the Library's frame (the nav, a pick's
+/// banner and the queue panel; src/gui/middle.rs), and inside it the room
+/// up where that room has an egui face of its own. None in a terminal, and
 /// wherever a part's egui face cannot draw, when the cells draw it as they
 /// always have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -584,6 +585,11 @@ pub(crate) struct Faces {
     pub bar: bool,
     pub quick: bool,
     pub middle: bool,
+    /// The room up has an egui face of its own inside the frame (Files on
+    /// the session's own server, src/gui/files.rs): the cells mark its slot
+    /// and draw nothing there. Never without `middle`.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub room: bool,
 }
 
 pub(crate) struct Gui {
@@ -1897,7 +1903,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             // Where egui draws the Library's frame (the nav, a pick's banner
             // and the queue panel), the cells only mark its slot here and
             // the queue's below (src/gui/middle.rs). The room between them
-            // is always the cells'.
+            // is the cells' unless it has an egui face of its own.
             if gui.faces.middle {
                 #[cfg(feature = "window")]
                 middle::mark(gui, area, banner.is_some());
@@ -1915,32 +1921,44 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             {
                 draw_capture_banner(frame, gui, Rect { y: content.y - 1, height: 1, ..content }, text);
             }
+            // Files on the session's own server has an egui face inside the
+            // frame. Its slot stands where its cells would draw: it windows
+            // the list as their draw does, and draws and registers nothing.
             #[cfg(feature = "window")]
-            if gui.faces.middle {
-                middle::room_open(gui);
-            }
-            match NAV[gui.active] {
-                NavId::Files => files::draw(frame, gui, content),
-                NavId::Albums => albums::draw(frame, gui, content),
-                NavId::Artists
-                | NavId::Genres
-                | NavId::Recent
-                | NavId::Rated
-                | NavId::LastPlayed
-                | NavId::MostPlayed => library::draw(frame, gui, content),
-                NavId::Search => draw_search(frame, gui, content),
-                NavId::Settings => draw_settings(frame, gui, content),
-                NavId::Sonic => sonic::draw(frame, gui, content),
-                NavId::Playlists => playlists::draw(frame, gui, content),
-                NavId::Dj => dj::draw_room(frame, gui, content),
-                NavId::Discover => discover::draw(frame, gui, content),
-                NavId::PeerRecs => peer_recs::draw(frame, gui, content),
-                NavId::Torrent => torrent::draw_room(frame, gui, content),
-                NavId::YouTube => ytdl::draw_room(frame, gui, content),
-            }
-            #[cfg(feature = "window")]
-            if gui.faces.middle {
-                middle::room_close(gui);
+            let egui_room = gui.faces.middle && middle::room_is_egui(gui);
+            #[cfg(not(feature = "window"))]
+            let egui_room = false;
+            if egui_room {
+                #[cfg(feature = "window")]
+                middle::room_slot(gui);
+            } else {
+                #[cfg(feature = "window")]
+                if gui.faces.middle {
+                    middle::room_open(gui);
+                }
+                match NAV[gui.active] {
+                    NavId::Files => files::draw(frame, gui, content),
+                    NavId::Albums => albums::draw(frame, gui, content),
+                    NavId::Artists
+                    | NavId::Genres
+                    | NavId::Recent
+                    | NavId::Rated
+                    | NavId::LastPlayed
+                    | NavId::MostPlayed => library::draw(frame, gui, content),
+                    NavId::Search => draw_search(frame, gui, content),
+                    NavId::Settings => draw_settings(frame, gui, content),
+                    NavId::Sonic => sonic::draw(frame, gui, content),
+                    NavId::Playlists => playlists::draw(frame, gui, content),
+                    NavId::Dj => dj::draw_room(frame, gui, content),
+                    NavId::Discover => discover::draw(frame, gui, content),
+                    NavId::PeerRecs => peer_recs::draw(frame, gui, content),
+                    NavId::Torrent => torrent::draw_room(frame, gui, content),
+                    NavId::YouTube => ytdl::draw_room(frame, gui, content),
+                }
+                #[cfg(feature = "window")]
+                if gui.faces.middle {
+                    middle::room_close(gui);
+                }
             }
         }
         Screen::NowPlaying => {

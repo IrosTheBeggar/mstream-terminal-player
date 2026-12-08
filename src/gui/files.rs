@@ -4,7 +4,9 @@
 //! line two the controls every browse room shares, then the rows. Its
 //! cells face is here ([`draw`]), moved whole from the shell; the pieces
 //! the other browse rooms share with it (the controls line, the marked
-//! rows, the count, back) stay there.
+//! rows, the count, back) stay there. In the GUI's own window Files on the
+//! session's own server has an egui face inside the Library's frame
+//! (`egui_view`), which draws from the same model (`view`).
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -17,6 +19,9 @@ use super::{
     Act, Gui, List, accent, bar_count, clip_lead, discover, draw_bar_back, draw_bar_controls, draw_marked_rows,
     forward_glyph, keep_doors, put, right_at, servers, ytdl_here,
 };
+
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
 
 /// The Files browser: the App's Files pane, drawn kit-style. Clicking a
 /// row is the TUI's Enter aimed by the mouse; the hovered track row
@@ -146,6 +151,43 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
         return None;
     }
     Some(bar_count(gui, discover::plural("gui.files.items", gui.app.files.counts().1 as u64)))
+}
+
+/// What the room's egui face draws from, read off the Gui after the cells
+/// drew, with the window the room's slot laid out (`middle::room_slot`):
+/// what the cells' Files reads, in the same order. With no session, "Files"
+/// alone and what a room says then; while a folder lists, that; with nothing
+/// on view, the empty words; else the rows on view.
+#[cfg(feature = "window")]
+pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
+    use egui_view::{Body, Controls, FilesView, Head, Rows};
+    if !gui.app.connected {
+        return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
+    }
+    let pane = gui.app.pane();
+    let head = Head { back: has_back(gui), path: &gui.app.path, count: count(gui), door: ytdl_here::door_spot(gui) };
+    let controls = Controls {
+        filter: &pane.filter,
+        live: gui.app.filtering && gui.browse_room(),
+        verbs: pane.has_tracks(),
+        // A modal holds the keys, and what the input method composes is its.
+        composition: if gui.modal_open() { "" } else { gui.ui.composition() },
+    };
+    let files = &gui.app.files;
+    let body = match slot.window {
+        _ if files.loading => Body::Listing,
+        None => Body::Empty,
+        Some((first, visible)) => Body::Rows(Rows {
+            entries: &files.entries,
+            first,
+            visible,
+            cursor: gui.files_view.shown(files.state.selected()),
+            playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+            verbs: gui.app.capture.is_none(),
+            nothing_matched: nothing_matched(gui),
+        }),
+    };
+    FilesView { head: Some(head), controls: Some(controls), body }
 }
 
 /// The Files room's bar: line 1 the crumb row it always was — back ◂, the

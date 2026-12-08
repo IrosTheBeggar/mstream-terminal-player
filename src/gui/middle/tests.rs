@@ -10,6 +10,7 @@ use ratatui::layout::Position;
 use super::*;
 use crate::api::types::{JourneyStop, Track, TrackMetadata};
 use crate::config::ServerEntry;
+use crate::gui::files::egui_view::Body;
 use crate::gui::queue::tests::{gui_with, queued};
 use crate::gui::window::panel::Claims;
 use crate::gui::{Act, Faces, List, RowVerb, SETTINGS_NAV, SONIC_NAV, SettingsRoom, chrome, render};
@@ -17,8 +18,13 @@ use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
 use crate::tui::worker::ApiCmd;
 
-/// Every part of the chrome egui's, the Library's frame among them.
-pub(crate) const FRAME: Faces = Faces { strip: true, bar: true, quick: true, middle: true };
+/// Every part of the chrome egui's, the Library's frame among them, and the
+/// room inside it where it has a face of its own (Files on its own server).
+pub(crate) const FRAME: Faces = Faces { strip: true, bar: true, quick: true, middle: true, room: true };
+
+/// Every part of the chrome egui's but the Library's frame and its room,
+/// which the cells draw.
+pub(crate) const FRAME_CELLS: Faces = Faces { middle: false, room: false, ..FRAME };
 
 /// The session's server in the queue's fixture.
 const HOST: &str = "http://host:3000";
@@ -48,6 +54,19 @@ pub(crate) fn openers_gui(recent: usize) -> Gui {
     let songs = (0..recent).map(|i| song(&format!("music/r{i}.mp3"), &format!("Recent {i}"))).collect();
     gui.app.dj_recent = Some((HOST.into(), Some(songs)));
     gui
+}
+
+/// The same in Settings, a room the cells draw inside the frame.
+fn settings_gui(songs: usize) -> Gui {
+    let mut gui = frame_gui(songs);
+    gui.active = SETTINGS_NAV;
+    gui
+}
+
+/// `count` songs listed in Files, with no folder.
+fn tracks(count: usize) -> Vec<Entry> {
+    let one = |i: usize| Entry::Track { label: format!("Song {i}"), track: Box::new(song(&format!("music/{i}.mp3"), &format!("Song {i}"))) };
+    (0..count).map(one).collect()
 }
 
 /// A road of the Sonic path's over the room, whose Save is the one control of
@@ -88,10 +107,11 @@ fn grid() -> Rect {
     Rect::new(0, 0, 100, 30)
 }
 
-/// The parts at 100×30, the bar's top on row 25: the nav, the banner's row
-/// and the queue panel.
+/// The parts at 100×30, the bar's top on row 25: the nav, the banner's row,
+/// Files' room and the queue panel.
 const NAV: Rect = Rect { x: 0, y: 1, width: 17, height: 24 };
 const AIR: Rect = Rect { x: 17, y: 1, width: 47, height: 1 };
+const ROOM: Rect = Rect { x: 17, y: 1, width: 47, height: 24 };
 const QUEUE: Rect = Rect { x: 66, y: 1, width: 34, height: 24 };
 
 /// Whether the cells drew nothing in `rect`.
@@ -120,21 +140,21 @@ fn registered(gui: &Gui, act: &Act) -> Rect {
 
 /// Where egui draws the frame, the cells draw nothing in its parts and
 /// register nothing there, no press, right press or scroll bar: the nav's
-/// columns, a pick's banner over the room, the queue panel's columns. The
-/// room between them is drawn and registered as ever, from column 17. A part
-/// still drawn in cells would lie under egui's and take its presses.
+/// columns, a pick's banner over the room, the queue panel's columns. A room
+/// the cells draw between them (Settings) is drawn and registered as ever,
+/// from column 17. A part still drawn in cells would lie under egui's and
+/// take its presses.
 #[test]
 fn where_egui_draws_the_frame_the_cells_leave_the_nav_banner_and_queue_blank_and_register_nothing_there() {
     let _en = in_locale("en");
-    let mut gui = frame_gui(12);
+    let mut gui = settings_gui(12);
     let rows = draw(&mut gui);
     assert!(blank(&rows, NAV) && unregistered(&gui, NAV), "the nav's columns:\n{}", rows.join("\n"));
     assert!(blank(&rows, QUEUE) && unregistered(&gui, QUEUE), "the queue's:\n{}", rows.join("\n"));
     assert!(blank(&rows, AIR) && unregistered(&gui, AIR), "row 1 over the room");
     assert!(!arms_a_bar(&mut gui, Position { x: 99, y: 10 }), "no scroll bar beside the items");
-    assert!(rows[2].chars().skip(17).collect::<String>().starts_with("Files"), "the room from column 17: {:?}", rows[2]);
-    assert_eq!(gui.ui.hit(Position { x: 20, y: 5 }), Some(Act::PaneRow(List::Files, 0, RowVerb::Open)));
-    assert_eq!(gui.ui.hit_context(Position { x: 20, y: 6 }), Some(Act::More(Tab::Files, 1)), "the song's right press");
+    assert!(rows[2].chars().skip(17).collect::<String>().starts_with("PLAYBACK"), "the room from column 17: {:?}", rows[2]);
+    assert_eq!(gui.ui.hit(Position { x: 20, y: 4 }), Some(Act::Row(1)), "its rows' presses");
 
     gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
     let rows = draw(&mut gui);
@@ -143,7 +163,7 @@ fn where_egui_draws_the_frame_the_cells_leave_the_nav_banner_and_queue_blank_and
     assert!(!rows.iter().any(|row| row.contains("Pick the start song")), "nor is the banner in cells anywhere");
 
     // The same Gui with the frame in cells draws and registers all of it.
-    gui.chrome.forced = Some(Faces { middle: false, ..FRAME });
+    gui.chrome.forced = Some(FRAME_CELLS);
     let rows = draw(&mut gui);
     assert!(gui.middle.mark.is_none());
     assert!(!blank(&rows, NAV) && !unregistered(&gui, NAV));
@@ -152,30 +172,214 @@ fn where_egui_draws_the_frame_the_cells_leave_the_nav_banner_and_queue_blank_and
     assert!(arms_a_bar(&mut gui, Position { x: 99, y: 10 }));
 }
 
-/// Under a pick's banner a room the cells draw starts a row lower, as it
-/// does under the cells' banner: the banner's part is row 1, row 2 is air
-/// and the room runs from row 3, where its keys count its rows from
-/// (`room_rect`). With no pick the room starts on row 2 and row 1 is no
-/// part of the frame's.
+/// A room the cells draw inside the frame (Settings) is no part of it, and is
+/// drawn and claimed as before the frame had a room of its own: from column
+/// 17, its first line on row 2, its rows' presses the cells registry's, the
+/// chrome claiming the nav and the queue alone. Under a pick's banner it
+/// starts a row lower, as under the cells' banner: the banner's part is row
+/// 1, row 2 is air and the room runs from row 3, where its keys count its
+/// rows from (`room_rect`). With no pick row 1 is no part of the frame's.
 #[test]
-fn under_a_picks_banner_a_cells_room_still_starts_a_row_lower() {
+fn a_cells_room_inside_the_frame_is_drawn_and_claimed_as_before() {
     let _en = in_locale("en");
-    let mut gui = frame_gui(3);
+    let mut gui = settings_gui(3);
     let room = |row: &str| row.chars().skip(17).take(47).collect::<String>();
     let rows = draw(&mut gui);
-    assert_eq!(gui.middle.mark.as_ref().map(|mark| mark.parts.banner), Some(None));
-    assert!(room(&rows[2]).starts_with("Files"), "{:?}", rows[2]);
+    let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+    assert_eq!((mark.parts.banner, mark.parts.room, mark.room.is_none()), (None, None, true), "no banner, no room part");
+    assert!(room(&rows[2]).starts_with("PLAYBACK"), "{:?}", rows[2]);
     assert_eq!(gui.room_rect().y, 2);
+    assert_eq!(gui.ui.hit(Position { x: 20, y: 4 }), Some(Act::Row(1)));
+    assert_eq!(gui.chrome.claims.context, [NAV, QUEUE], "the frame's parts alone");
+    assert!(view(&gui).is_some_and(|view| view.room.is_none()), "no room's view");
 
     gui.app.capture = Some(Capture::Sonic(SonicSide::End));
     let rows = draw(&mut gui);
     let parts = gui.middle.mark.as_ref().expect("the frame's slot").parts;
-    assert_eq!(parts.banner, Some(AIR));
+    assert_eq!((parts.banner, parts.room), (Some(AIR), None));
     assert!(room(&rows[1]).trim().is_empty() && room(&rows[2]).trim().is_empty(), "the banner's row is egui's, the next is air: {:?}", &rows[1..3]);
-    assert!(room(&rows[3]).starts_with("Files"), "the room a row lower: {:?}", rows[3]);
+    assert!(room(&rows[3]).starts_with("PLAYBACK"), "the room a row lower: {:?}", rows[3]);
     assert_eq!(gui.room_rect().y, 3);
-    assert_eq!(gui.ui.hit(Position { x: 20, y: 6 }), Some(Act::PaneRow(List::Files, 0, RowVerb::Open)), "its rows too");
+    assert_eq!(gui.ui.hit(Position { x: 20, y: 5 }), Some(Act::Row(1)), "its rows too");
     assert_eq!((parts.nav, parts.queue), (NAV, Some(QUEUE)), "the nav and the queue do not move");
+    assert_eq!(gui.chrome.claims.context, [NAV, AIR, QUEUE]);
+}
+
+/// Files on the session's own server is a part of the frame where its room
+/// has an egui face: the room's columns from the row under the strip, where
+/// its line one reaches, to the bar; from the banner's row down under a pick,
+/// and wider with the queue folded. A peer's Files, every other room, and
+/// Files with the room's face off are none: the cells draw them. Claimed for
+/// a peer, egui would blank the read-only crumb and the copy marks it cannot
+/// draw yet.
+#[test]
+fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
+    let _en = in_locale("en");
+    let room = |gui: &mut Gui| -> Option<Rect> {
+        draw(gui);
+        gui.middle.mark.as_ref().expect("the frame's slot").parts.room
+    };
+    let mut gui = frame_gui(3);
+    assert_eq!(room(&mut gui), Some(ROOM));
+    gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+    assert_eq!(room(&mut gui), Some(Rect { y: 2, height: 23, ..ROOM }), "under a pick's banner");
+    gui.app.capture = None;
+    gui.queue_open = false;
+    assert_eq!(room(&mut gui), Some(Rect { width: 80, ..ROOM }), "the queue folded");
+    gui.queue_open = true;
+
+    gui.app.session.peer = Some((HOST.into(), 3));
+    assert_eq!(room(&mut gui), None, "a peer's Files");
+    gui.app.session.peer = None;
+    for index in (0..crate::gui::NAV.len()).filter(|index| *index != crate::gui::FILES_NAV) {
+        gui.active = index;
+        assert_eq!(room(&mut gui), None, "{:?}", crate::gui::NAV[index]);
+    }
+    gui.active = crate::gui::FILES_NAV;
+    assert_eq!(room(&mut gui), Some(ROOM));
+    gui.chrome.forced = Some(Faces { room: false, ..FRAME });
+    assert_eq!(room(&mut gui), None, "the room's face off");
+}
+
+/// Where egui draws Files, the cells draw nothing in the room's columns and
+/// register nothing there, no press, right press or scroll bar, though its
+/// list overflows; the room neither opened nor closed in cells, so nothing of
+/// theirs spilled over the nav. The tips row under the bar is the cells'
+/// still, as with the room in cells. A cells click left there would take a
+/// press under egui's control.
+#[test]
+fn where_egui_draws_files_the_cells_draw_and_register_nothing_in_its_columns() {
+    let _en = in_locale("en");
+    let mut gui = frame_gui(12);
+    gui.app.files.set(tracks(40));
+    let rows = draw(&mut gui);
+    assert!(blank(&rows, ROOM) && unregistered(&gui, ROOM), "the room's columns:\n{}", rows.join("\n"));
+    assert!(!arms_a_bar(&mut gui, Position { x: 63, y: 10 }), "no scroll bar of the cells'");
+    let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+    assert!(mark.room_from.is_none() && mark.spill.is_empty(), "no room opened in cells");
+    assert!(mark.room.is_some(), "the room's slot ran");
+
+    // The same Gui with Files in cells: its rows and its scroll bar there.
+    gui.chrome.forced = Some(Faces { room: false, ..FRAME });
+    let rows = draw(&mut gui);
+    assert!(!blank(&rows, ROOM) && !unregistered(&gui, ROOM));
+    assert!(arms_a_bar(&mut gui, Position { x: 63, y: 10 }));
+
+    let tips = |gui: &mut Gui| draw(gui)[29].clone();
+    gui.config.gui.key_hints = true;
+    gui.ui.key_hints = true;
+    let cells = tips(&mut gui);
+    gui.chrome.forced = Some(FRAME);
+    assert!(!cells.trim().is_empty(), "the tips row");
+    assert_eq!(tips(&mut gui), cells, "the tips row, the cells' still");
+}
+
+/// With the room's face off, as the window has it until that face is whole
+/// (`ROOM_ON`), Files is the cells' inside the egui frame, as it was before
+/// the frame had a room: drawn from column 17, its rows' presses and a
+/// song's right press registered, a row lower under a pick's banner; no room
+/// part, no slot, no view, the chrome claiming the nav and the queue alone.
+/// Else the window would show a blank Files until the face is done.
+#[test]
+fn with_the_room_off_files_is_the_cells_inside_the_frame() {
+    let _en = in_locale("en");
+    let mut gui = frame_gui(3);
+    gui.chrome.forced = Some(Faces { room: false, ..FRAME });
+    let rows = draw(&mut gui);
+    let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+    assert_eq!((mark.parts.room, mark.room.is_none()), (None, true));
+    assert!(blank(&rows, NAV) && blank(&rows, QUEUE), "the frame is egui's");
+    assert!(rows[2].chars().skip(17).collect::<String>().starts_with("Files"), "the room from column 17: {:?}", rows[2]);
+    assert_eq!(gui.ui.hit(Position { x: 20, y: 5 }), Some(Act::PaneRow(List::Files, 0, RowVerb::Open)));
+    assert_eq!(gui.ui.hit_context(Position { x: 20, y: 6 }), Some(Act::More(Tab::Files, 1)), "the song's right press");
+    assert_eq!(gui.chrome.claims.context, [NAV, QUEUE]);
+    assert!(view(&gui).is_some_and(|view| view.room.is_none()));
+
+    gui.app.capture = Some(Capture::Sonic(SonicSide::End));
+    let rows = draw(&mut gui);
+    assert!(rows[3].chars().skip(17).collect::<String>().starts_with("Files"), "a row lower: {:?}", rows[3]);
+    assert_eq!(gui.ui.hit(Position { x: 20, y: 6 }), Some(Act::PaneRow(List::Files, 0, RowVerb::Open)));
+}
+
+/// The room's slot windows Files' list where the cells' draw would, once a
+/// frame, by the whole rows of 20 points its face shows: 16 at 800×480, 15
+/// under a banner or with key hints, 10 at the floor with key hints, 32 at
+/// 1280×800. It windows only with a session up, the folder listed and
+/// something in it; a reveal asked while a folder lists waits for the
+/// listing. The cursor revealed is on the face's rows, not the cells' 20,
+/// and the view's window is the slot's. Windowed twice, or by the cells'
+/// rows, a reveal would be spent on rows nobody sees.
+#[test]
+fn the_rooms_slot_windows_the_files_view_once_by_whole_20_pt_rows() {
+    let _en = in_locale("en");
+    let slot = |gui: &Gui| gui.middle.mark.as_ref().and_then(|mark| mark.room.clone()).expect("the room's slot");
+    // The window in cells, key hints, a pick's banner, the queue open: the
+    // rows that fit.
+    let fits = [
+        ((100, 30, false, false, true), 16),
+        ((100, 30, false, true, true), 15),
+        ((100, 30, true, false, true), 15),
+        ((100, 30, true, true, true), 14),
+        ((100, 30, false, false, false), 16),
+        ((100, 24, true, false, true), 10),
+        ((100, 24, true, true, true), 9),
+        ((100, 24, false, false, true), 11),
+        ((160, 50, false, false, true), 32),
+        ((160, 50, true, false, true), 31),
+    ];
+    for ((w, h, hints, banner, open), fit) in fits {
+        let what = format!("{w}×{h}, hints {hints}, banner {banner}, queue {open}");
+        let mut gui = frame_gui(3);
+        gui.app.files.set(tracks(60));
+        gui.config.gui.key_hints = hints;
+        gui.ui.key_hints = hints;
+        gui.queue_open = open;
+        gui.app.capture = banner.then_some(Capture::Sonic(SonicSide::Start));
+        draw_at(&mut gui, w, h);
+        let slot = slot(&gui);
+        assert_eq!((slot.geom.fit, slot.window), (fit, Some((0, fit))), "{what}");
+        assert_eq!(slot.cells, Cells::opening(Rect::new(0, 0, w, h)), "{what}: the opening's cells, no panel standing");
+    }
+
+    // The keyboard's cursor on the 21st song, a reveal asked: the view ends on
+    // it, by the face's 16 rows.
+    let mut gui = frame_gui(3);
+    gui.app.files.set(tracks(60));
+    gui.app.files.state.select(Some(20));
+    gui.files_view.pick_up();
+    draw(&mut gui);
+    assert_eq!(slot(&gui).window, Some((5, 16)), "the cursor revealed on the last row");
+    assert!(!gui.files_view.reveal && gui.files_view.scroll == 5, "the reveal spent, the scroll written back");
+    let room = view(&gui).and_then(|view| view.room).expect("the room's view");
+    let Body::Rows(rows) = room.body else { panic!("the rows") };
+    assert_eq!((rows.first, rows.visible, rows.cursor), (5, 16, Some(20)), "the view's window is the slot's");
+
+    // A click's reveal, asked as a folder lists: it waits for the listing.
+    gui.files_view.scroll = 0;
+    gui.files_view.reveal = true;
+    gui.app.files.state.select(Some(40));
+    gui.app.files.loading = true;
+    draw(&mut gui);
+    assert_eq!(slot(&gui).window, None, "no window while a folder lists");
+    assert!(gui.files_view.reveal, "the reveal waits");
+    assert!(view(&gui).and_then(|view| view.room).is_some_and(|room| matches!(room.body, Body::Listing)));
+    gui.app.files.loading = false;
+    draw(&mut gui);
+    assert_eq!(slot(&gui).window, Some((25, 16)), "the listing landed, the row revealed");
+    assert!(!gui.files_view.reveal);
+
+    // Nothing listed, and no session: no window, and nothing spent.
+    gui.files_view.reveal = true;
+    gui.app.files.set(Vec::new());
+    draw(&mut gui);
+    assert_eq!(slot(&gui).window, None, "nothing listed");
+    assert!(view(&gui).and_then(|view| view.room).is_some_and(|room| matches!(room.body, Body::Empty)));
+    gui.app.files.set(tracks(60));
+    gui.app.connected = false;
+    draw(&mut gui);
+    assert_eq!(slot(&gui).window, None, "no session");
+    assert!(view(&gui).and_then(|view| view.room).is_some_and(|room| room.head.is_none() && matches!(room.body, Body::Disconnected(_))));
+    assert!(gui.files_view.reveal, "still asked");
 }
 
 /// The banner's face is handed the words the cells would draw: the key at
@@ -198,12 +402,13 @@ fn the_banners_words_are_the_cells() {
     assert_eq!(view(&gui).and_then(|view| view.banner), None);
 }
 
-/// The frame's parts are the nav's columns and those from the queue's rule on,
-/// from row 1 to the bar: the queue's only while it is open, and both shorter
-/// by the tips row. The room's own columns, the air between them and the rule,
-/// and the bar's rows are never the frame's.
+/// The frame's parts are the nav's columns, Files' room's and those from the
+/// queue's rule on, from row 1 to the bar: the queue's only while it is open,
+/// and all of them shorter by the tips row. The room's part is its own
+/// columns alone: the air between them and the rule, and the bar's rows, are
+/// never the frame's, and no two parts meet.
 #[test]
-fn the_frames_parts_are_the_columns_the_room_leaves_from_row_1_to_the_bar() {
+fn the_frames_parts_are_the_nav_the_room_and_the_queue_from_row_1_to_the_bar() {
     let _en = in_locale("en");
     for (w, h, hints) in [(100, 30, false), (100, 24, true), (100, 24, false), (160, 50, false)] {
         for open in [true, false] {
@@ -217,10 +422,15 @@ fn the_frames_parts_are_the_columns_the_room_leaves_from_row_1_to_the_bar() {
             let room = content_rect(w, h, open, hints);
             let top = h - bar::BAR_ROWS - u16::from(hints);
             assert_eq!(parts.nav, Rect::new(0, 1, 17, top - 1), "{what}");
+            assert_eq!(parts.room, Some(Rect::new(room.x, 1, room.width, top - 1)), "{what}: the room's columns");
             assert_eq!(parts.queue, open.then(|| Rect::new(w - 34, 1, 34, top - 1)), "{what}");
-            let room = Rect { width: room.width + if open { 2 } else { 0 }, ..room };
-            assert!(parts.all().all(|part| !part.intersects(room)), "{what}: the room's columns");
-            assert_eq!(parts.all().count(), 1 + usize::from(open), "{what}");
+            let columns = Rect { y: 1, width: room.width + if open { 2 } else { 0 }, height: top - 1, ..room };
+            let mut others = [Some(parts.nav), parts.queue].into_iter().flatten();
+            assert!(others.all(|part| !part.intersects(columns)), "{what}: the room's columns and the air");
+            for (k, part) in parts.all().enumerate() {
+                assert!(parts.all().skip(k + 1).all(|other| !other.intersects(part)), "{what}: {part:?} meets another");
+            }
+            assert_eq!(parts.all().count(), 2 + usize::from(open), "{what}");
             assert!(parts.all().all(|part| part.bottom() == top), "{what}: down to the bar");
             let view = view(&gui).expect("the frame's view");
             assert_eq!((view.parts, view.bar_top, view.key_hints), (parts, top, hints), "{what}");
@@ -349,7 +559,7 @@ fn a_rooms_words_that_run_under_the_queue_lie_under_it() {
     }
     gui.ui.pointer = None;
 
-    gui.chrome.forced = Some(Faces { middle: false, ..FRAME });
+    gui.chrome.forced = Some(FRAME_CELLS);
     draw(&mut gui);
     for at in over.positions().filter(|at| at.x >= 68) {
         assert!(matches!(gui.ui.hit(at), Some(Act::QueueRow(_))), "in cells the song has the press at {at:?}: {:?}", gui.ui.hit(at));
@@ -365,7 +575,7 @@ fn the_mini_player_takes_the_frame_off_and_it_comes_back() {
     let mut gui = frame_gui(3);
     draw(&mut gui);
     let before = (gui.chrome.claims.clone(), gui.middle.mark.as_ref().map(|mark| mark.parts));
-    assert_eq!(before.0.context, [NAV, QUEUE]);
+    assert_eq!(before.0.context, [NAV, ROOM, QUEUE]);
     for (w, h) in [(99, 30), (100, 23), (60, 15)] {
         draw_at(&mut gui, w, h);
         assert!(gui.middle.mark.is_none() && view(&gui).is_none(), "{w}×{h}: the mini player");
@@ -399,7 +609,7 @@ fn the_queues_slot_takes_the_panels_step_where_the_cells_would_draw_it() {
     };
     let mut egui = frame_gui(12);
     let mut cells = frame_gui(12);
-    cells.chrome.forced = Some(Faces { middle: false, ..FRAME });
+    cells.chrome.forced = Some(FRAME_CELLS);
     // What plays, and where the wheel left the view: at first the view as it
     // is; the last item, revealed; the same one, the view wheeled away.
     for (playing, wheeled) in [(None, None), (Some(11), None), (Some(11), Some(1)), (Some(2), None)] {
