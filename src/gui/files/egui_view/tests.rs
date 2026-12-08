@@ -1939,3 +1939,273 @@ fn listing_empty_and_disconnected_say_so_where_the_boards_put_them() {
     assert!(shot.spot(&Act::SrvAdd).is_some_and(|spot| same(spot, add)), "Add a server at {add:?}: {:?}", shot.out.spots);
     assert_eq!(rig.press(&saved, add.center()).presses, [(add.center(), Act::SrvAdd)], "a press opens the form");
 }
+
+// ── Every face, scale and language ─────────────────────────────────────────
+
+/// The room's faces with Noto Sans as the UI face, as a Linux system without
+/// another sets it (`panel::system_ui_faces`), where this system has it: its
+/// regular, and its semibold, or else its bold, for the strong words; egui's
+/// own faces behind them. None where it has not.
+fn noto() -> Option<egui::FontDefinitions> {
+    let windows = std::env::var_os("WINDIR").map(|dir| std::path::PathBuf::from(dir).join("Fonts"));
+    let linux = ["/usr/share/fonts/truetype/noto", "/usr/share/fonts/noto"].map(std::path::PathBuf::from);
+    let dirs: Vec<std::path::PathBuf> = windows.into_iter().chain(linux).collect();
+    let read = |names: &[&str]| dirs.iter().flat_map(|dir| names.iter().map(move |name| dir.join(name))).find_map(|path| std::fs::read(path).ok());
+    let (regular, semibold) = (read(&["NotoSans-Regular.ttf"])?, read(&["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"])?);
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, face) in [("noto", regular), ("noto-strong", semibold)] {
+        fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_owned(face)));
+    }
+    let behind = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    let family = |first: &[&str]| first.iter().map(|name| name.to_string()).chain(behind.iter().cloned()).collect::<Vec<String>>();
+    fonts.families.insert(egui::FontFamily::Proportional, family(&["noto"]));
+    fonts.families.insert(egui::FontFamily::Name(crate::gui::window::panel::STRONG.into()), family(&["noto-strong", "noto"]));
+    Some(fonts)
+}
+
+/// Every line of the room on a 20-point row keeps the ink of its letters
+/// inside that row at every scale, in the UI face and in Noto Sans where the
+/// system has it: line one (back, the crumb, the door's word, the count),
+/// line two (the filter at rest, open with a composition and kept, the
+/// verbs), the rows at rest, under the pointer, on the cursor and playing,
+/// the words under a lone `..`, and what the room says with no list
+/// (listing, empty, a connect out, a server that would not answer and its
+/// tall button, none saved), with names, a path, a filter and words full of
+/// letters that reach down: g, j, p, q, y, brackets, ogoneks and cedillas.
+/// A line set by its middle alone stood its feet under its row, where the
+/// next row's fill or the part's edge cut them.
+#[test]
+fn every_line_on_a_20_pt_row_keeps_its_feet_inside_at_every_scale() {
+    use egui::emath::GuiRounding;
+    let _en = in_locale("en");
+    let deep = "Gypsy jig (quickly), pocz\u{105}tek, can\u{e7}\u{e3}o";
+    let path = "music/Pocz\u{105}tek/Gypsy jig (q)";
+    let mut entries = vec![Entry::Parent, folder("Pi\u{119}\u{107} jag\u{f3}d [gjpqy]"), track(deep, 252.0), track("Qualquer can\u{e7}\u{e3}o (gjpqy)", 6012.0)];
+    entries.extend(tracks(14));
+    let listed = |filter: &str, live: bool| {
+        let mut listed = Listed::of(entries.clone());
+        listed.lines.path = path.into();
+        (listed.lines.filter, listed.lines.live) = (filter.into(), live);
+        listed.lines.composition = if live { "j\u{119}".into() } else { String::new() };
+        (listed.cursor, listed.playing) = (Some(3), Some(format!("music/Vela/Cassini/{deep}")));
+        listed
+    };
+    let (rest, open, kept) = (listed("", false), listed("gjpqy (\u{105}\u{e7})", true), listed("gjpqy (\u{105}\u{e7})", false));
+    let lone = Listed { nothing_matched: true, ..Listed::of(vec![Entry::Parent]) };
+    let lines = Lines::at(path, Some(door()));
+    let offline = disconnected(servers::Disconnected::Offline {
+        line: "! jagody g\u{119}\u{15b}l\u{105} (gjpqy.local:3000)".into(),
+        hint: "Is it asleep, or gone? (gjpqy, \u{e7}a)".into(),
+    });
+    let none = disconnected(servers::Disconnected::NoServer { line: "No server yet: gjpqy (\u{105}\u{e7})".into() });
+    let reaching = disconnected(servers::Disconnected::Reaching);
+    let hot = disconnected(servers::Disconnected::Offline { line: "! gjpqy".into(), hint: "(gjpqy)".into() });
+    // The lines a word may stand on at 100x30: line one, line two and the
+    // rows under a session; without one line one, the two lines what the
+    // room says stands on, and the tall button.
+    let listing: Vec<Rangef> = [ONE, TWO].into_iter().chain((0..16).map(row)).collect();
+    let alone = vec![ONE, Rangef::new(56.0, 76.0), Rangef::new(80.0, 100.0), Rangef::new(108.0, 152.0)];
+    let cases: [(&str, FilesView, Pos2, &Vec<Rangef>); 11] = [
+        ("at rest", rest.view(), AWAY, &listing),
+        ("a song under the pointer", rest.view(), on_row(2), &listing),
+        ("the filter open", open.view(), AWAY, &listing),
+        ("a filter kept", kept.view(), AWAY, &listing),
+        ("a lone `..`", lone.view(), AWAY, &listing),
+        ("a folder listing", FilesView { body: Body::Listing, ..lines.view() }, AWAY, &listing),
+        ("an empty folder", lines.view(), AWAY, &listing),
+        ("a connect out", reaching, AWAY, &alone),
+        ("a server that would not answer", offline, AWAY, &alone),
+        ("none saved", none, AWAY, &alone),
+        ("Try again under the pointer", hot, pos2(LEFT + 20.0, 130.0), &alone),
+    ];
+    let faces = std::iter::once(("the UI face", None)).chain(noto().map(|fonts| ("Noto Sans", Some(fonts))));
+    for (face, fonts) in faces {
+        for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            let mut rig = Rig::new();
+            rig.cells.ppp = ppp;
+            if let Some(fonts) = &fonts {
+                rig.ctx.set_fonts(fonts.clone());
+                rig.ruler.set_fonts(fonts.clone());
+            }
+            for (what, view, at, bands) in &cases {
+                let shot = rig.rest(view, *at);
+                let mut texts = 0;
+                for clipped in &shot.full.shapes {
+                    let Shape::Text(text) = &clipped.shape else { continue };
+                    if text.galley.text().is_empty() || !text.galley.mesh_bounds.is_positive() {
+                        continue;
+                    }
+                    texts += 1;
+                    let (says, ink) = (text.galley.text(), text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2()));
+                    let line = bands.iter().find(|band| band.contains(ink.center().y));
+                    let line = line.unwrap_or_else(|| panic!("{face} at {ppp}, {what}: {says:?} on no line: {ink:?}"));
+                    assert!(ink.min.y >= line.min - 0.01 && ink.max.y <= line.max + 0.01, "{face} at {ppp}, {what}: the ink of {says:?} {ink:?} out of {line:?}");
+                }
+                assert!(texts >= 2, "{face} at {ppp}, {what}: {texts} lines drawn");
+            }
+        }
+    }
+}
+
+/// Whether a pass's words stand inside `room`, each whole or cut with an
+/// ellipsis: what is drawn outside the tooltip, by its galley.
+fn whole_or_cut(shot: &Shot, room: egui::Rect, what: &str) {
+    let tip = shot.out.tip.unwrap_or(egui::Rect::NOTHING);
+    for clipped in shot.full.shapes.iter().filter(|clipped| clipped.clip_rect != tip) {
+        let Shape::Text(text) = &clipped.shape else { continue };
+        let (says, rect) = (text.galley.text(), egui::Rect::from_min_size(text.pos, text.galley.size()));
+        if says.is_empty() {
+            continue;
+        }
+        assert!(rect.min.x >= room.min.x - 0.5 && rect.max.x <= room.max.x + 0.5, "{what}: {says:?} in {rect:?}, the room {room:?}");
+        assert!(rect.min.y >= room.min.y - 0.5 && rect.max.y <= room.max.y + 0.5, "{what}: {says:?} in {rect:?}, the room {room:?}");
+        if text.galley.elided {
+            let last = text.galley.rows.last().and_then(|row| row.row.glyphs.last()).map(|glyph| glyph.chr);
+            assert_eq!(last, Some('\u{2026}'), "{what}: {says:?} is cut");
+        }
+    }
+}
+
+/// In every language the room's words stand whole, or cut with an ellipsis,
+/// inside the room and the boxes it keeps for them, at the window's opening
+/// size and wide: line one's crumb, Add from YouTube's words (its door, a
+/// job under way, landed or failed) and the count, in order, never over one
+/// another and ending 8 in from the room's right; line two's filter at rest,
+/// open and kept, and the verbs, given way from the tail but play, clear of
+/// the filter and ending 8 in; the rows' names before their lengths, or 8
+/// before the verbs of the song under the pointer; the words under a lone
+/// `..`; what the room says with no list, the tall button's words inside
+/// it; and each tooltip whole inside the window. A language whose words
+/// outran their box would run over the next, or out of the room, whose edge
+/// would cut them with nothing to say so.
+#[test]
+fn every_language_lays_the_files_room_out_inside_its_columns() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let items = crate::gui::discover::plural("gui.files.items", 1234);
+    let of = t!("gui.bar.of", shown = 12, total = 1234).to_string();
+    let spot = |words: String, tone, ticked, act| SpotWords { words, tone, ticked, act };
+    let spots = [
+        door(),
+        spot(t!("gui.ytdl.word.adding").to_string(), SpotTone::Accent, false, None),
+        spot(t!("gui.ytdl.word.added").to_string(), SpotTone::Ok, true, None),
+        spot(format!("! {}", t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List))),
+    ];
+    // Main's folder under line one and line two as a test sets them, in the
+    // language's words: back below a library's top, and none at it.
+    let listed = |path: &str, door: Option<SpotWords>, filter: &str, live: bool| {
+        let count = Some(if filter.is_empty() { items.clone() } else { of.clone() });
+        let lines = Lines { back: !path.is_empty(), count, filter: filter.into(), live, ..Lines::at(path, door) };
+        Listed { lines, ..Listed::main() }
+    };
+    let cassini = "music/Vela/Cassini";
+    let deep = "music/Vela/Cassini/A folder whose name runs on past any room/And one under it";
+    let long = "a filter that runs on long past the room a kept filter's chip has";
+    let mut folders: Vec<(String, Listed)> =
+        spots.iter().map(|spot| (format!("the door's {:?}", spot.words), listed(cassini, Some(spot.clone()), "", false))).collect();
+    folders.push(("a deep folder".into(), listed(deep, Some(door()), "", false)));
+    folders.push(("the top".into(), listed("", None, "", false)));
+    folders.push(("the filter open".into(), listed(cassini, None, "night drive", true)));
+    folders.push(("a filter kept".into(), listed(cassini, Some(door()), long, false)));
+    // A filter that left only `..`: none of a total counted, and no song to
+    // play.
+    let mut lone = listed(cassini, None, "zzz", false);
+    (lone.entries, lone.nothing_matched, lone.lines.verbs) = (vec![Entry::Parent], true, false);
+    lone.lines.count = Some(t!("gui.bar.of", shown = 0, total = 1234).to_string());
+    folders.push(("a lone `..`".into(), lone));
+    let listing = Lines { count: None, ..Lines::at(cassini, Some(door())) };
+    let empty = Lines { count: Some(items.clone()), ..Lines::at(cassini, None) };
+    let mut said: Vec<(String, FilesView)> =
+        vec![("a folder listing".into(), FilesView { body: Body::Listing, ..listing.view() }), ("an empty folder".into(), empty.view())];
+    let offline = servers::Disconnected::Offline {
+        line: format!("! {}", t!("gui.srv.offline", server = "Home server")),
+        hint: t!("gui.srv.offline_hint").to_string(),
+    };
+    for state in [servers::Disconnected::Reaching, offline, servers::Disconnected::NoServer { line: t!("gui.no_server").to_string() }] {
+        said.push((format!("{state:?}"), disconnected(state)));
+    }
+
+    for (w, h) in [(100, 30), (160, 50)] {
+        let mut rig = Rig::sized(w, h, true);
+        let room = rig.cells.rect(rig.part);
+        let (end, row_end) = (room.max.x - 8.0, room.max.x - 10.0);
+        // The first of a song's verbs, and the middle of verb `j` on row `k`.
+        let first_verb = row_end - 2.0 - 3.0 * 24.0 - 20.0;
+        let verb = |k: usize, j: usize| pos2(first_verb + 24.0 * j as f32 + 10.0, row(k).center());
+        // A tooltip after the dwell, whole and inside the window.
+        let tipped = |rig: &mut Rig, view: &FilesView, at: Pos2, what: &str| {
+            let _ = rig.rest(view, at);
+            rig.dwell();
+            let shot = rig.pass(view, Vec::new());
+            let tip = shot.out.tip.unwrap_or_else(|| panic!("{what}: a tooltip at {at:?}"));
+            assert!(rig.cells.points.contains_rect(tip), "{what}: {tip:?} inside the window");
+            for clipped in shot.full.shapes.iter().filter(|clipped| clipped.clip_rect == tip) {
+                if let Shape::Text(text) = &clipped.shape {
+                    let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                    assert!(!text.galley.elided && tip.contains_rect(rect), "{what}: {:?} whole in {tip:?}", text.galley.text());
+                }
+            }
+        };
+        for (what, set) in &folders {
+            let view = set.view();
+            let what = format!("{locale}, {w}x{h}, {what}");
+            for (at, under) in [(AWAY, "at rest"), (on_row(4), "a song under the pointer")] {
+                let what = format!("{what}, {under}");
+                let shot = rig.rest(&view, at);
+                whole_or_cut(&shot, room, &what);
+                let one = shot.line(ONE);
+                for pair in one.windows(2) {
+                    assert!(pair[1].rect.min.x >= pair[0].rect.max.x - 0.5, "{what}: {:?} over {:?}", pair[1].words, pair[0].words);
+                }
+                assert!(one.last().is_none_or(|last| last.rect.max.x <= end + 0.5), "{what}: line one ends 8 in: {one:?}");
+                let left = [Act::BarFilter, Act::BarClear].iter().filter_map(|act| shot.spot(act)).fold(room.min.x, |x, rect| x.max(rect.max.x));
+                let stand = [Act::BarPlay, Act::BarQueueAll, Act::BarShuffle].map(|act| shot.spot(&act));
+                let verbs: Vec<egui::Rect> = stand.iter().flatten().copied().collect();
+                let play = set.lines.verbs && !set.lines.live;
+                assert_eq!(stand[0].is_some(), play, "{what}: play stands with songs but while the filter is open");
+                assert!(stand.windows(2).all(|pair| pair[0].is_some() || pair[1].is_none()), "{what}: the verbs go from the tail: {stand:?}");
+                assert!(verbs.iter().all(|verb| verb.min.x >= left && verb.max.x <= end + 0.01), "{what}: the verbs {verbs:?} clear of the filter's {left}, 8 in");
+                for k in 0..set.entries.len().min(set.fit) {
+                    let on = shot.line(row(k));
+                    for pair in on.windows(2) {
+                        assert!(pair[1].rect.min.x >= pair[0].rect.max.x - 0.5, "{what}: row {k}: {:?} over {:?}", pair[1].words, pair[0].words);
+                    }
+                    let ends = if at == on_row(k) { first_verb - 8.0 } else { row_end - 8.0 };
+                    assert!(on.last().is_none_or(|last| last.rect.max.x <= ends + 0.5), "{what}: row {k} ends by {ends}: {on:?}");
+                }
+            }
+        }
+
+        // Each tooltip, whole.
+        let main = listed(cassini, Some(door()), "", false);
+        let view = main.view();
+        let what = format!("{locale}, {w}x{h}");
+        tipped(&mut rig, &view, pos2(LEFT + 10.0, ONE.center()), &format!("{what}: back"));
+        tipped(&mut rig, &view, pos2(LEFT + 60.0, TWO.center()), &format!("{what}: the filter"));
+        let shot = rig.rest(&view, AWAY);
+        for act in [Act::BarPlay, Act::BarQueueAll, Act::BarShuffle] {
+            if let Some(spot) = shot.spot(&act) {
+                tipped(&mut rig, &view, spot.center(), &format!("{what}: {act:?}"));
+            }
+        }
+        for j in 0..4 {
+            tipped(&mut rig, &view, verb(4, j), &format!("{what}: a song's verb {j}"));
+        }
+        let open = listed(cassini, None, "night drive", true);
+        tipped(&mut rig, &open.view(), pos2(end - 12.0, TWO.center()), &format!("{what}: the open filter's clear"));
+
+        for (what, view) in &said {
+            let what = format!("{locale}, {w}x{h}, {what}");
+            let shot = rig.rest(view, AWAY);
+            whole_or_cut(&shot, room, &what);
+            let under: Vec<Drawn> = shot.texts().into_iter().filter(|text| text.rect.min.y >= TWO.min).collect();
+            assert!(under.iter().all(|text| text.rect.max.x <= end + 0.5), "{what}: each line ends 8 in: {under:?}");
+            for act in [Act::SrvRetry, Act::SrvAdd] {
+                if let Some(button) = shot.spot(&act) {
+                    assert!(button.min.x >= room.min.x - 0.01 && button.max.x <= end + 0.01, "{what}: {act:?} in the room: {button:?}");
+                    let label = under.iter().filter(|text| button.contains(text.rect.center())).collect::<Vec<_>>();
+                    assert!(matches!(label[..], [text] if button.expand(0.5).contains_rect(text.rect)), "{what}: {act:?}'s words inside it: {label:?}");
+                }
+            }
+        }
+    }
+}

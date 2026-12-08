@@ -2465,3 +2465,120 @@ fn the_window_keeps_the_terminals_files_without_the_panel_and_for_a_peer() {
     let song = Position { x: 20, y: 6 };
     assert_eq!((gui.ui.hit(song), gui.ui.hit_context(song)), (Some(Act::PaneRow(List::Files, 1, RowVerb::Open)), Some(Act::More(Tab::Files, 1))));
 }
+
+/// Files' room stands in the cells' footprint at the floor with key hints
+/// and without, at the window's opening size and wide, the queue open and
+/// folded, at every scale. Its part runs where the room runs (§6.1): the
+/// content's columns, from the row over its first, whose top is 32 points
+/// down, to the bar; under a session as many whole rows of 20 points as fit
+/// over the bar, each from the room's left to 10 short of its right, the
+/// thumb in that room beside the rows drawn; and every primitive it paints,
+/// a song's verbs under the pointer among them, and with no session its
+/// words and its tall button, lies inside that part. At the floor with key
+/// hints and eleven entries the thumb runs from 506 to 512 and from 80 to
+/// 262: ten rows of eleven, over the rows' 200 points. A primitive past the
+/// part would be cut off by its edge, over the bar or by the queue.
+#[test]
+fn the_room_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale() {
+    use egui::emath::GuiRounding;
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    // The thumb's fills, 6 wide at the room's right, in its three looks.
+    let thumbs = |full: &egui::FullOutput, right: f32| -> Vec<egui::Rect> {
+        let looks = [pal.dim.gamma_multiply(studio::THUMB_REST), pal.dim, pal.accent];
+        let thumb = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+            egui::Shape::Rect(rect) if looks.contains(&rect.fill) && rect.rect.max.x == right && (rect.rect.width() - 6.0).abs() < 0.01 => Some(rect.rect),
+            _ => None,
+        };
+        full.shapes.iter().filter_map(thumb).collect()
+    };
+    // The window in cells and key hints, with §6.1's numbers there: the
+    // bar's top, and the whole rows of 20 points over it.
+    let windows = [(100, 24, true, 288.0, 10), (100, 24, false, 304.0, 11), (100, 30, false, 400.0, 16), (160, 50, false, 720.0, 32)];
+    for (w, h, hints, floor, fit) in windows {
+        for open in [true, false] {
+            for ppp in [1.0, 1.25, 2.0, 3.0] {
+                let what = format!("{w}x{h}, hints {hints}, queue {open}, at {ppp}");
+                let stage = Stage::sized(w, h, ppp);
+                let content = crate::gui::content_rect(w, h, open, hints);
+                let bar = bar::top(stage.cells.grid, hints);
+                let (left, right) = (f32::from(content.x) * 8.0, f32::from(content.right()) * 8.0);
+                // §6.1's rights: 512 with the queue open at 100 columns, 776
+                // with it folded, 992 at 160; folded at 160, which §6.1
+                // leaves out, the content's own.
+                let edge = match (w, open) {
+                    (100, true) => 512.0,
+                    (100, false) => 776.0,
+                    (_, true) => 992.0,
+                    _ => right,
+                };
+                assert_eq!((left, right, f32::from(bar) * 16.0), (136.0, edge, floor), "{what}: the room's edges and the bar's top");
+                // Every primitive painted in the room's part lies inside it.
+                let in_the_part = |gui: &Gui, full: &egui::FullOutput, what: &str| {
+                    let (part, ..) = laid_out(gui);
+                    assert_eq!(part, Rect::new(content.x, 1, content.width, bar - 1), "{what}: the room's part");
+                    let room = stage.cells.rect(part);
+                    let mut drawn = 0;
+                    for clipped in full.shapes.iter().filter(|clipped| clipped.clip_rect == room) {
+                        let bounds = match &clipped.shape {
+                            egui::Shape::Text(text) => text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2()),
+                            shape => shape.visual_bounding_rect(),
+                        };
+                        if !bounds.is_finite() || bounds.is_negative() {
+                            continue;
+                        }
+                        drawn += 1;
+                        assert!(room.expand(0.5).contains_rect(bounds), "{what}: {bounds:?} out of the room's {room:?}: {:?}", clipped.shape);
+                    }
+                    assert!(drawn > 2, "{what}: {drawn} primitives");
+                };
+
+                // A long folder, the pointer on a song.
+                let mut gui = door_gui();
+                more_songs(&mut gui, 40);
+                gui.config.gui.key_hints = hints;
+                gui.ui.key_hints = hints;
+                gui.queue_open = open;
+                stage.turn(&mut gui, Vec::new());
+                let song = on_room_row(&gui, 4);
+                gui.ui.pointer = Some(stage.cells.under(song));
+                for _ in 0..2 {
+                    stage.turn(&mut gui, vec![egui::Event::PointerMoved(song)]);
+                }
+                let (out, full) = stage.shot(&gui, Vec::new(), false);
+                let (_, at, window) = laid_out(&gui);
+                assert_eq!((at.left, at.right, at.top, at.rows.max.y, at.fit), (left, right, 32.0, floor, fit), "{what}: the room's edges and rows");
+                assert_eq!(window, Some((0, fit)), "{what}: whole rows on view");
+                let opens = |act: &Act| matches!(act, Act::PaneRow(List::Files, _, RowVerb::Open));
+                let rows: Vec<egui::Rect> = out.spots.iter().filter(|(_, act)| opens(act)).map(|(rect, _)| *rect).collect();
+                let row = |k: usize| egui::Rect::from_x_y_ranges(left..=right - 10.0, 80.0 + 20.0 * k as f32..=100.0 + 20.0 * k as f32);
+                assert_eq!(rows, (0..fit).map(row).collect::<Vec<_>>(), "{what}: the rows");
+                let verbs = out.spots.iter().filter(|(_, act)| entry_of(act) == Some(4) && !opens(act)).count();
+                assert_eq!(verbs, 4, "{what}: the song's verbs up");
+                let thumb = thumbs(&full, right);
+                let beside = |rect: egui::Rect| rect.min.y >= 80.0 - 0.01 && rect.max.y <= 80.0 + 20.0 * fit as f32 + 0.01;
+                assert!(matches!(thumb[..], [rect] if beside(rect)), "{what}: the thumb beside the rows: {thumb:?}");
+                in_the_part(&gui, &full, &what);
+
+                // No session: its words and Try again.
+                gui.app.connected = false;
+                stage.turn(&mut gui, Vec::new());
+                let (_, full) = stage.shot(&gui, Vec::new(), false);
+                in_the_part(&gui, &full, &format!("{what}, offline"));
+            }
+        }
+    }
+
+    // At the floor with key hints, eleven entries: ten on view, and the thumb.
+    let stage = Stage::sized(100, 24, 1.0);
+    let mut gui = door_gui();
+    more_songs(&mut gui, 5);
+    gui.config.gui.key_hints = true;
+    gui.ui.key_hints = true;
+    stage.turn(&mut gui, Vec::new());
+    let (_, full) = stage.shot(&gui, Vec::new(), false);
+    assert_eq!((gui.app.files.entries.len(), laid_out(&gui).2), (11, Some((0, 10))), "ten of eleven on view");
+    let thumb = thumbs(&full, 512.0);
+    let floor = |rect: egui::Rect| rect.min.x == 506.0 && rect.min.y == 80.0 && (rect.max.y - 262.0).abs() < 0.5;
+    assert!(matches!(thumb[..], [rect] if floor(rect)), "the floor's thumb, 506 to 512 by 80 to 262: {thumb:?}");
+}
