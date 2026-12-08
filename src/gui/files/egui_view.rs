@@ -137,10 +137,11 @@ const STATE_BUTTON: f32 = 76.0;
 /// caret, start.
 const FILTER_IN: f32 = 27.0;
 /// The filter on line two in the field's look: words of 13, the magnifier
-/// 9 in (the edge and 8), the words [`FILTER_IN`]. The open field keeps its
+/// 9 in (the edge and 8), the words [`FILTER_IN`], standing by `caps_mid`
+/// as the verbs and the kept chip beside them do. The open field keeps its
 /// clear's room at its right (RoomHead.dc.html:97-101).
-const AT_REST: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: 0.0 };
-const OPEN: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: CLOSE_IN + CLOSE };
+const AT_REST: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: 0.0, caps: true };
+const OPEN: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: CLOSE_IN + CLOSE, caps: true };
 
 /// What the room's face draws from: the model's own, none of it copied but
 /// its words.

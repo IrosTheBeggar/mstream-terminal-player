@@ -2169,7 +2169,7 @@ pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -
     if input.enabled {
         response = response.on_hover_cursor(CursorIcon::Text);
     }
-    let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0 };
+    let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0, caps: false };
     let caret = field_look(ui, id, rect, input, &style, response.hovered(), pal);
     Typed { response, caret }
 }
@@ -2186,6 +2186,11 @@ pub(crate) struct FieldStyle {
     /// What the box keeps at its right inside the edge for a control of its
     /// own (a clear), where that is more than `pad`: the words end there.
     pub end: f32,
+    /// Its words stand by [`caps_mid`] on the box's line, as the words of a
+    /// row's other lines do: a box on a line beside words of its own (Files'
+    /// filter beside its verbs and its kept chip). Else the words' line box
+    /// is centred in it, as on the pages, which can stand them a pixel lower.
+    pub caps: bool,
 }
 
 /// A field's box at `rect` as [`field_box`] draws it, at the size `style`
@@ -2220,6 +2225,9 @@ pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &Fie
     }
 
     let font = if input.mono { mono(12.5) } else { body(style.size) };
+    // Where the words' line stands centred: by the row's rule where the
+    // style asks it, else its box on the box's middle.
+    let mid = if style.caps { caps_mid(ui, rect.y_range(), &font) } else { rect.center().y };
     let (line, caret_at, composing) = field_line(input);
     let clip = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
     // A line's first letter may reach left of where it stands (a "V", a
@@ -2229,7 +2237,7 @@ pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &Fie
     let reach = ui.painter().with_clip_rect(view.with_min_x(view.min.x - style.pad / 2.0).intersect(ui.clip_rect()));
     if line.is_empty() && !input.placeholder.is_empty() {
         let galley = ui.painter().layout_no_wrap(input.placeholder.to_string(), font.clone(), pal.dim);
-        reach.galley(pos2(view.min.x, rect.center().y - galley.size().y / 2.0), galley, pal.dim);
+        reach.galley(pos2(view.min.x, mid - galley.size().y / 2.0), galley, pal.dim);
     }
     let mut job = field_job(&line, composing, font.clone(), ink);
     if !focused {
@@ -2249,7 +2257,7 @@ pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &Fie
         ui.ctx().data_mut(|d| d.remove::<f32>(memory));
         0.0
     };
-    let origin = pos2(view.min.x - offset, rect.center().y - galley.size().y / 2.0);
+    let origin = pos2(view.min.x - offset, mid - galley.size().y / 2.0);
     // A letter scrolled partly off the view's left edge is left out whole,
     // as the cells' field scrolls by whole letters: none shows torn.
     if offset > 0.0 {
@@ -9400,7 +9408,7 @@ mod frame_pieces {
             ("disabled", Input::new("Field Recordings", 5).enabled(false)),
         ];
         for (what, input) in &inputs {
-            let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0 };
+            let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0, caps: false };
             for hot in [false, true] {
                 let pointer = if hot { rect.center() } else { pos2(390.0, 190.0) };
                 let typed = RefCell::new(None);
@@ -9457,7 +9465,7 @@ mod frame_pieces {
 
         // Files' filter: 24 points tall, words of 13, the 12-point magnifier
         // 9 in and the words 27, a clear kept at its end.
-        let files = FieldStyle { size: 13.0, pad: 9.0, glass: Some((12.0, 27.0)), end: 22.0 };
+        let files = FieldStyle { size: 13.0, pad: 9.0, glass: Some((12.0, 27.0)), end: 22.0, caps: true };
         let field = Rect::from_min_max(pos2(20.0, 52.0), pos2(388.0, 76.0));
         let (left, mid) = (field.min.x, field.center().y);
         let look = |rig: &mut Rig, input: Input, hot: bool| {
