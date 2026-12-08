@@ -14,12 +14,16 @@
 //!   its FAT width, the volume UUID as the serial's stand-in (diskutil
 //!   doesn't show the FAT serial, and the raw disk needs root), and the
 //!   platform's local offset as the FAT clock (docs/METADATA.md 2.3.4).
+//! - **The twins:** the `._name` files macOS leaves on a card beside what
+//!   some programs write, and how a write takes its own away ([`Twin`]).
 //!
 //! [`found`] is the rule over a [`Diskutil`], which the tests fake with
 //! made-up plists; [`find`] runs it with `/usr/sbin/diskutil`. [`parse`]
 //! reads the XML property lists diskutil writes, nothing more.
 
 use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use super::{Bus, Clock, Disk, Found, Fs, Serial, Space, Table, Volume};
 
@@ -438,6 +442,108 @@ pub(crate) fn local_offset() -> i64 {
     0
 }
 
+/// How an AppleDouble file starts: its magic number, and version 2.
+const APPLE_DOUBLE: [u8; 8] = [0x00, 0x05, 0x16, 0x07, 0x00, 0x02, 0x00, 0x00];
+
+/// The `._name` a Mac may leave beside an entry the transfer writes: asked
+/// for before the write, dropped after it, and deleted then if the write is
+/// what brought it.
+///
+/// macOS marks what some programs write with the extended attribute
+/// `com.apple.provenance`: a program whose own file carries the mark, and
+/// every program started under one. The apps a Mac's owner downloaded carry
+/// it (each terminal, editor and browser looked at did; an app a package
+/// installed did not), and so does all they wrote: this player started from
+/// such a terminal, or installed from one. A volume that stores no extended
+/// attributes (FAT and exFAT among them) gets the mark as an AppleDouble
+/// file, 4 KB named `._name` beside `name`. A sync so started left one
+/// beside every file and folder it wrote, in `/music`, in `/.mstream` and
+/// at the card's root: files 2.11 gives the software no leave to write, a
+/// cluster and a directory entry each, which the next run lists as the
+/// listener's own.
+///
+/// As measured on macOS 26, FAT32 and exFAT alike: the twin comes when a
+/// file is made, opened to write, truncated or dated, and when a folder is
+/// made; never at a read, a write, a flush, a close, a lock or a rename. A
+/// rename takes a file's twin along and a delete takes it away. A program
+/// has no say in the mark, so the transfer takes its twins away again: a
+/// `Twin` is held from before a file is opened to write, or a folder made,
+/// until after the handle is closed (a truncation through it brings a
+/// deleted twin back), and deletes the twin as it drops.
+///
+/// **Which twins are the transfer's.** One that wasn't there before its own
+/// write, wherever it is; and inside `/.mstream`, which is the software's
+/// alone (2.11), the twin of any entry it writes. A twin that was there
+/// before, anywhere else, holds what the listener's Mac gave their own file
+/// (its tags in the Finder, where it came from) and stays: `/music`'s other
+/// files are the software's to read and list only. And only a file that
+/// reads as an AppleDouble one is ever deleted.
+pub(crate) struct Twin(Option<PathBuf>);
+
+impl Twin {
+    /// The twin of the entry at `host`, the card path `card`, asked before
+    /// the entry is opened to write or made. On a Mac alone: no other OS
+    /// makes one, and there a `._name` is a file like any other.
+    pub(crate) fn before(card: &str, host: &Path) -> Twin {
+        if cfg!(target_os = "macos") { Twin::of(card, host) } else { Twin(None) }
+    }
+
+    /// The rule itself, on any OS.
+    fn of(card: &str, host: &Path) -> Twin {
+        let Some(path) = twin_path(host) else { return Twin(None) };
+        let missing = |e: std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        let ours = private(card) || std::fs::symlink_metadata(&path).is_err_and(missing);
+        Twin(ours.then_some(path))
+    }
+
+    /// There is none to take away: the write needs no keeper.
+    pub(crate) fn none(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+impl Drop for Twin {
+    fn drop(&mut self) {
+        let Some(path) = &self.0 else { return };
+        let mut head = [0u8; APPLE_DOUBLE.len()];
+        let read = std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head));
+        if read.is_ok() && head == APPLE_DOUBLE {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// A twin as macOS writes one, as far as the transfer reads it: the
+/// AppleDouble head and its filler, in the 4 KB one takes.
+#[cfg(test)]
+pub(crate) fn made_up_twin() -> Vec<u8> {
+    let mut bytes = APPLE_DOUBLE.to_vec();
+    bytes.extend_from_slice(b"Mac OS X        ");
+    bytes.resize(4096, 0);
+    bytes
+}
+
+/// Where macOS keeps the extended attributes of the entry at `host` on a
+/// volume that stores none: `._name` beside `name`. None for a name that is
+/// such a file's own, which macOS gives no attributes, and for a path with
+/// no name.
+fn twin_path(host: &Path) -> Option<PathBuf> {
+    let name = host.file_name()?;
+    if name.as_encoded_bytes().starts_with(b"._") {
+        return None;
+    }
+    let mut twin = std::ffi::OsString::from("._");
+    twin.push(name);
+    Some(host.with_file_name(twin))
+}
+
+/// A card path whose twin would lie inside `/.mstream`: an entry below the
+/// folder, not the folder itself, whose twin is at the card's root.
+fn private(card: &str) -> bool {
+    let mut names = card.split('/').filter(|n| !n.is_empty());
+    names.next().is_some_and(|n| n.eq_ignore_ascii_case(".mstream")) && names.next().is_some()
+}
+
 /// The serial's stand-in of the volume mounted at `point`, its volume
 /// UUID as diskutil gives it: what a run reads again to be sure the card is
 /// still the one it was bound to. None when diskutil says nothing of it
@@ -766,5 +872,85 @@ mod tests {
         assert!(parse("<plist><wat/></plist>").is_none());
         assert_eq!(whole_of("disk4s1"), "disk4");
         assert_eq!(whole_of("disk12"), "disk12");
+    }
+
+    #[test]
+    fn a_twin_is_named_for_its_entry_and_below_the_softwares_folder_it_is_the_softwares() {
+        let at = |path: &str| twin_path(Path::new(path));
+        let twin = |path: &str| Some(PathBuf::from(path));
+        assert_eq!(at("/Volumes/CARD/music/A/01.mp3"), twin("/Volumes/CARD/music/A/._01.mp3"));
+        assert_eq!(at("/Volumes/CARD/music/A"), twin("/Volumes/CARD/music/._A"));
+        assert_eq!(at("/Volumes/CARD/.mstream"), twin("/Volumes/CARD/._.mstream"));
+        assert_eq!(at("/Volumes/CARD/music/A/._01.mp3"), None, "a twin has none of its own");
+        assert_eq!(at("/"), None);
+        let paths = [
+            ("/.mstream/state.json", true),
+            ("/.MSTREAM/stage/00000001.tmp", true),
+            ("/.mstream", false),
+            ("/music", false),
+            ("/music/A/01.mp3", false),
+            ("/music/.mstream/01.mp3", false),
+        ];
+        for (card, own) in paths {
+            assert_eq!(private(card), own, "{card}");
+        }
+    }
+
+    #[test]
+    fn a_write_takes_away_the_twin_it_brought_and_never_one_that_was_there() {
+        let dir = std::env::temp_dir().join(format!("mstream-twin-rule-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("music/A")).unwrap();
+        std::fs::create_dir_all(dir.join(".mstream/stage")).unwrap();
+        let twin = made_up_twin();
+        let keep = |card: &str| Twin::of(card, &dir.join(card.trim_start_matches('/')));
+        let put = |at: &str, bytes: &[u8]| std::fs::write(dir.join(at), bytes).unwrap();
+        let there = |at: &str| dir.join(at).exists();
+
+        // One that comes with the write goes when its keeper drops.
+        let keeper = keep("/music/A/01.mp3");
+        assert!(!keeper.none());
+        put("music/A/._01.mp3", &twin);
+        drop(keeper);
+        assert!(!there("music/A/._01.mp3"));
+
+        // One that was there is the listener's and stays as it was: a
+        // file's, a folder's, and the twin of `/.mstream` itself, which
+        // lies at the card's root.
+        for (at, card) in [
+            ("music/A/._02.mp3", "/music/A/02.mp3"),
+            ("music/._B", "/music/B"),
+            ("._.mstream", "/.mstream"),
+        ] {
+            put(at, &twin);
+            let keeper = keep(card);
+            assert!(keeper.none(), "{card}");
+            drop(keeper);
+            assert_eq!(std::fs::read(dir.join(at)).unwrap(), twin, "{at}");
+        }
+
+        // Inside `/.mstream` it is the software's, there before or not.
+        put(".mstream/stage/._00000001.tmp", &twin);
+        drop(keep("/.mstream/stage/00000001.tmp"));
+        assert!(!there(".mstream/stage/._00000001.tmp"));
+
+        // Never a file that isn't an AppleDouble one, whatever its name and
+        // wherever it is: another's bytes, a head cut short, none at all.
+        let keeper = keep("/music/A/03.mp3");
+        put("music/A/._03.mp3", b"the listener's own notes");
+        drop(keeper);
+        assert!(there("music/A/._03.mp3"));
+        for (at, bytes) in [("._state.json", &twin[..7]), ("._resume.json", &b""[..])] {
+            put(&format!(".mstream/{at}"), bytes);
+            drop(keep(&format!("/.mstream/{}", &at[2..])));
+            assert!(there(&format!(".mstream/{at}")), "{at}");
+        }
+
+        // None came: nothing to take away.
+        drop(keep("/music/A/04.mp3"));
+        // And off a Mac no write looks for one.
+        let asked = Twin::before("/music/A/05.mp3", &dir.join("music/A/05.mp3"));
+        assert_eq!(asked.none(), !cfg!(target_os = "macos"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

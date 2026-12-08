@@ -595,7 +595,7 @@ impl<'r, 'c> Runner<'r, 'c> {
         let read = |mut f: Box<dyn CardFile + '_>| {
             tags::read_from(std::io::BufReader::with_capacity(TAGS_BUFFER, &mut *f), &ext)
         };
-        let read = card.open(&path).and_then(read);
+        let read = card.open_read(&path).and_then(read);
         let reading = read.map_err(|e| self.failed(e))?;
         let qfp = card_qfp(card, &path, item.size).map_err(|e| self.failed(e))?;
         let (size, fat_time) = (item.size as u32, item.fat_time);
