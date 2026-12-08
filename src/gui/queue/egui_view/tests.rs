@@ -355,9 +355,11 @@ impl Rig {
         mid + self.measure(|ui| studio::centred_baseline(ui, size))
     }
 
-    /// The same with its capitals centred on `mid`, as an item's lines stand.
+    /// The same with its capitals centred on `mid`, on an item's 16-point
+    /// line, as an item's lines stand.
     fn capitals(&self, mid: f32, size: f32) -> f32 {
-        self.measure(|ui| studio::caps_mid(ui, mid, &body(size)) + studio::centred_baseline(ui, size))
+        let line = Rangef::new(mid - 8.0, mid + 8.0);
+        self.measure(|ui| studio::caps_mid(ui, line, &body(size)) + studio::centred_baseline(ui, size))
     }
 }
 

@@ -175,9 +175,11 @@ to every room and the list about to play stay where they are.
      for the column is cut with an ellipsis 8 points short of the rule, or
      short of its LED.
    - **Each line's capitals** stand on its middle, here and in the banner
-     and the queue's items, so that the feet of its letters stand inside it.
-     Centred by its whole height, a line this tall stands about a point
-     low in Segoe UI.
+     and the queue's items, so that the feet of its letters stand inside it;
+     where a face's feet hang lower than that leaves room for (the Mac's, at
+     some scales), the line stands just high enough to keep them in. Centred
+     by its whole height, a line this tall stands about a point low in
+     Segoe UI.
    - **The room that is up** has the raised fill over its line, under every
      name, a 2-point amber rule down its left edge, and its name in the
      semibold and the text colour, at the same place. No name moves as the

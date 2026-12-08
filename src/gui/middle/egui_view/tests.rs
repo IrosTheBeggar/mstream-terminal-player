@@ -278,7 +278,7 @@ fn a_picks_banner_stands_on_the_air_row_and_its_close_cancels() {
     assert_eq!(text.rect.min.x, row.min.x, "from the room's left edge");
     let mut middle = 0.0;
     let _ = rig.run(Vec::new(), &mut |ui| {
-        middle = studio::caps_mid(ui, row.center().y, &studio::strong(13.0)) + studio::centred_baseline(ui, 13.0);
+        middle = studio::caps_mid(ui, row.y_range(), &studio::strong(13.0)) + studio::centred_baseline(ui, 13.0);
     });
     assert!((text.baseline - middle).abs() <= 0.51, "its capitals on the row's middle: {} on {middle}", text.baseline);
     assert!(!text.cut, "whole");

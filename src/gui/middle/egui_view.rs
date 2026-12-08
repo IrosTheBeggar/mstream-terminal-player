@@ -136,7 +136,7 @@ fn banner(ui: &Ui, row: egui::Rect, words: &str, key_hints: bool, cx: &FrameCtx,
     let close = egui::Rect::from_min_max(pos2(right - CLOSE_W, row.min.y), pos2(right, row.max.y));
     let room = close.min.x - CLOSE_GAP - row.min.x;
     let font = studio::strong(WORDS);
-    let at = pos2(row.min.x, studio::caps_mid(ui, row.center().y, &font));
+    let at = pos2(row.min.x, studio::caps_mid(ui, row.y_range(), &font));
     studio::text(ui, at, words, font, cx.pal.accent, room, Align2::LEFT_CENTER);
     let response = gate.sense(ui, close, Id::new("library-banner-close"));
     let hot = gate.hot(response.as_ref());

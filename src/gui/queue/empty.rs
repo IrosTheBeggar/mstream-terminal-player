@@ -19,7 +19,7 @@
 //! the cells light their words, and takes no press: the list's catcher, over
 //! the whole window, has them all.
 
-use egui::{Align2, Id, Pos2, Rect, Ui, pos2, vec2};
+use egui::{Align2, Id, Pos2, Rangef, Rect, Ui, pos2, vec2};
 use rust_i18n::t;
 
 use crate::gui::Act;
@@ -53,7 +53,7 @@ pub(crate) struct EmptyShown {
 pub(crate) fn show(ui: &Ui, panel: Rect, offers: EmptyQueue, gate: &Gate, pal: &Pal) -> EmptyShown {
     let mut out = EmptyShown::default();
     let (left, width) = (panel.min.x, panel.width());
-    let at = pos2(left, studio::caps_mid(ui, panel.min.y + LINE / 2.0, &body(SIZE)));
+    let at = pos2(left, studio::caps_mid(ui, Rangef::new(panel.min.y, panel.min.y + LINE), &body(SIZE)));
     studio::text(ui, at, &t!("gui.queue.empty"), body(SIZE), pal.dim, width, Align2::LEFT_CENTER);
     if !offers.armed {
         return out;
@@ -308,7 +308,8 @@ mod tests {
                 let gate = Gate::of(&child, &self.live, self.lit);
                 let shown = show(&child, self.panel, self.offers, &gate, &pal);
                 presses.extend(shown.press.clone());
-                last = Some((shown, studio::caps_mid(&child, 0.0, &body(13.0)) + studio::centred_baseline(&child, 13.0)));
+                let line = Rangef::new(-LINE / 2.0, LINE / 2.0);
+                last = Some((shown, studio::caps_mid(&child, line, &body(13.0)) + studio::centred_baseline(&child, 13.0)));
                 runs += 1;
                 if again && runs == 1 {
                     ui.ctx().request_discard("a second run");

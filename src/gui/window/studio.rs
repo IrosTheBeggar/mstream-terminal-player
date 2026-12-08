@@ -885,19 +885,34 @@ pub(crate) fn led_mid(ui: &Ui, mid: f32, font: &FontId, capitals: bool) -> f32 {
 }
 
 /// Where a line in `font` set centred on its middle ([`text`],
-/// [`small_caps`]) has that middle for its capitals to stand centred on
-/// `mid`. For a line on a row no taller than itself, the cells' 16 points: on
-/// the row's own middle it stands about a point low in Segoe UI ([`led_mid`]
-/// says why), and the feet of its letters run out under the row, where the
-/// next row's fill, or the edge of what is painted, cuts them off. Its
-/// baseline stands on a whole pixel, the one over it where it falls between
-/// two, so egui, which rounds a text's place to the nearest, sets it no
-/// lower.
-pub(crate) fn caps_mid(ui: &Ui, mid: f32, font: &FontId) -> f32 {
+/// [`small_caps`]) has that middle to stand in `row`: its capitals centred
+/// on the row's middle, or higher where the feet of its letters would run
+/// out under the row ([`feet`]), where the next row's fill, or the edge of
+/// what is painted, would cut them off. For a line on a row no taller than
+/// itself, the cells' 16 points: on the row's own middle it stands about a
+/// point low in Segoe UI ([`led_mid`] says why), and in the Mac's face at
+/// 125 % a Polish line's feet ran a pixel under the row even with its
+/// capitals centred. Its baseline stands on a whole pixel, the one over it
+/// where it falls between two, so egui, which rounds a text's place to the
+/// nearest, sets it no lower.
+pub(crate) fn caps_mid(ui: &Ui, row: Rangef, font: &FontId) -> f32 {
     let ppp = ui.pixels_per_point().max(f32::MIN_POSITIVE);
-    let baseline = mid + metrics(ui, font).capital / 2.0;
     // A thousandth of a pixel is arithmetic's.
-    (baseline * ppp + 0.001).floor() / ppp - centred_baseline(ui, font.size)
+    let pixel = |y: f32| (y * ppp + 0.001).floor() / ppp;
+    let centred = pixel(row.center() + metrics(ui, font).capital / 2.0);
+    let lowest = pixel(row.max - feet(ui, font));
+    centred.min(lowest) - centred_baseline(ui, font.size)
+}
+
+/// How far under its baseline a line in `font` paints, as egui paints it
+/// (each letter's whole pixels): the deepest of the letters that hang
+/// lowest in the languages the GUI speaks and in common titles, a "g", a
+/// "y", a bracket, an ogonek, a cedilla. None under it, nothing.
+pub(crate) fn feet(ui: &Ui, font: &FontId) -> f32 {
+    let galley = ui.painter().layout_no_wrap("gjpqyQ()[]\u{e7}\u{105}\u{119}".to_string(), font.clone(), Color32::WHITE);
+    let Some(glyphs) = galley.rows.first().map(|row| &row.row.glyphs) else { return 0.0 };
+    let Some(line) = glyphs.first().map(|g| g.pos.y) else { return 0.0 };
+    glyphs.iter().map(|g| g.pos.y + g.uv_rect.offset.y + g.uv_rect.size.y - line).fold(0.0, f32::max)
 }
 
 /// `words`, a tag's, as one line: without its line breaks and other control
@@ -6514,7 +6529,7 @@ mod tests {
         let mid = |k: usize| 60.0 + 80.0 * k as f32;
         let out = pass(&ctx, vec2(600.0, 400.0), Vec::new(), &mut |ui| {
             for (k, (font, words)) in lines.iter().enumerate() {
-                let at = pos2(10.0, caps_mid(ui, mid(k), font));
+                let at = pos2(10.0, caps_mid(ui, Rangef::new(mid(k) - 40.0, mid(k) + 40.0), font));
                 let _ = text(ui, at, words, font.clone(), pal.text, 500.0, Align2::LEFT_CENTER);
             }
         });
@@ -6532,6 +6547,39 @@ mod tests {
             let off = (top + foot) / 2.0 - mid(k);
             assert!((-1.0..=0.02).contains(&off), "{font:?}: its H from {top} to {foot}, about {}", mid(k));
             assert!((at - at.round()).abs() <= 0.02, "{font:?}: the line at {at}");
+        }
+    }
+
+    /// A line on a row too short for its capitals to stand centred and its
+    /// feet inside stands higher, so that the feet of its letters stay in the
+    /// row, in either weight and at every scale: 13-point words with their
+    /// lowest letters on a 14-point row. In the Mac's face a 13-point line
+    /// with its capitals centred on a 16-point row ran a pixel under it.
+    #[test]
+    fn a_line_on_a_short_row_keeps_its_feet_inside_it() {
+        let pal = Pal::now();
+        let lines = [(body(13.0), "Gypsy jig (quickly), pocz\u{105}tek"), (strong(13.0), "Gypsy jig [quickly], pocz\u{105}tek"), (body(12.5), "Qualquer can\u{e7}\u{e3}o")];
+        let row = |k: usize| Rangef::new(40.0 + 30.0 * k as f32, 54.0 + 30.0 * k as f32);
+        for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+            let ctx = context();
+            style_once(&ctx, &pal);
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), ..Default::default() };
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+            let mut out = ctx.run_ui(input, |ui| {
+                for (k, (font, words)) in lines.iter().enumerate() {
+                    let at = pos2(10.0, caps_mid(ui, row(k), font));
+                    let _ = text(ui, at, words, font.clone(), pal.text, 580.0, Align2::LEFT_CENTER);
+                }
+            });
+            out.textures_delta.clear();
+            for (k, (_, words)) in lines.iter().enumerate() {
+                let foot = out.shapes.iter().find_map(|c| match &c.shape {
+                    Shape::Text(t) if t.galley.text() == *words => Some(t.pos.round_to_pixels(ppp).y + t.galley.mesh_bounds.max.y),
+                    _ => None,
+                });
+                let foot = foot.expect("the line drawn");
+                assert!(foot <= row(k).max + 0.01, "{ppp}: {words:?} to {foot}, its row to {}", row(k).max);
+            }
         }
     }
 

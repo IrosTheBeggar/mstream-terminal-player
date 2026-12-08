@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use egui::{Color32, CursorIcon, Event, FontId, FullOutput, Galley, Modifiers, PointerButton, RawInput, Shape, Vec2, ViewportId, vec2};
+use egui::{Color32, CursorIcon, Event, FontId, FullOutput, Galley, Modifiers, PointerButton, Rangef, RawInput, Shape, Vec2, ViewportId, vec2};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::layout::Position;
@@ -227,7 +227,8 @@ impl Rig {
             let gate = Gate::of(&child, &self.live, self.lit);
             let shown = show(&child, &self.lines, &NavCx { cells, bar_top, gate: &gate, pal: &pal });
             presses.extend(shown.press.clone());
-            let mid = |font: &FontId| studio::caps_mid(&child, 0.0, font);
+            let line = Rangef::new(-cells.cell().y / 2.0, cells.cell().y / 2.0);
+            let mid = |font: &FontId| studio::caps_mid(&child, line, font);
             let [names, headings] = [body(SIZE), strong(studio::LABEL_SIZE)].map(|font| mid(&font) + studio::centred_baseline(&child, font.size));
             last = Some((shown, names, headings, studio::led_mid(&child, mid(&body(SIZE)), &body(SIZE), false)));
             runs += 1;

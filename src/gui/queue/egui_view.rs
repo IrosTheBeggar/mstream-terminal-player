@@ -537,7 +537,8 @@ impl Pen<'_> {
         let (left, right) = (rect.min.x + WORDS_IN, rect.max.x);
         let mid = |line: usize| {
             let size = if line == 0 { TITLE_SIZE } else { SUB_SIZE };
-            studio::caps_mid(ui, rect.min.y + LINE * (line as f32 + 0.5), &body(size))
+            let top = rect.min.y + LINE * line as f32;
+            studio::caps_mid(ui, Rangef::new(top, top + LINE), &body(size))
         };
         let mut x = left;
         if let Some(mark) = item.dj {

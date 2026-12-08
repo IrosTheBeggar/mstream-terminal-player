@@ -83,7 +83,7 @@ pub(crate) fn show(ui: &Ui, lines: &Lines, cx: &NavCx) -> NavShown {
         match line {
             Line::Heading { row, words } => {
                 let at = on_row(*row);
-                let at = pos2(at.min.x + HEADING_IN, studio::caps_mid(ui, at.center().y, &strong(studio::LABEL_SIZE)));
+                let at = pos2(at.min.x + HEADING_IN, studio::caps_mid(ui, at.y_range(), &strong(studio::LABEL_SIZE)));
                 studio::small_caps(ui, at, words, pal.dim, edge - END - at.x, Align2::LEFT_CENTER);
             }
             Line::Room { row, index, label, current, armed } => {
@@ -96,7 +96,7 @@ pub(crate) fn show(ui: &Ui, lines: &Lines, cx: &NavCx) -> NavShown {
                     (false, true) => (body(SIZE), pal.text),
                     (false, false) => (body(SIZE), pal.dim),
                 };
-                let (x, mid) = (at.min.x + NAME_IN, studio::caps_mid(ui, at.center().y, &body(SIZE)));
+                let (x, mid) = (at.min.x + NAME_IN, studio::caps_mid(ui, at.y_range(), &body(SIZE)));
                 let lamp = if *armed { LAMP_GAP + LAMP } else { 0.0 };
                 let name = studio::text(ui, pos2(x, mid), label, font, ink, edge - END - lamp - x, Align2::LEFT_CENTER);
                 if *armed {
