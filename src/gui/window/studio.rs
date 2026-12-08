@@ -5393,7 +5393,8 @@ pub(crate) struct RowLook {
     pub index: usize,
     /// The entry a press of this pass on this slot acts on: the one the last
     /// pass drew there, if it still stands at its index; None, and the press
-    /// is lost.
+    /// is lost. With no record of the last pass it is this pass's entry,
+    /// and a right press there pairs with nothing ([`ModelRows::show`]).
     pub pressed: Option<usize>,
     /// Raised: the pointer on the row or on one of its verbs, or this pass's
     /// press on one.
@@ -5468,7 +5469,10 @@ impl ModelRows<'_> {
     /// the press is still the entry's that was there; or the list may have
     /// been replaced (a drill, a relist, a filter's keystroke), and the press
     /// is lost, never played on a track that came to stand there. Where the
-    /// last pass drew no rows it is this pass's entry's.
+    /// last pass drew no rows (the first pass after a folder listed, or was
+    /// empty) a press is this pass's entry's, though egui gives one only to a
+    /// widget the last pass laid out; a right press, told by where it came
+    /// down, is no row's then, lost as a press on a row nobody saw.
     pub(crate) fn show(self, ui: &Ui, pal: &Pal, key: impl Fn(usize) -> u64, mut row: impl FnMut(&Ui, &RowLook)) -> RowsShown {
         let gate = self.gate;
         let memory = self.id.with("drawn");
@@ -5486,7 +5490,7 @@ impl ModelRows<'_> {
             if let (Some(at), Some(entry)) = (gate.took(ui, response.as_ref()), pressed) {
                 shown.pressed = Some((at, entry));
             }
-            if let (Some(at), Some(entry)) = (gate.context_in(ui, rect), pressed) {
+            if let (Some(at), Some(entry)) = (gate.context_in(ui, rect), pressed.filter(|_| last.is_some())) {
                 shown.context = Some((at, entry));
             }
             // egui hovers a verb alone, not the row under it: lit by the gate
@@ -9948,11 +9952,13 @@ mod frame_pieces {
     /// the one at its index now, and so is a right press, which is no press.
     /// Where the list was replaced under it (a drill, a relist, a filter's
     /// keystroke) or shortened past it, the press is lost. With no record of
-    /// the last pass it is this pass's entry's, and a run egui makes again
-    /// hears none of it. A press on a row's verb is the verb's, and the row
-    /// stays lit in that pass, so the verb it went to is still drawn. By the
-    /// index alone a press on a folder that a drill replaced would play the
-    /// track that came to stand there.
+    /// the last pass it is this pass's entry's, but a right press is no
+    /// row's: the rows were not on screen (a folder listing, an empty one),
+    /// and it would open the sheet of a track nobody saw. A run egui makes
+    /// again hears none of it. A press on a row's verb is the verb's, and the
+    /// row stays lit in that pass, so the verb it went to is still drawn. By
+    /// the index alone a press on a folder that a drill replaced would play
+    /// the track that came to stand there.
     #[test]
     fn model_rows_give_a_press_to_what_the_last_pass_drew_there() {
         let mut model = Model::new(30);
@@ -9986,6 +9992,11 @@ mod frame_pieces {
         let (runs, _) = model.pass(vec![moved(second), button(second, Primary, true)], false);
         assert_eq!(runs[0].shown.pressed, Some((second, 1)), "no record: this pass's entry");
         let _ = model.pass(vec![button(second, Primary, false)], false);
+        model.rig.ctx.data_mut(|d| d.remove::<Drawn>(Model::id().with("drawn")));
+        let (runs, _) = model.pass(vec![button(second, Secondary, true)], false);
+        let pairs = (runs[0].shown.context, runs[0].shown.pressed, runs[0].stood[1].2);
+        assert_eq!(pairs, (None, None, Some(1)), "no record: a right press on rows nobody saw is nobody's");
+        let _ = model.pass(vec![button(second, Secondary, false)], false);
 
         model.keys = (100..130).collect();
         let _ = model.pass(vec![moved(at)], false);

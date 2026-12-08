@@ -1529,8 +1529,11 @@ fn a_right_press_on_a_track_row_opens_its_sheet_and_elsewhere_nothing() {
 /// The listing changed instead, a drill under the pointer, a filter's
 /// keystroke, a relist that put another entry there: the press is lost, and
 /// no act goes with it, `..` of a folder just opened among them. The same
-/// listing listed again keeps it. Guards a press on a folder that plays a
-/// track, and one on `..` that climbs out of the folder it opened.
+/// listing listed again keeps it. A drill whose listing stood between, so
+/// that the rows under the press were never on screen, loses it too, a
+/// right press as well as a press. Guards a press on a folder that plays a
+/// track, one on `..` that climbs out of the folder it opened, and a sheet
+/// opened on a track nobody saw.
 #[test]
 fn a_press_acts_on_the_row_that_was_on_screen_and_is_lost_when_the_listing_changed() {
     let _en = in_locale("en");
@@ -1581,6 +1584,20 @@ fn a_press_acts_on_the_row_that_was_on_screen_and_is_lost_when_the_listing_chang
             };
             assert_eq!((shot.presses, shot.contexts), kept, "{what}, {button:?}");
         }
+    }
+
+    // A drill whose listing stood between: the rows under the press were
+    // never on screen.
+    for button in [PointerButton::Primary, PointerButton::Secondary] {
+        let mut rig = Rig::new();
+        let mut listed = Listed::main();
+        let at = on_row(3);
+        let _ = rig.rest(&listed.view(), at);
+        drill(&mut listed);
+        let _ = rig.pass(&FilesView { body: Body::Listing, ..listed.lines.view() }, Vec::new());
+        let shot = rig.pass(&listed.view(), vec![pressed_with(at, button, true)]);
+        assert_eq!((shot.presses, shot.contexts), (Vec::new(), Vec::new()), "a drill through its listing, {button:?}");
+        let _ = rig.pass(&listed.view(), vec![pressed_with(at, button, false)]);
     }
 }
 
