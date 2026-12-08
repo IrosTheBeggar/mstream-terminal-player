@@ -60,7 +60,7 @@ Rules of the road:
 | [browser-top-bar.md](browser-top-bar.md) | The browser's top bar |
 | [discovery-page.md](discovery-page.md) | Discover, the history-seeded page |
 | [library-rooms.md](library-rooms.md) | The library rooms: Artists, Genres, Recent, Rated, Last played, Most played |
-| [library-shell.md](library-shell.md) | The Library's frame: the nav column, an armed pick's banner and the queue panel |
+| [library-shell.md](library-shell.md) | The Library's frame: the nav column, an armed pick's banner and the queue panel, and the Files room egui draws inside it |
 | [mini-player.md](mini-player.md) | The mini player |
 | [mp3-player-screen.md](mp3-player-screen.md) | The MP3 Player screen |
 | [multi-server.md](multi-server.md) | Multi-server sessions and the queue |
