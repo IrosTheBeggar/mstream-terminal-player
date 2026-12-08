@@ -1001,13 +1001,11 @@ pub(crate) enum Icon {
     /// not the transport's play mark.
     Play,
     /// Add next: a double chevron pointing right, stroked 1.5.
-    #[allow(dead_code)] // used from commit 16
     AddNext,
     /// Queue all: a plus in a 10-point box, stroked 1.5; `Add` is the
     /// 12-point one.
     AddAll,
     /// A folder's outline, stroked 1.3.
-    #[allow(dead_code)] // used from commit 16
     Folder,
     /// A filter's magnifier: a ring and its handle, stroked 1.4. The admin
     /// rooms' search box draws a 14-point one of its own ([`field_box`]).
@@ -5368,7 +5366,6 @@ pub(crate) fn live_thumb(ui: &Ui, id: Id, track: Rect, len: usize, visible: usiz
 /// from a row's end moves when the list comes to fit; the live thumb there
 /// while the list overflows. The model keeps the scroll, and the face hands
 /// it what this reports.
-#[allow(dead_code)] // used from commit 16
 pub(crate) struct ModelRows<'a> {
     pub id: Id,
     /// From the rows' top to the bar's, the room's left to its right.
@@ -5389,7 +5386,6 @@ pub(crate) struct ModelRows<'a> {
 
 /// How a row of [`ModelRows`] stands this pass, handed to the face that
 /// draws its words and its verbs.
-#[allow(dead_code)] // used from commit 16
 pub(crate) struct RowLook {
     pub rect: Rect,
     /// Its place on view, and the entry it shows.
@@ -5414,7 +5410,6 @@ pub(crate) struct RowLook {
 impl RowLook {
     /// The id of the row's verb `j`, by its slot: the rows ask the last pass
     /// whether the pointer or a press was on it.
-    #[allow(dead_code)] // used from commit 16
     pub(crate) fn verb_id(&self, j: usize) -> Id {
         verb_id(self.id, self.slot, j)
     }
@@ -5426,7 +5421,6 @@ fn verb_id(id: Id, k: usize, j: usize) -> Id {
 }
 
 /// What a pass of [`ModelRows`] gave its face.
-#[allow(dead_code)] // used from commit 16
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct RowsShown {
     /// A press on a row's body, where it came down, and the entry it acts on.
@@ -5453,7 +5447,6 @@ impl ModelRows<'_> {
 
     /// Slot `k`'s box: the band's left to its right less [`BAR_ROOM`],
     /// `row_h` tall.
-    #[allow(dead_code)] // used from commit 16
     pub(crate) fn slot(&self, k: usize) -> Rect {
         let top = self.band.min.y + self.row_h * k as f32;
         Rect::from_min_max(pos2(self.band.min.x, top), pos2(self.band.max.x - BAR_ROOM, top + self.row_h))
@@ -5461,7 +5454,6 @@ impl ModelRows<'_> {
 
     /// The thumb's column, [`THUMB_W`] at the band's right, beside the rows
     /// on view.
-    #[allow(dead_code)] // used from commit 16
     pub(crate) fn track(&self) -> Rect {
         let bottom = self.band.min.y + self.row_h * self.visible as f32;
         Rect::from_min_max(pos2(self.band.max.x - THUMB_W, self.band.min.y), pos2(self.band.max.x, bottom))
@@ -5477,7 +5469,6 @@ impl ModelRows<'_> {
     /// been replaced (a drill, a relist, a filter's keystroke), and the press
     /// is lost, never played on a track that came to stand there. Where the
     /// last pass drew no rows it is this pass's entry's.
-    #[allow(dead_code)] // used from commit 16
     pub(crate) fn show(self, ui: &Ui, pal: &Pal, key: impl Fn(usize) -> u64, mut row: impl FnMut(&Ui, &RowLook)) -> RowsShown {
         let gate = self.gate;
         let memory = self.id.with("drawn");

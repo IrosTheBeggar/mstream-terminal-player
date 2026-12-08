@@ -25,18 +25,20 @@
 //! the press, and only on the cells the registry leaves the frame
 //! (`studio::Gate`).
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
-use egui::{Align, Align2, Color32, Id, Pos2, Rangef, Response, Stroke, StrokeKind, Ui, pos2};
+use egui::{Align, Align2, Color32, Id, Pos2, Rangef, Response, Stroke, StrokeKind, Ui, pos2, vec2};
 use ratatui::layout::Rect;
 use rust_i18n::t;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::gui::window::panel::Cells;
-use crate::gui::window::studio::{self, FieldStyle, Gate, Icon, Input, Mark, ModelRows, Pal, Run, body, mono, strong};
+use crate::gui::window::studio::{self, FieldStyle, Gate, Icon, Input, Mark, ModelRows, Pal, RowLook, Run, body, mono, strong};
 use crate::gui::ytdl_here::{SpotTone, SpotWords};
-use crate::gui::{Act, servers, ytdl_here};
-use crate::tui::app::Entry;
+use crate::gui::{Act, List, RowVerb, bar, servers, ytdl_here};
+use crate::tui::app::{Entry, Tab};
 
 /// How far line one reaches over the room's first row, and how far under
 /// that row's top it ends: 20 points, its words on the row (Main.dc.html:61,
@@ -102,6 +104,25 @@ const VERB_PAD: f32 = 6.0;
 const VERB_GAP: f32 = 4.0;
 const VERBS_ROOM: f32 = 16.0;
 
+/// A row's lead slot, and how far in from the row's left its name starts
+/// (Main.dc.html:106, 114).
+const LEAD: f32 = 20.0;
+const NAME_IN: f32 = 24.0;
+/// The room a name leaves before its length, or before a track's first verb
+/// (D-S2-11, D-S2-12).
+const NAME_CLEAR: f32 = 8.0;
+/// A track's verbs under the pointer: each one's slot, the room between
+/// two, and how far in from the row's end the last ends (Density.dc.html:95).
+const VERB: f32 = 20.0;
+const VERB_APART: f32 = 4.0;
+const VERB_END: f32 = 2.0;
+/// How many verbs a track's row hangs.
+const ROW_VERBS: usize = 4;
+/// The longest length a name keeps room for at rest whatever its own, so
+/// that names stand cut alike down the list; a track of 100 minutes or more
+/// cuts its own a little sooner (D-S2-12).
+const LONGEST: &str = "99:59";
+
 /// The filter on line two in the field's look: words of 13, the magnifier
 /// 9 in (the edge and 8), the words and an empty field's caret 27 in. The
 /// open field keeps its clear's room at its right (RoomHead.dc.html:97-101).
@@ -110,7 +131,6 @@ const OPEN: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS,
 
 /// What the room's face draws from: the model's own, none of it copied but
 /// its words.
-#[allow(dead_code)] // used from commit 16
 pub(crate) struct FilesView<'a> {
     /// Line one while a session is up; None, and it is "Files" alone, dim.
     pub head: Option<Head<'a>>,
@@ -159,7 +179,6 @@ pub(crate) enum Body<'a> {
 }
 
 /// The rows on view: the model's window over its entries.
-#[allow(dead_code)] // used from commit 16
 pub(crate) struct Rows<'a> {
     pub entries: &'a [Entry],
     /// The slot's window: the entry at the top of the view, and how many are
@@ -213,7 +232,6 @@ pub(crate) struct FilesShown {
 
 /// Where the room's pieces stand, in points: its edges are the cells', its
 /// bands measured from the top of its first row.
-#[allow(dead_code)] // used from commit 16
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Geom {
     /// The room's left, its first column's left edge, and its right, the
@@ -252,9 +270,9 @@ pub(crate) fn geom(cells: Cells, part: Rect) -> Geom {
 }
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
-/// the ground the part was laid on (`chrome::part_ui`): line one, and line
-/// two while a session is up. Its rows and what it says with no list are
-/// still to draw; until they are, the window keeps the cells' Files
+/// the ground the part was laid on (`chrome::part_ui`): line one, line two
+/// while a session is up, and the rows on view. What it says with no list is
+/// still to draw; until it is, the window keeps the cells' Files
 /// (`middle::ROOM_ON`).
 pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &FilesCx) -> FilesShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part), out: FilesShown::default() };
@@ -265,7 +283,50 @@ pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &FilesCx) -> FilesShown {
     if let Some(controls) = &view.controls {
         pen.controls(controls);
     }
+    if let Body::Rows(rows) = &view.body {
+        pen.rows(rows, view.head.as_ref().map_or("", |head| head.path));
+    }
     pen.out
+}
+
+/// What names `entry` of the folder at `path` from pass to pass, which a
+/// press goes by ([`ModelRows::show`]): the folder, the kind of row, and
+/// the file or the folder it stands for. `..` leads every folder below a
+/// library's root: keyed by itself, a press on it as a drill landed would
+/// climb out of the folder just opened.
+fn key(path: &str, entry: &Entry) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    std::mem::discriminant(entry).hash(&mut hasher);
+    match entry {
+        Entry::Track { track, .. } => track.filepath.hash(&mut hasher),
+        Entry::Dir { path, .. } => path.hash(&mut hasher),
+        other => other.label().hash(&mut hasher),
+    }
+    hasher.finish()
+}
+
+/// Verb `j` of a track's row, in the order they stand: its icon, what a
+/// press on it does to the entry at `index`, and its tooltip worded whole
+/// with its key. Play now, add next, add to the end, and the sheet
+/// (Main.dc.html:117-129).
+fn row_verb(j: usize, index: usize) -> (Icon, Act, String) {
+    let verb = |verb| Act::PaneRow(List::Files, index, verb);
+    let (icon, act, tip) = match j {
+        0 => (Icon::Play, verb(RowVerb::Now), t!("gui.files.now_tip")),
+        1 => (Icon::AddNext, verb(RowVerb::Next), t!("gui.files.next_tip")),
+        2 => (Icon::Add, verb(RowVerb::Queue), t!("gui.files.queue_tip")),
+        _ => (Icon::More, Act::More(Tab::Files, index), t!("gui.act.more_tip")),
+    };
+    (icon, act, tip.to_string())
+}
+
+/// The slot of verb `j` on the row `rect`: [`VERB`] wide, the row's height,
+/// the last [`VERB_END`] in from its end and each [`VERB_APART`] before the
+/// next.
+fn verb_slot(rect: egui::Rect, j: usize) -> egui::Rect {
+    let right = rect.max.x - VERB_END - (ROW_VERBS - 1 - j) as f32 * (VERB + VERB_APART);
+    egui::Rect::from_x_y_ranges(right - VERB..=right, rect.y_range())
 }
 
 /// How line one stands, measured: the door's line, its word at `word` and
@@ -695,14 +756,157 @@ impl Pen<'_> {
         }
     }
 
+    /// The rows on view, whole rows of 20 points from 48 under the room's
+    /// first row, short of the thumb's room whether it stands or not
+    /// ([`ModelRows`]): each raised under the pointer and ringed under the
+    /// keyboard's cursor, with its lead, its name and its length, and a
+    /// track's verbs under the pointer. A press on a row does what Enter
+    /// does there, to the entry the last pass drew in that slot, and to
+    /// nothing where the folder's listing changed since (D-S2-8); a right
+    /// press on a track's row opens its sheet. The thumb beside them while
+    /// the list overflows. Where a filter left only `..`, the empty words on
+    /// the row under it (Q-S2-3).
+    fn rows(&mut self, rows: &Rows, path: &str) {
+        let (ui, cx) = (self.ui, self.cx);
+        let model = ModelRows {
+            id: Id::new("library-files-rows"),
+            band: self.at.rows,
+            row_h: ROW_H,
+            first: rows.first,
+            visible: rows.visible,
+            len: rows.entries.len(),
+            cursor: rows.cursor,
+            verbs: ROW_VERBS,
+            gate: cx.gate,
+        };
+        let keyed = |index: usize| rows.entries.get(index).map_or(0, |entry| key(path, entry));
+        let shown = model.show(ui, cx.pal, keyed, |_, look| self.row(rows, look));
+        if let Some((at, index)) = shown.pressed {
+            self.out.press = Some((at, Act::PaneRow(List::Files, index, RowVerb::Open)));
+        }
+        let track = |index: &usize| matches!(rows.entries.get(*index), Some(Entry::Track { .. }));
+        if let Some((at, index)) = shown.context.filter(|(_, index)| track(index)) {
+            self.out.context = Some((at, Act::More(Tab::Files, index)));
+        }
+        if let Some((at, first)) = shown.thumb.jump {
+            self.out.press = Some((at, Act::ScrollTo(List::Files, first)));
+        }
+        self.out.plain.extend(shown.thumb.drag.map(|first| Act::ScrollTo(List::Files, first)));
+        if rows.nothing_matched {
+            self.nothing_matched();
+        }
+    }
+
+    /// The row `look` of `rows`. Its spot first, where it was sensed, then
+    /// its verbs': a dump names the verb on a verb's cells and the row on
+    /// the rest of it (D-S2-27). The lead: the playing track's triangle in
+    /// the ok green, a folder's outline dim, else nothing. The name 24 in:
+    /// `..` dim, the playing track in the ok green, the rest in the text
+    /// colour, and under the pointer or the cursor in the text colour and
+    /// the semibold, the playing one in the green still (D-S2-14, D-S2-31).
+    /// A track's length at the right, dim in the monospace, on the name's
+    /// baseline (D-S2-13). Under the pointer a track that is not the
+    /// cursor's, with no pick armed, offers its verbs in the length's place,
+    /// the name cut 8 before them; else the name keeps room for the longest
+    /// length, so that nothing moves as the pointer comes and goes.
+    fn row(&mut self, rows: &Rows, look: &RowLook) {
+        let Some(entry) = rows.entries.get(look.index) else { return };
+        if look.sensed {
+            self.out.spots.push((look.rect, Act::PaneRow(List::Files, look.index, RowVerb::Open)));
+        }
+        let (ui, pal, rect) = (self.ui, self.cx.pal, look.rect);
+        let track = match entry {
+            Entry::Track { track, .. } => Some(track),
+            _ => None,
+        };
+        let playing = track.is_some_and(|track| rows.playing == Some(track.filepath.as_str()));
+        let lit = look.hot || look.cursor;
+        let verbs = track.is_some() && look.hot && !look.cursor && rows.verbs;
+
+        let lead = pos2(rect.min.x + LEAD / 2.0, rect.center().y);
+        if playing {
+            // The triangle's ink runs from 2.5 before `at` to 3.5 after:
+            // its middle on the slot's.
+            studio::pointer(ui, lead - vec2(0.5, 0.0), pal.ok);
+        } else if let Entry::Dir { .. } = entry {
+            studio::icon(ui, lead, Icon::Folder, pal.dim);
+        }
+
+        let from = rect.min.x + NAME_IN;
+        let mid = studio::caps_mid(ui, rect.y_range(), &body(WORDS));
+        let time = track.and_then(|track| track.metadata.duration).map(bar::fmt_time).unwrap_or_default();
+        let end = if verbs {
+            verb_slot(rect, 0).min.x - NAME_CLEAR
+        } else {
+            let tail = studio::width_of(ui, &time, mono(FIGURES)).max(studio::width_of(ui, LONGEST, mono(FIGURES)));
+            rect.max.x - IN - tail - NAME_CLEAR
+        };
+        let font = if lit || playing { strong(WORDS) } else { body(WORDS) };
+        let ink = match entry {
+            _ if playing => pal.ok,
+            Entry::Parent if !lit => pal.dim,
+            _ => pal.text,
+        };
+        studio::text(ui, pos2(from, mid), &studio::one_line(entry.label()), font, ink, end - from, Align2::LEFT_CENTER);
+        if verbs {
+            self.row_verbs(look);
+        } else if !time.is_empty() {
+            let baseline = mid + studio::centred_baseline(ui, WORDS);
+            let at = pos2(rect.max.x - IN, studio::mid_on(ui, baseline, FIGURES));
+            studio::text(ui, at, &time, mono(FIGURES), pal.dim, rect.width(), Align2::RIGHT_CENTER);
+        }
+    }
+
+    /// A track's verbs in the length's place, each in its slot ([`verb_slot`],
+    /// kept by the row's place, [`RowLook::verb_id`]): dim, in the text
+    /// colour under the pointer, with its tooltip after the dwell. A press on
+    /// one does its verb to the entry the last pass drew on the row, or to
+    /// nothing where that entry left its place ([`RowLook::pressed`]); the
+    /// dumps list it for the entry there now.
+    fn row_verbs(&mut self, look: &RowLook) {
+        let (ui, pal) = (self.ui, self.cx.pal);
+        for j in 0..ROW_VERBS {
+            let (icon, act, tip) = row_verb(j, look.index);
+            let pressed = look.pressed.map(|index| row_verb(j, index).1);
+            let slot = verb_slot(look.rect, j);
+            let response = self.control_for(slot, look.verb_id(j), act, pressed);
+            let hot = self.cx.gate.hot(response.as_ref());
+            studio::icon_look(ui, slot, icon, pal.dim, hot, pal);
+            if let Some(response) = response.filter(|_| hot) {
+                self.tip(&response, &tip);
+            }
+        }
+    }
+
+    /// The empty words, dim, at the room's left on the row under a lone
+    /// `..`: a filter left only the way out of the folder, which alone would
+    /// read as a list (Q-S2-3). Where the room holds one row, nowhere.
+    fn nothing_matched(&self) {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        if at.fit < 2 {
+            return;
+        }
+        let line = Rangef::new(at.rows.min.y + ROW_H, at.rows.min.y + 2.0 * ROW_H);
+        let mid = studio::caps_mid(ui, line, &body(WORDS));
+        studio::text(ui, pos2(at.left, mid), &t!("gui.files.empty"), body(WORDS), pal.dim, at.right - IN - at.left, Align2::LEFT_CENTER);
+    }
+
     /// A control of the room's in `rect`, which does `act`: sensed where some
     /// of it is live ([`Gate::sense`]), its press of this pass taken there,
     /// and listed for the dumps.
     fn control(&mut self, rect: egui::Rect, id: Id, act: Act) -> Option<Response> {
+        let pressed = Some(act.clone());
+        self.control_for(rect, id, act, pressed)
+    }
+
+    /// [`Pen::control`] for a control whose press of this pass does
+    /// `pressed`, what was on screen there as it came down, or nothing: a
+    /// row's verb, whose entry may have moved or gone since.
+    fn control_for(&mut self, rect: egui::Rect, id: Id, act: Act, pressed: Option<Act>) -> Option<Response> {
         let gate = self.cx.gate;
         let response = gate.sense(self.ui, rect, id)?;
-        if let Some(at) = gate.took(self.ui, Some(&response)) {
-            self.out.press = Some((at, act.clone()));
+        if let Some(press) = gate.took(self.ui, Some(&response)).zip(pressed) {
+            self.out.press = Some(press);
         }
         self.out.spots.push((rect, act));
         Some(response)

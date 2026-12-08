@@ -12,6 +12,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use super::*;
+use crate::api::types::{Track, TrackMetadata};
 use crate::gui::middle::tests::{FRAME, frame_gui};
 use crate::gui::ytdl::{YtAct, yt};
 use crate::gui::ytdl_here::HereAct;
@@ -146,7 +147,8 @@ fn door() -> SpotWords {
 
 /// A text a pass drew: its words, where, its first run's face and ink and
 /// every run's ink, where its line's own letters stand on their baseline,
-/// whether it was cut, and the words of its underlined runs.
+/// whether it was cut, the words of its underlined runs, and where its ink
+/// fell.
 #[derive(Clone, Debug)]
 struct Drawn {
     words: String,
@@ -157,17 +159,22 @@ struct Drawn {
     baseline: f32,
     cut: bool,
     underlined: Vec<String>,
+    inked: egui::Rect,
 }
 
 /// A piece of a mark a pass inked: the box its points span (a ring's whole
 /// circle), the width it is stroked in or none for a fill, and its ink.
 type Inked = (egui::Rect, Option<f32>, Color32);
 
-/// What a pass of the face drew, what its last run gave, and the presses its
-/// runs took, as the host adds them up.
+/// What a pass of the face drew, what its last run gave, the presses, the
+/// right presses and the plain acts its runs gave between them, as the host
+/// adds them up, and whether a control came up under the pointer.
 struct Shot {
     out: FilesShown,
     presses: Vec<(Pos2, Act)>,
+    contexts: Vec<(Pos2, Act)>,
+    plain: Vec<Act>,
+    fresh: bool,
     full: FullOutput,
 }
 
@@ -193,6 +200,7 @@ impl Shot {
                         baseline: t.pos.y + row.pos.y + glyph.pos.y,
                         cut: t.galley.elided,
                         underlined: under.map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_string()).collect(),
+                        inked: t.galley.mesh_bounds.translate(t.pos.to_vec2()),
                     })
                 }
                 _ => None,
@@ -235,6 +243,9 @@ impl Shot {
                     Some((egui::Rect::from_points(&path.points), Some(path.stroke.width), solid(&path.stroke.color)))
                 }
                 Shape::Path(path) => Some((egui::Rect::from_points(&path.points), None, path.fill)),
+                Shape::Circle(dot) if dot.fill != Color32::TRANSPARENT => {
+                    Some((egui::Rect::from_center_size(dot.center, egui::Vec2::splat(2.0 * dot.radius)), None, dot.fill))
+                }
                 Shape::Circle(ring) => {
                     Some((egui::Rect::from_center_size(ring.center, egui::Vec2::splat(2.0 * ring.radius)), Some(ring.stroke.width), ring.stroke.color))
                 }
@@ -250,11 +261,16 @@ impl Shot {
 
     /// The rects filled in `color`.
     fn fills(&self, color: Color32) -> Vec<egui::Rect> {
+        self.rounded(color).into_iter().map(|(rect, _)| rect).collect()
+    }
+
+    /// The rects filled in `color`, with their corners.
+    fn rounded(&self, color: Color32) -> Vec<(egui::Rect, egui::CornerRadius)> {
         self.full
             .shapes
             .iter()
             .filter_map(|clipped| match &clipped.shape {
-                Shape::Rect(r) if r.fill == color => Some(r.rect),
+                Shape::Rect(r) if r.fill == color => Some((r.rect, r.corner_radius)),
                 _ => None,
             })
             .collect()
@@ -277,10 +293,15 @@ impl Shot {
         self.out.spots.iter().find(|(_, a)| a == act).map(|(rect, _)| *rect)
     }
 
-    /// The tooltip's words, while one shows.
+    /// The tooltip's words, while one shows: what is painted clipped to its
+    /// box, as the tooltip's painter is, and not the rows under it.
     fn tip(&self) -> Option<String> {
         let tip = self.out.tip?;
-        Some(self.texts().into_iter().filter(|d| tip.contains(d.rect.center())).map(|d| d.words).collect())
+        let words = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+            Shape::Text(t) if clipped.clip_rect == tip => Some(t.galley.text().to_string()),
+            _ => None,
+        };
+        Some(self.full.shapes.iter().filter_map(words).collect())
     }
 
     /// Whether the pass asked for the hand.
@@ -330,7 +351,7 @@ impl Rig {
         let rect = cells.rect(part);
         let live = self.live.clone().unwrap_or_else(|| vec![rect]);
         let pal = Pal::now();
-        let (mut presses, mut last) = (Vec::new(), None);
+        let (mut presses, mut contexts, mut plain, mut last, mut fresh) = (Vec::new(), Vec::new(), Vec::new(), None, false);
         let mut full = self.ctx.run_ui(input(cells, self.time, events), |ui| {
             studio::style_once(ui.ctx(), &pal);
             studio::dwell(ui.ctx());
@@ -342,10 +363,12 @@ impl Rig {
             let cx = FilesCx { cells, part, gate: &gate, key_hints, since_key: None, pal: &pal };
             let out = show(&room, view, &cx);
             presses.extend(out.press.clone());
-            last = Some(out);
+            contexts.extend(out.context.clone());
+            plain.extend(out.plain.clone());
+            (last, fresh) = (Some(out), gate.fresh());
         });
         full.textures_delta.clear();
-        Shot { out: last.expect("a run"), presses, full }
+        Shot { out: last.expect("a run"), presses, contexts, plain, fresh, full }
     }
 
     /// The pointer brought to `at`, and the pass after, which hovers what the
@@ -410,7 +433,19 @@ fn input(cells: Cells, time: f64, events: Vec<Event>) -> RawInput {
 }
 
 fn button(at: Pos2, pressed: bool) -> Event {
-    Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::default() }
+    pressed_with(at, PointerButton::Primary, pressed)
+}
+
+fn right(at: Pos2, pressed: bool) -> Event {
+    pressed_with(at, PointerButton::Secondary, pressed)
+}
+
+fn pressed_with(at: Pos2, button: PointerButton, pressed: bool) -> Event {
+    Event::PointerButton { pos: at, button, pressed, modifiers: Modifiers::default() }
+}
+
+fn moved(at: Pos2) -> Event {
+    Event::PointerMoved(at)
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -1090,4 +1125,695 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
     }
     let widest = rig.pass(&Lines { filter: "Symphony No 9 in D minor Op 125 Choral ".repeat(2), ..Lines::main() }.view(), Vec::new());
     assert_eq!(stood(&widest).iter().map(|(act, _)| act.clone()).collect::<Vec<_>>(), [Act::BarPlay], "the widest chip leaves play alone");
+}
+
+// ── The rows ───────────────────────────────────────────────────────────────
+
+/// Where the rows end at 100×30 with the queue open: 10 points short of the
+/// room's right, the thumb's room, which they keep whether it stands or not.
+const ROWS_END: f32 = 502.0;
+/// A point off the room, on no control of it.
+const AWAY: Pos2 = Pos2 { x: 4.0, y: 4.0 };
+
+/// Row `k`'s line at 100×30: 20 points tall, from 48 under the top of the
+/// room's first row.
+fn row(k: usize) -> Rangef {
+    let top = 80.0 + 20.0 * k as f32;
+    Rangef::new(top, top + 20.0)
+}
+
+/// Row `k`'s box.
+fn row_box(k: usize) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(LEFT..=ROWS_END, row(k))
+}
+
+/// A point on row `k`'s name, clear of its verbs.
+fn on_row(k: usize) -> Pos2 {
+    pos2(LEFT + 100.0, row(k).center())
+}
+
+/// Row `k`'s lead slot.
+fn lead(k: usize) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, row(k))
+}
+
+/// Verb `j`'s slot on row `k`: play now at 408, add next at 432, add to the
+/// end at 456 and the sheet at 480, each 20 wide.
+fn verb_at(k: usize, j: usize) -> egui::Rect {
+    let left = 408.0 + 24.0 * j as f32;
+    egui::Rect::from_x_y_ranges(left..=left + 20.0, row(k))
+}
+
+/// What verb `j` of a track's row does to the entry at `index`.
+fn verb_act(j: usize, index: usize) -> Act {
+    match j {
+        0 => Act::PaneRow(List::Files, index, RowVerb::Now),
+        1 => Act::PaneRow(List::Files, index, RowVerb::Next),
+        2 => Act::PaneRow(List::Files, index, RowVerb::Queue),
+        _ => Act::More(Tab::Files, index),
+    }
+}
+
+/// A track of the folder, `seconds` long, named for its file.
+fn track(name: &str, seconds: f64) -> Entry {
+    let metadata = TrackMetadata { title: Some(name.into()), duration: Some(seconds), ..Default::default() };
+    let track = Track { filepath: format!("music/Vela/Cassini/{name}"), metadata };
+    Entry::Track { label: name.into(), track: Box::new(track) }
+}
+
+/// A folder in the folder.
+fn folder(name: &str) -> Entry {
+    Entry::Dir { label: name.into(), path: format!("music/Vela/Cassini/{name}") }
+}
+
+/// `n` tracks, "Track 00" on, each 4:12.
+fn tracks(n: usize) -> Vec<Entry> {
+    (0..n).map(|i| track(&format!("Track {i:02}"), 252.0)).collect()
+}
+
+/// A folder's listing as a test hands it to the face, owned: Main's head
+/// over the rows of `entries` from `first` on, as many as `fit`.
+struct Listed {
+    lines: Lines,
+    entries: Vec<Entry>,
+    first: usize,
+    fit: usize,
+    cursor: Option<usize>,
+    playing: Option<String>,
+    verbs: bool,
+    nothing_matched: bool,
+}
+
+impl Listed {
+    /// Main's folder (Main.dc.html's ROWS): `..`, two folders and eight
+    /// tracks, the fourth playing.
+    fn main() -> Listed {
+        let tracks = [("I", 252.0), ("II", 228.0), ("III", 365.0), ("IV", 302.0), ("V", 280.0), ("VI", 201.0), ("VII", 433.0), ("VIII", 357.0)];
+        let mut entries = vec![Entry::Parent, folder("Demos"), folder("Live at Kepler")];
+        entries.extend(tracks.iter().enumerate().map(|(i, (n, seconds))| track(&format!("{:02} Cassini {n}.flac", i + 1), *seconds)));
+        Listed { playing: Some("music/Vela/Cassini/04 Cassini IV.flac".into()), ..Listed::of(entries) }
+    }
+
+    /// `entries` from the top, 16 rows of them on view at 100×30.
+    fn of(entries: Vec<Entry>) -> Listed {
+        Listed { lines: Lines::main(), entries, first: 0, fit: 16, cursor: None, playing: None, verbs: true, nothing_matched: false }
+    }
+
+    /// What the face draws from: the window over the entries as the slot
+    /// lays it out (`ListView::window`).
+    fn view(&self) -> FilesView<'_> {
+        let visible = self.fit.min(self.entries.len());
+        let rows = Rows {
+            entries: &self.entries,
+            first: self.first.min(self.entries.len() - visible),
+            visible,
+            cursor: self.cursor,
+            playing: self.playing.as_deref(),
+            verbs: self.verbs,
+            nothing_matched: self.nothing_matched,
+        };
+        FilesView { body: Body::Rows(rows), ..self.lines.view() }
+    }
+}
+
+/// The rows a pass listed for the dumps: each one's box and its entry.
+fn listed_rows(shot: &Shot) -> Vec<(egui::Rect, usize)> {
+    let row = |(rect, act): &(egui::Rect, Act)| match act {
+        Act::PaneRow(List::Files, index, RowVerb::Open) => Some((*rect, *index)),
+        _ => None,
+    };
+    shot.out.spots.iter().filter_map(row).collect()
+}
+
+/// The rows' verbs a pass listed for the dumps, each where it stands.
+fn listed_verbs(shot: &Shot) -> Vec<(egui::Rect, Act)> {
+    let verb = |act: &Act| matches!(act, Act::PaneRow(List::Files, _, RowVerb::Now | RowVerb::Next | RowVerb::Queue) | Act::More(..));
+    shot.out.spots.iter().filter(|(_, act)| verb(act)).cloned().collect()
+}
+
+/// The thumbs a pass drew, 6 wide, each in its look: at rest, under the
+/// pointer, or held.
+fn thumbs(shot: &Shot, pal: &Pal) -> Vec<(egui::Rect, Color32)> {
+    let looks = [pal.dim.gamma_multiply(studio::THUMB_REST), pal.dim, pal.accent];
+    looks.into_iter().flat_map(|ink| shot.fills(ink).into_iter().map(move |rect| (rect, ink))).filter(|(rect, _)| near(rect.width(), 6.0)).collect()
+}
+
+/// Rows stand 20 points tall from 48 under the room's first row, from the
+/// room's left to 10 points short of its right, as many whole rows of the
+/// list as fit over the bar: Main's eleven, sixteen of a long list at
+/// 800×480, thirty-two at 1280×800. They end there whether the thumb stands
+/// or not, so nothing hung from a row's end moves as the list comes to fit;
+/// the thumb stands in that room, 6 wide at the right beside the rows on
+/// view, only while the list overflows. Guards verbs that move as the list
+/// comes to fit, and a row past the bar.
+#[test]
+fn rows_stand_20_pt_from_the_head_and_end_bar_room_short_always() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    for (w, h, right, fit) in [(100, 30, 512.0, 16), (160, 50, 992.0, 32)] {
+        let mut rig = Rig::sized(w, h, true);
+        for n in [11, 40] {
+            let what = format!("{n} entries at {w}×{h}");
+            let listed = Listed { fit, ..Listed::of(tracks(n)) };
+            let shot = rig.rest(&listed.view(), AWAY);
+            let boxes: Vec<(egui::Rect, usize)> = (0..n.min(fit)).map(|k| (egui::Rect::from_x_y_ranges(LEFT..=right - 10.0, row(k)), k)).collect();
+            assert_eq!(listed_rows(&shot), boxes, "{what}: whole rows of 20 points, 10 short of the right");
+            let thumb = thumbs(&shot, &pal);
+            if n > fit {
+                let beside = |rect: egui::Rect| near(rect.min.x, right - 6.0) && near(rect.max.x, right) && rect.min.y >= 80.0 && rect.max.y <= row(fit - 1).max + 0.01;
+                assert!(matches!(thumb[..], [(rect, _)] if beside(rect)), "{what}: the thumb beside the rows: {thumb:?}");
+            } else {
+                assert!(thumb.is_empty(), "{what}: no thumb: {thumb:?}");
+            }
+        }
+    }
+}
+
+/// Each row wears its kind. `..` is dim, with no lead. A folder's name is in
+/// the text colour, its outline dim in the lead slot, with no length. A
+/// track's name is in the text colour 24 points in, and its length dim in
+/// the monospace, ending 8 points before the row's end on the name's
+/// baseline. The playing track's triangle and name are in the ok green, the
+/// name in the semibold. At rest a name is cut 8 points before the wider of
+/// its length and "99:59", so names stand cut alike down the list, and a
+/// track of over 100 minutes cuts its own a little sooner. Guards a length
+/// off the name's baseline, a name run under its length, and the cells'
+/// glyph for the playing mark.
+#[test]
+fn a_row_wears_its_lead_name_and_length_by_its_kind() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let shot = rig.rest(&Listed::main().view(), AWAY);
+    let name_at = LEFT + 24.0;
+
+    let parent = shot.text("..");
+    assert!(near(parent.rect.min.x, name_at) && parent.ink == pal.dim && parent.font == body(13.0), "`..` dim: {parent:?}");
+    assert!(shot.inked_in(lead(0)).is_empty(), "no lead on `..`");
+
+    let demos = shot.text("Demos");
+    assert!(near(demos.rect.min.x, name_at) && demos.ink == pal.text && demos.font == body(13.0), "a folder: {demos:?}");
+    let outline = egui::Rect::from_min_max(pos2(LEFT + 5.5, row(1).min + 7.0), pos2(LEFT + 14.5, row(1).min + 14.0));
+    let drawn = shot.inked_in(lead(1));
+    assert!(matches!(drawn[..], [(rect, Some(w), ink)] if same(rect, outline) && w == 1.3 && ink == pal.dim), "its outline, dim: {drawn:?}");
+    assert_eq!(shot.line(row(1)).len(), 1, "and no length");
+
+    let (name, length) = (shot.text("01 Cassini I.flac"), shot.text("4:12"));
+    assert!(near(name.rect.min.x, name_at) && name.ink == pal.text && name.font == body(13.0), "a track: {name:?}");
+    assert!(near(length.rect.max.x, ROWS_END - 8.0) && length.ink == pal.dim && length.font == mono(12.0), "its length: {length:?}");
+    let baseline = rig.baseline(row(3));
+    assert!(near(name.baseline, baseline) && near(length.baseline, baseline), "on one baseline, {baseline}: {name:?} {length:?}");
+    assert!(shot.inked_in(lead(3)).is_empty(), "no lead on a track that is not playing");
+
+    let playing = shot.text("04 Cassini IV.flac");
+    assert!(playing.ink == pal.ok && playing.font == strong(13.0), "the playing track: {playing:?}");
+    let triangle = egui::Rect::from_center_size(pos2(LEFT + 10.0, row(6).center()), egui::vec2(6.0, 8.0));
+    let mark = shot.inked_in(lead(6));
+    assert!(matches!(mark[..], [(rect, None, ink)] if same(rect, triangle) && ink == pal.ok), "its triangle in the middle of the lead: {mark:?}");
+    assert_eq!(shot.text("5:02").ink, pal.dim, "its length dim");
+
+    let long = "a recording of the whole night side of Cassini, from dusk to dawn";
+    let names = [format!("Side A, {long}"), format!("Side B, {long}")];
+    let listed = Listed::of(vec![track(&names[0], 252.0), track(&names[1], 7425.0)]);
+    let shot = rig.rest(&listed.view(), AWAY);
+    let figures = |s: &str| rig.width(s, mono(12.0));
+    let mut ends = Vec::new();
+    for (name, length) in names.iter().zip(["4:12", "123:45"]) {
+        let room = ROWS_END - 8.0 - figures(length).max(figures("99:59")) - 8.0 - name_at;
+        let drawn = shot.text(name);
+        let cut = rig.measure(|ui| studio::cut_width(ui, name, body(13.0), room));
+        assert!(drawn.cut && near(drawn.rect.width(), cut), "beside {length}: cut to {room} points: {drawn:?}");
+        assert!(drawn.rect.max.x <= shot.text(length).rect.min.x - 8.0 + 0.01, "beside {length}: 8 before it");
+        ends.push(name_at + room);
+    }
+    assert!(ends[1] < ends[0], "a track of over 100 minutes cuts its name sooner: {ends:?}");
+}
+
+/// The pointer on a track raises its row, the desk's raised fill with its
+/// 3-point corners, its name in the semibold, cut 8 points before the
+/// verbs that take its length's place: play now, add next, add to the end
+/// and the sheet, 20 points each, 4 apart, the last 2 in (408, 432, 456 and
+/// 480 at 800×480), each the boards' icon, dim, and in the text colour
+/// under the pointer, with the hand, and listed for the dumps after their
+/// row, so a dump names the verb on its cells. Each one's tooltip comes
+/// after the dwell, its words alone and with its key while key hints are
+/// on, 4 points under it and centred on it. Guards verbs off the boards'
+/// places, and a tooltip hung elsewhere.
+#[test]
+fn the_pointer_raises_a_track_and_offers_its_four_verbs() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let listed = Listed::main();
+    let shot = rig.rest(&listed.view(), on_row(8));
+    assert_eq!(shot.rounded(pal.raised), [(row_box(8), egui::CornerRadius::same(3))], "the raised fill over the row");
+    let name = shot.text("06 Cassini VI.flac");
+    assert!(name.font == strong(13.0) && name.ink == pal.text && name.rect.max.x <= 400.0 + 0.01, "the semibold, 8 before the verbs: {name:?}");
+    assert!(!shot.has("3:21") && shot.hand(), "the length gone, the hand");
+    let places: Vec<(egui::Rect, Act)> = (0..4).map(|j| (verb_at(8, j), verb_act(j, 8))).collect();
+    assert_eq!(listed_verbs(&shot), places, "the four verbs where the boards put them");
+    let first = shot.out.spots.iter().position(|spot| *spot == places[0]).expect("play now listed");
+    assert_eq!(shot.out.spots[first - 1], (row_box(8), Act::PaneRow(List::Files, 8, RowVerb::Open)), "listed after their row, for the dumps");
+    let icon = |shot: &Shot, j: usize| shot.inked_in(verb_at(8, j));
+    for j in 0..4 {
+        assert!(!icon(&shot, j).is_empty() && icon(&shot, j).iter().all(|(.., ink)| *ink == pal.dim), "verb {j} dim: {:?}", icon(&shot, j));
+    }
+    let triangle = icon(&shot, 0);
+    assert!(matches!(triangle[..], [(r, None, _)] if near(r.width(), 6.0) && near(r.height(), 7.0)), "play now's triangle: {triangle:?}");
+    assert!(icon(&shot, 1).len() == 2 && icon(&shot, 1).iter().all(|(_, w, _)| *w == Some(1.5)), "add next's chevrons");
+    assert!(icon(&shot, 2).len() == 2 && icon(&shot, 2).iter().all(|(_, w, _)| *w == Some(1.6)), "add to the end's plus");
+    assert!(icon(&shot, 3).len() == 3 && icon(&shot, 3).iter().all(|(_, w, _)| w.is_none()), "the sheet's three dots");
+
+    let tips = [t!("gui.files.now_tip"), t!("gui.files.next_tip"), t!("gui.files.queue_tip"), t!("gui.act.more_tip")];
+    for (j, tip) in tips.iter().enumerate() {
+        let at = verb_at(8, j).center();
+        let hot = rig.rest(&listed.view(), at);
+        for k in 0..4 {
+            let ink = if k == j { pal.text } else { pal.dim };
+            assert!(icon(&hot, k).iter().all(|(.., i)| *i == ink), "the pointer on verb {j}: verb {k} in its ink");
+        }
+        assert!(hot.hand() && hot.fills(pal.raised).contains(&row_box(8)), "verb {j}: the hand, the row still raised");
+        for hints in [false, true] {
+            rig.key_hints = hints;
+            let _ = rig.rest(&listed.view(), at);
+            rig.dwell();
+            let shot = rig.pass(&listed.view(), Vec::new());
+            assert_eq!(shot.tip().as_deref(), Some(studio::tip_words(tip, hints)), "verb {j}, key hints {hints}");
+            let hung = shot.out.tip.expect("a tooltip");
+            assert!((hung.center().x - at.x).abs() <= 0.5 && (hung.min.y - row(8).max - 4.0).abs() <= 0.5, "verb {j}: 4 under it, centred: {hung:?}");
+            let _ = rig.rest(&listed.view(), AWAY);
+        }
+        rig.key_hints = false;
+    }
+}
+
+/// No verbs stand where a press would not do them. The keyboard's cursor's
+/// row keeps its ring and its length, its name in the semibold. A folder and
+/// `..` under the pointer are raised, their names in the text colour and
+/// the semibold, `..` no longer dim. Under an armed pick a track's row is
+/// raised and keeps its length, and a press on it picks it. Guards a verb
+/// queueing what a press would capture, and a dim semibold `..`.
+#[test]
+fn no_verbs_on_the_cursor_row_on_a_folder_or_under_an_armed_pick() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let ring = Stroke::new(1.0, pal.accent);
+    let listed = Listed { cursor: Some(5), ..Listed::main() };
+    let shot = rig.rest(&listed.view(), on_row(5));
+    assert!(listed_verbs(&shot).is_empty() && shot.outlined(ring) == [row_box(5)], "the cursor's row: its ring, no verbs");
+    assert!(shot.text("03 Cassini III.flac").font == strong(13.0) && shot.has("6:05"), "its name in the semibold, its length kept");
+
+    let listed = Listed::main();
+    for (k, words) in [(1, "Demos"), (0, "..")] {
+        let shot = rig.rest(&listed.view(), on_row(k));
+        assert_eq!(shot.fills(pal.raised), [row_box(k)], "{words}: raised");
+        assert!(listed_verbs(&shot).is_empty() && shot.hand(), "{words}: the hand, no verbs");
+        let name = shot.text(words);
+        assert_eq!((name.font, name.ink), (strong(13.0), pal.text), "{words}: the text colour and the semibold");
+    }
+
+    let picking = Listed { verbs: false, ..Listed::main() };
+    let shot = rig.rest(&picking.view(), on_row(8));
+    assert_eq!(shot.fills(pal.raised), [row_box(8)], "under a pick: raised");
+    assert!(listed_verbs(&shot).is_empty() && shot.has("3:21"), "its length kept, no verbs");
+    assert_eq!(shot.text("06 Cassini VI.flac").font, strong(13.0));
+    let at = verb_at(8, 2).center();
+    assert_eq!(rig.press(&picking.view(), at).presses, [(at, Act::PaneRow(List::Files, 8, RowVerb::Open))], "a press where a verb would be picks the row");
+}
+
+/// The keyboard's cursor rings its row only while the keyboard holds it: the
+/// room's view of a Gui has none while the cursor is stowed, and the list's
+/// own while it is held. On its row the raised fill and the accent's ring,
+/// both with the desk's 3-point corners, the name in the semibold: `..` in
+/// the text colour, the playing track in the ok green with its triangle.
+/// The pointer on another row moves it nowhere. Guards the pointer lighting
+/// the cursor, and a cursor drawn while the keyboard has let it go.
+#[test]
+fn the_cursor_rings_its_row_only_while_the_keyboard_holds_it() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let cursor = |gui: &Gui| match room(gui).body {
+        Body::Rows(rows) => rows.cursor,
+        _ => panic!("Files' rows"),
+    };
+    let mut gui = frame_gui(0);
+    gui.app.files.state.select(Some(1));
+    for held in [false, true] {
+        gui.files_view.held = held;
+        drawn(&mut gui);
+        assert_eq!(cursor(&gui), held.then_some(1), "held {held}");
+    }
+
+    let mut rig = Rig::new();
+    let ring = Stroke::new(1.0, pal.accent);
+    let shot = rig.rest(&Listed::main().view(), AWAY);
+    assert!(shot.outlined(ring).is_empty() && shot.fills(pal.raised).is_empty(), "no cursor, no ring");
+    for (k, words, ink) in [(4, "02 Cassini II.flac", pal.text), (0, "..", pal.text), (6, "04 Cassini IV.flac", pal.ok)] {
+        let listed = Listed { cursor: Some(k), ..Listed::main() };
+        let shot = rig.rest(&listed.view(), AWAY);
+        assert_eq!(shot.rounded(pal.raised), [(row_box(k), egui::CornerRadius::same(3))], "{words}: raised");
+        let ringed = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+            Shape::Rect(r) if r.stroke == ring => Some((r.rect, r.corner_radius)),
+            _ => None,
+        };
+        let rings: Vec<_> = shot.full.shapes.iter().filter_map(ringed).collect();
+        assert_eq!(rings, [(row_box(k), egui::CornerRadius::same(3))], "{words}: ringed");
+        let name = shot.text(words);
+        assert_eq!((name.font, name.ink), (strong(13.0), ink), "{words}: its name");
+        let elsewhere = rig.rest(&listed.view(), on_row(9));
+        assert_eq!(elsewhere.outlined(ring), [row_box(k)], "{words}: the pointer elsewhere moves nothing");
+    }
+    let listed = Listed { cursor: Some(6), ..Listed::main() };
+    let mark = rig.rest(&listed.view(), AWAY).inked_in(lead(6));
+    assert!(matches!(mark[..], [(_, None, ink)] if ink == pal.ok), "the playing triangle kept inside the ring: {mark:?}");
+}
+
+/// A right press anywhere on a track's row opens its sheet, out to the row's
+/// edges, its verbs too: reported once, on the press, and no primary press.
+/// On `..`, a folder, line one, line two, under the rows, or between a row's
+/// end and the thumb's column it is none. Guards a sheet for a folder.
+#[test]
+fn a_right_press_on_a_track_row_opens_its_sheet_and_elsewhere_nothing() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    let listed = Listed::main();
+    let inside = row_box(8).shrink(0.5);
+    let verbs = (0..4).map(|j| verb_at(8, j).center());
+    for at in [inside.min, inside.right_top(), inside.left_bottom(), inside.max, on_row(8)].into_iter().chain(verbs) {
+        let _ = rig.rest(&listed.view(), at);
+        let shot = rig.pass(&listed.view(), vec![right(at, true)]);
+        assert_eq!(shot.contexts, [(at, Act::More(Tab::Files, 8))], "at {at:?}");
+        assert!(shot.presses.is_empty(), "at {at:?}: no primary press");
+        assert!(rig.pass(&listed.view(), vec![right(at, false)]).contexts.is_empty(), "at {at:?}: nor its release");
+    }
+    let elsewhere = [
+        (on_row(0), "`..`"),
+        (on_row(1), "a folder"),
+        (pos2(LEFT + 60.0, 38.0), "line one"),
+        (pos2(LEFT + 60.0, 64.0), "line two"),
+        (pos2(300.0, 350.0), "under the rows"),
+        (pos2(506.0, row(8).center()), "past the row's end"),
+    ];
+    for (at, what) in elsewhere {
+        let _ = rig.rest(&listed.view(), at);
+        assert!(rig.pass(&listed.view(), vec![right(at, true)]).contexts.is_empty(), "{what}");
+        let _ = rig.pass(&listed.view(), vec![right(at, false)]);
+    }
+}
+
+/// A press acts on the entry that was on screen as it came down. The view
+/// stepped between the pass that drew a row and the one that hears the
+/// press on it: the press, a verb's and a right press are of the entry the
+/// last pass drew there, while what is drawn and listed is the new view's.
+/// The listing changed instead, a drill under the pointer, a filter's
+/// keystroke, a relist that put another entry there: the press is lost, and
+/// no act goes with it, `..` of a folder just opened among them. The same
+/// listing listed again keeps it. Guards a press on a folder that plays a
+/// track, and one on `..` that climbs out of the folder it opened.
+#[test]
+fn a_press_acts_on_the_row_that_was_on_screen_and_is_lost_when_the_listing_changed() {
+    let _en = in_locale("en");
+    let queue = verb_at(2, 2).center();
+    for (at, button, act) in [
+        (on_row(2), PointerButton::Primary, Act::PaneRow(List::Files, 2, RowVerb::Open)),
+        (queue, PointerButton::Primary, Act::PaneRow(List::Files, 2, RowVerb::Queue)),
+        (on_row(2), PointerButton::Secondary, Act::More(Tab::Files, 2)),
+    ] {
+        let mut rig = Rig::new();
+        let mut listed = Listed::of(tracks(40));
+        assert!(rig.rest(&listed.view(), at).has("Track 02"), "{act:?}: the view before");
+        listed.first = 3;
+        let shot = rig.pass(&listed.view(), vec![pressed_with(at, button, true)]);
+        assert!(shot.has("Track 05") && !shot.has("Track 02"), "{act:?}: the view stepped three");
+        let took = if button == PointerButton::Primary { [shot.presses, shot.contexts] } else { [shot.contexts, shot.presses] };
+        assert_eq!(took, [vec![(at, act.clone())], Vec::new()], "{act:?}: the entry that was there");
+        let released = rig.pass(&listed.view(), vec![pressed_with(at, button, false)]);
+        assert!(listed_rows(&released).contains(&(row_box(2), 5)), "{act:?}: the dumps list what is there now");
+    }
+
+    type Change = fn(&mut Listed);
+    let drill: Change = |listed| {
+        listed.lines.path = "music/Vela/Cassini/Demos".into();
+        listed.entries = std::iter::once(Entry::Parent).chain((1..6).map(|i| track(&format!("Demos/Take {i}"), 60.0))).collect();
+    };
+    let changes: [(usize, &str, Change); 5] = [
+        (3, "a drill", drill),
+        (0, "a drill, on `..`", drill),
+        (3, "a filter's keystroke", |listed| listed.entries.retain(|entry| matches!(entry, Entry::Parent) || entry.label().contains('V'))),
+        (3, "a relist that put another there", |listed| {
+            listed.entries.remove(2);
+        }),
+        (3, "the same listing again", |listed| listed.entries = Listed::main().entries),
+    ];
+    for (k, what, change) in changes {
+        for button in [PointerButton::Primary, PointerButton::Secondary] {
+            let mut rig = Rig::new();
+            let mut listed = Listed::main();
+            let at = on_row(k);
+            let _ = rig.rest(&listed.view(), at);
+            change(&mut listed);
+            let shot = rig.pass(&listed.view(), vec![pressed_with(at, button, true)]);
+            let kept = match (what, button) {
+                ("the same listing again", PointerButton::Primary) => (vec![(at, Act::PaneRow(List::Files, k, RowVerb::Open))], Vec::new()),
+                ("the same listing again", _) => (Vec::new(), vec![(at, Act::More(Tab::Files, k))]),
+                _ => (Vec::new(), Vec::new()),
+            };
+            assert_eq!((shot.presses, shot.contexts), kept, "{what}, {button:?}");
+        }
+    }
+}
+
+/// A row stays lit in the pass that presses one of its verbs, its verbs
+/// drawn, so the press is the verb's: play now, add next, add to the end or
+/// the sheet of the entry on the row. egui hovers the verb alone, and a row
+/// lit by that alone would drop its verbs in the very pass that presses one.
+/// Guards a verb's press that was nobody's.
+#[test]
+fn a_row_stays_lit_while_its_verb_takes_the_press() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let listed = Listed::main();
+    for j in 0..4 {
+        let at = verb_at(8, j).center();
+        let _ = rig.rest(&listed.view(), at);
+        let shot = rig.pass(&listed.view(), vec![button(at, true)]);
+        assert_eq!(shot.presses, [(at, verb_act(j, 8))], "verb {j}: its press");
+        assert_eq!(shot.fills(pal.raised), [row_box(8)], "verb {j}: the row raised as it is pressed");
+        assert_eq!(listed_verbs(&shot).len(), 4, "verb {j}: its verbs drawn");
+        let _ = rig.pass(&listed.view(), vec![button(at, false)]);
+    }
+}
+
+/// Rows are kept by their slots on view, never by their entries. After a
+/// notch of the wheel with the pointer still, the pass that shows the new
+/// view lights the row now under the pointer, its verbs among them, and a
+/// press in the pass of a notch is of the entry that was there. egui finds
+/// what is under the pointer from the last pass's ids: kept by its entry,
+/// the hover would go with the entry that moved away. Guards the hover on
+/// the entry that scrolled off.
+#[test]
+fn slot_ids_light_the_row_now_under_a_still_pointer_after_a_wheel_notch() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let mut listed = Listed::of(tracks(40));
+    let queue = verb_at(2, 2);
+    for (at, on_verb) in [(on_row(2), false), (queue.center(), true)] {
+        listed.first = 0;
+        assert_eq!(rig.rest(&listed.view(), at).text("Track 02").font, strong(13.0), "on its verb {on_verb}");
+        for notch in 1..=3 {
+            listed.first = notch;
+            let shot = rig.pass(&listed.view(), Vec::new());
+            assert_eq!(shot.fills(pal.raised), [row_box(2)], "on its verb {on_verb}, notch {notch}: the slot under the pointer");
+            let lit: Vec<String> = shot.texts().into_iter().filter(|d| d.font == strong(13.0)).map(|d| d.words).collect();
+            assert_eq!(lit, [format!("Track {:02}", 2 + notch)], "on its verb {on_verb}, notch {notch}: the entry there now");
+            let ink = if on_verb { pal.text } else { pal.dim };
+            let mark = shot.inked_in(queue);
+            assert!(!mark.is_empty() && mark.iter().all(|(.., i)| *i == ink) && shot.hand(), "on its verb {on_verb}, notch {notch}: {mark:?}");
+        }
+        listed.first = 4;
+        let shot = rig.pass(&listed.view(), vec![button(at, true)]);
+        let act = if on_verb { verb_act(2, 5) } else { Act::PaneRow(List::Files, 5, RowVerb::Open) };
+        assert_eq!(shot.presses, [(at, act)], "on its verb {on_verb}: a press in the pass of a notch, of the entry that was there");
+        let _ = rig.pass(&listed.view(), vec![button(at, false)]);
+    }
+}
+
+/// What comes up under a still pointer asks for the pass that lights it:
+/// egui lights only what its last pass laid out. A row's verbs under a
+/// pointer that came onto them in one move, the thumb as the list comes to
+/// overflow under it, the clear as the filter opens, the chip as it is kept,
+/// the door's word as its line comes. The pass after lights it and begins
+/// its dwell. Where nothing came up under the pointer, nothing is owed.
+/// Guards a control left dim until the next move.
+#[test]
+fn what_comes_up_under_a_still_pointer_lights_at_once() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let listed = Listed::main();
+    let queue = verb_at(8, 2);
+    let _ = rig.rest(&listed.view(), AWAY);
+    assert!(rig.pass(&listed.view(), vec![moved(queue.center())]).fresh, "a row's verbs");
+    let shot = rig.pass(&listed.view(), Vec::new());
+    assert!(!shot.fresh && shot.inked_in(queue).iter().all(|(.., ink)| *ink == pal.text), "lit on the next pass");
+    assert_eq!(shot.out.wake, Some(crate::kit::TIP_DELAY), "its dwell begun");
+    let shot = rig.rest(&listed.view(), on_row(3));
+    assert!(!shot.fresh && shot.out.wake.is_none(), "on a name, nothing owed");
+
+    let mut listed = Listed::of(tracks(11));
+    let at = pos2(509.0, row(5).center());
+    assert!(thumbs(&rig.rest(&listed.view(), at), &pal).is_empty(), "no thumb");
+    listed.entries = tracks(40);
+    assert!(rig.pass(&listed.view(), Vec::new()).fresh, "the thumb as the list comes to overflow");
+    let shot = rig.pass(&listed.view(), Vec::new());
+    assert!(!shot.fresh && thumbs(&shot, &pal).iter().all(|(_, ink)| *ink == pal.dim), "lit on the next pass");
+
+    let words = |lines: Lines| -> Lines { Lines { filter: "cassini".into(), ..lines } };
+    let main = Lines::main();
+    let after = AFTER_BACK + rig.crumb_width(&main.path) + 24.0;
+    let steps = [
+        ("the clear", pos2(END - 12.0, 64.0), main.clone(), Lines { live: true, ..main.clone() }),
+        ("the chip", pos2(LEFT + 40.0, 64.0), words(Lines { live: true, ..main.clone() }), words(main.clone())),
+        ("the door's word", pos2(after + 4.0, ONE.center()), Lines { door: None, ..main.clone() }, main.clone()),
+    ];
+    for (what, at, before, then) in steps {
+        let _ = rig.rest(&before.view(), at);
+        assert!(rig.pass(&then.view(), Vec::new()).fresh, "{what}");
+        assert!(rig.pass(&then.view(), Vec::new()).hand(), "{what}: lit on the next pass");
+    }
+}
+
+/// The thumb stands beside the rows while the list overflows: the quiet dim
+/// at rest, the dim under the pointer, the accent held, with the hand. A
+/// press on its track beside it brings the view there as the press's act;
+/// a press on it takes hold of it and asks nothing; held, it moves the view
+/// by whole rows as the hand moves, told only where the row at the top would
+/// change, and no row lights under the hand; held still, it asks nothing.
+/// Guards the player drawing again every 10 ms, and a thumb in one look.
+#[test]
+fn the_thumb_jumps_takes_and_drags_files_by_whole_rows_and_held_still_asks_nothing() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let mut listed = Listed::of(tracks(40));
+    let rest = pal.dim.gamma_multiply(studio::THUMB_REST);
+    let thumb = |shot: &Shot| match thumbs(shot, &pal)[..] {
+        [one] => one,
+        ref many => panic!("one thumb: {many:?}"),
+    };
+    let (at_rest, ink) = thumb(&rig.rest(&listed.view(), AWAY));
+    assert!(ink == rest && near(at_rest.min.y, 80.0) && near(at_rest.min.x, 506.0), "at rest, at the top: {at_rest:?}");
+    let track = |y: f32| pos2(509.0, y);
+    let hot = rig.rest(&listed.view(), track(390.0));
+    assert_eq!(thumb(&hot).1, pal.dim, "the dim under the pointer");
+
+    let shot = rig.pass(&listed.view(), vec![button(track(390.0), true)]);
+    let first = match shot.presses[..] {
+        [(at, Act::ScrollTo(List::Files, first))] if at == track(390.0) => first,
+        ref other => panic!("a press on the track: {other:?}"),
+    };
+    assert!(first > 0 && shot.plain.is_empty(), "the view brought there: {first}");
+    listed.first = first;
+    let held = rig.pass(&listed.view(), Vec::new());
+    assert!(thumb(&held).1 == pal.accent && held.hand() && held.plain.is_empty(), "held still: in the accent, with the hand, asking nothing");
+    let _ = rig.pass(&listed.view(), vec![button(track(390.0), false)]);
+
+    listed.first = 0;
+    let grip = thumb(&rig.rest(&listed.view(), AWAY)).0.center();
+    let _ = rig.rest(&listed.view(), grip);
+    let shot = rig.pass(&listed.view(), vec![button(grip, true)]);
+    assert!(shot.presses.is_empty() && shot.plain.is_empty(), "a press on the thumb takes hold of it");
+    let mut told = Vec::new();
+    for y in [grip.y + 40.0, grip.y + 41.0, grip.y + 120.0, 900.0, 900.0] {
+        let shot = rig.pass(&listed.view(), vec![moved(pos2(300.0, y))]);
+        match shot.plain[..] {
+            [] => {}
+            [Act::ScrollTo(List::Files, first)] => {
+                assert_ne!(first, listed.first, "only to another row");
+                listed.first = first;
+                told.push(first);
+            }
+            ref other => panic!("{other:?}"),
+        }
+        assert!(shot.fills(pal.raised).is_empty() && listed_verbs(&shot).is_empty(), "at {y}: no row lights under it");
+        assert!(rig.pass(&listed.view(), Vec::new()).plain.is_empty(), "at {y}: held still, nothing");
+    }
+    assert!(told.len() >= 2 && told.windows(2).all(|w| w[0] < w[1]) && told.last() == Some(&24), "down by whole rows to the last view: {told:?}");
+    let _ = rig.pass(&listed.view(), vec![button(pos2(300.0, 900.0), false)]);
+}
+
+/// Names in kana, hanzi or hangul, in every script the system has a face
+/// for, stand on the UI face's baseline on their row, as the Latin letters
+/// after them show, at rest, playing and under the pointer, and their ink
+/// stays inside the row. On its fallback face's own baseline such a name
+/// stood a point or more under the length beside it. A script with no face
+/// here is skipped.
+#[test]
+fn kana_hanzi_and_hangul_names_stand_on_the_rows_baseline() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    let baseline = rig.baseline(row(1));
+    for script in ["日本語の歌", "中文歌曲", "한국어노래"] {
+        if !rig.ruler.fonts_mut(|fonts| fonts.has_glyphs(&body(13.0), script)) {
+            continue;
+        }
+        let name = format!("{script} Vela");
+        let mut listed = Listed::of(vec![track("Vela", 252.0), track(&name, 252.0)]);
+        for (playing, at, what) in [(false, AWAY, "at rest"), (true, AWAY, "playing"), (false, on_row(1), "under the pointer")] {
+            listed.playing = playing.then(|| format!("music/Vela/Cassini/{name}"));
+            let drawn = rig.rest(&listed.view(), at).text(&name);
+            assert!(near(drawn.baseline, baseline), "{name:?} {what}: on {baseline}: {}", drawn.baseline);
+            assert!(row(1).contains(drawn.inked.min.y) && row(1).contains(drawn.inked.max.y), "{name:?} {what}: its ink {:?} in its row", drawn.inked);
+        }
+    }
+}
+
+/// A filter that leaves only the way out says so in the room too (Q-S2-3):
+/// below a library's root a filter that matches nothing leaves `..` alone on
+/// the first row, typing or kept, and the room's view says nothing matched;
+/// the empty words stand dim at the room's left on the row under it, 100 to
+/// 120 at 800×480, on that row's baseline, and line one counts none of
+/// them. A filter that matches says nothing of the kind. At a root, with no
+/// `..`, nothing is left, and the view is the empty list's. Guards a lone
+/// `..` read as a list.
+#[test]
+fn a_filter_that_leaves_only_the_way_out_says_nothing_matched_in_the_room() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let empty = t!("gui.files.empty").to_string();
+    let mut rig = Rig::new();
+    let mut gui = frame_gui(0);
+    gui.app.path = "music/Vela".into();
+    let below = vec![Entry::Parent, folder("Ambient"), track("Night Drive", 252.0)];
+    let listed = |gui: &mut Gui, entries: &[Entry], filter: &str, typing: bool| {
+        gui.app.files.set(entries.to_vec());
+        gui.app.files.apply_filter(filter.into());
+        gui.app.filtering = typing;
+        drawn(gui);
+    };
+    for typing in [true, false] {
+        listed(&mut gui, &below, "zzz", typing);
+        let view = room(&gui);
+        assert!(matches!(&view.body, Body::Rows(rows) if rows.nothing_matched && rows.entries.len() == 1), "typing {typing}: `..` alone");
+        let count = view.head.as_ref().and_then(|head| head.count.clone()).unwrap_or_default();
+        assert!(count.starts_with("0 "), "typing {typing}: none counted: {count:?}");
+        let shot = rig.pass(&view, Vec::new());
+        assert!(row(0).contains(shot.text("..").rect.center().y), "typing {typing}: `..` on the first row");
+        let words = shot.text(&empty);
+        assert!(near(words.rect.min.x, LEFT) && words.ink == pal.dim && words.font == body(13.0), "typing {typing}: {words:?}");
+        assert!(near(words.baseline, rig.baseline(row(1))), "typing {typing}: on the second row's baseline: {words:?}");
+    }
+
+    listed(&mut gui, &below, "night", false);
+    let view = room(&gui);
+    assert!(matches!(&view.body, Body::Rows(rows) if !rows.nothing_matched), "a filter that matches");
+    assert!(!rig.pass(&view, Vec::new()).has(&empty), "says nothing of the kind");
+
+    listed(&mut gui, &below[1..], "zzz", false);
+    let view = room(&gui);
+    assert!(matches!(view.body, Body::Empty), "at a root nothing is left");
+    assert!(rig.pass(&view, Vec::new()).line(row(1)).is_empty(), "and nothing stands under the first row");
 }
