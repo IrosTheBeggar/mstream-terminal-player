@@ -1482,7 +1482,7 @@ pub(crate) mod tests {
         // The word stands where it stood, at rest and dead (Q-S2-6).
         let word = at(&rows, "add from YouTube");
         assert_eq!((word.x, word.y, b[(word.x, word.y)].fg), (45, 2, th().accent), "the word stands, at rest");
-        assert_ne!(gui.ui.hit(word), Some(here(HereAct::Open)), "and takes no press");
+        assert_eq!(door_spot(&gui).map(|spot| spot.act), Some(None), "and takes no press");
         // The band clears the room's width on the window's rows.
         for y in 6..=13 {
             for x in [17, 18, 95, 96] {
