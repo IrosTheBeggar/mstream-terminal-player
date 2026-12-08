@@ -17,6 +17,9 @@
 //! the crumb from its left, then the word; on the plain line the crumb
 //! alone; on line two the verbs from the tail. What lights under the
 //! pointer is measured in the semibold it lights in, so nothing moves then.
+//! Under them stand the rows on view, or what the room says with none,
+//! where the Rows board puts it: a folder listing, an empty one, or no
+//! session (what every room says then, `servers::disconnected_view`).
 //!
 //! The model's list is the only scroll. The room's slot in the cells' draw
 //! order windows Files' list once a frame by the rows this geometry holds
@@ -123,6 +126,13 @@ const ROW_VERBS: usize = 4;
 /// cuts its own a little sooner (D-S2-12).
 const LONGEST: &str = "99:59";
 
+/// What the room says with no session, under the top of its first row
+/// (Rows.dc.html:118-120): its line, the hint under it, each 20 points
+/// tall, and the tall primary (D-S2-24).
+const STATE_LINE: f32 = 24.0;
+const STATE_HINT: f32 = 48.0;
+const STATE_BUTTON: f32 = 76.0;
+
 /// The filter on line two in the field's look: words of 13, the magnifier
 /// 9 in (the edge and 8), the words and an empty field's caret 27 in. The
 /// open field keeps its clear's room at its right (RoomHead.dc.html:97-101).
@@ -167,7 +177,6 @@ pub(crate) struct Controls<'a> {
 }
 
 /// What stands under the two lines.
-#[allow(dead_code)] // used from commit 17
 pub(crate) enum Body<'a> {
     /// No session: what every room says then (`servers::disconnected_view`).
     Disconnected(servers::Disconnected),
@@ -271,9 +280,8 @@ pub(crate) fn geom(cells: Cells, part: Rect) -> Geom {
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
 /// the ground the part was laid on (`chrome::part_ui`): line one, line two
-/// while a session is up, and the rows on view. What it says with no list is
-/// still to draw; until it is, the window keeps the cells' Files
-/// (`middle::ROOM_ON`).
+/// while a session is up, and under them the rows on view, or what the room
+/// says with none: a folder listing, an empty one, or no session.
 pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &FilesCx) -> FilesShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part), out: FilesShown::default() };
     match &view.head {
@@ -283,8 +291,11 @@ pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &FilesCx) -> FilesShown {
     if let Some(controls) = &view.controls {
         pen.controls(controls);
     }
-    if let Body::Rows(rows) = &view.body {
-        pen.rows(rows, view.head.as_ref().map_or("", |head| head.path));
+    match &view.body {
+        Body::Rows(rows) => pen.rows(rows, view.head.as_ref().map_or("", |head| head.path)),
+        Body::Listing => pen.listing(),
+        Body::Empty => pen.empty(),
+        Body::Disconnected(state) => pen.disconnected(state),
     }
     pen.out
 }
@@ -882,13 +893,84 @@ impl Pen<'_> {
     /// `..`: a filter left only the way out of the folder, which alone would
     /// read as a list (Q-S2-3). Where the room holds one row, nowhere.
     fn nothing_matched(&self) {
-        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
-        if at.fit < 2 {
-            return;
+        if let Some(line) = self.row_line(1) {
+            self.words_on(line, &t!("gui.files.empty"), self.cx.pal.dim);
         }
-        let line = Rangef::new(at.rows.min.y + ROW_H, at.rows.min.y + 2.0 * ROW_H);
+    }
+
+    /// While a folder lists, on the first row's line: the kit's searching
+    /// shape, ten unlit segments at the room's left, and "listing…" in the
+    /// accent after them, cut 8 in from the room's right (Rows.dc.html:139).
+    fn listing(&self) {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        if let Some(line) = self.row_line(0) {
+            let mid = studio::caps_mid(ui, line, &body(WORDS));
+            studio::searching_at(ui, pos2(at.left, mid), &t!("busy.listing"), at.right - IN - at.left, pal);
+        }
+    }
+
+    /// A folder with nothing to show: the empty words, dim, on the first
+    /// row's line (Rows.dc.html:153).
+    fn empty(&self) {
+        if let Some(line) = self.row_line(0) {
+            self.words_on(line, &t!("gui.files.empty"), self.cx.pal.dim);
+        }
+    }
+
+    /// What the room says while no session is up, where the Rows board
+    /// puts it, a row higher than the cells (D-S2-24): "reaching…" in the
+    /// accent while a connect is out; the server that would not answer in
+    /// the gold, led by "! ", its hint dim under it, and Try again; with no
+    /// server saved, the words saying so, dim, and Add a server, the way in.
+    fn disconnected(&mut self, state: &servers::Disconnected) {
+        let pal = self.cx.pal;
+        let said = self.state_line(STATE_LINE);
+        match state {
+            servers::Disconnected::Reaching => self.words_on(said, &t!("busy.reaching"), pal.accent),
+            servers::Disconnected::Offline { line, hint } => {
+                self.words_on(said, line, pal.gold);
+                self.words_on(self.state_line(STATE_HINT), hint, pal.dim);
+                self.tall(&t!("gui.srv.retry"), "library-files-retry", Act::SrvRetry);
+            }
+            servers::Disconnected::NoServer { line } => {
+                self.words_on(said, line, pal.dim);
+                self.tall(&t!("gui.srv.add"), "library-files-add", Act::SrvAdd);
+            }
+        }
+    }
+
+    /// The kit's tall primary at the room's left, 76 under the top of its
+    /// first row, as wide as its words want and no wider than the room
+    /// less 8: its frame and its capitals in the accent, the hot accent and
+    /// the hand under the pointer. A press does `act`. No tooltip: its words
+    /// say it.
+    fn tall(&mut self, label: &str, id: &str, act: Act) {
+        let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
+        let w = studio::tall_button_width(ui, label, true).min(at.right - IN - at.left);
+        let rect = egui::Rect::from_min_size(pos2(at.left, at.top + STATE_BUTTON), vec2(w, studio::TALL_H));
+        let response = self.control(rect, Id::new(id), act);
+        let hot = self.cx.gate.hot(response.as_ref());
+        studio::tall_button_look(ui, rect, label, true, hot, pal);
+    }
+
+    /// Row `k`'s line, 20 points from the rows' top down; none where the
+    /// room does not hold that row.
+    fn row_line(&self, k: usize) -> Option<Rangef> {
+        let top = self.at.rows.min.y + ROW_H * k as f32;
+        (k < self.at.fit).then(|| Rangef::new(top, top + ROW_H))
+    }
+
+    /// The 20-point line `down` under the top of the room's first row.
+    fn state_line(&self, down: f32) -> Rangef {
+        Rangef::new(self.at.top + down, self.at.top + down + ROW_H)
+    }
+
+    /// `words` in `ink` at the room's left on `line`, their capitals on its
+    /// middle, cut with an ellipsis 8 in from the room's right.
+    fn words_on(&self, line: Rangef, words: &str, ink: Color32) {
+        let (ui, at) = (self.ui, self.at);
         let mid = studio::caps_mid(ui, line, &body(WORDS));
-        studio::text(ui, pos2(at.left, mid), &t!("gui.files.empty"), body(WORDS), pal.dim, at.right - IN - at.left, Align2::LEFT_CENTER);
+        studio::text(ui, pos2(at.left, mid), words, body(WORDS), ink, at.right - IN - at.left, Align2::LEFT_CENTER);
     }
 
     /// A control of the room's in `rect`, which does `act`: sensed where some

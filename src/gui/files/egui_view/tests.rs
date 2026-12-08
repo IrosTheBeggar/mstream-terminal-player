@@ -132,7 +132,8 @@ impl Lines {
         Lines { path: path.into(), door, ..Lines::main() }
     }
 
-    /// What the face draws from: these lines, over a body it does not draw.
+    /// What the face draws from: these lines, over an empty folder, whose
+    /// words stand on the first row's line, clear of both.
     fn view(&self) -> FilesView<'_> {
         let head = Head { back: self.back, path: &self.path, count: self.count.clone(), door: self.door.clone() };
         let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, composition: &self.composition };
@@ -1662,8 +1663,9 @@ fn slot_ids_light_the_row_now_under_a_still_pointer_after_a_wheel_notch() {
 /// egui lights only what its last pass laid out. A row's verbs under a
 /// pointer that came onto them in one move, the thumb as the list comes to
 /// overflow under it, the clear as the filter opens, the chip as it is kept,
-/// the door's word as its line comes. The pass after lights it and begins
-/// its dwell. Where nothing came up under the pointer, nothing is owed.
+/// the door's word as its line comes, Try again as a connect fails. The
+/// pass after lights it and begins its dwell. Where nothing came up under
+/// the pointer, nothing is owed.
 /// Guards a control left dim until the next move.
 #[test]
 fn what_comes_up_under_a_still_pointer_lights_at_once() {
@@ -1701,6 +1703,12 @@ fn what_comes_up_under_a_still_pointer_lights_at_once() {
         assert!(rig.pass(&then.view(), Vec::new()).fresh, "{what}");
         assert!(rig.pass(&then.view(), Vec::new()).hand(), "{what}: lit on the next pass");
     }
+
+    let reaching = disconnected(servers::Disconnected::Reaching);
+    let offline = disconnected(servers::Disconnected::Offline { line: "! offline".into(), hint: "Try again.".into() });
+    let _ = rig.rest(&reaching, pos2(LEFT + 30.0, 130.0));
+    assert!(rig.pass(&offline, Vec::new()).fresh, "Try again, as the connect fails");
+    assert!(rig.pass(&offline, Vec::new()).hand(), "Try again: lit on the next pass");
 }
 
 /// The thumb stands beside the rows while the list overflows: the quiet dim
@@ -1833,4 +1841,101 @@ fn a_filter_that_leaves_only_the_way_out_says_nothing_matched_in_the_room() {
     let view = room(&gui);
     assert!(matches!(view.body, Body::Empty), "at a root nothing is left");
     assert!(rig.pass(&view, Vec::new()).line(row(1)).is_empty(), "and nothing stands under the first row");
+}
+
+// ── With no list ───────────────────────────────────────────────────────────
+
+/// The room with no session: "Files" alone on line one, no line two, and
+/// what a room says then under them.
+fn disconnected(state: servers::Disconnected) -> FilesView<'static> {
+    FilesView { head: None, controls: None, body: Body::Disconnected(state) }
+}
+
+/// What the room says with no list stands where the Rows board puts it. A
+/// folder listing, under the head: the searching shape's ten unlit segments
+/// 5 by 10, 2 apart, at the room's left on the first row's line, 80 to 100
+/// at 800×480, and "listing…" in the accent 10 after them. An empty folder:
+/// the empty words, dim, there. With no session line one is "Files" alone,
+/// dim, and there is no line two. A connect out: "reaching the server…" in
+/// the accent on 56 to 76. A server that would not answer: its line in the
+/// gold, led by "! ", there, and the hint, dim, on 80 to 100, each cut with
+/// an ellipsis 8 in from the room's right; then Try again, the kit's tall
+/// primary, at the room's left from 108 to 152, as wide as its words want,
+/// its frame in the accent, in the hot accent with the hand under the
+/// pointer, no tooltip, and a press on it asks for the server again. None
+/// saved: the words saying so, dim, cut where the room is short of them,
+/// and Add a server, whose press opens the form. Guards a state drawn a row
+/// low as the cells' are, and a long hint run into the thumb's column.
+#[test]
+fn listing_empty_and_disconnected_say_so_where_the_boards_put_them() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let first = rig.baseline(row(0));
+    let main = Lines::main();
+
+    let shot = rig.pass(&FilesView { body: Body::Listing, ..main.view() }, Vec::new());
+    let words = shot.text(&t!("busy.listing"));
+    assert!(near(words.rect.min.x, LEFT + 78.0) && words.ink == pal.accent && near(words.baseline, first), "listing: {words:?}");
+    let segments = shot.fills(pal.unlit);
+    assert!(segments.iter().all(|rect| near(rect.width(), 5.0) && row(0).contains(rect.min.y) && row(0).contains(rect.max.y)), "{segments:?}");
+    let mut columns: Vec<f32> = segments.iter().map(|rect| rect.min.x).collect();
+    columns.sort_by(f32::total_cmp);
+    columns.dedup_by(|a, b| near(*a, *b));
+    let apart: Vec<f32> = (0..10).map(|k| LEFT + 7.0 * k as f32).collect();
+    assert!(columns.len() == 10 && columns.iter().zip(&apart).all(|(x, at)| near(*x, *at)), "ten segments, 2 apart: {columns:?}");
+    assert!(shot.has("10 items") && shot.spot(&Act::BarFilter).is_some(), "under the head");
+
+    let shot = rig.pass(&main.view(), Vec::new());
+    let empty = shot.text(&t!("gui.files.empty"));
+    assert!(near(empty.rect.min.x, LEFT) && empty.ink == pal.dim && empty.font == body(13.0) && near(empty.baseline, first), "{empty:?}");
+    assert!(shot.has("10 items") && shot.spot(&Act::BarFilter).is_some(), "under the head");
+
+    let (said, under) = (rig.baseline(Rangef::new(56.0, 76.0)), rig.baseline(Rangef::new(80.0, 100.0)));
+    let shot = rig.pass(&disconnected(servers::Disconnected::Reaching), Vec::new());
+    let files = shot.text(&t!("gui.nav.files"));
+    assert!(near(files.rect.min.x, LEFT) && files.ink == pal.dim && near(files.baseline, rig.baseline(ONE)), "\"Files\" alone, dim: {files:?}");
+    assert_eq!(shot.line(ONE).len(), 1, "and nothing else on line one");
+    let field = shot.outlined(Stroke::new(1.0, pal.edge_strong));
+    assert!(shot.out.spots.is_empty() && field.is_empty(), "no line two: {:?} {field:?}", shot.out.spots);
+    let reaching = shot.text(&t!("busy.reaching"));
+    assert!(near(reaching.rect.min.x, LEFT) && reaching.ink == pal.accent && near(reaching.baseline, said), "{reaching:?}");
+
+    let server = format!("http://{}.local:3000", "a-server-with-a-long-name".repeat(3));
+    let line = format!("! {}", t!("gui.srv.offline", server = server));
+    let hint = format!("{} {}", t!("gui.srv.offline_hint"), "It may be asleep, or its address may have changed.".repeat(2));
+    let offline = disconnected(servers::Disconnected::Offline { line: line.clone(), hint: hint.clone() });
+    let shot = rig.rest(&offline, AWAY);
+    let (gold, dim) = (shot.text(&line), shot.text(&hint));
+    assert!(near(gold.rect.min.x, LEFT) && gold.ink == pal.gold && near(gold.baseline, said), "the line in the gold: {gold:?}");
+    assert!(near(dim.rect.min.x, LEFT) && dim.ink == pal.dim && near(dim.baseline, under), "the hint dim under it: {dim:?}");
+    for cut in [&gold, &dim] {
+        assert!(cut.cut && cut.rect.max.x <= END + 0.01, "cut 8 in from the right: {cut:?}");
+    }
+    let tall = |rig: &Rig, label: &str| {
+        let w = rig.measure(|ui| studio::tall_button_width(ui, label, true));
+        egui::Rect::from_min_size(pos2(LEFT, 108.0), egui::vec2(w, studio::TALL_H))
+    };
+    let retry = tall(&rig, &t!("gui.srv.retry"));
+    assert!(shot.spot(&Act::SrvRetry).is_some_and(|spot| same(spot, retry)), "Try again at {retry:?}: {:?}", shot.out.spots);
+    let frame = shot.outlined(Stroke::new(1.0, pal.accent));
+    assert!(matches!(frame[..], [rect] if same(rect, retry)), "its frame in the accent: {frame:?}");
+    assert!(shot.has(&t!("gui.srv.retry").to_uppercase()), "its words in capitals");
+    let hot = rig.rest(&offline, retry.center());
+    let lit = hot.outlined(Stroke::new(1.0, pal.accent_hot));
+    assert!(matches!(lit[..], [rect] if same(rect, retry)) && hot.hand(), "the hot accent and the hand: {lit:?}");
+    rig.dwell();
+    let still = rig.pass(&offline, Vec::new());
+    assert!(still.out.tip.is_none() && still.out.wake.is_none(), "no tooltip");
+    assert_eq!(rig.press(&offline, retry.center()).presses, [(retry.center(), Act::SrvRetry)], "a press asks for the server again");
+
+    let none = t!("gui.no_server").to_string();
+    let saved = disconnected(servers::Disconnected::NoServer { line: none.clone() });
+    let shot = rig.rest(&saved, AWAY);
+    let words = shot.text(&none);
+    assert!(near(words.rect.min.x, LEFT) && words.ink == pal.dim && near(words.baseline, said), "{words:?}");
+    assert!(words.rect.max.x <= END + 0.01 && words.cut == (rig.width(&none, body(13.0)) > END - LEFT), "cut where the room is short: {words:?}");
+    let add = tall(&rig, &t!("gui.srv.add"));
+    assert!(shot.spot(&Act::SrvAdd).is_some_and(|spot| same(spot, add)), "Add a server at {add:?}: {:?}", shot.out.spots);
+    assert_eq!(rig.press(&saved, add.center()).presses, [(add.center(), Act::SrvAdd)], "a press opens the form");
 }
