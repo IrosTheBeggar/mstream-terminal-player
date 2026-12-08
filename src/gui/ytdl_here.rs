@@ -15,7 +15,7 @@
 //! library ]` past the folder itself — at the bottom right. It closes
 //! once the server starts the job; a refusal stays inside.
 //!
-//! The door is drawn by [`draw_line`], one hook in `draw_files_bar`, so
+//! The door is drawn by [`draw_line`], one hook in `files::draw_bar`, so
 //! the browse bar's own line one is untouched where the door is absent: at
 //! a library root, on a peer, under the gates (hidden, never greyed),
 //! while a window or the filter has the keys.
