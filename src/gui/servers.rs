@@ -1436,8 +1436,9 @@ pub(crate) enum Disconnected {
     /// A connect is out: "reaching…" (`busy.reaching`), in the accent.
     Reaching,
     /// A server is named and does not answer: the line naming it
-    /// (`gui.srv.offline`) in the gold, the hint under it, dim, and Try
-    /// again (`gui.srv.retry`, `Act::SrvRetry`).
+    /// (`gui.srv.offline`) in the gold, led by "! " as every gold line is,
+    /// the hint under it, dim, and Try again (`gui.srv.retry`,
+    /// `Act::SrvRetry`).
     Offline { line: String, hint: String },
     /// None is named: the line saying so (`gui.no_server`), dim, and Add a
     /// server (`gui.srv.add`, `Act::SrvAdd`), the way in.
@@ -1455,7 +1456,9 @@ pub(crate) fn disconnected_view(gui: &Gui) -> Disconnected {
     if named {
         let server = gui.app.server_display();
         Disconnected::Offline {
-            line: t!("gui.srv.offline", server = server).to_string(),
+            // Every gold line leads with "! " (the 2026-12-01 ruling); it is
+            // put here, in the one view, so neither face adds its own.
+            line: format!("! {}", t!("gui.srv.offline", server = server)),
             hint: t!("gui.srv.offline_hint").to_string(),
         }
     } else {
@@ -2622,7 +2625,10 @@ mod tests {
             rows[0].char_indices().position(|(i, _)| rows[0][i..].starts_with("office.local")).unwrap();
         assert_eq!(gui.ui.hit(Position { x: label_x as u16, y: 0 }), Some(Act::SrvMenu));
         let all = rows.join("\n");
-        assert!(all.contains("office.local:3000 is offline"), "the room names it:\n{all}");
+        assert!(
+            all.contains("! http://office.local:3000 is offline"),
+            "the room names it, after a gold line's \"! \":\n{all}"
+        );
         assert!(all.contains("Try again"), "and offers another go:\n{all}");
 
         // The transport is live: Next plays the queue's row from ITS server.
@@ -2649,12 +2655,13 @@ mod tests {
     }
 
     /// One view for both faces: what a room says while no session is up —
-    /// "reaching…"; a named server offline, its hint and Try again; no
-    /// server and Add a server — is `disconnected_view`'s, word for word,
-    /// and every room that says it draws that view in cells at its own gap
-    /// under the room's top: the line in its ink, the hint dim under it,
-    /// the tall button three rows down with its press. Guards the two faces
-    /// wording a dead session apart.
+    /// "reaching…"; a named server offline, led by the gold line's "! ",
+    /// its hint and Try again; no server and Add a server — is
+    /// `disconnected_view`'s, word for word, and every room that says it
+    /// draws that view in cells at its own gap under the room's top: the
+    /// line in its ink, the hint dim under it, the tall button three rows
+    /// down with its press. Guards the two faces wording a dead session
+    /// apart, and a face that leads the gold line with nothing.
     #[test]
     fn the_disconnected_words_are_one_view_for_both_faces() {
         let _en = english();
@@ -2677,7 +2684,7 @@ mod tests {
         let alone = || Gui::new(Config::default(), false, App::new(None, None, None));
         assert_eq!(disconnected_view(&reaching()), Disconnected::Reaching);
         let named = Disconnected::Offline {
-            line: "http://attic.local:3000 is offline \u{2014} couldn't connect".into(),
+            line: "! http://attic.local:3000 is offline \u{2014} couldn't connect".into(),
             hint: "Try again, or pick another server.".into(),
         };
         assert_eq!(disconnected_view(&offline()), named);
