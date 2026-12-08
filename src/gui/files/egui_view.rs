@@ -873,7 +873,12 @@ impl Pen<'_> {
             Entry::Parent if !lit => pal.dim,
             _ => pal.text,
         };
-        studio::text(ui, pos2(from, mid), &studio::one_line(entry.label()), font, ink, end - from, Align2::LEFT_CENTER);
+        // egui cuts a line at the whole point nearest the width it is asked
+        // (its galley cache rounds it), and the figures' width leaves this
+        // room a fraction: the whole points under it keep the name 8 before
+        // its length in any face, never half a point nearer.
+        let room = (end - from).floor();
+        studio::text(ui, pos2(from, mid), &studio::one_line(entry.label()), font, ink, room, Align2::LEFT_CENTER);
         if verbs {
             self.row_verbs(look);
         } else if !time.is_empty() {
