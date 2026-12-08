@@ -351,11 +351,32 @@ fn seat(gui: &mut Gui, now: i64) -> bool {
 /// What the door's spot says: its own word, or the job this folder's
 /// window started, in one word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Spot {
+pub(crate) enum Spot {
     Door,
     Adding,
     Added,
     Failed,
+}
+
+/// The ink a spot's words wear: the accent for the door's word and a job
+/// under way, ok for a song that landed, gold for one that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpotTone {
+    Accent,
+    Ok,
+    Gold,
+}
+
+/// What the door's spot says, for either face to draw: its words (the "! "
+/// of a failure in them, the tick of an add not, each face drawing its own
+/// check), their ink, whether a tick leads them, and what a press on them
+/// does (the door's word and a failure only).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SpotWords {
+    pub words: String,
+    pub tone: SpotTone,
+    pub ticked: bool,
+    pub act: Option<Act>,
 }
 
 fn spot(gui: &Gui) -> Spot {
@@ -373,33 +394,41 @@ fn spot(gui: &Gui) -> Spot {
     }
 }
 
-/// The spot's word, its token, and what a click on it does: the door's
+/// The spot's words, their ink, and what a click on them does: the door's
 /// word opens the window, `! failed` the room, where its row is; the
 /// job's other words only say.
-fn spot_words(spot: Spot) -> (String, Style, Option<Act>) {
-    match spot {
-        Spot::Door => (t!("gui.ytdl.door").to_string(), accent(), Some(here(HereAct::Open))),
-        Spot::Adding => (t!("gui.ytdl.word.adding").to_string(), accent(), None),
-        Spot::Added => {
-            (format!("{} {}", keep::tick(), t!("gui.ytdl.word.added")), Style::default().fg(th().ok), None)
-        }
-        Spot::Failed => {
-            (format!("! {}", t!("gui.ytdl.word.failed")), Style::default().fg(th().gold), Some(yt(YtAct::List)))
-        }
-    }
+fn spot_words(spot: Spot) -> SpotWords {
+    let (words, tone, ticked, act) = match spot {
+        Spot::Door => (t!("gui.ytdl.door").to_string(), SpotTone::Accent, false, Some(here(HereAct::Open))),
+        Spot::Adding => (t!("gui.ytdl.word.adding").to_string(), SpotTone::Accent, false, None),
+        Spot::Added => (t!("gui.ytdl.word.added").to_string(), SpotTone::Ok, true, None),
+        Spot::Failed => (format!("! {}", t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List))),
+    };
+    SpotWords { words, tone, ticked, act }
+}
+
+/// The door's spot where the door works ([`door_live`]), for either face
+/// to draw on line one; None where it is absent.
+pub(crate) fn door_spot(gui: &Gui) -> Option<SpotWords> {
+    door_live(gui).then(|| spot_words(spot(gui)))
 }
 
 /// Line one of the Files bar with the door (F1, Row 2): back ◂, the crumb,
-/// the spot's word three cells after it, the count at the right. Short of
-/// room the count goes first, then the crumb clips from the left, then
-/// the word — `y` still works. False where the door is absent or gave
-/// way: the bar draws its own line one.
+/// the spot's word three cells after it ([`door_spot`]), the count at the
+/// right. Short of room the count goes first, then the crumb clips from
+/// the left, then the word — `y` still works. False where the door is
+/// absent or gave way: the bar draws its own line one.
 pub(super) fn draw_line(frame: &mut Frame, gui: &mut Gui, content: Rect) -> bool {
-    if !door_live(gui) {
+    let Some(SpotWords { words, tone, ticked, act }) = door_spot(gui) else {
         return false;
-    }
+    };
     let y = content.y;
-    let (word, style, act) = spot_words(spot(gui));
+    let word = if ticked { format!("{} {words}", keep::tick()) } else { words };
+    let style = match tone {
+        SpotTone::Accent => accent(),
+        SpotTone::Ok => Style::default().fg(th().ok),
+        SpotTone::Gold => Style::default().fg(th().gold),
+    };
     let count = super::bar_count(gui, super::discover::plural("gui.files.items", gui.app.files.counts().1 as u64));
     let count_x = super::right_at(content, &count);
     // The crumb starts past the back ◂ (a folder below a root has one).
@@ -1209,6 +1238,79 @@ pub(crate) mod tests {
         ytdl::poll(&mut gui);
         let rows = lines(&buffer(&mut gui, 100, 30));
         assert!(rows[2].contains("add from YouTube"), "seen in the room: the door's word again\n{}", rows[2]);
+    }
+
+    /// One view for both faces: wherever the door works, [`door_spot`] is
+    /// what the cells' line one draws — its words three cells after the
+    /// crumb, the tick before them where it says so, in its tone's ink, and
+    /// its press (or none) on each of their cells — through the door's own
+    /// word, `adding`, `✓ added` and `! failed`; the words carry a
+    /// failure's "! " but not an add's tick, which each face draws its own
+    /// way. Where the door is absent (a library root, a peer, the filter
+    /// taking text) there is no spot, and line one is the bar's own. Guards
+    /// the door saying one thing in each face.
+    #[test]
+    fn the_door_spot_is_one_view_for_both_faces() {
+        let _en = english();
+        // The view, held to what the cells drew from it at 80 cells.
+        fn drawn_as_its_view(gui: &mut Gui) -> SpotWords {
+            let spot = door_spot(gui).expect("the door works here");
+            let b = buffer(gui, 100, 30);
+            let word = if spot.ticked { format!("{} {}", keep::tick(), spot.words) } else { spot.words.clone() };
+            let crumb = format!("{} {} {}", t!("gui.nav.files"), super::super::forward_glyph(), gui.app.path);
+            let (x, w) = (17 + 2 + width(&crumb) as u16 + SPOT_GAP, width(&word) as u16);
+            let cells: String = (x..x + w).map(|c| b[(c, 2)].symbol()).collect();
+            assert_eq!(cells, word, "the view's words where the cells put the word:\n{}", lines(&b)[2]);
+            let ink = match spot.tone {
+                SpotTone::Accent => th().accent,
+                SpotTone::Ok => th().ok,
+                SpotTone::Gold => th().gold,
+            };
+            for c in x..x + w {
+                assert_eq!(b[(c, 2)].fg, ink, "{word:?} in its tone");
+                assert_eq!(gui.ui.hit(Position { x: c, y: 2 }), spot.act, "{word:?}'s press");
+            }
+            spot
+        }
+        let want = |words: String, tone, ticked, act| SpotWords { words, tone, ticked, act };
+
+        let mut gui = files_gui(1);
+        let door = want(t!("gui.ytdl.door").to_string(), SpotTone::Accent, false, Some(here(HereAct::Open)));
+        assert_eq!(drawn_as_its_view(&mut gui), door);
+        found_here(&mut gui, &[]);
+        key(&mut gui, KeyCode::Enter);
+        let mut reply = server("/Music/Daft Punk/", None);
+        serve(&mut gui, &mut reply);
+        let adding = want(t!("gui.ytdl.word.adding").to_string(), SpotTone::Accent, false, None);
+        assert_eq!(drawn_as_its_view(&mut gui), adding);
+        let mut reply = follow("/Music/Daft Punk/", Some("complete"), true);
+        serve(&mut gui, &mut reply);
+        land(&mut gui, listing(&[], &[("One_More_Time.mp3", 320.0)]));
+        let added = want(t!("gui.ytdl.word.added").to_string(), SpotTone::Ok, true, None);
+        assert_eq!(drawn_as_its_view(&mut gui), added);
+
+        let mut gui = files_gui(1);
+        found_here(&mut gui, &[]);
+        key(&mut gui, KeyCode::Enter);
+        let mut reply = server("/Music/Daft Punk/", Some("error"));
+        serve(&mut gui, &mut reply);
+        let failed = want(format!("! {}", t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List)));
+        assert_eq!(drawn_as_its_view(&mut gui), failed);
+
+        let absent = |gui: &mut Gui| {
+            assert_eq!(door_spot(gui), None);
+            let rows = lines(&buffer(gui, 100, 30));
+            assert!(!rows[2].contains(&*t!("gui.ytdl.door")), "the bar's own line one:\n{}", rows[2]);
+        };
+        let mut gui = files_gui(1);
+        gui.app.path = "Music".into();
+        absent(&mut gui);
+        let mut gui = files_gui(1);
+        gui.app.session.peer = Some(("Friend".into(), 7));
+        absent(&mut gui);
+        let mut gui = files_gui(1);
+        gui.act(Act::BarFilter);
+        absent(&mut gui);
     }
 
     // ── The window ─────────────────────────────────────────────────────────

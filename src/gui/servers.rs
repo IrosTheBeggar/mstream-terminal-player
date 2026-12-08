@@ -1428,30 +1428,64 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
 
-/// What a room shows while no session is up, `gap` rows under `content`'s
-/// top: "reaching…" while a connect is out; the server that would not
-/// answer, in words, with a way to try again — the selection stands and the
-/// header keeps the picker (contract clause 13); or, with no server at all,
-/// the way in. The queue's transport keeps working throughout (clause 11):
-/// its rows carry their own servers.
-pub(crate) fn draw_disconnected(frame: &mut Frame, gui: &mut Gui, content: Rect, gap: u16) {
-    let (x, y, width) = (content.x, content.y + gap, content.width as usize);
+/// What a room says while no session is up, for either face to draw: the
+/// cells' [`draw_disconnected`] draws it, and so will Files' egui face, in
+/// points.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Disconnected {
+    /// A connect is out: "reaching…" (`busy.reaching`), in the accent.
+    Reaching,
+    /// A server is named and does not answer: the line naming it
+    /// (`gui.srv.offline`) in the gold, the hint under it, dim, and Try
+    /// again (`gui.srv.retry`, `Act::SrvRetry`).
+    Offline { line: String, hint: String },
+    /// None is named: the line saying so (`gui.no_server`), dim, and Add a
+    /// server (`gui.srv.add`, `Act::SrvAdd`), the way in.
+    NoServer { line: String },
+}
+
+/// What a room says while no session is up, in the locale's words: the
+/// connect that is out, the named server that would not answer, or none
+/// named at all.
+pub(crate) fn disconnected_view(gui: &Gui) -> Disconnected {
     if gui.app.connecting {
-        put(frame, x, y, &super::bar::clip(&t!("busy.reaching"), width), accent());
-        return;
+        return Disconnected::Reaching;
     }
     let named = !gui.app.session.server_id.is_empty() || !gui.app.session.server.is_empty();
-    let at = Rect { x, y: y + 3, width: content.width, height: 3 };
     if named {
         let server = gui.app.server_display();
-        let line = t!("gui.srv.offline", server = server).to_string();
-        put(frame, x, y, &super::bar::clip(&line, width), Style::default().fg(th().gold));
-        put(frame, x, y + 1, &super::bar::clip(&t!("gui.srv.offline_hint"), width), dim());
-        crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.retry"), true, Act::SrvRetry);
+        Disconnected::Offline {
+            line: t!("gui.srv.offline", server = server).to_string(),
+            hint: t!("gui.srv.offline_hint").to_string(),
+        }
     } else {
-        put(frame, x, y, &super::bar::clip(&t!("gui.no_server"), width), dim());
-        // The way in, right where the absence is explained.
-        crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.add"), true, Act::SrvAdd);
+        Disconnected::NoServer { line: t!("gui.no_server").to_string() }
+    }
+}
+
+/// What a room shows while no session is up ([`disconnected_view`]), `gap`
+/// rows under `content`'s top: "reaching…" while a connect is out; the
+/// server that would not answer, in words, with a way to try again — the
+/// selection stands and the header keeps the picker (contract clause 13);
+/// or, with no server at all, the way in. The queue's transport keeps
+/// working throughout (clause 11): its rows carry their own servers.
+pub(crate) fn draw_disconnected(frame: &mut Frame, gui: &mut Gui, content: Rect, gap: u16) {
+    let (x, y, width) = (content.x, content.y + gap, content.width as usize);
+    let at = Rect { x, y: y + 3, width: content.width, height: 3 };
+    match disconnected_view(gui) {
+        Disconnected::Reaching => {
+            put(frame, x, y, &super::bar::clip(&t!("busy.reaching"), width), accent());
+        }
+        Disconnected::Offline { line, hint } => {
+            put(frame, x, y, &super::bar::clip(&line, width), Style::default().fg(th().gold));
+            put(frame, x, y + 1, &super::bar::clip(&hint, width), dim());
+            crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.retry"), true, Act::SrvRetry);
+        }
+        Disconnected::NoServer { line } => {
+            put(frame, x, y, &super::bar::clip(&line, width), dim());
+            // The way in, right where the absence is explained.
+            crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.add"), true, Act::SrvAdd);
+        }
     }
 }
 
@@ -2612,6 +2646,87 @@ mod tests {
         )));
         assert_eq!(gui.servers.switching.as_deref(), Some("http://office.local:3000"));
         assert!(gui.note.as_ref().is_some_and(|(text, _)| text.contains("office.local")));
+    }
+
+    /// One view for both faces: what a room says while no session is up —
+    /// "reaching…"; a named server offline, its hint and Try again; no
+    /// server and Add a server — is `disconnected_view`'s, word for word,
+    /// and every room that says it draws that view in cells at its own gap
+    /// under the room's top: the line in its ink, the hint dim under it,
+    /// the tall button three rows down with its press. Guards the two faces
+    /// wording a dead session apart.
+    #[test]
+    fn the_disconnected_words_are_one_view_for_both_faces() {
+        let _en = english();
+        use super::super::{
+            ALBUMS_NAV, ARTISTS_NAV, DISCOVER_NAV, FILES_NAV, GENRES_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV,
+            PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, SEARCH_NAV, SONIC_NAV, bar::clip,
+        };
+        use ratatui::layout::Position;
+        let reaching = || {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui.app.connecting = true;
+            gui
+        };
+        let offline = || {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui
+        };
+        let alone = || Gui::new(Config::default(), false, App::new(None, None, None));
+        assert_eq!(disconnected_view(&reaching()), Disconnected::Reaching);
+        let named = Disconnected::Offline {
+            line: "http://attic.local:3000 is offline \u{2014} couldn't connect".into(),
+            hint: "Try again, or pick another server.".into(),
+        };
+        assert_eq!(disconnected_view(&offline()), named);
+        let none = "no server saved \u{2014} run mstream-player setup, or: mstream-player gui --server <address>";
+        assert_eq!(disconnected_view(&alone()), Disconnected::NoServer { line: none.into() });
+
+        // Each room that says it, and how many rows under the room's top.
+        let rooms = [
+            (FILES_NAV, 2), (ALBUMS_NAV, 0), (ARTISTS_NAV, 0), (GENRES_NAV, 0), (RECENT_NAV, 0), (RATED_NAV, 0),
+            (LAST_PLAYED_NAV, 0), (MOST_PLAYED_NAV, 0), (SEARCH_NAV, 0), (DISCOVER_NAV, 2), (PEER_RECS_NAV, 2),
+            (PLAYLISTS_NAV, 2), (SONIC_NAV, 2),
+        ];
+        let states: [fn() -> Gui; 3] = [reaching, offline, alone];
+        for make in states {
+            for (room, gap) in rooms {
+                let mut gui = make();
+                gui.active = room;
+                let view = disconnected_view(&gui);
+                let case = format!("room {room}, {view:?}");
+                let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                terminal.draw(|frame| super::super::render(frame, &mut gui)).unwrap();
+                let b = terminal.backend().buffer();
+                let content = gui.room_rect();
+                let (x, y, width) = (content.x, content.y + gap, usize::from(content.width));
+                let row = |y: u16| (x..content.right()).map(|x| b[(x, y)].symbol()).collect::<String>();
+                let (line, ink, hint, button) = match view {
+                    Disconnected::Reaching => (t!("busy.reaching").to_string(), th().accent, None, None),
+                    Disconnected::Offline { line, hint } => {
+                        (line, th().gold, Some(hint), Some((t!("gui.srv.retry"), Act::SrvRetry)))
+                    }
+                    Disconnected::NoServer { line } => (line, th().dim, None, Some((t!("gui.srv.add"), Act::SrvAdd))),
+                };
+                assert!(row(y).starts_with(&*clip(&line, width)), "{case}: {:?}", row(y));
+                assert_eq!(b[(x, y)].fg, ink, "{case}: the line's ink");
+                if let Some(hint) = hint {
+                    assert!(row(y + 1).starts_with(&*clip(&hint, width)), "{case}: {:?}", row(y + 1));
+                    assert_eq!(b[(x, y + 1)].fg, th().dim, "{case}: the hint's ink");
+                }
+                let label = row(y + 4);
+                match button {
+                    Some((words, act)) => {
+                        let at = label.find(&*words).unwrap_or_else(|| panic!("{case}: the button's words: {label:?}"));
+                        let bx = x + label[..at].chars().count() as u16;
+                        assert_eq!(gui.ui.hit(Position { x: bx, y: y + 4 }), Some(act), "{case}: the button's press");
+                    }
+                    None => assert!(label.trim().is_empty(), "{case}: no button while reaching: {label:?}"),
+                }
+            }
+        }
     }
 
     #[test]
