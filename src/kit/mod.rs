@@ -357,6 +357,9 @@ pub struct Surface<A> {
     /// candidate list here. A field under a modal may still draw its caret
     /// (and keep the blink's clock), but the modal owns the keys.
     caret_at: Option<Position>,
+    /// How many times `caret_at` was set or cleared (see
+    /// [`Self::caret_seq`]), wrapping.
+    caret_seq: u32,
     /// What an input method is composing for the focused field and has
     /// not committed. Only a shell that receives composition outside the
     /// key stream sets it — the GUI's own window; a terminal composes in
@@ -406,6 +409,7 @@ impl<A> Default for Surface<A> {
             caret_drawn: false,
             drawn_at: None,
             caret_at: None,
+            caret_seq: 0,
             composition: String::new(),
             cleared: 0,
         }
@@ -559,6 +563,7 @@ impl<A: Clone> Surface<A> {
         self.contexts.clear();
         self.caret_drawn = false;
         self.caret_at = None;
+        self.caret_seq = self.caret_seq.wrapping_add(1);
     }
 
     /// A field took a key or a click: the caret shows solid from now.
@@ -591,6 +596,7 @@ impl<A: Clone> Surface<A> {
     /// first key yet takes the keys all the same.
     pub fn note_caret(&mut self, at: Position) {
         self.caret_at = Some(at);
+        self.caret_seq = self.caret_seq.wrapping_add(1);
     }
 
     /// The cell of the field with the keyboard this frame, if one has it:
@@ -609,6 +615,18 @@ impl<A: Clone> Surface<A> {
     /// keeps its rhythm.
     pub fn modal_over(&mut self) {
         self.caret_at = None;
+        self.caret_seq = self.caret_seq.wrapping_add(1);
+    }
+
+    /// How many times the caret's cell was set or cleared: by a field's
+    /// note, by a modal laid over it, by a layer dropping the registries
+    /// (each frame's beginning among them), wrapping at the top. A host that
+    /// noted a caret before the layers that draw after it can tell whether
+    /// any of them touched it since (the GUI window's Files room, whose face
+    /// egui draws after every modal of the frame).
+    #[allow(dead_code)] // used from commit 18
+    pub fn caret_seq(&self) -> u32 {
+        self.caret_seq
     }
 
     /// The input method's uncommitted text, or none (empty).
@@ -2401,6 +2419,40 @@ mod tests {
         assert_eq!(s.composition(), "にほ", "the input method's text outlives frames");
         s.set_composition("");
         assert_eq!(s.composition(), "");
+    }
+
+    /// The caret's count moves with everything that sets or clears its
+    /// cell: a field's note, a modal laid over it, the registries dropped,
+    /// a frame begun; a note of the same cell again too. The blink's ask, a
+    /// touch and a composition leave it, as they leave the cell. Past its
+    /// top it wraps. A host that noted the GUI's open filter before a modal
+    /// drew over it, and noted it again after egui's pass on a count that
+    /// did not move with the modal, would turn the input method back on
+    /// under the modal and read a paste into a field without the keys.
+    #[test]
+    fn the_surfaces_caret_count_moves_with_every_note_and_every_modal() {
+        let mut s: Surface<i32> = Surface::new();
+        let at = Position { x: 7, y: 3 };
+        let moved = |s: &mut Surface<i32>, what: &str, touch: &dyn Fn(&mut Surface<i32>)| {
+            let before = s.caret_seq();
+            touch(s);
+            assert_eq!(s.caret_seq(), before.wrapping_add(1), "{what}");
+        };
+        moved(&mut s, "a note", &|s| s.note_caret(at));
+        moved(&mut s, "the same note again", &|s| s.note_caret(at));
+        moved(&mut s, "a modal laid over it", &|s| s.modal_over());
+        moved(&mut s, "a modal with no caret under it", &|s| s.modal_over());
+        moved(&mut s, "the registries dropped", &|s| s.clear_registries());
+        moved(&mut s, "a frame begun", &|s| s.begin_frame());
+        let still = s.caret_seq();
+        s.caret();
+        s.caret_touch();
+        s.set_composition("にほ");
+        let _ = s.caret_at();
+        assert_eq!(s.caret_seq(), still, "the blink, a touch and a composition move nothing");
+        s.caret_seq = u32::MAX;
+        moved(&mut s, "past its top", &|s| s.note_caret(at));
+        assert_eq!(s.caret_seq(), 0, "it wraps");
     }
 
     /// A hosted page's focused field ([`field_display`]): while nothing is
