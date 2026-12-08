@@ -672,6 +672,13 @@ impl CardFile for Tidy {
     fn set_len(&mut self, len: u64) -> io::Result<()> {
         CardFile::set_len(&mut self.file, len)
     }
+
+    // Every method goes on to the file, the ones a card file may leave
+    // alone too: left to its default, this one dated no folder's file on a
+    // Mac. A date set brings the twin back, and the close takes it away.
+    fn set_modified(&mut self, unix_ms: u64) -> io::Result<()> {
+        CardFile::set_modified(&mut self.file, unix_ms)
+    }
 }
 
 /// [`LockFile`] on a mounted card: std's own advisory lock, `LockFileEx` on

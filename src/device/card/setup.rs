@@ -427,7 +427,7 @@ pub(crate) fn folder_command(
     let path = std::path::Path::new(folder);
     if !dry_run
         && !path.exists()
-        && let Err(e) = std::fs::create_dir(path)
+        && let Err(e) = Folder::make(path)
     {
         let _ = writeln!(err, "mstream-player: {folder} can't be made: {e}");
         return 2;

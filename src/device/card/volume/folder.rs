@@ -138,6 +138,16 @@ impl Folder {
         Ok(Folder { files: Mounted { root, clock: at.clock, folder: true }, fat: at.fat })
     }
 
+    /// The folder itself made, in a folder that is there. On a Mac the twin
+    /// it comes with goes, as the twin of any folder a run makes does
+    /// ([`Twin`](super::macos::Twin)): left, it lay beside the folder, on the
+    /// listener's drive and outside anything a run looks at.
+    pub(crate) fn make(path: &Path) -> io::Result<()> {
+        // Dropped once the folder is made.
+        let _twin = super::macos::Twin::before("/", path);
+        std::fs::create_dir(path)
+    }
+
     /// Where it is, whole.
     pub(crate) fn path(&self) -> &Path {
         &self.files.root
@@ -182,6 +192,10 @@ impl CardWrite for Folder {
 
     fn open(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>> {
         self.files.open(path)
+    }
+
+    fn open_read(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>> {
+        self.files.open_read(path)
     }
 
     fn create(&self, path: &str) -> io::Result<Box<dyn CardFile + '_>> {
@@ -349,6 +363,36 @@ mod tests {
         assert!(a_file.contains("isn't a folder"), "{a_file}");
         assert!(Folder::open_in(&[], &dir.0.join("none")).unwrap_err().contains("isn't there"));
         assert_eq!(Folder::open_in(&[], &dir.0).unwrap().path(), dir.0);
+    }
+
+    #[test]
+    fn a_folders_file_read_alone_is_opened_to_read_alone() {
+        use std::io::{Read, Write};
+        let dir = Scratch::new("read-alone");
+        let folder = Folder::among(&[], dir.0.clone()).unwrap();
+        folder.mkdir("/music").unwrap();
+        std::fs::write(dir.0.join("music").join("a.flac"), b"the listener's").unwrap();
+        // As a card's is: opened to write, a file on a Mac gets a twin.
+        let mut file = folder.open_read("/music/a.flac").unwrap();
+        let mut back = Vec::new();
+        file.read_to_end(&mut back).unwrap();
+        assert_eq!(back, b"the listener's");
+        assert!(file.write_all(b"x").is_err(), "nothing is written through it");
+    }
+
+    #[test]
+    fn the_folder_itself_is_made_in_a_folder_that_is_there() {
+        let dir = Scratch::new("made");
+        let library = dir.0.join("Library");
+        // A `._` file the listener has there already is none of its doing.
+        std::fs::write(dir.0.join("._Library"), b"theirs").unwrap();
+        Folder::make(&library).unwrap();
+        assert!(library.is_dir());
+        assert_eq!(std::fs::read(dir.0.join("._Library")).unwrap(), b"theirs");
+        assert_eq!(Folder::make(&library).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        let orphan = Folder::make(&dir.0.join("none").join("Library")).unwrap_err();
+        assert_eq!(orphan.kind(), io::ErrorKind::NotFound, "never a folder's parents");
+        assert_eq!(Folder::open_in(&[], &library).unwrap().path(), library);
     }
 
     #[cfg(not(windows))]
