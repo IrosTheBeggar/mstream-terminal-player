@@ -1372,7 +1372,8 @@ pub(crate) mod tests {
         // holds `y`. The server menu does not: any key closes it and goes
         // on (its own law), so `y` then opens the door it no longer covers;
         // under the quit's gate `y` is the gate's own yes.
-        let states: [(&str, fn(&mut Gui), fn(&mut Gui), bool); 4] = [
+        type Over = (&'static str, fn(&mut Gui), fn(&mut Gui), bool);
+        let states: [Over; 4] = [
             (
                 "the track sheet",
                 |gui: &mut Gui| {
