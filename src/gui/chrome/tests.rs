@@ -2474,10 +2474,13 @@ fn the_window_keeps_the_terminals_files_without_the_panel_and_for_a_peer() {
 /// over the bar, each from the room's left to 10 short of its right, the
 /// thumb in that room beside the rows drawn; and every primitive it paints,
 /// a song's verbs under the pointer among them, and with no session its
-/// words and its tall button, lies inside that part. At the floor with key
-/// hints and eleven entries the thumb runs from 506 to 512 and from 80 to
-/// 262: ten rows of eleven, over the rows' 200 points. A primitive past the
-/// part would be cut off by its edge, over the bar or by the queue.
+/// words and its tall button, lies inside that part, a text by its line's
+/// box across and by its ink up and down: a letter's side bearing is its
+/// face's, and a line set at the room's left edge stands there. At the
+/// floor with key hints and eleven entries the thumb runs from 506 to 512
+/// and from 80 to 262: ten rows of eleven, over the rows' 200 points. A
+/// primitive past the part would be cut off by its edge, over the bar or by
+/// the queue.
 #[test]
 fn the_room_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale() {
     use egui::emath::GuiRounding;
@@ -2521,7 +2524,15 @@ fn the_room_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale()
                     let mut drawn = 0;
                     for clipped in full.shapes.iter().filter(|clipped| clipped.clip_rect == room) {
                         let bounds = match &clipped.shape {
-                            egui::Shape::Text(text) => text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2()),
+                            // A text by its line's box across, so that a letter's
+                            // side bearing at the room's edge is its face's
+                            // (DejaVu's "T" inks a point left of where it
+                            // stands), and by its ink up and down, its feet.
+                            egui::Shape::Text(text) => {
+                                let at = text.pos.round_to_pixels(ppp).to_vec2();
+                                let (laid, ink) = (text.galley.rect.translate(at), text.galley.mesh_bounds.translate(at));
+                                egui::Rect::from_x_y_ranges(laid.x_range(), ink.y_range())
+                            }
                             shape => shape.visual_bounding_rect(),
                         };
                         if !bounds.is_finite() || bounds.is_negative() {
