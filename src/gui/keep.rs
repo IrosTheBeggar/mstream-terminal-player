@@ -4734,7 +4734,10 @@ fn link_lines(app: &crate::tui::app::App, room: usize) -> Vec<LinkLine> {
     match &state.status {
         LinksStatus::Asking => vec![LinkLine::Words(ell(&t!("gui.discover.asking")), LineTone::Accent)],
         LinksStatus::Failed(failure) => {
-            let mut lines = vec![LinkLine::Words(t!("gui.discover.links.failed").to_string(), LineTone::Gold)];
+            // Every gold line leads with "! " (the 2026-12-01 ruling): the
+            // failure's head, the reason under it.
+            let head = format!("! {}", t!("gui.discover.links.failed"));
+            let mut lines = vec![LinkLine::Words(head, LineTone::Gold)];
             for line in crate::kit::wrap_words(&failure_words(failure), room) {
                 lines.push(LinkLine::Words(line, LineTone::Gold));
             }
@@ -4775,7 +4778,7 @@ fn links_held(links: &LinksUi, lines: &[LinkLine]) -> Option<usize> {
     if retry { held.or(Some(0)) } else { held }
 }
 
-/// The list's inner width: the canvas's 30 cells, wider for a longer label.
+/// The list's inner width: the canvas's 30 cells, wider for a longer line.
 const LINKS_INNER: u16 = 30;
 
 /// Open elsewhere's list (clause 140): a frame, ACCENT, hung beside the
@@ -4790,13 +4793,16 @@ pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui) {
     let right = sheet.right().saturating_sub(3);
     let max_w = right.saturating_sub(label_end + 2);
     let probe = links_view(&gui.app, &gui.discover.links);
+    // The words lines count too, so a failure's head with its "! " stands
+    // whole where its language runs past the 28 cells the list leaves
+    // (it, pl, ru); the label still wins.
     let widest = probe
         .lines
         .iter()
         .map(|l| match l {
-            LinkLine::Head(w) => width(w) + 2,
+            LinkLine::Head(w) | LinkLine::Words(w, _) => width(w) + 2,
             LinkLine::Link(_, w) => width(w) + 4,
-            LinkLine::Words(..) | LinkLine::Retry => 0,
+            LinkLine::Retry => 0,
         })
         .max()
         .unwrap_or(0) as u16;
@@ -11583,19 +11589,20 @@ pub(crate) mod tests {
         let mut gui = links_gui();
         land_links(&mut gui, Ok(links_answer().into_iter().filter(|l| !l.is_web()).collect()));
         assert!(sheet_rows(&draw(&mut gui, 100, 30))[11].contains("no links for this song"));
-        // Failed: the server's words GOLD, Try again held — Enter asks again.
+        // Failed: led by "! " as every gold line, the server's words GOLD,
+        // Try again held — Enter asks again.
         let mut gui = links_gui();
         land_links(&mut gui, Err(crate::api::PluginFailure::Refused { status: 504, words: "the links plug-in timed out".into() }));
         let buffer = buffer(&mut gui, 100, 30);
         let shown = sheet_rows(&lines(&buffer));
         assert_eq!(shown[8..13], [
             "│ Add to end of queue         ╭──────────────────────────────╮   │",
-            "│ Keep a copy…                │ couldn't get links:          │   │",
+            "│ Keep a copy…                │ ! couldn't get links:        │   │",
             "│ Song Info                   │ the links plug-in timed out  │   │",
             "│ Open elsewhere…             │   Try again                  │   │",
             "│                             ╰──────────────────────────────╯   │",
         ].map(str::to_string), "{}", shown.join("\n"));
-        assert_eq!(fg(&buffer, Position { x: 49, y: 17 }), th().gold);
+        assert_eq!((fg(&buffer, Position { x: 49, y: 17 }), fg(&buffer, Position { x: 51, y: 17 })), (th().gold, th().gold));
         assert_eq!(bg(&buffer, Position { x: 48, y: 19 }), th().accent, "Try again held");
         assert_eq!(super::super::actions::tips(&gui).as_deref(), Some("Enter try again · Esc back"));
         gui.pending.clear();
@@ -11603,6 +11610,64 @@ pub(crate) mod tests {
         assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::PluginLinks { .. }))), "{:?}", gui.pending);
         let shown = sheet_rows(&draw(&mut gui, 100, 30));
         assert!(shown[11].contains("asking…"));
+    }
+
+    /// Open elsewhere's failure leads with "! ", as every gold line does
+    /// (ruling 6), in either face through the one view: the view's first
+    /// line is the head with its "! " in the gold, and the cells' list draws
+    /// it whole and gold in every language at 100 × 30, the list as wide as
+    /// the head needs where its language runs past the 28 cells inside (it,
+    /// pl, ru) and its 32 where it does not; and every words line of a
+    /// failure in the language's own words (no answer, which Japanese words
+    /// with no blank to wrap at) stands whole too. A failure with no "! ",
+    /// or a line the list cuts, fails it.
+    #[test]
+    fn open_elsewheres_failure_leads_with_bang_in_either_face() {
+        let Some(code) =
+            crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"])
+        else {
+            return;
+        };
+        let head = format!("! {}", rust_i18n::t!("gui.discover.links.failed"));
+        if code == "en" {
+            assert_eq!(head, "! couldn't get links:");
+        }
+        // Line `i` of the list as the screen shows it, from its margin to
+        // its frame: a wide glyph's hidden cell skipped.
+        let shown = |buffer: &Buffer, rect: ratatui::layout::Rect, i: u16| {
+            let (mut line, mut x) = (String::new(), rect.x + 2);
+            while x < rect.right() - 1 {
+                let symbol = buffer[(x, rect.y + 1 + i)].symbol();
+                line.push_str(symbol);
+                x += crate::kit::width(symbol).max(1) as u16;
+            }
+            line
+        };
+        let refused = crate::api::PluginFailure::Refused { status: 504, words: "the links plug-in timed out".into() };
+        let unreachable = crate::api::PluginFailure::Unreachable("timed out".into());
+        for (failure, what) in [(refused, "refused"), (unreachable, "no answer")] {
+            let mut gui = links_gui();
+            land_links(&mut gui, Err(failure));
+            let view = super::links_view(&gui.app, &gui.discover.links);
+            let first = Some(&super::LinkLine::Words(head.clone(), super::LineTone::Gold));
+            assert_eq!(view.lines.first(), first, "{code}, {what}: the view's head");
+            let buffer = buffer(&mut gui, 100, 30);
+            let rect = gui.discover.links.at.unwrap_or_else(|| panic!("{code}, {what}: the list hangs"));
+            assert_eq!(fg(&buffer, Position { x: rect.x + 2, y: rect.y + 1 }), th().gold, "{code}, {what}: its \"! \" gold");
+            // The lines the cells drew, wrapped to the room the list took.
+            let drawn = super::wrapped_view(&gui.app, &gui.discover.links, usize::from(rect.width - 4));
+            assert_eq!(drawn.lines.first(), first, "{code}, {what}: the drawn head");
+            for (i, line) in drawn.lines.iter().enumerate() {
+                if let super::LinkLine::Words(words, _) = line {
+                    let on = shown(&buffer, rect, i as u16);
+                    assert!(on.starts_with(words.as_str()), "{code}, {what}: line {i} whole: {on:?}");
+                }
+            }
+            if what == "refused" {
+                let need = (crate::kit::width(&head) as u16 + 4).max(32);
+                assert_eq!(rect.width, need, "{code}: the list as wide as its head needs");
+            }
+        }
     }
 
     #[test]
@@ -11638,9 +11703,17 @@ pub(crate) mod tests {
             let load = rust_i18n::t!("gui.discover.copies.load_failed", locale = code, words = no_answer).to_string();
             assert!(crate::kit::width(&load) <= 72, "{code}: {load}");
             // The links list's heads and its words: its 30 cells.
-            for key in ["gui.discover.links.canonical", "gui.discover.links.search", "gui.discover.links.none", "gui.discover.links.failed"] {
+            for key in ["gui.discover.links.canonical", "gui.discover.links.search", "gui.discover.links.none"] {
                 assert!(crate::kit::width(&t(key)) <= 28, "{code}: {key}: {}", t(key));
             }
+            // A failure's head, led by "! " as every gold line: the list
+            // widens for it as far as Open elsewhere…'s label leaves room.
+            // At 100 columns that is the sheet's 64 inner cells less the
+            // label, its gap and the list's frame and margins.
+            let head = format!("! {}", t("gui.discover.links.failed"));
+            let label = t("gui.act.open_elsewhere");
+            let room = 54 - crate::kit::width(&label);
+            assert!(crate::kit::width(&head) <= room, "{code}: {head} beside {label}: {room} cells");
             // Every tips line the Copies modal composes, and the links'.
             let rows = t("gui.tips.discover_copies_rows");
             let clear = t("gui.tips.discover_copies_clear");
