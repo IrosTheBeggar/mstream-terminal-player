@@ -32,9 +32,14 @@
 //!
 //! Each part's paint is cut around the overlays the cells registered after
 //! its slot ([`holes`]), so a modal stays over the bar and the menu stays
-//! over a layer the cells draw under it. Where there is no window yet, it
-//! has no size, or `MSTREAM_WINDOW_CELLS=1` set the panel aside, the cells
-//! draw every part as they always have ([`faces`]).
+//! over a layer the cells draw under it. While a modal that dims the window
+//! is up (`Gui::dims_the_window`), the pass lays the scrim over the whole
+//! window, strip, bar and frame included, under the popups: paint alone,
+//! which claims nothing, cut round what the cells registered from the modal
+//! layers' mark on, so each cells modal, what stacks on it and the rows the
+//! scrim spares stand bright. Where there is no window yet, it has no size,
+//! or `MSTREAM_WINDOW_CELLS=1` set the panel aside, the cells draw every
+//! part as they always have ([`faces`]), and nothing dims.
 
 use std::time::Instant;
 
@@ -137,15 +142,16 @@ impl ChromeUi {
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
 /// covers its tooltips and the server menu, the Library's frame the room
-/// that has a face of its own (Files on the session's own server). The
-/// scrim waits for its paint. A test may force any of them.
+/// that has a face of its own (Files on the session's own server); the
+/// scrim lies under a modal that dims the window. A test may force any of
+/// them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready, scrim: false }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready, scrim: ready }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.
@@ -307,7 +313,6 @@ pub(super) struct Holes {
     /// blank ground dims), and the rows it spares, Peer recs' band row while
     /// the band stands there and the window's last row while it carries the
     /// tips or the quit's countdown.
-    #[allow(dead_code)] // used from commit 6
     pub scrim: Vec<Rect>,
 }
 
@@ -380,6 +385,9 @@ pub(super) struct Views<'a> {
     pub hover: bool,
     /// The Library's frame lights under the pointer (`middle::lit`).
     pub lit: bool,
+    /// The scrim stands this pass: its face on and a modal up that dims the
+    /// window.
+    pub dims: bool,
     /// A queue item is dragged by its grip, which any release ends.
     pub dragging: bool,
     /// The frame before drew no chrome (the mini player had the window): a
@@ -413,14 +421,15 @@ pub(super) struct Out {
 
 /// The pass's body on `ui`, the whole window: the strip in row 0, the bar
 /// in its rows and the Library's frame in its parts, each in a child clipped
-/// to its cells on the ground, then the open popup over them. The presses
-/// are read off the pass's events first (`studio::pass_presses`), as a tap's
-/// press and release may come in one pass. Each is paired with the act a face
-/// reported for it, or with none where it pressed nothing: a gap of row 0, a
-/// popup's frame, the ground of the Library's frame. The Library's frame says
-/// which presses are its own, by the point each came down on; the other
-/// parts' acts go to the other presses in turn. Testable without a window: a
-/// test runs it in `Context::run_ui`.
+/// to its cells on the ground, the scrim over all three while a modal dims
+/// the window, then the open popup over them. The presses are read off the
+/// pass's events first (`studio::pass_presses`), as a tap's press and
+/// release may come in one pass. Each is paired with the act a face reported
+/// for it, or with none where it pressed nothing: a gap of row 0, a popup's
+/// frame, the ground of the Library's frame, the scrim. The Library's frame
+/// says which presses are its own, by the point each came down on; the
+/// other parts' acts go to the other presses in turn. Testable without a
+/// window: a test runs it in `Context::run_ui`.
 pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out) {
     out.spots.clear();
     out.parts.clear();
@@ -482,6 +491,16 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         out.recent_chip = shown.recent_chip;
         out.caret = shown.caret;
         framed = shown.presses;
+    }
+    // The scrim, a part of its own over the whole window, painted through a
+    // clip of exactly the window: the root's clip is the screen rounded to a
+    // 32nd of a point, which can stand past the window by more than a part
+    // allows (`panel::holed`), and the scrim's paint would then be cut round
+    // every overlay, its band left bright and its spared rows dimmed. It
+    // takes no press: each cells modal's own catcher has them all.
+    if views.dims {
+        ui.painter().with_clip_rect(cells.points).rect_filled(cells.points, 0.0, studio::SCRIM);
+        out.parts.push(Part { rect: cells.points, holes: holes(&views.holes.scrim) });
     }
     let live = points(&views.live.popup);
     if let Some(view) = &views.menu {
@@ -551,6 +570,7 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
         middle: middle::view(gui),
         hover: gui.chrome.strip.is_some_and(|(_, pointer)| pointer) && !popup,
         lit: middle::lit(gui, popup),
+        dims: faces.scrim && gui.dims_the_window(),
         dragging: gui.actions.drag.is_some(),
         back: gui.chrome.back,
         live,
@@ -574,7 +594,7 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
     gui.chrome.claims = claims.clone();
     gui.chrome.hot = hot.clone();
     let faces = gui.faces;
-    if !(faces.strip || faces.bar || faces.quick || faces.middle) {
+    if !(faces.strip || faces.bar || faces.quick || faces.middle || faces.scrim) {
         return;
     }
     let Some(panel) = gui.panel.clone() else { return };

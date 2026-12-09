@@ -809,6 +809,7 @@ fn chrome_pass(ctx: &egui::Context, gui: &Gui, cells: Cells, events: Vec<Event>)
         middle: None,
         hover: !popup,
         lit: false,
+        dims: false,
         dragging: false,
         back: false,
         live,

@@ -572,6 +572,7 @@ fn a_press_on_the_strip_while_it_is_up_is_its_catchers_alone() {
             live: chrome::live(gui, grid),
             hover: false,
             lit: false,
+            dims: false,
             dragging: false,
             back: false,
             since_key: None,

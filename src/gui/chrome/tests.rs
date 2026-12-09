@@ -2933,3 +2933,322 @@ fn the_scrim_spares_the_band_the_tips_row_and_the_countdown() {
     draw(&mut gui);
     assert!(holes(&gui, grid()).scrim.is_empty(), "the scrim off, no hole");
 }
+
+/// The shapes of a pass that fill in the scrim's colour, by their place.
+fn scrim_shapes(full: &egui::FullOutput) -> Vec<usize> {
+    let scrim = |shape: &egui::Shape| matches!(shape, egui::Shape::Rect(rect) if rect.fill == studio::SCRIM);
+    full.shapes.iter().enumerate().filter(|(_, clipped)| scrim(&clipped.shape)).map(|(k, _)| k).collect()
+}
+
+/// Whether a primitive is the scrim's paint: a mesh in its colour alone,
+/// the feathered rim's transparent.
+fn is_scrim(job: &egui::epaint::ClippedPrimitive) -> bool {
+    let egui::epaint::Primitive::Mesh(mesh) = &job.primitive else { return false };
+    let clear = egui::Color32::TRANSPARENT;
+    mesh.vertices.iter().any(|v| v.color == studio::SCRIM) && mesh.vertices.iter().all(|v| v.color == studio::SCRIM || v.color == clear)
+}
+
+/// A Seeds sheet over `gui` with a row its menu hangs from: a song of the
+/// queue's added to More like, the sheet opened from quick config.
+fn seeds_up(gui: &mut Gui) {
+    use crate::tui::app::{Origin, SeedKey, SeedList};
+    let key = SeedKey::new(&Origin { server: gui.app.session.server.clone(), peer: None }, "music/0.mp3");
+    let song = gui.app.queue.items[0].track.clone();
+    assert!(gui.app.seeds.add_manual(SeedList::MoreLike, key, song, crate::clock::Instant::now()));
+    gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Press(crate::gui::dj::quick::QStop::Seeds)));
+}
+
+/// [`seeds_up`], and the menu of its row down: the press its `[⋯]`
+/// registered, once a frame drew it.
+fn seeds_menu(gui: &mut Gui) {
+    seeds_up(gui);
+    draw(gui);
+    let dots = gui.ui.clicks_since(Mark::default()).iter().find(|(_, act)| format!("{act:?}").contains("Press(Menu(")).cloned();
+    gui.act(dots.expect("a row's [\u{22ef}]").1);
+}
+
+/// Peer recs with Signal Fires' clip sounding, its band standing on the
+/// verbs line's row, every part of the chrome egui's.
+fn band_gui() -> Gui {
+    use crate::gui::peer_recs::{PeerAct, kit as room};
+    let mut gui = room::admin_room();
+    gui.chrome.forced = Some(FRAME);
+    gui.act(Act::Peer(PeerAct::Slot(2)));
+    let ticket = room::resolve(&mut gui).expect("Signal Fires plays");
+    room::sounding(&mut gui, ticket, crate::player::AsidePhase::Playing, 12.0);
+    gui.pending.clear();
+    gui
+}
+
+/// The scrim lies over the whole window while a modal that dims it is up
+/// (D-S3-1): one fill in the scrim's colour over the window's points,
+/// painted through a clip of exactly them, after all the strip, the bar and
+/// the frame paint and before the server menu over it, in a part of the
+/// whole window cut round the scrim's holes. None with nothing up, under
+/// quick config, the server menu, Recently played (Q-S3-3 b) or the quit's
+/// gate alone. The bar or the strip left bright under a modal, or a popup
+/// dimmed under its own scrim, fails here.
+#[test]
+fn the_scrim_lies_over_the_whole_window_under_every_popup() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let window = stage.cells.points;
+
+    let mut gui = frame_gui(3);
+    gui.playlists.confirm = Some("Road trip".into());
+    gui.servers.drop_open = true;
+    draw(&mut gui);
+    assert!(gui.dims_the_window() && gui.servers.drop_open, "a delete gate up, the menu over it");
+    let (out, full) = stage.shot(&gui, Vec::new(), false);
+    let at = scrim_shapes(&full);
+    assert_eq!(at.len(), 1, "one scrim: {at:?}");
+    let scrim = &full.shapes[at[0]];
+    let egui::Shape::Rect(fill) = &scrim.shape else { unreachable!("a fill") };
+    assert_eq!((fill.rect, scrim.clip_rect), (window, window), "over the whole window, clipped to it");
+    let part = out.parts.iter().position(|part| part.rect == window).expect("the scrim's part");
+    let cuts: Vec<egui::Rect> = holes(&gui, grid()).scrim.iter().map(|rect| stage.cells.hole(*rect)).collect();
+    assert!(!cuts.is_empty(), "the gate's window a hole");
+    assert_eq!(out.parts[part].holes, cuts, "cut round the scrim's holes");
+    // Under it all the strip, the bar and the frame paint; over it the menu.
+    let strip = stage.cells.rect(row0());
+    let bar = stage.cells.rect(gui.chrome.bar.as_ref().expect("the bar").layout.rect);
+    let frame: Vec<egui::Rect> = gui.middle.mark.as_ref().expect("the frame's slot").parts.all().map(|part| stage.cells.rect(part)).collect();
+    let menu = out.parts.get(part + 1).expect("the menu's part after the scrim's").rect;
+    let (mut under, mut over) = (0, 0);
+    for (k, clipped) in full.shapes.iter().enumerate() {
+        let clip = clipped.clip_rect;
+        if clip == strip || clip == bar || frame.contains(&clip) {
+            assert!(k < at[0], "{k}, clipped to {clip:?}, is under the scrim at {}", at[0]);
+            under += 1;
+        }
+        if clip == menu {
+            assert!(k > at[0], "{k}, the menu's, is over the scrim at {}", at[0]);
+            over += 1;
+        }
+    }
+    assert!(under > 0 && over > 0, "the strip's, the bar's and the frame's shapes ({under}), the menu's ({over})");
+
+    type Up = fn(&mut Gui);
+    let undimmed: [(&str, Up); 5] = [
+        ("nothing up", |_| {}),
+        ("quick config", |gui| {
+            gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+        }),
+        ("the server menu", |gui| gui.servers.drop_open = true),
+        ("Recently played", |gui| {
+            *gui = openers_gui(3);
+            gui.middle.recent_chip = Some(Rect::new(68, 12, 17, 3));
+            gui.act(Act::DjRecentOpen);
+            assert!(gui.dj.recent.is_some(), "the list down");
+        }),
+        ("the quit's gate", |gui| gui.device.quit_gate = true),
+    ];
+    for (what, up) in undimmed {
+        let mut gui = frame_gui(3);
+        up(&mut gui);
+        draw(&mut gui);
+        assert!(!gui.dims_the_window(), "{what}: dims nothing");
+        let (out, full) = stage.shot(&gui, Vec::new(), false);
+        assert!(scrim_shapes(&full).is_empty(), "{what}: no scrim");
+        assert!(out.parts.iter().all(|part| part.rect != window), "{what}: no part of the whole window");
+    }
+}
+
+/// Under the scrim a cells modal and what stacks on it stand bright: the
+/// pass's paint cut as the window's panel cuts it (`panel::holed`) leaves no
+/// piece of the scrim on the Playlists dialog, the Seeds sheet or its row's
+/// menu, the Copies list's window, a delete gate or the quit's gate's box
+/// over it, while the Copies list's band, the blank ground beside its window,
+/// dims with the screen (D-S3-4). Its paint lands in its own part and no
+/// other primitive does, so nothing else is cut round the scrim's holes.
+/// And on windows whose points the root's clip rounds past a part's slack,
+/// 1001 by 601 pixels at 125 % and 1001 by 577 at 150 % (D-S3-40), the scrim
+/// still lands in its part: the band dims there, and Peer recs' band row and
+/// the tips row under a song's sheet stay bright. Painted through the root's
+/// clip, the scrim fell out of its part there and was cut round every
+/// overlay: the band bright, the spared rows dimmed.
+#[test]
+fn under_the_scrim_a_cells_modal_and_what_stacks_on_it_stand_bright() {
+    use crate::gui::PLAYLISTS_NAV;
+    let _en = crate::setup::tests::in_locale("en");
+    // The pass over `gui` cut as the panel cuts it: the pieces of the scrim's
+    // paint left. Its one primitive lands in the scrim's part, the window's,
+    // and no other primitive does.
+    let pieces = |stage: &Stage, gui: &Gui, what: &str| -> Vec<egui::Rect> {
+        let (out, full) = stage.shot(gui, Vec::new(), false);
+        let jobs = stage.ctx.tessellate(full.shapes, full.pixels_per_point);
+        let window = stage.cells.points;
+        let smallest = |clip: egui::Rect| {
+            let holding = out.parts.iter().filter(|part| part.rect.expand(0.01).contains_rect(clip));
+            holding.min_by(|a, b| a.rect.area().total_cmp(&b.rect.area())).map(|part| part.rect)
+        };
+        let own: Vec<egui::Rect> = jobs.iter().filter(|job| is_scrim(job)).map(|job| job.clip_rect).collect();
+        assert_eq!(own.len(), 1, "{what}: one primitive of the scrim's");
+        assert_eq!(smallest(own[0]), Some(window), "{what}: the scrim's, clipped to {:?}, lands in its part", own[0]);
+        for job in jobs.iter().filter(|job| !is_scrim(job)) {
+            assert_ne!(smallest(job.clip_rect), Some(window), "{what}: a primitive clipped to the screen, {:?}", job.clip_rect);
+        }
+        let every: Vec<egui::Rect> = holes(gui, stage.cells.grid).every.iter().map(|rect| stage.cells.hole(*rect)).collect();
+        let cut = crate::gui::window::panel::holed(jobs, &out.parts, &every);
+        cut.iter().filter(|job| is_scrim(job)).map(|job| job.clip_rect).collect()
+    };
+    let bright = |stage: &Stage, pieces: &[egui::Rect], rect: Rect| {
+        let hole = stage.cells.hole(rect);
+        pieces.iter().all(|piece| !piece.intersect(hole).is_positive())
+    };
+    let dimmed = |stage: &Stage, pieces: &[egui::Rect], cell: Position| {
+        let at = stage.cells.rect(Rect { x: cell.x, y: cell.y, width: 1, height: 1 }).center();
+        pieces.iter().any(|piece| piece.contains(at))
+    };
+    // The windows since the layers' mark, and the overlays (a band as itself).
+    let since = |gui: &Gui| {
+        let mark = gui.chrome.layers.expect("the layers' mark");
+        (gui.ui.windows_since(mark), gui.ui.overlays_since(mark).to_vec())
+    };
+    // The Copies list over Files with the queue folded: its window, and the
+    // band it clears on its rows.
+    let copies = |gui: &mut Gui, w: u16, h: u16| -> (Rect, Rect) {
+        gui.queue_open = false;
+        gui.discover.copies = Some(crate::gui::keep::CopiesUi::default());
+        draw_at(gui, w, h);
+        let (windows, overlays) = since(gui);
+        let at = overlays.iter().position(|rect| !windows.contains(rect)).expect("a band");
+        assert!(overlays[at].x < windows[at].x, "the window inside its band: {windows:?} in {overlays:?}");
+        (windows[at], overlays[at])
+    };
+
+    let stage = Stage::new();
+    type Up = fn(&mut Gui);
+    let states: [(&str, Up); 3] = [
+        ("the Playlists room's name dialog", |gui| {
+            gui.active = PLAYLISTS_NAV;
+            gui.act(Act::PlNew);
+        }),
+        ("the Seeds sheet and its row's menu", seeds_menu),
+        ("the quit's gate over a delete gate", |gui| {
+            gui.playlists.confirm = Some("Road trip".into());
+            gui.device.quit_gate = true;
+        }),
+    ];
+    for (what, up) in states {
+        let mut gui = frame_gui(3);
+        up(&mut gui);
+        draw(&mut gui);
+        let (windows, _) = since(&gui);
+        assert!(!windows.is_empty() && gui.dims_the_window(), "{what}: up, its windows registered");
+        let pieces = pieces(&stage, &gui, what);
+        for window in &windows {
+            assert!(bright(&stage, &pieces, *window), "{what}: {window:?} bright");
+        }
+        assert!(dimmed(&stage, &pieces, Position { x: 10, y: 0 }) && dimmed(&stage, &pieces, Position { x: 30, y: 27 }), "{what}: the strip and the bar dim");
+    }
+
+    let mut gui = frame_gui(3);
+    let (window, band) = copies(&mut gui, 100, 30);
+    let pieces_now = pieces(&stage, &gui, "the Copies list");
+    assert!(bright(&stage, &pieces_now, window), "the Copies list's window bright");
+    assert!(dimmed(&stage, &pieces_now, Position { x: band.x, y: band.y + 1 }), "its band's ground dims");
+
+    // Windows whose points the root's clip rounds past the slack.
+    for (px, py, ppp, w, h) in [(1001.0, 601.0, 1.25, 100, 30), (1001.0, 577.0, 1.5, 100, 24)] {
+        let at = format!("{px}x{py} pixels at {ppp}");
+        let stage = Stage::sized(w, h, ppp);
+        let cells = Cells { points: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(px / ppp, py / ppp)), ..stage.cells };
+        let stage = Stage { cells, ..stage };
+        assert!((stage.cells.points.max.x * 32.0).fract() != 0.0, "{at}: the window's width falls off a 32nd of a point");
+
+        let mut gui = frame_gui(3);
+        let (window, band) = copies(&mut gui, w, h);
+        let cut = pieces(&stage, &gui, &at);
+        assert!(bright(&stage, &cut, window), "{at}: the Copies list's window bright");
+        assert!(dimmed(&stage, &cut, Position { x: band.x, y: band.y + 1 }), "{at}: its band's ground dims");
+
+        let mut gui = band_gui();
+        gui.config.gui.key_hints = true;
+        gui.ui.key_hints = true;
+        let host = crate::gui::peer_recs::kit::HOST;
+        gui.app.queue.items.push(crate::gui::queue::tests::queued("music/q.mp3", "Night Drive", Some("Vela"), None, 180.0, host));
+        gui.act(Act::QueueMore(0));
+        draw_at(&mut gui, w, h);
+        let (row, true) = gui.peer_recs.band_row.expect("the band's row") else { panic!("{at}: the band stands") };
+        let cut = pieces(&stage, &gui, &at);
+        let last = Rect { x: 0, y: h - 1, width: w, height: 1 };
+        assert!(bright(&stage, &cut, row), "{at}: the band row {row:?} bright");
+        assert!(bright(&stage, &cut, last), "{at}: the tips row bright");
+        assert!(dimmed(&stage, &cut, Position { x: 10, y: 0 }), "{at}: the strip dims");
+    }
+}
+
+/// Under the scrim a press off a cells modal is still the modal's, as
+/// ruling 3 has it, modal by modal (D-S3-5): on the strip, the bar and the
+/// room the cells' registry answers with the modal's catcher (a close or its
+/// Guard), the chrome claims nothing, and the pass, the scrim in it, takes
+/// no act of its own for a press there. A guard: the scrim is paint alone,
+/// and one that took a press would eat what closes the modal.
+#[test]
+fn a_press_under_the_scrim_is_the_cells_modals_as_ruling_3_says() {
+    use crate::gui::{DJ_NAV, PLAYLISTS_NAV, torrent};
+    let _en = crate::setup::tests::in_locale("en");
+    let left = egui::PointerButton::Primary;
+    type Up = fn(&mut Gui);
+    let modals: [(&str, Up); 14] = [
+        ("a playlist's name dialog", |gui| {
+            gui.active = PLAYLISTS_NAV;
+            gui.act(Act::PlNew);
+        }),
+        ("a playlist's delete gate", |gui| gui.playlists.confirm = Some("Road trip".into())),
+        ("Sonic path's menu", |gui| {
+            gui.active = SONIC_NAV;
+            gui.sonic.menu = Some(SonicSide::Start);
+        }),
+        ("Sonic path's save prompt", |gui| gui.app.sonic_playlist_name = Some("Departure".into())),
+        ("the DJ's question", |gui| gui.app.dj_chooser = Some(Default::default())),
+        ("a DJ sheet", |gui| {
+            gui.active = DJ_NAV;
+            gui.act(Act::DjRowKey(crate::gui::dj::Row::Batch));
+        }),
+        ("the Seeds sheet", seeds_up),
+        ("its row's menu", seeds_menu),
+        ("the mood filters", |gui| {
+            *gui = mood_wall_gui();
+            gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
+        }),
+        ("the Copies list", |gui| gui.discover.copies = Some(crate::gui::keep::CopiesUi::default())),
+        ("Add torrent's Metadata sheet", |gui| {
+            gui.torrent.sheet = Some(torrent::Sheet::Metadata(torrent::MetaStop::Artist));
+        }),
+        ("the servers' form", |gui| {
+            gui.act(Act::SrvAdd);
+        }),
+        ("a server's remove confirm", |gui| {
+            gui.config.servers.push(ServerEntry { url: "http://host:3000".into(), ..Default::default() });
+            gui.servers.confirm = Some(0);
+        }),
+        ("a server's QR", |gui| {
+            gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
+        }),
+    ];
+    let stage = Stage::new();
+    for (what, up) in modals {
+        let mut gui = frame_gui(3);
+        up(&mut gui);
+        draw(&mut gui);
+        assert!(gui.dims_the_window(), "{what} is up");
+        let catcher = gui.ui.clicks_since(Mark::default()).iter().rev().find(|(rect, _)| *rect == grid()).map(|(_, act)| act.clone());
+        let catcher = catcher.unwrap_or_else(|| panic!("{what}: a catcher over the window"));
+        let windows = gui.ui.overlays_since(gui.chrome.layers.expect("the layers' mark")).to_vec();
+        let play = gui.chrome.bar.as_ref().expect("the bar").layout.group[2].0;
+        let points = [Position { x: 10, y: 0 }, Position { x: play.x + 1, y: play.y + 1 }, Position { x: 18, y: 2 }, Position { x: 62, y: 23 }];
+        let off: Vec<Position> = points.into_iter().filter(|at| !windows.iter().any(|window| window.contains(*at))).collect();
+        assert!(off.len() >= 3, "{what}: the strip, the bar and some of the room off its windows: {off:?} of {windows:?}");
+        for at in off {
+            let hit = gui.ui.hit(at);
+            assert!(hit == Some(catcher.clone()) || hit == Some(Act::Guard), "{what}: a press at {at:?} is the modal's, not {hit:?}");
+            let point = stage.cells.rect(Rect { x: at.x, y: at.y, width: 1, height: 1 }).center();
+            let out = stage.pass(&gui, vec![button(point, left, true), button(point, left, false)]);
+            assert!(out.parts.iter().any(|part| part.rect == stage.cells.points), "{what}: the scrim stands");
+            assert!(out.presses.iter().all(|(_, act)| act.is_none()), "{what}: the pass takes no act at {at:?}: {:?}", out.presses);
+        }
+        assert_eq!(gui.chrome.claims, Claims::default(), "{what}: the chrome claims nothing");
+    }
+}

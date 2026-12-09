@@ -644,7 +644,7 @@ fn chrome_repaint(delay: Option<Duration>, appeared: bool, wake: Option<Duration
 /// piece of its clip rect left round the holes, and not at all where none
 /// is left. It belongs to the smallest of `parts` whose rect holds its clip
 /// rect, and to none, the safe side, takes `every` hole.
-fn holed(jobs: Vec<ClippedPrimitive>, parts: &[Part], every: &[egui::Rect]) -> Vec<ClippedPrimitive> {
+pub(crate) fn holed(jobs: Vec<ClippedPrimitive>, parts: &[Part], every: &[egui::Rect]) -> Vec<ClippedPrimitive> {
     let mut out = Vec::with_capacity(jobs.len());
     for job in jobs {
         let clip = job.clip_rect;
