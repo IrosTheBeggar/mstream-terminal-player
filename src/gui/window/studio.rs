@@ -280,13 +280,17 @@ pub(crate) fn metrics(ui: &Ui, font: &FontId) -> Metrics {
 fn first_baseline(galley: &egui::Galley) -> Option<f32> {
     let row = galley.rows.first()?;
     let g = row.row.glyphs.first()?;
+    let ppp = galley.pixels_per_point.max(f32::EPSILON);
     // As egui stands a letter of the line's own face: on that face's
     // ascent, lowered by its run's share of the room the row's tallest run
-    // leaves it.
+    // leaves it. egui measures that room on the row's height in whole
+    // pixels, and the galley reports the height rounded to a 32nd of a
+    // point: taken as reported, a letter that egui stood on a pixel's half
+    // rounded the other way, a pixel off where egui drew it.
     let run = galley.job.sections.iter().find(|section| !section.byte_range.is_empty());
     let valign = run.map_or(1.0, |section| section.format.valign.to_factor());
-    let own = g.font_ascent + valign * (row.row.size.y - g.line_height);
-    let ppp = galley.pixels_per_point.max(f32::EPSILON);
+    let height = (row.row.size.y * ppp).round() / ppp;
+    let own = g.font_ascent + valign * (height - g.line_height);
     Some(row.pos.y + (own * ppp).round() / ppp)
 }
 
@@ -6871,6 +6875,44 @@ mod tests {
                 assert!(foot <= row(k).max + 0.01, "{ppp}: {words:?} to {foot}, its row to {}", row(k).max);
             }
         }
+    }
+
+    /// Where a line stands on its baseline is read where egui drew its first
+    /// letter, at every scale, in the UI face at any size, on a row of any
+    /// depth under the face's ascent. egui stands the letter on the row's
+    /// height in whole pixels and reports that height rounded to a 32nd of a
+    /// point. Read off the reported height, a letter egui stood on a pixel's
+    /// half rounded the other way: with egui's own Ubuntu Light for the UI
+    /// face, at 150 %, the queue's count stood a pixel under Files' line one
+    /// beside it, on cells of every size.
+    #[test]
+    fn a_lines_baseline_is_read_where_egui_drew_its_first_letter() {
+        let ctx = context();
+        let mut off = Vec::new();
+        for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0))), ..Default::default() };
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+            let mut out = ctx.run_ui(input, |ui| {
+                for size in (40..=64).map(|q| q as f32 / 4.0) {
+                    let lay = |height: Option<f32>| {
+                        let mut job = LayoutJob::default();
+                        job.append("Hx", 0.0, TextFormat { font_id: body(size), line_height: height, ..Default::default() });
+                        ui.painter().layout_job(job)
+                    };
+                    let ascent = lay(None).rows[0].row.glyphs[0].font_ascent;
+                    for depth in (1..=10).map(|half| half as f32 / 2.0) {
+                        let galley = lay(Some(ascent + depth));
+                        let row = &galley.rows[0];
+                        let drawn = row.pos.y + row.row.glyphs[0].pos.y;
+                        if first_baseline(&galley) != Some(drawn) {
+                            off.push(format!("{size} points at {ppp}, {depth} under the ascent: {:?}, drawn on {drawn}", first_baseline(&galley)));
+                        }
+                    }
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert!(off.is_empty(), "{} lines read off where egui drew them, first {:?}", off.len(), off.first());
     }
 
     #[test]

@@ -853,7 +853,12 @@ the other contracts are the chrome plan's.
       no input, and a pass with nothing new skips its draw (the cells'
       blinking caret hid it there). A composition that changes is now news,
       and the next pass draws it and floats the input method past it
-      (clauses 14 and 17).
+      (clauses 14 and 17);
+    - with egui's own Ubuntu Light for the UI face, at 150 %, the queue's
+      count stood a pixel under Files' line one: the kit read a line's
+      baseline off its row's height as egui reports it, to a 32nd of a
+      point, where egui stands its letters on that height in whole pixels.
+      It now reads it as egui stands them (clause 9).
   - **Left as they are**:
     - under a cells sheet or popup the room's part is cut at the cells'
       edge, which can cross a 20-point row's letters and leave their tops

@@ -2689,7 +2689,7 @@ fn files_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and_sca
     let (clear, tracks) = (rust_i18n::t!("gui.queue.clear").to_string(), rust_i18n::t!("gui.queue.many", n = 3).to_string());
     let mut stages = Vec::new();
     for (w, h, hints) in [(100, 30, false), (100, 24, true), (100, 24, false), (160, 50, false)] {
-        for ppp in [1.0, 1.25, 2.0, 3.0] {
+        for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
             stages.push((format!("{w}x{h}, hints {hints}, at {ppp}"), Stage::sized(w, h, ppp), hints));
         }
     }
