@@ -8010,6 +8010,61 @@ mod tests {
         }
     }
 
+    /// Every modal that clears its room's width on its rows says where its
+    /// window stands in the band (D-S3-4): the mood filters, a DJ sheet, the
+    /// Seeds sheet and the Copies list, whose `keep::open_window` Keep a
+    /// copy and Add from YouTube's window over Files open through too. With
+    /// the queue folded the band, the room's width on the window's rows, is
+    /// the overlay, and `windows_since` gives the narrower window in its
+    /// place; beside the queue no band stands and the window is the overlay.
+    /// A site that registered its band alone would leave a bright stripe of
+    /// blank ground either side of its window under the scrim.
+    #[test]
+    fn every_modal_that_clears_a_band_says_where_its_window_stands_in_it() {
+        use crate::kit::Mark;
+        let _en = crate::setup::tests::in_locale("en");
+        type Up = fn(&mut Gui);
+        let cases: [(&str, Up); 4] = [
+            ("the mood filters", |gui| {
+                gui.app.capabilities.mood_filters = true;
+                gui.active = DISCOVER_NAV;
+                gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
+            }),
+            ("a DJ sheet", |gui| {
+                gui.active = DJ_NAV;
+                gui.act(Act::DjRowKey(dj::Row::Batch));
+            }),
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Press(dj::quick::QStop::Seeds)));
+            }),
+            ("the Copies list", |gui| gui.discover.copies = Some(keep::CopiesUi::default())),
+        ];
+        for (what, up) in cases {
+            for folded in [true, false] {
+                let mut gui = six_tools_gui();
+                gui.queue_open = !folded;
+                up(&mut gui);
+                draw(&mut gui);
+                assert!(gui.dims_the_window(), "{what}: it is up");
+                let overlays = gui.ui.overlays_since(Mark::default()).to_vec();
+                let windows = gui.ui.windows_since(Mark::default());
+                let room = gui.room_rect();
+                let band = overlays.iter().position(|o| o.x == room.x && o.width == room.width);
+                if !folded {
+                    assert_eq!(band, None, "{what}: no band beside the queue: {overlays:?}");
+                    assert_eq!(windows, overlays, "{what}: beside the queue the window is the overlay");
+                    continue;
+                }
+                let at = band.unwrap_or_else(|| panic!("{what}: a band, the room's width: {overlays:?}"));
+                let (band, window) = (overlays[at], windows[at]);
+                assert!(band.x < window.x && window.right() < band.right(), "{what}: {window:?} inside its band {band:?}");
+                assert_eq!((window.y, window.height), (band.y, band.height), "{what}: on the band's rows");
+                let others = |rects: &[Rect]| [&rects[..at], &rects[at + 1..]].concat();
+                assert_eq!(others(&windows), others(&overlays), "{what}: every other overlay is its own window");
+            }
+        }
+    }
+
     /// Under a modal that dims the window nothing beneath lights or ripens a
     /// tooltip, on any screen (D-S3-39), in the terminal as in the window
     /// (Q-S3-5 a). The nav stays at rest under the Playlists room's dialogs,

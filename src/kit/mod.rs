@@ -322,6 +322,10 @@ pub struct Surface<A> {
     /// resets what it covers. Covers an overlay never touches stay pixels.
     overlays: Vec<Rect>,
     covered: Vec<Rect>,
+    /// The overlays registered as a band round a window
+    /// ([`Self::overlay_banded`]): the band's index among `overlays`, and
+    /// the window inside it. Cleared with the overlays each frame.
+    banded: Vec<(usize, Rect)>,
     /// Told of each overlay the moment it registers, while the frame is
     /// still drawing: the GUI window's cover board, which paints its
     /// pictures after the cells and so can stand one down on the very frame
@@ -402,6 +406,7 @@ impl<A> Default for Surface<A> {
             reclick_echoed: false,
             overlays: Vec::new(),
             covered: Vec::new(),
+            banded: Vec::new(),
             overlay_watch: None,
             contexts: Vec::new(),
             key_hints: true,
@@ -425,6 +430,7 @@ impl<A: Clone> Surface<A> {
     /// and last frame's overlay footprints become the ones to draw under.
     pub fn begin_frame(&mut self) {
         self.covered = std::mem::take(&mut self.overlays);
+        self.banded.clear();
         self.clear_registries();
         self.cleared = 0;
         self.drawn_at = Some(Instant::now());
@@ -458,6 +464,18 @@ impl<A: Clone> Surface<A> {
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub fn overlays_since(&self, mark: Mark) -> &[Rect] {
         self.overlays.get(mark.overlays..).unwrap_or_default()
+    }
+
+    /// [`Self::overlays_since`] with each band given as the window inside
+    /// it ([`Self::overlay_banded`]): what stands bright under a scrim that
+    /// dims a band's cleared ground with the screen round it.
+    #[allow(dead_code)] // used from commit 5
+    pub fn windows_since(&self, mark: Mark) -> Vec<Rect> {
+        let window = |at: usize, rect: Rect| {
+            self.banded.iter().find(|(band, _)| *band == at).map_or(rect, |&(_, window)| window)
+        };
+        let from = mark.overlays;
+        self.overlays_since(mark).iter().enumerate().map(|(i, &rect)| window(from + i, rect)).collect()
     }
 
     /// The click a press at `at` hits, the last registered there, when it
@@ -511,6 +529,17 @@ impl<A: Clone> Surface<A> {
         if let Some(watch) = &self.overlay_watch {
             watch(rect);
         }
+    }
+
+    /// [`Self::overlay`] for a modal that clears its room's width on its
+    /// rows: `band` is the overlay, what the covers stand down under and
+    /// the window's chrome is cut round, and `window` the frame drawn
+    /// inside it, which [`Self::windows_since`] gives in its place. A scrim
+    /// cut round the band would leave a bright stripe of blank ground
+    /// either side of the window.
+    pub fn overlay_banded(&mut self, band: Rect, window: Rect) {
+        self.banded.push((self.overlays.len(), window));
+        self.overlay(band);
     }
 
     /// Have `watch` told of every overlay as it registers (see
@@ -2851,6 +2880,45 @@ mod tests {
         assert!(s.clicks_since(after).is_empty());
         s.begin_frame();
         assert_eq!(s.mark(), Mark::default(), "a frame starts with nothing registered and nothing dropped");
+    }
+
+    /// A modal that clears its room's band registers the band as its
+    /// overlay, told to the watcher and given by `overlays_since` as ever
+    /// (the covers stand down under it and the chrome is cut round it),
+    /// while `windows_since` gives the window inside it in its place, and
+    /// every other overlay as itself: what a scrim is cut round, so the
+    /// band's blank ground dims with the screen and the window alone stands
+    /// bright. A drop of the registries keeps it, as it keeps the overlays;
+    /// the next frame forgets it. A band given as itself would leave a
+    /// bright stripe across the room either side of the window.
+    #[test]
+    fn a_modal_that_clears_a_band_says_where_its_window_stands() {
+        use std::sync::{Arc, Mutex};
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut s: Surface<u8> = Surface::new();
+        let ear = heard.clone();
+        s.watch_overlays(move |rect| ear.lock().unwrap().push(rect));
+        s.begin_frame();
+        let menu = Rect { x: 2, y: 0, width: 10, height: 1 };
+        s.overlay(menu);
+        let mark = s.mark();
+        let band = Rect { x: 17, y: 10, width: 80, height: 10 };
+        let window = Rect { x: 24, y: 10, width: 66, height: 10 };
+        s.overlay_banded(band, window);
+        let tip = Rect { x: 30, y: 12, width: 12, height: 3 };
+        s.overlay(tip);
+        assert_eq!(*heard.lock().unwrap(), [menu, band, tip], "the watcher hears the band");
+        assert_eq!(s.overlays_since(mark), [band, tip], "the band is the overlay");
+        assert_eq!(s.windows_since(mark), [window, tip], "the window stands for its band");
+        assert_eq!(s.windows_since(Mark::default()), [menu, window, tip]);
+        assert!(s.windows_since(s.mark()).is_empty());
+        s.clear_registries();
+        assert_eq!(s.windows_since(mark), [window, tip], "across a drop of the registries");
+
+        s.begin_frame();
+        assert!(s.covered_last_frame(Rect { x: 17, y: 10, width: 1, height: 1 }), "the band's ground is covered");
+        s.overlay(band);
+        assert_eq!(s.windows_since(Mark::default()), [band], "a new frame forgets the band's window");
     }
 
     #[test]

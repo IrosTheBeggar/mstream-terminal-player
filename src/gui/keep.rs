@@ -137,13 +137,19 @@ pub(crate) fn window_rect(area: Rect, room: Rect, w: u16, h: u16) -> (Rect, Opti
 /// inert, the whole frame inert beneath (the kit's Modal: what drew before
 /// it registered is dropped first, so no tooltip, context or click of the
 /// room's outlives it — the room drew without the pointer); its frame then
-/// drawn inside. The overlay registered is returned: what a pixel cover
-/// inside the window asks about ([`Slot`]'s one-frame mosaic).
+/// drawn inside. A band says where its window stands in it
+/// ([`crate::kit::Surface::overlay_banded`]), so a scrim laid under the
+/// window dims the band's blank ground. The overlay registered is
+/// returned: what a pixel cover inside the window asks about ([`Slot`]'s
+/// one-frame mosaic).
 pub(crate) fn open_window(frame: &mut Frame, gui: &mut Gui, area: Rect, rect: Rect, band: Option<Rect>) -> (Rect, Rect) {
     gui.ui.clear_registries();
     gui.ui.click(area, Act::Guard);
     let own = band.unwrap_or(rect);
-    gui.ui.overlay(own);
+    match band {
+        Some(band) => gui.ui.overlay_banded(band, rect),
+        None => gui.ui.overlay(rect),
+    }
     gui.ui.modal_over();
     if let Some(band) = band {
         crate::kit::blank(frame, band);
