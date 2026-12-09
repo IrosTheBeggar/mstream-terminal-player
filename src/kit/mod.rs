@@ -469,7 +469,7 @@ impl<A: Clone> Surface<A> {
     /// [`Self::overlays_since`] with each band given as the window inside
     /// it ([`Self::overlay_banded`]): what stands bright under a scrim that
     /// dims a band's cleared ground with the screen round it.
-    #[allow(dead_code)] // used from commit 5
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub fn windows_since(&self, mark: Mark) -> Vec<Rect> {
         let window = |at: usize, rect: Rect| {
             self.banded.iter().find(|(band, _)| *band == at).map_or(rect, |&(_, window)| window)

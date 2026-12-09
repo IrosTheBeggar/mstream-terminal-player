@@ -18,9 +18,10 @@ use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
 use crate::tui::worker::ApiCmd;
 
-/// Every part of the chrome egui's, the Library's frame among them, and the
-/// room inside it where it has a face of its own (Files on its own server).
-pub(crate) const FRAME: Faces = Faces { strip: true, bar: true, quick: true, middle: true, room: true };
+/// Every part of the chrome egui's, the Library's frame among them, the
+/// room inside it where it has a face of its own (Files on its own server),
+/// and the scrim under a modal that dims the window.
+pub(crate) const FRAME: Faces = Faces { strip: true, bar: true, quick: true, middle: true, room: true, scrim: true };
 
 /// Every part of the chrome egui's but the Library's frame and its room,
 /// which the cells draw.

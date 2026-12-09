@@ -20,8 +20,9 @@ use crate::tui::app::{App, Capture, Entry, Focus, SonicSide, Tab};
 use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
 
 /// Every part but the Library's frame and its room, whose own tests take
-/// them all (`middle::tests::FRAME`).
-const EVERY: Faces = Faces { strip: true, bar: true, quick: true, middle: false, room: false };
+/// them all (`middle::tests::FRAME`), and the scrim, which slice 1's tests
+/// here leave out.
+const EVERY: Faces = Faces { strip: true, bar: true, quick: true, middle: false, room: false, scrim: false };
 
 /// The demo seat playing, the faces forced on.
 fn forced_gui() -> Gui {
@@ -613,6 +614,7 @@ fn before_the_frame(gui: &Gui, grid: Rect) -> (Live, Claims, Holes) {
         middle: Vec::new(),
         queue: Vec::new(),
         every: since(Some(Mark::default())),
+        scrim: Vec::new(),
     };
     (live, claims, holes)
 }
@@ -2749,4 +2751,185 @@ fn files_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and_sca
             assert!((on - files).abs() < 0.01, "{what}: {words:?} on {on}, the room's {crumb:?} on {files}");
         }
     }
+}
+
+// ── The modal layers and the scrim ──────────────────────────────────────────
+
+/// The modal layers' mark stands after the screen, its tips row and the bar,
+/// and before the first modal (D-S3-2), so the scrim's holes are what the
+/// cells registered from there on and nothing beneath: the Playlists room's
+/// name dialog's window, and its close's tooltip once it ripens; the Seeds
+/// sheet and its row's menu; a playlist's delete gate and the quit's gate's
+/// box over it. Now Playing's Auto-DJ picker, an overlay of the screen's own,
+/// stays under the song's sheet with the screen. A mark laid before the
+/// screen would leave what it registered bright under the scrim; one laid
+/// after the first modal, its window dimmed.
+#[test]
+fn the_modal_layers_mark_comes_after_the_bar_and_before_the_first_modal() {
+    use crate::gui::PLAYLISTS_NAV;
+    use crate::tui::app::{GenrePicker, Origin, SeedKey, SeedList};
+    let _en = crate::setup::tests::in_locale("en");
+    // The scrim's holes, which with no row spared (key hints off, no clip, no
+    // quit waiting) are the windows the cells registered since the mark; and
+    // the overlays registered before it.
+    let read = |gui: &Gui| -> (Vec<Rect>, Vec<Rect>) {
+        let mark = gui.chrome.layers.expect("the layers' mark");
+        let scrim = holes(gui, grid()).scrim;
+        assert_eq!(scrim, gui.ui.windows_since(mark), "the windows since the mark");
+        let all = gui.ui.overlays_since(Mark::default());
+        (scrim, all[..all.len() - gui.ui.overlays_since(mark).len()].to_vec())
+    };
+
+    let mut gui = frame_gui(3);
+    gui.active = PLAYLISTS_NAV;
+    gui.act(Act::PlNew);
+    draw(&mut gui);
+    let mark = gui.chrome.layers.expect("the layers' mark");
+    let bar = gui.chrome.bar.as_ref().expect("the bar's marks");
+    let since = |mark: Mark| gui.ui.clicks_since(mark).len();
+    assert!(since(bar.before) > since(bar.after) && since(mark) <= since(bar.after), "the mark after the bar's registrations");
+    assert_eq!(gui.ui.clicks_since(mark).first(), Some(&(grid(), Act::PlCancel)), "and before the dialog's first, its catcher");
+    let (scrim, before) = read(&gui);
+    assert!(before.is_empty(), "the Library's room and bar register no overlay: {before:?}");
+    assert!(scrim.len() == 1 && (scrim[0].width, scrim[0].height) == (52, 7), "the name dialog's window: {scrim:?}");
+    let dialog = scrim[0];
+    let close = rust_i18n::t!("path_modal.tip_close").split(" \u{2014} ").next().unwrap_or_default().to_string();
+    let found = gui.ui.tips.iter().find(|(_, text)| text.starts_with(&close)).cloned();
+    let (target, _) = found.expect("the dialog's close and its tip");
+    gui.ui.pointer = Some(Position { x: target.x + 1, y: target.y });
+    draw(&mut gui);
+    gui.ui.dwell_tick();
+    gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+    draw(&mut gui);
+    let tip = *gui.ui.overlays_since(Mark::default()).last().expect("the tooltip's footprint");
+    assert_ne!(tip, dialog, "the close's tooltip ripened");
+    assert_eq!(read(&gui).0, [dialog, tip], "the dialog and its own tooltip over it");
+
+    let mut gui = frame_gui(3);
+    let key = SeedKey::new(&Origin { server: gui.app.session.server.clone(), peer: None }, "music/0.mp3");
+    let song = gui.app.queue.items[0].track.clone();
+    assert!(gui.app.seeds.add_manual(SeedList::MoreLike, key, song, crate::clock::Instant::now()));
+    gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Press(crate::gui::dj::quick::QStop::Seeds)));
+    draw(&mut gui);
+    let (sheet, before) = read(&gui);
+    assert!(sheet.len() == 1 && before.is_empty(), "the Seeds sheet's window: {sheet:?}, {before:?}");
+    let dots = gui.ui.clicks_since(Mark::default()).iter().find(|(_, act)| format!("{act:?}").contains("Press(Menu(")).cloned();
+    gui.act(dots.expect("a row's [\u{22ef}]").1);
+    draw(&mut gui);
+    let (scrim, _) = read(&gui);
+    assert!(scrim.len() == 2 && scrim[0] == sheet[0], "the sheet and its row's menu over it: {scrim:?}");
+
+    let mut gui = frame_gui(3);
+    gui.active = PLAYLISTS_NAV;
+    gui.playlists.confirm = Some("Road trip".into());
+    gui.device.quit_gate = true;
+    draw(&mut gui);
+    let (scrim, _) = read(&gui);
+    assert!(scrim.len() == 2 && (scrim[0].width, scrim[0].height) == (52, 6), "the delete gate first: {scrim:?}");
+    assert_eq!(scrim[1].width, 74, "then the quit's gate's box: {scrim:?}");
+
+    let mut gui = frame_gui(3);
+    gui.act(Act::Screen(Screen::NowPlaying));
+    gui.app.dj_panel.sources = Some(GenrePicker::default());
+    gui.app.now_playing = Some(gui.app.queue.items[0].track.clone());
+    gui.act(Act::NowMore);
+    assert!(gui.dims_the_window(), "the song's sheet over Now Playing");
+    draw(&mut gui);
+    let (scrim, before) = read(&gui);
+    assert!(!before.is_empty(), "the Auto-DJ picker, the screen's own overlay");
+    assert!(!scrim.is_empty() && before.iter().all(|rect| !scrim.contains(rect)), "the picker dims with the screen: {scrim:?}, {before:?}");
+}
+
+/// The scrim spares what must read bright under it: Peer recs' band row
+/// while a clip's band stands there (D-S3-6), under a song's sheet opened
+/// from the queue in the room and under the DJ's opening question, a small
+/// modal centred clear of the row, but not the verbs line that stands there
+/// with no clip; the window's last row while it carries the key hints
+/// (Q-S3-2 b) or the quit's countdown (D-S3-35). With the scrim off there is
+/// no hole at all, as slice 1 left it. A band dimmed puts a clip out of sight
+/// of its attribution; a tips row dimmed reads as dead while it names the
+/// open modal's keys.
+#[test]
+fn the_scrim_spares_the_band_the_tips_row_and_the_countdown() {
+    use crate::gui::peer_recs::{PeerAct, kit as room};
+    let _en = crate::setup::tests::in_locale("en");
+    let off = Faces { scrim: false, ..FRAME };
+    // What the scrim spares of a frame drawn: its holes but the windows.
+    let spared = |gui: &Gui| -> Vec<Rect> {
+        let windows = gui.ui.windows_since(gui.chrome.layers.expect("the layers' mark"));
+        holes(gui, grid()).scrim.into_iter().filter(|hole| !windows.contains(hole)).collect()
+    };
+    // A song queued, and its sheet opened from the queue.
+    fn from_the_queue(gui: &mut Gui) {
+        let song = crate::gui::queue::tests::queued("music/q.mp3", "Night Drive", Some("Vela"), None, 180.0, room::HOST);
+        gui.app.queue.items.push(song);
+        gui.act(Act::QueueMore(0));
+    }
+    type Up = fn(&mut Gui);
+    let modals: [(&str, Up); 2] = [
+        ("a song's sheet from the queue", from_the_queue),
+        ("the DJ's question", |gui| gui.app.dj_chooser = Some(Default::default())),
+    ];
+    let band = Rect { x: 17, y: 6, width: 80, height: 1 };
+    for (what, up) in modals {
+        // The room with Signal Fires' clip sounding, its band on row 6.
+        let mut gui = room::admin_room();
+        gui.chrome.forced = Some(FRAME);
+        gui.act(Act::Peer(PeerAct::Slot(2)));
+        let ticket = room::resolve(&mut gui).expect("Signal Fires plays");
+        room::sounding(&mut gui, ticket, crate::player::AsidePhase::Playing, 12.0);
+        gui.pending.clear();
+        draw(&mut gui);
+        assert_eq!(gui.peer_recs.band_row, Some((band, true)), "{what}: the band on its row");
+        assert!(holes(&gui, grid()).scrim.is_empty(), "{what}: nothing up, no scrim");
+        up(&mut gui);
+        assert!(gui.dims_the_window(), "{what} is up");
+        draw(&mut gui);
+        assert_eq!(gui.peer_recs.band_row, Some((band, true)), "{what}: the band stands under it");
+        assert!(holes(&gui, grid()).scrim.iter().all(|hole| hole == &band || !hole.intersects(band)), "{what}: no window over the row");
+        assert_eq!(spared(&gui), [band], "{what}: the band row spared");
+        gui.chrome.forced = Some(off);
+        draw(&mut gui);
+        assert!(holes(&gui, grid()).scrim.is_empty(), "{what}: the scrim off, no hole");
+    }
+    let mut gui = room::admin_room();
+    gui.chrome.forced = Some(FRAME);
+    from_the_queue(&mut gui);
+    draw(&mut gui);
+    assert_eq!(gui.peer_recs.band_row, Some((band, false)), "no clip: the verbs line on the row");
+    assert_eq!(spared(&gui), Vec::<Rect>::new(), "the verbs line dims");
+
+    // The last row: the tips with the key hints on, the countdown with a quit
+    // waiting for a sync's save, else dimmed with the window.
+    let last = Rect { x: 0, y: 29, width: 100, height: 1 };
+    let mut gui = frame_gui(3);
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    assert_eq!(spared(&gui), Vec::<Rect>::new(), "key hints off, no quit: nothing spared");
+    gui.config.gui.key_hints = true;
+    gui.ui.key_hints = true;
+    let rows = draw(&mut gui);
+    assert!(!rows[29].trim().is_empty(), "the sheet's keys on the last row");
+    assert_eq!(spared(&gui), [last], "the tips row spared");
+    gui.chrome.forced = Some(off);
+    draw(&mut gui);
+    assert!(holes(&gui, grid()).scrim.is_empty(), "the scrim off, no hole");
+    gui.chrome.forced = Some(FRAME);
+    gui.config.gui.key_hints = false;
+    gui.ui.key_hints = false;
+    let (host, _inbox, tell) = device::TransferHost::quiet();
+    gui.device.transfer = Some(host);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    tell.send(crate::device::worker::Event::Watched { failed: None }).unwrap();
+    tell.send(crate::device::worker::Event::Card(Box::new(crate::device::worker::fixtures::syncing("E:", now)))).unwrap();
+    let _ = device::frame(&mut gui);
+    gui.device.quit_since = Some(std::time::Instant::now());
+    let words = device::quit_words(&gui).expect("the quit waits for the sync's save");
+    let rows = draw(&mut gui);
+    assert!(rows[29].contains(words.split(' ').next().unwrap_or_default()), "the countdown on the last row: {:?}", rows[29]);
+    assert!(gui.dims_the_window(), "the sheet still up");
+    assert_eq!(spared(&gui), [last], "the countdown spared");
+    gui.chrome.forced = Some(off);
+    draw(&mut gui);
+    assert!(holes(&gui, grid()).scrim.is_empty(), "the scrim off, no hole");
 }

@@ -590,6 +590,12 @@ pub(crate) struct Faces {
     /// and draw nothing there. Never without `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
+    /// The scrim over the whole window, strip and bar included, while a
+    /// modal that dims it is up (`Gui::dims_the_window`): painted by the
+    /// chrome's pass under its popups, cut round what the cells stack from
+    /// the modal layers' mark on.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub scrim: bool,
 }
 
 pub(crate) struct Gui {
@@ -2171,6 +2177,11 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     if gui.dims_the_window() {
         gui.ui.drop_tips();
     }
+    // The modal layers begin here: what the cells register from now on
+    // stands over the scrim, bright, and nothing of the screen beneath does
+    // (src/gui/chrome.rs).
+    #[cfg(feature = "window")]
+    chrome::layers_mark(gui);
     playlists::draw_modals(frame, gui, area);
     sonic::draw_modals(frame, gui, area);
     discover::draw_modals(frame, gui, area);

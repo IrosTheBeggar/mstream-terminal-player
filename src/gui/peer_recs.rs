@@ -102,7 +102,7 @@ pub(crate) struct PeerRecsUi {
     /// what the scrim spares while the band stands, so a clip is never out of sight of its
     /// attribution, and what every window of the modal layer is held under (D-S3-6, D-S3-7).
     /// None where the room was not drawn connected this frame: the frame clears it first.
-    #[allow(dead_code)] // used from commit 5
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub(crate) band_row: Option<(Rect, bool)>,
 }
 

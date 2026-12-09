@@ -49,7 +49,7 @@ use super::servers::{self, MenuView};
 use super::strip::{self, StripView};
 use super::window::panel::{Cells, Claims, Part};
 use super::window::studio::{self, Pal};
-use super::{Act, Faces, Gui, device, middle};
+use super::{Act, Faces, Gui, Screen, device, middle};
 use crate::kit::Mark;
 
 /// The chrome's state on the Gui: where the cells would have drawn each
@@ -66,6 +66,10 @@ pub(crate) struct ChromeUi {
     /// each is up.
     menu: Option<Mark>,
     quick: Option<Mark>,
+    /// The registry where the modal layers begin, after the bar and before
+    /// the first modal: what the cells register from there on stands over
+    /// the scrim.
+    layers: Option<Mark>,
     /// The presses the chrome's passes took since the frame's duties last
     /// ran, each at its cell with the act a face reported for it.
     pub(super) presses: Vec<(Position, Option<Act>)>,
@@ -119,6 +123,7 @@ impl ChromeUi {
         self.bar = None;
         self.menu = None;
         self.quick = None;
+        self.layers = None;
         self.spots.clear();
         self.hand = false;
         self.claims = Claims::default();
@@ -132,15 +137,15 @@ impl ChromeUi {
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
 /// covers its tooltips and the server menu, the Library's frame the room
-/// that has a face of its own (Files on the session's own server). A test
-/// may force any of them.
+/// that has a face of its own (Files on the session's own server). The
+/// scrim waits for its paint. A test may force any of them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready, scrim: false }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.
@@ -162,6 +167,13 @@ pub(super) fn menu_mark(gui: &mut Gui) {
 /// Quick config's slot among the DJ's layers.
 pub(super) fn quick_mark(gui: &mut Gui) {
     gui.chrome.quick = gui.dj.quick.is_some().then(|| gui.ui.mark());
+}
+
+/// Where the modal layers begin in the cells' draw order: after the screen,
+/// the tips row and the bar, before the first modal. Every modal registers
+/// its window after it, and nothing of the screen beneath does.
+pub(super) fn layers_mark(gui: &mut Gui) {
+    gui.chrome.layers = Some(gui.ui.mark());
 }
 
 /// What of the grid a primary press is the chrome's, by part.
@@ -290,6 +302,13 @@ pub(super) struct Holes {
     /// The Library's queue panel, whose slot comes after the room.
     pub queue: Vec<Rect>,
     pub every: Vec<Rect>,
+    /// The scrim's, while it stands: the windows the cells registered since
+    /// the modal layers' mark (a band given as its window, so the band's
+    /// blank ground dims), and the rows it spares, Peer recs' band row while
+    /// the band stands there and the window's last row while it carries the
+    /// tips or the quit's countdown.
+    #[allow(dead_code)] // used from commit 6
+    pub scrim: Vec<Rect>,
 }
 
 /// This frame's [`Holes`]: the overlays registered after each part's slot.
@@ -297,7 +316,8 @@ pub(super) struct Holes {
 /// overlay, so those are also cut round the copies their slot kept of them.
 /// While a quit waits for a sync's save the cells write the countdown on the
 /// grid's last row (the bar's bottom row with key hints off), so the bar is
-/// cut round it too.
+/// cut round it too. The scrim has holes only where it stands
+/// ([`scrim_holes`]).
 pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
     let since = |mark: Option<Mark>| mark.map(|mark| gui.ui.overlays_since(mark).to_vec()).unwrap_or_default();
     let frame = gui.middle.mark.as_ref();
@@ -309,6 +329,7 @@ pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
         middle: since(frame.map(|frame| frame.mark)),
         queue: since(frame.and_then(|frame| frame.queue_from)),
         every: since(Some(Mark::default())),
+        scrim: scrim_holes(gui, grid),
     };
     if let Some(frame) = frame {
         holes.middle.extend(&frame.spill);
@@ -317,6 +338,28 @@ pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
         let row = Rect { x: grid.x + 1, y: grid.bottom() - 1, width: grid.width.saturating_sub(2), height: 1 };
         holes.bar.push(row);
         holes.every.push(row);
+    }
+    holes
+}
+
+/// What stands bright under the scrim, where it stands this frame (the face
+/// on, a modal that dims up): each window the cells registered from the
+/// modal layers' mark on, a modal's, a layer's or a list's over it, the
+/// quit's gate, a modal's own tooltip; Peer recs' band row while the band
+/// stands there and no modal laid over it, so a clip is never out of sight
+/// of its attribution; and the window's last row while it carries the open
+/// modal's keys (the tips row) or the quit's countdown, which read as dead
+/// dimmed. Nothing where the scrim does not stand.
+fn scrim_holes(gui: &Gui, grid: Rect) -> Vec<Rect> {
+    let stands = gui.faces.scrim && gui.dims_the_window();
+    let Some(mark) = gui.chrome.layers.filter(|_| stands) else { return Vec::new() };
+    let mut holes = gui.ui.windows_since(mark);
+    if let Some((row, true)) = gui.peer_recs.band_row {
+        holes.extend(cut(row, gui.ui.overlays_since(mark)));
+    }
+    let last = device::quit_words(gui).is_some() || gui.footer() || gui.screen == Screen::Device;
+    if last && grid.height > 0 {
+        holes.push(Rect { x: grid.x, y: grid.bottom() - 1, width: grid.width, height: 1 });
     }
     holes
 }
