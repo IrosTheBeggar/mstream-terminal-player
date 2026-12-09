@@ -1820,6 +1820,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     }
     gui.hot = false; // this frame's draws re-raise it if work remains
     gui.stats.drawn = false; // and the Stats screen's says it drew
+    gui.peer_recs.band_row = None; // and the Peer recs room's notes its band's row
     // A modal that dims the window (`Gui::dims_the_window`), on whichever
     // screen it stands, makes the screen beneath inert (the kit's Modal;
     // D-S3-39, in the terminal too): the tabs, the nav, the room and the bar
