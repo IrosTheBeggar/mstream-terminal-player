@@ -925,7 +925,6 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
 /// A window or a sheet over the room or Files, which dims the window: all of
 /// [`window_open`] but a song's list, which hangs from its row and lays no
 /// scrim (Q-S3-3 b).
-#[allow(dead_code)] // used from commit 2
 pub(crate) fn dims(gui: &Gui) -> bool {
     super::ytdl_here::window_up(gui) || super::ytdl_where::is_open(gui) || tags_up(gui) || formats_up(gui)
 }

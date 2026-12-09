@@ -739,9 +739,9 @@ fn the_recently_played_list_closes_where_no_chip_is_drawn() {
 }
 
 /// The frame lights only where the pointer stood as the Library drew, no
-/// popup of the chrome's is up and no modal: the cells' nav lights under the
-/// playlist and Sonic dialogs, which do not stash the pointer, and the frame
-/// does not.
+/// popup of the chrome's is up and no modal: the sheet and a Sonic dialog
+/// each stash the pointer for the screen beneath, as every modal that dims
+/// the window does (D-S3-39), and the frame is unlit under either.
 #[test]
 fn the_frame_lights_only_with_the_pointer_and_nothing_up_over_it() {
     let _en = in_locale("en");
@@ -762,6 +762,6 @@ fn the_frame_lights_only_with_the_pointer_and_nothing_up_over_it() {
 
     gui.sonic.menu = Some(SonicSide::Start);
     draw(&mut gui);
-    assert!(gui.middle.mark.as_ref().unwrap().pointer, "a Sonic dialog stashes none");
-    assert!(!lit(&gui, false), "and the frame is unlit under it all the same");
+    assert!(!gui.middle.mark.as_ref().unwrap().pointer, "a Sonic dialog stashes it too");
+    assert!(!lit(&gui, false), "and the frame is unlit under it");
 }

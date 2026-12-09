@@ -143,8 +143,11 @@ fn the_strip_is_live_where_the_cells_registry_leaves_it() {
 }
 
 /// The server menu and quick config hold the whole grid while up, but
-/// what the cells stack over them: a sheet a right press opened over the
-/// open menu takes every press.
+/// what the cells stack over them: the quit's gate's buttons over the open
+/// menu take their own presses. A sheet the bar card's right press opens
+/// over the menu closes the menu as it opens (D-S3-37), so the popup's
+/// claim goes with it and the sheet's backdrop takes every press; the menu
+/// does not come back as the sheet closes.
 #[test]
 fn a_popup_holds_the_grid_less_what_the_cells_stack_over_it() {
     let _en = crate::setup::tests::in_locale("en");
@@ -156,14 +159,28 @@ fn a_popup_holds_the_grid_less_what_the_cells_stack_over_it() {
     assert!(claims(&held).popup);
     assert_eq!(gui.chrome.claims.live.len(), 2, "row 0's and the grid");
 
+    gui.device.quit_gate = true;
+    draw(&mut gui);
+    let over: Vec<Rect> = gui.ui.clicks_since(gui.chrome.menu.expect("the menu's slot")).iter().map(|(rect, _)| *rect).collect();
+    assert!(!over.is_empty(), "the gate's buttons, stacked over the menu");
+    let held = live(&gui, grid());
+    assert!(claims(&held).popup, "the menu holds the grid still");
+    for at in grid().positions() {
+        let theirs = over.iter().any(|rect| rect.contains(at));
+        assert_eq!(held.popup.iter().any(|rect| rect.contains(at)), !theirs, "{at:?}");
+    }
+    gui.device.quit_gate = false;
+
     gui.app.now_playing = Some(crate::api::types::Track { filepath: "a.mp3".into(), metadata: Default::default() });
     gui.act(Act::NowMore);
+    assert!(!gui.servers.drop_open, "the sheet's opening closed the menu");
     draw(&mut gui);
-    assert!(gui.servers.drop_open, "the right press left the menu open");
     let held = live(&gui, grid());
-    assert!(held.popup.is_empty() && !claims(&held).popup, "the sheet's backdrop over the whole grid: {held:?}");
+    assert!(held.popup.is_empty() && !claims(&held).popup, "no popup's claim beside the sheet: {held:?}");
+    assert!(held.strip.is_empty(), "the sheet's backdrop over row 0 too");
     gui.act(Act::SheetClose);
-    gui.servers.drop_open = false;
+    draw(&mut gui);
+    assert!(!gui.servers.drop_open && live(&gui, grid()).popup.is_empty(), "the menu stays shut as the sheet closes");
 
     gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
     assert!(gui.dj.quick.is_some());
@@ -2291,11 +2308,12 @@ fn the_files_keys_drive_the_model_the_face_draws() {
 /// answers nothing, as the frame round it: it is drawn as with the pointer
 /// elsewhere, under a modal it asks for no hand, and none of its controls
 /// takes a press or a right press. That holds under the servers' add form
-/// too, where the cells' Files lights (D-S2-6). The quit's gate lays no
-/// catcher: under it a press works the room, which lights to say so, as
-/// with nothing up; a right press on a song is heard there and opens no
-/// sheet, as no right press does in cells while a modal is up. Guards D17
-/// broken by the room: a press through a modal on a row or a verb it hid.
+/// too (D-S2-6), as it now does for the cells' Files (D-S3-39). The quit's
+/// gate lays no catcher: under it a press works the room, which lights to
+/// say so, as with nothing up; a right press on a song is heard there and
+/// opens no sheet, as no right press does in cells while a modal is up.
+/// Guards D17 broken by the room: a press through a modal on a row or a verb
+/// it hid.
 #[test]
 fn nothing_of_the_room_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     let _en = crate::setup::tests::in_locale("en");

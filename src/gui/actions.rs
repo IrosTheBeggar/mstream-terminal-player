@@ -209,6 +209,9 @@ pub(crate) fn open_for(gui: &mut Gui, origin: Origin, track: Track, queue_row: O
     gui.pend(effects);
     gui.actions.picker = None;
     gui.actions.info = false;
+    // The strip lies dead under the sheet, and the server menu is its
+    // popup: it closes as the sheet opens, whichever way (D-S3-37).
+    gui.servers.drop_open = false;
     // A connected server's song offers Keep a copy… while its own server's
     // gate is open and that server still lists it (keep-a-copy spec §4.7,
     // W2 and W8–W11) — decided now, for as long as the sheet stands; on
@@ -244,6 +247,8 @@ pub(crate) fn open_lead(gui: &mut Gui, index: usize, on_get_it: bool) {
     gui.pend(effects);
     gui.actions.picker = None;
     gui.actions.info = false;
+    // The server menu closes as the sheet opens, as over a track's sheet.
+    gui.servers.drop_open = false;
     let rows = lead_rows(&gui.app, false);
     let row = start_row(&rows, on_get_it);
     if same {

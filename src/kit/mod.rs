@@ -566,6 +566,17 @@ impl<A: Clone> Surface<A> {
         self.caret_seq = self.caret_seq.wrapping_add(1);
     }
 
+    /// Drop the tooltip targets registered so far, and nothing else: what a
+    /// modal is laid over ripens no tip under it. Hiding the pointer while
+    /// the screen beneath draws does not do it, for a target can register
+    /// whether the pointer is on it or not, and the dwell ripens the first
+    /// one registered under the pointer ([`Self::dwell_tick`]). Moves no
+    /// [`Mark`], which counts clicks and overlays: the modal's own tips,
+    /// registered after, ripen as ever.
+    pub fn drop_tips(&mut self) {
+        self.tips.clear();
+    }
+
     /// A field took a key or a click: the caret shows solid from now.
     pub fn caret_touch(&mut self) {
         self.caret_since = Some(Instant::now());

@@ -2058,7 +2058,6 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
 /// hang from their controls and lay no scrim (Q-S3-3 b). [`modal_open`] has
 /// no room term: a modal left standing off its room is not drawn, and dims
 /// nothing (D-S3-3).
-#[allow(dead_code)] // used from commit 2
 pub(crate) fn dims(gui: &Gui) -> bool {
     let library = gui.screen == Screen::Library;
     (library && gui.active == super::DISCOVER_NAV && gui.discover.bar.seeds.is_some())
