@@ -1201,14 +1201,16 @@ impl App {
             self.cleared = false;
         }
         let (cells, flush) = terminal.backend_mut().take_cells();
-        let repaid = owed && !terminal.backend().owes_present();
+        let still_owed = terminal.backend().owes_present();
+        let repaid = owed && !still_owed;
         if let (Some(stats), Some(started)) = (self.stats.as_mut(), started) {
             if !drew {
                 stats.skipped();
             }
             // egui's paint presents though it hands the backend no cell;
             // the board is asked only with the lever (its locks).
-            stats.frame(cells, self.board.panel_painted(), repaid, flush, started.elapsed());
+            let painted = stats::painted_presented(self.board.panel_painted(), owed, still_owed);
+            stats.frame(cells, painted, repaid, flush, started.elapsed());
         }
         match framed {
             Ok(wait) => {

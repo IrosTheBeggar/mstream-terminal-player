@@ -21,16 +21,18 @@
 //! blank and are painted over them by the post-processor, which presents
 //! for a new pass though no cell changed (covers.rs, `needs_update`). So
 //! the window also tells the lever whether the frame painted egui
-//! (`Board::panel_painted`, the same test that shows a window made hidden).
-//! Before egui was counted (December 2026) the fields that hang on a
-//! present (`first_present_ms`, `first_visible_present_ms`,
-//! `frames_unchanged`, `present_flush_ms`) meant "changed a cell": a
-//! screen drawn by egui alone read as unchanged frames, and its first
-//! present waited for the first frame that changed a cell, however late
-//! that came; reports from before then are read that way. A frame that
-//! presents only for a cover (one landing or moving on a still screen with
-//! no egui on it) still counts as unchanged; the covers' own `processed`
-//! counts every present.
+//! (`Board::panel_painted`, the same test that shows a window made hidden),
+//! save a frame that retried a present the surface had refused and was
+//! refused again: it painted egui, and presented nothing
+//! ([`painted_presented`]). Before egui was counted (December 2026) the
+//! fields that hang on a present (`first_present_ms`,
+//! `first_visible_present_ms`, `frames_unchanged`, `present_flush_ms`)
+//! meant "changed a cell": a screen drawn by egui alone read as unchanged
+//! frames, and its first present waited for the first frame that changed
+//! a cell, however late that came; reports from before then are read that
+//! way. A frame that presents only for a cover (one landing or moving on a
+//! still screen with no egui on it) still counts as unchanged; the covers'
+//! own `processed` counts every present.
 //!
 //! The timings cost clock reads, and asking the board costs its locks, so
 //! without the lever there are none: no flush is timed, no redraw is
@@ -176,8 +178,9 @@ pub(super) struct Stats {
     /// Every frame half the window ran, skipped draws among them.
     frames: u64,
     /// Frames that presented nothing (`frames_unchanged`): no cell
-    /// changed, no egui painted, no present owed. The skipped are among
-    /// them.
+    /// changed, no egui painted but to retry a present the surface
+    /// refused again ([`painted_presented`]), no owed present made. The
+    /// skipped are among them.
     unchanged: u64,
     /// Frames whose face skipped the draw: nothing new, nothing owed.
     skipped: u64,
@@ -259,11 +262,12 @@ impl Stats {
         self.skipped += 1;
     }
 
-    /// One frame: the cells it drew, whether it painted egui (the panel or
-    /// the chrome, which present though they hand the backend no cell),
-    /// whether its flush made a present that was owed (one that changed
-    /// nothing, but put the screen up again), its flush, the frame half's
-    /// time. Any of the three is a present.
+    /// One frame: the cells it drew, whether its egui paint presented (the
+    /// panel or the chrome, which present though they hand the backend no
+    /// cell; [`painted_presented`] says, not the board alone), whether its
+    /// flush made a present that was owed (one that changed nothing, but
+    /// put the screen up again), its flush, the frame half's time. Any of
+    /// the three is a present.
     pub(super) fn frame(&mut self, cells: u64, painted: bool, repaid: bool, flush: Duration, frame: Duration) {
         self.frames += 1;
         self.cells += cells;
@@ -355,6 +359,16 @@ impl Lap {
             *at = now;
         }
     }
+}
+
+/// Whether a frame's egui paint presented, as the lever counts it. A
+/// present the surface refuses (a window occluded on macOS, a surface
+/// lost) stays owed, and every frame drawn to retry it paints egui whole
+/// again: one that came in owing and still owes presented nothing. The
+/// frame that first asked for it did ask, as a frame of cells does, and
+/// the retry that goes through is the owed present made.
+pub(super) fn painted_presented(painted: bool, owed: bool, still_owed: bool) -> bool {
+    painted && !(owed && still_owed)
 }
 
 fn ms(time: Duration) -> f64 {
@@ -526,5 +540,33 @@ mod tests {
         stats.frame(0, board.panel_painted(), false, Duration::ZERO, Duration::ZERO);
         assert_eq!((stats.frames, stats.skipped, stats.unchanged), (2, 1, 1));
         assert_eq!(stats.present_flush_ms.len(), 1);
+    }
+
+    /// A present the surface refuses stays owed, and each frame drawn to
+    /// retry it paints egui again (a window occluded on macOS, about ten
+    /// a second): those retries presented nothing and are unchanged. The
+    /// frame that asked first is the first present, and the retry that
+    /// goes through is one more, counted once.
+    #[test]
+    fn a_retry_of_a_refused_present_is_unchanged() {
+        let mut stats = Stats::new(PathBuf::new());
+        let frame = |stats: &mut Stats, owed: bool, still_owed: bool| {
+            let painted = painted_presented(true, owed, still_owed);
+            stats.frame(0, painted, owed && !still_owed, Duration::ZERO, Duration::ZERO);
+        };
+        frame(&mut stats, false, true);
+        let first = stats.first_present;
+        assert!(first.is_some());
+        for _ in 0..3 {
+            frame(&mut stats, true, true);
+        }
+        assert_eq!((stats.frames, stats.unchanged, stats.present_flush_ms.len()), (4, 3, 1));
+        assert_eq!(stats.last_present, first);
+        frame(&mut stats, true, false);
+        assert_eq!((stats.frames, stats.unchanged, stats.present_flush_ms.len()), (5, 3, 2));
+        assert_eq!(stats.first_present, first);
+        // A frame painted with nothing owed presents, as before.
+        assert!(painted_presented(true, false, false));
+        assert!(!painted_presented(false, false, false));
     }
 }
