@@ -848,6 +848,13 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
     up(gui) && taste_bar::modal_open(&gui.peer_recs.bar)
 }
 
+/// The bar's Based on is up over the room, which dims the window; the window
+/// list hangs from its control and lays no scrim (Q-S3-3 b).
+#[allow(dead_code)] // used from commit 2
+pub(crate) fn dims(gui: &Gui) -> bool {
+    up(gui) && gui.peer_recs.bar.seeds.is_some()
+}
+
 /// While the room is up every pass draws: the band's bar moves, the poll and the debounce tick,
 /// and the first frame drawn without the room ends its clip.
 pub(crate) fn moving(gui: &Gui) -> bool {

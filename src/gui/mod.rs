@@ -4162,6 +4162,28 @@ impl Gui {
             || ytdl::modal_open(self)
     }
 
+    /// Whether a modal is up that dims the whole window beneath it, strip
+    /// and bar included (the Library's ruling 2; D-S3-3): every modal of the
+    /// GUI's drawn this frame, on whichever screen it stands, but the quit's
+    /// gate, which lays no catcher, and the lists that hang from a control
+    /// (Recently played, First song's, a tile's, the taste menus, a YouTube
+    /// song's), which hang over the window at rest as the server menu and
+    /// quick config do (Q-S3-3 b). Each family's helper keeps the gate its
+    /// draw has, so a modal left standing where it is not drawn dims nothing.
+    #[allow(dead_code)] // used from commit 2
+    pub(super) fn dims_the_window(&self) -> bool {
+        actions::modal_open(self)
+            || dj::dims(self)
+            || sonic::modal_open(self)
+            || discover::dims(self)
+            || peer_recs::dims(self)
+            || moods::is_open(self)
+            || playlists::modal_open(self)
+            || self.servers.modal_open()
+            || self.torrent.modal_open()
+            || ytdl::dims(self)
+    }
+
     /// Which App tab the active browse room's pane rides — the bar's acts
     /// and keys seat it before forwarding (docs/ux-contracts/browser-top-bar.md).
     fn browse_tab(&self) -> Tab {
@@ -7785,6 +7807,164 @@ mod tests {
             gui.ui.pointer = Some(Position { x: 4, y: 3 });
             assert!(!lit(&mut gui), "{:?}: under {open:?}'s layer the row does not light", NAV[room]);
             assert_eq!(gui.ui.pointer, Some(Position { x: 4, y: 3 }), "the layer gets the pointer back");
+        }
+    }
+
+    /// Which modals dim the window (ruling 2, D-S3-3): the track sheet, on
+    /// the Library, Now Playing and Admin alike (Q-S3-4 a); the Playlists
+    /// dialogs; Sonic path's menu and save prompt; the DJ's question, over
+    /// any screen, a sheet, the Seeds sheet and Smart filters; the mood
+    /// filters; Based on in Discover and in Peer recs; the Copies list over
+    /// any room; Add from YouTube's sheets and Add torrent's; the servers'
+    /// form, on Admin too, its remove confirm and the QR. Not the chrome's
+    /// popups, the server menu and quick config; not the quit's gate, which
+    /// lays no catcher; not the lists that hang from a control (Q-S3-3 b),
+    /// though each holds the pointer; and not a modal left standing where it
+    /// is not drawn: Based on with Files the room, the Copies list off the
+    /// Library. A scrim under a menu, none under a dialog, or one under a
+    /// modal nobody sees fails here.
+    #[test]
+    fn the_modals_that_dim_are_the_dialogs_and_sheets_not_the_popups_menus_or_the_quit_gate() {
+        use crate::tui::app::SonicSide;
+        use crate::tui::app::keep::KeepPin;
+        use discover::taste_bar::Menu;
+        let _en = crate::setup::tests::in_locale("en");
+        fn seat(gui: &mut Gui, screen: Screen, nav: usize) {
+            gui.screen = screen;
+            gui.active = nav;
+        }
+        fn sheet(gui: &mut Gui) {
+            gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+            gui.act(Act::NowMore);
+        }
+        type Up = fn(&mut Gui);
+        let cases: &[(&str, Up, bool)] = &[
+            ("the track sheet", sheet, true),
+            ("the track sheet on Now Playing", |gui| {
+                seat(gui, Screen::NowPlaying, FILES_NAV);
+                sheet(gui);
+            }, true),
+            ("the track sheet on Admin", |gui| {
+                seat(gui, Screen::Admin, FILES_NAV);
+                sheet(gui);
+            }, true),
+            ("a playlist's name dialog", |gui| {
+                gui.act(Act::PlNew);
+            }, true),
+            ("a playlist's delete gate", |gui| gui.playlists.confirm = Some("Road trip".into()), true),
+            ("Sonic path's menu", |gui| gui.sonic.menu = Some(SonicSide::Start), true),
+            ("Sonic path's save prompt", |gui| gui.app.sonic_playlist_name = Some("Departure".into()), true),
+            ("the DJ's question", |gui| gui.app.dj_chooser = Some(Default::default()), true),
+            ("the DJ's question on Now Playing", |gui| {
+                seat(gui, Screen::NowPlaying, FILES_NAV);
+                gui.app.dj_chooser = Some(Default::default());
+            }, true),
+            ("a DJ sheet", |gui| {
+                seat(gui, Screen::Library, DJ_NAV);
+                gui.act(Act::DjRowKey(dj::Row::Batch));
+            }, true),
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Press(dj::quick::QStop::Seeds)));
+            }, true),
+            ("Smart filters", |gui| {
+                gui.app.dj_info = Some(crate::tui::worker::DjServerInfo {
+                    version: Some("6.33.1".into()),
+                    discovery: true,
+                    discovery_ready: Some(true),
+                    libraries: vec!["Music".into()],
+                    mood_filters: true,
+                    auto_dj: Some(1),
+                });
+                moods::open_for_dj(gui, false);
+            }, true),
+            ("the mood filters", |gui| {
+                gui.app.capabilities.mood_filters = true;
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
+            }, true),
+            ("Based on in Discover", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.discover.bar.seeds = Some(Default::default());
+            }, true),
+            ("Based on in Peer recs", |gui| {
+                seat(gui, Screen::Library, PEER_RECS_NAV);
+                gui.peer_recs.bar.seeds = Some(Default::default());
+            }, true),
+            ("the Copies list over Files", |gui| {
+                seat(gui, Screen::Library, FILES_NAV);
+                gui.discover.copies = Some(keep::CopiesUi::default());
+            }, true),
+            ("YouTube's Edit tags", |gui| {
+                seat(gui, Screen::Library, YOUTUBE_NAV);
+                gui.ytdl.draft.tags_open = true;
+            }, true),
+            ("YouTube's Format sheet", |gui| {
+                seat(gui, Screen::Library, YOUTUBE_NAV);
+                gui.ytdl.formats = Some(ytdl::FormatSheet { cursor: 0, job: None });
+            }, true),
+            ("Add torrent's Metadata sheet", |gui| {
+                gui.torrent.sheet = Some(torrent::Sheet::Metadata(torrent::MetaStop::Artist));
+            }, true),
+            ("the servers' form", |gui| {
+                gui.act(Act::SrvAdd);
+            }, true),
+            ("the servers' form on Admin", |gui| {
+                seat(gui, Screen::Admin, FILES_NAV);
+                gui.act(Act::SrvAdd);
+            }, true),
+            ("a server's remove confirm", |gui| gui.servers.confirm = Some(0), true),
+            ("a server's QR", |gui| {
+                gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
+            }, true),
+            ("the server menu", |gui| gui.servers.drop_open = true, false),
+            ("quick config", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Toggle));
+            }, false),
+            ("the quit's gate", |gui| gui.device.quit_gate = true, false),
+            ("Recently played", |gui| gui.dj.recent = Some(0), false),
+            ("First song's list", |gui| {
+                seat(gui, Screen::Library, DJ_NAV);
+                gui.act(Act::DjRowKey(dj::Row::FirstSong));
+            }, false),
+            ("a tile's list", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                let key = (7, "Borrowed Tapes".into(), "Ada".into());
+                let pin = KeepPin::Tile { key, server: "Attic".into() };
+                gui.discover.tile_list = Some(discover::TileList { pin, cursor: None });
+            }, false),
+            ("Discover's taste menu", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.discover.bar.menu = Some(Menu::Window(1));
+            }, false),
+            ("Peer recs' taste menu", |gui| {
+                seat(gui, Screen::Library, PEER_RECS_NAV);
+                gui.peer_recs.bar.menu = Some(Menu::Window(1));
+            }, false),
+            ("a YouTube song's list", |gui| {
+                seat(gui, Screen::Library, YOUTUBE_NAV);
+                gui.act(Act::Yt(ytdl::YtAct::More(0)));
+            }, false),
+            ("Based on with Files the room", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.discover.bar.seeds = Some(Default::default());
+                gui.active = FILES_NAV;
+            }, false),
+            ("the Copies list on Now Playing", |gui| {
+                seat(gui, Screen::NowPlaying, FILES_NAV);
+                gui.discover.copies = Some(keep::CopiesUi::default());
+            }, false),
+            ("the Copies list on Admin", |gui| {
+                seat(gui, Screen::Admin, FILES_NAV);
+                gui.discover.copies = Some(keep::CopiesUi::default());
+            }, false),
+            ("nothing up", |_| {}, false),
+        ];
+        for &(what, up, dims) in cases {
+            let mut gui = six_tools_gui();
+            up(&mut gui);
+            let held = gui.modal_open() || gui.servers.drop_open;
+            assert!(held || what == "nothing up", "{what}: it is up and holds the pointer");
+            assert_eq!(gui.dims_the_window(), dims, "{what}: dims the window");
         }
     }
 

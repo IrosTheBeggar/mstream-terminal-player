@@ -641,6 +641,15 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
         || super::moods::dj_open(gui)
 }
 
+/// Whether one of the DJ's layers that dims the window is up: the opening
+/// question, a sheet, the Seeds sheet or Smart filters, each drawn over any
+/// screen. First song's list, the empty queue's list and quick config hang
+/// from their controls and lay no scrim (Q-S3-3 b).
+#[allow(dead_code)] // used from commit 2
+pub(crate) fn dims(gui: &Gui) -> bool {
+    gui.app.dj_chooser.is_some() || gui.dj.sheet.is_some() || gui.dj.seeds.is_some() || super::moods::dj_open(gui)
+}
+
 /// Whether the room is the Library's active one — a nav room, so the
 /// Now Playing screen over it counts as away.
 fn in_room(gui: &Gui) -> bool {

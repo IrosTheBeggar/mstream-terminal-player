@@ -2051,6 +2051,20 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
         || gui.app.keep.flow.is_some()
 }
 
+/// Whether one of the room's modals that dims the window is drawn: Based on
+/// (the bar's seeds) while the Library shows the room, as [`draw_modals`]
+/// draws it, and Keep a copy or the Copies list while the Library is up, as
+/// `keep_doors::draw_window` draws them. The tile's list and the window list
+/// hang from their controls and lay no scrim (Q-S3-3 b). [`modal_open`] has
+/// no room term: a modal left standing off its room is not drawn, and dims
+/// nothing (D-S3-3).
+#[allow(dead_code)] // used from commit 2
+pub(crate) fn dims(gui: &Gui) -> bool {
+    let library = gui.screen == Screen::Library;
+    (library && gui.active == super::DISCOVER_NAV && gui.discover.bar.seeds.is_some())
+        || (library && super::keep_doors::window_open(gui))
+}
+
 /// Everything hung over the room goes: the window's list, the seeds modal,
 /// the tile's list, the Keep a copy and Copies modals — a copy keeps
 /// running on the server.
