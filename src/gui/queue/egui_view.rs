@@ -11,7 +11,7 @@
 //! 2: the title in small capitals, `clear` 12 points after it while
 //! something is queued, and at the right how many tracks there are and how
 //! long they play, which give way to `clear`; its words on the baseline of
-//! the room's line one beside it.
+//! Files' line one beside it, at any size of the cells.
 //!
 //! Under the head's rule come the items, as many as the cells fit. Each is
 //! the cells' three rows tall and half a row higher than the cells set it:
@@ -49,7 +49,7 @@ use rust_i18n::t;
 use super::{PANEL_W, ROW_H, TOP, Window, empty};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{self, Gate, Icon, Pal, body, mono, strong};
-use crate::gui::{Act, List, bar, cover, dj};
+use crate::gui::{Act, List, bar, cover, dj, files};
 use crate::tui::app::Queued;
 use crate::tui::art::Art;
 
@@ -70,11 +70,15 @@ const CLEAR_H: f32 = 20.0;
 const CLEAR_GAP: f32 = 12.0;
 const COUNT_CLEAR: f32 = 16.0;
 /// The size of the words of the room's line one, beside the head across the
-/// panel's rule: Files' line one shares the head's band, row 2's, and the
-/// two read as one line. The boards flex-centre both in the band, within a
-/// fifth of a point of each other, which on whole pixels is one baseline;
-/// the head's words stand on the baseline that 13-point words standing by
-/// `caps_mid` there have, as the room's do.
+/// panel's rule: while no pick's banner stands, Files' line one starts where
+/// the head does, round row 2, and the two read as one line. The boards
+/// flex-centre both in the band, within a fifth of a point of each other,
+/// which on whole pixels is one baseline; the head's words stand on the
+/// baseline that 13-point words standing by `caps_mid` on Files' line one's
+/// band have, as the room's do. That band is the 20 points from the head's
+/// top, whatever the cells' height. The head's own ends on row 2's foot, 19
+/// points under its top on cells about 15 points tall, and words stood by
+/// its middle came a pixel off the room's.
 const ROOM_WORDS: f32 = 13.0;
 /// An item's cover: its side, how far in from the item's corner it stands,
 /// and its own corners, the desk's.
@@ -391,14 +395,15 @@ struct Pen<'a> {
 impl Pen<'_> {
     /// The head: the title, and while something is queued `clear` after it
     /// and the count at the panel's right, its figures in the monospace.
-    /// `clear` and the count stand on the baseline of the room's line one
-    /// beside them ([`ROOM_WORDS`]), the title centred where `clear` is;
-    /// `clear`'s target is the band's. The count keeps [`COUNT_CLEAR`] from
-    /// `clear`: where it would come nearer it loses the length, and where it
-    /// still would, it is left out whole (D9).
+    /// `clear` and the count stand on the baseline of Files' line one, the
+    /// 20 points from the head's top ([`ROOM_WORDS`]), the title centred
+    /// where `clear` is; `clear`'s target is the head's band. The count keeps
+    /// [`COUNT_CLEAR`] from `clear`: where it would come nearer it loses the
+    /// length, and where it still would, it is left out whole (D9).
     fn head(&mut self) {
         let (ui, pal, head) = (self.ui, self.cx.pal, self.at.head);
-        let baseline = studio::caps_mid(ui, head.y_range(), &body(ROOM_WORDS)) + studio::centred_baseline(ui, ROOM_WORDS);
+        let line_one = Rangef::new(head.min.y, head.min.y + files::egui_view::LINE_ONE);
+        let baseline = studio::caps_mid(ui, line_one, &body(ROOM_WORDS)) + studio::centred_baseline(ui, ROOM_WORDS);
         let mid = baseline - studio::centred_baseline(ui, CLEAR_SIZE);
         let title = studio::small_caps(ui, pos2(head.min.x, mid), &t!("gui.queue.title"), pal.dim, head.width(), Align2::LEFT_CENTER);
         let items = self.view.items;

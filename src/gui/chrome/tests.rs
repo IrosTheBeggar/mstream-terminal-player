@@ -2673,51 +2673,62 @@ fn the_room_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale()
 /// panel's rule, and read as one line: the room's crumb and its count, and
 /// the head's `clear` and its count, stand on one baseline, at the window's
 /// opening size, at the floor with key hints and without, and wide, at
-/// every scale, in the face in use. The head stood its words on the band's
-/// middle by their line box, off the room's line one, which stands by its
-/// capitals (DESIGN-S2 §6): a point and a half under it in Segoe UI, a
-/// point over it in Arial.
+/// every scale, and on cells of no whole number of points (101 by 26 over
+/// 1003 by 487 pixels at 125 %, 802 by 389 at 100 %, 1604 by 778 at 200 %
+/// and 1203 by 585 at 150 %), in the face in use. The head stood its words
+/// on the band's middle by their line box, off the room's line one, which
+/// stands by its capitals (DESIGN-S2 §6): a point and a half under it in
+/// Segoe UI, a point over it in Arial. Then by its own band's capitals,
+/// which on those cells ends on row 2's foot, 19 points under its top where
+/// line one has 20, and stood a pixel off the room's.
 #[test]
 fn files_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and_scale() {
     let _en = crate::setup::tests::in_locale("en");
     let crumb = rust_i18n::t!("gui.nav.files").to_string();
     let items = crate::gui::discover::plural("gui.files.items", 2);
     let (clear, tracks) = (rust_i18n::t!("gui.queue.clear").to_string(), rust_i18n::t!("gui.queue.many", n = 3).to_string());
+    let mut stages = Vec::new();
     for (w, h, hints) in [(100, 30, false), (100, 24, true), (100, 24, false), (160, 50, false)] {
         for ppp in [1.0, 1.25, 2.0, 3.0] {
-            let what = format!("{w}x{h}, hints {hints}, at {ppp}");
-            let stage = Stage::sized(w, h, ppp);
-            let mut gui = frame_gui(3);
-            gui.config.gui.key_hints = hints;
-            gui.ui.key_hints = hints;
-            gui.queue_open = true;
-            stage.turn(&mut gui, Vec::new());
-            let (_, full) = stage.shot(&gui, Vec::new(), false);
-            let parts = gui.middle.mark.as_ref().expect("the frame's slot").parts;
-            let room = stage.cells.rect(parts.room.expect("the room's part"));
-            let queue = stage.cells.rect(parts.queue.expect("the queue's part"));
-            // Where the first text of `part`'s that `says` drew its letters'
-            // baseline: a letter of its line's own, where egui drew it.
-            let baseline = |part: egui::Rect, says: &dyn Fn(&str) -> bool| -> f32 {
-                let drawn = full.shapes.iter().filter(|clipped| clipped.clip_rect == part).find_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) if says(text.galley.text()) => {
-                        let row = text.galley.rows.first()?;
-                        let glyph = row.row.glyphs.iter().find(|g| g.chr.is_ascii_alphanumeric())?;
-                        Some(text.pos.y + row.pos.y + glyph.pos.y)
-                    }
-                    _ => None,
-                });
-                drawn.unwrap_or_else(|| panic!("{what}: no such text in the part {part:?}"))
-            };
-            let files = baseline(room, &|words| words == crumb);
-            let line = [
-                (&items, baseline(room, &|words| words == items)),
-                (&clear, baseline(queue, &|words| words == clear)),
-                (&tracks, baseline(queue, &|words| words.starts_with(tracks.as_str()))),
-            ];
-            for (words, on) in line {
-                assert!((on - files).abs() < 0.01, "{what}: {words:?} on {on}, the room's {crumb:?} on {files}");
-            }
+            stages.push((format!("{w}x{h}, hints {hints}, at {ppp}"), Stage::sized(w, h, ppp), hints));
+        }
+    }
+    for (w, h, ppp) in [(1003.0, 487.0, 1.25), (802.0, 389.0, 1.0), (1604.0, 778.0, 2.0), (1203.0, 585.0, 1.5)] {
+        let stage = Stage::sized(101, 26, ppp);
+        let cells = Cells { points: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(w / ppp, h / ppp)), ..stage.cells };
+        stages.push((format!("{w}x{h} pixels at {ppp}, 101x26 cells of {:?}", cells.cell()), Stage { cells, ..stage }, false));
+    }
+    for (what, stage, hints) in stages {
+        let mut gui = frame_gui(3);
+        gui.config.gui.key_hints = hints;
+        gui.ui.key_hints = hints;
+        gui.queue_open = true;
+        stage.turn(&mut gui, Vec::new());
+        let (_, full) = stage.shot(&gui, Vec::new(), false);
+        let parts = gui.middle.mark.as_ref().expect("the frame's slot").parts;
+        let room = stage.cells.rect(parts.room.expect("the room's part"));
+        let queue = stage.cells.rect(parts.queue.expect("the queue's part"));
+        // Where the first text of `part`'s that `says` drew its letters'
+        // baseline: a letter of its line's own, where egui drew it.
+        let baseline = |part: egui::Rect, says: &dyn Fn(&str) -> bool| -> f32 {
+            let drawn = full.shapes.iter().filter(|clipped| clipped.clip_rect == part).find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if says(text.galley.text()) => {
+                    let row = text.galley.rows.first()?;
+                    let glyph = row.row.glyphs.iter().find(|g| g.chr.is_ascii_alphanumeric())?;
+                    Some(text.pos.y + row.pos.y + glyph.pos.y)
+                }
+                _ => None,
+            });
+            drawn.unwrap_or_else(|| panic!("{what}: no such text in the part {part:?}"))
+        };
+        let files = baseline(room, &|words| words == crumb);
+        let line = [
+            (&items, baseline(room, &|words| words == items)),
+            (&clear, baseline(queue, &|words| words == clear)),
+            (&tracks, baseline(queue, &|words| words.starts_with(tracks.as_str()))),
+        ];
+        for (words, on) in line {
+            assert!((on - files).abs() < 0.01, "{what}: {words:?} on {on}, the room's {crumb:?} on {files}");
         }
     }
 }
