@@ -1330,13 +1330,22 @@ pub(crate) fn icon_button(ui: &Ui, id: Id, at: Pos2, icon: Icon, tone: Color32, 
 }
 
 /// The ink an icon that takes the click wears: its `tone` at rest, the text
-/// colour under the pointer — or the danger red, for a remove.
+/// colour under the pointer — or the danger red, for a remove
+/// ([`danger_ink`]).
 fn icon_ink(icon: Icon, tone: Color32, hot: bool, pal: &Pal) -> Color32 {
     match (hot, icon) {
+        (_, Icon::Remove) => danger_ink(tone, hot, pal),
         (false, _) => tone,
-        (true, Icon::Remove) => pal.danger,
         (true, _) => pal.text,
     }
+}
+
+/// The ink of a word or a mark that destroys (a row's remove, the sheet's
+/// Remove from queue): `rest` at rest, the danger red only under the
+/// pointer, so nothing at rest warns of an act nobody is about to take
+/// (ruling 5).
+pub(crate) fn danger_ink(rest: Color32, hot: bool, pal: &Pal) -> Color32 {
+    if hot { pal.danger } else { rest }
 }
 
 /// What a [`tool_button`] takes of the pointer.
@@ -1641,12 +1650,20 @@ pub(crate) fn list_row(ui: &mut Ui, id: Id, h: f32, on: bool, pal: &Pal) -> (Rec
 /// [`list_row`] at `rect`.
 fn list_row_at(ui: &Ui, id: Id, rect: Rect, on: bool, pal: &Pal) -> Response {
     let response = hand(ui.interact(rect, id, Sense::click()));
+    list_row_look(ui, rect, on, response.hovered(), pal);
+    response
+}
+
+/// A [`list_row`]'s look at `rect`, paint only: the keyboard's
+/// ([`cursor_look`]) where `on`, its cursor, under the pointer or not; else
+/// the raised fill while `hot`. For a face that takes its presses another
+/// way ([`Gate`]).
+pub(crate) fn list_row_look(ui: &Ui, rect: Rect, on: bool, hot: bool, pal: &Pal) {
     if on {
         cursor_look(ui, rect, pal);
-    } else if response.hovered() {
+    } else if hot {
         ui.painter().rect_filled(rect, square(), pal.raised);
     }
-    response
 }
 
 /// The ring round what the layout drew since `top` — a group of choices
@@ -10529,5 +10546,115 @@ mod frame_pieces {
         assert!(drawn.max.x <= window.inner.max.x - CLOSE_ROOM + 0.5, "clear of the close: {drawn:?}");
         let below = top.get();
         assert!(below > window.inner.min.y + 40.0 && (below - below.round()).abs() < 1e-3, "the body a line lower, on a pixel: {below}");
+    }
+
+    // The list row and the icon button as the kit drew them whole, before
+    // the row's look came apart from its press and the remove's red from
+    // the icon's ink.
+
+    fn list_row_whole(ui: &mut Ui, id: Id, h: f32, on: bool, pal: &Pal) -> (Rect, Response) {
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        if on || h <= WORDS_BAND {
+            body_row(ui, rect.min.y, rect.max.y);
+        } else {
+            words_row(ui, rect.center().y);
+        }
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        if on {
+            cursor_look(ui, rect, pal);
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, square(), pal.raised);
+        }
+        (rect, response)
+    }
+
+    fn icon_button_whole(ui: &Ui, id: Id, at: Pos2, icon: Icon, tone: Color32, pal: &Pal) -> Response {
+        let rect = Rect::from_center_size(at, Vec2::splat(HIT));
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let hot = response.hovered();
+        if hot {
+            ui.painter().rect_filled(rect, square(), pal.raised);
+        }
+        let ink = match (hot, icon) {
+            (false, _) => tone,
+            (true, Icon::Remove) => pal.danger,
+            (true, _) => pal.text,
+        };
+        draw_icon(ui, at, icon, ink);
+        response
+    }
+
+    /// A list row's look alone draws the keyboard's (the raised fill and the
+    /// accent's ring) on its cursor, under the pointer or not; the raised
+    /// fill under the pointer elsewhere; nothing at rest. A destructive
+    /// word's ink is its own at rest and the danger red only under the
+    /// pointer (ruling 5). The list row and the icon button, a remove among
+    /// them, draw at rest and under the pointer shape for shape what they
+    /// drew, on the same target with the same hand. Without it Remove from
+    /// queue would stand red at rest, or a page's list row and the sheet's
+    /// part by a shade.
+    #[test]
+    fn a_list_rows_look_and_danger_red_only_under_the_pointer() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let rect = Rect::from_min_size(pos2(20.0, 40.0), vec2(240.0, 28.0));
+        // Each rect a pass drew: its fill, and its stroke's ink or none.
+        let looks = |out: &egui::FullOutput| -> Vec<(Rect, Color32, Option<Color32>)> {
+            out.shapes
+                .iter()
+                .map(|c| match &c.shape {
+                    Shape::Rect(r) => (r.rect, r.fill, Some(r.stroke.color).filter(|_| !r.stroke.is_empty())),
+                    other => panic!("a row's look is rects: {other:?}"),
+                })
+                .collect()
+        };
+        let (raised, ring) = ((rect, pal.raised, None), (rect, Color32::TRANSPARENT, Some(pal.accent)));
+        for (on, hot, want, what) in [
+            (false, false, vec![], "at rest"),
+            (false, true, vec![raised], "under the pointer"),
+            (true, false, vec![raised, ring], "the cursor"),
+            (true, true, vec![raised, ring], "the cursor under the pointer"),
+        ] {
+            let out = rig.pass(Vec::new(), &mut |ui| list_row_look(ui, rect, on, hot, pal));
+            assert_eq!(looks(&out), want, "{what}");
+        }
+        for rest in [pal.text, pal.dim] {
+            assert_eq!((danger_ink(rest, false, pal), danger_ink(rest, true, pal)), (rest, pal.danger), "its own at rest, red under the pointer");
+        }
+
+        let id = Id::new("probe-look");
+        let at = pos2(200.0, 120.0);
+        type Drawn<'a> = Box<dyn Fn(&mut Ui) -> Response + 'a>;
+        let mut cases: Vec<(String, Pos2, Drawn, Drawn)> = Vec::new();
+        for on in [false, true] {
+            cases.push((
+                format!("a list row, the cursor {on}"),
+                pos2(40.0, 14.0),
+                Box::new(move |ui: &mut Ui| list_row(ui, id, HUNG_ROW_H, on, pal).1),
+                Box::new(move |ui: &mut Ui| list_row_whole(ui, id, HUNG_ROW_H, on, pal).1),
+            ));
+        }
+        for icon in [Icon::Remove, Icon::Close] {
+            cases.push((
+                format!("{icon:?}'s icon button"),
+                at,
+                Box::new(move |ui: &mut Ui| icon_button(ui, id, at, icon, pal.dim, pal)),
+                Box::new(move |ui: &mut Ui| icon_button_whole(ui, id, at, icon, pal.dim, pal)),
+            ));
+        }
+        for (what, over, button, whole) in &cases {
+            for hot in [false, true] {
+                let pointer = if hot { *over } else { pos2(390.0, 190.0) };
+                let target = Cell::new(Rect::NOTHING);
+                // Once first, so the pass after it finds the pointer on it.
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| target.set(button(ui).rect));
+                let now = rig.pass(Vec::new(), &mut |ui| target.set(button(ui).rect));
+                let on = target.get();
+                let was = rig.pass(Vec::new(), &mut |ui| target.set(whole(ui).rect));
+                assert!(now.shapes == was.shapes, "{what}, hot {hot}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                assert_eq!((on, hand_in(&now), hand_in(&was)), (target.get(), hot, hot), "{what}, hot {hot}: its target and its hand");
+            }
+        }
     }
 }
