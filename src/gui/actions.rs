@@ -565,8 +565,11 @@ fn info_rows(track: &Track) -> Vec<(String, String)> {
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
 
-/// The sheet, then whichever of the picker or Song info stands over it.
-pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
+/// The sheet's duties each frame, whichever face draws it: its cover on
+/// record, Open elsewhere's anchor cleared for the row that hangs it to
+/// set again, and a lead's sheet found again in the room's list
+/// ([`refind`]). False where no sheet stands after them.
+fn slot(gui: &mut Gui) -> bool {
     // The sheet's cover goes on record while the sheet stands, so the
     // cache keeps it (performance audit #91); a comparison per frame, and
     // a name only when the sheet opens, changes track or closes.
@@ -581,7 +584,12 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         gui.app.set_sheet_on_view(cover);
     }
     gui.discover.links.anchor = None;
-    if gui.actions.sheet.is_none() || !refind(gui) {
+    gui.actions.sheet.is_some() && refind(gui)
+}
+
+/// The sheet, then whichever of the picker or Song info stands over it.
+pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
+    if !slot(gui) {
         return;
     }
     match lead_index(gui) {
