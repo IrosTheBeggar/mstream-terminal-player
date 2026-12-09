@@ -4666,16 +4666,58 @@ impl LinksUi {
     }
 }
 
-/// One line of the list.
+/// One line of the list, as either face draws it.
 #[derive(Debug, Clone, PartialEq)]
-enum LinkLine {
+pub(crate) enum LinkLine {
     /// CANONICAL or SEARCH, DIM uppercase.
     Head(String),
     /// A link, by its place in [`web_links`].
     Link(usize, String),
-    Words(String, Style),
+    Words(String, LineTone),
     /// Try again, after a failure.
     Retry,
+}
+
+/// A words line's ink: asking in the accent, a failure in the gold, no
+/// links dim.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum LineTone {
+    Accent,
+    Gold,
+    Dim,
+}
+
+/// A words line's style in the cells.
+fn line_style(tone: LineTone) -> Style {
+    match tone {
+        LineTone::Accent => accent(),
+        LineTone::Gold => Style::default().fg(th().gold),
+        LineTone::Dim => dim(),
+    }
+}
+
+/// Open elsewhere's list as either face draws it: its lines, and the line
+/// the keyboard holds.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LinksView {
+    pub lines: Vec<LinkLine>,
+    /// The held stop's line: a link, or Try again.
+    pub held: Option<usize>,
+}
+
+/// The list's view, its lines wrapped to the cells' room (a failure's
+/// words to [`LINKS_INNER`] less the margins), the line held as the keys
+/// left it ([`links_held`]).
+pub(crate) fn links_view(app: &crate::tui::app::App, links: &LinksUi) -> LinksView {
+    wrapped_view(app, links, usize::from(LINKS_INNER - 2))
+}
+
+/// [`links_view`] with the words wrapped to `room` cells: the cells' list
+/// wraps them to the width it takes.
+fn wrapped_view(app: &crate::tui::app::App, links: &LinksUi, room: usize) -> LinksView {
+    let lines = link_lines(app, room);
+    let held = links_held(links, &lines).and_then(|h| link_stops(&lines).get(h).copied());
+    LinksView { lines, held }
 }
 
 /// The https links of the list's answer, CANONICAL first (clause 140) —
@@ -4690,12 +4732,11 @@ fn web_links(app: &crate::tui::app::App) -> Vec<PluginLink> {
 fn link_lines(app: &crate::tui::app::App, room: usize) -> Vec<LinkLine> {
     let Some(state) = app.keep.links.as_ref() else { return Vec::new() };
     match &state.status {
-        LinksStatus::Asking => vec![LinkLine::Words(ell(&t!("gui.discover.asking")), accent())],
+        LinksStatus::Asking => vec![LinkLine::Words(ell(&t!("gui.discover.asking")), LineTone::Accent)],
         LinksStatus::Failed(failure) => {
-            let gold = Style::default().fg(th().gold);
-            let mut lines = vec![LinkLine::Words(t!("gui.discover.links.failed").to_string(), gold)];
+            let mut lines = vec![LinkLine::Words(t!("gui.discover.links.failed").to_string(), LineTone::Gold)];
             for line in crate::kit::wrap_words(&failure_words(failure), room) {
-                lines.push(LinkLine::Words(line, gold));
+                lines.push(LinkLine::Words(line, LineTone::Gold));
             }
             lines.push(LinkLine::Retry);
             lines
@@ -4703,7 +4744,7 @@ fn link_lines(app: &crate::tui::app::App, room: usize) -> Vec<LinkLine> {
         LinksStatus::Ready(_) => {
             let links = web_links(app);
             if links.is_empty() {
-                return vec![LinkLine::Words(t!("gui.discover.links.none").to_string(), dim())];
+                return vec![LinkLine::Words(t!("gui.discover.links.none").to_string(), LineTone::Dim)];
             }
             let mut lines = Vec::new();
             let mut section: Option<bool> = None;
@@ -4727,10 +4768,10 @@ fn link_stops(lines: &[LinkLine]) -> Vec<usize> {
 
 /// The held stop, Try again held whenever it stands alone (clause 140:
 /// "Try again is held, so Enter asks again").
-fn links_held(gui: &Gui, lines: &[LinkLine]) -> Option<usize> {
+fn links_held(links: &LinksUi, lines: &[LinkLine]) -> Option<usize> {
     let stops = link_stops(lines);
     let retry = lines.contains(&LinkLine::Retry);
-    let held = gui.discover.links.held.filter(|h| *h < stops.len());
+    let held = links.held.filter(|h| *h < stops.len());
     if retry { held.or(Some(0)) } else { held }
 }
 
@@ -4748,8 +4789,9 @@ pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui) {
     }
     let right = sheet.right().saturating_sub(3);
     let max_w = right.saturating_sub(label_end + 2);
-    let probe = link_lines(&gui.app, usize::from(LINKS_INNER - 2));
+    let probe = links_view(&gui.app, &gui.discover.links);
     let widest = probe
+        .lines
         .iter()
         .map(|l| match l {
             LinkLine::Head(w) => width(w) + 2,
@@ -4759,7 +4801,8 @@ pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui) {
         .max()
         .unwrap_or(0) as u16;
     let w = (LINKS_INNER.max(widest) + 2).min(max_w).max(12);
-    let lines = link_lines(&gui.app, usize::from(w.saturating_sub(4)).max(1));
+    let view = wrapped_view(&gui.app, &gui.discover.links, usize::from(w.saturating_sub(4)).max(1));
+    let lines = &view.lines;
     let bottom = row_y + 1;
     let tall = (bottom + 1).saturating_sub(sheet.y);
     let h = (lines.len() as u16 + 2).min(tall).max(3);
@@ -4768,9 +4811,7 @@ pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui) {
     let inner = modal_box(frame, rect);
     gui.ui.click(rect, Act::Guard);
     gui.discover.links.at = Some(rect);
-    let held = links_held(gui, &lines);
-    let stops = link_stops(&lines);
-    let held_line = held.and_then(|h| stops.get(h).copied());
+    let held_line = view.held;
     let visible = usize::from(inner.height);
     let (first, shown) = gui.discover.links.view.window(lines.len(), held_line, visible);
     for (i, line) in lines.iter().enumerate().skip(first).take(shown) {
@@ -4779,7 +4820,7 @@ pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui) {
         let room = usize::from(inner.width.saturating_sub(2));
         match line {
             LinkLine::Head(words) => put(frame, inner.x + 1, y, &super::bar::clip(words, room), dim()),
-            LinkLine::Words(words, style) => put(frame, inner.x + 1, y, &super::bar::clip(words, room), *style),
+            LinkLine::Words(words, tone) => put(frame, inner.x + 1, y, &super::bar::clip(words, room), line_style(*tone)),
             LinkLine::Link(_, _) | LinkLine::Retry => {
                 let on = held_line == Some(i);
                 let hover = !on && gui.ui.hovers(row);
@@ -4826,7 +4867,7 @@ pub(crate) fn links_walk(gui: &mut Gui, delta: i64) {
     if stops.is_empty() {
         return;
     }
-    let at = match links_held(gui, &lines) {
+    let at = match links_held(&gui.discover.links, &lines) {
         None => 0,
         Some(at) => (at as i64 + delta).clamp(0, stops.len() as i64 - 1) as usize,
     };
@@ -4839,7 +4880,7 @@ pub(crate) fn links_walk(gui: &mut Gui, delta: i64) {
 pub(crate) fn links_enter(gui: &mut Gui) {
     let lines = link_lines(&gui.app, usize::from(LINKS_INNER - 2));
     let stops = link_stops(&lines);
-    let Some(held) = links_held(gui, &lines) else {
+    let Some(held) = links_held(&gui.discover.links, &lines) else {
         if !stops.is_empty() {
             gui.discover.links.held = Some(0);
             gui.discover.links.view.pick_up();

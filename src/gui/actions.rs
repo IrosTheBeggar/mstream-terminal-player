@@ -3381,15 +3381,85 @@ mod tests {
         }
     }
 
+    /// Open elsewhere's ask answered, whichever plug-in it went to.
+    fn links_answered(gui: &mut Gui, answer: Result<Vec<PluginLink>, crate::api::PluginFailure>) {
+        let ask = gui.pending.iter().rev().find_map(|e| match e {
+            Effect::Api(ApiCmd::PluginLinks { seq, generation, .. }) => Some((*seq, *generation)),
+            _ => None,
+        });
+        let (seq, generation) = ask.unwrap_or_else(|| panic!("Open elsewhere asks: {:?}", gui.pending));
+        gui.pending.retain(|e| !matches!(e, Effect::Api(ApiCmd::PluginLinks { .. })));
+        let effects = gui.app.apply_event(Event::PluginLinks { seq, generation, answer });
+        gui.pend(effects);
+    }
+
+    /// Open elsewhere's list drawn at `w` × `h` beside its row, read against its view: its
+    /// last line level with the row, 32 cells wide (the cells' 30 inside, so the view's wrap
+    /// is theirs); the lines on view a run of the view's holding the held line, each where
+    /// the cells stand it: a head dim, words in their tone's ink, a link or Try again two
+    /// cells further in, on the slab where held or else at rest, with its press; and the
+    /// scroll bar's presses while the lines outrun the list.
+    fn links_drawn_from_view(gui: &mut Gui, (w, h): (u16, u16), case: &str) {
+        use super::super::bar::clip;
+        use super::super::discover::DiscAct;
+        use super::super::keep::{LineTone, LinkLine, links_view};
+        use ratatui::style::{Color, Modifier};
+        let buf = room::frame(gui, w, h);
+        let case = format!("{case} at {w}x{h}");
+        let view = links_view(&gui.app, &gui.discover.links);
+        let rect = gui.discover.links.at.unwrap_or_else(|| panic!("{case}: the list hangs"));
+        let (_, row_y, _) = gui.discover.links.anchor.expect("its row");
+        assert_eq!((rect.bottom(), rect.width), (row_y + 2, 32), "{case}: level with its row, the cells' width");
+        let (x0, y0, right) = (rect.x + 1, rect.y + 1, rect.right() - 1);
+        let room = usize::from(right - x0 - 2);
+        let text = |x: u16, y: u16| -> String { (x..right).map(|x| buf[(x, y)].symbol()).collect() };
+        let first = gui.discover.links.view.scroll;
+        let shown = usize::from(rect.height - 2).min(view.lines.len() - first);
+        if let Some(held) = view.held {
+            assert!((first..first + shown).contains(&held), "{case}: the held line {held} on view from {first}");
+        }
+        for (i, line) in view.lines.iter().enumerate().skip(first).take(shown) {
+            let y = y0 + (i - first) as u16;
+            let (at, words, rest, press) = match line {
+                LinkLine::Head(words) => (x0 + 1, clip(words, room), th().dim, Act::Guard),
+                LinkLine::Words(words, tone) => {
+                    let ink = match tone {
+                        LineTone::Accent => th().accent,
+                        LineTone::Gold => th().gold,
+                        LineTone::Dim => th().dim,
+                    };
+                    (x0 + 1, clip(words, room), ink, Act::Guard)
+                }
+                LinkLine::Link(index, label) => (x0 + 3, clip(label, room - 2), Color::Reset, Act::Disc(DiscAct::LinkOpen(*index))),
+                LinkLine::Retry => (x0 + 3, "Try again".into(), th().accent, Act::Disc(DiscAct::LinksRetry)),
+            };
+            assert!(text(at, y).starts_with(&*words), "{case}: line {i} {words:?}: {:?}", text(at, y));
+            let cell = &buf[(at, y)];
+            if view.held == Some(i) {
+                assert_eq!((cell.fg, cell.bg), (th().on_accent, th().accent), "{case}: line {i} held on the slab");
+            } else {
+                assert_eq!(cell.fg, rest, "{case}: line {i} at rest");
+                assert_ne!(cell.bg, th().accent, "{case}: line {i} off the slab");
+            }
+            assert!(!cell.modifier.contains(Modifier::BOLD), "{case}: line {i} not bold");
+            assert_eq!(gui.ui.hit(Position { x: x0 + 2, y }), Some(press), "{case}: line {i}'s press");
+        }
+        let bar = gui.ui.hit(Position { x: right, y: y0 });
+        let scrolls = matches!(bar, Some(Act::Disc(DiscAct::LinksScroll(_) | DiscAct::LinksJump(_))));
+        assert_eq!(scrolls, view.lines.len() > shown, "{case}: the scroll bar while the lines outrun the list: {bar:?}");
+    }
+
     /// The sheet and its lead form draw in cells from their view as before (a guard): in each
     /// state at 100 × 30 and at the 100 × 24 floor, the head's words on their rows, the badge
     /// row, each row's words where they stood in the ink their tone and the cursor give,
     /// Preview's glyph, Get it's plug-in and job word, and each row's press; and so do the
-    /// picker (listing, refused, none, names windowed round the cursor, a name being typed)
-    /// and Song Info (the row's facts and the full block's nineteen, as many as fit). It pins
-    /// the cells' drawing to the view, so the terminal draws what the egui face is handed; the
-    /// faces wording the sheet apart, or the cells losing an ink in the move to the view, fail
-    /// it.
+    /// picker (listing, refused, none, names windowed round the cursor, a name being typed),
+    /// Song Info (the row's facts and the full block's nineteen, as many as fit) and Open
+    /// elsewhere's list (asking, none, refused, links held by the keys or by none, scrolled, a
+    /// lead's). It pins the cells' drawing to the view, so the terminal draws what the egui
+    /// face is handed; the faces wording the sheet apart, or the cells losing an ink in the
+    /// move to the view, fail it. Recently played's half is the DJ's
+    /// (`recently_played_draws_in_cells_from_its_view_as_before`).
     #[test]
     fn the_sheet_and_its_layers_draw_in_cells_from_their_views_as_before() {
         use super::RowTone;
@@ -3521,6 +3591,46 @@ mod tests {
             let view = super::view(&gui).expect("the sheet stands");
             assert!(matches!(&view.layer, super::Layer::Info(info) if info.facts.len() == 19), "{:?}", view.layer);
             info_drawn_from_view(&mut gui, size, "Song Info, nineteen facts");
+
+            // Open elsewhere's list from a connected server's song, opened by the keys (the
+            // first link held) or by the pointer (none), in each state of its answer; and a
+            // lead's.
+            let links = |answer: Option<Result<Vec<PluginLink>, crate::api::PluginFailure>>| {
+                let mut gui = connected();
+                for _ in 0..5 {
+                    key(&mut gui, KeyCode::Down);
+                }
+                key(&mut gui, KeyCode::Enter);
+                if let Some(answer) = answer {
+                    links_answered(&mut gui, answer);
+                }
+                gui
+            };
+            let words = "the links plug-in timed out".to_string();
+            let failure = Err(crate::api::PluginFailure::Refused { status: 504, words });
+            links_drawn_from_view(&mut links(None), size, "Open elsewhere, asking");
+            links_drawn_from_view(&mut links(Some(Ok(Vec::new()))), size, "Open elsewhere, no links");
+            links_drawn_from_view(&mut links(Some(failure)), size, "Open elsewhere, refused, Try again held");
+            let mut gui = links(Some(Ok(l2_links())));
+            links_drawn_from_view(&mut gui, size, "Open elsewhere, the first link held");
+            key(&mut gui, KeyCode::Down);
+            key(&mut gui, KeyCode::Down);
+            links_drawn_from_view(&mut gui, size, "Open elsewhere, the third link held");
+            let mut gui = connected();
+            gui.act(Act::SheetVerb(SheetAction::OpenElsewhere));
+            links_answered(&mut gui, Ok(l2_links()));
+            links_drawn_from_view(&mut gui, size, "Open elsewhere opened by the pointer, nothing held");
+            let many = (0..30).map(|i| PluginLink { label: format!("Search engine {i}"), ..l2_links()[1].clone() });
+            let mut gui = links(Some(Ok(many.collect())));
+            for _ in 0..12 {
+                key(&mut gui, KeyCode::Down);
+            }
+            links_drawn_from_view(&mut gui, size, "Open elsewhere, thirty links scrolled to the thirteenth");
+            let mut gui = lead_sheet(LONG_EXPOSURE);
+            lead_key(&mut gui, KeyCode::Down);
+            lead_key(&mut gui, KeyCode::Enter);
+            land_links(&mut gui, l2_links());
+            links_drawn_from_view(&mut gui, size, "Open elsewhere from a lead");
         }
     }
 }

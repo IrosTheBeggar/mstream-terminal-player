@@ -27,7 +27,7 @@ use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use rust_i18n::t;
 
-use crate::api::types::MoodFilter;
+use crate::api::types::{MoodFilter, Track};
 use crate::config;
 use crate::dj::{self, EmptyQueueStart, GenreMode};
 use crate::kit::theme::{legacy_conhost, th};
@@ -986,13 +986,12 @@ fn draw_song_row(
     gui.ui.click(rect, act);
 }
 
-/// A Recently played list in `rect` (a frame around its rows): `cursor`
-/// kept in the window, a song a row.
-fn draw_songs(frame: &mut Frame, gui: &mut Gui, rect: Rect, cursor: usize) {
+/// A Recently played list of `songs` in `rect` (a frame around its rows):
+/// `cursor` kept in the window, a song a row.
+fn draw_songs(frame: &mut Frame, gui: &mut Gui, rect: Rect, songs: &[Track], cursor: usize) {
     gui.ui.overlay(rect);
     let inner = crate::kit::frame_at(frame, rect, th().accent);
     gui.ui.click(rect, Act::Guard);
-    let songs = gui.app.dj_recent_songs().to_vec();
     let visible = inner.height as usize;
     let first = cursor.saturating_sub(visible.saturating_sub(1)).min(songs.len().saturating_sub(visible));
     for (i, track) in songs.iter().enumerate().skip(first).take(visible) {
@@ -1001,27 +1000,47 @@ fn draw_songs(frame: &mut Frame, gui: &mut Gui, rect: Rect, cursor: usize) {
     }
 }
 
+/// The empty queue's Recently played list as either face draws it: the
+/// songs played last, and the keyboard's cursor on one of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RecentView<'a> {
+    pub songs: &'a [Track],
+    pub cursor: usize,
+}
+
+/// Recently played's view while its list stands: down, with songs to
+/// offer, the DJ armed and the queue empty; None otherwise, and the list
+/// closes where it is drawn.
+pub(crate) fn recent_view(gui: &Gui) -> Option<RecentView<'_>> {
+    let cursor = gui.dj.recent?;
+    let songs = gui.app.dj_recent_songs();
+    let standing = !songs.is_empty() && gui.app.dj_armed() && gui.app.queue.items.is_empty();
+    standing.then(|| RecentView { songs, cursor: cursor.min(songs.len() - 1) })
+}
+
 /// The empty queue's Recently played list (clause 16): under its opener,
 /// the panel's width.
 fn draw_recent_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    let Some(cursor) = gui.dj.recent else { return };
-    let songs = gui.app.dj_recent_songs().len();
+    if gui.dj.recent.is_none() {
+        return;
+    }
     let anchor = gui.dj.recent_anchor.take();
-    let standing = songs > 0 && gui.app.dj_armed() && gui.app.queue.items.is_empty();
-    let (Some(anchor), true) = (anchor, standing) else {
+    // The songs are copied out of the view: the rows' draws take the Gui.
+    let view = recent_view(gui).map(|view| (view.songs.to_vec(), view.cursor));
+    let (Some(anchor), Some((songs, cursor))) = (anchor, view) else {
         gui.dj.recent = None;
         return;
     };
     gui.ui.click(area, Act::DjRecentClose);
     let bottom = super::bar::top(area, gui.footer());
-    let h = (songs as u16 + 2).min(bottom.saturating_sub(anchor.y + 1)).max(3);
+    let h = (songs.len() as u16 + 2).min(bottom.saturating_sub(anchor.y + 1)).max(3);
     let rect = Rect {
         x: anchor.x,
         y: anchor.y + 1,
         width: anchor.width.min(area.width.saturating_sub(anchor.x)),
         height: h,
     };
-    draw_songs(frame, gui, rect, cursor.min(songs - 1));
+    draw_songs(frame, gui, rect, &songs, cursor);
 }
 
 /// Whether the opening question offers Recently played: the songs are in
@@ -1112,12 +1131,12 @@ fn draw_chooser(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if open {
         // The list hangs from its row, twenty cells in, to the modal's
         // last column of text — over the box's row and past the frame.
-        let songs = gui.app.dj_recent_songs().len() as u16;
+        let songs = gui.app.dj_recent_songs().to_vec();
         let ly = top + 3;
         let lx = rect.x + 20;
-        let lh = (songs + 2).min(area.height.saturating_sub(ly + 1)).max(3);
+        let lh = (songs.len() as u16 + 2).min(area.height.saturating_sub(ly + 1)).max(3);
         let list = Rect { x: lx, y: ly, width: rect.right().saturating_sub(lx + 2), height: lh };
-        draw_songs(frame, gui, list, chooser.recent_row.min(songs.saturating_sub(1) as usize));
+        draw_songs(frame, gui, list, &songs, chooser.recent_row.min(songs.len().saturating_sub(1)));
     }
 }
 
