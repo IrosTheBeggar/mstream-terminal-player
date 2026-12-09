@@ -764,3 +764,17 @@ additions to drawn idioms. Revisit if discussion disagrees.
   the cells set them, each line cut with an ellipsis 8 points in from the
   room's right; Try again, and Add a server where none is saved, are the
   kit's tall primary.
+- **2026-12-09 — The head's count gives way to `clear`** (clause 34;
+  track-actions.md clause 20). The count and its total length end where
+  the rows' lengths do, a cell at least from `clear`, measured in cells:
+  where they would come nearer, the length goes, and where the count
+  alone still would, it is left out whole. In English `12 tracks · 47:13`
+  stands a cell from `clear`, and a dozen tracks past a hundred minutes
+  read `12 tracks`; German's long title leaves eight cells, room for
+  `12 Titel` and none for a hundred tracks. Before, the count stood at
+  the panel's edge alone, counted in letters: it ran into `clear`
+  (`clear12 tracks · 138:49`), was written over it in German, Polish and
+  Russian, and ended a cell long with a wide letter in it. One cell,
+  where the title keeps two from `clear`: two would take the length off
+  an album's head in English, Spanish and Portuguese. The order is the
+  one the egui face's head gives way in (the Library port's D9, PR #100).

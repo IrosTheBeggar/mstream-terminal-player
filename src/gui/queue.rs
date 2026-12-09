@@ -60,6 +60,12 @@ pub(crate) const TOP: u16 = 4;
 /// them warm.
 const SLACK: usize = 8;
 
+/// The least air between the head's `clear` and its count, in cells: one,
+/// where the title keeps two from `clear`, so that an album's head keeps
+/// its length — `12 tracks · 47:13` leaves one of the eighteen cells after
+/// English `clear`.
+const COUNT_GAP: u16 = 1;
+
 pub(crate) struct QueueUi {
     /// A slot per cover on view, keyed by the art's id, each forked from
     /// the probed answer so it has caches of its own. A whole album shares
@@ -182,13 +188,6 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     put(frame, x, 2, &t!("gui.queue.title"), dim());
     put(frame, x, 3, &"─".repeat(31), dim());
     let len = gui.app.queue.items.len();
-    if len > 0 {
-        // The header's clear (track-actions contract, clause 20): a small
-        // dim word, no confirmation.
-        let cx = x + t!("gui.queue.title").chars().count() as u16 + 2;
-        let w = text_button(frame, gui, cx, 2, &t!("gui.queue.clear"), false, Act::QueueClear);
-        gui.ui.tip(Rect { x: cx, y: 2, width: w, height: 1 }, t!("gui.queue.clear_tip").to_string());
-    }
     if len == 0 {
         put(frame, x, TOP, &t!("gui.queue.empty"), dim());
         // While the DJ is armed, the ways to give it an opening song (auto-dj
@@ -196,14 +195,33 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         super::dj::draw_empty_queue(frame, gui, x, TOP, 31);
         return;
     }
+    // The head is measured in cells, as the buffer spends them: counted in
+    // letters, `clear` began a cell inside a title of wide ones (キュー),
+    // where its first letter was never drawn, and a count with one in it
+    // (`12 曲`) ended a cell past the rows' lengths.
+    let cells = |text: &str| crate::kit::width(text) as u16;
+    // The header's clear (track-actions contract, clause 20): a small dim
+    // word two cells after the title, no confirmation.
+    let cx = x + cells(&t!("gui.queue.title")) + 2;
+    let w = text_button(frame, gui, cx, 2, &t!("gui.queue.clear"), false, Act::QueueClear);
+    gui.ui.tip(Rect { x: cx, y: 2, width: w, height: 1 }, t!("gui.queue.clear_tip").to_string());
     let total: f64 = gui.app.queue.items.iter().filter_map(|t| t.metadata.duration).sum();
     let count = if len == 1 {
         t!("gui.queue.one").to_string()
     } else {
         t!("gui.queue.many", n = len).to_string()
     };
-    let head = if total > 0.0 { format!("{count} · {}", bar::fmt_time(total)) } else { count };
-    put(frame, area.width - 2 - head.chars().count() as u16, 2, &head, dim());
+    // The count ends where the rows' lengths do and keeps COUNT_GAP from
+    // `clear` (multi-server contract, clause 34): where it would come
+    // nearer it loses the length, and where it still would it is left out
+    // whole. Placed at the edge alone, it ran into `clear` past a hundred
+    // minutes and was written over it in a long language.
+    let timed = (total > 0.0).then(|| format!("{count} · {}", bar::fmt_time(total)));
+    let right = area.width - 2;
+    let room = right.saturating_sub(cx + w + COUNT_GAP);
+    if let Some(head) = timed.into_iter().chain([count]).find(|head| cells(head) <= room) {
+        put(frame, right - cells(&head), 2, &head, dim());
+    }
 
     let current = gui.app.queue.current;
     let Some(Window { first, visible, selected }) = self::frame(gui, rows_that_fit(area.height, footer)) else {
@@ -973,6 +991,115 @@ pub(crate) mod tests {
                 buffer[(X as u16, y)].symbol().contains('\u{10EEEE}'),
                 "row {row} wears the picture by reference"
             );
+        }
+    }
+
+    /// `n` rows that play `total` seconds between them, the first taking
+    /// what the others leave, so the sum is exact.
+    fn queue_of(n: usize, total: f64) -> Gui {
+        let each = (total / n as f64).floor();
+        let rows = (0..n).map(|i| {
+            let length = if i == 0 { total - each * (n - 1) as f64 } else { each };
+            queued(&format!("{i}.mp3"), &format!("Track {i}"), None, None, length, HOME)
+        });
+        gui_with(rows.collect())
+    }
+
+    /// The head's count keeps a cell from `clear` and gives way to it
+    /// (multi-server contract, clause 34): where it would come nearer it
+    /// loses its length, and where it still would it is left out whole.
+    /// Past a hundred minutes the head read `clear12 tracks · 138:49`.
+    #[test]
+    fn the_heads_count_keeps_a_cell_from_clear_and_gives_its_length_up_first() {
+        let _en = crate::setup::tests::in_locale("en");
+        // Rows, the seconds they play, and the head at the 100 x 30 floor
+        // from the panel's left edge to the count's last cell, column 97.
+        let heads = [
+            (1, 228.0, "QUEUE  clear    1 track · 3:48"),
+            // Eighteen cells after `clear`: the length stands, a cell to spare.
+            (12, 2329.0, "QUEUE  clear 12 tracks · 38:49"),
+            // A hundred minutes and more: a cell short, the length goes.
+            (12, 8329.0, "QUEUE  clear         12 tracks"),
+            // Many tracks: four figures leave no room for the length.
+            (1000, 500.0, "QUEUE  clear       1000 tracks"),
+        ];
+        for (n, total, head) in heads {
+            let rows = lines(&draw(&mut queue_of(n, total)));
+            assert_eq!(cells(&rows[2], X, 30), head, "{n} rows, {total} s");
+            assert_eq!(cells(&rows[2], X + 30, 1), " ", "{n} rows: the count ends with the rows' lengths");
+        }
+    }
+
+    /// A long title leaves the count little room: German's head keeps
+    /// eight cells for it past a cell of air, where a dozen tracks stand
+    /// without their length and a hundred not at all. Both were written
+    /// over `leeren`.
+    #[test]
+    fn under_a_long_title_the_count_gives_up_its_length_then_itself() {
+        let Some(_) = crate::setup::tests::in_own_process(&["de"]) else { return };
+        let heads = [
+            (1, 228.0, "WARTESCHLANGE  leeren  1 Titel"),
+            (12, 2329.0, "WARTESCHLANGE  leeren 12 Titel"),
+            (123, 8329.0, "WARTESCHLANGE  leeren         "),
+        ];
+        for (n, total, head) in heads {
+            let rows = lines(&draw(&mut queue_of(n, total)));
+            assert_eq!(cells(&rows[2], X, 31), format!("{head} "), "{n} rows, {total} s");
+        }
+    }
+
+    /// In every language the head is measured in cells: the title, `clear`
+    /// two cells after it, and the count ending on column 97 with the rows'
+    /// lengths, at least a cell after `clear` — with its length only where
+    /// that leaves room for it, and left out only where it leaves none for
+    /// the count alone. Counted in letters, `clear` began a cell inside
+    /// キュー, which hid its first letter, and touched 队列, and a count with
+    /// a wide letter ended a cell long.
+    #[test]
+    fn the_head_is_measured_in_cells_and_its_count_gives_way_in_every_language() {
+        use rust_i18n::t;
+        let codes = ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let width = |text: &str| crate::kit::width(text);
+        // Words as the buffer holds them: a wide letter in its first cell,
+        // its second blank.
+        let as_cells = |text: &str| -> String {
+            use unicode_segmentation::UnicodeSegmentation;
+            let blanks = |g: &str| " ".repeat(crate::kit::grapheme_cells(g).saturating_sub(1));
+            text.graphemes(true).map(|g| format!("{g}{}", blanks(g))).collect()
+        };
+        let (title, clear) = (t!("gui.queue.title").to_string(), t!("gui.queue.clear").to_string());
+        let at = X + width(&title) + 2;
+        let end = at + width(&clear);
+        for (n, total) in [(1, 228.0), (12, 2329.0), (12, 8329.0), (123, 8329.0), (1234, 500.0)] {
+            let buffer = draw(&mut queue_of(n, total));
+            let span = |x: usize, w: usize| (x..x + w).map(|x| buffer[(x as u16, 2)].symbol()).collect::<String>();
+            let what = format!("{code}, {n} rows, {total} s: {:?}", span(X, 32));
+            assert_eq!(span(X, width(&title)), as_cells(&title), "{what}: the title");
+            assert_eq!(span(at - 2, 2), "  ", "{what}: two cells after the title");
+            assert_eq!(span(at, width(&clear)), as_cells(&clear), "{what}: `clear`");
+
+            let count = if n == 1 { t!("gui.queue.one").to_string() } else { t!("gui.queue.many", n = n).to_string() };
+            let timed = format!("{count} · {}", super::bar::fmt_time(total));
+            // From `clear`'s end to the count's last cell, and the cell past it.
+            let room = 98 - end;
+            let after = span(end, room);
+            assert_eq!(span(98, 1), " ", "{what}: nothing past the rows' lengths");
+            let shown = [&timed, &count].into_iter().find(|words| after.ends_with(&as_cells(words)));
+            match shown {
+                Some(words) => {
+                    let gap = room - width(words);
+                    assert!(gap >= 1, "{what}: a cell at least between `clear` and the count");
+                    assert_eq!(after, format!("{}{}", " ".repeat(gap), as_cells(words)), "{what}");
+                    if *words == count {
+                        assert!(width(&timed) >= room, "{what}: the length went with room for it");
+                    }
+                }
+                None => {
+                    assert_eq!(after.trim(), "", "{what}: no count, and nothing in its place");
+                    assert!(width(&count) >= room, "{what}: the count went with room for it");
+                }
+            }
         }
     }
 

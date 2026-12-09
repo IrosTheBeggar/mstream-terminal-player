@@ -386,3 +386,10 @@ while the queue has focus and stop when a browse click takes it back;
   press is lost, never misapplied, where the folder's listing changed
   under it. Clause 19 holds as written: a press on a row hands the keys
   back from the queue.
+- **2026-12-09 — `clear` measured in cells** (clause 20). It stands two
+  cells after the title's last cell, measured as drawn: counted in
+  letters, it began a cell inside `キュー`, which hid its first letter
+  (`キュー リア`), and touched `队列`. The count at the head's right
+  keeps a cell from it and gives way, its length first (multi-server.md,
+  clause 34 and its log of the same day); it had been written over
+  `clear` in German, Polish and Russian.
