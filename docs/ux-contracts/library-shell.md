@@ -823,6 +823,25 @@ the other contracts are the chrome plan's.
     on the first pass after a folder listed or stood empty opened the
     sheet of whatever track then stood under it, though no row had been
     on screen there (clause 17).
+  - **What the live tour and the stand-in faces mended**, before the change
+    was merged:
+    - the filter's words, at rest and typed, stood 1.5 points under line
+      two's verbs in Segoe UI: the field's look centred their line box.
+      Files' fields now stand their words by the row's rule, and the
+      pages' fields draw what they drew (clause 14);
+    - a cut name could end a third of a point inside its 8 points before
+      the length in Arial, because egui cuts at a whole point; the name is
+      now cut at the whole point under its room (clause 15);
+    - the queue's head stood a point under the room's line one across the
+      panel's rule; its words now stand on that line's baseline (clause 9).
+  - **Left as they are**:
+    - under a cells sheet or popup the room's part is cut at the cells'
+      edge, which can cross a 20-point row's letters and leave their tops
+      showing above the sheet (Q-B; slice 3's whole-window scrim replaces
+      the cut);
+    - a simplified-only Chinese character in a name falls through to
+      another face and draws heavier than its neighbours: the chrome's
+      face chain, the cells' too.
   - **Left for the owner, drawn as the code behaves**: the keys' quirks,
     the cells' too (the plan's K1–K8):
     - Ctrl and a letter types the letter into the open filter;
@@ -838,3 +857,8 @@ the other contracts are the chrome plan's.
 
     And in German, at the opening size in Segoe UI, line two's verbs give
     way with the filter at rest: the three do not all fit after it.
+
+    And a double click at the right end of the row the cursor rests on
+    plays from it with the first press, which stows the cursor, and the
+    second lands on the verb that then comes up under the still pointer.
+    Both faces do so: a press acts on what was on screen.
