@@ -96,10 +96,11 @@ to every room and the list about to play stay where they are.
      are rows, `clear` two blank columns after it (track-actions.md clause
      20), and at the right, ending on column W−3, the count and the total
      time, dim: `12 tracks · 47:13`, or the count alone where no row has a
-     length. Both places are counted in letters, so wide letters move them:
-     in Chinese `clear` touches the title, in Japanese it overlaps it by a
-     column, and in both the count ends on column W−2. Under them a dim `─`
-     rule on row 3, columns W−32 to W−2.
+     length. Both are measured in cells, so a title of wide letters moves
+     `clear` by the cells it takes. The count keeps at least a blank column
+     from `clear`: where it would come nearer, the length goes, and where
+     the count alone still would, it is left out whole (multi-server.md
+     clause 34). Under them a dim `─` rule on row 3, columns W−32 to W−2.
    - **The rows**, from row 4, three rows of the window each, as many as
      stand whole over the bar: the window's height less 9, or less 10 with
      key hints on, over three (seven at 30 rows). What one shows and does:
@@ -892,3 +893,14 @@ the other contracts are the chrome plan's.
     plays from it with the first press, which stows the cursor, and the
     second lands on the verb that then comes up under the still pointer.
     Both faces do so: a press acts on what was on screen.
+- **2026-12-09 — The cells' queue head measured in cells (clause 4;
+  multi-server.md clause 34 and track-actions.md clause 20, their logs of
+  the same day).** `clear` and the count are measured in cells in the
+  cells too, and the count gives way to `clear` as egui's does, its length
+  first and then itself (D9), at a blank column where egui keeps 16
+  points. So the 2026-12-03 entry no longer holds in three places: the
+  head's count giving way is no look the cells lack; of what was fixed in
+  egui only, the cells' Japanese title and `clear` no longer overlap, and
+  no count is written over `clear` in German, Polish or Russian; and where
+  the two faces part, the queue's count gives way in both now, each by its
+  own gap from `clear` and to its own right edge.
