@@ -309,6 +309,8 @@ pub(crate) enum DiscAct {
     LinksRetry,
     LinksScroll(i32),
     LinksJump(usize),
+    /// A press off the list: it folds, the sheet stays (D-S3-38).
+    LinksFold,
     /// The Keep a copy modal's controls (clauses 106–110).
     Keep(KeepAct),
 }
@@ -2183,9 +2185,11 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         | DiscAct::CopiesTryAgain
         | DiscAct::CopiesScroll(_)
         | DiscAct::CopiesJump(_)) => super::keep::copies_act(gui, &act),
-        act @ (DiscAct::LinkOpen(_) | DiscAct::LinksRetry | DiscAct::LinksScroll(_) | DiscAct::LinksJump(_)) => {
-            super::keep::links_act(gui, &act)
-        }
+        act @ (DiscAct::LinkOpen(_)
+        | DiscAct::LinksRetry
+        | DiscAct::LinksScroll(_)
+        | DiscAct::LinksJump(_)
+        | DiscAct::LinksFold) => super::keep::links_act(gui, &act),
         DiscAct::Keep(act) => super::keep::act(gui, act),
     }
     true

@@ -4783,13 +4783,16 @@ const LINKS_INNER: u16 = 30;
 
 /// Open elsewhere's list (clause 140): a frame, ACCENT, hung beside the
 /// sheet's Open elsewhere… row — its last line level with the row, rising
-/// over the rows above, clear of `[X]` and the sheet's borders.
-pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui) {
+/// over the rows above, clear of `[X]` and the sheet's borders. A press
+/// anywhere in `area` off it folds it and keeps the sheet (D-S3-38), as the
+/// kit's context list folds.
+pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.discover.links.at = None;
     let Some((sheet, row_y, label_end)) = gui.discover.links.anchor else { return };
     if gui.app.keep.links.is_none() {
         return;
     }
+    gui.ui.click(area, Act::Disc(DiscAct::LinksFold));
     let right = sheet.right().saturating_sub(3);
     let max_w = right.saturating_sub(label_end + 2);
     let probe = links_view(&gui.app, &gui.discover.links);
@@ -5006,7 +5009,7 @@ pub(crate) fn links_tips(gui: &Gui) -> String {
     }
 }
 
-/// The list's acts: a link, Try again, the scrollbar.
+/// The list's acts: a link, Try again, the scrollbar, and a press off it.
 pub(crate) fn links_act(gui: &mut Gui, act: &DiscAct) {
     match act {
         // A click acts and stows the hand (the kit's list-cursor law).
@@ -5017,6 +5020,13 @@ pub(crate) fn links_act(gui: &mut Gui, act: &DiscAct) {
         DiscAct::LinksRetry => links_retry(gui),
         DiscAct::LinksScroll(delta) => gui.discover.links.view.step(*delta),
         DiscAct::LinksJump(first) => gui.discover.links.view.scroll = *first,
+        // Folded as Esc folds it: the list asked no more, the sheet stays.
+        DiscAct::LinksFold => {
+            if let Some(sheet) = gui.actions.sheet.as_mut() {
+                sheet.links = false;
+            }
+            gui.app.links_close();
+        }
         _ => {}
     }
 }

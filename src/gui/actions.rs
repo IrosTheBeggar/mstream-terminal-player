@@ -925,7 +925,7 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         Layer::Info(info) => draw_info(frame, gui, area, info),
         // Open elsewhere's list hangs from its row (discovery-page clause
         // 140), over the sheet.
-        Layer::Links => super::keep::draw_links(frame, gui),
+        Layer::Links => super::keep::draw_links(frame, gui, area),
         Layer::None => {}
     }
 }
@@ -3119,15 +3119,17 @@ mod tests {
     /// the badge row's stars by the rating, their inks and presses, its words, the facts in
     /// order and whose song it is; each row's words where they stand, in the ink its tone
     /// gives at rest or on the cursor's slab, and its press (a muted Preview's the frame's
-    /// guard); Preview's glyph by its clip; Get it's plug-in and job word; the links' anchor
-    /// on the lit row.
+    /// guard, and while Open elsewhere's list hangs the fold's); Preview's glyph by its clip;
+    /// Get it's plug-in and job word; the links' anchor on the lit row.
     fn drawn_from_view(gui: &mut Gui, (w, h): (u16, u16), case: &str) {
         use super::super::bar::clip;
-        use super::{Badge, Clip, RowTone};
+        use super::{Badge, Clip, Layer, RowTone};
         use ratatui::style::{Color, Modifier};
         let buf = room::frame(gui, w, h);
         let case = format!("{case} at {w}x{h}");
         let view = super::view(gui).unwrap_or_else(|| panic!("{case}: the sheet stands"));
+        // A press beside the list folds it (D-S3-38).
+        let fold = (view.layer == Layer::Links).then_some(Act::Disc(crate::gui::discover::DiscAct::LinksFold));
         let rows = room::rows(&buf);
         // The sheet's frame, 66 wide at 100 columns, the close on its first row.
         let top = format!("╭{}╮", "─".repeat(64));
@@ -3162,7 +3164,8 @@ mod tests {
                 let star = Position { x: tx + i, y: by };
                 let ink = if v + 1 >= full { th().gold } else { th().dim };
                 assert_eq!(buf[star].fg, ink, "{case}: star {i}'s ink");
-                assert_eq!(gui.ui.hit(star), Some(Act::Rate(if v == full { 0 } else { full })), "{case}: star {i}");
+                let press = fold.clone().unwrap_or(Act::Rate(if v == full { 0 } else { full }));
+                assert_eq!(gui.ui.hit(star), Some(press), "{case}: star {i}");
             }
             let words = super::rating_words(Some(v));
             let words = if words.is_empty() { "Rate".to_string() } else { words };
@@ -3203,6 +3206,7 @@ mod tests {
                 assert_ne!(cell.bg, th().accent, "{case}: row {i} off the slab");
             }
             let press = if row.live { Act::SheetVerb(row.action) } else { Act::Guard };
+            let press = fold.clone().unwrap_or(press);
             assert_eq!(gui.ui.hit(Position { x: x0 + 2, y }), Some(press), "{case}: row {i}'s press");
             if let Some(clip) = row.lead {
                 let (glyph, ink) = match clip {
@@ -3631,6 +3635,96 @@ mod tests {
             lead_key(&mut gui, KeyCode::Enter);
             land_links(&mut gui, l2_links());
             links_drawn_from_view(&mut gui, size, "Open elsewhere from a lead");
+        }
+    }
+
+    /// A left press and its release at `at`, through the loop's input half.
+    fn press_at(gui: &mut Gui, at: Position) {
+        use ratatui::crossterm::event::{Event as TermEvent, MouseButton, MouseEvent, MouseEventKind};
+        let mut ctx = super::super::tests::quiet_ctx(gui);
+        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+            let event = MouseEvent { kind, column: at.x, row: at.y, modifiers: KeyModifiers::NONE };
+            super::super::input(gui, &mut ctx, TermEvent::Mouse(event));
+        }
+    }
+
+    /// A press off Open elsewhere's list folds it and the sheet stays (D-S3-38: the kit's
+    /// law for a list hung from a modal's row, as the Seeds row's menu folds): in cells a
+    /// press on Play now beside the list, on the sheet's close, on the room under the sheet
+    /// and on the top bar each fold the list, leave the sheet up with the list asked no more,
+    /// and queue, play or close nothing; a press on the list's frame is its guard's and one on
+    /// a link opens it, the list staying; Esc and ← fold it as before. The list laying no
+    /// catcher, so that a press meant to fold it played Play now, fails it.
+    #[test]
+    fn a_press_off_the_links_list_folds_it_and_the_sheet_stays() {
+        use crate::gui::discover::DiscAct;
+        let _en = room::english();
+        // A connected server's song, its list opened by the keys and answered.
+        let hanging = || {
+            let mut gui = crate::gui::keep::tests::canvas_gui(&crate::gui::keep::tests::canvas_jobs());
+            room::frame(&mut gui, 100, 30);
+            gui.act(Act::Disc(DiscAct::More(2)));
+            room::frame(&mut gui, 100, 30);
+            for _ in 0..5 {
+                key(&mut gui, KeyCode::Down);
+            }
+            key(&mut gui, KeyCode::Enter);
+            links_answered(&mut gui, Ok(l2_links()));
+            let rows = room::rows(&room::frame(&mut gui, 100, 30));
+            assert!(rows.iter().any(|r| r.contains("Search Deezer")), "the list hangs:\n{}", rows.join("\n"));
+            gui
+        };
+        let place = |rows: &[String], words: &str| -> Position {
+            let y = rows.iter().position(|r| r.contains(words)).unwrap_or_else(|| panic!("{words:?} on screen"));
+            let x = rows[y][..rows[y].find(words).unwrap()].chars().count() as u16;
+            Position { x, y: y as u16 }
+        };
+        let folded = |gui: &Gui, what: &str| {
+            let sheet = gui.actions.sheet.as_ref().unwrap_or_else(|| panic!("{what}: the sheet stays"));
+            assert!(!sheet.links, "{what}: the list folds");
+            assert!(gui.app.keep.links.is_none(), "{what}: the list asked no more");
+        };
+        let mut probe = hanging();
+        let rows = room::rows(&room::frame(&mut probe, 100, 30));
+        let (sheet, _, _) = probe.discover.links.anchor.expect("the sheet's inner cells");
+        for (what, at) in [
+            ("Play now beside the list", place(&rows, "Play now")),
+            ("the sheet's close", Position { x: sheet.right() - 3, y: sheet.y }),
+            ("the room below the sheet", Position { x: 20, y: sheet.bottom() + 2 }),
+            ("the top bar", Position { x: 50, y: 0 }),
+        ] {
+            let mut gui = hanging();
+            let queued = gui.app.queue.items.len();
+            gui.pending.clear();
+            assert_eq!(gui.ui.hit(at), Some(Act::Disc(DiscAct::LinksFold)), "{what}: the fold's press");
+            press_at(&mut gui, at);
+            folded(&gui, what);
+            assert_eq!(gui.app.queue.items.len(), queued, "{what}: nothing queued");
+            assert!(gui.pending.is_empty(), "{what}: nothing played or asked: {:?}", gui.pending);
+            // The next frame draws the sheet with no list.
+            let rows = room::rows(&room::frame(&mut gui, 100, 30));
+            assert!(rows.iter().any(|r| r.contains("Play now")), "{what}: the sheet drawn");
+            assert!(!rows.iter().any(|r| r.contains("Search Deezer")), "{what}: no list:\n{}", rows.join("\n"));
+        }
+
+        // On the list its own presses stand: its frame guards, a link opens and keeps it.
+        let mut gui = hanging();
+        let rect = gui.discover.links.at.expect("the list's place");
+        let frame_at = Position { x: rect.x, y: rect.y + 1 };
+        assert_eq!(gui.ui.hit(frame_at), Some(Act::Guard), "the list's frame");
+        press_at(&mut gui, frame_at);
+        assert!(gui.actions.sheet.as_ref().is_some_and(|s| s.links), "a press on its frame keeps it");
+        let rows = room::rows(&room::frame(&mut gui, 100, 30));
+        let deezer = place(&rows, "Search Deezer");
+        assert_eq!(gui.ui.hit(deezer), Some(Act::Disc(DiscAct::LinkOpen(2))), "a link's press");
+        press_at(&mut gui, deezer);
+        assert!(gui.actions.sheet.as_ref().is_some_and(|s| s.links), "a link opened, the list stays");
+
+        // The keys fold it as before.
+        for code in [KeyCode::Esc, KeyCode::Left] {
+            let mut gui = hanging();
+            key(&mut gui, code);
+            folded(&gui, &format!("{code:?}"));
         }
     }
 }
