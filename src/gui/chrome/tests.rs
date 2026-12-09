@@ -970,6 +970,81 @@ fn the_live_filters_caret_is_noted_where_the_cells_note_it_and_refined_after_the
     assert_eq!(gui.ui.caret_at(), Some(window), "the window's field keeps its caret");
 }
 
+/// The input method's composition in Files' open filter shows on the
+/// window loop's next pass, underlined after what was typed with the caret
+/// after it, and the cell the window floats the input method's candidates
+/// by moves past it in that pass; with the composition gone, both are as
+/// they were. The window hands a composition over with no input, and the
+/// open field's caret is steady, so the gated pass found nothing new and
+/// skipped its draw: the field went on showing "yo" alone, the candidates
+/// where the caret had stood, until something else drew, up to a second
+/// later. The cells' blinking caret drew sooner, which hid it there.
+#[test]
+fn the_open_filter_shows_a_composition_on_the_loops_next_pass_and_the_input_method_moves_past_it() {
+    use crate::gui::window::face::Face;
+    struct Quiet;
+    impl crate::gui::Host for Quiet {
+        fn pointer(&mut self, _hand: bool) {}
+    }
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let cell = |foot: egui::Pos2| crate::gui::window::panel::caret_cell(foot, stage.cells.points, stage.cells.grid);
+    let mut gui = frame_gui(3);
+    gui.app.files.apply_filter("yo".into());
+    gui.app.filtering = true;
+    let ctx = crate::gui::tests::quiet_ctx(&gui);
+    let mut face = crate::gui::GuiFace { gui, ctx };
+    face.ctx.gate = true;
+    let mut terminal = Terminal::new(crate::gui::tests::IoTest(TestBackend::new(100, 30))).unwrap();
+    // A turn of the window's loop: the gated frame half, and where it draws,
+    // the chrome's pass: what egui drew, and the open field's caret's foot.
+    let mut turn = |face: &mut crate::gui::GuiFace| {
+        let before = face.ctx.drawn;
+        crate::gui::frame(&mut terminal, &mut face.gui, &mut face.ctx, &mut Quiet).unwrap();
+        (face.ctx.drawn > before).then(|| {
+            let (out, full) = stage.shot(&face.gui, Vec::new(), false);
+            let foot = out.caret.expect("the open field's caret");
+            note_pass(&mut face.gui, stage.cells, out);
+            (full, foot)
+        })
+    };
+    // Where egui drew `words`, and its underlined runs.
+    let drawn = |full: &egui::FullOutput, words: &str| -> Option<(egui::Rect, Vec<String>)> {
+        full.shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == words => {
+                let job = &text.galley.job;
+                let under = job.sections.iter().filter(|s| s.format.underline.width > 0.0);
+                let underlined = under.map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_string()).collect();
+                Some((egui::Rect::from_min_size(text.pos, text.galley.size()), underlined))
+            }
+            _ => None,
+        })
+    };
+
+    let (mut full, mut foot) = turn(&mut face).expect("the first pass draws");
+    for _ in 0..8 {
+        let Some(again) = turn(&mut face) else { break };
+        (full, foot) = again;
+    }
+    assert!(turn(&mut face).is_none(), "nothing new: the pass skips its draw");
+    assert!(drawn(&full, "yo").is_some(), "the field shows what was typed");
+    let typed = face.caret_at().expect("the open filter holds the keys");
+    assert_eq!(typed, cell(foot), "noted under the caret's foot");
+
+    face.set_composition("\u{306a}\u{306b}");
+    let (full, composing) = turn(&mut face).expect("a composition: the loop's next pass draws");
+    let (words, underlined) = drawn(&full, "yo\u{306a}\u{306b}").expect("the composition drawn in the field");
+    assert_eq!(underlined, ["\u{306a}\u{306b}"], "underlined after what was typed");
+    assert!(composing.x > foot.x && composing.x >= words.max.x - 1.0, "the caret after it: {foot:?} then {composing:?}, the words to {}", words.max.x);
+    let floated = face.caret_at().expect("still the open filter's");
+    assert!(floated == cell(composing) && floated.x > typed.x, "the input method's cell past the composition: {typed:?} then {floated:?}");
+
+    face.set_composition("");
+    let (full, gone) = turn(&mut face).expect("the composition gone: the loop's next pass draws");
+    assert!(drawn(&full, "yo").is_some() && gone == foot, "the field as it was: {gone:?}");
+    assert_eq!(face.caret_at(), Some(typed), "and the input method's cell");
+}
+
 fn button(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
     egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::default() }
 }

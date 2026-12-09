@@ -4553,7 +4553,14 @@ impl window::face::Face for GuiFace {
         ytdl::wants_paste(&self.gui) || torrent::wants_paste(&self.gui)
     }
 
+    /// A composition that changes is news for the next pass, as an input
+    /// is. The window feeds no input for it (`App::feed_now` stops there),
+    /// and a field whose caret is steady, egui's, leaves no frame stale: the
+    /// gated pass skipped its draw, and the field showed the composition,
+    /// and the input method floated past it, only once something else drew,
+    /// up to a second later. A cells field's blinking caret drew sooner.
     fn set_composition(&mut self, text: &str) {
+        self.ctx.dirty |= self.gui.ui.composition() != text;
         self.gui.ui.set_composition(text);
     }
 
@@ -5359,6 +5366,38 @@ mod tests {
         face.ctx.dirty = false;
         face.input(TermEvent::Resize(100, 30));
         assert!(face.ctx.dirty);
+    }
+
+    /// The input method's composition is news for the window face's next
+    /// pass when it changes, as an input is, and the pass draws it. The
+    /// window hands it over with no input, and a field with a steady caret,
+    /// egui's, leaves no frame stale: the gated pass skipped its draw, and
+    /// the open filter showed what was typed alone, the input method's
+    /// candidates where the caret had stood, until something else drew, up
+    /// to a second later. The same composition again is no news.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_composition_that_changes_is_news_for_the_window_faces_next_pass() {
+        use crate::gui::window::face::Face;
+        let gui = test_gui();
+        let ctx = quiet_ctx(&gui);
+        let mut face = GuiFace { gui, ctx };
+        face.ctx.gate = true;
+        let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
+        let mut drew = |face: &mut GuiFace| {
+            let before = face.ctx.drawn;
+            frame(&mut terminal, &mut face.gui, &mut face.ctx, &mut NoHost).unwrap();
+            face.ctx.drawn > before
+        };
+        assert!(drew(&mut face), "the first pass draws");
+        assert!(!drew(&mut face), "nothing new: the pass skipped its draw");
+        face.set_composition("\u{306b}\u{307b}");
+        assert!(drew(&mut face), "a composition: the next pass draws");
+        assert!(!drew(&mut face), "and the one after has nothing new");
+        face.set_composition("\u{306b}\u{307b}");
+        assert!(!drew(&mut face), "the same composition: no news");
+        face.set_composition("");
+        assert!(drew(&mut face), "the composition gone: the next pass draws");
     }
 
     /// The GUI as the window's face answers the host's reads from the Gui

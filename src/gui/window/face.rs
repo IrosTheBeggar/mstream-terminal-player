@@ -81,7 +81,9 @@ pub(crate) trait Face {
 
     /// What the input method is composing, not yet committed, for the
     /// field with the keyboard to draw (`App::set_preedit`); empty when
-    /// nothing is.
+    /// nothing is. The host asks for a redraw and feeds no input with it,
+    /// so a face whose pass skips its draw with nothing new takes a change
+    /// of it as news.
     fn set_composition(&mut self, text: &str);
 
     /// Pictures are the window's to draw, as textures over the grid: the

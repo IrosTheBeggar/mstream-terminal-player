@@ -833,7 +833,13 @@ the other contracts are the chrome plan's.
       the length in Arial, because egui cuts at a whole point; the name is
       now cut at the whole point under its room (clause 15);
     - the queue's head stood a point under the room's line one across the
-      panel's rule; its words now stand on that line's baseline (clause 9).
+      panel's rule; its words now stand on that line's baseline (clause 9);
+    - the input method's composition did not show in the open filter until
+      the next redraw, up to a second later: the window hands it over with
+      no input, and a pass with nothing new skips its draw (the cells'
+      blinking caret hid it there). A composition that changes is now news,
+      and the next pass draws it and floats the input method past it
+      (clauses 14 and 17).
   - **Left as they are**:
     - under a cells sheet or popup the room's part is cut at the cells'
       edge, which can cross a 20-point row's letters and leave their tops
