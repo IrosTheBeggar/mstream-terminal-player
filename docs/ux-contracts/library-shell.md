@@ -210,10 +210,12 @@ to every room and the list about to play stay where they are.
      under the pointer. At the right the count and the total time, dim,
      their figures in the monospace. Where they would come within 16 points
      of `clear` they give way: first the time, then all of it. The words
-     stand on the baseline of the room's line one beside the head, where
-     13-point words stand by their capitals on its 20 points, as Files'
-     line one does (clause 13): `clear` and the count on it, QUEUE centred
-     with `clear`. A hairline under the head (y 52).
+     stand where 13-point words stand by their capitals on the 20 points
+     from the head's top, Files' line one's band (clause 12), so beside
+     Files' line one while no pick's banner stands (under a banner the
+     room's line one is a row lower): `clear` and the count on that
+     baseline, QUEUE centred with `clear`. A hairline under the head
+     (y 52).
    - **The items** start 8 points into row 3 (y 56), 48 points each, three
      cell rows, as many as the cells show (clause 4). The cover is 40
      points square, 4 points in, its corners rounded by 3; until there is a
@@ -547,10 +549,12 @@ These are the owner's to rule on. Until he does, the frame is built as the
 code behaves. R1–R5 are the Library plan's numbers; the R4, R10 and R12 of
 the other contracts are the chrome plan's.
 
-1. **Emoji** (R1) have no colour in the queue's titles, as on the bar's
-   card: egui draws outlines, and the systems' emoji are colour pictures.
-   One that a face here has is drawn plain (on Windows the symbol face has
-   all but the newer ones); any other is a box.
+1. **Emoji** (R1) have no colour in the queue's titles and Files' names,
+   as on the bar's card: egui draws outlines, and the systems' emoji are
+   colour pictures. One that a face here has is drawn plain (on Windows
+   the symbol face has all but the newer ones): 🎵 is a plain ♪, ❤️ a
+   plain heart. Any other is a box, as 🥰 is. The window's cells draw them
+   in colour.
 2. **The pages' faces** (R2): Stats, the MP3 Player and Admin have a face
    for Japanese or Chinese only while the player speaks it. The chrome has
    one for every script in every language (clause 11).
@@ -818,22 +822,32 @@ the other contracts are the chrome plan's.
     - line one's places: a 20-point back, the crumb 4 after it, the door
       word 24 after the crumb and 8 before the count;
     - what the room says with no list, which stands a row higher than the
-      cells set it.
+      cells set it;
+    - emoji in a name, which the window's cells draw in colour, and egui
+      plain where a face here has them and as a box where none does (open
+      question 1).
   - **What the review mended**, before the face was whole: a right press
     on the first pass after a folder listed or stood empty opened the
     sheet of whatever track then stood under it, though no row had been
     on screen there (clause 17).
   - **What the live tour and the stand-in faces mended**, before the change
     was merged:
-    - the filter's words, at rest and typed, stood 1.5 points under line
-      two's verbs in Segoe UI: the field's look centred their line box.
-      Files' fields now stand their words by the row's rule, and the
-      pages' fields draw what they drew (clause 14);
-    - a cut name could end a third of a point inside its 8 points before
-      the length in Arial, because egui cuts at a whole point; the name is
-      now cut at the whole point under its room (clause 15);
-    - the queue's head stood a point under the room's line one across the
-      panel's rule; its words now stand on that line's baseline (clause 9);
+    - the filter's words, at rest and typed, stood 1.5 points under the
+      baseline of line two's verbs and kept chip in Segoe UI: the field's
+      look centred their line box. Files' fields now stand their words by
+      their capitals, as the line's other words stand, and the pages'
+      fields draw what they drew (clause 14);
+    - a cut name could end up to a third of a point inside its 8 points
+      before the length (an eighth in Arial; a third beside a track of
+      over 100 minutes in Noto Sans), because egui cuts at a whole point;
+      the name is now cut at the whole point under its room (clause 15);
+    - the queue's head centred its words' line boxes on its band, off the
+      room's line one across the panel's rule: at 100 %, 1.5 points under
+      it in Segoe UI, half a point under it in Verdana, DejaVu Sans and
+      Noto Sans, a point over it in Arial. Its words now stand on that
+      line's baseline, on the 20 points from the head's top: on cells of
+      no whole number of points the head's own band is about 19 points
+      tall, and words stood on it came a pixel off (clause 9);
     - the input method's composition did not show in the open filter until
       the next redraw, up to a second later: the window hands it over with
       no input, and a pass with nothing new skips its draw (the cells'
@@ -861,8 +875,9 @@ the other contracts are the chrome plan's.
     - where a filter leaves only `..`, the typed letters pick the cursor
       up on it, so type, Enter, Enter climbs out of the folder.
 
-    And in German, at the opening size in Segoe UI, line two's verbs give
-    way with the filter at rest: the three do not all fit after it.
+    And in German, Japanese, Russian and Polish, at the opening size in
+    Segoe UI, line two's verbs give way with the filter at rest: the three
+    do not all fit after it, so shuffle goes, and play and queue all stand.
 
     And a double click at the right end of the row the cursor rests on
     plays from it with the first press, which stows the cursor, and the
