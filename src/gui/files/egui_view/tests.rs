@@ -350,6 +350,22 @@ impl Rig {
 
     /// The next pass, hearing `events`.
     fn pass(&mut self, view: &FilesView, events: Vec<Event>) -> Shot {
+        self.drawn_by(events, |room, cx| show(room, view, cx))
+    }
+
+    /// Line two's verbs alone, drawn by the face's own pen beside a filter
+    /// whose right edge stands at `ends`: where each stood.
+    fn verbs_beside(&mut self, ends: f32) -> Vec<(egui::Rect, Act)> {
+        let shot = self.drawn_by(Vec::new(), |room, cx| {
+            let mut pen = Pen { ui: room, cx, at: geom(cx.cells, cx.part), out: FilesShown::default() };
+            pen.verbs(ends);
+            pen.out
+        });
+        shot.out.spots
+    }
+
+    /// The next pass, hearing `events`, the room drawn by `draw`.
+    fn drawn_by(&mut self, events: Vec<Event>, draw: impl Fn(&Ui, &FilesCx) -> FilesShown) -> Shot {
         self.time += 0.1;
         let (cells, part, lit, key_hints) = (self.cells, self.part, self.lit, self.key_hints);
         let rect = cells.rect(part);
@@ -365,7 +381,7 @@ impl Rig {
             let _ = studio::begin(&room);
             let gate = Gate::of(&room, &live, lit);
             let cx = FilesCx { cells, part, gate: &gate, key_hints, since_key: None, pal: &pal };
-            let out = show(&room, view, &cx);
+            let out = draw(&room, &cx);
             presses.extend(out.press.clone());
             contexts.extend(out.context.clone());
             plain.extend(out.plain.clone());
@@ -1064,9 +1080,13 @@ fn a_standing_filter_is_a_chip_as_wide_as_its_words_with_its_clear_inside() {
 /// first: at 800×480 beside the filter at rest, and beside a chip one
 /// letter longer at a time, as many stand as leave 16 points before them
 /// and one more would not; three, two and play alone each stand at some
-/// step, and the widest chip leaves play alone. Guards verbs moving under
-/// the pointer, play popped, every verb alike, and a room before the verbs
-/// of other than 16 points, in any face.
+/// step, and the widest chip leaves play alone. Beside a filter's edge an
+/// eighth of a point short of where three, then two, leave exactly 16
+/// points, and on to two points short, they stand; as far past it, one
+/// fewer. Guards verbs moving under the pointer, play popped, every verb
+/// alike, and a room before the verbs of other than 16 points, to an eighth
+/// of a point, in any face: the letter sweep alone caught only a room some
+/// points off, by where its chips' edges fell in the face in use.
 #[test]
 fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_under_the_pointer() {
     let _en = in_locale("en");
@@ -1129,6 +1149,26 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
     for (lines, what) in [(Lines { verbs: false, ..Lines::main() }, "no tracks"), (Lines { live: true, ..Lines::main() }, "the filter open")] {
         let shot = rig.pass(&lines.view(), Vec::new());
         assert!(stood(&shot).is_empty() && verbs.iter().all(|(_, words, _)| !shot.has(words)), "{what}: none");
+    }
+
+    // The rule to the point, whatever the face's widths: the face's own pen
+    // draws the verbs beside a filter's edge an eighth of a point either side
+    // of where all three, then play and queue all, leave exactly 16 points
+    // before them, and on a quarter point at a time to two points off. Short
+    // of that edge they stand; past it the tail one goes.
+    let all = rig.verbs_beside(LEFT);
+    assert_eq!(all.iter().map(|(_, act)| act.clone()).collect::<Vec<_>>(), acts, "all three beside an edge at the room's left");
+    for n in [3, 2] {
+        let edge = END - (all[n - 1].0.max.x - all[0].0.min.x) - 16.0;
+        for step in 0..8 {
+            let off = 0.125 + 0.25 * step as f32;
+            for (ends, count) in [(edge - off, n), (edge + off, n - 1)] {
+                let beside = rig.verbs_beside(ends);
+                let what = format!("an edge {:+} points from where {n} leave 16", ends - edge);
+                assert!(beside.iter().map(|(_, act)| act.clone()).eq(acts[..count].iter().cloned()), "{what}: {count} should stand from play: {beside:?}");
+                assert!(near(beside[count - 1].0.max.x, END), "{what}: ending 8 in");
+            }
+        }
     }
 
     // At 800×480 beside the filter at rest, then beside a chip one letter
