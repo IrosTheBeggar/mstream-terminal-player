@@ -1058,10 +1058,12 @@ fn a_standing_filter_is_a_chip_as_wide_as_its_words_with_its_clear_inside() {
 /// Queue all's mark is the 10-point plus, shuffle's drawn at 12 points
 /// stroked 1.2. Where the filter at rest or a chip crowds them they go from
 /// the tail while less than 16 points would stand between them, shuffle
-/// first: at 800×480 beside the filter at rest as many stand as the face
-/// leaves room for, all three in Segoe UI; the widest chip leaves play
-/// alone. Guards verbs moving under the pointer, play popped, and every
-/// verb alike.
+/// first: at 800×480 beside the filter at rest, and beside a chip one
+/// letter longer at a time, as many stand as leave 16 points before them
+/// and one more would not; three, two and play alone each stand at some
+/// step, and the widest chip leaves play alone. Guards verbs moving under
+/// the pointer, play popped, every verb alike, and a room before the verbs
+/// of other than 16 points, in any face.
 #[test]
 fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_under_the_pointer() {
     let _en = in_locale("en");
@@ -1126,9 +1128,13 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
         assert!(stood(&shot).is_empty() && verbs.iter().all(|(_, words, _)| !shot.has(words)), "{what}: none");
     }
 
-    // At 800×480 beside the filter at rest, a chip, and the widest chip.
+    // At 800×480 beside the filter at rest, then beside a chip one letter
+    // longer at a time up to the widest. No letter is 16 points wide, so in
+    // any face some step leaves the verbs fewer than 16 points from the
+    // field, and every count of them stands at some step.
     let sixty: String = "Symphony No 9 in D minor Op 125 Choral ".repeat(2).chars().take(60).collect();
-    for filter in [String::new(), "08 cassini viii.flac".to_string(), sixty] {
+    let mut seen = [false; 3];
+    for filter in std::iter::once(String::new()).chain((1..=60).map(|k| sixty.chars().take(k).collect())) {
         let shot = rig.pass(&Lines { filter: filter.clone(), ..Lines::main() }.view(), Vec::new());
         let field = shot.outlined(Stroke::new(1.0, pal.edge_strong)).into_iter().find(|rect| near(rect.min.y, TWO.min)).expect("the field");
         let boxes = stood(&shot);
@@ -1140,7 +1146,9 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
         if n < 3 {
             assert!(left - 4.0 - wide(n) - field.max.x < 16.0, "{filter:?}: another would come within 16 points of the field");
         }
+        seen[n - 1] = true;
     }
+    assert_eq!(seen, [true; 3], "play alone, two verbs and all three, each beside some chip");
     let widest = rig.pass(&Lines { filter: "Symphony No 9 in D minor Op 125 Choral ".repeat(2), ..Lines::main() }.view(), Vec::new());
     assert_eq!(stood(&widest).iter().map(|(act, _)| act.clone()).collect::<Vec<_>>(), [Act::BarPlay], "the widest chip leaves play alone");
 }
