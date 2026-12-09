@@ -10739,7 +10739,7 @@ mod frame_pieces {
             out.shapes
                 .iter()
                 .map(|c| match &c.shape {
-                    Shape::Rect(r) => (r.rect, r.fill, Some(r.stroke.color).filter(|_| !r.stroke.is_empty())),
+                    Shape::Rect(r) => (r.rect, r.fill, (!r.stroke.is_empty()).then_some(r.stroke.color)),
                     other => panic!("a row's look is rects: {other:?}"),
                 })
                 .collect()
