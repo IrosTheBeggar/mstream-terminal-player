@@ -803,8 +803,10 @@ fn the_card_wears_its_cover_fitted_or_the_empty_slot() {
 }
 
 /// The fourth line: the rating's five stars in gold, filled whole, by half
-/// and not at all from the cells' stars, each outlined, centred on the
-/// facts' capitals in the face in use; the facts 8 points after the fifth.
+/// and not at all from the cells' stars, each outlined, their middles the
+/// kit's pitch apart from a radius past the line's start (the pitch every
+/// star row keeps), centred on the facts' capitals in the face in use; the
+/// facts 8 points after the fifth.
 #[test]
 fn the_rating_stars_stand_in_gold_on_the_facts_capitals() {
     let _en = crate::setup::tests::in_locale("en");
@@ -834,6 +836,10 @@ fn the_rating_stars_stand_in_gold_on_the_facts_capitals() {
     assert_eq!(fills.len(), 4, "seven of ten: three whole and a half filled: {fills:?}");
     let half = fills.iter().filter(|(ink, clip)| clip.max.x < ink.center().x + 1.5).count();
     assert_eq!(half, 1, "one filled by half: {fills:?}");
+    for (k, star) in outlines.iter().enumerate() {
+        let x = line.min.x + studio::STAR_R + k as f32 * studio::STAR_PITCH;
+        assert!((star.center().x - x).abs() < 0.01, "star {k}'s middle at {x}, the kit's pitch apart: {star:?}");
+    }
     let (_, _, facts) = p.drawn("♪ 8A · 120 BPM");
     let fifth = outlines.iter().map(|r| r.max.x).fold(f32::MIN, f32::max);
     assert!((facts.min.x - (fifth + STARS_GAP)).abs() <= 1.0, "the facts {STARS_GAP} points after the fifth: {facts:?} after {fifth}");

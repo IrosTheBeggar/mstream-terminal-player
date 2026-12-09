@@ -5097,6 +5097,54 @@ pub(crate) fn star(ui: &Ui, at: Pos2, fill: f32, color: Color32) {
     ui.painter().add(Shape::closed_line(points, Stroke::new(1.0, color)));
 }
 
+/// From one rating star's middle to the next: the bar card's, and every
+/// [`star_row`]'s.
+pub(crate) const STAR_PITCH: f32 = 11.0;
+
+/// Five [`star`]s for a rating on the wire's 0–10, as the cells' stars read
+/// it (★ ½ ☆): the first's middle [`STAR_R`] from `left`, the bar card's way,
+/// each next [`STAR_PITCH`] on, their inks' middles on `row`'s. Lit whole or
+/// by half in the gold with a gold outline, the rest a dim outline. The one
+/// at `hot` keeps its share of fill and wears the text colour for its fill
+/// and its outline, so a star the pointer is on is never drawn set before
+/// its press: an unlit one is a text outline. Paint only; each star's box
+/// for the face to sense: [`STAR_PITCH`] wide, centred on its star, the
+/// row's height.
+#[allow(dead_code)] // used from commit 20
+pub(crate) fn star_row(ui: &Ui, left: f32, row: Rangef, rating: u32, hot: Option<usize>, pal: &Pal) -> [Rect; 5] {
+    let mid = row.center();
+    std::array::from_fn(|k| {
+        let x = left + STAR_R + k as f32 * STAR_PITCH;
+        let fill = match rating.min(10).saturating_sub(2 * k as u32) {
+            0 => 0.0,
+            1 => 0.5,
+            _ => 1.0,
+        };
+        let ink = match (hot == Some(k), fill > 0.0) {
+            (true, _) => pal.text,
+            (false, true) => pal.gold,
+            (false, false) => pal.dim,
+        };
+        star(ui, pos2(x, mid), fill, ink);
+        Rect::from_x_y_ranges(Rangef::new(x - STAR_PITCH / 2.0, x + STAR_PITCH / 2.0), row)
+    })
+}
+
+/// How far a [`star_row`] reaches from its `left`: four pitches and the
+/// last star's width.
+#[allow(dead_code)] // used from commit 20
+pub(crate) fn star_row_width() -> f32 {
+    4.0 * STAR_PITCH + 2.0 * STAR_R
+}
+
+/// A small ring, a clip on its way (the cells' gold ◌ where a preview
+/// resolves): its ink `size` across, stroked 1.3, centred on `at`.
+#[allow(dead_code)] // used from commit 21
+pub(crate) fn busy_ring(ui: &Ui, at: Pos2, size: f32, color: Color32) {
+    const WEIGHT: f32 = 1.3;
+    ui.painter().circle_stroke(at, ((size - WEIGHT) / 2.0).max(0.0), Stroke::new(WEIGHT, color));
+}
+
 /// A quiet − or + that steps a level, centred on `at` (the volume's ends,
 /// the match bar's): strokes 6 points long and 1.5 thick, in the 8 points
 /// the cells give each ([`Icon::Add`] is wider).
@@ -8785,6 +8833,93 @@ mod chrome_shared {
                 let want = outline.min.x + fill * 2.0 * STAR_R;
                 assert!((shown - want).abs() <= 1.5, "{fill} of it from the left: {shown} for {want}");
             }
+        }
+    }
+
+    /// A star row reads the wire's 0–10 as the cells' stars do, a whole star
+    /// for each two and a half for an odd one: each lit star filled that far
+    /// in the gold with a gold outline, the rest a dim outline; their middles
+    /// a pitch apart from a radius past the row's left, on the row's middle,
+    /// inside the width it says; each box a pitch wide about its star, the
+    /// row's height, against the next. The star under the pointer keeps its
+    /// share of fill in the text colour: lit, whole; half lit, half filled;
+    /// unlit, a text outline with no fill; the others as at rest. A busy ring
+    /// is a 1.3 stroke round its middle, its ink as wide as asked. Filled
+    /// under the pointer, a star would read as set before its press; read
+    /// from a glyph, a half star would be lost.
+    #[test]
+    fn a_star_row_lights_whole_and_half_stars_and_the_one_under_the_pointer() {
+        let ctx = context();
+        let pal = Pal::now();
+        let (left, row) = (160.5, Rangef::new(188.0, 208.0));
+        // A star a pass drew: its outline's box and ink, and its fill's share
+        // and ink, none where it has no fill.
+        type Star = (Rect, Color32, Option<(f32, Color32)>);
+        let solid = |mode: &egui::epaint::ColorMode| match mode {
+            egui::epaint::ColorMode::Solid(color) => *color,
+            _ => panic!("an outline in one ink"),
+        };
+        let stars = |shapes: &[egui::epaint::ClippedShape]| {
+            let mut fill = None;
+            let mut drawn: Vec<Star> = Vec::new();
+            for c in shapes {
+                match &c.shape {
+                    Shape::Mesh(mesh) => fill = Some((c.clip_rect.max.x, mesh.vertices[0].color)),
+                    Shape::Path(path) if path.closed => {
+                        let outline = Rect::from_points(&path.points);
+                        // The fill's clip ends its share of two radii past
+                        // the middle's radius to the left.
+                        let share = |reach: f32| ((reach - (outline.center().x - STAR_R)) / STAR_R).round() / 2.0;
+                        drawn.push((outline, solid(&path.stroke.color), fill.take().map(|(reach, ink)| (share(reach), ink))));
+                    }
+                    other => panic!("a star's mesh or outline: {other:?}"),
+                }
+            }
+            drawn
+        };
+        for rating in 0..=10u32 {
+            let mut boxes = [Rect::NOTHING; 5];
+            let shapes = pass(&ctx, 0.0, Vec::new(), &mut |ui| boxes = star_row(ui, left, row, rating, None, &pal));
+            let drawn = stars(&shapes);
+            assert_eq!(drawn.len(), 5, "{rating}: five stars");
+            for (k, (outline, ink, fill)) in drawn.iter().enumerate() {
+                let x = left + STAR_R + k as f32 * STAR_PITCH;
+                let mid = outline.center();
+                assert!((mid.x - x).abs() < 0.01 && (mid.y - row.center()).abs() < 0.01, "{rating}, star {k}: its middle at {x}: {mid:?}");
+                assert!(outline.min.x >= left - 0.01 && outline.max.x <= left + star_row_width() + 0.01, "{rating}, star {k} in the row's width");
+                let share = (rating as f32 / 2.0 - k as f32).clamp(0.0, 1.0);
+                let lit = share > 0.0;
+                assert_eq!((*ink, *fill), (if lit { pal.gold } else { pal.dim }, lit.then_some((share, pal.gold))), "{rating}, star {k}");
+                assert_eq!(boxes[k], Rect::from_x_y_ranges(Rangef::new(x - 5.5, x + 5.5), row), "{rating}, star {k}'s box, 11 wide");
+            }
+            assert!(boxes.windows(2).all(|pair| pair[0].max.x == pair[1].min.x), "{rating}: the boxes abut");
+        }
+
+        // 3.5 of 5: three whole stars, a half and an unlit one.
+        let rest = stars(&pass(&ctx, 0.0, Vec::new(), &mut |ui| {
+            let _ = star_row(ui, left, row, 7, None, &pal);
+        }));
+        for (hot, fill, what) in [(0, Some(1.0), "a lit star"), (3, Some(0.5), "a half star"), (4, None, "an unlit star")] {
+            let drawn = stars(&pass(&ctx, 0.0, Vec::new(), &mut |ui| {
+                let _ = star_row(ui, left, row, 7, Some(hot), &pal);
+            }));
+            assert_eq!((drawn[hot].1, drawn[hot].2), (pal.text, fill.map(|share| (share, pal.text))), "{what} under the pointer");
+            assert!(drawn.iter().zip(&rest).enumerate().all(|(k, (now, was))| k == hot || now == was), "{what}: the others as at rest");
+        }
+
+        let at = pos2(177.0, 234.0);
+        for size in [10.0, 12.0] {
+            let shapes = pass(&ctx, 0.0, Vec::new(), &mut |ui| busy_ring(ui, at, size, pal.gold));
+            let ring = match shapes.as_slice() {
+                [c] => match &c.shape {
+                    Shape::Circle(ring) => (ring.center, ring.stroke, ring.fill),
+                    other => panic!("a ring: {other:?}"),
+                },
+                other => panic!("one ring: {other:?}"),
+            };
+            assert_eq!(ring, (at, Stroke::new(1.3, pal.gold), Color32::TRANSPARENT), "{size}: stroked, unfilled, on its middle");
+            let ink = shapes[0].shape.visual_bounding_rect();
+            assert!((ink.width() - size).abs() < 0.01 && (ink.height() - size).abs() < 0.01, "{size} across: {ink:?}");
         }
     }
 
