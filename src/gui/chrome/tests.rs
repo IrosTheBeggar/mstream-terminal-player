@@ -2593,3 +2593,56 @@ fn the_room_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale()
     let floor = |rect: egui::Rect| rect.min.x == 506.0 && rect.min.y == 80.0 && (rect.max.y - 262.0).abs() < 0.5;
     assert!(matches!(thumb[..], [rect] if floor(rect)), "the floor's thumb, 506 to 512 by 80 to 262: {thumb:?}");
 }
+
+/// Files' line one and the queue's head share row 2's band across the
+/// panel's rule, and read as one line: the room's crumb and its count, and
+/// the head's `clear` and its count, stand on one baseline, at the window's
+/// opening size, at the floor with key hints and without, and wide, at
+/// every scale, in the face in use. The head stood its words on the band's
+/// middle by their line box, off the room's line one, which stands by its
+/// capitals (DESIGN-S2 §6): a point and a half under it in Segoe UI, a
+/// point over it in Arial.
+#[test]
+fn files_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and_scale() {
+    let _en = crate::setup::tests::in_locale("en");
+    let crumb = rust_i18n::t!("gui.nav.files").to_string();
+    let items = crate::gui::discover::plural("gui.files.items", 2);
+    let (clear, tracks) = (rust_i18n::t!("gui.queue.clear").to_string(), rust_i18n::t!("gui.queue.many", n = 3).to_string());
+    for (w, h, hints) in [(100, 30, false), (100, 24, true), (100, 24, false), (160, 50, false)] {
+        for ppp in [1.0, 1.25, 2.0, 3.0] {
+            let what = format!("{w}x{h}, hints {hints}, at {ppp}");
+            let stage = Stage::sized(w, h, ppp);
+            let mut gui = frame_gui(3);
+            gui.config.gui.key_hints = hints;
+            gui.ui.key_hints = hints;
+            gui.queue_open = true;
+            stage.turn(&mut gui, Vec::new());
+            let (_, full) = stage.shot(&gui, Vec::new(), false);
+            let parts = gui.middle.mark.as_ref().expect("the frame's slot").parts;
+            let room = stage.cells.rect(parts.room.expect("the room's part"));
+            let queue = stage.cells.rect(parts.queue.expect("the queue's part"));
+            // Where the first text of `part`'s that `says` drew its letters'
+            // baseline: a letter of its line's own, where egui drew it.
+            let baseline = |part: egui::Rect, says: &dyn Fn(&str) -> bool| -> f32 {
+                let drawn = full.shapes.iter().filter(|clipped| clipped.clip_rect == part).find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if says(text.galley.text()) => {
+                        let row = text.galley.rows.first()?;
+                        let glyph = row.row.glyphs.iter().find(|g| g.chr.is_ascii_alphanumeric())?;
+                        Some(text.pos.y + row.pos.y + glyph.pos.y)
+                    }
+                    _ => None,
+                });
+                drawn.unwrap_or_else(|| panic!("{what}: no such text in the part {part:?}"))
+            };
+            let files = baseline(room, &|words| words == crumb);
+            let line = [
+                (&items, baseline(room, &|words| words == items)),
+                (&clear, baseline(queue, &|words| words == clear)),
+                (&tracks, baseline(queue, &|words| words.starts_with(tracks.as_str()))),
+            ];
+            for (words, on) in line {
+                assert!((on - files).abs() < 0.01, "{what}: {words:?} on {on}, the room's {crumb:?} on {files}");
+            }
+        }
+    }
+}

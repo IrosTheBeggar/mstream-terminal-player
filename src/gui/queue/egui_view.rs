@@ -10,7 +10,8 @@
 //! the cells' columns. Its head is a row 20 points tall round the cells' row
 //! 2: the title in small capitals, `clear` 12 points after it while
 //! something is queued, and at the right how many tracks there are and how
-//! long they play, which give way to `clear`.
+//! long they play, which give way to `clear`; its words on the baseline of
+//! the room's line one beside it.
 //!
 //! Under the head's rule come the items, as many as the cells fit. Each is
 //! the cells' three rows tall and half a row higher than the cells set it:
@@ -68,6 +69,13 @@ const CLEAR_SIZE: f32 = 12.5;
 const CLEAR_H: f32 = 20.0;
 const CLEAR_GAP: f32 = 12.0;
 const COUNT_CLEAR: f32 = 16.0;
+/// The size of the words of the room's line one, beside the head across the
+/// panel's rule: Files' line one shares the head's band, row 2's, and the
+/// two read as one line. The boards flex-centre both in the band, within a
+/// fifth of a point of each other, which on whole pixels is one baseline;
+/// the head's words stand on the baseline that 13-point words standing by
+/// `caps_mid` there have, as the room's do.
+const ROOM_WORDS: f32 = 13.0;
 /// An item's cover: its side, how far in from the item's corner it stands,
 /// and its own corners, the desk's.
 const COVER: f32 = 40.0;
@@ -382,25 +390,28 @@ struct Pen<'a> {
 
 impl Pen<'_> {
     /// The head: the title, and while something is queued `clear` after it
-    /// and the count at the panel's right, on `clear`'s baseline, its figures
-    /// in the monospace. The count keeps [`COUNT_CLEAR`] from `clear`: where
-    /// it would come nearer it loses the length, and where it still would,
-    /// it is left out whole (D9).
+    /// and the count at the panel's right, its figures in the monospace.
+    /// `clear` and the count stand on the baseline of the room's line one
+    /// beside them ([`ROOM_WORDS`]), the title centred where `clear` is;
+    /// `clear`'s target is the band's. The count keeps [`COUNT_CLEAR`] from
+    /// `clear`: where it would come nearer it loses the length, and where it
+    /// still would, it is left out whole (D9).
     fn head(&mut self) {
         let (ui, pal, head) = (self.ui, self.cx.pal, self.at.head);
-        let mid = head.center().y;
+        let baseline = studio::caps_mid(ui, head.y_range(), &body(ROOM_WORDS)) + studio::centred_baseline(ui, ROOM_WORDS);
+        let mid = baseline - studio::centred_baseline(ui, CLEAR_SIZE);
         let title = studio::small_caps(ui, pos2(head.min.x, mid), &t!("gui.queue.title"), pal.dim, head.width(), Align2::LEFT_CENTER);
         let items = self.view.items;
         if items.is_empty() {
             return;
         }
         let words = t!("gui.queue.clear");
-        let from = pos2(title.max.x + CLEAR_GAP, mid);
-        let room = (head.max.x - from.x).max(1.0);
-        let target = studio::quiet_rect(ui, from, &words, CLEAR_SIZE, CLEAR_H, room);
+        let from = title.max.x + CLEAR_GAP;
+        let room = (head.max.x - from).max(1.0);
+        let target = studio::quiet_rect(ui, pos2(from, head.center().y), &words, CLEAR_SIZE, CLEAR_H, room);
         let clear = self.control(target, Id::new("library-queue-clear"), Act::QueueClear, Some(Act::QueueClear));
         let hot = self.cx.gate.hot(clear.as_ref());
-        studio::quiet_look(ui, from, &words, CLEAR_SIZE, room, hot, pal);
+        studio::quiet_look(ui, pos2(from, mid), &words, CLEAR_SIZE, room, hot, pal);
         if let Some(clear) = clear.filter(|_| hot) {
             self.tip(&clear, &t!("gui.queue.clear_tip"));
         }
@@ -418,7 +429,6 @@ impl Pen<'_> {
             .map(|words| studio::figured(&words, &[], body(CLEAR_SIZE), mono(TIME_SIZE), pal.dim))
             .find(|runs| studio::runs_width(ui, runs) <= room);
         if let Some(runs) = fits {
-            let baseline = mid + studio::centred_baseline(ui, CLEAR_SIZE);
             studio::runs_on(ui, head.max.x, baseline, &runs, room + 1.0, Align::Max);
         }
     }

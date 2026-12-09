@@ -209,8 +209,11 @@ to every room and the list about to play stay where they are.
      of 12.5 points on a target 20 points tall, dim, in the text colour
      under the pointer. At the right the count and the total time, dim,
      their figures in the monospace. Where they would come within 16 points
-     of `clear` they give way: first the time, then all of it. A hairline
-     under the head (y 52).
+     of `clear` they give way: first the time, then all of it. The words
+     stand on the baseline of the room's line one beside the head, where
+     13-point words stand by their capitals on its 20 points, as Files'
+     line one does (clause 13): `clear` and the count on it, QUEUE centred
+     with `clear`. A hairline under the head (y 52).
    - **The items** start 8 points into row 3 (y 56), 48 points each, three
      cell rows, as many as the cells show (clause 4). The cover is 40
      points square, 4 points in, its corners rounded by 3; until there is a
