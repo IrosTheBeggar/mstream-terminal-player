@@ -1079,12 +1079,15 @@ three other Boukmanflow albums, the destination `copies` with
      nothing of the room shows beside it (no LENGTH column, no lit
      tile's slab; the strip covers it touches fall to the mosaic for a
      frame, then are cleared); the rows above and below stay drawn; no
-     scrim and no dim. The room beneath is inert, its hover and tooltips
-     asleep: the frame beneath draws without the pointer (the tabs, the
-     nav, the room and the bar light nothing under it; the room's other
-     modals, the tile's list, too), `open_window` drops every rect it
-     registered before the window registers its own, so no tooltip,
-     context or click of the room's outlives it, and the OSC 22 hand
+     scrim and no dim in cells, while in the desktop window the scrim
+     dims the whole window round the frame, the band's blank ground with
+     it (library-shell.md clause 18). The room beneath is inert, its
+     hover and tooltips asleep: the frame beneath draws without the
+     pointer (the tabs, the nav, the room and the bar light nothing
+     under it; the room's other modals, the tile's list, too),
+     `open_window` drops every rect it registered before the window
+     registers its own, so no tooltip, context or click of the room's
+     outlives it, and the OSC 22 hand
      shows only over the window's own controls (`Act::Guard` is no
      control, `gui::over_control`) — the Copies list and Where copies
      land alike. **Rows**, top to bottom: **the top border**, "Keep a copy"
@@ -4554,3 +4557,17 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   library-shell.md clause 7). The rows and the rise are the cells' own; the
   looks are library-shell.md's. The translation notes name the nav's gates
   by their new home, `nav::shown`.
+- **2026-12-09 — The window dims under Keep a copy and Based on** (clause
+  106; library-shell.md clauses 18–19). In the desktop window Keep a
+  copy, Where copies land, Into a folder and the Copies list lay the
+  scrim over the whole window, as every modal of the GUI's that dims it
+  does (the owner's ruling 2 of 2026-12-01), each only while the Library
+  is up: the band's blank ground dims with the window, and the frame
+  alone stands bright. So does Based on (clause 13), in this room and in
+  Peer recs'. The tile's list and the window list hang from their
+  controls and lay none (the owner's answer of 2026-12-09 to the
+  Library's modal layer plan, its Q-S3-3). A press on the scrim is the
+  modal's, as before: under Keep a copy, the Copies list and Based on
+  their `Guard` takes it. So the 2026-10-24 entry's "No kit-wide dim"
+  (its item 2) holds in cells alone: in the window the scrim dims the
+  whole window, the strip's pixel covers with it.

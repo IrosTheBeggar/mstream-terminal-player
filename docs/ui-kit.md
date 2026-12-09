@@ -803,7 +803,23 @@ click would press: a modal's `Guard` over the screen is no control.
 The track-actions sheet keeps this law in every room since 2026-11-20
 (docs/ux-contracts/track-actions.md clause 9); before, the GUI blanked
 the pointer only under the Discover room's modals, the mood filter and
-the Keep a copy and Add YouTube windows.
+the Keep a copy and Add YouTube windows. Since 2026-12-09 every GUI
+modal that dims the window keeps it on every screen, in either face
+(docs/ux-contracts/library-shell.md clause 19): the screen beneath draws
+with no pointer, and the tooltips it registered are dropped
+(`Surface::drop_tips`) before the modals draw, so only a modal's own
+ripen.
+**A modal in the desktop window** lies on one scrim over the whole
+window, the strip and the bar included (`studio::SCRIM`, painted by the
+chrome's pass in `gui/chrome.rs`, 2026-12-09;
+docs/ux-contracts/library-shell.md clause 18), cut round the modal and
+what stacks on it: a layer over it, a list hung from its row, its own
+tooltip, the quit's gate. The scrim is paint alone: a press on it is
+the modal's to answer, as its catcher answers in cells. A layer over a
+modal lays no scrim of its own. A Dropdown, a list that hangs from a
+control, the chrome's popups and the quit's gate lay none: the window
+beneath them stays at rest. A page's modal (Admin, the MP3 tab, the
+wizard) keeps the page's `Dialog`, its scrim over its room alone.
 Dismissable pickers (path entry, the server browser) carry a `[X]`
 close on the title row, right edge: DIM, hover BRIGHT + BOLD —
 dismissal is neutral; red stays reserved for the destructive row
@@ -825,8 +841,11 @@ and first clears the room's whole width on its own rows — **the band**:
 and then cleared — so nothing of the room shows beside it, while the
 rows above and below stay drawn. Not a scrim and not a dim: the kit's
 own `Clear`, wider (Keep a copy and Copies, clauses 106 and 117; a
-narrower room's modal centres over the frame as before). Its bottom
-never covers the player bar; it rises toward row 1 only when it must.
+narrower room's modal centres over the frame as before), though in the
+desktop window the scrim dims the band's blank ground with the window
+round it, the frame alone bright (`Surface::overlay_banded`,
+2026-12-09). Its bottom never covers the player bar; it rises toward
+row 1 only when it must.
 A modal whose height varies (the suggestion list) anchors as if always
 at full height: title and input hold one spot, the list grows DOWNWARD.
 **Keyboard stops** in a modal of radios, checkboxes and 1-row buttons

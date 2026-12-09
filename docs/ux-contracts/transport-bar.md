@@ -117,9 +117,14 @@ opens the queue.
     too often for tooltips to earn their draw.
 12. **Under a layer the bar is inert where the layer says**: a modal's
     guard, a whole-window catcher (the server menu's, quick config's) or a
-    sheet's backdrop take the press before it; the Library's modals stash
-    the pointer for the screen, and the bar then draws with no hover. On
-    the Admin screen a modal leaves the bar's hover lit under it.
+    sheet's backdrop take the press before it. Every modal of the GUI's
+    that dims the window stashes the pointer for the screen, on the
+    Library and the Admin screen alike, and so do the Library's lists
+    that hang and quick config there: the bar then draws with no hover.
+    In the window it lies under the scrim with the rest of the window
+    while such a modal is up (library-shell.md clauses 18–19). On the
+    Admin screen a room's own modal leaves the bar's hover lit under it
+    (open question 13).
 13. **During an MP3 write** the screen is held on the MP3 Player tab, so
     no bar is drawn.
 14. **The quit's countdown** writes the window's last row while a quit
@@ -137,8 +142,10 @@ opens the queue.
     hand (clauses 9–12). A control lights only where the registry says
     the pointer is over it, between the bar's marks: none while a chrome
     popup holds the pointer, none where a modal stashed it, none under a
-    layer that dropped the registries. The quit's countdown stays the
-    cells' to write, and egui's paint is cut round it (clause 14).
+    layer that dropped the registries. Under a modal that dims the window
+    the chrome's scrim lies over the bar's paint (library-shell.md clause
+    18). The quit's countdown stays the cells' to write, and egui's paint
+    is cut round it (clause 14), the scrim's too.
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
     exists keep the bar in cells, as clauses 1–14 tell it.
 16. **The ground and the seek line**: the panel's fill over all five rows
@@ -261,13 +268,15 @@ each half on its own, as the plan's decision D13 drew it:
     for no hover there. The fix belongs to the chrome's host
     (`chrome::bar_hot`).
 14. **The chrome under a modal and the open menu** (R4): whether it goes
-    wholly inert, no hover, tooltip, press or hand. The build answers part
-    of it already: the egui bar lights nothing under a GUI modal's guard
-    on any screen, nor while the server menu or quick config holds the
-    pointer (clause 15), where the cells' bar keeps its hover lit under the
-    Admin screen's modals (clause 12) and under the open menu. Its presses
-    and its hand stay the cells' registry's in both faces. The strip's
-    part is mp3-player-screen.md's deviation of 2026-11-28.
+    wholly inert, no hover, tooltip, press or hand. Answered for the GUI's
+    modals that dim the window (2026-12-09; library-shell.md clauses
+    18–19): under them the bar is dimmed in the window and lights nothing
+    in either face, on every screen, and a press on it is the modal's. It
+    stays open for the open menu, under which the cells' bar keeps its
+    hover lit while the egui bar lights nothing (clause 15), and for an
+    Admin room's own modal (open question 13). Its presses and its hand
+    stay the cells' registry's in both faces. The strip's part is
+    mp3-player-screen.md's deviation of 2026-11-28.
 
 ## Deviations log
 
@@ -297,7 +306,12 @@ each half on its own, as the plan's decision D13 drew it:
   - **Paint only** (D22–D24): the bar takes no egui pointer, so the
     cells' press, right press, wheel and hand are its own unchanged, and
     nothing can act twice when egui runs a pass twice. No greying under a
-    modal: what is inert is drawn at rest.
+    modal: what is inert is drawn at rest. *(2026-12-09: no longer under
+    a modal of the GUI's that dims the window, which lays the scrim over
+    the whole window, the bar with it, on the Library and the Admin screen
+    alike, library-shell.md clause 18; the bar is still drawn at rest
+    under the server menu, quick config, the quit's gate and an Admin
+    room's own modal.)*
 - **2026-11-28, later — The live tour's fixes.** The note stands on the
   readout's baseline (clause 18), where centred on its row it stood a
   point under it and its tails ran out through the window's foot. The
@@ -305,3 +319,18 @@ each half on its own, as the plan's decision D13 drew it:
   does, the kit's line placement mended for every room. The hand shows at
   once over quick config opened by the split's chevron, the pointer given
   back to the chrome at the press's release (auto-dj.md clause 67).
+- **2026-12-09 — The bar dims under a modal (clauses 12 and 15, open
+  question 14; library-shell.md clauses 18–19).** In the window a modal
+  of the GUI's that dims the window lays one scrim over the whole of it,
+  the bar with it: the owner's ruling 2 of 2026-12-01, which his answer
+  of 2026-12-09 to the Library's modal layer plan (its Q-S3-4) takes to
+  every screen, so the Admin screen's bar dims under the GUI's modals
+  too. Under them the bar lights nothing in either face (his answer to
+  its Q-S3-5): the pointer is stashed for the screen under every such
+  modal on every screen, where only some of the Library's modals stashed
+  it, and under the GUI's modals on the Admin screen the cells' bar lit
+  where the pointer was. A press on it is the modal's, as before; the scrim
+  takes none. So D22's "no greying under a modal" no longer holds under
+  those modals (its note above), and open question 14 is answered for
+  them. The bar is still drawn at rest, undimmed, under the server menu,
+  quick config, the quit's gate and an Admin room's own modal.

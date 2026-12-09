@@ -75,6 +75,12 @@ pointer needs to drive the view: the transport under the cover.
    strip does not fit.
 6. **A right click on the cover** (where no picker's box stands over
    it), or `m`, is the playing track's sheet (the track-actions contract).
+   Under it, as under every modal of the GUI's that dims the window, the
+   screen draws without the GUI's pointer in either face, and in the
+   desktop window the scrim lies over it whole (library-shell.md clauses
+   18–19): the transport under the cover lights nothing there, and no
+   tooltip of the screen's ripens. The band still lights by the App's
+   own pointer (clause 4).
 7. **A cover an overlay touched last frame draws as the mosaic** for that
    frame — the GUI's rule for every cover, since a picture's cells are
    skipped by the terminal writer.
@@ -209,3 +215,16 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   either button on the box goes no further — a right click there opened
   the playing track's sheet over the list — and the band does not light
   under it (clause 4).
+- **2026-12-09 — The screen dims under the sheet** (clause 6;
+  library-shell.md clauses 18–19). The owner's answer of 2026-12-09 to
+  the Library's modal layer plan (its Q-S3-4) takes his ruling 2, the
+  whole window dimmed under a modal, to every screen. So in the desktop
+  window the playing track's sheet lays the scrim over this screen whole,
+  the top strip with it, and so does every other modal of the GUI's that
+  stands here (the servers' modals, Add torrent's chooser, the DJ's
+  question). Under them the screen draws without the GUI's pointer and
+  the tooltips it registered are dropped, in either face (his answer to
+  its Q-S3-5): the transport under the cover, which lit beside the sheet,
+  lights nothing now. Left as it is: the band still lights where the
+  pointer rests on it beside the sheet, by the App's own pointer, which
+  only a guard's cells hide (clause 4), under the scrim too.

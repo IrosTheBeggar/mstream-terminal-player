@@ -750,6 +750,11 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     any of the DJ's layers is (a sheet, the Seeds sheet, the First song
     question and its lists), the Library beneath draws without the
     pointer, as under a modal: nothing of it lights or ripens a tooltip.
+    Under the question, a sheet, the Seeds sheet and Smart filters so
+    does whichever screen they stand over, its tooltips dropped, and in
+    the desktop window they lay the scrim over the whole window
+    (library-shell.md clauses 18–19). Quick config and First song's list
+    lay none: the window beneath them rests undimmed.
 59. **Learn from skips and Seeds** *(new 2026-11-17)* — Sonic
     similarity's two sub-rows, under it in MATCH (E-AutoDJ). **Learn from
     skips** is a switch, `[✓]` / `[ ]` at the values' edge, with its line
@@ -2567,3 +2572,18 @@ where this player differs, the build settled it so:
   owner's ruling 3 of 2026-12-01). It hangs higher near the bar because
   the egui chip stands lower than the cells' opener: under the chip it
   would show one to three songs at the GUI's floor (D19).
+- **2026-12-09 — The window dims under the DJ's modals** (clause 58;
+  library-shell.md clauses 18–19). In the desktop window the First song
+  question, a sheet, the Seeds sheet and Smart filters lay the scrim over
+  the whole window, the bar and its split with it, on whichever screen
+  they stand: the owner's ruling 2 of 2026-12-01, which his answer of
+  2026-12-09 to the Library's modal layer plan (its Q-S3-4) takes to
+  every screen. A press on the scrim is theirs, as before: the question
+  closes, the DJ left off; a sheet, the Seeds sheet and Smart filters
+  take it and do nothing; the Seeds sheet's row menu closes alone.
+  Quick config, First song's list and the empty queue's Recently played
+  list hang from their controls and lay none (his answer to its
+  Q-S3-3). Beneath the four, nothing lights or ripens a tooltip in
+  either face (his answer to its Q-S3-5): the rest the 2026-11-28 entry
+  gave the Library holds on every screen under them, and the tooltips
+  registered beneath are dropped before they draw.

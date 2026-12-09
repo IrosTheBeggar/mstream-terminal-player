@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Design of record** | The GUI's own: the columns, the banner's row and the looks have no record elsewhere in the family. `src/gui/mod.rs` (`draw_frame`'s Library arm, `draw_nav`, `draw_capture_banner`) and `src/gui/queue.rs` at `1746568d` (2026-11-28); the nav has since moved whole to `src/gui/nav.rs`. Its egui face (clauses 6–11) is the "Library Screen in egui" canvas (2026-11-30): Main.dc.html's AIR ROW, NAV, QUEUE PANEL and TOOLTIP patterns, the Nav, Queue, Floor and Wide boards, and the owner's rulings of 2026-12-01 and 2026-12-03; `src/gui/middle.rs` and the faces it hosts, hung on the chrome's pass by `src/gui/chrome.rs`. Files' egui face (clauses 12–17) is the same canvas's Main.dc.html ROOM HEAD, CONTROLS and ROWS patterns and its RoomHead, Rows, Density, Floor and Wide boards, with the owner's answers of 2026-12-08: `src/gui/files.rs` and `src/gui/files/egui_view.rs`, the room's slot in `src/gui/middle.rs`. |
+| **Design of record** | The GUI's own: the columns, the banner's row and the looks have no record elsewhere in the family. `src/gui/mod.rs` (`draw_frame`'s Library arm, `draw_nav`, `draw_capture_banner`) and `src/gui/queue.rs` at `1746568d` (2026-11-28); the nav has since moved whole to `src/gui/nav.rs`. Its egui face (clauses 6–11) is the "Library Screen in egui" canvas (2026-11-30): Main.dc.html's AIR ROW, NAV, QUEUE PANEL and TOOLTIP patterns, the Nav, Queue, Floor and Wide boards, and the owner's rulings of 2026-12-01 and 2026-12-03; `src/gui/middle.rs` and the faces it hosts, hung on the chrome's pass by `src/gui/chrome.rs`. Files' egui face (clauses 12–17) is the same canvas's Main.dc.html ROOM HEAD, CONTROLS and ROWS patterns and its RoomHead, Rows, Density, Floor and Wide boards, with the owner's answers of 2026-12-08: `src/gui/files.rs` and `src/gui/files/egui_view.rs`, the room's slot in `src/gui/middle.rs`. The scrim under a modal (clauses 18–19) is the owner's rulings 2, 3, 4 and 9 of 2026-12-01 and his answers of 2026-12-09, as the canvas's Moods, Playlists, AutoDJ, Discover and PeerRecs boards draw it under the cells' modals: `Gui::dims_the_window` in `src/gui/mod.rs`, the scrim in `src/gui/chrome.rs`. |
 | **Server API** | None of its own. The rooms, the queue and the picks ask what their own contracts say. |
-| **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. It owns where the frame stands and how it looks. What stands in it has its own contracts. The nav's rooms, rows and rise: library-rooms.md clause 37, discovery-page.md clause 2, peer-recommendations.md §1.1. The queue: track-actions.md clauses 17–22, multi-server.md clauses 32–34. The DJ's badges and the armed empty queue: auto-dj.md clauses 16, 60 and 62. An armed pick: sonic-path.md clauses 4 and 10–13, auto-dj.md clauses 4 and 65, discovery-page.md clause 14, peer-recommendations.md §1.1.9. Files' bar: browser-top-bar.md. Its rows' verbs: track-actions.md entry point 1 and clauses 5–6. Its door: add-from-youtube.md clause 30. Its offline words: multi-server.md clause 13 and its log of 2026-09-20. |
-| **Status** | Extracted and its egui face built 2026-12-03. In the window egui draws the frame round every room, and Files on the session's own server inside it (2026-12-08). The other rooms, and a peer's Files, are still cells: each gets its egui face in a change of its own. |
+| **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. It owns where the frame stands and how it looks. What stands in it has its own contracts. The nav's rooms, rows and rise: library-rooms.md clause 37, discovery-page.md clause 2, peer-recommendations.md §1.1. The queue: track-actions.md clauses 17–22, multi-server.md clauses 32–34. The DJ's badges and the armed empty queue: auto-dj.md clauses 16, 60 and 62. An armed pick: sonic-path.md clauses 4 and 10–13, auto-dj.md clauses 4 and 65, discovery-page.md clause 14, peer-recommendations.md §1.1.9. Files' bar: browser-top-bar.md. Its rows' verbs: track-actions.md entry point 1 and clauses 5–6. Its door: add-from-youtube.md clause 30. Its offline words: multi-server.md clause 13 and its log of 2026-09-20. The modals the window dims under (clause 19) do what their own contracts say: the track sheet track-actions.md's, the mood filters library-rooms.md clause 32's, the others their rooms' (playlists.md, sonic-path.md, auto-dj.md, discovery-page.md, peer-recommendations.md, add-from-youtube.md, add-torrent.md, multi-server.md). |
+| **Status** | Extracted and its egui face built 2026-12-03. In the window egui draws the frame round every room, and Files on the session's own server inside it (2026-12-08). The other rooms, and a peer's Files, are still cells: each gets its egui face in a change of its own. In the window the whole window dims under a modal, on every screen (2026-12-09); the modals themselves are still cells. |
 
 ## Intent
 
@@ -40,7 +40,8 @@ to every room and the list about to play stay where they are.
 - **A peer's session**: the nav leaves out the rooms a peer has not
   (library-rooms.md clause 37).
 - **A modal, a sheet or a hung list up**: the frame stays drawn under it
-  (clauses 5 and 10).
+  (clauses 5 and 10). In the window the whole window dims under a modal
+  or a sheet, but not under a list that hangs (clause 18).
 - **A window under 100×24**: the mini player. Past that size again, the
   frame is as it was.
 
@@ -131,11 +132,10 @@ to every room and the list about to play stay where they are.
    - **A press of any button** while a grip's drag still stands drops the
      drag first: its release was lost (track-actions.md clause 18).
    - **Under a modal** a press is the modal's. The frame also loses its
-     hover under the track sheet and its layers, the DJ's layers, the mood
-     filters, Keep a copy and the Copies list, Add from YouTube's windows,
-     and the Discover and Peer recs rooms' own modals. Under the others
-     (the server menu, the servers' modals, the Playlists and Sonic path
-     dialogs, Add torrent's windows) it still lights where the pointer is.
+     hover under every modal that dims the window (clause 19 names them),
+     and no tooltip of it ripens there. It loses its hover under the
+     Library's lists that hang and quick config too. Under the server menu
+     it still lights where the pointer is.
    - **Under the quit's gate** (mp3-player-screen.md clause 57), which lays
      no catcher over the window, the frame lights and a left press works
      it.
@@ -156,8 +156,8 @@ to every room and the list about to play stay where they are.
      strip and the bar. egui draws the chrome in one pass at the end of
      each draw, once the cells have registered all that stands over it.
    - **Never blanked.** A modal, a sheet, a hung list or a cells tooltip
-     keeps its own cells: the frame's paint is cut round it. The window
-     does not dim round a modal yet (the log, Q-B).
+     keeps its own cells: the frame's paint is cut round it. A modal dims
+     the whole window round it, a list that hangs does not (clause 18).
    - **A room's control that reaches into the nav or the banner's row**
      keeps its cells too. It shows whole and takes its press. Sonic path's
      *Save as playlist…* is one, at 100 columns with the queue open.
@@ -289,10 +289,12 @@ to every room and the list about to play stay where they are.
       (`ListView`): the wheel, the keys and the thumb all move that one
       view.
     - **Dead and unlit** under any modal, sheet or hung list of the
-      Library's, the server menu and quick config. Nothing of the frame
-      lights, shows the hand, hangs a tooltip or takes a press there. That
-      holds under the modals where the cells' frame still lights, too
-      (clause 5). The Files room is a part of the frame here.
+      Library's, the server menu and quick config, and dimmed under a
+      modal, with the whole window, the strip and the bar too (clause 18).
+      Nothing of the frame lights, shows the hand, hangs a tooltip or takes
+      a press there. That holds under the server menu, where the cells'
+      frame still lights, too (clause 5). The Files room is a part of the
+      frame here.
     - **Under the quit's gate** (clause 5) the frame lights and a left press
       works it, as in cells. A right press opens no sheet there.
     - **A drag** ends at any release of the left button the chrome hears,
@@ -456,6 +458,57 @@ to every room and the list about to play stay where they are.
     exists keep the Library's frame and Files in cells, as clauses 1–5 and
     the rooms' own contracts tell it.
 
+### The scrim drawn by egui
+
+18. **The scrim.** In the desktop window, while a modal that dims the
+    window is up (clause 19 names them), the whole window lies under the
+    scrim, rgba(9, 10, 15, .62), on whichever screen the modal stands: on
+    the Library the strip, the nav, the room, the queue and the bar, their
+    covers too. A modal dims only where it is drawn: one left standing off
+    its room dims nothing.
+    - **Bright over it**: the modal at full strength, and what stacks on
+      it (a layer over the sheet, a list hung from a modal's row, the
+      quit's gate, the modal's own tooltip). A modal that clears its room's
+      width on its rows (docs/ui-kit.md, Modal) stands in its window, the
+      cleared ground dimmed beside it.
+    - **Spared**: the window's last row while it carries the quit's
+      countdown, or the tips, which then name the modal's keys (with key
+      hints on, and always on the MP3 Player tab); and Peer recs' clip
+      band while a clip is live, where no modal lies over its row
+      (peer-recommendations.md §1.8.11), so a clip never plays out of
+      sight of its attribution.
+    - **Laid by none** of the server menu, quick config and the quit's
+      gate, nor by the lists that hang from a control: the empty queue's
+      Recently played list, First song's list, Discover's tile lists and
+      the taste menus, YouTube's song menu. The window beneath them is
+      undimmed, lit or dead as clauses 5 and 10 tell it.
+    - **Paint alone**: it takes no press and claims none of the pointer
+      (clause 19). A terminal, `MSTREAM_WINDOW_CELLS=1` and the frames
+      before the window exists lay none: there a modal stands on the
+      kit's `Clear` (docs/ui-kit.md, Modal).
+19. **A press on the scrim** is the modal's, as in cells, modal by modal:
+    each modal's own catcher takes every press off it, on the strip and
+    the bar too.
+    - **It closes** the track sheet and its lead form; the picker and Song
+      Info, back to the sheet; the Playlists dialogs; Sonic path's menu
+      and save prompt; the DJ's question, the DJ left off; the QR; and
+      YouTube's and Add torrent's sheets (Saves here, the tags, the
+      format, Saves to; Metadata, Destination, the matches, the chooser,
+      the picker). The hand shows over it there.
+    - **It does nothing** under the mood filters and Smart filters, the
+      DJ's sheets and Seeds sheet, Based on, Keep a copy, the Copies list
+      and Add from YouTube's window over Files, Where copies land, Into a
+      folder, Choose a folder, and the servers' chooser, Quick Connect,
+      form and remove confirm. No hand shows over it there.
+    - **A list hung from a modal's row** closes alone on a press off it,
+      its modal staying: the Seeds sheet's row menu. Open elsewhere's list
+      lays no catcher: a press beside it is the sheet's.
+    - **Beneath these modals** nothing lights or ripens a tooltip, in the
+      terminal too: whichever screen is up draws without the pointer, and
+      the tooltips it registered are dropped before the modals draw, so
+      only a modal's own ripen. The Now Playing band, which lights by the
+      App's own pointer, still does (now-playing.md clause 4).
+
 ## Wording
 
 | Key | English |
@@ -496,8 +549,9 @@ user's.
   with its read-only crumb and its keep marks, is still the cells'.
 - **The Library's modals, sheets and hung lists**: cells, the Recently
   played list of the empty queue among them, until they have an egui layer
-  of their own. Over Files they cut the room undimmed: a song's sheet, Add
-  from YouTube's window, the servers' add form that Add a server opens.
+  of their own. Over Files they cut the room, which the scrim dims round
+  them (clause 18): a song's sheet, Add from YouTube's window, the
+  servers' add form that Add a server opens.
 - **The page layer** (Stats, the MP3 Player, Admin, the setup wizard):
   nothing of it changes.
 
@@ -530,6 +584,15 @@ user's.
   and while the filter takes the keys it notes the caret there, which
   `middle::caret_after_pass` moves to where the pass drew it only if the
   surface's caret count has not moved since.
+- **The scrim**: `Gui::dims_the_window` says which modals dim, in both
+  faces, each family's `dims` keeping the gate its draw has; the inert
+  stash in `draw_frame` reads it, and `Surface::drop_tips` drops the
+  tooltips registered beneath. `chrome::layers_mark` marks where the
+  modal layers begin in the cells' draw order, and `Holes.scrim` is what
+  the scrim is cut round: `Surface::windows_since` the mark, a band
+  given as its window (`Surface::overlay_banded`), Peer recs' band row
+  (`PeerRecsUi.band_row`, noted as the room draws) and the last row.
+  `chrome::draw` paints it, a part of the whole window.
 - **The kit** (`window/studio.rs`): `Gate` (a face that holds only some of
   the window's cells), `icon_look` with the grip and the three dots,
   `marked_row`, `raised_box`, `vrule`, `quiet_look`, `form_button_look`,
@@ -904,3 +967,90 @@ the other contracts are the chrome plan's.
   no count is written over `clear` in German, Polish or Russian; and where
   the two faces part, the queue's count gives way in both now, each by its
   own gap from `clear` and to its own right edge.
+- **2026-12-09, later — The window dims under a modal (clauses 18–19).**
+  D-S3-1 to D-S3-40 are the modal layer's plan's decisions, Q-S3-1 to
+  Q-S3-7 its questions to the owner; this entry is its scrim's.
+  - **The owner's answers of 2026-12-09** that the scrim takes, each the
+    plan's lean.
+    - The tips row stays bright (Q-S3-2, answered (b)). With key hints on
+      the window's last row names the open modal's keys, and dimmed it
+      would read as dead while it is the one line that tells them. It is
+      spared as the quit's countdown is in any case (D-S3-35).
+    - The lists that hang from a control lay no scrim (Q-S3-3, answered
+      (b)), a carve-out from ruling 2's "every Library modal": the empty
+      queue's Recently played list, First song's list, Discover's tile
+      lists, the taste menus and YouTube's song menu hang over a window
+      at rest, undimmed and dead, as the server menu and quick config do.
+      Dialogs and sheets dim.
+    - Everywhere (Q-S3-4, answered (a)): a modal dims the window on
+      every screen it stands on, so the sheet dims Now Playing and the
+      Admin screen too, and the servers' modals, Add torrent's chooser and
+      the DJ's question whichever screen is up.
+    - Both faces (Q-S3-5, answered (a)): beneath every modal that dims,
+      on every screen, the screen draws without the pointer and the
+      tooltips it registered are dropped, in the terminal too. So the
+      cells' frame and rooms no longer light under the Playlists and Sonic
+      path dialogs, the servers' modals and Add torrent's windows, nor the
+      bar under the GUI's modals on the Admin screen; and a tooltip
+      registered beneath, as the top bar's [+] registers its own wherever
+      the pointer is, no longer ripens under any of them.
+  - **The owner's rulings of 2026-12-01.** Four are carried out here: 2,
+    the whole window dims under a modal, the strip and the bar with it; 3,
+    a press on the scrim is the modal's, as in cells, modal by modal; 4,
+    what stacks on a modal lays no scrim of its own; and 9, Peer recs'
+    clip band stays bright.
+  - **How it is hosted**, the plan's decisions:
+    - one scrim, the chrome's: its pass paints it over the whole window
+      after the strip, the bar and the frame and under its popups, as a
+      part of its own whose paint is clipped to exactly the window, and it
+      claims nothing (D-S3-1, D-S3-5, D-S3-40);
+    - the modal layers begin at a mark in the cells' draw order, after
+      the screen, the tips row and the bar: what the cells register from
+      there on stands bright (D-S3-2);
+    - one predicate says which modals dim, in both faces, each family
+      keeping the gate its draw has (D-S3-3);
+    - a modal that clears its room's band gives its window as well, and
+      the scrim is cut round the window alone, so the band's blank ground
+      dims (D-S3-4);
+    - Peer recs notes where its band's row stands as it draws it, and the
+      scrim spares that row while a clip is live, save where a modal lies
+      over it (D-S3-6);
+    - the screen beneath draws without the pointer, and its tooltips are
+      dropped before the modals draw (D-S3-39).
+  - **The plan, not the boards, where they part.** The PeerRecs board
+    spares the egui band of a later slice (ruling 9's rect); the scrim
+    spares the cells' band row, the room's columns on it: row 6 at
+    100×30, row 5 at 100×24 with key hints off and row 4 with them on, a
+    row lower under a pick's banner.
+  - **Fixed on the way, in both faces.** The sheet's opening closes the
+    server menu (D-S3-37), whichever way it opens: a room's right press,
+    the bar card's, `m`. The menu stayed open under the sheet, a popup
+    of the strip's while the strip lay dead. And the owner's Q-S3-5,
+    above.
+  - **Where the two faces part**: the scrim, which the terminal and the
+    window's cells (`MSTREAM_WINDOW_CELLS=1`) do not lay.
+  - **Left as they are**:
+    - the quit's gate lays no scrim of its own, and over a modal it stands
+      bright in the scrim's hole (open question 5 stays open);
+    - under quick config, which dims nothing, a tooltip that registers
+      wherever the pointer is can still ripen;
+    - under the sheet the Now Playing band lights where the pointer rests
+      on it, by the App's own pointer (now-playing.md clause 4);
+    - a note that lands on the bar while a modal is up is dimmed with the
+      bar.
+
+  So the 2026-12-03 entry no longer holds in four places: its answer to
+  Q-B, that until the modals have an egui layer a cells modal cuts the
+  frame undimmed and transport-bar.md's D22 stands, since the window dims
+  round the cells' modals already; under the looks left as they are,
+  "nothing dims under a modal yet"; under what was fixed in egui only,
+  the frame unlit under the Playlists and Sonic path dialogs, the
+  servers' modals and Add torrent's windows, which holds in both faces
+  now; and where the two faces part, the modals under which the cells'
+  frame still lights, now the server menu alone, a popup. Nor does the
+  2026-12-08 entry in three: the room "unlit under the servers' add form
+  and Add torrent's windows, where the cells' Files lights" (D-S2-6), and
+  the same under what was fixed in egui only, both faces now; and, of
+  what was left as it was, the cut across a 20-point row under a cells
+  sheet, which lies dimmed under the scrim now, as under every cells
+  modal (under a popup it stands as it was).

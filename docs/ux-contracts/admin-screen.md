@@ -494,7 +494,10 @@ not.
     there is no hand either. The chrome's own server menu and quick config
     float over the region instead, which stays drawn beneath them and
     hears none of the pointer while either is up, and the strip's tooltips
-    hang over it. Under a
+    hang over it. A GUI modal that dims the window (library-shell.md
+    clause 18) also lays the chrome's scrim over the whole window, the
+    stood-down region with it, where a room's own modal lays its scrim
+    over the room alone (clause 35). Under a
     room's modal the log neither lights nor shows the hand, takes no
     press, click or wheel, and a press on it hands it nothing; a drag held
     on its rows or its thumb when the modal came up goes on to its
@@ -932,3 +935,19 @@ from every locale. The rooms' own strings (`admin.*`, `usr.*`, `bak.*`,
   in part: under a GUI modal here the egui bar lights nothing, where the
   cells' bar keeps its hover lit (transport-bar.md clause 12, its open
   question 14).
+- **2026-12-09 — The window dims under a GUI modal here too (clause 36;
+  library-shell.md clauses 18–19).** The owner's answer of 2026-12-09 to
+  the Library's modal layer plan (its Q-S3-4) takes his ruling 2, the
+  whole window dimmed under a modal, to every screen. So on this screen a
+  GUI modal that dims the window (the playing track's sheet from the bar
+  card's right press, the servers' modals, Add torrent's chooser, the
+  DJ's question) lays the chrome's scrim over the whole window, the strip
+  and the bar with it, and over the region, which stands down under the
+  modal as before. Under it the strip and the bar draw without the
+  pointer and the tooltips registered beneath are dropped, in either face
+  (his answer to its Q-S3-5): the cells' bar, which the 2026-11-28 entry
+  says keeps its hover lit under a GUI modal here, no longer does. The two
+  scrims part: a room's own modal lays its scrim over the room alone,
+  the bar beside it undimmed and still lit where the pointer rests
+  (transport-bar.md's open question 13); a GUI modal's lies over the
+  whole window.
