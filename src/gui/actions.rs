@@ -21,19 +21,20 @@ use tui_input::backend::crossterm::EventHandler;
 use crate::api::types::{JobMark, JobOutcome, TasteLead, Track, TrackMetadata};
 use crate::kit::clipboard::Copied;
 use crate::kit::theme::{busy_glyph, legacy_conhost, th};
-use crate::kit::{Surface, dim, modal_close, modal_frame_on, table_view};
+use crate::kit::{ListView, Surface, dim, modal_close, modal_frame_on, scroll_list};
 use crate::tui::app::keep::{KeepPin, KeepTarget};
 use crate::tui::app::peer_recs::previews::Slot as Clip;
 use crate::tui::app::peer_recs::rules;
 use crate::tui::app::{Action, App, Entry, Focus, Origin, PlaylistNames, Tab};
 
 use super::cover::{Pace, Slot};
-use super::{Act, Gui, SEARCH_NAV, accent, bright_bold, put, sel};
+use super::{Act, Gui, List, SEARCH_NAV, accent, bright_bold, put, sel};
 
 // ── State ───────────────────────────────────────────────────────────────────
 
 /// What the shell keeps: the open sheet, the picker over it, whether Song
-/// info is up, and a grip drag in progress.
+/// info is up, a grip drag in progress, and the views Song info and the
+/// picker scroll.
 #[derive(Default)]
 pub(crate) struct ActionsUi {
     pub sheet: Option<Sheet>,
@@ -44,6 +45,16 @@ pub(crate) struct ActionsUi {
     /// The sheet's cover: a slot of its own, pixels while the sheet is the
     /// top layer, the mosaic under the picker, Song Info or a tooltip.
     slot: Option<Slot>,
+    /// Song Info's view over its facts (Q-S3-7): the arrows, PgUp, PgDn,
+    /// Home and End, the wheel and its scroll bar move it; no cursor.
+    pub info_view: ListView,
+    /// How many facts the last frame had on view, whichever face drew Song
+    /// Info: PgUp and PgDn's step.
+    pub info_fit: usize,
+    /// The picker's view over its names (Q-S3-7): the keys reveal the
+    /// cursor's name as they walk it, the wheel and the scroll bar move it
+    /// freely.
+    pub pick_view: ListView,
 }
 
 impl ActionsUi {
@@ -1235,14 +1246,32 @@ fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &PickerView) 
     line(frame, ui, 0, &format!("+ {}", t!("gui.pl.new")), Act::PickNew, true);
     match names {
         Some(names) => {
-            // The window keeps the cursor's row in view — the kit's
-            // viewport, revealed from the top every frame.
-            let (first, visible) = table_view(names.len(), Some(row.saturating_sub(1)), 0, shown_rows.saturating_sub(1));
+            // The names' own view (Q-S3-7): the keys reveal the cursor's
+            // name as they walk it, the wheel and the scroll bar move it
+            // freely.
+            let (first, visible) =
+                gui.actions.pick_view.window(names.len(), Some(row.saturating_sub(1)), shown_rows.saturating_sub(1));
             for (i, name) in names.iter().enumerate().skip(first).take(visible) {
                 line(frame, ui, i + 1, name, Act::PickPlaylist(name.clone()), false);
             }
             if names.is_empty() {
                 put(frame, inner.x + 1, y, &super::bar::clip(&t!("gui.act.no_playlists"), inner.width as usize - 2), dim());
+            }
+            // More names than the frame holds: the kit's bar on its right
+            // border, beside them.
+            if names.len() > visible {
+                let bar = Rect { x: inner.right(), y: inner.y + 3, width: 1, height: visible as u16 };
+                scroll_list(
+                    frame,
+                    ui,
+                    bar,
+                    names.len(),
+                    visible,
+                    first,
+                    Act::ScrollBy(List::Picker, -1),
+                    Act::ScrollBy(List::Picker, 1),
+                    |first| Act::ScrollTo(List::Picker, first),
+                );
             }
         }
         None => {
@@ -1264,14 +1293,32 @@ fn draw_info(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &InfoView) {
     put(frame, inner.x + 1, inner.y, &t!("gui.act.info"), accent().add_modifier(Modifier::BOLD));
     modal_close(frame, ui, inner, Act::InfoClose);
     let label_w: u16 = 14;
-    for (i, (label, fact)) in rows.iter().enumerate() {
-        let y = inner.y + 2 + i as u16;
-        if y >= inner.bottom() {
-            break;
-        }
+    // The facts' own view (Q-S3-7): what the frame cannot hold, Path last
+    // among it, scrolls into view by the keys, the wheel and the bar.
+    let fit = usize::from(inner.height.saturating_sub(2));
+    let (first, shown) = gui.actions.info_view.window(rows.len(), None, fit);
+    gui.actions.info_fit = shown;
+    for (i, (label, fact)) in rows.iter().enumerate().skip(first).take(shown) {
+        let y = inner.y + 2 + (i - first) as u16;
         put(frame, inner.x + 1, y, &super::bar::clip(label, label_w as usize - 1), dim());
         let avail = inner.width.saturating_sub(label_w + 2) as usize;
         put(frame, inner.x + 1 + label_w, y, &super::bar::clip(&fact_words(fact), avail), Style::default());
+    }
+    // More facts than the frame holds: the kit's bar on its right border,
+    // beside them.
+    if rows.len() > shown {
+        let bar = Rect { x: inner.right(), y: inner.y + 2, width: 1, height: shown as u16 };
+        scroll_list(
+            frame,
+            ui,
+            bar,
+            rows.len(),
+            shown,
+            first,
+            Act::ScrollBy(List::Info, -1),
+            Act::ScrollBy(List::Info, 1),
+            |first| Act::ScrollTo(List::Info, first),
+        );
     }
 }
 
@@ -1318,12 +1365,17 @@ fn run(gui: &mut Gui, action: SheetAction) {
             gui.pend(effects);
             close(gui);
         }
+        // Each layer opens at the top of its list.
         SheetAction::AddPlaylist => {
             let effects = gui.app.fetch_playlist_names(&sheet.origin);
             gui.pend(effects);
             gui.actions.picker = Some(Picker::default());
+            gui.actions.pick_view = ListView::default();
         }
-        SheetAction::Info => gui.actions.info = true,
+        SheetAction::Info => {
+            gui.actions.info = true;
+            gui.actions.info_view = ListView::default();
+        }
         // The sheet gives way to the Keep a copy modal (clause 102).
         SheetAction::KeepCopy => {
             if let Some(target) = keep_target(&gui.app, &sheet) {
@@ -1504,8 +1556,20 @@ pub(crate) fn drop(gui: &mut Gui) {
 pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     gui.actions.sheet.as_ref()?;
     if gui.actions.info {
-        if matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
-            gui.actions.info = false;
+        // Its facts scroll where the frame cannot hold them all (Q-S3-7):
+        // a view with no cursor, a page the facts the last frame showed.
+        let page = gui.actions.info_fit.max(1) as i32;
+        let view = &mut gui.actions.info_view;
+        match key.code {
+            KeyCode::Esc | KeyCode::Enter => gui.actions.info = false,
+            KeyCode::Up => view.step(-1),
+            KeyCode::Down => view.step(1),
+            KeyCode::PageUp => view.step(-page),
+            KeyCode::PageDown => view.step(page),
+            KeyCode::Home => view.scroll = 0,
+            // The next frame stops it at the last fact.
+            KeyCode::End => view.scroll = usize::MAX,
+            _ => {}
         }
         return Some(false);
     }
@@ -1528,8 +1592,15 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         let listed = gui.app.playlist_names.listed().map_or(0, <[String]>::len);
         match key.code {
             KeyCode::Esc => gui.actions.picker = None,
-            KeyCode::Up => picker.row = picker.row.saturating_sub(1),
-            KeyCode::Down => picker.row = (picker.row + 1).min(listed),
+            // The cursor's name kept in sight as the keys walk it (Q-S3-7).
+            KeyCode::Up => {
+                picker.row = picker.row.saturating_sub(1);
+                gui.actions.pick_view.reveal = true;
+            }
+            KeyCode::Down => {
+                picker.row = (picker.row + 1).min(listed);
+                gui.actions.pick_view.reveal = true;
+            }
             KeyCode::Enter => {
                 let row = picker.row;
                 if row == 0 {
@@ -3251,8 +3322,9 @@ mod tests {
     /// The picker drawn at `w` × `h` over its sheet, read against its view: its title in the
     /// accent and its close; New playlist's typed name, its caret where the view puts it,
     /// Create and the hint naming the view's title; or New playlist, then the names on view,
-    /// a run of the view's holding the cursor's, each in the ink the cursor leaves it and
-    /// with its press; or the state's words dim under New.
+    /// a run of the view's from its list's first holding the cursor's, each in the ink the
+    /// cursor leaves it and with its press, and the scroll bar's presses on the right border
+    /// while they outgrow the frame (Q-S3-7); or the state's words dim under New.
     fn picker_drawn_from_view(gui: &mut Gui, (w, h): (u16, u16), case: &str) {
         use super::super::bar::clip;
         use super::{Layer, Names};
@@ -3320,6 +3392,7 @@ mod tests {
                     .collect();
                 let first = names.iter().position(|n| shown.first().is_some_and(|(_, s)| s == n));
                 let first = first.unwrap_or_else(|| panic!("{case}: no name on view:\n{}", rows.join("\n")));
+                assert_eq!(first, gui.actions.pick_view.scroll, "{case}: from the view's first");
                 let on_view: Vec<&String> = shown.iter().map(|(_, name)| name).collect();
                 assert_eq!(on_view, names[first..first + shown.len()].iter().collect::<Vec<_>>(), "{case}: a run");
                 if picker.row > 0 {
@@ -3329,6 +3402,10 @@ mod tests {
                     assert!(text(x0 + 1, *y).starts_with(&*clip(name, room)), "{case}: {name:?}: {:?}", text(x0 + 1, *y));
                     line_ink(*y, picker.row == first + k + 1, Color::Reset);
                 }
+                // The scroll bar on the right border while the names outgrow the frame.
+                let bar = gui.ui.hit(Position { x: right, y: y0 + 3 });
+                let scrolls = matches!(bar, Some(Act::ScrollBy(super::List::Picker, _) | Act::ScrollTo(super::List::Picker, _)));
+                assert_eq!(scrolls, names.len() > shown.len(), "{case}: the scroll bar while the names outgrow it: {bar:?}");
                 None
             }
             Names::Listed(_) => Some(clip("No playlists yet — New playlist creates one", room)),
@@ -3342,9 +3419,11 @@ mod tests {
     }
 
     /// Song Info drawn at `w` × `h` over its sheet, read against its view: its title in the
-    /// accent and its close; the facts in order as many as the frame holds, each label dim and
-    /// cut to its column, its value after it as the cells word it (the rating in their stars
-    /// and its words) cut to the room left; the frame's guard over them.
+    /// accent and its close; the facts in order as many as the frame holds from the first its
+    /// view puts on view, each label dim and cut to its column, its value after it as the cells
+    /// word it (the rating in their stars and its words) cut to the room left; the frame's
+    /// guard over them; and the scroll bar's presses on the right border while the facts
+    /// outgrow the frame (Q-S3-7).
     fn info_drawn_from_view(gui: &mut Gui, (w, h): (u16, u16), case: &str) {
         use super::super::bar::clip;
         use super::{Fact, Layer};
@@ -3369,8 +3448,10 @@ mod tests {
         // The frame holds every fact it can: the window less its title's rows and frame.
         let fit = usize::from(bottom - (y0 + 2));
         assert_eq!(fit, info.facts.len().min(usize::from(h) - 6), "{case}: the facts on view");
+        let first = gui.actions.info_view.scroll;
+        assert!(first + fit <= info.facts.len(), "{case}: the view inside the facts, from {first}");
         let room = usize::from(right - x0) - 16;
-        for (i, (label, fact)) in info.facts.iter().take(fit).enumerate() {
+        for (i, (label, fact)) in info.facts.iter().skip(first).take(fit).enumerate() {
             let y = y0 + 2 + i as u16;
             assert!(text(x0 + 1, y).starts_with(&*clip(label, 13)), "{case}: {label:?}: {:?}", text(x0 + 1, y));
             assert_eq!(buf[(x0 + 1, y)].fg, th().dim, "{case}: {label:?} dim");
@@ -3383,6 +3464,9 @@ mod tests {
             assert_eq!(buf[(x0 + 15, y)].fg, Color::Reset, "{case}: {label:?}'s value");
             assert_eq!(gui.ui.hit(Position { x: x0 + 15, y }), Some(Act::Guard), "{case}: {label:?} inert");
         }
+        let bar = gui.ui.hit(Position { x: right, y: y0 + 2 });
+        let scrolls = matches!(bar, Some(Act::ScrollBy(super::List::Info, _) | Act::ScrollTo(super::List::Info, _)));
+        assert_eq!(scrolls, info.facts.len() > fit, "{case}: the scroll bar while the facts outgrow the frame: {bar:?}");
     }
 
     /// Open elsewhere's ask answered, whichever plug-in it went to.
@@ -3457,8 +3541,9 @@ mod tests {
     /// state at 100 × 30 and at the 100 × 24 floor, the head's words on their rows, the badge
     /// row, each row's words where they stood in the ink their tone and the cursor give,
     /// Preview's glyph, Get it's plug-in and job word, and each row's press; and so do the
-    /// picker (listing, refused, none, names windowed round the cursor, a name being typed),
-    /// Song Info (the row's facts and the full block's nineteen, as many as fit) and Open
+    /// picker (listing, refused, none, names in their view round the cursor, a name being
+    /// typed), Song Info (the row's facts and the full block's nineteen, as many as fit, with
+    /// the scroll bar where they do not) and Open
     /// elsewhere's list (asking, none, refused, links held by the keys or by none, scrolled, a
     /// lead's). It pins the cells' drawing to the view, so the terminal draws what the egui
     /// face is handed; the faces wording the sheet apart, or the cells losing an ink in the
@@ -3726,5 +3811,147 @@ mod tests {
             key(&mut gui, code);
             folded(&gui, &format!("{code:?}"));
         }
+    }
+
+    /// Song Info and the picker scroll where they outgrow the window (Q-S3-7 c), in cells. At
+    /// the 100 × 24 floor Song Info's nineteen facts outgrow its frame by one: the last, Path,
+    /// comes on view by ↓, PgDn, End, the wheel wherever the pointer is and its scroll bar's
+    /// foot, and goes back by ↑, PgUp, Home, the wheel and the bar's head; Esc and Enter still
+    /// close it, and it opens again at its top. The picker's forty names outgrow its frame:
+    /// the wheel brings the thirtieth on view with its press, the cursor staying on New, the
+    /// bar steps and jumps the names, and as the keys walk the cursor every name it stands on
+    /// is in sight. Where everything fits (Song Info at 100 × 30, three names) nothing
+    /// scrolls and no bar stands. Path out of reach at the floor, or a name the pointer cannot
+    /// reach, fails it.
+    #[test]
+    fn song_info_and_the_picker_scroll_where_they_outgrow_the_window() {
+        use super::super::List;
+        let _en = room::english();
+        // Song Info over an own song's sheet, the server's full block's nineteen facts.
+        let info = || {
+            let mut gui = files_gui();
+            gui.act(Act::More(Tab::Files, 0));
+            gui.act(Act::SheetVerb(SheetAction::Info));
+            let mut full = track("p/mysterons.flac", "Mysterons");
+            let m = &mut full.metadata;
+            (m.year, m.track, m.track_total, m.disk, m.disc_total) = (Some(1994), Some(11), Some(11), Some(1), Some(2));
+            (m.bit_depth, m.channels, m.file_size, m.play_count) = (Some(16), Some(2), Some(31_234_567), Some(42));
+            m.genres = vec!["Trip hop".into(), "Downtempo".into()];
+            gui.app.track_info = Some(full);
+            gui
+        };
+        // Drawn at 100 × `h`: the first fact on view, and whether Path is on view.
+        let drawn = |gui: &mut Gui, h: u16| -> (usize, bool) {
+            let rows = room::rows(&room::frame(gui, 100, h));
+            (gui.actions.info_view.scroll, rows.iter().any(|r| r.contains("p/mysterons.flac")))
+        };
+        let mut gui = info();
+        assert_eq!(drawn(&mut gui, 24), (0, false), "at the floor Path is past the frame");
+        // The bar on the frame's right border, beside the eighteen facts on view.
+        let rows = room::rows(&room::frame(&mut gui, 100, 24));
+        let (fx, fy) = framed(&rows, 70, "Song Info").expect("Song Info");
+        let (bar_x, head, foot) = (fx + 69, fy + 3, fy + 3 + 17);
+        assert_eq!(gui.ui.hit(Position { x: bar_x, y: head }), Some(Act::ScrollBy(List::Info, -1)), "the bar's head");
+        assert_eq!(gui.ui.hit(Position { x: bar_x, y: foot }), Some(Act::ScrollBy(List::Info, 1)), "the bar's foot");
+        let jump = gui.ui.hit(Position { x: bar_x, y: head + 1 });
+        assert!(matches!(jump, Some(Act::ScrollTo(List::Info, _))), "the bar's track: {jump:?}");
+        for (code, on) in [
+            (KeyCode::Down, true),
+            (KeyCode::Up, false),
+            (KeyCode::PageDown, true),
+            (KeyCode::PageUp, false),
+            (KeyCode::End, true),
+            (KeyCode::Home, false),
+        ] {
+            key(&mut gui, code);
+            assert_eq!(drawn(&mut gui, 24), (usize::from(on), on), "{code:?}");
+        }
+        gui.wheel(Position { x: 5, y: 20 }, 1);
+        assert_eq!(drawn(&mut gui, 24), (1, true), "the wheel, the pointer off Song Info");
+        gui.wheel(Position { x: 50, y: 12 }, -1);
+        assert_eq!(drawn(&mut gui, 24), (0, false), "the wheel back, the pointer on it");
+        press_at(&mut gui, Position { x: bar_x, y: foot });
+        assert_eq!(drawn(&mut gui, 24), (1, true), "the bar's foot");
+        press_at(&mut gui, Position { x: bar_x, y: head });
+        assert_eq!(drawn(&mut gui, 24), (0, false), "the bar's head");
+        // Esc and Enter still close it, the sheet staying; it opens again at its top.
+        key(&mut gui, KeyCode::End);
+        drawn(&mut gui, 24);
+        key(&mut gui, KeyCode::Esc);
+        assert!(!gui.actions.info && gui.actions.sheet.is_some(), "Esc closes Song Info, the sheet stays");
+        gui.act(Act::SheetVerb(SheetAction::Info));
+        assert_eq!(drawn(&mut gui, 24), (0, false), "Song Info opens again at its top");
+        key(&mut gui, KeyCode::Enter);
+        assert!(!gui.actions.info && gui.actions.sheet.is_some(), "Enter closes it too");
+        // At 100 × 30 every fact fits: nothing scrolls and no bar stands.
+        let mut gui = info();
+        for code in [KeyCode::Down, KeyCode::PageDown, KeyCode::End] {
+            key(&mut gui, code);
+            assert_eq!(drawn(&mut gui, 30), (0, true), "{code:?} with every fact on view");
+        }
+        gui.wheel(Position { x: 5, y: 20 }, 1);
+        assert_eq!(drawn(&mut gui, 30), (0, true), "the wheel with every fact on view");
+        let rows = room::rows(&room::frame(&mut gui, 100, 30));
+        let (fx, fy) = framed(&rows, 70, "Song Info").expect("Song Info");
+        assert_eq!(gui.ui.hit(Position { x: fx + 69, y: fy + 3 }), Some(Act::Guard), "no bar where every fact fits");
+
+        // The picker over an own song's sheet with `n` names.
+        let picker = |n: usize| {
+            let mut gui = files_gui();
+            gui.act(Act::More(Tab::Files, 0));
+            gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
+            let names = (0..n).map(|i| format!("List {i}")).collect();
+            let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(names) });
+            gui.pend(effects);
+            gui
+        };
+        // Drawn at 100 × 24: the names on view, top to bottom, by their presses, and where
+        // the frame stands.
+        let on_view = |gui: &mut Gui| -> (Vec<String>, (u16, u16)) {
+            let rows = room::rows(&room::frame(gui, 100, 24));
+            let (fx, fy) = framed(&rows, 52, "Add to playlist").expect("the picker");
+            let names = (fy + 4..24)
+                .map_while(|y| match gui.ui.hit(Position { x: fx + 3, y }) {
+                    Some(Act::PickPlaylist(name)) => Some(name),
+                    _ => None,
+                })
+                .collect();
+            (names, (fx, fy))
+        };
+        let mut gui = picker(40);
+        let (names, (fx, fy)) = on_view(&mut gui);
+        assert_eq!((names.first().map(String::as_str), names.len()), (Some("List 0"), 15), "fifteen names on view");
+        let (bar_x, head, foot) = (fx + 51, fy + 4, fy + 4 + 14);
+        assert_eq!(gui.ui.hit(Position { x: bar_x, y: head }), Some(Act::ScrollBy(List::Picker, -1)), "the bar's head");
+        assert_eq!(gui.ui.hit(Position { x: bar_x, y: foot }), Some(Act::ScrollBy(List::Picker, 1)), "the bar's foot");
+        // The wheel, wherever the pointer is: the thirtieth name on view with its press.
+        for _ in 0..15 {
+            gui.wheel(Position { x: 5, y: 20 }, 1);
+        }
+        let (names, _) = on_view(&mut gui);
+        assert_eq!(names.last().map(String::as_str), Some("List 29"), "the thirtieth by the wheel: {names:?}");
+        assert_eq!(gui.actions.picker.as_ref().map(|p| p.row), Some(0), "the cursor stays on New");
+        // The bar: its foot steps the names on, a press on its track jumps them.
+        press_at(&mut gui, Position { x: bar_x, y: foot });
+        assert_eq!(on_view(&mut gui).0.first().map(String::as_str), Some("List 16"), "the bar's foot");
+        let Some(Act::ScrollTo(List::Picker, to)) = gui.ui.hit(Position { x: bar_x, y: head + 1 }) else {
+            panic!("the bar's track jumps the names")
+        };
+        press_at(&mut gui, Position { x: bar_x, y: head + 1 });
+        assert_eq!(on_view(&mut gui).0.first(), Some(&format!("List {to}")), "the bar's track");
+        // The keys walk the cursor as ever, and its name comes and stays in sight.
+        for k in 0..30 {
+            key(&mut gui, KeyCode::Down);
+            let (names, _) = on_view(&mut gui);
+            assert!(names.contains(&format!("List {k}")), "the cursor on List {k} in sight: {names:?}");
+        }
+        assert_eq!(gui.actions.picker.as_ref().map(|p| p.row), Some(30), "on the thirtieth name");
+        // Three names fit: nothing scrolls and no bar stands.
+        let mut gui = picker(3);
+        gui.wheel(Position { x: 5, y: 20 }, 1);
+        let (names, (fx, fy)) = on_view(&mut gui);
+        assert_eq!(names, ["List 0", "List 1", "List 2"], "every name on view");
+        assert_eq!(gui.actions.pick_view.scroll, 0, "nothing scrolled");
+        assert_eq!(gui.ui.hit(Position { x: fx + 51, y: fy + 4 }), Some(Act::Guard), "no bar where every name fits");
     }
 }

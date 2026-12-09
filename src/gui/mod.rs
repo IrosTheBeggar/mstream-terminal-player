@@ -367,6 +367,11 @@ pub(crate) enum List {
     /// The Peer recs room's grid: its leads live on the App
     /// (`App.peer_recs`), in blocks of two columns.
     PeerRecs,
+    /// Song Info's facts over the track sheet: a view with no cursor.
+    Info,
+    /// The add-to-playlist picker's names, its cursor kept in sight as
+    /// the keys walk it.
+    Picker,
 }
 
 impl List {
@@ -377,7 +382,13 @@ impl List {
             List::Files => Some(Tab::Files),
             List::Search => Some(Tab::Search),
             List::Library | List::AlbumTracks | List::Playlists | List::PlaylistTracks => Some(Tab::Library),
-            List::Queue | List::Sonic | List::DjSheet | List::Discover | List::PeerRecs => None,
+            List::Queue
+            | List::Sonic
+            | List::DjSheet
+            | List::Discover
+            | List::PeerRecs
+            | List::Info
+            | List::Picker => None,
         }
     }
 }
@@ -3980,6 +3991,8 @@ impl Gui {
             List::DjSheet => &mut self.dj.list,
             List::Discover => &mut self.discover.view,
             List::PeerRecs => peer_recs::list_mut(self),
+            List::Info => &mut self.actions.info_view,
+            List::Picker => &mut self.actions.pick_view,
         }
     }
 
@@ -4012,6 +4025,8 @@ impl Gui {
             List::DjSheet => &self.dj.list,
             List::Discover => &self.discover.view,
             List::PeerRecs => &self.peer_recs.list,
+            List::Info => &self.actions.info_view,
+            List::Picker => &self.actions.pick_view,
         }
     }
 
@@ -4265,6 +4280,19 @@ impl Gui {
         if dj::modal_open(self) {
             dj::wheel(self, delta);
             return;
+        }
+        // Song Info over the track-actions sheet scrolls its facts, and the
+        // add-to-playlist picker its names (not while one is typed), under
+        // the wheel wherever the pointer is (Q-S3-7).
+        if self.actions.sheet.is_some() {
+            if self.actions.info {
+                self.act(Act::ScrollBy(List::Info, delta));
+                return;
+            }
+            if self.actions.picker.as_ref().is_some_and(|p| p.naming.is_none()) {
+                self.act(Act::ScrollBy(List::Picker, delta));
+                return;
+            }
         }
         // Add torrent's typed picker scrolls its suggestions under the
         // wheel, a modal like the DJ's layers.
