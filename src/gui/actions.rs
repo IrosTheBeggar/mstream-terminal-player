@@ -526,41 +526,56 @@ fn rating_words(rating: Option<u32>) -> String {
     }
 }
 
-/// Song info's rows (clause 15): only the facts present, the path last.
-fn info_rows(track: &Track) -> Vec<(String, String)> {
+/// Song info's facts (clause 15): only those present, the path last; a
+/// value of blanks is none. The rating is the track's block's, not the
+/// App's copy the badge row reads.
+fn info_facts(track: &Track) -> Vec<(String, Fact)> {
     let m = &track.metadata;
-    let mut rows: Vec<(String, String)> = Vec::new();
-    let mut add = |key: &str, value: Option<String>| {
-        if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
+    let mut facts: Vec<(String, Fact)> = Vec::new();
+    let mut add = |key: &str, fact: Option<Fact>| {
+        let blank = |fact: &Fact| match fact {
+            Fact::Words(v) | Fact::Figures(v) | Fact::Path(v) => v.trim().is_empty(),
+            Fact::Rating(_) => false,
+        };
+        if let Some(fact) = fact.filter(|fact| !blank(fact)) {
             let name = format!("gui.info.{key}");
-            rows.push((t!(name.as_str()).to_string(), value));
+            facts.push((t!(name.as_str()).to_string(), fact));
         }
     };
-    add("title", Some(title_of(track)));
-    add("artist", m.artist.clone());
-    add("album", m.album.clone());
-    add("year", m.year.filter(|y| *y > 0).map(|y| y.to_string()));
+    add("title", Some(Fact::Words(title_of(track))));
+    add("artist", m.artist.clone().map(Fact::Words));
+    add("album", m.album.clone().map(Fact::Words));
+    add("year", m.year.filter(|y| *y > 0).map(|y| Fact::Figures(y.to_string())));
     let of = |n: Option<u32>, total: Option<u32>| match (n, total) {
-        (Some(n), Some(total)) => Some(t!("gui.info.of", n = n, total = total).to_string()),
-        (Some(n), None) => Some(n.to_string()),
+        (Some(n), Some(total)) => Some(Fact::Figures(t!("gui.info.of", n = n, total = total).to_string())),
+        (Some(n), None) => Some(Fact::Figures(n.to_string())),
         _ => None,
     };
     add("track", of(m.track, m.track_total));
     add("disc", of(m.disk, m.disc_total));
-    add("length", m.duration.map(super::bar::fmt_time));
-    add("bpm", m.bpm.filter(|b| *b > 0).map(|b| b.to_string()));
-    add("key", m.musical_key.clone());
-    add("genre", (!m.genres.is_empty()).then(|| m.genres.join(", ")));
-    add("format", m.format.as_deref().map(str::to_uppercase));
-    add("bitrate", m.kbps().map(|k| t!("gui.info.kbps", n = k).to_string()));
-    add("sample_rate", m.khz_words().map(|k| t!("gui.info.khz", n = k).to_string()));
-    add("bit_depth", m.bit_depth.map(|d| t!("gui.info.bits", n = d).to_string()));
-    add("channels", m.channels.map(|c| c.to_string()));
-    add("size", m.file_size.map(crate::api::types::fmt_bytes));
-    add("plays", m.play_count.map(|p| p.to_string()));
-    add("rating", m.rating.filter(|r| *r > 0).map(|r| format!("{} {}", stars(Some(r)), rating_words(Some(r)))));
-    add("path", Some(track.filepath.clone()));
-    rows
+    add("length", m.duration.map(|d| Fact::Figures(super::bar::fmt_time(d))));
+    add("bpm", m.bpm.filter(|b| *b > 0).map(|b| Fact::Figures(b.to_string())));
+    add("key", m.musical_key.clone().map(Fact::Words));
+    add("genre", (!m.genres.is_empty()).then(|| Fact::Words(m.genres.join(", "))));
+    add("format", m.format.as_deref().map(|f| Fact::Words(f.to_uppercase())));
+    add("bitrate", m.kbps().map(|k| Fact::Figures(t!("gui.info.kbps", n = k).to_string())));
+    add("sample_rate", m.khz_words().map(|k| Fact::Figures(t!("gui.info.khz", n = k).to_string())));
+    add("bit_depth", m.bit_depth.map(|d| Fact::Figures(t!("gui.info.bits", n = d).to_string())));
+    add("channels", m.channels.map(|c| Fact::Figures(c.to_string())));
+    add("size", m.file_size.map(|s| Fact::Figures(crate::api::types::fmt_bytes(s))));
+    add("plays", m.play_count.map(|p| Fact::Figures(p.to_string())));
+    add("rating", m.rating.filter(|r| *r > 0).map(|r| Fact::Rating(r.min(10))));
+    add("path", Some(Fact::Path(track.filepath.clone())));
+    facts
+}
+
+/// A fact's value as the cells write it: the rating in their stars and
+/// its words.
+fn fact_words(fact: &Fact) -> String {
+    match fact {
+        Fact::Words(v) | Fact::Figures(v) | Fact::Path(v) => v.clone(),
+        Fact::Rating(r) => format!("{} {}", stars(Some(*r)), rating_words(Some(*r))),
+    }
 }
 
 // ── The view ────────────────────────────────────────────────────────────────
@@ -657,9 +672,52 @@ pub(crate) enum RowTone {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Layer {
     None,
-    Picker,
-    Info,
+    Picker(PickerView),
+    Info(InfoView),
     Links,
+}
+
+/// The add-to-playlist picker (clause 12): its cursor (0 is New playlist,
+/// a name below it), the names as far as the server answered, and, once
+/// New playlist was chosen, the name being typed and its caret, under the
+/// hint that names the song.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PickerView {
+    pub row: usize,
+    pub names: Names,
+    /// The name typed so far and the caret's place in it, in characters.
+    pub naming: Option<(String, usize)>,
+    /// The song's title, for the name's hint.
+    pub title: String,
+}
+
+/// The playlists the picker offers: still asked for, refused, or listed
+/// (an empty list says there are none yet).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Names {
+    Listing,
+    Failed,
+    Listed(Vec<String>),
+}
+
+/// Song Info (clause 15): every fact the track has, labelled, in order,
+/// the path last, whether or not a face has the room to show it all, so
+/// a face can size its labels' column from every fact.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct InfoView {
+    pub facts: Vec<(String, Fact)>,
+}
+
+/// A fact's value, by what it is, which a face may set each in its own way.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Fact {
+    Words(String),
+    /// The year, the counts, the length and the file's measures.
+    Figures(String),
+    /// Where the file lies on the server.
+    Path(String),
+    /// The wire's 1–10.
+    Rating(u32),
 }
 
 /// The sheet's view, read after its duties ([`slot`]); None with no sheet,
@@ -675,10 +733,10 @@ pub(crate) fn view(gui: &Gui) -> Option<SheetView> {
         .get(sheet.row)
         .filter(|row| row.live && !(row.action == SheetAction::OpenElsewhere && sheet.links))
         .map(|_| sheet.row);
-    let layer = if gui.actions.picker.is_some() {
-        Layer::Picker
+    let layer = if let Some(picker) = &gui.actions.picker {
+        Layer::Picker(picker_view(&gui.app, sheet, picker))
     } else if gui.actions.info {
-        Layer::Info
+        Layer::Info(InfoView { facts: info_facts(current_track(&gui.app, sheet)) })
     } else if sheet.links {
         Layer::Links
     } else {
@@ -799,6 +857,22 @@ fn lead_view(app: &App, sheet: &Sheet, index: usize) -> Option<(Head, Badges, Ve
     Some((head, Badges { rating: None, facts: Vec::new(), from }, rows))
 }
 
+/// The picker's view. Its hint names the row's own title, not the server's
+/// full block's.
+fn picker_view(app: &App, sheet: &Sheet, picker: &Picker) -> PickerView {
+    let names = match &app.playlist_names {
+        PlaylistNames::Unasked => Names::Listing,
+        PlaylistNames::Failed => Names::Failed,
+        PlaylistNames::Listed(names) => Names::Listed(names.clone()),
+    };
+    PickerView {
+        row: picker.row,
+        names,
+        naming: picker.naming.as_ref().map(|input| (input.value().to_string(), input.cursor())),
+        title: title_of(&sheet.track),
+    }
+}
+
 /// A row's style at rest in the cells.
 fn rest_style(tone: RowTone) -> Style {
     match tone {
@@ -846,9 +920,9 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     } else {
         draw_sheet(frame, gui, area, &view);
     }
-    match view.layer {
-        Layer::Picker => draw_picker(frame, gui, area),
-        Layer::Info => draw_info(frame, gui, area),
+    match &view.layer {
+        Layer::Picker(picker) => draw_picker(frame, gui, area, picker),
+        Layer::Info(info) => draw_info(frame, gui, area, info),
         // Open elsewhere's list hangs from its row (discovery-page clause
         // 140), over the sheet.
         Layer::Links => super::keep::draw_links(frame, gui),
@@ -893,7 +967,7 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &SheetView) {
         // land. The sheet's own frame always covers its cover, which is
         // why the question excludes it.
         let own = crate::kit::modal_rect(area, width, height, height);
-        let under = matches!(view.layer, Layer::Picker | Layer::Info) || ui.covered_last_frame_by_another(cover, own);
+        let under = matches!(view.layer, Layer::Picker(_) | Layer::Info(_)) || ui.covered_last_frame_by_another(cover, own);
         if under {
             slot.draw_mosaic(frame, cover, art);
         } else {
@@ -1106,18 +1180,12 @@ fn draw_lead(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &SheetView) {
     }
 }
 
-fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    let Gui { app, actions, ui, .. } = &mut *gui;
-    let Some(sheet) = actions.sheet.as_ref() else { return };
-    let (row, naming) = match &actions.picker {
-        Some(p) => (p.row, p.naming.as_ref().map(|i| (i.value().to_string(), i.cursor()))),
-        None => return,
-    };
+fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &PickerView) {
+    let ui = &mut gui.ui;
+    let row = view.row;
     ui.click(area, Act::PickClose);
-    let names = app.playlist_names.listed();
-    let failed = matches!(app.playlist_names, PlaylistNames::Failed);
     let width: u16 = 52.min(area.width.saturating_sub(2)).max(36);
-    if let Some((name, cursor)) = naming {
+    if let Some((name, cursor)) = &view.naming {
         // New playlist: the name, then the add (clause 12) — Enter, or the
         // Create button beside the field for the pointer.
         let inner = modal_frame_on(frame, ui, area, width, 7, th().accent);
@@ -1127,12 +1195,16 @@ fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         let label = t!("gui.pl.create").to_string();
         let button_w = crate::kit::width(&label) as u16 + 4;
         let field_w = inner.width.saturating_sub(3 + button_w);
-        super::text_field(frame, ui, inner.x + 1, inner.y + 2, &name, cursor, field_w, Style::default());
+        super::text_field(frame, ui, inner.x + 1, inner.y + 2, name, *cursor, field_w, Style::default());
         let at = Rect { x: inner.x + 2 + field_w, y: inner.y + 2, width: button_w, height: 1 };
         crate::kit::button(frame, ui, at, &label, true, Act::PickCreate);
-        put(frame, inner.x + 1, inner.y + 4, &t!("gui.act.name_hint", title = title_of(&sheet.track)), dim());
+        put(frame, inner.x + 1, inner.y + 4, &t!("gui.act.name_hint", title = view.title), dim());
         return;
     }
+    let names = match &view.names {
+        Names::Listed(names) => Some(names.as_slice()),
+        Names::Listing | Names::Failed => None,
+    };
     let listed = names.map_or(0, <[String]>::len);
     let rows = 1 + listed;
     let max_rows = area.height.saturating_sub(8) as usize;
@@ -1174,18 +1246,17 @@ fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             }
         }
         None => {
+            let failed = view.names == Names::Failed;
             let words = if failed { t!("gui.act.playlists_failed") } else { t!("busy.listing") };
             put(frame, inner.x + 1, y, &words, dim());
         }
     }
 }
 
-fn draw_info(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    let Gui { app, actions, ui, .. } = &mut *gui;
-    let Some(sheet) = actions.sheet.as_ref() else { return };
+fn draw_info(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &InfoView) {
+    let ui = &mut gui.ui;
     ui.click(area, Act::InfoClose);
-    let track = current_track(app, sheet);
-    let rows = info_rows(track);
+    let rows = &view.facts;
     let width: u16 = 70.min(area.width.saturating_sub(2)).max(40);
     let height = (rows.len() as u16 + 2 + 2).min(area.height.saturating_sub(2));
     let inner = modal_frame_on(frame, ui, area, width, height, th().accent);
@@ -1193,14 +1264,14 @@ fn draw_info(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     put(frame, inner.x + 1, inner.y, &t!("gui.act.info"), accent().add_modifier(Modifier::BOLD));
     modal_close(frame, ui, inner, Act::InfoClose);
     let label_w: u16 = 14;
-    for (i, (label, value)) in rows.iter().enumerate() {
+    for (i, (label, fact)) in rows.iter().enumerate() {
         let y = inner.y + 2 + i as u16;
         if y >= inner.bottom() {
             break;
         }
         put(frame, inner.x + 1, y, &super::bar::clip(label, label_w as usize - 1), dim());
         let avail = inner.width.saturating_sub(label_w + 2) as usize;
-        put(frame, inner.x + 1 + label_w, y, &super::bar::clip(value, avail), Style::default());
+        put(frame, inner.x + 1 + label_w, y, &super::bar::clip(&fact_words(fact), avail), Style::default());
     }
 }
 
@@ -2856,11 +2927,12 @@ mod tests {
     /// names, decoded or not; the badge row (the rating from the App's copy, not the row's
     /// block; the facts in order; whose song it is and whether it is online); the rows and
     /// their tones; the cursor, never on Open elsewhere… while its list hangs; and what stands
-    /// over the sheet. Without it the faces could word the sheet apart: egui drawing from a
+    /// over the sheet: the picker as far as the names came, and Song Info's facts present,
+    /// each by its kind. Without it the faces could word the sheet apart: egui drawing from a
     /// view that says other than the cells drew.
     #[test]
     fn the_sheets_view_reads_what_the_cells_read() {
-        use super::{Badge, Badges, Clip, Head, JobMark, Layer, RowTone};
+        use super::{Badge, Badges, Clip, Fact, Head, JobMark, Layer, Names, PickerView, RowTone};
         use SheetAction as A;
         let _en = english();
         let row = |action, words: &str, tone| (action, words.to_string(), tone, true);
@@ -2897,10 +2969,19 @@ mod tests {
         }
         assert_eq!(super::view(&gui).map(|v| v.cursor), Some(Some(3)), "the cursor follows the keys");
         gui.act(Act::SheetVerb(A::AddPlaylist));
-        assert_eq!(super::view(&gui).map(|v| v.layer), Some(Layer::Picker));
+        let picker = PickerView { row: 0, names: Names::Listing, naming: None, title: "Mysterons".into() };
+        assert_eq!(super::view(&gui).map(|v| v.layer), Some(Layer::Picker(picker)), "the names asked for");
         gui.act(Act::PickClose);
         gui.act(Act::SheetVerb(A::Info));
-        assert_eq!(super::view(&gui).map(|v| v.layer), Some(Layer::Info));
+        let Some(Layer::Info(info)) = super::view(&gui).map(|v| v.layer) else { panic!("Song Info stands") };
+        let labels: Vec<&str> = info.facts.iter().map(|(label, _)| label.as_str()).collect();
+        let every = ["Title", "Artist", "Album", "Length", "BPM", "Key", "Format", "Bitrate", "Sample rate", "Rating", "Path"];
+        assert_eq!(labels, every, "only the facts present, the path last");
+        let (words, figures) = (|w: &str| Fact::Words(w.into()), |w: &str| Fact::Figures(w.into()));
+        let facts: Vec<Fact> = info.facts.into_iter().map(|(_, fact)| fact).collect();
+        assert_eq!(facts[..5], [words("Mysterons"), words("Portishead"), words("Dummy"), figures("5:06"), figures("70")]);
+        assert_eq!(facts[5..9], [words("8A"), words("FLAC"), figures("912 kbps"), figures("44.1 kHz")], "a key is words");
+        assert!(matches!(facts[9], Fact::Rating(_)) && facts[10] == Fact::Path("p/mysterons.flac".into()));
         gui.act(Act::SheetClose);
         assert_eq!(super::view(&gui), None, "no sheet, no view");
 
@@ -3152,12 +3233,163 @@ mod tests {
         }
     }
 
+    /// Where a modal's frame `w` cells wide stands, found by its top border and the row under
+    /// it naming `title` beside the close: its top-left corner's cell.
+    fn framed(rows: &[String], w: usize, title: &str) -> Option<(u16, u16)> {
+        let top = format!("╭{}╮", "─".repeat(w - 2));
+        rows.iter().enumerate().find_map(|(y, r)| {
+            let at = r.find(&top)?;
+            let next = rows.get(y + 1)?;
+            (next.contains(title) && next.contains("[X]")).then(|| (r[..at].chars().count() as u16, y as u16))
+        })
+    }
+
+    /// The picker drawn at `w` × `h` over its sheet, read against its view: its title in the
+    /// accent and its close; New playlist's typed name, its caret where the view puts it,
+    /// Create and the hint naming the view's title; or New playlist, then the names on view,
+    /// a run of the view's holding the cursor's, each in the ink the cursor leaves it and
+    /// with its press; or the state's words dim under New.
+    fn picker_drawn_from_view(gui: &mut Gui, (w, h): (u16, u16), case: &str) {
+        use super::super::bar::clip;
+        use super::{Layer, Names};
+        use ratatui::style::{Color, Modifier};
+        let buf = room::frame(gui, w, h);
+        let case = format!("{case} at {w}x{h}");
+        let view = super::view(gui).unwrap_or_else(|| panic!("{case}: the sheet stands"));
+        let Layer::Picker(picker) = &view.layer else { panic!("{case}: the picker stands: {:?}", view.layer) };
+        let rows = room::rows(&buf);
+        // The picker's frame, 52 wide at 100 columns, its title and the close on its first row.
+        let title = if picker.naming.is_some() { "New playlist" } else { "Add to playlist" };
+        let found = framed(&rows, 52, title);
+        let (fx, fy) = found.unwrap_or_else(|| panic!("{case}: no picker:\n{}", rows.join("\n")));
+        let (x0, y0, right) = (fx + 1, fy + 1, fx + 51);
+        let text = |x: u16, y: u16| -> String { (x..right).map(|x| buf[(x, y)].symbol()).collect() };
+        let at = |y: u16, words: &str| -> u16 {
+            let line = text(x0, y);
+            let found = line.find(words).unwrap_or_else(|| panic!("{case}: {words:?} in {line:?}"));
+            x0 + line[..found].chars().count() as u16
+        };
+        assert!(text(x0 + 1, y0).starts_with(title), "{case}: the title: {:?}", text(x0 + 1, y0));
+        let ink = |x: u16, y: u16| (buf[(x, y)].fg, buf[(x, y)].modifier.contains(Modifier::BOLD));
+        assert_eq!(ink(x0 + 1, y0), (th().accent, true), "{case}: the title's ink");
+        assert_eq!(gui.ui.hit(Position { x: at(y0, "[X]"), y: y0 }), Some(Act::PickClose), "{case}: the close");
+        assert_eq!(gui.ui.hit(Position { x: 0, y: 0 }), Some(Act::PickClose), "{case}: a press off it");
+
+        if let Some((name, cursor)) = &picker.naming {
+            // The name, the caret's cell standing in it where the view puts the caret.
+            let line = text(x0 + 1, y0 + 2);
+            let typed: String = line.chars().enumerate().filter(|(i, _)| i != cursor).map(|(_, c)| c).collect();
+            assert!(typed.starts_with(name.as_str()), "{case}: the name, the caret at {cursor}: {line:?}");
+            let caret = Position { x: x0 + 1 + *cursor as u16, y: y0 + 2 };
+            assert_eq!(gui.ui.caret_at(), Some(caret), "{case}: the caret where the view puts it");
+            assert_eq!(gui.ui.hit(Position { x: at(y0 + 2, "Create"), y: y0 + 2 }), Some(Act::PickCreate), "{case}");
+            let hint = format!("Enter adds {} to it · Esc back", picker.title);
+            let shown: String = hint.chars().take(usize::from(right - (x0 + 1))).collect();
+            assert!(text(x0 + 1, y0 + 4).starts_with(&shown), "{case}: the hint: {:?}", text(x0 + 1, y0 + 4));
+            assert_eq!(buf[(x0 + 1, y0 + 4)].fg, th().dim, "{case}: the hint dim");
+            return;
+        }
+
+        // A line's ink: the cursor's slab, else `rest`.
+        let line_ink = |y: u16, on: bool, rest: Color| {
+            let cell = &buf[(x0 + 1, y)];
+            if on {
+                assert_eq!((cell.fg, cell.bg), (th().on_accent, th().accent), "{case}: line {y} on the slab");
+                assert!(cell.modifier.contains(Modifier::BOLD), "{case}: line {y} BOLD on the slab");
+            } else {
+                assert_eq!((cell.fg, cell.modifier.contains(Modifier::BOLD)), (rest, false), "{case}: line {y} at rest");
+                assert_ne!(cell.bg, th().accent, "{case}: line {y} off the slab");
+            }
+        };
+        let room = usize::from(right - x0 - 2);
+        assert!(text(x0 + 1, y0 + 2).starts_with("+ New playlist"), "{case}: {:?}", text(x0 + 1, y0 + 2));
+        line_ink(y0 + 2, picker.row == 0, th().accent);
+        assert_eq!(gui.ui.hit(Position { x: x0 + 2, y: y0 + 2 }), Some(Act::PickNew), "{case}: New's press");
+        let state = match &picker.names {
+            Names::Listed(names) if !names.is_empty() => {
+                // The names on view: a run of the view's, the cursor's among them.
+                let shown: Vec<(u16, String)> = (y0 + 3..)
+                    .map_while(|y| match gui.ui.hit(Position { x: x0 + 2, y }) {
+                        Some(Act::PickPlaylist(name)) => Some((y, name)),
+                        _ => None,
+                    })
+                    .collect();
+                let first = names.iter().position(|n| shown.first().is_some_and(|(_, s)| s == n));
+                let first = first.unwrap_or_else(|| panic!("{case}: no name on view:\n{}", rows.join("\n")));
+                let on_view: Vec<&String> = shown.iter().map(|(_, name)| name).collect();
+                assert_eq!(on_view, names[first..first + shown.len()].iter().collect::<Vec<_>>(), "{case}: a run");
+                if picker.row > 0 {
+                    assert!((first + 1..=first + shown.len()).contains(&picker.row), "{case}: the cursor's name on view");
+                }
+                for (k, (y, name)) in shown.iter().enumerate() {
+                    assert!(text(x0 + 1, *y).starts_with(&*clip(name, room)), "{case}: {name:?}: {:?}", text(x0 + 1, *y));
+                    line_ink(*y, picker.row == first + k + 1, Color::Reset);
+                }
+                None
+            }
+            Names::Listed(_) => Some(clip("No playlists yet — New playlist creates one", room)),
+            Names::Failed => Some("Could not load playlists".into()),
+            Names::Listing => Some("listing…".into()),
+        };
+        if let Some(words) = state {
+            assert!(text(x0 + 1, y0 + 3).starts_with(&*words), "{case}: {words:?}: {:?}", text(x0 + 1, y0 + 3));
+            assert_eq!(buf[(x0 + 1, y0 + 3)].fg, th().dim, "{case}: {words:?} dim");
+        }
+    }
+
+    /// Song Info drawn at `w` × `h` over its sheet, read against its view: its title in the
+    /// accent and its close; the facts in order as many as the frame holds, each label dim and
+    /// cut to its column, its value after it as the cells word it (the rating in their stars
+    /// and its words) cut to the room left; the frame's guard over them.
+    fn info_drawn_from_view(gui: &mut Gui, (w, h): (u16, u16), case: &str) {
+        use super::super::bar::clip;
+        use super::{Fact, Layer};
+        use ratatui::style::{Color, Modifier};
+        let buf = room::frame(gui, w, h);
+        let case = format!("{case} at {w}x{h}");
+        let view = super::view(gui).unwrap_or_else(|| panic!("{case}: the sheet stands"));
+        let Layer::Info(info) = &view.layer else { panic!("{case}: Song Info stands: {:?}", view.layer) };
+        let rows = room::rows(&buf);
+        // Song Info's frame, 70 wide at 100 columns.
+        let found = framed(&rows, 70, "Song Info");
+        let (fx, fy) = found.unwrap_or_else(|| panic!("{case}: no Song Info:\n{}", rows.join("\n")));
+        let (x0, y0, right) = (fx + 1, fy + 1, fx + 69);
+        let bottom = (y0..h).find(|&y| buf[(fx, y)].symbol() == "╰").expect("the frame's foot");
+        let text = |x: u16, y: u16| -> String { (x..right).map(|x| buf[(x, y)].symbol()).collect() };
+        assert!(text(x0 + 1, y0).starts_with("Song Info"), "{case}: the title: {:?}", text(x0 + 1, y0));
+        assert_eq!((buf[(x0 + 1, y0)].fg, buf[(x0 + 1, y0)].modifier.contains(Modifier::BOLD)), (th().accent, true));
+        let close = text(x0, y0).find("[X]").map(|at| x0 + text(x0, y0)[..at].chars().count() as u16);
+        assert_eq!(close.and_then(|x| gui.ui.hit(Position { x, y: y0 })), Some(Act::InfoClose), "{case}: the close");
+        assert_eq!(gui.ui.hit(Position { x: 0, y: 0 }), Some(Act::InfoClose), "{case}: a press off it");
+
+        // The frame holds every fact it can: the window less its title's rows and frame.
+        let fit = usize::from(bottom - (y0 + 2));
+        assert_eq!(fit, info.facts.len().min(usize::from(h) - 6), "{case}: the facts on view");
+        let room = usize::from(right - x0) - 16;
+        for (i, (label, fact)) in info.facts.iter().take(fit).enumerate() {
+            let y = y0 + 2 + i as u16;
+            assert!(text(x0 + 1, y).starts_with(&*clip(label, 13)), "{case}: {label:?}: {:?}", text(x0 + 1, y));
+            assert_eq!(buf[(x0 + 1, y)].fg, th().dim, "{case}: {label:?} dim");
+            let value = match fact {
+                Fact::Words(v) | Fact::Figures(v) | Fact::Path(v) => v.clone(),
+                Fact::Rating(r) => format!("{} {}", super::stars(Some(*r)), super::rating_words(Some(*r))),
+            };
+            let shown = text(x0 + 15, y);
+            assert!(shown.starts_with(&*clip(&value, room)), "{case}: {label:?}'s {value:?}: {shown:?}");
+            assert_eq!(buf[(x0 + 15, y)].fg, Color::Reset, "{case}: {label:?}'s value");
+            assert_eq!(gui.ui.hit(Position { x: x0 + 15, y }), Some(Act::Guard), "{case}: {label:?} inert");
+        }
+    }
+
     /// The sheet and its lead form draw in cells from their view as before (a guard): in each
     /// state at 100 × 30 and at the 100 × 24 floor, the head's words on their rows, the badge
     /// row, each row's words where they stood in the ink their tone and the cursor give,
-    /// Preview's glyph, Get it's plug-in and job word, and each row's press. It pins the cells'
-    /// drawing to the view, so the terminal draws what the egui face is handed; the faces
-    /// wording the sheet apart, or the cells losing an ink in the move to the view, fail it.
+    /// Preview's glyph, Get it's plug-in and job word, and each row's press; and so do the
+    /// picker (listing, refused, none, names windowed round the cursor, a name being typed)
+    /// and Song Info (the row's facts and the full block's nineteen, as many as fit). It pins
+    /// the cells' drawing to the view, so the terminal draws what the egui face is handed; the
+    /// faces wording the sheet apart, or the cells losing an ink in the move to the view, fail
+    /// it.
     #[test]
     fn the_sheet_and_its_layers_draw_in_cells_from_their_views_as_before() {
         use super::RowTone;
@@ -3245,6 +3477,50 @@ mod tests {
             drawn_from_view(&mut gui, size, "a lead, two Get it rows with jobs");
             lead_key(&mut gui, KeyCode::Down);
             drawn_from_view(&mut gui, size, "a lead, two Get it rows, the cursor on the second");
+
+            // The picker over an own song's sheet, as far as the names came.
+            let picker = |names: Option<Option<Vec<String>>>| {
+                let mut gui = own();
+                gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
+                if let Some(names) = names {
+                    let effects = gui.app.apply_event(Event::PlaylistNames { names });
+                    gui.pend(effects);
+                }
+                gui
+            };
+            picker_drawn_from_view(&mut picker(None), size, "the picker, listing");
+            picker_drawn_from_view(&mut picker(Some(None)), size, "the picker, refused");
+            picker_drawn_from_view(&mut picker(Some(Some(Vec::new()))), size, "the picker, no playlists yet");
+            let mut gui = picker(Some(Some(vec!["Mix".into(), "Late night".into(), "A".repeat(80)])));
+            picker_drawn_from_view(&mut gui, size, "the picker, three names");
+            key(&mut gui, KeyCode::Down);
+            picker_drawn_from_view(&mut gui, size, "the picker, the cursor on a name");
+            let mut gui = picker(Some(Some((0..40).map(|i| format!("List {i}")).collect())));
+            for _ in 0..30 {
+                key(&mut gui, KeyCode::Down);
+            }
+            picker_drawn_from_view(&mut gui, size, "the picker, forty names, the cursor on the thirtieth");
+            gui.act(Act::PickNew);
+            for c in "Fresh mix".chars() {
+                key(&mut gui, KeyCode::Char(c));
+            }
+            key(&mut gui, KeyCode::Left);
+            picker_drawn_from_view(&mut gui, size, "New playlist, a name typed");
+
+            // Song Info over an own song's sheet: the row's facts, then the server's full
+            // block's nineteen.
+            let mut gui = own();
+            gui.act(Act::SheetVerb(SheetAction::Info));
+            info_drawn_from_view(&mut gui, size, "Song Info, the row's facts");
+            let mut full = track("p/mysterons.flac", "Mysterons");
+            let m = &mut full.metadata;
+            (m.year, m.track, m.track_total, m.disk, m.disc_total) = (Some(1994), Some(11), Some(11), Some(1), Some(2));
+            (m.bit_depth, m.channels, m.file_size, m.play_count) = (Some(16), Some(2), Some(31_234_567), Some(42));
+            m.genres = vec!["Trip hop".into(), "Downtempo".into()];
+            gui.app.track_info = Some(full);
+            let view = super::view(&gui).expect("the sheet stands");
+            assert!(matches!(&view.layer, super::Layer::Info(info) if info.facts.len() == 19), "{:?}", view.layer);
+            info_drawn_from_view(&mut gui, size, "Song Info, nineteen facts");
         }
     }
 }
