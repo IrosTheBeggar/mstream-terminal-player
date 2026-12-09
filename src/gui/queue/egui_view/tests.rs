@@ -450,9 +450,10 @@ fn head_words(count: usize, total: &str) -> (String, String) {
 /// it is ever nearer, at any width of the panel. `clear` and the count stand
 /// on one baseline, the one the room's line one has beside them (13-point
 /// words by their capitals on the head's band), and the title is centred
-/// where `clear` is. The cells count letters, and their `clear` runs into a
-/// title of wide ones; on the band's middle the head stood off the room's
-/// line one, as far as a point and a half, under or over it by the face.
+/// where `clear` is. The cells give way in the same order, measured in
+/// cells, a blank column from `clear` (multi-server.md clause 34). On the
+/// band's middle the head stood off the room's line one, as far as a point
+/// and a half, under or over it by the face.
 #[test]
 fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() {
     let Some(locale) = in_own_process(&LOCALES) else { return };
