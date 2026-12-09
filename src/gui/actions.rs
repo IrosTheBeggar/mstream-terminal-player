@@ -563,6 +563,253 @@ fn info_rows(track: &Track) -> Vec<(String, String)> {
     rows
 }
 
+// ── The view ────────────────────────────────────────────────────────────────
+
+/// What the sheet shows, for either face, read off the Gui after its duties
+/// ([`slot`]): the words, the tones, the cursor and what stands over it.
+/// The cells map a tone to their styles, egui to its inks; where each puts
+/// a word, and what it cuts, is the face's own.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SheetView {
+    pub head: Head,
+    pub badges: Badges,
+    pub rows: Vec<RowView>,
+    /// The row the keyboard's cursor stands on, where that row takes it:
+    /// never a muted Preview, and never Open elsewhere… while its list
+    /// hangs, which holds the keys then (clause 140).
+    pub cursor: Option<usize>,
+    pub layer: Layer,
+    /// A Peer recs lead's sheet, the lead form (peer-recs contract §1.9).
+    pub lead: bool,
+}
+
+/// The sheet's head (clause 2): the title, the byline and the spec line,
+/// each empty where the track has none. A lead's spec is its length alone.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Head {
+    pub title: String,
+    pub byline: String,
+    pub spec: String,
+    /// The cover the track names, by its file name, decoded or not: a face
+    /// finds the picture by it. A lead names none.
+    pub art: Option<String>,
+}
+
+/// The badge row (clause 3).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Badges {
+    /// The wire's 0–10 on your own songs, 0 unrated: the stars and their
+    /// words. None on a song that is not yours to rate.
+    pub rating: Option<u32>,
+    /// The key, the tempo and Lyrics, in that order, each where the track
+    /// has it.
+    pub facts: Vec<Badge>,
+    /// Whose song it is, for "from {server}": a Discover connected server's
+    /// row names its server, a lead its peer (discovery-page clause 102,
+    /// peer-recs contract §1.9.3); and whether "online" stands after it.
+    pub from: Option<(String, bool)>,
+}
+
+/// A fact on the badge row: figures ("♪ 11B", "96 BPM") or words
+/// ("Lyrics"), which a face may set in faces of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Badge {
+    Figures(String),
+    Words(String),
+}
+
+/// One of the sheet's rows (clause 4; a lead's, §1.9).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RowView {
+    pub action: SheetAction,
+    pub words: String,
+    pub tone: RowTone,
+    /// Takes the cursor and a press: every row but a muted Preview, which
+    /// the frame's guard holds.
+    pub live: bool,
+    /// Preview's clip, as the room's grid draws it.
+    pub lead: Option<Clip>,
+    /// Get it's plug-in, named where several acquire plug-ins each get a
+    /// row.
+    pub plugin: Option<String>,
+    /// Get it's job, its word and its mark; None while Open elsewhere's
+    /// list hangs, which would cut it.
+    pub job: Option<(String, JobMark)>,
+}
+
+/// A row's ink at rest; the cursor and the pointer light it each face's
+/// way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum RowTone {
+    Text,
+    /// Keep a copy… and Get it stand out.
+    Accent,
+    /// Open elsewhere… while its list hangs from it.
+    Lit,
+    /// Remove from queue.
+    Danger,
+    /// A Preview with no clip this visit: `No preview`, inert.
+    Muted,
+}
+
+/// What stands over the sheet, in the order the sheet's layers win: the
+/// picker, Song Info, or Open elsewhere's list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Layer {
+    None,
+    Picker,
+    Info,
+    Links,
+}
+
+/// The sheet's view, read after its duties ([`slot`]); None with no sheet,
+/// or a lead's sheet whose lead is no longer in the room's list.
+pub(crate) fn view(gui: &Gui) -> Option<SheetView> {
+    let sheet = gui.actions.sheet.as_ref()?;
+    let index = lead_index(gui);
+    let (head, badges, rows) = match index {
+        Some(index) => lead_view(&gui.app, sheet, index)?,
+        None => track_view(&gui.app, sheet),
+    };
+    let cursor = rows
+        .get(sheet.row)
+        .filter(|row| row.live && !(row.action == SheetAction::OpenElsewhere && sheet.links))
+        .map(|_| sheet.row);
+    let layer = if gui.actions.picker.is_some() {
+        Layer::Picker
+    } else if gui.actions.info {
+        Layer::Info
+    } else if sheet.links {
+        Layer::Links
+    } else {
+        Layer::None
+    };
+    Some(SheetView { head, badges, rows, cursor, layer, lead: index.is_some() })
+}
+
+/// A track's sheet: its words from the server's full block once it landed,
+/// its rows each while its gate holds.
+fn track_view(app: &App, sheet: &Sheet) -> (Head, Badges, Vec<RowView>) {
+    let track = current_track(app, sheet);
+    let own = app.track_is_own(&sheet.origin);
+    let head = Head {
+        title: title_of(track),
+        byline: byline_of(track),
+        spec: spec_of(track),
+        art: track.metadata.album_art.clone(),
+    };
+    // The App's copy: a write lands there at once and a refused one
+    // reverts there (clause 11). The sheet's own block speaks only for a
+    // track the App no longer holds a copy of.
+    let rating = own.then(|| app.rating_known(&track.filepath).unwrap_or(track.metadata.rating));
+    let rating = rating.map(|rating| rating.unwrap_or(0).min(10));
+    let mut facts = Vec::new();
+    if let Some(key) = track.metadata.musical_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        facts.push(Badge::Figures(format!("{} {key}", if legacy_conhost() { "key" } else { "♪" })));
+    }
+    if let Some(bpm) = track.metadata.bpm.filter(|b| *b > 0) {
+        facts.push(Badge::Figures(format!("{bpm} BPM")));
+    }
+    if track.metadata.has_lyrics && own {
+        facts.push(Badge::Words(t!("gui.act.lyrics").to_string()));
+    }
+    // A Discover room connected-server song names its server, as the
+    // webapp's window does, online (clause 102); no stars, a rating is
+    // your own server's.
+    let from = sheet.keep.as_ref().map(|pin| (pin.server().to_string(), true));
+    let rows = actions_for(app, sheet, own)
+        .into_iter()
+        .map(|action| {
+            let tone = match action {
+                SheetAction::Remove => RowTone::Danger,
+                SheetAction::OpenElsewhere if sheet.links => RowTone::Lit,
+                // Keep a copy stands out in the accent, its key unnamed.
+                SheetAction::KeepCopy => RowTone::Accent,
+                _ => RowTone::Text,
+            };
+            RowView { action, words: action.label(), tone, live: true, lead: None, plugin: None, job: None }
+        })
+        .collect();
+    (head, Badges { rating, facts, from }, rows)
+}
+
+/// A lead's sheet, the lead form (peer-recs contract §1.9; DS M3 and
+/// L1–L4): the lead's words, no cover and no stars (a lead is never
+/// "own"), the peer that has it and whether the peers poll says it is
+/// online, and the lead's rows.
+fn lead_view(app: &App, sheet: &Sheet, index: usize) -> Option<(Head, Badges, Vec<RowView>)> {
+    let lead = app.peer_recs_leads().get(index)?;
+    let words = |v: &Option<String>| v.as_deref().map(str::trim).filter(|w| !w.is_empty()).map(str::to_string);
+    let head = Head {
+        title: words(&lead.title).unwrap_or_default(),
+        byline: [words(&lead.artist), words(&lead.album)].into_iter().flatten().collect::<Vec<_>>().join(" · "),
+        // The spec line is the length alone: a lead has no format.
+        spec: lead.duration.filter(|d| d.is_finite() && *d > 0.0).map(super::bar::fmt_time).unwrap_or_default(),
+        art: None,
+    };
+    let from = words(&lead.peer.label).or_else(|| words(&lead.peer.name)).map(|peer| {
+        let online = lead.peer.endpoint_id.as_deref().is_some_and(|id| app.peer_recs_online(id));
+        (peer, online)
+    });
+    let get_its = app.peer_recs_get_it_rows();
+    let rows = lead_rows(app, sheet.links)
+        .into_iter()
+        .map(|action| {
+            let live = takes_cursor(app, index, action);
+            let mut row =
+                RowView { action, words: action.label(), tone: RowTone::Text, live, lead: None, plugin: None, job: None };
+            match action {
+                SheetAction::Preview => {
+                    row.lead = Some(app.peer_recs_slot(index));
+                    if !live {
+                        row.words = t!("gui.peer_recs.no_preview").to_string();
+                        row.tone = RowTone::Muted;
+                    }
+                }
+                SheetAction::GetIt(n) => {
+                    // Get it stands out in the accent at rest, as Keep a
+                    // copy… does.
+                    row.tone = RowTone::Accent;
+                    let got = get_its.get(n);
+                    row.plugin = got.and_then(|r| r.title.clone());
+                    // A running job reads `downloading…` (Get it is never
+                    // a federation copy), every other mark its own word. A
+                    // finished job whose result is the plug-in's own reads
+                    // kept: a Get it lands in the collection destination
+                    // (the web's "done"). None while Open elsewhere's list
+                    // hangs.
+                    let mark = got.and_then(|r| r.mark.as_ref()).and_then(|outcome| match outcome {
+                        JobOutcome::Done => Some(JobMark::Kept),
+                        other => other.mark(),
+                    });
+                    row.job = mark.filter(|_| !sheet.links).map(|mark| {
+                        let word = match mark {
+                            JobMark::Copying => super::keep::ell(&t!("gui.peer_recs.downloading")),
+                            other => super::keep::mark_word(other),
+                        };
+                        (word, mark)
+                    });
+                }
+                SheetAction::OpenElsewhere if sheet.links => row.tone = RowTone::Lit,
+                _ => {}
+            }
+            row
+        })
+        .collect();
+    Some((head, Badges { rating: None, facts: Vec::new(), from }, rows))
+}
+
+/// A row's style at rest in the cells.
+fn rest_style(tone: RowTone) -> Style {
+    match tone {
+        RowTone::Text => Style::default(),
+        RowTone::Accent => accent(),
+        RowTone::Lit => accent().add_modifier(Modifier::BOLD),
+        RowTone::Danger => Style::default().fg(th().danger),
+        RowTone::Muted => dim(),
+    }
+}
+
 // ── Drawing ─────────────────────────────────────────────────────────────────
 
 /// The sheet's duties each frame, whichever face draws it: its cover on
@@ -587,23 +834,25 @@ fn slot(gui: &mut Gui) -> bool {
     gui.actions.sheet.is_some() && refind(gui)
 }
 
-/// The sheet, then whichever of the picker or Song info stands over it.
+/// The sheet from its view, then whichever of the picker, Song info or
+/// Open elsewhere's list stands over it.
 pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if !slot(gui) {
         return;
     }
-    match lead_index(gui) {
-        Some(index) => draw_lead(frame, gui, area, index),
-        None => draw_sheet(frame, gui, area),
+    let Some(view) = view(gui) else { return };
+    if view.lead {
+        draw_lead(frame, gui, area, &view);
+    } else {
+        draw_sheet(frame, gui, area, &view);
     }
-    if gui.actions.picker.is_some() {
-        draw_picker(frame, gui, area);
-    } else if gui.actions.info {
-        draw_info(frame, gui, area);
-    } else if gui.actions.sheet.as_ref().is_some_and(|s| s.links) {
+    match view.layer {
+        Layer::Picker => draw_picker(frame, gui, area),
+        Layer::Info => draw_info(frame, gui, area),
         // Open elsewhere's list hangs from its row (discovery-page clause
         // 140), over the sheet.
-        super::keep::draw_links(frame, gui);
+        Layer::Links => super::keep::draw_links(frame, gui),
+        Layer::None => {}
     }
 }
 
@@ -621,18 +870,14 @@ fn guard_frame(ui: &mut crate::kit::Surface<Act>, inner: Rect) {
     ui.click(frame, Act::Guard);
 }
 
-fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    // Drawn from the sheet in place: the track and its decoded cover are
-    // read each frame, not copied.
+fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &SheetView) {
+    // The decoded cover is read each frame from the App's cache, by the
+    // name the view gives.
     let Gui { app, actions, ui, hot, discover, .. } = &mut *gui;
-    let Some(sheet) = actions.sheet.as_ref() else { return };
     ui.click(area, Act::SheetClose);
-    let track = current_track(app, sheet);
-    let own = app.track_is_own(&sheet.origin);
-    let rows = actions_for(app, sheet, own);
-    let art = track.metadata.album_art.as_deref().and_then(|file| app.art.get(file)).and_then(|a| a.as_ref());
+    let art = view.head.art.as_deref().and_then(|file| app.art.get(file)).and_then(|a| a.as_ref());
     let width: u16 = 66.min(area.width.saturating_sub(2)).max(44);
-    let height = (3 + 1 + 1 + rows.len() + 1) as u16 + 2;
+    let height = (3 + 1 + 1 + view.rows.len() + 1) as u16 + 2;
     let inner = modal_frame_on(frame, ui, area, width, height, th().accent);
     guard_frame(ui, inner);
     modal_close(frame, ui, inner, Act::SheetClose);
@@ -648,7 +893,7 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         // land. The sheet's own frame always covers its cover, which is
         // why the question excludes it.
         let own = crate::kit::modal_rect(area, width, height, height);
-        let under = actions.picker.is_some() || actions.info || ui.covered_last_frame_by_another(cover, own);
+        let under = matches!(view.layer, Layer::Picker | Layer::Info) || ui.covered_last_frame_by_another(cover, own);
         if under {
             slot.draw_mosaic(frame, cover, art);
         } else {
@@ -662,26 +907,20 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         tx = inner.x + 8;
     }
     let text_w = inner.right().saturating_sub(tx + 4) as usize;
-    put(frame, tx, inner.y, &super::bar::clip(&title_of(track), text_w), Style::default().add_modifier(Modifier::BOLD));
-    let byline = byline_of(track);
-    if !byline.is_empty() {
-        put(frame, tx, inner.y + 1, &super::bar::clip(&byline, text_w), dim());
+    let head = &view.head;
+    put(frame, tx, inner.y, &super::bar::clip(&head.title, text_w), Style::default().add_modifier(Modifier::BOLD));
+    if !head.byline.is_empty() {
+        put(frame, tx, inner.y + 1, &super::bar::clip(&head.byline, text_w), dim());
     }
-    let spec = spec_of(track);
-    if !spec.is_empty() {
-        put(frame, tx, inner.y + 2, &super::bar::clip(&spec, text_w), dim());
+    if !head.spec.is_empty() {
+        put(frame, tx, inner.y + 2, &super::bar::clip(&head.spec, text_w), dim());
     }
 
     // The badge row (clause 3): the rating first, then the facts.
     let by = inner.y + 3;
     let mut bx = inner.x + 1;
-    if own {
-        // The App's copy: a write lands there at once and a refused one
-        // reverts there (clause 11). The sheet's own block speaks only for
-        // a track the App no longer holds a copy of.
-        let rating = app.rating_known(&track.filepath).unwrap_or(track.metadata.rating);
-        let glyphs = stars(rating);
-        let v = rating.unwrap_or(0).min(10);
+    if let Some(v) = view.badges.rating {
+        let glyphs = stars(Some(v));
         for (i, glyph) in glyphs.chars().enumerate() {
             let cell = Rect { x: bx + i as u16, y: by, width: 1, height: 1 };
             let full = 2 * (i as u32 + 1);
@@ -698,7 +937,7 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             ui.tip(cell, t!("gui.act.rate").to_string());
         }
         bx += 6;
-        let words = rating_words(rating);
+        let words = rating_words(Some(v));
         if words.is_empty() {
             put(frame, bx, by, &t!("gui.act.rate"), dim());
             bx += t!("gui.act.rate").chars().count() as u16 + 3;
@@ -707,31 +946,24 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             bx += words.chars().count() as u16 + 3;
         }
     }
-    let mut badge = |frame: &mut Frame, text: String| {
+    // Each fact only where it ends a cell short of the frame, in order.
+    for badge in &view.badges.facts {
+        let (Badge::Figures(text) | Badge::Words(text)) = badge;
         if bx + text.chars().count() as u16 + 1 < inner.right() {
-            put(frame, bx, by, &text, dim());
+            put(frame, bx, by, text, dim());
             bx += text.chars().count() as u16 + 3;
         }
-    };
-    if let Some(key) = track.metadata.musical_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        badge(frame, format!("{} {key}", if legacy_conhost() { "key" } else { "♪" }));
-    }
-    if let Some(bpm) = track.metadata.bpm.filter(|b| *b > 0) {
-        badge(frame, format!("{bpm} BPM"));
-    }
-    if track.metadata.has_lyrics && own {
-        badge(frame, t!("gui.act.lyrics").to_string());
     }
     // A Discover room connected-server song names its server, as the
     // webapp's window does: "from Stage Peer B   • online" — the dot OK,
-    // the words DIM; no stars, a rating is your own server's (clause 102).
-    if let Some(server) = sheet.keep.as_ref().map(|pin| pin.server().to_string()) {
+    // the words DIM (clause 102).
+    if let Some((server, online)) = &view.badges.from {
         let from = t!("gui.act.from_server", server = server).to_string();
         let from_w = crate::kit::width(&from) as u16;
         if bx + from_w < inner.right() {
             put(frame, bx, by, &from, dim());
             bx += from_w + 3;
-            if bx + 2 + crate::kit::width(&t!("gui.act.online")) as u16 <= inner.right() {
+            if *online && bx + 2 + crate::kit::width(&t!("gui.act.online")) as u16 <= inner.right() {
                 put(frame, bx, by, super::bullet_glyph(), Style::default().fg(th().ok));
                 put(frame, bx + 2, by, &t!("gui.act.online"), dim());
             }
@@ -740,34 +972,28 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect) {
 
     // The actions (clause 4), one row each; a click acts, as the record's
     // rows do.
-    for (i, action) in rows.iter().enumerate() {
+    for (i, row) in view.rows.iter().enumerate() {
         let y = inner.y + 5 + i as u16;
         let rect = Rect { x: inner.x, y, width: inner.width, height: 1 };
         // Open elsewhere's label wears the accent while its list hangs
         // from it, the list holding the keyboard's slab (clause 140).
-        let open_list = *action == SheetAction::OpenElsewhere && sheet.links;
-        let is_sel = sheet.row == i && !open_list;
+        let is_sel = view.cursor == Some(i);
         let hover = ui.hovers(rect);
         if is_sel {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
-        let style = match (is_sel, hover, *action) {
-            (true, _, _) => sel().add_modifier(Modifier::BOLD),
-            (false, true, _) => bright_bold(),
-            (false, false, SheetAction::Remove) => Style::default().fg(th().danger),
-            (false, false, _) if open_list => accent().add_modifier(Modifier::BOLD),
-            // Keep a copy stands out in the accent, its key unnamed.
-            (false, false, SheetAction::KeepCopy) => accent(),
-            (false, false, _) => Style::default(),
+        let style = match (is_sel, hover) {
+            (true, _) => sel().add_modifier(Modifier::BOLD),
+            (false, true) => bright_bold(),
+            (false, false) => rest_style(row.tone),
         };
-        let label = action.label();
-        put(frame, inner.x + 1, y, &label, style);
+        put(frame, inner.x + 1, y, &row.words, style);
         // Where Open elsewhere's list hangs from: this row, beside its
         // label (clause 140).
-        if open_list {
-            discover.links.anchor = Some((inner, y, inner.x + 1 + crate::kit::width(&label) as u16));
+        if row.tone == RowTone::Lit {
+            discover.links.anchor = Some((inner, y, inner.x + 1 + crate::kit::width(&row.words) as u16));
         }
-        ui.click(rect, Act::SheetVerb(*action));
+        ui.click(rect, Act::SheetVerb(row.action));
     }
 }
 
@@ -776,30 +1002,25 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect) {
 /// cover (a lead has no art) and no stars (a lead is never "own"): the
 /// title BOLD, the byline and the length dim, then `from {peer}` and, only
 /// while the peers poll says so, `• online`.
-fn draw_lead(frame: &mut Frame, gui: &mut Gui, area: Rect, index: usize) {
-    let Gui { app, actions, ui, discover, .. } = &mut *gui;
-    let Some(sheet) = actions.sheet.as_ref() else { return };
-    let Some(lead) = app.peer_recs_leads().get(index) else { return };
+fn draw_lead(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &SheetView) {
+    let Gui { ui, discover, .. } = &mut *gui;
     ui.click(area, Act::SheetClose);
-    let rows = lead_rows(app, sheet.links);
     let width: u16 = 66.min(area.width.saturating_sub(2)).max(44);
-    let height = (3 + 1 + 1 + rows.len() + 1) as u16 + 2;
+    let height = (3 + 1 + 1 + view.rows.len() + 1) as u16 + 2;
     let inner = modal_frame_on(frame, ui, area, width, height, th().accent);
     guard_frame(ui, inner);
     modal_close(frame, ui, inner, Act::SheetClose);
 
     let tx = inner.x + 1;
     let text_w = inner.right().saturating_sub(tx + 4) as usize;
-    let words = |v: &Option<String>| v.as_deref().map(str::trim).filter(|w| !w.is_empty()).map(str::to_string);
-    let title = words(&lead.title).unwrap_or_default();
-    put(frame, tx, inner.y, &super::bar::clip(&title, text_w), Style::default().add_modifier(Modifier::BOLD));
-    let byline = [words(&lead.artist), words(&lead.album)].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    if !byline.is_empty() {
-        put(frame, tx, inner.y + 1, &super::bar::clip(&byline, text_w), dim());
+    let head = &view.head;
+    put(frame, tx, inner.y, &super::bar::clip(&head.title, text_w), Style::default().add_modifier(Modifier::BOLD));
+    if !head.byline.is_empty() {
+        put(frame, tx, inner.y + 1, &super::bar::clip(&head.byline, text_w), dim());
     }
-    // The spec line is the length alone: a lead has no format.
-    if let Some(seconds) = lead.duration.filter(|d| d.is_finite() && *d > 0.0) {
-        put(frame, tx, inner.y + 2, &super::bar::fmt_time(seconds), dim());
+    // The spec line is the length alone, never cut.
+    if !head.spec.is_empty() {
+        put(frame, tx, inner.y + 2, &head.spec, dim());
     }
     // The badge row: the peer that has it, then, 3 cells on, `• online`
     // while the latest poll says the peer is online, one cell short of the
@@ -807,108 +1028,80 @@ fn draw_lead(frame: &mut Frame, gui: &mut Gui, area: Rect, index: usize) {
     // to what the row has left once the mark's cells are kept, so both
     // always stand.
     let by = inner.y + 3;
-    if let Some(peer) = words(&lead.peer.label).or_else(|| words(&lead.peer.name)) {
-        let online = lead.peer.endpoint_id.as_deref().is_some_and(|id| app.peer_recs_online(id));
+    if let Some((peer, online)) = &view.badges.from {
         let online_word = t!("gui.act.online");
-        let mark_w = 1 + if online { 3 + 2 + crate::kit::width(&online_word) } else { 0 };
+        let mark_w = 1 + if *online { 3 + 2 + crate::kit::width(&online_word) } else { 0 };
         let row_w = usize::from(inner.right().saturating_sub(tx));
         let frame_w = crate::kit::width(&t!("gui.act.from_server", server = ""));
         let label_w = row_w.saturating_sub(mark_w + frame_w);
-        let from = t!("gui.act.from_server", server = super::bar::clip(&peer, label_w)).to_string();
+        let from = t!("gui.act.from_server", server = super::bar::clip(peer, label_w)).to_string();
         let from_w = crate::kit::width(&from) as u16;
         if label_w > 0 && tx + from_w < inner.right() {
             put(frame, tx, by, &from, dim());
             let ox = tx + from_w + 3;
-            if online && ox + 2 + (crate::kit::width(&online_word) as u16) < inner.right() {
+            if *online && ox + 2 + (crate::kit::width(&online_word) as u16) < inner.right() {
                 put(frame, ox, by, super::bullet_glyph(), Style::default().fg(th().ok));
                 put(frame, ox + 2, by, &online_word, dim());
             }
         }
     }
 
-    let get_its = app.peer_recs_get_it_rows();
-    for (i, action) in rows.iter().enumerate() {
+    for (i, row) in view.rows.iter().enumerate() {
         let y = inner.y + 5 + i as u16;
         let rect = Rect { x: inner.x, y, width: inner.width, height: 1 };
-        let open_list = *action == SheetAction::OpenElsewhere && sheet.links;
-        let live = takes_cursor(app, index, *action);
-        let is_sel = sheet.row == i && !open_list && live;
-        let hover = live && ui.hovers(rect);
+        let is_sel = view.cursor == Some(i);
+        let hover = row.live && ui.hovers(rect);
         if is_sel {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
         let on = sel().add_modifier(Modifier::BOLD);
-        let style = match (is_sel, hover, *action) {
-            (true, _, _) => on,
-            (false, true, _) => bright_bold(),
-            (false, false, _) if open_list => accent().add_modifier(Modifier::BOLD),
-            // Get it stands out in the accent at rest, as Keep a copy… does.
-            (false, false, SheetAction::GetIt(_)) => accent(),
-            (false, false, _) => Style::default(),
+        let style = match (is_sel, hover) {
+            (true, _) => on,
+            (false, true) => bright_bold(),
+            (false, false) => rest_style(row.tone),
         };
-        match *action {
+        match row.action {
             SheetAction::Preview => {
                 // The glyph follows the clip, at the row's first cell; the
                 // word 3 cells on. Muted, the row reads `▸ No preview` dim.
-                let (glyph, token) = match app.peer_recs_slot(index) {
+                let (glyph, token) = match row.lead.unwrap_or(Clip::Idle) {
                     Clip::Idle => (super::forward_glyph(), accent()),
                     Clip::Muted => (super::forward_glyph(), dim()),
                     Clip::Busy => (busy_glyph(), Style::default().fg(th().gold)),
                     Clip::Playing => (super::bar::play_glyphs(false).1, accent().add_modifier(Modifier::BOLD)),
                     Clip::Paused => (super::forward_glyph(), accent().add_modifier(Modifier::BOLD)),
                 };
-                let (word, word_style) = if live {
-                    (action.label(), style)
-                } else {
-                    (t!("gui.peer_recs.no_preview").to_string(), dim())
-                };
                 put(frame, inner.x + 1, y, glyph, if is_sel { on } else { token });
                 let room = inner.width.saturating_sub(5) as usize;
-                put(frame, inner.x + 4, y, &super::bar::clip(&word, room), word_style);
+                put(frame, inner.x + 4, y, &super::bar::clip(&row.words, room), style);
             }
-            SheetAction::GetIt(n) => {
-                let label = action.label();
-                put(frame, inner.x + 1, y, &label, style);
-                let row = get_its.get(n);
+            SheetAction::GetIt(_) => {
+                put(frame, inner.x + 1, y, &row.words, style);
                 // With several acquire plug-ins, each row names its own, dim
                 // 2 cells after the word (DS §8.6).
-                if let Some(name) = row.and_then(|r| r.title.as_deref()) {
-                    let x = inner.x + 1 + crate::kit::width(&label) as u16 + 2;
+                if let Some(name) = &row.plugin {
+                    let x = inner.x + 1 + crate::kit::width(&row.words) as u16 + 2;
                     let room = inner.right().saturating_sub(x + 16) as usize;
                     put(frame, x, y, &super::bar::clip(name, room), if is_sel { on } else { dim() });
                 }
                 // The job's word stands at the right, ending 2 cells before
-                // the border: `downloading…` for a running job (Get it is
-                // never a federation copy), every other mark in its own
-                // word and token. Not while Open elsewhere's list hangs,
-                // which would cut it. A finished job whose result is the
-                // plug-in's own reads kept: a Get it lands in the
-                // collection destination (the web's "done").
-                let mark = row.and_then(|r| r.mark.as_ref()).and_then(|outcome| match outcome {
-                    JobOutcome::Done => Some(JobMark::Kept),
-                    other => other.mark(),
-                });
-                if let Some(mark) = mark.filter(|_| !sheet.links) {
-                    let word = match mark {
-                        JobMark::Copying => super::keep::ell(&t!("gui.peer_recs.downloading")),
-                        other => super::keep::mark_word(other),
-                    };
-                    let x = inner.right().saturating_sub(1 + crate::kit::width(&word) as u16);
-                    put(frame, x, y, &word, if is_sel { on } else { super::keep::mark_style(mark) });
+                // the border, in its mark's token.
+                if let Some((word, mark)) = &row.job {
+                    let x = inner.right().saturating_sub(1 + crate::kit::width(word) as u16);
+                    put(frame, x, y, word, if is_sel { on } else { super::keep::mark_style(*mark) });
                 }
             }
             _ => {
-                let label = action.label();
-                put(frame, inner.x + 1, y, &super::bar::clip(&label, inner.width.saturating_sub(2) as usize), style);
+                put(frame, inner.x + 1, y, &super::bar::clip(&row.words, inner.width.saturating_sub(2) as usize), style);
                 // Where Open elsewhere's list hangs from (clause 140).
-                if open_list {
-                    discover.links.anchor = Some((inner, y, inner.x + 1 + crate::kit::width(&label) as u16));
+                if row.tone == RowTone::Lit {
+                    discover.links.anchor = Some((inner, y, inner.x + 1 + crate::kit::width(&row.words) as u16));
                 }
             }
         }
         // A muted Preview takes no press: the frame's guard holds its cells.
-        if live {
-            ui.click(rect, Act::SheetVerb(*action));
+        if row.live {
+            ui.click(rect, Act::SheetVerb(row.action));
         }
     }
 }
@@ -2650,5 +2843,408 @@ mod tests {
         let rows = room::rows(&room::frame(&mut gui, 100, 30));
         assert!(rows.iter().any(|r| r.contains("↑ ↓ rows · Enter choose · Esc close")), "{}", rows.join("\n"));
         assert_eq!(gui.active, PEER_RECS_NAV);
+    }
+
+    // ── The view either face draws ──────────────────────────────────────
+
+    /// Each row's action, words, tone and whether it takes the cursor.
+    fn view_rows(view: &super::SheetView) -> Vec<(SheetAction, String, super::RowTone, bool)> {
+        view.rows.iter().map(|row| (row.action, row.words.clone(), row.tone, row.live)).collect()
+    }
+
+    /// The sheet's view reads what the cells read: the head's words and the cover the track
+    /// names, decoded or not; the badge row (the rating from the App's copy, not the row's
+    /// block; the facts in order; whose song it is and whether it is online); the rows and
+    /// their tones; the cursor, never on Open elsewhere… while its list hangs; and what stands
+    /// over the sheet. Without it the faces could word the sheet apart: egui drawing from a
+    /// view that says other than the cells drew.
+    #[test]
+    fn the_sheets_view_reads_what_the_cells_read() {
+        use super::{Badge, Badges, Clip, Head, JobMark, Layer, RowTone};
+        use SheetAction as A;
+        let _en = english();
+        let row = |action, words: &str, tone| (action, words.to_string(), tone, true);
+        let text = |action, words: &str| row(action, words, RowTone::Text);
+
+        // An own song, its cover named and not yet decoded, a star pressed.
+        let mut gui = files_gui();
+        if let Some(Entry::Track { track, .. }) = gui.app.files.entries.get_mut(0) {
+            track.metadata.has_lyrics = true;
+            track.metadata.album_art = Some("aa.jpeg".into());
+        }
+        gui.act(Act::More(Tab::Files, 0));
+        gui.act(Act::Rate(9));
+        let view = super::view(&gui).expect("the sheet stands");
+        let head = Head {
+            title: "Mysterons".into(),
+            byline: "Portishead · Dummy".into(),
+            spec: "FLAC · 912 kbps · 44.1 kHz · 5:06".into(),
+            art: Some("aa.jpeg".into()),
+        };
+        assert_eq!(view.head, head);
+        let facts = vec![Badge::Figures("♪ 8A".into()), Badge::Figures("70 BPM".into()), Badge::Words("Lyrics".into())];
+        assert_eq!(view.badges, Badges { rating: Some(9), facts, from: None }, "the App's 9, not the block's 6");
+        assert_eq!(view_rows(&view), [
+            text(A::PlayNow, "Play now"),
+            text(A::AddNext, "Add next"),
+            text(A::AddEnd, "Add to end of queue"),
+            text(A::AddPlaylist, "Add to playlist"),
+            text(A::Info, "Song Info"),
+        ]);
+        assert_eq!((view.cursor, &view.layer, view.lead), (Some(0), &Layer::None, false));
+        for _ in 0..3 {
+            key(&mut gui, KeyCode::Down);
+        }
+        assert_eq!(super::view(&gui).map(|v| v.cursor), Some(Some(3)), "the cursor follows the keys");
+        gui.act(Act::SheetVerb(A::AddPlaylist));
+        assert_eq!(super::view(&gui).map(|v| v.layer), Some(Layer::Picker));
+        gui.act(Act::PickClose);
+        gui.act(Act::SheetVerb(A::Info));
+        assert_eq!(super::view(&gui).map(|v| v.layer), Some(Layer::Info));
+        gui.act(Act::SheetClose);
+        assert_eq!(super::view(&gui), None, "no sheet, no view");
+
+        // A queue item gains Remove, in the danger tone at rest. A peer's song is not yours
+        // to rate, and names no Lyrics.
+        let mut gui = session_gui();
+        let mut peer = queued("q/b.flac", "Peer song");
+        peer.origin.peer = Some(3);
+        peer.track.metadata.has_lyrics = true;
+        gui.app.queue.items = vec![queued("q/a.flac", "First"), peer];
+        gui.act(Act::QueueMore(0));
+        let view = super::view(&gui).expect("the sheet stands");
+        assert_eq!(view.rows.last().map(|r| (r.action, r.tone)), Some((A::Remove, RowTone::Danger)));
+        for _ in 0..5 {
+            key(&mut gui, KeyCode::Down);
+        }
+        assert_eq!(super::view(&gui).and_then(|v| v.cursor), Some(5), "on Remove");
+        gui.act(Act::SheetClose);
+        gui.act(Act::QueueMore(1));
+        let view = super::view(&gui).expect("the sheet stands");
+        let facts = vec![Badge::Figures("♪ 8A".into()), Badge::Figures("70 BPM".into())];
+        assert_eq!(view.badges, Badges { rating: None, facts, from: None });
+        assert_eq!(view_rows(&view), [
+            text(A::PlayNow, "Play now"),
+            text(A::AddNext, "Add next"),
+            text(A::AddEnd, "Add to end of queue"),
+            text(A::Info, "Song Info"),
+            row(A::Remove, "Remove from queue", RowTone::Danger),
+        ]);
+
+        // A connected server's song in the Discover room: Keep a copy… in the accent, from
+        // its server, online; Open elsewhere… lit while its list hangs, the cursor off it.
+        let mut gui = crate::gui::keep::tests::canvas_gui(&crate::gui::keep::tests::canvas_jobs());
+        draw(&mut gui);
+        gui.act(Act::Disc(crate::gui::discover::DiscAct::More(2)));
+        draw(&mut gui);
+        let view = super::view(&gui).expect("the sheet stands");
+        assert_eq!(view.head.title, "Late Train Verse");
+        assert_eq!((view.badges.rating, view.badges.from.clone()), (None, Some(("Stage Peer B".to_string(), true))));
+        assert_eq!(view_rows(&view), [
+            text(A::PlayNow, "Play now"),
+            text(A::AddNext, "Add next"),
+            text(A::AddEnd, "Add to end of queue"),
+            row(A::KeepCopy, "Keep a copy…", RowTone::Accent),
+            text(A::Info, "Song Info"),
+            text(A::OpenElsewhere, "Open elsewhere…"),
+        ]);
+        for _ in 0..5 {
+            key(&mut gui, KeyCode::Down);
+        }
+        key(&mut gui, KeyCode::Enter);
+        let view = super::view(&gui).expect("the sheet stands");
+        assert_eq!(view.rows[5].tone, RowTone::Lit, "lit while its list hangs");
+        assert_eq!((view.cursor, &view.layer), (None, &Layer::Links), "the list holds the keys");
+
+        // A lead: its words and length, its peer and the poll, no stars; Preview's clip; Get it
+        // in the accent, its job word, gone while Open elsewhere's list hangs.
+        let mut gui = lead_sheet(LONG_EXPOSURE);
+        let view = super::view(&gui).expect("the lead's sheet stands");
+        let head = Head {
+            title: "Long Exposure".into(),
+            byline: "Marlowe Fields · Daylight Savings".into(),
+            spec: "3:50".into(),
+            art: None,
+        };
+        assert_eq!(view.head, head);
+        assert_eq!(view.badges, Badges { rating: None, facts: Vec::new(), from: Some(("Kitchen Radio".into(), true)) });
+        assert_eq!(view_rows(&view), [
+            text(A::Preview, "Preview"),
+            row(A::GetIt(0), "Get it", RowTone::Accent),
+            text(A::OpenElsewhere, "Open elsewhere…"),
+            text(A::CopyTitle, "Copy title"),
+        ]);
+        assert_eq!((view.rows[0].lead, &view.rows[1].plugin, &view.rows[1].job), (Some(Clip::Idle), &None, &None));
+        assert_eq!((view.cursor, view.lead), (Some(1), true), "on Get it");
+        lead_key(&mut gui, KeyCode::Enter);
+        started(&mut gui, "running");
+        let job = Some(("downloading…".to_string(), JobMark::Copying));
+        assert_eq!(super::view(&gui).map(|v| v.rows[1].job.clone()), Some(job));
+        lead_key(&mut gui, KeyCode::Down);
+        lead_key(&mut gui, KeyCode::Enter);
+        let view = super::view(&gui).expect("the lead's sheet stands");
+        assert_eq!((&view.rows[1].job, view.rows[2].tone), (&None, RowTone::Lit), "the job word goes while the list hangs");
+        assert_eq!((view.cursor, &view.layer), (None, &Layer::Links));
+
+        // A lead with no preview this visit: `No preview`, muted and inert.
+        let mut gui = lead_room();
+        gui.act(Act::Peer(PeerAct::Slot(ARCADE_RAIN)));
+        no_preview(&mut gui);
+        open_on(&mut gui, ARCADE_RAIN);
+        let view = super::view(&gui).expect("the lead's sheet stands");
+        let preview = &view.rows[0];
+        let muted = (preview.words.as_str(), preview.tone, preview.live, preview.lead);
+        assert_eq!(muted, ("No preview", RowTone::Muted, false, Some(Clip::Muted)));
+        assert_eq!(view.cursor, Some(1));
+    }
+
+    /// Two acquire plug-ins on Long Exposure's sheet, each its own Get it row, a job running
+    /// on the first and failed on the second.
+    fn two_get_its() -> Gui {
+        let mut gui = lead_room();
+        let seq = room::door(&gui.app.peer_recs_regate())
+            .into_iter()
+            .find_map(|c| match c {
+                PeerRecsCmd::Gate { seq } => Some(seq),
+                _ => None,
+            })
+            .unwrap();
+        let mut two = room::plugins();
+        two.plugins.push(
+            serde_json::from_value(serde_json::json!({
+                "name": "lan-fetch", "title": "LAN fetch", "available": true, "capabilities": ["acquire"]
+            }))
+            .unwrap(),
+        );
+        let destination = Some(Ok(Box::new(room::destination())));
+        room::land(&mut gui, PeerRecsEvent::Gate { seq, plugins: Ok(Box::new(two)), destination });
+        super::open_lead(&mut gui, LONG_EXPOSURE, false);
+        for cmd in room::door(&std::mem::take(&mut gui.pending)) {
+            if let PeerRecsCmd::Lookup { seq, .. } = cmd {
+                let jobs: crate::api::types::JobLookup = serde_json::from_value(serde_json::json!({
+                    "jobs": [
+                        { "id": 5, "plugin": "noop-acquire", "state": "running" },
+                        { "id": 6, "plugin": "lan-fetch", "state": "failed", "error": "no room" }
+                    ]
+                }))
+                .unwrap();
+                room::land(&mut gui, PeerRecsEvent::Lookup { seq, answer: Ok(Box::new(jobs)) });
+            }
+        }
+        gui
+    }
+
+    /// The sheet drawn at `w` × `h`, read against its view: the head's words on their rows;
+    /// the badge row's stars by the rating, their inks and presses, its words, the facts in
+    /// order and whose song it is; each row's words where they stand, in the ink its tone
+    /// gives at rest or on the cursor's slab, and its press (a muted Preview's the frame's
+    /// guard); Preview's glyph by its clip; Get it's plug-in and job word; the links' anchor
+    /// on the lit row.
+    fn drawn_from_view(gui: &mut Gui, (w, h): (u16, u16), case: &str) {
+        use super::super::bar::clip;
+        use super::{Badge, Clip, RowTone};
+        use ratatui::style::{Color, Modifier};
+        let buf = room::frame(gui, w, h);
+        let case = format!("{case} at {w}x{h}");
+        let view = super::view(gui).unwrap_or_else(|| panic!("{case}: the sheet stands"));
+        let rows = room::rows(&buf);
+        // The sheet's frame, 66 wide at 100 columns, the close on its first row.
+        let top = format!("╭{}╮", "─".repeat(64));
+        let found = rows.iter().enumerate().find_map(|(y, r)| {
+            let at = r.find(&top)?;
+            rows.get(y + 1).is_some_and(|next| next.contains("[X]")).then(|| (r[..at].chars().count() as u16, y as u16))
+        });
+        let (fx, fy) = found.unwrap_or_else(|| panic!("{case}: no sheet:\n{}", rows.join("\n")));
+        let (x0, y0, right) = (fx + 1, fy + 1, fx + 65);
+        let text = |x: u16, y: u16| -> String { (x..right).map(|x| buf[(x, y)].symbol()).collect() };
+
+        // The head, its words from the frame's second column (no cover in these states).
+        let tx = x0 + 1;
+        let text_w = usize::from(right - (tx + 4));
+        assert!(text(tx, y0).starts_with(&*clip(&view.head.title, text_w)), "{case}: the title: {:?}", text(tx, y0));
+        assert!(buf[(tx, y0)].modifier.contains(Modifier::BOLD), "{case}: the title BOLD");
+        for (dy, words) in [(1, &view.head.byline), (2, &view.head.spec)] {
+            assert!(text(tx, y0 + dy).starts_with(&*clip(words, text_w)), "{case}: {:?}", text(tx, y0 + dy));
+            if !words.is_empty() {
+                assert_eq!(buf[(tx, y0 + dy)].fg, th().dim, "{case}: {words:?} dim");
+            }
+        }
+
+        // The badge row: the stars and their words, then the facts and whose song it is.
+        let by = y0 + 3;
+        let badge = text(tx, by);
+        let mut rest = badge.as_str();
+        if let Some(v) = view.badges.rating {
+            assert!(badge.starts_with(&super::stars(Some(v))), "{case}: the stars: {badge:?}");
+            for i in 0..5u16 {
+                let full = 2 * (u32::from(i) + 1);
+                let star = Position { x: tx + i, y: by };
+                let ink = if v + 1 >= full { th().gold } else { th().dim };
+                assert_eq!(buf[star].fg, ink, "{case}: star {i}'s ink");
+                assert_eq!(gui.ui.hit(star), Some(Act::Rate(if v == full { 0 } else { full })), "{case}: star {i}");
+            }
+            let words = super::rating_words(Some(v));
+            let words = if words.is_empty() { "Rate".to_string() } else { words };
+            assert_eq!(text(tx + 6, by).split("   ").next(), Some(words.as_str()), "{case}: {badge:?}");
+            rest = &rest[rest.find(&words).map_or(0, |at| at + words.len())..];
+        }
+        for fact in &view.badges.facts {
+            let (Badge::Figures(words) | Badge::Words(words)) = fact;
+            let at = rest.find(words.as_str()).unwrap_or_else(|| panic!("{case}: {words:?} after the last in {badge:?}"));
+            rest = &rest[at + words.len()..];
+        }
+        if let Some((name, online)) = &view.badges.from {
+            let from = format!("from {name}");
+            let at = rest.find(&from).unwrap_or_else(|| panic!("{case}: {from:?} in {badge:?}"));
+            assert_eq!(rest[at..].contains("• online"), *online, "{case}: online as the view says: {badge:?}");
+        }
+
+        // The rows.
+        for (i, row) in view.rows.iter().enumerate() {
+            let y = y0 + 5 + i as u16;
+            let x = if row.action == SheetAction::Preview { x0 + 4 } else { x0 + 1 };
+            let line = text(x, y);
+            assert!(line.starts_with(&row.words), "{case}: row {i}: {line:?}");
+            let cell = &buf[(x, y)];
+            let on = view.cursor == Some(i);
+            if on {
+                assert_eq!((cell.fg, cell.bg), (th().on_accent, th().accent), "{case}: row {i} on the slab");
+                assert!(cell.modifier.contains(Modifier::BOLD), "{case}: row {i} BOLD on the slab");
+            } else {
+                let (ink, bold) = match row.tone {
+                    RowTone::Text => (Color::Reset, false),
+                    RowTone::Accent => (th().accent, false),
+                    RowTone::Lit => (th().accent, true),
+                    RowTone::Danger => (th().danger, false),
+                    RowTone::Muted => (th().dim, false),
+                };
+                assert_eq!((cell.fg, cell.modifier.contains(Modifier::BOLD)), (ink, bold), "{case}: row {i} at rest");
+                assert_ne!(cell.bg, th().accent, "{case}: row {i} off the slab");
+            }
+            let press = if row.live { Act::SheetVerb(row.action) } else { Act::Guard };
+            assert_eq!(gui.ui.hit(Position { x: x0 + 2, y }), Some(press), "{case}: row {i}'s press");
+            if let Some(clip) = row.lead {
+                let (glyph, ink) = match clip {
+                    Clip::Muted => (super::super::forward_glyph(), th().dim),
+                    Clip::Busy => (crate::kit::theme::busy_glyph(), th().gold),
+                    Clip::Playing => (super::super::bar::play_glyphs(false).1, th().accent),
+                    Clip::Idle | Clip::Paused => (super::super::forward_glyph(), th().accent),
+                };
+                assert!(text(x0 + 1, y).starts_with(glyph), "{case}: Preview's glyph for {clip:?}: {:?}", text(x0 + 1, y));
+                if !on {
+                    assert_eq!(buf[(x0 + 1, y)].fg, ink, "{case}: Preview's glyph's ink for {clip:?}");
+                }
+            }
+            if let Some(name) = &row.plugin {
+                let after = &line[row.words.len()..];
+                assert!(after.trim_start().starts_with(name.as_str()), "{case}: row {i}'s plug-in: {line:?}");
+            }
+            if let Some((word, mark)) = &row.job {
+                assert!(line.trim_end().ends_with(word.as_str()), "{case}: row {i}'s job word: {line:?}");
+                let at = right - 1 - crate::kit::width(word) as u16;
+                if !on {
+                    assert_eq!(Some(buf[(at, y)].fg), super::super::keep::mark_style(*mark).fg, "{case}: {word:?}'s ink");
+                }
+            }
+            if row.tone == RowTone::Lit {
+                assert_eq!(gui.discover.links.anchor.map(|(_, at, _)| at), Some(y), "{case}: the list hangs from row {i}");
+            }
+        }
+    }
+
+    /// The sheet and its lead form draw in cells from their view as before (a guard): in each
+    /// state at 100 × 30 and at the 100 × 24 floor, the head's words on their rows, the badge
+    /// row, each row's words where they stood in the ink their tone and the cursor give,
+    /// Preview's glyph, Get it's plug-in and job word, and each row's press. It pins the cells'
+    /// drawing to the view, so the terminal draws what the egui face is handed; the faces
+    /// wording the sheet apart, or the cells losing an ink in the move to the view, fail it.
+    #[test]
+    fn the_sheet_and_its_layers_draw_in_cells_from_their_views_as_before() {
+        use super::RowTone;
+        let _en = room::english();
+        let sizes = [(100, 30), (100, 24)];
+        let own = || {
+            let mut gui = files_gui();
+            if let Some(Entry::Track { track, .. }) = gui.app.files.entries.get_mut(0) {
+                track.metadata.has_lyrics = true;
+            }
+            gui.act(Act::More(Tab::Files, 0));
+            gui.act(Act::Rate(9));
+            gui
+        };
+        let queue = || {
+            let mut gui = session_gui();
+            gui.app.queue.items = vec![queued("q/a.flac", "First"), queued("q/b.flac", "Second")];
+            gui.act(Act::QueueMore(1));
+            gui
+        };
+        let connected = || {
+            let mut gui = crate::gui::keep::tests::canvas_gui(&crate::gui::keep::tests::canvas_jobs());
+            draw(&mut gui);
+            gui.act(Act::Disc(crate::gui::discover::DiscAct::More(2)));
+            draw(&mut gui);
+            gui
+        };
+        let clip = |phase| {
+            let mut gui = lead_room();
+            gui.act(Act::Peer(PeerAct::Slot(2)));
+            let ticket = room::resolve(&mut gui).expect("the clip plays");
+            room::sounding(&mut gui, ticket, phase, 3.0);
+            gui.pending.clear();
+            open_on(&mut gui, 2);
+            gui
+        };
+        for size in sizes {
+            let mut gui = own();
+            drawn_from_view(&mut gui, size, "an own song");
+            for _ in 0..3 {
+                key(&mut gui, KeyCode::Down);
+            }
+            drawn_from_view(&mut gui, size, "an own song, the cursor on Add to playlist");
+
+            let mut gui = queue();
+            drawn_from_view(&mut gui, size, "a queue item");
+            for _ in 0..5 {
+                key(&mut gui, KeyCode::Down);
+            }
+            drawn_from_view(&mut gui, size, "a queue item, the cursor on Remove");
+
+            let mut gui = connected();
+            drawn_from_view(&mut gui, size, "a connected server's song");
+            for _ in 0..3 {
+                key(&mut gui, KeyCode::Down);
+            }
+            drawn_from_view(&mut gui, size, "a connected server's song, the cursor on Keep a copy");
+            for _ in 0..2 {
+                key(&mut gui, KeyCode::Down);
+            }
+            key(&mut gui, KeyCode::Enter);
+            drawn_from_view(&mut gui, size, "a connected server's song, Open elsewhere's list hanging");
+
+            let mut gui = lead_sheet(LONG_EXPOSURE);
+            drawn_from_view(&mut gui, size, "a lead, idle");
+            lead_key(&mut gui, KeyCode::Up);
+            drawn_from_view(&mut gui, size, "a lead, the cursor on Preview");
+
+            let mut gui = lead_room();
+            gui.act(Act::Peer(PeerAct::Slot(ARCADE_RAIN)));
+            no_preview(&mut gui);
+            open_on(&mut gui, ARCADE_RAIN);
+            drawn_from_view(&mut gui, size, "a lead, muted");
+
+            let mut gui = clip(crate::player::AsidePhase::Playing);
+            drawn_from_view(&mut gui, size, "a lead, playing");
+            lead_key(&mut gui, KeyCode::Up);
+            drawn_from_view(&mut gui, size, "a lead, playing, the cursor on Preview");
+
+            let mut gui = two_get_its();
+            let view = super::view(&gui).expect("the lead's sheet stands");
+            let jobs = view.rows.iter().filter(|row| row.job.is_some() && row.plugin.is_some()).count();
+            assert_eq!(jobs, 2, "two Get it rows, each its plug-in and its job: {:?}", view.rows);
+            assert!(view.rows.iter().any(|row| row.tone == RowTone::Accent));
+            drawn_from_view(&mut gui, size, "a lead, two Get it rows with jobs");
+            lead_key(&mut gui, KeyCode::Down);
+            drawn_from_view(&mut gui, size, "a lead, two Get it rows, the cursor on the second");
+        }
     }
 }
