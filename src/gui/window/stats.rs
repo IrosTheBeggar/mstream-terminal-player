@@ -4,20 +4,40 @@
 //! without a profiler: how long the window took to put its first frame on
 //! the GPU and what each stage of the startup before it cost (the faces
 //! found, the GPU's adapter and device, the pipelines, the first draw), how
-//! many frames it drew and how many of those changed no cell,
+//! many frames it drew and how many of those presented nothing,
 //! and the spread of three timings — the backend's flush (where
 //! ratatui-wgpu shapes the dirty rows, encodes and presents), the loop's
 //! whole `frame` half (the tick, the render into the buffer and that
 //! flush), and the whole redraw the window handles (the frame plus the
 //! script's step and any dump).
 //!
-//! The counting lives in [`Counted`], a pass-through backend the window
-//! always draws through: ratatui hands a backend only the cells that
-//! differ from the last frame, so the cells it is handed say whether a
-//! frame changed anything, which nothing else outside ratatui-wgpu can.
-//! It costs a counter per changed cell. The timings cost clock reads, so
-//! without the lever there are none: no flush is timed and no redraw is
-//! clocked (`Counted::new` is told, and the window holds no [`Stats`]).
+//! A frame presents when it changed a cell, when it painted egui, or when
+//! it made a present that was owed. The cells are counted in [`Counted`],
+//! a pass-through backend the window always draws through: ratatui hands a
+//! backend only the cells that differ from the last frame, so the cells it
+//! is handed say whether a frame changed any, which nothing else outside
+//! ratatui-wgpu can. It costs a counter per changed cell. egui hands the
+//! backend no cell: the panel's and the chrome's passes leave their cells
+//! blank and are painted over them by the post-processor, which presents
+//! for a new pass though no cell changed (covers.rs, `needs_update`). So
+//! the window also tells the lever whether the frame painted egui
+//! (`Board::panel_painted`, the same test that shows a window made hidden),
+//! save a frame that retried a present the surface had refused and was
+//! refused again: it painted egui, and presented nothing
+//! ([`painted_presented`]). Before egui was counted (December 2026) the
+//! fields that hang on a present (`first_present_ms`,
+//! `first_visible_present_ms`, `frames_unchanged`, `present_flush_ms`)
+//! meant "changed a cell": a screen drawn by egui alone read as unchanged
+//! frames, and its first present waited for the first frame that changed
+//! a cell, however late that came; reports from before then are read that
+//! way. A frame that presents only for a cover (one landing or moving on a
+//! still screen with no egui on it) still counts as unchanged; the covers'
+//! own `processed` counts every present.
+//!
+//! The timings cost clock reads, and asking the board costs its locks, so
+//! without the lever there are none: no flush is timed, no redraw is
+//! clocked and the board is not asked (`Counted::new` is told, and the
+//! window holds no [`Stats`]).
 
 use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
@@ -141,26 +161,36 @@ pub(super) struct Stats {
     path: PathBuf,
     /// `window::run`'s entry: the clock every "since" here is read on.
     started: Instant,
-    /// The first frame that handed the backend any cell, which is the
-    /// first that drew to the GPU and asked for a present.
+    /// The first frame that presented (`first_present_ms`): it handed the
+    /// backend a cell or painted egui, and so drew to the GPU and asked
+    /// for a present.
     first_present: Option<Duration>,
-    /// The first such frame after the window came into view: on macOS the
-    /// very first present finds the window occluded and is dropped, so
-    /// this is when the player could first be seen. On Windows the window
-    /// is shown by its first present, and that present is this one.
+    /// The first such frame after the window came into view
+    /// (`first_visible_present_ms`): on macOS the very first present finds
+    /// the window occluded and is dropped, so this is when the player could
+    /// first be seen. On Windows the window is shown by its first present,
+    /// and that present is this one.
     first_visible: Option<Duration>,
-    /// The last frame that handed the backend a cell.
+    /// The last frame that presented.
     last_present: Option<Duration>,
     /// The window has said it is in view, and no present since.
     visible_pending: bool,
+    /// Every frame half the window ran, skipped draws among them.
     frames: u64,
+    /// Frames that presented nothing (`frames_unchanged`): no cell
+    /// changed, no egui painted but to retry a present the surface
+    /// refused again ([`painted_presented`]), no owed present made. The
+    /// skipped are among them.
     unchanged: u64,
     /// Frames whose face skipped the draw: nothing new, nothing owed.
     skipped: u64,
+    /// Cells handed to the backend (`cells_drawn`); egui's paint is none.
     cells: u64,
     flush_ms: Vec<f64>,
-    /// Flushes of frames that changed something: the ones that encode and
-    /// present, where the GPU's cost shows.
+    /// Flushes of frames that presented: the ones that encode and
+    /// present, where the GPU's cost shows. A frame of egui alone is among
+    /// them, though its flush shapes no row: its paint is encoded there
+    /// too, by the post-processor.
     present_flush_ms: Vec<f64>,
     frame_ms: Vec<f64>,
     redraw_ms: Vec<f64>,
@@ -232,15 +262,18 @@ impl Stats {
         self.skipped += 1;
     }
 
-    /// One frame: the cells it drew, whether its flush made a present that
-    /// was owed (one that changed no cell, but put the screen up again),
-    /// its flush, the frame half's time.
-    pub(super) fn frame(&mut self, cells: u64, repaid: bool, flush: Duration, frame: Duration) {
+    /// One frame: the cells it drew, whether its egui paint presented (the
+    /// panel or the chrome, which present though they hand the backend no
+    /// cell; [`painted_presented`] says, not the board alone), whether its
+    /// flush made a present that was owed (one that changed nothing, but
+    /// put the screen up again), its flush, the frame half's time. Any of
+    /// the three is a present.
+    pub(super) fn frame(&mut self, cells: u64, painted: bool, repaid: bool, flush: Duration, frame: Duration) {
         self.frames += 1;
         self.cells += cells;
         self.flush_ms.push(ms(flush));
         self.frame_ms.push(ms(frame));
-        if cells == 0 && !repaid {
+        if cells == 0 && !painted && !repaid {
             self.unchanged += 1;
             return;
         }
@@ -328,6 +361,16 @@ impl Lap {
     }
 }
 
+/// Whether a frame's egui paint presented, as the lever counts it. A
+/// present the surface refuses (a window occluded on macOS, a surface
+/// lost) stays owed, and every frame drawn to retry it paints egui whole
+/// again: one that came in owing and still owes presented nothing. The
+/// frame that first asked for it did ask, as a frame of cells does, and
+/// the retry that goes through is the owed present made.
+pub(super) fn painted_presented(painted: bool, owed: bool, still_owed: bool) -> bool {
+    painted && !(owed && still_owed)
+}
+
 fn ms(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
 }
@@ -391,13 +434,13 @@ mod tests {
     #[test]
     fn a_window_shown_by_its_present_is_seen_at_that_present() {
         let mut stats = Stats::new(PathBuf::new());
-        stats.frame(0, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(0, false, false, Duration::ZERO, Duration::ZERO);
         assert_eq!(stats.first_present, None);
-        stats.frame(3000, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(3000, false, false, Duration::ZERO, Duration::ZERO);
         stats.seen_as_presented();
         assert!(stats.first_visible.is_some());
         assert_eq!(stats.first_visible, stats.first_present);
-        stats.frame(3000, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(3000, false, false, Duration::ZERO, Duration::ZERO);
         assert_eq!(stats.first_visible, stats.first_present);
     }
 
@@ -407,16 +450,16 @@ mod tests {
     #[test]
     fn a_window_coming_into_view_is_seen_at_the_next_present() {
         let mut stats = Stats::new(PathBuf::new());
-        stats.frame(3000, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(3000, false, false, Duration::ZERO, Duration::ZERO);
         stats.visible();
-        stats.frame(0, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(0, false, false, Duration::ZERO, Duration::ZERO);
         assert_eq!(stats.first_visible, None);
-        stats.frame(3000, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(3000, false, false, Duration::ZERO, Duration::ZERO);
         assert!(stats.first_visible.is_some_and(|seen| Some(seen) >= stats.first_present));
         // Shown with nothing presented yet: the first present is the one.
         let mut stats = Stats::new(PathBuf::new());
         stats.seen_as_presented();
-        stats.frame(3000, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(3000, false, false, Duration::ZERO, Duration::ZERO);
         assert_eq!(stats.first_visible, stats.first_present);
     }
 
@@ -427,15 +470,103 @@ mod tests {
     #[test]
     fn an_owed_present_is_a_present() {
         let mut stats = Stats::new(PathBuf::new());
-        stats.frame(3000, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(3000, false, false, Duration::ZERO, Duration::ZERO);
         let first = stats.first_present;
         stats.visible();
-        stats.frame(0, false, Duration::ZERO, Duration::ZERO);
+        stats.frame(0, false, false, Duration::ZERO, Duration::ZERO);
         assert_eq!(stats.first_visible, None);
         assert_eq!(stats.unchanged, 1);
-        stats.frame(0, true, Duration::ZERO, Duration::ZERO);
+        stats.frame(0, false, true, Duration::ZERO, Duration::ZERO);
         assert!(stats.first_visible.is_some_and(|seen| Some(seen) >= first));
         assert_eq!((stats.unchanged, stats.present_flush_ms.len()), (1, 2));
         assert_eq!(stats.first_present, first);
+    }
+
+    /// A screen drawn by egui alone (the setup wizard, a Library room in
+    /// egui) hands the backend no cell, and its first frame is still the
+    /// first present: the one a window made hidden is shown by and first
+    /// seen at, whose frame half is the startup's first draw.
+    #[test]
+    fn a_first_frame_of_egui_alone_is_the_first_present() {
+        let mut stats = Stats::new(PathBuf::new());
+        stats.frame(0, true, false, Duration::ZERO, Duration::from_millis(9));
+        assert!(stats.first_present.is_some());
+        assert_eq!(stats.last_present, stats.first_present);
+        stats.seen_as_presented();
+        assert_eq!(stats.first_visible, stats.first_present);
+        assert_eq!((stats.cells, stats.unchanged, stats.present_flush_ms.len()), (0, 0, 1));
+        assert_eq!(stats.stages.last().map(|(name, _)| name.as_str()), Some("first_draw"));
+    }
+
+    /// A frame that painted egui and changed no cell presented (a hover's
+    /// fade on the panel): it is not unchanged, its flush is a present's,
+    /// and a window that came into view is first seen at it. A frame that
+    /// painted nothing and owed nothing still is unchanged.
+    #[test]
+    fn a_frame_of_egui_alone_is_not_unchanged() {
+        let mut stats = Stats::new(PathBuf::new());
+        stats.frame(3000, false, false, Duration::ZERO, Duration::ZERO);
+        let first = stats.first_present;
+        stats.visible();
+        stats.frame(0, true, false, Duration::ZERO, Duration::ZERO);
+        assert_eq!((stats.frames, stats.unchanged, stats.present_flush_ms.len()), (2, 0, 2));
+        assert!(stats.first_visible.is_some_and(|seen| Some(seen) >= first));
+        assert_eq!(stats.last_present, stats.first_visible);
+        assert_eq!(stats.first_present, first);
+        stats.frame(0, false, false, Duration::ZERO, Duration::ZERO);
+        assert_eq!((stats.unchanged, stats.present_flush_ms.len()), (1, 2));
+    }
+
+    /// A face that skipped its draw ran no pass, so with egui on screen the
+    /// board says the frame painted none (`Board::end_frame`): the skip
+    /// counts as skipped and unchanged, and presented nothing, as the
+    /// window tells the lever of it.
+    #[test]
+    fn a_skipped_frame_with_egui_on_screen_is_skipped() {
+        use ratatui::layout::Rect;
+        use super::super::covers::Board;
+        use super::super::panel::Paint;
+        let board = Board::default();
+        let grid = Rect::new(0, 0, 100, 30);
+        let mut stats = Stats::new(PathBuf::new());
+        board.begin_frame();
+        board.panel_drawn(grid, Paint::default());
+        board.chrome_drawn(grid, Paint::default());
+        board.end_frame(true);
+        stats.frame(0, board.panel_painted(), false, Duration::ZERO, Duration::ZERO);
+        board.begin_frame();
+        board.end_frame(false);
+        stats.skipped();
+        stats.frame(0, board.panel_painted(), false, Duration::ZERO, Duration::ZERO);
+        assert_eq!((stats.frames, stats.skipped, stats.unchanged), (2, 1, 1));
+        assert_eq!(stats.present_flush_ms.len(), 1);
+    }
+
+    /// A present the surface refuses stays owed, and each frame drawn to
+    /// retry it paints egui again (a window occluded on macOS, about ten
+    /// a second): those retries presented nothing and are unchanged. The
+    /// frame that asked first is the first present, and the retry that
+    /// goes through is one more, counted once.
+    #[test]
+    fn a_retry_of_a_refused_present_is_unchanged() {
+        let mut stats = Stats::new(PathBuf::new());
+        let frame = |stats: &mut Stats, owed: bool, still_owed: bool| {
+            let painted = painted_presented(true, owed, still_owed);
+            stats.frame(0, painted, owed && !still_owed, Duration::ZERO, Duration::ZERO);
+        };
+        frame(&mut stats, false, true);
+        let first = stats.first_present;
+        assert!(first.is_some());
+        for _ in 0..3 {
+            frame(&mut stats, true, true);
+        }
+        assert_eq!((stats.frames, stats.unchanged, stats.present_flush_ms.len()), (4, 3, 1));
+        assert_eq!(stats.last_present, first);
+        frame(&mut stats, true, false);
+        assert_eq!((stats.frames, stats.unchanged, stats.present_flush_ms.len()), (5, 3, 2));
+        assert_eq!(stats.first_present, first);
+        // A frame painted with nothing owed presents, as before.
+        assert!(painted_presented(true, false, false));
+        assert!(!painted_presented(false, false, false));
     }
 }
