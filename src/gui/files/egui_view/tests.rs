@@ -148,8 +148,9 @@ fn door() -> SpotWords {
 
 /// A text a pass drew: its words, where, its first run's face and ink and
 /// every run's ink, where its line's own letters stand on their baseline,
-/// whether it was cut, the words of its underlined runs, and where its ink
-/// fell.
+/// whether it was cut and the width it was cut at (the whole point egui
+/// rounded the asked width to), the words of its underlined runs, and where
+/// its ink fell.
 #[derive(Clone, Debug)]
 struct Drawn {
     words: String,
@@ -159,6 +160,7 @@ struct Drawn {
     inks: Vec<Color32>,
     baseline: f32,
     cut: bool,
+    wrap: f32,
     underlined: Vec<String>,
     inked: egui::Rect,
 }
@@ -200,6 +202,7 @@ impl Shot {
                         inks: job.sections.iter().map(|s| s.format.color).collect(),
                         baseline: t.pos.y + row.pos.y + glyph.pos.y,
                         cut: t.galley.elided,
+                        wrap: job.wrap.max_width,
                         underlined: under.map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_string()).collect(),
                         inked: t.galley.mesh_bounds.translate(t.pos.to_vec2()),
                     })
@@ -1325,8 +1328,9 @@ fn rows_stand_20_pt_from_the_head_and_end_bar_room_short_always() {
 /// cuts, so names stand cut alike down the list, and a track of over 100
 /// minutes cuts its own a little sooner. Guards a length off the name's
 /// baseline, a name run under its length, a name half a point into its
-/// room where the figures leave it a fraction, and the cells' glyph for the
-/// playing mark.
+/// room where the figures leave it a fraction (by the width it is cut at,
+/// so in any face, though the extra point adds no letter in some), and the
+/// cells' glyph for the playing mark.
 #[test]
 fn a_row_wears_its_lead_name_and_length_by_its_kind() {
     let _en = in_locale("en");
@@ -1369,9 +1373,12 @@ fn a_row_wears_its_lead_name_and_length_by_its_kind() {
     for (name, length) in names.iter().zip(["4:12", "123:45"]) {
         let room = ROWS_END - 8.0 - figures(length).max(figures("99:59")) - 8.0 - name_at;
         let drawn = shot.text(name);
-        // egui cuts at whole points, the nearest to the width it is asked.
+        // egui cuts at whole points, the nearest to the width it is asked:
+        // the name is asked the whole points under its room, whatever the
+        // face makes of the extra point.
         let cut = rig.measure(|ui| studio::cut_width(ui, name, body(13.0), room.floor()));
         assert!(drawn.cut && near(drawn.rect.width(), cut), "beside {length}: cut to the whole points of {room}: {drawn:?}");
+        assert!(near(drawn.wrap, room.floor()), "beside {length}: cut at {}, the whole points under {room}", drawn.wrap);
         let figures_at = shot.text(length);
         assert!(drawn.rect.max.x <= figures_at.rect.min.x - 8.0 + 0.01, "beside {length}: 8 before it: {drawn:?} {figures_at:?}");
         ends.push(name_at + room);
