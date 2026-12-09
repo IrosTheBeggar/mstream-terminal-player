@@ -11,11 +11,12 @@
 //!   owns; and any cells overlay that touches the region (a modal, the
 //!   cells' server menu, a tooltip) stands the whole layer down.
 //! - the CHROME layer: the GUI's own top strip, transport bar and Library
-//!   frame, and their popups (src/gui/chrome.rs), whose screen is the whole
-//!   window, so a popup goes anywhere. Its one pass runs at the very end of
-//!   the face's draw ([`Panel::show_chrome`]), once the cells have registered
-//!   all that stands over it; it stays painted under the cells' overlays,
-//!   each part cut around those the cells stacked over it ([`Part`]).
+//!   frame with Files' room in it, and their popups (src/gui/chrome.rs),
+//!   whose screen is the whole window, so a popup goes anywhere. Its one
+//!   pass runs at the very end of the face's draw ([`Panel::show_chrome`]),
+//!   once the cells have registered all that stands over it; it stays
+//!   painted under the cells' overlays, each part cut around those the cells
+//!   stacked over it ([`Part`]).
 //!
 //! Three hands meet here, all on the window's thread:
 //!
@@ -132,6 +133,14 @@ pub(crate) struct Cells {
 }
 
 impl Cells {
+    /// The cells of `grid` at the window's opening scale, 8 by 16 points,
+    /// one pixel a point: what a slot lays out by where no panel stands (the
+    /// headless tests, whose chrome keeps that size at every scale).
+    pub(crate) fn opening(grid: Rect) -> Cells {
+        let size = egui::vec2(f32::from(grid.width) * 8.0, f32::from(grid.height) * 16.0);
+        Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, size), grid, ppp: 1.0 }
+    }
+
     /// A cell's size in points.
     pub(crate) fn cell(&self) -> egui::Vec2 {
         egui::vec2(
@@ -177,6 +186,18 @@ impl Cells {
         let px = |v: f32| v * ppp + NOISE;
         cell_at(pos2(px(at.x), px(at.y)), self.points * ppp, self.grid)
     }
+}
+
+/// Where the cells of `grid` stand in the chrome's points for a window
+/// `size` pixels big at `ppp` pixels a point: the whole window is the grid.
+/// None with no size or no grid, where no pass runs. [`Panel::show_chrome`]
+/// hands its pass these, and [`Panel::cells`] the same before it runs.
+fn window_cells(size: winit::dpi::PhysicalSize<u32>, ppp: f32, grid: Rect) -> Option<Cells> {
+    if size.width == 0 || size.height == 0 || grid.width == 0 || grid.height == 0 {
+        return None;
+    }
+    let px = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.width as f32, size.height as f32));
+    Some(Cells { points: egui::Rect::from_min_max(px.min / ppp, px.max / ppp), grid, ppp })
 }
 
 /// Where the chrome takes the pointer, from its pass until the next, in
@@ -353,6 +374,19 @@ impl Panel {
         let live = self.lock();
         let size = live.window.as_ref().map(|window| window.inner_size());
         live.page.state.is_some() && size.is_some_and(|size| size.width > 0 && size.height > 0)
+    }
+
+    /// The chrome's [`Cells`] for a pass over `grid` now, before it runs:
+    /// for a face that lays out in points at its place in the cells' order
+    /// (Files' rows, windowed by whole rows of points), so the cells and the
+    /// pass agree. It takes the lock once, so never inside a pass, which
+    /// holds it. None before a window, or with no size, where no pass runs
+    /// either.
+    pub(crate) fn cells(&self, grid: Rect) -> Option<Cells> {
+        let live = self.lock();
+        let window = live.window.as_ref()?;
+        let ppp = window.scale_factor() as f32 * live.chrome.ctx.zoom_factor();
+        window_cells(window.inner_size(), ppp, grid)
     }
 
     /// One of winit's events that is not the pointer's — the modifiers,
@@ -536,12 +570,9 @@ impl Panel {
         }
         let (Some(state), Some(window)) = (chrome.state.as_mut(), window.clone()) else { return None };
         let size = window.inner_size();
-        if size.width == 0 || size.height == 0 || grid.width == 0 || grid.height == 0 {
-            return None;
-        }
-        let px = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.width as f32, size.height as f32));
         let ppp = window.scale_factor() as f32 * chrome.ctx.zoom_factor();
-        let cells = Cells { points: egui::Rect::from_min_max(px.min / ppp, px.max / ppp), grid, ppp };
+        let cells = window_cells(size, ppp, grid)?;
+        let px = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.width as f32, size.height as f32));
         let mut input = state.take_egui_input(&window);
         input.screen_rect = Some(cells.points);
         if !chrome_on {
@@ -1970,6 +2001,54 @@ mod tests {
         assert_eq!(holds, Holds::default());
     }
 
+    /// Files' room drawn by egui scrolls under the wheel as the cells' Files
+    /// did. A notch over its line one, its line two or its rows lands on
+    /// cells the chrome claims for both presses, and is the grid's there,
+    /// never egui's; the GUI moves the list a row a notch, and the room's
+    /// slot windows the list from there, for the face keeps no scroll of its
+    /// own. A notch back brings it back. Under a song's sheet the wheel moves
+    /// nothing. Read by egui, the wheel would scroll a copy of the list the
+    /// model never saw, and the keys and the face would part.
+    #[test]
+    fn the_wheel_scrolls_files_a_row_a_notch_and_never_reaches_egui() {
+        use crate::api::types::{Track, TrackMetadata};
+        use crate::gui::middle::tests::{draw_at, frame_gui};
+        use crate::gui::{Act, Gui};
+        use crate::tui::app::{Entry, Tab};
+        let _en = crate::setup::tests::in_locale("en");
+        let song = |i: usize| {
+            let (label, metadata) = (format!("Song {i:02}"), TrackMetadata::default());
+            Entry::Track { label, track: Box::new(Track { filepath: format!("music/{i:02}.mp3"), metadata }) }
+        };
+        let mut gui = frame_gui(3);
+        gui.app.files.set((0..40).map(song).collect());
+        draw_at(&mut gui, 100, 30);
+        let first = |gui: &Gui| gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()).and_then(|slot| slot.window).map(|(first, _)| first);
+        assert_eq!(first(&gui), Some(0));
+        // Line one, line two and a row, at 100×30.
+        let cells = [(Position { x: 30, y: 2 }, "line one"), (Position { x: 30, y: 4 }, "line two"), (Position { x: 30, y: 12 }, "a row")];
+        for (k, (cell, what)) in cells.into_iter().enumerate() {
+            let claims = gui.chrome.claims.clone();
+            assert!(claims.holds(cell) && claims.holds_context(cell), "{what}: the chrome's for both presses");
+            let seat = Seat { context: true, ..seat(false, true) };
+            for raw in [Raw::Wheel(Wheel::Lines(-1.0)), Raw::Wheel(Wheel::Pixels(-12.0))] {
+                let out = route_both(&raw, seat, &mut Holds::default());
+                assert!(!out.ours && out.chrome.is_empty(), "{what}: {raw:?} is the grid's: {out:?}");
+            }
+            gui.wheel(cell, 1);
+            draw_at(&mut gui, 100, 30);
+            assert_eq!(first(&gui), Some(k + 1), "{what}: a row a notch");
+        }
+        gui.wheel(Position { x: 30, y: 12 }, -1);
+        draw_at(&mut gui, 100, 30);
+        assert_eq!(first(&gui), Some(2), "a notch back");
+        gui.act(Act::More(Tab::Files, 3));
+        assert!(gui.actions.sheet.is_some(), "a song's sheet");
+        gui.wheel(Position { x: 30, y: 12 }, 1);
+        draw_at(&mut gui, 100, 30);
+        assert_eq!(first(&gui), Some(2), "nothing moves under the sheet");
+    }
+
     /// On a cell it claims for a primary press alone the chrome takes neither
     /// a secondary or middle press nor the wheel: they go where they went
     /// before. While a popup holds the pointer the page hears none of them,
@@ -2208,6 +2287,48 @@ mod tests {
         let hole = odd.hole(Rect::new(3, 5, 7, 2));
         assert!(hole.contains_rect(row), "{hole:?} round {row:?}");
         assert_eq!(cells.under(pos2(17.0, 33.0)), Position { x: 2, y: 2 });
+    }
+
+    /// The chrome's cells asked for before its pass are the pass's own: for
+    /// a window 800 by 480 points at 100, 125, 200 and 300 %, and an odd one
+    /// of 1003 by 487 pixels at 125 % over 101 by 26 cells (802.4 by 389.6
+    /// points, no whole number of points a cell), [`window_cells`] is the
+    /// arithmetic the pass held them by; none with no size or no grid; and
+    /// where no panel stands a slot lays out on the opening's 8 by 16 points
+    /// a cell, a window's at 100 %. A slot that windowed Files' rows on other
+    /// cells than the pass drew them on would draw a row short, or one past
+    /// the bar.
+    #[test]
+    fn the_chromes_cells_before_its_pass_are_the_passes_own() {
+        use winit::dpi::PhysicalSize;
+        // The pass's arithmetic, as show_chrome held it.
+        let passes = |w: u32, h: u32, ppp: f32, grid: Rect| {
+            let px = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, h as f32));
+            Cells { points: egui::Rect::from_min_max(px.min / ppp, px.max / ppp), grid, ppp }
+        };
+        let grid = Rect::new(0, 0, 100, 30);
+        for ppp in [1.0_f32, 1.25, 2.0, 3.0] {
+            let (w, h) = ((800.0 * ppp) as u32, (480.0 * ppp) as u32);
+            let cells = window_cells(PhysicalSize::new(w, h), ppp, grid).expect("a window");
+            assert_eq!(cells, passes(w, h, ppp, grid), "800×480 at {ppp}");
+            assert_eq!(cells.cell(), egui::vec2(8.0, 16.0), "at {ppp}: 8 by 16 points a cell");
+        }
+        let odd = Rect::new(0, 0, 101, 26);
+        let cells = window_cells(PhysicalSize::new(1003, 487), 1.25, odd).expect("a window");
+        assert_eq!(cells, passes(1003, 487, 1.25, odd));
+        assert!((cells.points.width() - 802.4).abs() < 1e-3 && (cells.points.height() - 389.6).abs() < 1e-3, "{cells:?}");
+        assert!((cells.cell().y - 14.98).abs() < 0.01, "no whole number of points a cell: {:?}", cells.cell());
+        let none = [
+            (PhysicalSize::new(0, 480), grid),
+            (PhysicalSize::new(800, 0), grid),
+            (PhysicalSize::new(800, 480), Rect::new(0, 0, 0, 30)),
+            (PhysicalSize::new(800, 480), Rect::new(0, 0, 100, 0)),
+        ];
+        for (size, grid) in none {
+            assert_eq!(window_cells(size, 1.0, grid), None, "{size:?} over {grid:?}");
+        }
+        assert_eq!(Some(Cells::opening(grid)), window_cells(PhysicalSize::new(800, 480), 1.0, grid), "the opening's: a window's at 100 %");
+        assert_eq!(Cells::opening(odd).cell(), egui::vec2(8.0, 16.0), "8 by 16 points a cell, whatever the grid");
     }
 
     /// Two contexts' faces, and a page's set again, borrow one copy of

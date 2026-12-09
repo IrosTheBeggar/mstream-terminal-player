@@ -10,10 +10,12 @@ use super::*;
 use crate::gui::window::panel::{STRONG, fonts_for_titles};
 use crate::setup::tests::in_locale;
 
-/// The parts of a 100×30 window with the queue open and a pick's banner up.
+/// The parts of a 100×30 window with the queue open and a pick's banner up,
+/// over a room the cells draw (Files' face has tests of its own).
 const PARTS: Parts = Parts {
     nav: Rect { x: 0, y: 1, width: 17, height: 24 },
     banner: Some(Rect { x: 17, y: 1, width: 47, height: 1 }),
+    room: None,
     queue: Some(Rect { x: 66, y: 1, width: 34, height: 24 }),
 };
 
@@ -59,7 +61,7 @@ impl Rig {
     fn pass(&self, events: Vec<Event>) -> Shot {
         let pal = Pal::now();
         let lines = nav::Lines { lines: Vec::new(), rule: 2..25 };
-        let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), queue: None, key_hints: self.key_hints };
+        let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), room: None, queue: None, key_hints: self.key_hints };
         let cx = FrameCtx {
             cells: self.cells,
             live: &self.live,

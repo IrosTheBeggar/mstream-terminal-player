@@ -349,17 +349,19 @@ impl Rig {
         self.measure(|ui| studio::width_of(ui, s, font.clone()))
     }
 
-    /// Where a line of the UI face `size` points stands on its baseline,
-    /// centred on `mid`.
-    fn baseline(&self, mid: f32, size: f32) -> f32 {
-        mid + self.measure(|ui| studio::centred_baseline(ui, size))
-    }
-
-    /// The same with its capitals centred on `mid`, on an item's 16-point
-    /// line, as an item's lines stand.
+    /// Where a line of the UI face `size` points stands on its baseline with
+    /// its capitals centred on `mid`, on an item's 16-point line, as an
+    /// item's lines stand.
     fn capitals(&self, mid: f32, size: f32) -> f32 {
         let line = Rangef::new(mid - 8.0, mid + 8.0);
         self.measure(|ui| studio::caps_mid(ui, line, &body(size)) + studio::centred_baseline(ui, size))
+    }
+
+    /// The baseline of the room's line one beside the head: 13-point words
+    /// by their capitals on the head's band, 28 to 48, as Files stands them.
+    fn room_line_one(&self) -> f32 {
+        let band = Rangef::new(28.0, 48.0);
+        self.measure(|ui| studio::caps_mid(ui, band, &body(13.0)) + studio::centred_baseline(ui, 13.0))
     }
 }
 
@@ -443,10 +445,14 @@ fn head_words(count: usize, total: &str) -> (String, String) {
 /// title as it measures, dim, its target as wide as its word, and a press on
 /// it clears; under the pointer its word is in the text colour, with the
 /// hand, and after the dwell its tooltip hangs under it. The count ends at
-/// the panel's right, on `clear`'s baseline, and gives way to it in points:
-/// the length goes where the two would come within 16 points, then the
-/// count, so nothing of it is ever nearer, at any width of the panel. The
-/// cells count letters, and their `clear` runs into a title of wide ones.
+/// the panel's right and gives way to `clear` in points: the length goes
+/// where the two would come within 16 points, then the count, so nothing of
+/// it is ever nearer, at any width of the panel. `clear` and the count stand
+/// on one baseline, the one the room's line one has beside them (13-point
+/// words by their capitals on the head's band), and the title is centred
+/// where `clear` is. The cells count letters, and their `clear` runs into a
+/// title of wide ones; on the band's middle the head stood off the room's
+/// line one, as far as a point and a half, under or over it by the face.
 #[test]
 fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() {
     let Some(locale) = in_own_process(&LOCALES) else { return };
@@ -470,9 +476,19 @@ fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() 
     }
     let shot = rig.pass(&mut gui, Vec::new());
     let (head, words) = (shot.text(&title), shot.text(&clear));
+    let on = rig.room_line_one();
+    // Where `clear`'s line stands on its baseline: its Latin letters', or
+    // in a word with none, where the kit stands a line of the UI face
+    // centred as it is (egui stands a kana or a hanzi on its own face's
+    // baseline, higher).
+    let centred = rig.measure(|ui| studio::centred_baseline(ui, 12.5));
+    let line_of = |d: &Drawn| if d.words.chars().any(|c| c.is_ascii_alphanumeric()) { d.baseline } else { d.rect.center().y + centred };
     assert_eq!((head.font.clone(), head.ink), (strong(studio::LABEL_SIZE), pal.dim), "{locale}: the title in small capitals");
-    assert!(near(head.rect.min.x, LEFT) && near(head.rect.center().y, 38.0), "{locale}: at the panel's left: {:?}", head.rect);
+    assert!(near(head.rect.min.x, LEFT), "{locale}: at the panel's left: {:?}", head.rect);
+    let with_clear = near(head.rect.center().y, words.rect.center().y);
+    assert!(with_clear, "{locale}: centred where clear is: {:?} and {:?}", head.rect, words.rect);
     assert_eq!((words.font.clone(), words.ink), (body(12.5), pal.dim), "{locale}: clear");
+    assert!(near(line_of(&words), on), "{locale}: clear on the room's line one's baseline, {on}: {:?}", words);
     let target = egui::Rect::from_min_size(pos2(head.rect.max.x + 12.0, 28.0), vec2(rig.width(&clear, body(12.5)), 20.0));
     assert!(near(words.rect.min.x, target.min.x), "{locale}: 12 points after the title as it measures");
     let spots: Vec<_> = shot.out.spots.iter().filter(|(_, act)| *act == Act::QueueClear).map(|(rect, _)| *rect).collect();
@@ -499,7 +515,6 @@ fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() 
     // off `clear`.
     let (timed, count) = head_words(12, "58:40");
     let widths = [&timed, &count].map(|words| rig.measure(|ui| studio::runs_width(ui, &studio::figured(words, &[], body(12.5), mono(12.0), pal.dim))));
-    let on = rig.baseline(38.0, 12.5);
     let mut seen: Vec<Option<&str>> = Vec::new();
     for w in (100..=1600).rev().step_by(20) {
         rig.cells.points = egui::Rect::from_min_size(Pos2::ZERO, vec2(w as f32, 480.0));
@@ -513,7 +528,8 @@ fn the_head_counts_and_offers_clear_only_with_a_queue_and_the_count_gives_way() 
             let (drawn, clear) = (shot.text(words), shot.text(&clear));
             assert!(near(drawn.rect.max.x, panel.max.x) && !drawn.cut, "{locale}, {w} wide: whole, to the panel's right");
             assert!(drawn.rect.min.x >= clear.rect.max.x + 16.0 - 0.01, "{locale}, {w} wide: off clear");
-            assert!(near(drawn.baseline, on), "{locale}, {w} wide: on clear's baseline, {on}: {}", drawn.baseline);
+            let one = near(drawn.baseline, on) && near(line_of(&clear), on);
+            assert!(one, "{locale}, {w} wide: with clear on the room's line one's baseline, {on}: {} and {:?}", drawn.baseline, clear);
             assert_eq!((drawn.font, drawn.ink), (mono(12.0), pal.dim), "{locale}: its figures in the monospace");
         }
         if seen.last() != Some(&stands) {

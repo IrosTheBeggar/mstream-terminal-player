@@ -80,6 +80,14 @@ drags it; `clear` empties the queue and ends playback.
    end when its tap behaviour already appends and never starts on it;
    this surface has no tap behaviour, so the sheet's verb is the row's
    verb. Logged below.
+
+   *This surface, in the desktop window:* Files' rows (library-shell.md
+   clause 15) show a track's four verbs of entry point 1 as 20-point
+   icons in the length's place, under the pointer, each with its tooltip
+   in words, and a right press anywhere on a track's row, its verbs
+   included, opens the sheet. A verb's press acts on the track that was on
+   screen as it came down, or on nothing where the listing has changed
+   since. The other rooms' rows stay the cells'.
 7. **Add to playlist is offered for a track on the user's own server
    only** — a peer's path would store what the parent cannot resolve, and
    the routes are off the allowlist. The picker (clause 12) belongs to the
@@ -367,3 +375,14 @@ while the queue has focus and stop when a browse click takes it back;
   *Fixed on the way, in both faces* (clause 18): a drag
   whose release was lost stood on, and moved its row again at the next
   press-drag over the queue's columns. Now the next press ends it.
+- **2026-12-08 — Files' rows drawn by egui in the window** (entry point
+  1, clauses 5–6; library-shell.md clause 15, the "Library Screen in
+  egui" canvas's Main and Rows boards). A track's `[▸] [»] [+] [⋯]` are
+  icons in the length's place, under the pointer only, never on the
+  keyboard's cursor or under an armed pick, and their tooltips are words
+  alone (the owner's ruling 7 of 2026-12-01). A right press anywhere on a
+  track's row opens the sheet; on a folder or `..` it does nothing, and
+  under the quit's gate it opens none (library-shell.md clause 10). A
+  press is lost, never misapplied, where the folder's listing changed
+  under it. Clause 19 holds as written: a press on a row hands the keys
+  back from the queue.

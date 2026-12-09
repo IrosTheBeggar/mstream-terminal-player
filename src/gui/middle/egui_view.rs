@@ -1,7 +1,8 @@
 //! The Library frame's egui face in the GUI's own window, hosted by the
-//! chrome (src/gui/chrome.rs): the nav, an armed pick's banner and the queue
+//! chrome (src/gui/chrome.rs): the nav, an armed pick's banner, Files' room
+//! on the session's own server (src/gui/files/egui_view.rs) and the queue
 //! panel, each in a child of the chrome's pass clipped to its cells, on the
-//! ground. The room between them is the cells'.
+//! ground. Any other room between them is the cells'.
 //!
 //! A control of the frame answers the pointer only on the cells that the
 //! cells' registry leaves the frame (`studio::Gate`). Each part's face
@@ -20,7 +21,7 @@ use rust_i18n::t;
 use super::Parts;
 use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
-use crate::gui::{Act, chrome, nav, queue};
+use crate::gui::{Act, chrome, files, nav, queue};
 
 /// The size of the banner's words.
 const WORDS: f32 = 13.0;
@@ -40,6 +41,8 @@ pub(crate) struct FrameView<'a> {
     /// The words of an armed pick, while its banner stands: the key they end
     /// with is already cut off where key hints are off.
     pub banner: Option<String>,
+    /// What Files' room draws from, while egui draws it.
+    pub room: Option<files::egui_view::FilesView<'a>>,
     /// What the queue panel draws from, while it is open.
     pub queue: Option<queue::egui_view::QueueView<'a>>,
     /// Key hints are on: a tooltip names its key.
@@ -52,8 +55,8 @@ pub(crate) struct FrameCtx<'a> {
     pub cells: Cells,
     /// The cells where a press on the frame is the chrome's, in points.
     pub live: &'a [egui::Rect],
-    /// What is cut out of the paint of the nav and the banner, in points, and
-    /// out of the queue's.
+    /// What is cut out of the paint of the nav, the banner and an egui room,
+    /// in points, and out of the queue's.
     pub holes: &'a [egui::Rect],
     pub queue_holes: &'a [egui::Rect],
     /// The frame lights under the pointer (`middle::lit`).
@@ -88,10 +91,13 @@ pub(crate) struct FrameShown {
     pub wake: Option<Duration>,
     /// The empty queue's Recently played chip, where it is drawn.
     pub recent_chip: Option<egui::Rect>,
+    /// The open filter's caret foot in Files' room, while it is drawn.
+    pub caret: Option<Pos2>,
 }
 
 /// The frame on `ui`, the whole window: each part that stands, drawn by its
-/// face in its child, on the ground.
+/// face in its child, on the ground, in the cells' order: the nav, the
+/// banner, an egui room, the queue.
 pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     let gate = Gate::of(ui, cx.live, cx.lit);
     let mut frame = Gathered::default();
@@ -103,6 +109,29 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
         let part = frame.part(ui, cx.cells, cells, cx.holes, "frame-banner");
         if let Some(words) = &view.banner {
             frame.add(banner(&part, cx.cells.rect(cells), words, view.key_hints, cx, &gate));
+        }
+    }
+    if let Some(cells) = view.parts.room {
+        let part = frame.part(ui, cx.cells, cells, cx.holes, "frame-room");
+        if let Some(room) = &view.room {
+            let fx = files::egui_view::FilesCx {
+                cells: cx.cells,
+                part: cells,
+                gate: &gate,
+                key_hints: view.key_hints,
+                since_key: cx.since_key,
+                pal: cx.pal,
+            };
+            let shown = files::egui_view::show(&part, room, &fx);
+            frame.shown.caret = shown.caret;
+            frame.add(Told {
+                press: shown.press,
+                context: shown.context,
+                plain: shown.plain,
+                spots: shown.spots,
+                tip: shown.tip,
+                wake: shown.wake,
+            });
         }
     }
     if let Some(cells) = view.parts.queue {

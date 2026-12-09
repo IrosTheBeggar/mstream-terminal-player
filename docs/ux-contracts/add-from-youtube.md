@@ -285,14 +285,32 @@ session.
 
 30. **The door word** (F1): `add from YouTube`, ACCENT (BRIGHT BOLD under
     the pointer, no tooltip), three cells after the crumb on line one of
-    the browse bar; the count at the right as ever. Its spot carries the
+    the browse bar; the count at the right as ever, and none while the
+    folder lists (browser-top-bar clause 3). Its spot carries the
     window's job once one is pressed: `adding` (ACCENT), `✓ added` (OK, 8 s,
     then the door again), `! failed` (GOLD — a click opens the room, where
     its row and its ways on are). `y` opens the window under every word, **no letter on screen**
     (see the log). At 47 cells the count goes first, then the crumb clips
     from the left (`…Music/Daft Punk/Homework`, at 12 cells at the least),
-    then the word (see the log). The word steps aside while the window is
-    up.
+    then the word (see the log). Under a modal (this window among them),
+    a popup or the quit's gate the word keeps its place and its tone and
+    takes no press, so line one does not move; only the filter, while it
+    takes text, takes the line from it *(2026-12-08: the word stepped
+    aside and the count came back)*. `y` opens the window only where a
+    press would: under what holds the keys (a song's sheet, quick config)
+    it is not the door's; under the server menu a key first closes the
+    menu and goes on, so `y` opens the window there; under the quit's gate
+    `y` is the gate's.
+
+    *In the desktop window* the word is drawn by egui (library-shell.md
+    clause 13): 13 points in the accent, 24 points after the crumb, in
+    the text colour and the semibold under the pointer, with the hand, no
+    tooltip; `✓ added` is the kit's check and the word in the ok green,
+    `! failed` the gold. The give-way is measured in points, in the same
+    order: the count goes where it would come within 8 points of the word
+    (the log, 2026-12-08), the crumb keeps 96 points at the least, and the
+    word ends 8 points in from the room's right at the latest. The word's
+    room is measured in the semibold, so the pointer on it moves nothing.
 31. **The window** (Files): Keep a copy's shape and place — 76 cells wide,
     centred in the room with its band at x 19–94 (queue folded), over the
     whole frame at x 12–87 with no band when the room is narrower than 80;
@@ -859,3 +877,18 @@ and Settings keeping TORRENTS to the torrent switch; both Add labels within
   server offers the Peer recs room it stands under Discover on row 18,
   Add torrent on 19 and Add YouTube on 20; with all six tools at 100 × 24
   with the footer on the block takes a fourth step into row 1.
+- **2026-12-08 — The door's line stands still, and egui draws it in the
+  window** (clause 30; library-shell.md clause 13). Two of the owner's
+  answers of the day. Under a modal, a popup or the quit's gate the door
+  shut and its word went with it: the count came back, the crumb moved,
+  and the line jumped again as each came and went. The word now stands
+  wherever the door is shown, at rest, in its tone, taking no press, in
+  both faces through the one view they draw from (`ytdl_here::door_spot`;
+  Q-S2-6, answered (b)); the Library canvas's TrackSheet and SheetLayers
+  boards draw it so under the sheet. And in the window the word keeps 8
+  points before the count, where the cells keep two cells, so the Library
+  canvas's Main board stands whole at the opening size and a wider face
+  drops the count first, by measure (Q-S2-7, answered (b)). The door's
+  gate for `y` and the press is the one it was. While a folder lists
+  there is no count, and the word stands after the crumb wherever it
+  fits there.

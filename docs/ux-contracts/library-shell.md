@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Design of record** | The GUI's own: the columns, the banner's row and the looks have no record elsewhere in the family. `src/gui/mod.rs` (`draw_frame`'s Library arm, `draw_nav`, `draw_capture_banner`) and `src/gui/queue.rs` at `1746568d` (2026-11-28); the nav has since moved whole to `src/gui/nav.rs`. Its egui face (clauses 6–11) is the "Library Screen in egui" canvas (2026-11-30): Main.dc.html's AIR ROW, NAV, QUEUE PANEL and TOOLTIP patterns, the Nav, Queue, Floor and Wide boards, and the owner's rulings of 2026-12-01 and 2026-12-03; `src/gui/middle.rs` and the faces it hosts, hung on the chrome's pass by `src/gui/chrome.rs`. |
+| **Design of record** | The GUI's own: the columns, the banner's row and the looks have no record elsewhere in the family. `src/gui/mod.rs` (`draw_frame`'s Library arm, `draw_nav`, `draw_capture_banner`) and `src/gui/queue.rs` at `1746568d` (2026-11-28); the nav has since moved whole to `src/gui/nav.rs`. Its egui face (clauses 6–11) is the "Library Screen in egui" canvas (2026-11-30): Main.dc.html's AIR ROW, NAV, QUEUE PANEL and TOOLTIP patterns, the Nav, Queue, Floor and Wide boards, and the owner's rulings of 2026-12-01 and 2026-12-03; `src/gui/middle.rs` and the faces it hosts, hung on the chrome's pass by `src/gui/chrome.rs`. Files' egui face (clauses 12–17) is the same canvas's Main.dc.html ROOM HEAD, CONTROLS and ROWS patterns and its RoomHead, Rows, Density, Floor and Wide boards, with the owner's answers of 2026-12-08: `src/gui/files.rs` and `src/gui/files/egui_view.rs`, the room's slot in `src/gui/middle.rs`. |
 | **Server API** | None of its own. The rooms, the queue and the picks ask what their own contracts say. |
-| **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. It owns where the frame stands and how it looks. What stands in it has its own contracts. The nav's rooms, rows and rise: library-rooms.md clause 37, discovery-page.md clause 2, peer-recommendations.md §1.1. The queue: track-actions.md clauses 17–22, multi-server.md clauses 32–34. The DJ's badges and the armed empty queue: auto-dj.md clauses 16, 60 and 62. An armed pick: sonic-path.md clauses 4 and 10–13, auto-dj.md clauses 4 and 65, discovery-page.md clause 14, peer-recommendations.md §1.1.9. |
-| **Status** | Extracted and its egui face built 2026-12-03. In the window egui draws the frame round every room. The rooms inside it are still cells: each gets its egui face in a change of its own, Files first. |
+| **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. It owns where the frame stands and how it looks. What stands in it has its own contracts. The nav's rooms, rows and rise: library-rooms.md clause 37, discovery-page.md clause 2, peer-recommendations.md §1.1. The queue: track-actions.md clauses 17–22, multi-server.md clauses 32–34. The DJ's badges and the armed empty queue: auto-dj.md clauses 16, 60 and 62. An armed pick: sonic-path.md clauses 4 and 10–13, auto-dj.md clauses 4 and 65, discovery-page.md clause 14, peer-recommendations.md §1.1.9. Files' bar: browser-top-bar.md. Its rows' verbs: track-actions.md entry point 1 and clauses 5–6. Its door: add-from-youtube.md clause 30. Its offline words: multi-server.md clause 13 and its log of 2026-09-20. |
+| **Status** | Extracted and its egui face built 2026-12-03. In the window egui draws the frame round every room, and Files on the session's own server inside it (2026-12-08). The other rooms, and a peer's Files, are still cells: each gets its egui face in a change of its own. |
 
 ## Intent
 
@@ -146,7 +146,8 @@ to every room and the list about to play stay where they are.
 6. **In the desktop window, egui draws the frame** (the nav, a pick's
    banner and the queue panel) in the Studio look of the canvas, round
    every room. The room between them is the cells' until it has an egui
-   face of its own.
+   face of its own: Files on the session's own server has one (clauses
+   12–17).
    - **Where it stands.** In the cells' own columns (clause 1), at any
      window size and scale. The figures below are points at the window's
      opening size, 100×30 cells of 8 by 16 points.
@@ -208,8 +209,13 @@ to every room and the list about to play stay where they are.
      of 12.5 points on a target 20 points tall, dim, in the text colour
      under the pointer. At the right the count and the total time, dim,
      their figures in the monospace. Where they would come within 16 points
-     of `clear` they give way: first the time, then all of it. A hairline
-     under the head (y 52).
+     of `clear` they give way: first the time, then all of it. The words
+     stand where 13-point words stand by their capitals on the 20 points
+     from the head's top, Files' line one's band (clause 12), so beside
+     Files' line one while no pick's banner stands (under a banner the
+     room's line one is a row lower): `clear` and the count on that
+     baseline, QUEUE centred with `clear`. A hairline under the head
+     (y 52).
    - **The items** start 8 points into row 3 (y 56), 48 points each, three
      cell rows, as many as the cells show (clause 4). The cover is 40
      points square, 4 points in, its corners rounded by 3; until there is a
@@ -285,7 +291,7 @@ to every room and the list about to play stay where they are.
       Library's, the server menu and quick config. Nothing of the frame
       lights, shows the hand, hangs a tooltip or takes a press there. That
       holds under the modals where the cells' frame still lights, too
-      (clause 5).
+      (clause 5). The Files room is a part of the frame here.
     - **Under the quit's gate** (clause 5) the frame lights and a left press
       works it, as in cells. A right press opens no sheet there.
     - **A drag** ends at any release of the left button the chrome hears,
@@ -316,8 +322,138 @@ to every room and the list about to play stay where they are.
       in cells, on the bar's card too. The selector after a symbol that asks
       for its picture is dropped with them.
 
+### Files drawn by egui
+
+12. **Files on the session's own server** is drawn by egui in the window,
+    inside the frame and a part of it. A peer's Files and the other rooms
+    stay the cells'.
+    - **Where.** In the room's columns (clause 1), from the row over its
+      first to the bar. With T the top of the room's first row (y 32, or
+      48 under a pick's banner), line one is T−4 to T+16, line two T+20 to
+      T+44, and the rows run from T+48 in whole rows of 20 points: 16 at
+      800×480, 11 at 800×384, 10 there with key hints on, and 32 at
+      1280×800. What is left above the bar is ground. Nothing the room
+      paints leaves its part, at any size or scale.
+    - **Right edges.** The count, the verbs and the open filter end 8
+      points in from the room's right (x 504 at 100 columns with the queue
+      open). The rows end 10 points in, the thumb's room, whether the
+      thumb stands or not, so nothing at a row's end moves as the list
+      comes to fit.
+13. **Line one.** Back, a chevron in a 20-point slot at the room's left,
+    dim, in the text colour under the pointer, where there is somewhere
+    to go (browser-top-bar.md clause 1). The crumb 4 points after it, or
+    at the room's left without it: "Files", a small solid chevron, the
+    path, in 13 points, dim, the last folder in the soft ink; at a
+    library's top "Files" alone, soft. The count at the right: `n items`,
+    or `n of m` under a filter, its figures in the monospace, dim. While
+    a folder lists there is none, and the line stands as though it had
+    gone (browser-top-bar.md clause 3). Add from YouTube's door word
+    stands 24 points after the crumb, in its tone (add-from-youtube.md
+    clause 30); under a modal, a popup or the quit's gate it keeps its
+    place, drawn at rest, and takes no press. Short of room, measured in
+    points: with the door the count goes first, where less than 8 points
+    would stand between it and the word; then the crumb is cut from the
+    left, to 96 points at the least, the word ending 8 points in at the
+    latest; then the word goes and the line is the plain one. Without the
+    door the count stays and the crumb is cut 16 points before it. The
+    word is measured in the semibold it lights in, so the pointer on it
+    moves nothing. A cut drops "Files ▸" whole first, an ellipsis in its
+    place, then the path's first letters, each whole. Disconnected,
+    "Files" alone, dim.
+14. **Line two**, while a session is up.
+    - **The filter at rest**: a box 120 points wide and 24 tall at the
+      room's left, however wide the room, a magnifier and "filter", dim;
+      its edge brighter under the pointer, with the hand. A press opens
+      the filter, as `f` does.
+    - **Open**: the box runs the line to 8 points in, its edge in the
+      accent, the text typed in the text colour, the input method's words
+      underlined before the caret, a steady caret in the accent, and the
+      clear, a cross, inside its right end; before a letter, the
+      magnifier and the caret alone, with no placeholder. No verbs. A
+      press on the text does nothing, and the arrow stays over it. A
+      drill or a climb by the pointer closes it, as navigation does
+      (browser-top-bar.md clause 24).
+    - **Kept** (Enter): a box as wide as its words, the magnifier and the
+      words in the accent's semibold, both in the text colour under the
+      pointer, where a press on either opens the filter on them again;
+      the clear inside; words past 192 points cut with an ellipsis.
+    - **The verbs**, while the list holds tracks and the filter is not
+      open: play, in the accent, queue all and shuffle, dim, each led by
+      its mark, 4 points apart, ending at the count's right; under the
+      pointer in the text colour and the semibold, with the hand, each as
+      wide as it stands in that semibold, so none moves. Where they would
+      come within 16 points of the filter, shuffle goes, then queue all;
+      play stays.
+15. **The rows.** 20 points tall from the room's left. A lead slot of 20
+    points: the playing track's triangle in the ok green, a folder's
+    outline, dim, else nothing. The name 24 points in, 13 points: `..`
+    dim at rest, the others in the text colour, the playing one in the ok
+    green and the semibold. A track's length at the right, 8 points in,
+    in the monospace, dim, on the name's baseline. At rest every name, a
+    folder's and `..` too, ends 8 points before the room of the wider of
+    its length and "99:59", so that names stand cut alike down the list
+    and nothing moves as the pointer comes and goes.
+    - **Under the pointer** the row takes the raised fill and its name the
+      semibold. A track that is not the cursor's, with no pick armed,
+      shows its four verbs in the length's place, 20 points each, 4 apart,
+      the last 2 points in — play now, add next, add to the end, the
+      sheet's three dots — dim, the text colour under the pointer, the
+      name cut 8 points before them. The row stays lit while one of its
+      verbs takes the press.
+    - **The keyboard's cursor**, only while it holds it: the raised fill
+      and the accent's ring over the row, the name in the semibold, a
+      playing row still green; no verbs on it. Under the pointer and on
+      the cursor `..` turns to the text colour, as every name.
+    - **The thumb** at the room's right while there are more rows than
+      fit, as the queue's (clause 9): 6 points wide beside the rows, as
+      long as the view's share, with no ends. It moves the list by whole
+      rows.
+16. **While the room has no list.**
+    - **Listing**: the kit's searching shape, ten unlit segments, and
+      "listing…" in the accent on the first row.
+    - **Empty**: "(nothing here)", dim, there. A filter that leaves only
+      `..` below a library's root puts the same words on the row under
+      it, where the room holds two rows (browser-top-bar.md clause 30).
+    - **With no session** line one is "Files" alone, dim, and there is no
+      line two. 24 points under T, "reaching the server…" in the accent
+      while a connect is out; or the server's offline words in the gold
+      behind "! ", the hint dim 48 points under T, each cut with an
+      ellipsis 8 points in from the right, and Try again, the tall
+      primary, 76 points under T; or, with no server saved, the words
+      saying so, dim, and Add a server, the tall primary, which opens the
+      servers' add form (multi-server.md clause 13 and its log of
+      2026-09-20). A button is as wide as its words want, never wider than
+      the room less 8 points, and lights in the hot accent with the hand.
+17. **The pointer and the keys in Files.** Clause 10 holds for the room:
+    under the servers' add form and Add torrent's windows too it is dead
+    and unlit, and under the quit's gate a left press works it.
+    - **A press on a row** plays, opens or climbs as Enter does; on a
+      verb it does that verb. It acts on the row that was on screen as
+      it came down, and on nothing where no row stood there or that row's
+      entry has gone from its place since (a folder opened, the filter
+      narrowed, the folder listed again).
+    - **A right press** anywhere on a track's row, its verbs too, opens
+      its sheet, but not while a modal or the quit's gate is up. On a
+      folder, `..`, the head or the ground it does nothing.
+    - **The wheel** over the room moves the list a row a notch. The list's
+      only scroll is the model's: the wheel, the keys and the thumb move
+      that one view.
+    - **The keys** are the cells' (browser-top-bar.md; the list-cursor
+      law, docs/ui-kit.md), and the ring follows the keyboard's cursor.
+    - **The open filter's caret** is where the input method floats its
+      words. While a modal is up the caret is the modal's: there is none
+      under a song's sheet, and under Add from YouTube's window it is the
+      window's link field.
+    - **Tooltips** are words alone (clause 11), on back, the filter at
+      rest, the clear, the three verbs and a row's four, each naming its
+      key while key hints are on; the sheet's dots name none. The crumb,
+      the count, the door's word, a kept filter's words, the rows, the
+      thumb and the tall buttons have none: their words or their places
+      say it.
+
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
-    exists keep the Library's frame in cells, as clauses 1–5 tell it.
+    exists keep the Library's frame and Files in cells, as clauses 1–5 and
+    the rooms' own contracts tell it.
 
 ## Wording
 
@@ -332,19 +468,35 @@ to every room and the list about to play stay where they are.
 | `gui.queue.grip_tip` · `gui.act.more_tip` · `gui.queue.remove_tip` | Drag to reorder · More actions · Remove from the queue |
 | `gui.queue.empty_dj_hint` · `empty_dj_random` · `empty_dj_choose` · `gui.dj.first_recent` | Auto DJ is on and needs an opening song. · Pick a random song · Choose a song · Recently played |
 | `gui.bar.pick_cancel_tip` | cancel the pick — Esc |
+| `gui.files.items_one` / `items_other` (and `_few`, `_many`) · `gui.bar.of` | %{count} item / %{count} items · %{shown} of %{total} |
+| `gui.bar.back_tip` · `gui.bar.filter` · `gui.bar.clear_tip` | Back — h · filter · Clear — Esc |
+| `gui.bar.play` · `gui.bar.queue` · `gui.shuffle_word` | play · queue all · shuffle |
+| `gui.files.now_tip` · `next_tip` · `queue_tip` · `gui.act.more_tip` | Play now — P · Add next — N · Add to the queue — a · More actions |
+| `gui.files.empty` · `busy.listing` · `busy.reaching` | (nothing here) · listing… · reaching the server… |
+| `gui.srv.offline` · `offline_hint` · `retry` | {server} is offline — couldn't connect (behind "! ") · Try again, or pick another server. · Try again |
+| `gui.no_server` · `gui.srv.add` | no server saved — run `mstream-player setup`, or: `mstream-player gui --server <address>` · Add a server |
+| `gui.ytdl.door` · `gui.ytdl.word.adding` / `added` / `failed` | add from YouTube · adding / added / failed |
 
 A banner's words are its pick's: `gui.sonic.pick_banner_start` and
 `pick_banner_end`, `gui.dj.pick_banner`, `gui.dj.seeds_pick_more` and
 `seeds_pick_less`, `gui.discover.pick_banner` (Peer recs' too). The total
 time and the lengths are figures, and the song's words are the track's.
+In Files "Files" is the nav's `gui.nav.files`; the filter's tooltip is
+its word and `f`, the verbs' theirs and `p`, `A` and `S`; a failed add's
+spot is `failed` behind "! ", and an added one has the kit's check
+before it. The path, the names and the filter are the server's and the
+user's.
 
 ## Out of scope here
 
 - **The rooms**: what stands between the nav and the queue is each room's
-  contract, and its egui face a change of its own.
+  contract, and its egui face a change of its own. Files' face is here
+  (clauses 12–17), what Files does its own contracts'; a peer's Files,
+  with its read-only crumb and its keep marks, is still the cells'.
 - **The Library's modals, sheets and hung lists**: cells, the Recently
   played list of the empty queue among them, until they have an egui layer
-  of their own.
+  of their own. Over Files they cut the room undimmed: a song's sheet, Add
+  from YouTube's window, the servers' add form that Add a server opens.
 - **The page layer** (Stats, the MP3 Player, Admin, the setup wizard):
   nothing of it changes.
 
@@ -356,6 +508,11 @@ time and the lengths are figures, and the song's words are the track's.
   face, once a draw (the window of rows, the two reveals, the covers asked
   for), and `queue::fit` is how many rows fit. A legacy console swaps `▸`
   for `>`, `≡` for `=`, `[⋯]` for `[.]` and the DJ's badges for `*`.
+  `files::draw` draws Files (`src/gui/files.rs`). What both of Files'
+  faces read is one each: `files::has_back` (back), `files::count` (the
+  count, none while a folder lists), `ytdl_here::door_spot` (the door's
+  word, its press only where the door works) and
+  `servers::disconnected_view` (the words with no session).
 - **egui**: `src/gui/middle.rs` is the host (the frame's slot in the cells'
   draw order, its parts, the room's controls that reach into it, the place
   the Recently played list hangs from) and `src/gui/middle/egui_view.rs` the
@@ -365,13 +522,26 @@ time and the lengths are figures, and the song's words are the track's.
   any slot, the bar card's recipe. `src/gui/chrome.rs` hangs them all on the
   chrome's pass, and its duties after the draw apply presses, then right
   presses, then what a held press did (a drag's steps and its drop, the
-  thumb's scroll).
+  thumb's scroll). Files' face is `src/gui/files/egui_view.rs`, drawn
+  from `files::view`. `middle::room_slot` is the room's place in the
+  cells' draw order: it windows Files' list once a frame by the whole rows
+  the face draws, measured on the window's own cells (`Panel::cells`),
+  and while the filter takes the keys it notes the caret there, which
+  `middle::caret_after_pass` moves to where the pass drew it only if the
+  surface's caret count has not moved since.
 - **The kit** (`window/studio.rs`): `Gate` (a face that holds only some of
   the window's cells), `icon_look` with the grip and the three dots,
   `marked_row`, `raised_box`, `vrule`, `quiet_look`, `form_button_look`,
-  `select_chip_look`, `live_thumb`, `caps_mid` and `one_line`.
+  `select_chip_look`, `live_thumb`, `caps_mid` and `one_line`. For Files:
+  `ModelRows` (rows over a model's window, each known by its place on
+  view, a press given to what the last pass drew there), the icons for
+  back, play, add next, queue all, a folder and the filter's magnifier,
+  `small_pointer`, `mark_sized`, `field_look` and `tall_button_look`.
 - **The script's dumps** (`MSTREAM_WINDOW_SCRIPT`) name the frame's
   controls, all but the thumb. A press egui took ends "taken by egui".
+  Files' are the head's controls, then each row followed by its verbs, so
+  a dump names the verb on a verb's cells and the row on the rest of it;
+  the door's word is named only where it takes a press.
 
 ## Open questions
 
@@ -379,10 +549,12 @@ These are the owner's to rule on. Until he does, the frame is built as the
 code behaves. R1–R5 are the Library plan's numbers; the R4, R10 and R12 of
 the other contracts are the chrome plan's.
 
-1. **Emoji** (R1) have no colour in the queue's titles, as on the bar's
-   card: egui draws outlines, and the systems' emoji are colour pictures.
-   One that a face here has is drawn plain (on Windows the symbol face has
-   all but the newer ones); any other is a box.
+1. **Emoji** (R1) have no colour in the queue's titles and Files' names,
+   as on the bar's card: egui draws outlines, and the systems' emoji are
+   colour pictures. One that a face here has is drawn plain (on Windows
+   the symbol face has all but the newer ones): 🎵 is a plain ♪, ❤️ a
+   plain heart. Any other is a box, as 🥰 is. The window's cells draw them
+   in colour.
 2. **The pages' faces** (R2): Stats, the MP3 Player and Admin have a face
    for Japanese or Chinese only while the player speaks it. The chrome has
    one for every script in every language (clause 11).
@@ -530,3 +702,193 @@ the other contracts are the chrome plan's.
       its songs, or five of them (D19).
   - **Left for the owner, drawn as the code behaves**: the open questions
     above.
+- **2026-12-08 — Files drawn by egui in the window (clauses 12–17).**
+  D-S2-1 to D-S2-32 are the Files plan's decisions, Q-S2-1 to Q-S2-8 its
+  questions to the owner.
+  - **The owner's eight answers of 2026-12-08.** Each fix holds in both
+    faces, through the one view or the one model both draw from.
+    - Back only where there is somewhere to go (Q-S2-1). A server of one
+      library opens Files at that library, and its top showed a back that
+      did nothing, on the own server's line and on a peer's crumb. Back
+      now stands below the top Files opens at, and at that top only while
+      the pane's trail still holds a folder to go back to
+      (browser-top-bar.md clause 1).
+    - Back and Enter bring Files' cursor into view (Q-S2-2). Both kept the
+      old scroll, so a held cursor could stand off screen for Enter, `a`,
+      `N` or `P` to act on. Back, by ◂, h or Backspace, reveals the row it
+      came through where Files' place moved, and Enter into a folder the
+      new cursor where the keyboard held it; a key that moved nothing
+      scrolls nothing (docs/ui-kit.md, List cursor).
+    - The empty words under a lone `..` (Q-S2-3). `..` survives every
+      filter, so below a library's root a filter that matched nothing
+      left it alone with `0 of m`, and it read as a list. The words now
+      stand dim on the row under it (browser-top-bar.md clause 30).
+    - No count while a folder lists (Q-S2-4, answered (b), against the
+      plan's lean). A drill empties the list before the server answers,
+      and line one said `0 items`. Every line one of Files', the door's
+      and a peer's crumb among them, draws none then, nor `n of m`, and
+      gives way as though the count had gone (browser-top-bar.md clause
+      3).
+    - A drill or a climb by the pointer closes the filter (Q-S2-5). The
+      prompt stood open and empty on a listing it was never typed
+      against, and the next `p`, `a` or `h` typed into it. A press that
+      moves Files' place now shuts it, as navigation by the keys does; a
+      press on a track leaves it open (browser-top-bar.md clause 24).
+    - The door's line stands still (Q-S2-6). Under a modal, a popup or the
+      quit's gate the word went and the count came back, and the line
+      switched back as it went. The word now keeps its place and its
+      tone, at rest, and takes no press (add-from-youtube.md clause 30).
+    - The door word keeps 8 points before the count (Q-S2-7, answered
+      (b)), where the cells keep two cells: Main's line stands whole as the
+      board draws it, and a wider face drops the count first, by measure.
+    - A server's offline words lead with "! " (Q-S2-8, answered (c)), as
+      every gold line does under the owner's ruling 6 of 2026-12-01, in
+      every room that says them (multi-server.md clause 13).
+  - **The looks the canvas chose that the cells do not have**, each the
+    plan's decision as built:
+    - rows of 20 points, whole rows only, short of the thumb's room
+      always, each known by its place on view, and the thumb only where
+      the list overflows (D-S2-9);
+    - a track's verbs as icons 20 points wide, 4 apart, the last 2 points
+      in, its name ending 8 points before them (D-S2-11);
+    - the cursor on the playing row keeps its triangle and its name green
+      inside the ring (D-S2-14);
+    - a folder's outline in its lead slot (D-S2-15);
+    - "Files" alone at a library's top in the soft ink, as a leaf
+      (D-S2-16);
+    - line two's filter a box at rest, the whole line open and a chip once
+      kept, and the verbs measured in their semibold (D-S2-19);
+    - `added` led by the kit's check (D-S2-23);
+    - a kept filter pressed on its magnifier or its words, both lit
+      (D-S2-29);
+    - `..` dim only at rest (D-S2-31).
+  - **How it is hosted**, the plan's decisions too:
+    - the room is a part of the frame, on the session's own server alone,
+      drawn wherever the frame is (D-S2-1, D-S2-2);
+    - its part is the room's columns from the row over its first to the
+      bar; the air before the queue's rule is nobody's (D-S2-3);
+    - its slot in the cells' draw order windows the list once a frame by
+      the rows the face draws, measured on the window's own cells
+      (D-S2-4);
+    - it takes its presses where the registry leaves the frame, and its
+      right presses through the chrome (D-S2-5);
+    - it is lit as the frame is: unlit under the servers' add form and Add
+      torrent's windows, where the cells' Files lights, and lit under the
+      quit's gate (D-S2-6);
+    - a press acts on the press, after the draw, through the cells' own
+      acts; there is no new one (D-S2-7);
+    - a press acts on the entry the last pass drew in its slot, or on
+      nothing, a right press too (D-S2-8);
+    - a row stays lit while one of its verbs takes the press (D-S2-10);
+    - the open filter's caret is noted in the cells' order, and moved to
+      where the pass drew it only if nothing has noted since (D-S2-21);
+    - the wheel and the keys stay the GUI's (D-S2-26).
+  - **One look for each thing, the kit's.** The room draws with the kit's
+    `ModelRows`, its icons, `field_look` and `tall_button_look`. The
+    pages' fields and tall buttons draw through the same two looks, and
+    draw what they drew.
+  - **The plan, not the boards, where they part.** The name ends 8 points
+    before the verbs, where Main draws 6; the chip is cut in points, not
+    at 24 letters; the door's reserve is the owner's (Q-S2-7). A hair
+    apart, none ruled:
+    - a name at rest is cut for the wider of its own length and "99:59",
+      a folder's and `..` too, where the boards fix 290 (D-S2-12);
+    - a length stands on its name's baseline, where the boards centre
+      each on the row (D-S2-13);
+    - a cut crumb drops "Files ▸" whole first, where the board clips the
+      whole crumb from the left (D-S2-17);
+    - line two's marks stand on the middle of the small letters, where
+      the boards centre them on the line;
+    - the offline hint is cut at the right edge, which the board's short
+      hint never meets;
+    - the open field has no placeholder before a letter, which no board
+      draws (D-S2-30), and its caret stands at its letter's end, as the
+      kit's fields put it, where the plan put it a point after;
+    - Try again and Add a server are never wider than the room less 8
+      points.
+  - **Fixed on the way, in egui only.** Widths are measured in points where
+    the cells count characters: the filter's box and the chip, the verbs
+    and their give-way, wide letters among them. The room is unlit under
+    the servers' add form and Add torrent's windows (clause 17).
+  - **Fixed on the way, in both faces.** The owner's Q-S2-1 to Q-S2-6 and
+    Q-S2-8, above.
+  - **Where the two faces part**:
+    - rows of 20 points: 16 at 800×480, where the cells show 20, and 32 at
+      1280×800, where they show 40;
+    - the thumb, which has no ends;
+    - the crumb's cut, and the chip's;
+    - the tooltips, which are words alone;
+    - the steady caret, and the arrow over the open field;
+    - line one's places: a 20-point back, the crumb 4 after it, the door
+      word 24 after the crumb and 8 before the count;
+    - what the room says with no list, which stands a row higher than the
+      cells set it;
+    - emoji in a name, which the window's cells draw in colour, and egui
+      plain where a face here has them and as a box where none does (open
+      question 1).
+  - **What the review mended**, before the face was whole: a right press
+    on the first pass after a folder listed or stood empty opened the
+    sheet of whatever track then stood under it, though no row had been
+    on screen there (clause 17).
+  - **What the live tour and the stand-in faces mended**, before the change
+    was merged:
+    - the filter's words, at rest and typed, stood 1.5 points under the
+      baseline of line two's verbs and kept chip in Segoe UI: the field's
+      look centred their line box. Files' fields now stand their words by
+      their capitals, as the line's other words stand, and the pages'
+      fields draw what they drew (clause 14);
+    - a cut name could end up to a third of a point inside its 8 points
+      before the length (an eighth in Arial; a third beside a track of
+      over 100 minutes in Noto Sans), because egui cuts at a whole point;
+      the name is now cut at the whole point under its room (clause 15);
+    - the queue's head centred its words' line boxes on its band, off the
+      room's line one across the panel's rule: at 100 %, 1.5 points under
+      it in Segoe UI, half a point under it in Verdana, DejaVu Sans and
+      Noto Sans, a point over it in Arial. Its words now stand where that
+      line's do, on the 20 points from the head's top, so on its baseline
+      while no pick's banner stands. On cells about 15 points tall, as at
+      101 by 26 cells over 1003 by 487 pixels at 125 %, the head's own
+      band is about 19 points, and words stood on it came a pixel off
+      (clause 9);
+    - the input method's composition did not show in the open filter until
+      the next redraw, up to a second later: the window hands it over with
+      no input, and a pass with nothing new skips its draw (the cells'
+      blinking caret hid it there). A composition that changes is now news,
+      and the next pass draws it and floats the input method past it
+      (clauses 14 and 17);
+    - with egui's own Ubuntu Light for the UI face, at 150 %, the queue's
+      count stood a pixel under Files' line one: the kit read a line's
+      baseline off its row's height as egui reports it, to a 32nd of a
+      point, where egui stands its letters on that height in whole pixels.
+      It now reads it as egui stands them (clause 9).
+  - **Left as they are**:
+    - under a cells sheet or popup the room's part is cut at the cells'
+      edge, which can cross a 20-point row's letters and leave their tops
+      showing above the sheet (Q-B; slice 3's whole-window scrim replaces
+      the cut);
+    - a simplified-only Chinese character in a name falls through to
+      another face and draws heavier than its neighbours: the chrome's
+      face chain, the cells' too.
+  - **Left for the owner, drawn as the code behaves**: the keys' quirks,
+    the cells' too (the plan's K1–K8):
+    - Ctrl and a letter types the letter into the open filter;
+    - PgUp, PgDn, Home, End and Tab do nothing while it is open;
+    - `p`, `A` and `S` are the transport's while no session is up;
+    - a page is ten rows, where sixteen show;
+    - Esc with the cursor stowed does nothing;
+    - after a session expires, the keys still walk and act on the rows no
+      longer shown;
+    - while the queue holds the keys the open filter still types;
+    - where a filter leaves only `..`, the typed letters pick the cursor
+      up on it, so type, Enter, Enter climbs out of the folder.
+
+    And in every language but English, French and Chinese (German,
+    Spanish, Italian, Japanese, Polish, Portuguese and Russian), at the
+    opening size in Segoe UI, line two's verbs give way with the filter at
+    rest: the three do not all fit after it, so shuffle goes, and play and
+    queue all stand.
+
+    And a double click at the right end of the row the cursor rests on
+    plays from it with the first press, which stows the cursor, and the
+    second lands on the verb that then comes up under the still pointer.
+    Both faces do so: a press acts on what was on screen.

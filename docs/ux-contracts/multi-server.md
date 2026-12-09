@@ -175,7 +175,12 @@ parent changes a peer's label only.
     note slot, in the error's gold, on the screens with a bar
     (transport-bar.md clause 18); the room's offline words stay the
     room's. The header's egui label goes on naming the chosen server, with
-    no sign that it does not answer.
+    no sign that it does not answer. In Files on the session's own server
+    the room's offline words are drawn by egui (library-shell.md clause
+    16): the gold line led by `! `, as every gold line is (the owner's
+    ruling 6 of 2026-12-01), the hint dim under it, and Try again, the
+    tall primary. The `! ` leads the line in cells too, in every room that
+    says it (the log, 2026-12-08).
 14. **Adding a server.** The record switches to a newly added Quick
     Connect server and leaves a standard add browsing where it was, unless
     it was the first server. *Settled here as "a new server becomes the
@@ -395,7 +400,7 @@ already exists (`gui.srv.*`).
 | Connection timed out. / Could not connect: {error} | testTimedOut / testConnectFailed | — |
 | Could not reach server. If it requires login, turn off "Public access" and add credentials. | couldNotReachServer | gui.srv.public_auth (partial) |
 | Failed to Login | failedToLogin | gui.srv.bad_login |
-| Failed To Connect To Server | mainFailedToConnect | `gui.srv.offline` "{server} is offline — couldn't connect", `gui.srv.offline_hint` "Try again, or pick another server.", `gui.srv.retry` "Try again" (in the room, with the App's own error on the note line) |
+| Failed To Connect To Server | mainFailedToConnect | `gui.srv.offline` "{server} is offline — couldn't connect" (drawn behind "! " in the room since 2026-12-08), `gui.srv.offline_hint` "Try again, or pick another server.", `gui.srv.retry` "Try again" (in the room, with the App's own error on the note line) |
 | Server URL / Quick Connect (the add tabs) | addServerTabUrl / addServerTabQuickConnect | gui.srv.method_direct / method_qc |
 | Show pairing code | irohShowPairingCode | gui.srv.act_qr |
 | Direct / Relay | irohPathDirect / irohPathRelay | — |
@@ -747,3 +752,15 @@ additions to drawn idioms. Revisit if discussion disagrees.
   give the queue's keys as "x remove · i info" and "a modifier + ↑↓",
   where they are `d` to remove, `<` and `>` to move, and `i` to go to the
   playing row (track-actions.md clause 19).
+- **2026-12-08 — The offline words lead with "! ", and Files draws them
+  in egui** (clause 13; library-shell.md clause 16). The owner's answer to
+  Q-S2-8, (c): the gold line a room shows for a server that does not
+  answer leads with "! ", as every gold line does under his ruling 6 of
+  2026-12-01, in the one view both faces draw from
+  (`servers::disconnected_view`). So the cells say it now in every room
+  that says the words: Files, Albums, the library rooms, Search, Discover,
+  Peer recs, Playlists and Sonic path. In the window Files on the
+  session's own server draws the same words in egui, a row higher than
+  the cells set them, each line cut with an ellipsis 8 points in from the
+  room's right; Try again, and Add a server where none is saved, are the
+  kit's tall primary.

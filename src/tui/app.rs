@@ -2903,6 +2903,15 @@ impl App {
         self.path.trim_matches('/') == self.browser_root()
     }
 
+    /// Whether Files' back has somewhere to go: a folder below the browse
+    /// root — a one-library server's top is its library, where back did
+    /// nothing — or a trail column, which back drains even at the root
+    /// ([`App::go_back`]). The browse bar draws back only then.
+    pub(crate) fn files_has_back(&self) -> bool {
+        let path = self.path.trim_matches('/');
+        (!path.is_empty() && path != self.browser_root()) || !self.files.trail.is_empty()
+    }
+
     /// A request that failed answers nothing, so nothing calls `Pane::set` and
     /// nothing would otherwise stop the spinner. A stuck spinner is a worse
     /// lie than an empty list.

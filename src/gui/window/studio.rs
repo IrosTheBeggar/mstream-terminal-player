@@ -280,13 +280,17 @@ pub(crate) fn metrics(ui: &Ui, font: &FontId) -> Metrics {
 fn first_baseline(galley: &egui::Galley) -> Option<f32> {
     let row = galley.rows.first()?;
     let g = row.row.glyphs.first()?;
+    let ppp = galley.pixels_per_point.max(f32::EPSILON);
     // As egui stands a letter of the line's own face: on that face's
     // ascent, lowered by its run's share of the room the row's tallest run
-    // leaves it.
+    // leaves it. egui measures that room on the row's height in whole
+    // pixels, and the galley reports the height rounded to a 32nd of a
+    // point: taken as reported, a letter that egui stood on a pixel's half
+    // rounded the other way, a pixel off where egui drew it.
     let run = galley.job.sections.iter().find(|section| !section.byte_range.is_empty());
     let valign = run.map_or(1.0, |section| section.format.valign.to_factor());
-    let own = g.font_ascent + valign * (row.row.size.y - g.line_height);
-    let ppp = galley.pixels_per_point.max(f32::EPSILON);
+    let height = (row.row.size.y * ppp).round() / ppp;
+    let own = g.font_ascent + valign * (height - g.line_height);
     Some(row.pos.y + (own * ppp).round() / ppp)
 }
 
@@ -966,8 +970,18 @@ pub(crate) fn pointer(ui: &Ui, at: Pos2, color: Color32) {
     ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
+/// The step between a crumb's places, its 7 by 8 box centred on `at`: a
+/// solid triangle 3.5 by 6 pointing right (`M1.5 1l3.5 3-3.5 3z`, the
+/// Library canvas's), smaller than [`pointer`]'s.
+pub(crate) fn small_pointer(ui: &Ui, at: Pos2, color: Color32) {
+    let o = at - vec2(3.5, 4.0);
+    let points = vec![o + vec2(1.5, 1.0), o + vec2(5.0, 4.0), o + vec2(1.5, 7.0)];
+    ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
 /// The canvas's small icons, drawn in 12 points with 1.6-point strokes or
-/// in filled dots.
+/// in filled dots; the Library's own in their boards' boxes, some of 10
+/// points, and their strokes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
     /// A window's close: the cross.
@@ -985,13 +999,30 @@ pub(crate) enum Icon {
     More,
     /// A row's grip, to drag it by: six dots, two by three, the cells' "≡".
     Grip,
+    /// Back: a chevron pointing left in a 10-point box, stroked 1.5.
+    Back,
+    /// Play now, and line two's play: a solid triangle in a 10-point box,
+    /// not the transport's play mark.
+    Play,
+    /// Add next: a double chevron pointing right, stroked 1.5.
+    AddNext,
+    /// Queue all: a plus in a 10-point box, stroked 1.5; `Add` is the
+    /// 12-point one.
+    AddAll,
+    /// A folder's outline, stroked 1.3.
+    Folder,
+    /// A filter's magnifier: a ring and its handle, stroked 1.4. The admin
+    /// rooms' search box draws a 14-point one of its own ([`field_box`]).
+    Glass,
 }
 
 /// `icon` in `color`, centred on `at`.
 fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
-    // The canvas's 12-point boxes, their paths verbatim.
+    // The canvas's 12-point boxes, their paths verbatim; the Library's
+    // 10-point ones (`q`) about the same middle.
     let o = at - vec2(6.0, 6.0);
     let p = |x: f32, y: f32| o + vec2(x, y);
+    let q = |x: f32, y: f32| at + vec2(x - 5.0, y - 5.0);
     let stroke = Stroke::new(1.6, color);
     let painter = ui.painter();
     match icon {
@@ -1030,6 +1061,37 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
                     painter.circle_filled(p(x + 1.0, y), 1.1, color);
                 }
             }
+        }
+        // M6.5 1.5L3 5l3.5 3.5, in 10.
+        Icon::Back => {
+            painter.add(Shape::line(vec![q(6.5, 1.5), q(3.0, 5.0), q(6.5, 8.5)], Stroke::new(1.5, color)));
+        }
+        // M2.5 1.5l6 3.5-6 3.5z, in 10.
+        Icon::Play => {
+            painter.add(Shape::convex_polygon(vec![q(2.5, 1.5), q(8.5, 5.0), q(2.5, 8.5)], color, Stroke::NONE));
+        }
+        // M2.5 2.5L6 6l-3.5 3.5M6.5 2.5L10 6l-3.5 3.5.
+        Icon::AddNext => {
+            let stroke = Stroke::new(1.5, color);
+            painter.add(Shape::line(vec![p(2.5, 2.5), p(6.0, 6.0), p(2.5, 9.5)], stroke));
+            painter.add(Shape::line(vec![p(6.5, 2.5), p(10.0, 6.0), p(6.5, 9.5)], stroke));
+        }
+        // M5 1v8M1 5h8, in 10.
+        Icon::AddAll => {
+            let stroke = Stroke::new(1.5, color);
+            painter.line_segment([q(5.0, 1.0), q(5.0, 9.0)], stroke);
+            painter.line_segment([q(1.0, 5.0), q(9.0, 5.0)], stroke);
+        }
+        // M1.5 3h3.4l1.2 1.4h4.4v5.6h-9z.
+        Icon::Folder => {
+            let points = vec![p(1.5, 3.0), p(4.9, 3.0), p(6.1, 4.4), p(10.5, 4.4), p(10.5, 10.0), p(1.5, 10.0)];
+            painter.add(Shape::closed_line(points, Stroke::new(1.3, color)));
+        }
+        // A ring of 3.5 at 5,5 and M7.7 7.7l3 3.
+        Icon::Glass => {
+            let stroke = Stroke::new(1.4, color);
+            painter.circle_stroke(p(5.0, 5.0), 3.5, stroke);
+            painter.line_segment([p(7.7, 7.7), p(10.7, 10.7)], stroke);
         }
     }
 }
@@ -2102,14 +2164,48 @@ pub(crate) fn field_beside(ui: &mut Ui, id: Id, label: &str, input: &Input, box_
 /// accent while a lit field is focused, bullets for a masked one, a
 /// composition underlined before the caret, and a steady 1-point caret
 /// while focused. The line is windowed so the caret stays in view, the
-/// window kept from pass to pass under `id` as a text field's is.
+/// window kept from pass to pass under `id` as a text field's is. Its look
+/// is [`field_look`] at [`FIELD_H`]: words of 14 points, 10 points in, and
+/// for a search box the admin rooms' 14-point magnifier, the words 30 in.
 pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -> Typed {
     let sense = if input.enabled { Sense::click() } else { Sense::hover() };
     let mut response = ui.interact(rect, id, sense);
     if input.enabled {
         response = response.on_hover_cursor(CursorIcon::Text);
     }
-    let hovered = input.enabled && response.hovered();
+    let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0, caps: false };
+    let caret = field_look(ui, id, rect, input, &style, response.hovered(), pal);
+    Typed { response, caret }
+}
+
+/// How a field's box is drawn at a size of its own ([`field_look`]).
+pub(crate) struct FieldStyle {
+    /// The words' size in the UI face; the monospace keeps its 12.5.
+    pub size: f32,
+    /// The room inside the edge before the words, and after them.
+    pub pad: f32,
+    /// A magnifier, `pad` in: its box's size, and how far in from the edge
+    /// the words start after it.
+    pub glass: Option<(f32, f32)>,
+    /// What the box keeps at its right inside the edge for a control of its
+    /// own (a clear), where that is more than `pad`: the words end there.
+    pub end: f32,
+    /// Its words stand by [`caps_mid`] on the box's line, as the words of a
+    /// row's other lines do: a box on a line beside words of its own (Files'
+    /// filter beside its verbs and its kept chip). Else the words' line box
+    /// is centred in it, as on the pages, which can stand them a pixel lower.
+    pub caps: bool,
+}
+
+/// A field's box at `rect` as [`field_box`] draws it, at the size `style`
+/// gives, paint only: a face senses it through its own gate and says
+/// whether the pointer lights it (`hot`), the strong edge turning dim
+/// then. The magnifier, the placeholder dim while the line is empty, the
+/// value windowed to the caret and the steady caret stand as `style`
+/// puts them. The caret's foot while focused, where the host floats the
+/// input method's candidates.
+pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &FieldStyle, hot: bool, pal: &Pal) -> Option<Pos2> {
+    let hovered = input.enabled && hot;
     let focused = input.enabled && input.focused;
     let (fill, edge, ink) = if input.enabled {
         let edge = if hovered {
@@ -2126,28 +2222,26 @@ pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -
     ui.painter().rect_filled(rect, square(), fill);
     ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
 
-    let mut view = rect.shrink2(vec2(FIELD_PAD, 0.0));
-    if input.search {
-        // The canvas's 14-point magnifier: a ring r 4.2 at 6,6 and its
-        // handle to 12.5,12.5, stroked 1.4, the words 30 points in.
-        let o = pos2(rect.min.x + 10.0, rect.center().y - 7.0);
-        let stroke = Stroke::new(1.4, pal.dim);
-        ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
-        ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
-        view.min.x = rect.min.x + 30.0;
+    let mut view = rect.shrink2(vec2(style.pad, 0.0)).with_max_x(rect.max.x - style.pad.max(style.end));
+    if let Some((side, words_in)) = style.glass {
+        magnifier(ui, pos2(rect.min.x + style.pad, rect.center().y - side / 2.0), side, pal.dim);
+        view.min.x = rect.min.x + words_in;
     }
 
-    let font = if input.mono { mono(12.5) } else { body(14.0) };
+    let font = if input.mono { mono(12.5) } else { body(style.size) };
+    // Where the words' line stands centred: by the row's rule where the
+    // style asks it, else its box on the box's middle.
+    let mid = if style.caps { caps_mid(ui, rect.y_range(), &font) } else { rect.center().y };
     let (line, caret_at, composing) = field_line(input);
     let clip = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
     // A line's first letter may reach left of where it stands (a "V", a
     // "W" or a quote in some faces, Tahoma's among them): where the line
     // starts at the view's edge, the clip leaves it half the box's padding,
     // so its ink is never cut there.
-    let reach = ui.painter().with_clip_rect(view.with_min_x(view.min.x - FIELD_PAD / 2.0).intersect(ui.clip_rect()));
+    let reach = ui.painter().with_clip_rect(view.with_min_x(view.min.x - style.pad / 2.0).intersect(ui.clip_rect()));
     if line.is_empty() && !input.placeholder.is_empty() {
         let galley = ui.painter().layout_no_wrap(input.placeholder.to_string(), font.clone(), pal.dim);
-        reach.galley(pos2(view.min.x, rect.center().y - galley.size().y / 2.0), galley, pal.dim);
+        reach.galley(pos2(view.min.x, mid - galley.size().y / 2.0), galley, pal.dim);
     }
     let mut job = field_job(&line, composing, font.clone(), ink);
     if !focused {
@@ -2167,7 +2261,7 @@ pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -
         ui.ctx().data_mut(|d| d.remove::<f32>(memory));
         0.0
     };
-    let origin = pos2(view.min.x - offset, rect.center().y - galley.size().y / 2.0);
+    let origin = pos2(view.min.x - offset, mid - galley.size().y / 2.0);
     // A letter scrolled partly off the view's left edge is left out whole,
     // as the cells' field scrolls by whole letters: none shows torn.
     if offset > 0.0 {
@@ -2177,14 +2271,27 @@ pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -
         reach.galley(origin, galley, ink);
     }
 
-    let caret = focused.then(|| {
+    focused.then(|| {
         let x = (origin.x + caret_x).round();
         let h = font.size + 5.0;
         let bar = Rect::from_min_size(pos2(x, rect.center().y - h / 2.0), vec2(1.0, h));
         ui.painter().rect_filled(bar, 0.0, pal.accent);
         pos2(x, bar.max.y)
-    });
-    Typed { response, caret }
+    })
+}
+
+/// The canvas's magnifier in `color` in its box `side` points square from
+/// `o`: the admin rooms' 14-point one, a ring of 4.2 at 6,6 and its handle
+/// to 12.5,12.5, stroked 1.4; in a smaller box the Library's 12-point
+/// [`Icon::Glass`], centred in it.
+fn magnifier(ui: &Ui, o: Pos2, side: f32, color: Color32) {
+    if side < 14.0 {
+        draw_icon(ui, o + Vec2::splat(side / 2.0), Icon::Glass, color);
+        return;
+    }
+    let stroke = Stroke::new(1.4, color);
+    ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+    ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
 }
 
 /// Where the first letter whole in view starts on a field's line scrolled
@@ -3881,7 +3988,15 @@ pub(crate) fn tall_button(ui: &Ui, id: Id, rect: Rect, label: &str, enabled: boo
     let acts = enabled && live;
     let response = ui.interact(rect, id, if acts { Sense::click() } else { Sense::hover() });
     let response = if acts { hand(response) } else { response };
-    let ink = match (enabled, acts && response.hovered()) {
+    tall_button_look(ui, rect, label, enabled, acts && response.hovered(), pal);
+    response
+}
+
+/// [`tall_button`]'s look at `rect`, paint only: a face senses it through
+/// its own gate and says whether the pointer lights it (`hot`), the frame,
+/// the words and the pointer heating to the hot accent then.
+pub(crate) fn tall_button_look(ui: &Ui, rect: Rect, label: &str, enabled: bool, hot: bool, pal: &Pal) {
+    let ink = match (enabled, hot) {
         (false, _) => pal.dim,
         (true, true) => pal.accent_hot,
         (true, false) => pal.accent,
@@ -3896,7 +4011,6 @@ pub(crate) fn tall_button(ui: &Ui, id: Id, rect: Rect, label: &str, enabled: boo
     if enabled {
         pointer(ui, pos2(drawn.max.x + 10.0 + 2.5, led_mid(ui, rect.center().y, &strong(TALL_SIZE), true)), ink);
     }
-    response
 }
 
 /// How many of a meter's `count` segments `permille` lights, as the cells
@@ -4639,15 +4753,29 @@ pub(crate) enum Mark {
 /// `mark` in `color`, centred on `at`: the solid ones filled, repeat's and
 /// shuffle's arrows in 1.6-point strokes.
 pub(crate) fn mark(ui: &Ui, at: Pos2, mark: Mark, color: Color32) {
-    let k = 14.0 / 16.0;
-    let o = at - vec2(7.0, 7.0);
+    mark_in(ui, at, mark, 14.0, 1.6, color);
+}
+
+/// [`mark`] at `size` points from the same 16-unit paths, its strokes
+/// scaled with them, 1.6 for every 16 points: line two's shuffle at 12 is
+/// stroked 1.2, as the board strokes it. The transport's marks keep their
+/// 1.6 at 14.
+pub(crate) fn mark_sized(ui: &Ui, at: Pos2, mark: Mark, size: f32, color: Color32) {
+    mark_in(ui, at, mark, size, 1.6 * size / 16.0, color);
+}
+
+/// `mark` in `color` in a box `size` points square centred on `at`, its
+/// arrows in `weight`-point strokes.
+fn mark_in(ui: &Ui, at: Pos2, mark: Mark, size: f32, weight: f32, color: Color32) {
+    let k = size / 16.0;
+    let o = at - vec2(size / 2.0, size / 2.0);
     let p = |x: f32, y: f32| o + vec2(x, y) * k;
     let painter = ui.painter();
     let solid = |points: Vec<Pos2>| {
         painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
     };
     let bar = |x: f32, w: f32| painter.rect_filled(Rect::from_min_max(p(x, 3.0), p(x + w, 13.0)), CornerRadius::ZERO, color);
-    let stroke = Stroke::new(1.6, color);
+    let stroke = Stroke::new(weight, color);
     let path = |points: Vec<Pos2>| {
         painter.add(Shape::line(points, stroke));
     };
@@ -5240,6 +5368,172 @@ pub(crate) fn live_thumb(ui: &Ui, id: Id, track: Rect, len: usize, visible: usiz
     }
     thumb_look(ui, thumb, color);
     shown
+}
+
+/// Rows over a model's window (the kit's `ListView`), never a scroll of
+/// egui's: `visible` rows of `row_h` from the band's top, each a slot whose
+/// id is its place on view, not its entry's, so the row a still pointer
+/// stands on lights at once after a notch of the wheel; the band's last
+/// [`BAR_ROOM`] kept for the thumb whether it stands or not, so nothing hung
+/// from a row's end moves when the list comes to fit; the live thumb there
+/// while the list overflows. The model keeps the scroll, and the face hands
+/// it what this reports.
+pub(crate) struct ModelRows<'a> {
+    pub id: Id,
+    /// From the rows' top to the bar's, the room's left to its right.
+    pub band: Rect,
+    pub row_h: f32,
+    /// The model's window: the entry at the top of the view, how many are
+    /// on view, of how many.
+    pub first: usize,
+    pub visible: usize,
+    pub len: usize,
+    /// The keyboard's cursor, only while it holds it.
+    pub cursor: Option<usize>,
+    /// The most verbs a row hangs, whose ids the rows hand out
+    /// ([`RowLook::verb_id`]).
+    pub verbs: usize,
+    pub gate: &'a Gate<'a>,
+}
+
+/// How a row of [`ModelRows`] stands this pass, handed to the face that
+/// draws its words and its verbs.
+pub(crate) struct RowLook {
+    pub rect: Rect,
+    /// Its place on view, and the entry it shows.
+    pub slot: usize,
+    pub index: usize,
+    /// The entry a press of this pass on this slot acts on: the one the last
+    /// pass drew there, if it still stands at its index; None, and the press
+    /// is lost. With no record of the last pass it is this pass's entry,
+    /// and a right press there pairs with nothing ([`ModelRows::show`]).
+    pub pressed: Option<usize>,
+    /// Raised: the pointer on the row or on one of its verbs, or this pass's
+    /// press on one.
+    pub hot: bool,
+    /// The keyboard's cursor is on it, and it wears the ring.
+    pub cursor: bool,
+    /// Some of the row is live, and it was sensed ([`Gate::sense`]): the face
+    /// lists its spot for the dumps, before its verbs'.
+    pub sensed: bool,
+    /// The rows' id, which its verbs' are made from.
+    id: Id,
+}
+
+impl RowLook {
+    /// The id of the row's verb `j`, by its slot: the rows ask the last pass
+    /// whether the pointer or a press was on it.
+    pub(crate) fn verb_id(&self, j: usize) -> Id {
+        verb_id(self.id, self.slot, j)
+    }
+}
+
+/// The id of verb `j` of slot `k` of the rows `id` ([`RowLook::verb_id`]).
+fn verb_id(id: Id, k: usize, j: usize) -> Id {
+    id.with(("verb", k, j))
+}
+
+/// What a pass of [`ModelRows`] gave its face.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RowsShown {
+    /// A press on a row's body, where it came down, and the entry it acts on.
+    pub pressed: Option<(Pos2, usize)>,
+    /// A right press anywhere on a row, its verbs too, and its entry.
+    pub context: Option<(Pos2, usize)>,
+    pub thumb: Thumbed,
+}
+
+/// What a pass of [`ModelRows`] drew, kept for the next: the pass, and in
+/// each slot the entry and its key.
+type Drawn = (u64, Vec<(usize, u64)>);
+
+impl ModelRows<'_> {
+    /// How many whole rows `row_h` tall `band` holds, none where not one
+    /// fits; a rounding short of a row is a row. No `Ui`: a slot windows its
+    /// list by it before the pass runs.
+    pub(crate) fn fit(band: Rect, row_h: f32) -> usize {
+        if row_h <= 0.0 || band.height() <= 0.0 {
+            return 0;
+        }
+        ((band.height() + 0.01) / row_h).floor() as usize
+    }
+
+    /// Slot `k`'s box: the band's left to its right less [`BAR_ROOM`],
+    /// `row_h` tall.
+    pub(crate) fn slot(&self, k: usize) -> Rect {
+        let top = self.band.min.y + self.row_h * k as f32;
+        Rect::from_min_max(pos2(self.band.min.x, top), pos2(self.band.max.x - BAR_ROOM, top + self.row_h))
+    }
+
+    /// The thumb's column, [`THUMB_W`] at the band's right, beside the rows
+    /// on view.
+    pub(crate) fn track(&self) -> Rect {
+        let bottom = self.band.min.y + self.row_h * self.visible as f32;
+        Rect::from_min_max(pos2(self.band.max.x - THUMB_W, self.band.min.y), pos2(self.band.max.x, bottom))
+    }
+
+    /// The rows on view: each sensed through the gate in its slot, ringed
+    /// under the cursor or raised where lit, then `row` for its words and its
+    /// verbs; then the thumb. `key` names the entry at an index, so a press
+    /// goes to the entry the last pass drew in its slot, never to whatever
+    /// stands at its index now. Between the pass that drew a row and the one
+    /// that hears its press the view may have moved (the wheel, a key), and
+    /// the press is still the entry's that was there; or the list may have
+    /// been replaced (a drill, a relist, a filter's keystroke), and the press
+    /// is lost, never played on a track that came to stand there. Where the
+    /// last pass drew no rows (the first pass after a folder listed, or was
+    /// empty) a press is this pass's entry's, though egui gives one only to a
+    /// widget the last pass laid out; a right press, told by where it came
+    /// down, is no row's then, lost as a press on a row nobody saw.
+    pub(crate) fn show(self, ui: &Ui, pal: &Pal, key: impl Fn(usize) -> u64, mut row: impl FnMut(&Ui, &RowLook)) -> RowsShown {
+        let gate = self.gate;
+        let memory = self.id.with("drawn");
+        let pass = ui.ctx().cumulative_pass_nr();
+        let last = ui.ctx().data(|d| d.get_temp::<Drawn>(memory)).filter(|(drew, _)| drew + 1 == pass).map(|(_, drawn)| drawn);
+        let mut drawn = Vec::with_capacity(self.visible);
+        let mut shown = RowsShown::default();
+        for (k, index) in (self.first..self.len).take(self.visible).enumerate() {
+            let rect = self.slot(k);
+            let pressed = match &last {
+                Some(last) => last.get(k).filter(|(i, was)| *i < self.len && key(*i) == *was).map(|(i, _)| *i),
+                None => Some(index),
+            };
+            let response = gate.sense(ui, rect, self.id.with(k));
+            if let (Some(at), Some(entry)) = (gate.took(ui, response.as_ref()), pressed) {
+                shown.pressed = Some((at, entry));
+            }
+            if let (Some(at), Some(entry)) = (gate.context_in(ui, rect), pressed.filter(|_| last.is_some())) {
+                shown.context = Some((at, entry));
+            }
+            // egui hovers a verb alone, not the row under it: lit by the gate
+            // alone, a row would drop its verbs in the very pass that presses
+            // one, and the press would be nobody's.
+            let on_verb = (0..self.verbs).any(|j| {
+                let stood = ui.ctx().read_response(verb_id(self.id, k, j));
+                gate.hot(stood.as_ref()) || gate.took(ui, stood.as_ref()).is_some()
+            });
+            let look = RowLook {
+                rect,
+                slot: k,
+                index,
+                pressed,
+                hot: gate.over(response.as_ref()) || on_verb,
+                cursor: self.cursor == Some(index),
+                sensed: response.is_some(),
+                id: self.id,
+            };
+            if look.cursor {
+                cursor_look(ui, rect, pal);
+            } else if look.hot {
+                raised_box(ui, rect, pal);
+            }
+            row(ui, &look);
+            drawn.push((index, key(index)));
+        }
+        ui.ctx().data_mut(|d| d.insert_temp::<Drawn>(memory, (pass, drawn)));
+        shown.thumb = live_thumb(ui, self.id.with("thumb"), self.track(), self.len, self.visible, self.first, gate, pal);
+        shown
+    }
 }
 
 #[cfg(test)]
@@ -6581,6 +6875,44 @@ mod tests {
                 assert!(foot <= row(k).max + 0.01, "{ppp}: {words:?} to {foot}, its row to {}", row(k).max);
             }
         }
+    }
+
+    /// Where a line stands on its baseline is read where egui drew its first
+    /// letter, at every scale, in the UI face at any size, on a row of any
+    /// depth under the face's ascent. egui stands the letter on the row's
+    /// height in whole pixels and reports that height rounded to a 32nd of a
+    /// point. Read off the reported height, a letter egui stood on a pixel's
+    /// half rounded the other way: with egui's own Ubuntu Light for the UI
+    /// face, at 150 %, the queue's count stood a pixel under Files' line one
+    /// beside it, on cells of every size.
+    #[test]
+    fn a_lines_baseline_is_read_where_egui_drew_its_first_letter() {
+        let ctx = context();
+        let mut off = Vec::new();
+        for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0))), ..Default::default() };
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+            let mut out = ctx.run_ui(input, |ui| {
+                for size in (40..=64).map(|q| q as f32 / 4.0) {
+                    let lay = |height: Option<f32>| {
+                        let mut job = LayoutJob::default();
+                        job.append("Hx", 0.0, TextFormat { font_id: body(size), line_height: height, ..Default::default() });
+                        ui.painter().layout_job(job)
+                    };
+                    let ascent = lay(None).rows[0].row.glyphs[0].font_ascent;
+                    for depth in (1..=10).map(|half| half as f32 / 2.0) {
+                        let galley = lay(Some(ascent + depth));
+                        let row = &galley.rows[0];
+                        let drawn = row.pos.y + row.row.glyphs[0].pos.y;
+                        if first_baseline(&galley) != Some(drawn) {
+                            off.push(format!("{size} points at {ppp}, {depth} under the ascent: {:?}, drawn on {drawn}", first_baseline(&galley)));
+                        }
+                    }
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert!(off.is_empty(), "{} lines read off where egui drew them, first {:?}", off.len(), off.first());
     }
 
     #[test]
@@ -8706,6 +9038,96 @@ mod frame_pieces {
         }
     }
 
+    /// What a pass inked, shape by shape: the box its points span (a ring's
+    /// whole circle), the width it is stroked in or none for a fill, and its
+    /// ink.
+    fn inked(out: &egui::FullOutput) -> Vec<(Rect, Option<f32>, Color32)> {
+        let solid = |mode: &egui::epaint::ColorMode| match mode {
+            egui::epaint::ColorMode::Solid(color) => *color,
+            _ => panic!("a path in one ink"),
+        };
+        out.shapes
+            .iter()
+            .map(|c| match &c.shape {
+                Shape::LineSegment { points, stroke } => (Rect::from_two_pos(points[0], points[1]), Some(stroke.width), stroke.color),
+                Shape::Path(path) if path.fill == Color32::TRANSPARENT => (Rect::from_points(&path.points), Some(path.stroke.width), solid(&path.stroke.color)),
+                Shape::Path(path) => (Rect::from_points(&path.points), None, path.fill),
+                Shape::Circle(ring) => (Rect::from_center_size(ring.center, Vec2::splat(2.0 * ring.radius)), Some(ring.stroke.width), ring.stroke.color),
+                Shape::Rect(r) => (r.rect, None, r.fill),
+                other => panic!("no mark's shape: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// Whether two boxes are one, to a rounding.
+    fn same_box(a: Rect, b: Rect) -> bool {
+        (a.min - b.min).length() < 1e-3 && (a.max - b.max).length() < 1e-3
+    }
+
+    /// The Library's icons ink their boards' paths about the middle of their
+    /// boxes, inside them, each in its board's stroke: back's chevron and
+    /// play's solid triangle in 10 points, add next's double chevron in 12,
+    /// queue all's plus in 10 (the 12-point add stays the top bar's), the
+    /// folder's outline in 12 and the filter's magnifier in 12; at rest in
+    /// their tone, under the pointer in the text colour. A mark at a size
+    /// scales its strokes with its paths: shuffle at line two's 12 points is
+    /// stroked 1.2 and stays in its box, and every mark at 14 draws the
+    /// transport's paths, whose own keep their 1.6. The crumb's step is a
+    /// triangle 3.5 by 6, smaller than the pointer's 6 by 8. In the
+    /// transport's stroke a mark at 12 weighs a third over the board's.
+    #[test]
+    fn the_new_icons_and_marks_ink_inside_their_boxes_as_the_boards_draw_them() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let at = pos2(100.0, 50.0);
+        let slot = Rect::from_center_size(at, Vec2::splat(20.0));
+        let span = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        // Each icon, its box, and its board's pieces in that box: what each
+        // spans, and its stroke, or none for a fill.
+        let icons = [
+            (Icon::Back, 10.0, vec![(span(3.0, 1.5, 6.5, 8.5), Some(1.5))]),
+            (Icon::Play, 10.0, vec![(span(2.5, 1.5, 8.5, 8.5), None)]),
+            (Icon::AddNext, 12.0, vec![(span(2.5, 2.5, 6.0, 9.5), Some(1.5)), (span(6.5, 2.5, 10.0, 9.5), Some(1.5))]),
+            (Icon::AddAll, 10.0, vec![(span(5.0, 1.0, 5.0, 9.0), Some(1.5)), (span(1.0, 5.0, 9.0, 5.0), Some(1.5))]),
+            (Icon::Folder, 12.0, vec![(span(1.5, 3.0, 10.5, 10.0), Some(1.3))]),
+            (Icon::Glass, 12.0, vec![(span(1.5, 1.5, 8.5, 8.5), Some(1.4)), (span(7.7, 7.7, 10.7, 10.7), Some(1.4))]),
+        ];
+        for (icon, side, pieces) in icons {
+            let corner = (at - Vec2::splat(side / 2.0)).to_vec2();
+            let out = rig.pass(Vec::new(), &mut |ui| icon_look(ui, slot, icon, pal.dim, false, &pal));
+            let drawn = inked(&out);
+            assert_eq!(drawn.len(), pieces.len(), "{icon:?}: {drawn:?}");
+            for (got, (want, stroke)) in drawn.iter().zip(pieces) {
+                let want = want.translate(corner);
+                assert!(same_box(got.0, want) && got.1 == stroke && got.2 == pal.dim, "{icon:?}: {got:?} for {want:?} stroked {stroke:?}");
+            }
+            let ink = out.shapes.iter().map(|c| c.shape.visual_bounding_rect()).fold(Rect::NOTHING, |a, b| a.union(b));
+            assert!(Rect::from_center_size(at, Vec2::splat(side)).contains_rect(ink), "{icon:?} inside its {side}-point box: {ink:?}");
+            let hot = rig.pass(Vec::new(), &mut |ui| icon_look(ui, slot, icon, pal.dim, true, &pal));
+            assert!(inked(&hot).iter().all(|got| got.2 == pal.text), "{icon:?} in the text colour under the pointer");
+        }
+
+        let small = rig.pass(Vec::new(), &mut |ui| mark_sized(ui, at, Mark::Shuffle, 12.0, pal.dim));
+        let strokes: Vec<f32> = inked(&small).iter().filter_map(|got| got.1).collect();
+        assert!(!strokes.is_empty() && strokes.iter().all(|w| (w - 1.2).abs() < 1e-6), "shuffle at 12 stroked 1.2: {strokes:?}");
+        let ink = small.shapes.iter().map(|c| c.shape.visual_bounding_rect()).fold(Rect::NOTHING, |a, b| a.union(b));
+        assert!(Rect::from_center_size(at, Vec2::splat(12.0)).contains_rect(ink), "in its 12 points: {ink:?}");
+        for mark in [Mark::Prev, Mark::Next, Mark::Play, Mark::Pause, Mark::Repeat, Mark::Shuffle] {
+            let transport = inked(&rig.pass(Vec::new(), &mut |ui| self::mark(ui, at, mark, pal.dim)));
+            let sized = inked(&rig.pass(Vec::new(), &mut |ui| mark_sized(ui, at, mark, 14.0, pal.dim)));
+            let paths = |drawn: &[(Rect, Option<f32>, Color32)]| drawn.iter().map(|got| got.0).collect::<Vec<_>>();
+            assert_eq!(paths(&transport), paths(&sized), "{mark:?}: at 14 the transport's paths");
+            assert!(transport.iter().all(|got| got.1.is_none_or(|w| w == 1.6)), "{mark:?}: the transport's keep 1.6");
+            assert!(sized.iter().all(|got| got.1.is_none_or(|w| (w - 1.4).abs() < 1e-6)), "{mark:?}: 1.6 for every 16 points");
+        }
+
+        let step = inked(&rig.pass(Vec::new(), &mut |ui| small_pointer(ui, at, pal.dim)));
+        let want = Rect::from_min_max(at + vec2(-2.0, -3.0), at + vec2(1.5, 3.0));
+        assert!(step.len() == 1 && same_box(step[0].0, want) && step[0].1.is_none() && step[0].2 == pal.dim, "a solid 3.5 by 6: {step:?}");
+        let pick = inked(&rig.pass(Vec::new(), &mut |ui| pointer(ui, at, pal.dim)));
+        assert_eq!(pick[0].0.size(), vec2(6.0, 8.0), "the pointer's 6 by 8");
+    }
+
     /// Every rect a pass filled, in order, with its corners and its colour;
     /// it drew nothing else.
     fn fills(out: &egui::FullOutput) -> Vec<(Rect, CornerRadius, Color32)> {
@@ -8891,6 +9313,289 @@ mod frame_pieces {
             let (drawn, font, color) = words_in(&out, "clear");
             assert_eq!((font, color), (body(12.5), ink), "hot {hot}");
             assert!(drawn.min.x == whole.min.x && (drawn.width() - w).abs() < 0.01, "on its target: {drawn:?} in {whole:?}");
+        }
+    }
+
+    // The field box and the tall primary as the kit drew them whole, before
+    // their looks came apart from their sensing.
+
+    fn field_box_whole(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -> Typed {
+        let sense = if input.enabled { Sense::click() } else { Sense::hover() };
+        let mut response = ui.interact(rect, id, sense);
+        if input.enabled {
+            response = response.on_hover_cursor(CursorIcon::Text);
+        }
+        let hovered = input.enabled && response.hovered();
+        let focused = input.enabled && input.focused;
+        let (fill, edge, ink) = if input.enabled {
+            let edge = if hovered {
+                pal.dim
+            } else if focused {
+                pal.accent
+            } else {
+                pal.edge_strong
+            };
+            (pal.ground, edge, if focused && input.lit { pal.accent } else { pal.text })
+        } else {
+            (pal.panel, pal.edge, pal.dim)
+        };
+        ui.painter().rect_filled(rect, square(), fill);
+        ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
+
+        let mut view = rect.shrink2(vec2(FIELD_PAD, 0.0));
+        if input.search {
+            let o = pos2(rect.min.x + 10.0, rect.center().y - 7.0);
+            let stroke = Stroke::new(1.4, pal.dim);
+            ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+            ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
+            view.min.x = rect.min.x + 30.0;
+        }
+
+        let font = if input.mono { mono(12.5) } else { body(14.0) };
+        let (line, caret_at, composing) = field_line(input);
+        let clip = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
+        let reach = ui.painter().with_clip_rect(view.with_min_x(view.min.x - FIELD_PAD / 2.0).intersect(ui.clip_rect()));
+        if line.is_empty() && !input.placeholder.is_empty() {
+            let galley = ui.painter().layout_no_wrap(input.placeholder.to_string(), font.clone(), pal.dim);
+            reach.galley(pos2(view.min.x, rect.center().y - galley.size().y / 2.0), galley, pal.dim);
+        }
+        let mut job = field_job(&line, composing, font.clone(), ink);
+        if !focused {
+            job.wrap = TextWrapping::truncate_at_width(view.width().max(1.0));
+        }
+        let galley = ui.painter().layout_job(job);
+        let caret_x = galley.pos_from_cursor(CCursor::new(caret_at)).min.x;
+        let memory = id.with("window");
+        let offset = if focused {
+            let last = ui.ctx().data(|d| d.get_temp::<f32>(memory)).unwrap_or(0.0);
+            let offset = scroll_to_caret(last, caret_x, galley.size().x, view.width());
+            ui.ctx().data_mut(|d| d.insert_temp(memory, offset));
+            offset
+        } else {
+            ui.ctx().data_mut(|d| d.remove::<f32>(memory));
+            0.0
+        };
+        let origin = pos2(view.min.x - offset, rect.center().y - galley.size().y / 2.0);
+        if offset > 0.0 {
+            let from = view.min.x + whole_glyph(&galley, offset) - offset;
+            clip.with_clip_rect(clip.clip_rect().with_min_x(from.max(clip.clip_rect().min.x))).galley(origin, galley, ink);
+        } else {
+            reach.galley(origin, galley, ink);
+        }
+
+        let caret = focused.then(|| {
+            let x = (origin.x + caret_x).round();
+            let h = font.size + 5.0;
+            let bar = Rect::from_min_size(pos2(x, rect.center().y - h / 2.0), vec2(1.0, h));
+            ui.painter().rect_filled(bar, 0.0, pal.accent);
+            pos2(x, bar.max.y)
+        });
+        Typed { response, caret }
+    }
+
+    fn tall_button_whole(ui: &Ui, id: Id, rect: Rect, label: &str, enabled: bool, live: bool, pal: &Pal) -> Response {
+        let acts = enabled && live;
+        let response = ui.interact(rect, id, if acts { Sense::click() } else { Sense::hover() });
+        let response = if acts { hand(response) } else { response };
+        let ink = match (enabled, acts && response.hovered()) {
+            (false, _) => pal.dim,
+            (true, true) => pal.accent_hot,
+            (true, false) => pal.accent,
+        };
+        ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, ink), StrokeKind::Inside);
+        let label = bare(label);
+        let words = caps_width(ui, label, TALL_SIZE);
+        let mark = if enabled { TALL_MARK } else { 0.0 };
+        let left = (rect.center().x - (words + mark) / 2.0).max(rect.min.x + 1.0);
+        let room = (rect.max.x - left - mark).max(1.0);
+        let drawn = caps(ui, pos2(left, rect.center().y), label, TALL_SIZE, ink, room, Align2::LEFT_CENTER);
+        if enabled {
+            pointer(ui, pos2(drawn.max.x + 10.0 + 2.5, led_mid(ui, rect.center().y, &strong(TALL_SIZE), true)), ink);
+        }
+        response
+    }
+
+    /// The field box draws every kind of field, at rest and under the
+    /// pointer, shape for shape as it did when its paint and its sensing
+    /// were one, with the same target, caret and cursor; and its look alone,
+    /// told whether the pointer lights it, draws that too and takes nothing.
+    /// A long value's window, kept from pass to pass, stays where it stood
+    /// as the caret steps back inside it, as it did, and only the memory
+    /// keeps it there.
+    /// A field's look at Files' 24 points, words of 13, stands its 12-point
+    /// magnifier 9 in and its words, its placeholder and its caret 27 in, the
+    /// caret 18 tall; its edge is strong at rest, dim under the pointer and
+    /// the accent's while focused; a long value is windowed to its caret
+    /// short of the clear the box keeps at its end, and cut with an ellipsis
+    /// there at rest. Without the twin a field of Admin's or the MP3 tab's
+    /// could move by a point when Files' came apart from it.
+    #[test]
+    fn a_field_look_at_24_pt_and_field_box_draws_what_it_drew() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let id = Id::new("probe-field-look");
+        let rect = Rect::from_min_size(pos2(20.5, 40.25), vec2(260.0, FIELD_H));
+        let long = "/Volumes/NAS/Field Recordings 2024/a very long folder name/track.flac";
+        let inputs = [
+            ("empty, with a placeholder", Input::new("", 0).placeholder("Search the library")),
+            ("a value at rest", Input::new("Field Recordings", 5)),
+            ("focused", Input::new("Field Recordings", 5).focused(true, "")),
+            ("long, focused at its end", Input::new(long, long.chars().count()).focused(true, "")),
+            ("long at rest, in the monospace", Input::new(long, 0).mono()),
+            ("searching", Input::new("cassini", 7).focused(true, "").search()),
+            ("searching, empty", Input::new("", 0).search().placeholder("filter")),
+            ("composing", Input::new("ab", 1).focused(true, "\u{304b}\u{306a}")),
+            ("masked", Input::new("secret", 6).focused(true, "").masked()),
+            ("lit", Input::new("track.flac", 3).focused(true, "").lit()),
+            ("disabled", Input::new("Field Recordings", 5).enabled(false)),
+        ];
+        for (what, input) in &inputs {
+            let style = FieldStyle { size: 14.0, pad: FIELD_PAD, glass: input.search.then_some((14.0, 30.0)), end: 0.0, caps: false };
+            for hot in [false, true] {
+                let pointer = if hot { rect.center() } else { pos2(390.0, 190.0) };
+                let typed = RefCell::new(None);
+                let probe = |ui: &Ui, whole: bool| {
+                    let got = if whole { field_box_whole(ui, id, rect, input, pal) } else { field_box(ui, id, rect, input, pal) };
+                    *typed.borrow_mut() = Some((got.response.rect, got.caret));
+                };
+                // Once first, so the pass after it finds the pointer on it.
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| probe(ui, false));
+                let now = rig.pass(Vec::new(), &mut |ui| probe(ui, false));
+                let now_typed = typed.take();
+                let was = rig.pass(Vec::new(), &mut |ui| probe(ui, true));
+                assert!(now.shapes == was.shapes, "{what}, hot {hot}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                assert_eq!(now_typed, typed.take(), "{what}, hot {hot}: its target and its caret");
+                assert_eq!(now.platform_output.cursor_icon, was.platform_output.cursor_icon, "{what}, hot {hot}: its cursor");
+                let lit = hot && input.enabled;
+                let alone = rig.pass(Vec::new(), &mut |ui| {
+                    let _ = field_look(ui, id, rect, input, &style, lit, pal);
+                });
+                assert!(alone.shapes == now.shapes, "{what}, hot {hot}: the look alone: {:?} for {:?}", alone.shapes, now.shapes);
+                let alone = rig.pass(Vec::new(), &mut |ui| {
+                    let _ = field_look(ui, id, rect, input, &style, lit, pal);
+                });
+                assert!(rig.ctx.read_response(id).is_none() && alone.platform_output.cursor_icon == CursorIcon::Default, "{what}: the look takes nothing");
+            }
+        }
+
+        // The window kept from pass to pass: a long value focused at its end,
+        // then its caret six letters back, still in view, under one id; drawn
+        // by the field box and by its twin, each from no memory.
+        let memory = id.with("window");
+        let _ = rig.pass(vec![moved(pos2(390.0, 190.0))], &mut |_| {});
+        let end = long.chars().count();
+        let mut kept = Vec::new();
+        for whole in [false, true] {
+            rig.ctx.data_mut(|d| d.remove::<f32>(memory));
+            let mut passes = Vec::new();
+            for caret in [end, end - 6] {
+                let input = Input::new(long, caret).focused(true, "");
+                let foot = Cell::new(None);
+                let out = rig.pass(Vec::new(), &mut |ui| {
+                    let typed = if whole { field_box_whole(ui, id, rect, &input, pal) } else { field_box(ui, id, rect, &input, pal) };
+                    foot.set(typed.caret);
+                });
+                passes.push((out.shapes, foot.get()));
+            }
+            kept.push(passes);
+        }
+        assert!(kept[0] == kept[1], "the window kept as it was: {:?} for {:?}", kept[0], kept[1]);
+        rig.ctx.data_mut(|d| d.remove::<f32>(memory));
+        let fresh = Cell::new(None);
+        let _ = rig.pass(Vec::new(), &mut |ui| fresh.set(field_box(ui, id, rect, &Input::new(long, end - 6).focused(true, ""), pal).caret));
+        assert_ne!(fresh.get(), kept[0][1].1, "from no memory the caret stands elsewhere: the memory held it");
+
+        // Files' filter: 24 points tall, words of 13, the 12-point magnifier
+        // 9 in and the words 27, a clear kept at its end.
+        let files = FieldStyle { size: 13.0, pad: 9.0, glass: Some((12.0, 27.0)), end: 22.0, caps: true };
+        let field = Rect::from_min_max(pos2(20.0, 52.0), pos2(388.0, 76.0));
+        let (left, mid) = (field.min.x, field.center().y);
+        let look = |rig: &mut Rig, input: Input, hot: bool| {
+            let caret = Cell::new(None);
+            let out = rig.pass(Vec::new(), &mut |ui| caret.set(field_look(ui, id, field, &input, &files, hot, pal)));
+            (out, caret.get())
+        };
+        let edge = |out: &egui::FullOutput| {
+            out.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.rect == field && r.stroke.width == 1.0 => Some(r.stroke.color),
+                _ => None,
+            })
+        };
+
+        let (out, caret) = look(&mut rig, Input::new("", 0).focused(true, ""), false);
+        assert_eq!(caret, Some(pos2(left + 27.0, mid + 9.0)), "before a letter: the caret 27 in, its foot 9 under the middle");
+        let bar = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == pal.accent && r.rect == Rect::from_min_size(pos2(left + 27.0, mid - 9.0), vec2(1.0, 18.0))));
+        assert!(bar, "a steady caret 18 tall");
+        assert_eq!(edge(&out), Some(pal.accent), "the accent's edge while focused");
+        let o = pos2(left + 9.0, mid - 6.0);
+        let ring = out.shapes.iter().any(|c| match &c.shape {
+            Shape::Circle(ring) => (ring.center - (o + vec2(5.0, 5.0))).length() < 1e-3 && ring.radius == 3.5 && ring.stroke == Stroke::new(1.4, pal.dim),
+            _ => false,
+        });
+        assert!(ring, "the 12-point magnifier 9 in, dim");
+        assert!(!out.shapes.iter().any(|c| matches!(&c.shape, Shape::Text(t) if !t.galley.text().is_empty())), "no words before a letter");
+
+        let (out, caret) = look(&mut rig, Input::new("cassini v", 9).focused(true, ""), true);
+        let (words, font, ink) = words_in(&out, "cassini v");
+        assert_eq!((words.min.x, font, ink), (left + 27.0, body(13.0), pal.text), "the value 27 in, in words of 13");
+        assert!(caret.is_some_and(|foot| foot.x >= words.max.x - 0.5 && foot.y == mid + 9.0), "the caret after it: {caret:?} {words:?}");
+        assert_eq!(edge(&out), Some(pal.dim), "the pointer's edge wins, as field_box's does");
+
+        for (hot, ink) in [(false, pal.edge_strong), (true, pal.dim)] {
+            let (out, caret) = look(&mut rig, Input::new("", 0).placeholder("filter"), hot);
+            let (words, font, color) = words_in(&out, "filter");
+            assert_eq!((words.min.x, font, color, caret), (left + 27.0, body(13.0), pal.dim, None), "hot {hot}: the placeholder dim, 27 in");
+            assert_eq!(edge(&out), Some(ink), "hot {hot}: its edge");
+        }
+
+        let end = field.max.x - 22.0;
+        let (out, caret) = look(&mut rig, Input::new(long, long.chars().count()).focused(true, ""), false);
+        let foot = caret.expect("focused");
+        assert!(foot.x <= end && foot.x > end - 4.0, "the caret windowed into view short of the clear: {foot:?}");
+        let clip = out.shapes.iter().find_map(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == long).then_some(c.clip_rect));
+        assert_eq!(clip.map(|clip| clip.max.x), Some(end), "the value clipped where the clear begins");
+        let (out, _) = look(&mut rig, Input::new(long, 0), false);
+        let cut = out.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if t.galley.text().starts_with("/Volumes") => Some(t.galley.size().x),
+            _ => None,
+        });
+        assert!(cut.is_some_and(|w| w <= end - (left + 27.0) + 0.5), "at rest cut with an ellipsis before the clear: {cut:?}");
+    }
+
+    /// The tall primary draws, enabled or not, live or not, at rest and under
+    /// the pointer, shape for shape as it did when its paint and its press
+    /// were one, on the same target with the same hand; and its look alone,
+    /// told whether the pointer lights it, draws that too and takes nothing.
+    /// Without the twin Try again and Add a server in Files' egui face, which
+    /// sense through the frame's gate, could part from every page's primary
+    /// by a shade.
+    #[test]
+    fn the_tall_buttons_look_apart_from_its_press_draws_what_it_drew() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let id = Id::new("probe-tall-look");
+        let rect = Rect::from_min_size(pos2(30.5, 40.25), vec2(180.0, TALL_H));
+        let label = "Try again";
+        for (enabled, live) in [(true, true), (false, true), (true, false)] {
+            let mut drawn = Vec::new();
+            for hot in [false, true] {
+                let pointer = if hot { rect.center() } else { pos2(390.0, 190.0) };
+                let target = Cell::new(Rect::NOTHING);
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| target.set(tall_button(ui, id, rect, label, enabled, live, pal).rect));
+                let now = rig.pass(Vec::new(), &mut |ui| target.set(tall_button(ui, id, rect, label, enabled, live, pal).rect));
+                let on = target.get();
+                let was = rig.pass(Vec::new(), &mut |ui| target.set(tall_button_whole(ui, id, rect, label, enabled, live, pal).rect));
+                let what = format!("enabled {enabled}, live {live}, hot {hot}");
+                assert!(now.shapes == was.shapes, "{what}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                let acts = enabled && live && hot;
+                assert_eq!((on, hand_in(&now), hand_in(&was)), (target.get(), acts, acts), "{what}: its target and its hand");
+                let alone = rig.pass(Vec::new(), &mut |ui| tall_button_look(ui, rect, label, enabled, acts, pal));
+                assert!(alone.shapes == now.shapes, "{what}: the look alone: {:?} for {:?}", alone.shapes, now.shapes);
+                let alone = rig.pass(Vec::new(), &mut |ui| tall_button_look(ui, rect, label, enabled, acts, pal));
+                assert!(rig.ctx.read_response(id).is_none() && !hand_in(&alone), "{what}: the look takes nothing");
+                drawn.push(now.shapes);
+            }
+            assert_eq!(drawn[0] != drawn[1], enabled && live, "enabled {enabled}, live {live}: the pointer lights it only where it acts");
         }
     }
 
@@ -9149,5 +9854,245 @@ mod frame_pieces {
             let step = list.step(vec![moved(on(90.0))]);
             assert_eq!((step.told(), step.color == pal.accent), ((None, None), false), "released {released}: let go of");
         }
+    }
+
+    /// The band a model's rows stand in, eight rows of [`ROW_H`].
+    const BAND: Rect = Rect { min: pos2(40.0, 20.0), max: pos2(340.0, 180.0) };
+    const ROW_H: f32 = 20.0;
+
+    /// Slot `k`'s box in [`BAND`].
+    fn slot_box(k: usize) -> Rect {
+        Rect::from_min_size(pos2(BAND.min.x, BAND.min.y + ROW_H * k as f32), vec2(BAND.width() - BAR_ROOM, ROW_H))
+    }
+
+    /// The middle of slot `k`'s words, well off its verb.
+    fn on_slot(k: usize) -> Pos2 {
+        pos2(100.0, slot_box(k).center().y)
+    }
+
+    /// How a row stood for its face: its slot, its entry, the entry its press
+    /// goes to, and whether it was lit, ringed and sensed.
+    type Stood = (usize, usize, Option<usize>, bool, bool, bool);
+
+    /// What one run of a pass over a [`Model`] gave: its report, how each row
+    /// stood, and where a lit row's verb took a press.
+    struct Run {
+        shown: RowsShown,
+        stood: Vec<Stood>,
+        verb: Option<(usize, Pos2)>,
+    }
+
+    impl Run {
+        /// The rows lit: their slots and entries.
+        fn lit(&self) -> Vec<(usize, usize)> {
+            self.stood.iter().filter(|s| s.3).map(|s| (s.0, s.1)).collect()
+        }
+    }
+
+    /// A model's list under [`ModelRows`] over [`BAND`]: its entries' keys,
+    /// the window the model gives each pass, its cursor and the live points.
+    /// A lit row hangs one verb, 20 points wide 2 in from its end.
+    struct Model {
+        rig: Rig,
+        keys: Vec<u64>,
+        first: usize,
+        cursor: Option<usize>,
+        live: Vec<Rect>,
+    }
+
+    impl Model {
+        fn new(len: u64) -> Model {
+            Model { rig: Rig::new(), keys: (100..100 + len).collect(), first: 0, cursor: None, live: vec![Rect::from_min_size(Pos2::ZERO, SCREEN)] }
+        }
+
+        fn id() -> Id {
+            Id::new("probe-rows")
+        }
+
+        /// The next pass, with `events`, which egui runs twice if `again`:
+        /// each run's, and what the pass put out.
+        fn pass(&mut self, events: Vec<egui::Event>, again: bool) -> (Vec<Run>, egui::FullOutput) {
+            let visible = ModelRows::fit(BAND, ROW_H).min(self.keys.len());
+            let (keys, first, cursor, live) = (&self.keys, self.first, self.cursor, &self.live);
+            let pal = Pal::now();
+            let mut runs = Vec::new();
+            let out = self.rig.pass(events, &mut |ui| {
+                let gate = Gate::of(ui, live, true);
+                let rows = ModelRows { id: Model::id(), band: BAND, row_h: ROW_H, first, visible, len: keys.len(), cursor, verbs: 1, gate: &gate };
+                let (mut stood, mut verb) = (Vec::new(), None);
+                let shown = rows.show(ui, &pal, |i| keys[i], |ui, look| {
+                    stood.push((look.slot, look.index, look.pressed, look.hot, look.cursor, look.sensed));
+                    if look.hot {
+                        let at = Rect::from_min_size(pos2(look.rect.max.x - 22.0, look.rect.min.y), vec2(20.0, ROW_H));
+                        let response = gate.sense(ui, at, look.verb_id(0));
+                        verb = verb.or(gate.took(ui, response.as_ref()).map(|at| (look.slot, at)));
+                    }
+                });
+                runs.push(Run { shown, stood, verb });
+                if again && runs.len() == 1 {
+                    ui.ctx().request_discard("a second run");
+                }
+            });
+            assert_eq!(runs.len(), 1 + usize::from(again), "egui's runs of the pass");
+            (runs, out)
+        }
+    }
+
+    /// Rows over a model fit whole rows to their band, as many as the Files
+    /// room's bands hold at every window a board draws, none where not one
+    /// fits, and a row where a rounding is short of one. Each slot ends
+    /// [`BAR_ROOM`] short of the band, the thumb's column stands at its right
+    /// beside the rows on view, and the thumb in it only while the list
+    /// overflows. A row's id is its slot's: a notch of the wheel under a
+    /// still pointer lights the entry that came into that slot at once, which
+    /// by the entry's id would wait for the pointer to move. Only a row with
+    /// live points is sensed, and only it lights; the cursor's row wears the
+    /// raised fill and the ring, a lit one the raised fill, and no other row
+    /// is filled.
+    #[test]
+    fn model_rows_fit_whole_rows_and_name_each_slot_by_place() {
+        let band = |top: f32, bottom: f32| Rect::from_min_max(pos2(136.0, top), pos2(512.0, bottom));
+        let boards = [
+            (80.0, 400.0, 16),
+            (96.0, 396.0, 15),
+            (80.0, 380.0, 15),
+            (96.0, 376.0, 14),
+            (80.0, 280.0, 10),
+            (96.0, 276.0, 9),
+            (80.0, 300.0, 11),
+            (80.0, 720.0, 32),
+            (80.0, 700.0, 31),
+        ];
+        for (top, bottom, rows) in boards {
+            assert_eq!(ModelRows::fit(band(top, bottom), 20.0), rows, "{top} to {bottom}");
+        }
+        assert_eq!(ModelRows::fit(band(80.0, 399.995), 20.0), 16, "a rounding short of a row is a row");
+        assert_eq!(ModelRows::fit(band(80.0, 399.0), 20.0), 15, "a point short is not");
+        assert_eq!(ModelRows::fit(band(80.0, 99.0), 20.0), 0, "not one row");
+        assert_eq!(ModelRows::fit(band(80.0, 60.0), 20.0), 0, "a band upside down");
+        assert_eq!(ModelRows::fit(band(80.0, 400.0), 0.0), 0, "rows of no height");
+
+        let mut model = Model::new(30);
+        let boxes = Cell::new([Rect::NOTHING; 4]);
+        let _ = model.rig.pass(Vec::new(), &mut |ui| {
+            let gate = Gate::of(ui, &[], true);
+            let rows = |visible: usize| ModelRows { id: Model::id(), band: BAND, row_h: ROW_H, first: 0, visible, len: 30, cursor: None, verbs: 0, gate: &gate };
+            boxes.set([rows(8).slot(0), rows(8).slot(3), rows(8).track(), rows(3).track()]);
+        });
+        let [first, fourth, track, short] = boxes.get();
+        assert_eq!(first, Rect::from_min_max(BAND.min, pos2(BAND.max.x - BAR_ROOM, BAND.min.y + ROW_H)), "BAR_ROOM short of the band");
+        assert_eq!(fourth, first.translate(vec2(0.0, 3.0 * ROW_H)), "a row down a slot");
+        assert_eq!(track, Rect::from_min_max(pos2(BAND.max.x - THUMB_W, BAND.min.y), BAND.max), "the thumb's column");
+        assert_eq!(short, track.with_max_y(BAND.min.y + 3.0 * ROW_H), "beside the rows on view");
+        let (runs, _) = model.pass(Vec::new(), false);
+        let thumb = runs[0].shown.thumb.rect.expect("thirty entries overflow eight rows");
+        assert!(track.expand(0.01).contains_rect(thumb), "{thumb:?} in {track:?}");
+        let (runs, _) = Model::new(8).pass(Vec::new(), false);
+        assert_eq!(runs[0].shown.thumb, Thumbed::default(), "eight fit: no thumb");
+
+        // The pointer still on slot 2, and the wheel's notch.
+        let still = on_slot(2);
+        let (runs, _) = model.pass(vec![moved(still)], false);
+        assert_eq!(runs[0].lit(), [(2, 2)], "the pointer's row");
+        model.first = 1;
+        let (runs, _) = model.pass(Vec::new(), false);
+        assert_eq!(runs[0].lit(), [(2, 3)], "a notch: the next entry lit in its slot at once");
+        assert!(model.rig.ctx.read_response(Model::id().with(2)).is_some(), "a row's id is its slot's");
+
+        // Live cells over the first three rows alone.
+        model.live = vec![Rect::from_min_max(BAND.min, pos2(BAND.max.x, BAND.min.y + 3.0 * ROW_H))];
+        let (runs, _) = model.pass(vec![moved(on_slot(4))], false);
+        let sensed: Vec<usize> = runs[0].stood.iter().filter(|s| s.5).map(|s| s.0).collect();
+        assert_eq!((sensed, runs[0].stood.len()), (vec![0, 1, 2], 8), "only the rows with live points sensed, every row drawn");
+        assert!(runs[0].lit().is_empty(), "the pointer on a dead row lights it not");
+
+        let pal = Pal::now();
+        model.live = vec![Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        model.cursor = Some(2);
+        let _ = model.pass(vec![moved(on_slot(3))], false);
+        let (runs, out) = model.pass(Vec::new(), false);
+        let ringed: Vec<usize> = runs[0].stood.iter().filter(|s| s.4).map(|s| s.0).collect();
+        assert_eq!(ringed, [1], "entry 2 in slot 1");
+        let raised: Vec<Rect> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if r.fill == pal.raised => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(raised, [slot_box(1), slot_box(3)], "the cursor's row and the lit one");
+        let ring = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.rect == slot_box(1) && r.stroke.color == pal.accent));
+        assert!(ring, "the cursor's ring");
+    }
+
+    /// Rows over a model give a press to the entry the last pass drew in its
+    /// slot. Where the view stepped between the pass that drew and the one
+    /// that heard the press (a notch, a key), the press is that entry's, not
+    /// the one at its index now, and so is a right press, which is no press.
+    /// Where the list was replaced under it (a drill, a relist, a filter's
+    /// keystroke) or shortened past it, the press is lost. With no record of
+    /// the last pass it is this pass's entry's, but a right press is no
+    /// row's: the rows were not on screen (a folder listing, an empty one),
+    /// and it would open the sheet of a track nobody saw. A run egui makes
+    /// again hears none of it. A press on a row's verb is the verb's, and the
+    /// row stays lit in that pass, so the verb it went to is still drawn. By
+    /// the index alone a press on a folder that a drill replaced would play
+    /// the track that came to stand there.
+    #[test]
+    fn model_rows_give_a_press_to_what_the_last_pass_drew_there() {
+        let mut model = Model::new(30);
+        let at = on_slot(0);
+        let _ = model.pass(Vec::new(), false);
+        let _ = model.pass(vec![moved(at)], false);
+        model.first = 2;
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], false);
+        assert_eq!(runs[0].shown.pressed, Some((at, 0)), "the view stepped two: the entry the last pass drew there");
+        assert_eq!((runs[0].stood[0].1, runs[0].stood[0].2), (2, Some(0)), "and the row's look says so, entry 2 in its slot now");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        model.first = 3;
+        let (runs, _) = model.pass(vec![button(at, Secondary, true)], false);
+        assert_eq!((runs[0].shown.context, runs[0].shown.pressed), (Some((at, 2)), None), "a right press: the entry drawn there, and no press");
+        let _ = model.pass(vec![button(at, Secondary, false)], false);
+
+        model.keys = (500..530).collect();
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], false);
+        assert_eq!((runs[0].shown.pressed, runs[0].stood[0].2), (None, None), "the list replaced: lost");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        model.keys.truncate(3);
+        model.first = 0;
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], false);
+        assert_eq!((runs[0].shown.pressed, runs[0].stood[0].2), (None, None), "the list shortened past the entry: lost");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        model.rig.ctx.data_mut(|d| d.remove::<Drawn>(Model::id().with("drawn")));
+        let second = on_slot(1);
+        let (runs, _) = model.pass(vec![moved(second), button(second, Primary, true)], false);
+        assert_eq!(runs[0].shown.pressed, Some((second, 1)), "no record: this pass's entry");
+        let _ = model.pass(vec![button(second, Primary, false)], false);
+        model.rig.ctx.data_mut(|d| d.remove::<Drawn>(Model::id().with("drawn")));
+        let (runs, _) = model.pass(vec![button(second, Secondary, true)], false);
+        let pairs = (runs[0].shown.context, runs[0].shown.pressed, runs[0].stood[1].2);
+        assert_eq!(pairs, (None, None, Some(1)), "no record: a right press on rows nobody saw is nobody's");
+        let _ = model.pass(vec![button(second, Secondary, false)], false);
+
+        model.keys = (100..130).collect();
+        let _ = model.pass(vec![moved(at)], false);
+        let (runs, _) = model.pass(vec![button(at, Primary, true)], true);
+        assert_eq!((runs[0].shown.pressed, runs[1].shown.pressed), (Some((at, 0)), None), "heard once, though egui ran the pass again");
+        let _ = model.pass(vec![button(at, Primary, false)], false);
+
+        // The verb of slot 0, 2 in from its end: the pointer onto it, then
+        // its press.
+        let verb = pos2(slot_box(0).max.x - 12.0, at.y);
+        let _ = model.pass(vec![moved(verb)], false);
+        let (runs, _) = model.pass(Vec::new(), false);
+        assert_eq!(runs[0].lit(), [(0, 0)], "the row lit under its verb");
+        let (runs, _) = model.pass(vec![button(verb, Primary, true)], false);
+        assert_eq!((runs[0].verb, runs[0].shown.pressed), (Some((0, verb)), None), "the verb's press, not its row's");
+        assert_eq!(runs[0].lit(), [(0, 0)], "and its row lit in the pass that presses it");
+        let _ = model.pass(vec![button(verb, Primary, false)], false);
     }
 }

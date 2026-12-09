@@ -31,6 +31,7 @@ mod cover;
 mod device;
 mod discover;
 mod dj;
+mod files;
 mod keep;
 mod keep_doors;
 mod library;
@@ -573,8 +574,9 @@ fn fmt_blend(seconds: f32) -> String {
 
 /// Which of the chrome's parts egui draws this frame, in the GUI's own
 /// window (src/gui/chrome.rs): the strip (with its tooltips and the server
-/// menu), the bar, quick config, and the Library's frame (the nav, a pick's
-/// banner and the queue panel; src/gui/middle.rs). None in a terminal, and
+/// menu), the bar, quick config, the Library's frame (the nav, a pick's
+/// banner and the queue panel; src/gui/middle.rs), and inside it the room
+/// up where that room has an egui face of its own. None in a terminal, and
 /// wherever a part's egui face cannot draw, when the cells draw it as they
 /// always have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -583,6 +585,11 @@ pub(crate) struct Faces {
     pub bar: bool,
     pub quick: bool,
     pub middle: bool,
+    /// The room up has an egui face of its own inside the frame (Files on
+    /// the session's own server, src/gui/files.rs): the cells mark its slot
+    /// and draw nothing there. Never without `middle`.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub room: bool,
 }
 
 pub(crate) struct Gui {
@@ -1406,7 +1413,15 @@ impl Gui {
             }
             Act::BarBack => {
                 self.app.tab = self.browse_tab();
+                let before = self.files_place();
                 self.forward(Action::Back);
+                // A climb restores the row it came through: bring it into
+                // view, as a held cursor must be (Q-S2-2), and shut the
+                // filter's prompt, typed against the folder left (Q-S2-5).
+                if self.browse_tab() == Tab::Files && self.files_place() != before {
+                    self.files_view.reveal = true;
+                    self.app.filtering = false;
+                }
             }
             Act::BarFilter => {
                 self.app.tab = self.browse_tab();
@@ -1436,9 +1451,20 @@ impl Gui {
                 self.pend(effects);
             }
             Act::PaneRow(list, i, verb) => {
+                let before = self.files_place();
                 self.aim(list, i);
                 match verb {
-                    RowVerb::Open => self.forward_capturing(Action::Activate),
+                    RowVerb::Open => {
+                        self.forward_capturing(Action::Activate);
+                        // A drill or a climb by the pointer shuts the
+                        // filter's prompt, typed against the folder left
+                        // (browser-top-bar clause 24; Q-S2-5): by keys Enter
+                        // is the prompt's own first. A track plays and
+                        // leaves it be.
+                        if list == List::Files && self.files_place() != before {
+                            self.app.filtering = false;
+                        }
+                    }
                     RowVerb::Queue => self.forward(Action::AddToQueue),
                     RowVerb::Next => self.forward(Action::AddNext),
                     RowVerb::Now => self.forward(Action::PlayNow),
@@ -1877,7 +1903,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             // Where egui draws the Library's frame (the nav, a pick's banner
             // and the queue panel), the cells only mark its slot here and
             // the queue's below (src/gui/middle.rs). The room between them
-            // is always the cells'.
+            // is the cells' unless it has an egui face of its own.
             if gui.faces.middle {
                 #[cfg(feature = "window")]
                 middle::mark(gui, area, banner.is_some());
@@ -1895,32 +1921,44 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             {
                 draw_capture_banner(frame, gui, Rect { y: content.y - 1, height: 1, ..content }, text);
             }
+            // Files on the session's own server has an egui face inside the
+            // frame. Its slot stands where its cells would draw: it windows
+            // the list as their draw does, and draws and registers nothing.
             #[cfg(feature = "window")]
-            if gui.faces.middle {
-                middle::room_open(gui);
-            }
-            match NAV[gui.active] {
-                NavId::Files => draw_files(frame, gui, content),
-                NavId::Albums => albums::draw(frame, gui, content),
-                NavId::Artists
-                | NavId::Genres
-                | NavId::Recent
-                | NavId::Rated
-                | NavId::LastPlayed
-                | NavId::MostPlayed => library::draw(frame, gui, content),
-                NavId::Search => draw_search(frame, gui, content),
-                NavId::Settings => draw_settings(frame, gui, content),
-                NavId::Sonic => sonic::draw(frame, gui, content),
-                NavId::Playlists => playlists::draw(frame, gui, content),
-                NavId::Dj => dj::draw_room(frame, gui, content),
-                NavId::Discover => discover::draw(frame, gui, content),
-                NavId::PeerRecs => peer_recs::draw(frame, gui, content),
-                NavId::Torrent => torrent::draw_room(frame, gui, content),
-                NavId::YouTube => ytdl::draw_room(frame, gui, content),
-            }
-            #[cfg(feature = "window")]
-            if gui.faces.middle {
-                middle::room_close(gui);
+            let egui_room = gui.faces.middle && middle::room_is_egui(gui);
+            #[cfg(not(feature = "window"))]
+            let egui_room = false;
+            if egui_room {
+                #[cfg(feature = "window")]
+                middle::room_slot(gui);
+            } else {
+                #[cfg(feature = "window")]
+                if gui.faces.middle {
+                    middle::room_open(gui);
+                }
+                match NAV[gui.active] {
+                    NavId::Files => files::draw(frame, gui, content),
+                    NavId::Albums => albums::draw(frame, gui, content),
+                    NavId::Artists
+                    | NavId::Genres
+                    | NavId::Recent
+                    | NavId::Rated
+                    | NavId::LastPlayed
+                    | NavId::MostPlayed => library::draw(frame, gui, content),
+                    NavId::Search => draw_search(frame, gui, content),
+                    NavId::Settings => draw_settings(frame, gui, content),
+                    NavId::Sonic => sonic::draw(frame, gui, content),
+                    NavId::Playlists => playlists::draw(frame, gui, content),
+                    NavId::Dj => dj::draw_room(frame, gui, content),
+                    NavId::Discover => discover::draw(frame, gui, content),
+                    NavId::PeerRecs => peer_recs::draw(frame, gui, content),
+                    NavId::Torrent => torrent::draw_room(frame, gui, content),
+                    NavId::YouTube => ytdl::draw_room(frame, gui, content),
+                }
+                #[cfg(feature = "window")]
+                if gui.faces.middle {
+                    middle::room_close(gui);
+                }
             }
         }
         Screen::NowPlaying => {
@@ -2282,100 +2320,6 @@ fn draw_capture_banner(frame: &mut Frame, gui: &mut Gui, at: Rect, text: &str) {
     gui.ui.tip_keyed(close, t!("gui.bar.pick_cancel_tip").to_string());
 }
 
-/// The Files browser: the App's Files pane, drawn kit-style. Clicking a
-/// row is the TUI's Enter aimed by the mouse; the hovered track row
-/// reveals a [+] that queues just that one.
-fn draw_files(frame: &mut Frame, gui: &mut Gui, content: Rect) {
-    let list = Rect {
-        x: content.x,
-        y: content.y + 3,
-        width: content.width.saturating_sub(2),
-        height: content.height.saturating_sub(3),
-    };
-    // The rows on screen, and their marks asked before the bar draws: the
-    // open folder's own copy state stands on it (keep-a-copy spec §5.0).
-    let window = (gui.app.connected && !gui.app.files.loading && !gui.app.files.entries.is_empty()).then(|| {
-        let selected = gui.app.files.state.selected();
-        gui.files_view.window(gui.app.files.entries.len(), selected, list.height as usize)
-    });
-    if gui.app.connected {
-        files_marks(gui, window.unwrap_or_default());
-        draw_files_bar(frame, gui, content);
-    } else {
-        put(frame, content.x, content.y, &t!("gui.nav.files"), dim());
-    }
-
-    if !gui.app.connected {
-        servers::draw_disconnected(frame, gui, content, 2);
-        return;
-    }
-    if gui.app.files.loading {
-        put(frame, content.x, content.y + 3, &t!("busy.listing"), accent());
-        return;
-    }
-
-    let Some((first, visible)) = window else {
-        put(frame, content.x, content.y + 3, &t!("gui.files.empty"), dim());
-        return;
-    };
-    let entries = &gui.app.files.entries;
-    let selected = gui.app.files.state.selected();
-    // Lit only while the keyboard holds it (the kit's list-cursor law).
-    let shown = gui.files_view.shown(selected);
-
-    let len = entries.len();
-    let rows: Vec<(usize, &Entry)> =
-        entries.iter().enumerate().skip(first).take(visible).collect();
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
-    // A connected server's folder rows wear their folder copies, its file
-    // rows their songs' (keep-a-copy spec §5.4; the user's 2026-10-27 call).
-    let marks = keep_doors::row_marks(&gui.app, &rows, true);
-    draw_marked_rows(
-        frame,
-        &mut gui.ui,
-        playing,
-        &rows,
-        &marks,
-        list,
-        shown,
-        List::Files,
-        gui.app.capture.is_none(),
-    );
-    scroll_list(
-        frame,
-        &mut gui.ui,
-        Rect { x: content.right() - 1, y: list.y, width: 1, height: list.height },
-        len,
-        visible,
-        first,
-        Act::ScrollBy(List::Files, -1),
-        Act::ScrollBy(List::Files, 1),
-        |first| Act::ScrollTo(List::Files, first),
-    );
-}
-
-/// The Files room's marks on a connected server, asked of the App's holder
-/// (keep-a-copy spec §5.0): the open folder's own copy first — below a
-/// library's top — then the folder and file rows on screen.
-fn files_marks(gui: &mut Gui, (first, visible): (usize, usize)) {
-    if gui.app.session.peer.is_none() {
-        return;
-    }
-    let path = gui.app.path.clone();
-    let near = keep_doors::near(first, visible, gui.app.files.entries.len());
-    let rows_sig = keep_doors::sig(|h| {
-        use std::hash::Hash;
-        path.hash(h);
-        let rows: Vec<(usize, &Entry)> = gui.app.files.entries.iter().enumerate().skip(near.start).take(near.len()).collect();
-        keep_doors::hash_rows(&rows, h);
-    });
-    let page = crate::tui::app::keep::MarksPage::Files(path.clone());
-    keep_doors::ask(gui, page, keep_doors::Own::Folder(path), rows_sig, |app| {
-        let rows: Vec<(usize, &Entry)> = app.files.entries.iter().enumerate().skip(near.start).take(near.len()).collect();
-        keep_doors::list_rows(&rows, true)
-    });
-}
-
 /// The honest count for a browse bar's first line: the room's own plain
 /// wording, or `n of m` while a filter narrows the view
 /// (docs/ux-contracts/browser-top-bar.md, clause 3).
@@ -2512,80 +2456,6 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
         };
         gui.ui.tip_keyed(rect, format!("{label} — {key}"));
         vx += rect.width;
-    }
-}
-
-/// The Files room's bar: line 1 the crumb row it always was — back ◂, the
-/// path, the honest count — line 2 the shared controls.
-fn draw_files_bar(frame: &mut Frame, gui: &mut Gui, content: Rect) {
-    // Add from YouTube's door word on an own-server folder: line 1 drawn
-    // its way, the word 3 cells after the crumb (ytdl_here).
-    if ytdl_here::draw_line(frame, gui, content) {
-        draw_bar_controls(frame, gui, content, content.y + 1);
-        return;
-    }
-    let y = content.y;
-    let count = bar_count(gui, discover::plural("gui.files.items", gui.app.files.counts().1 as u64));
-    if gui.app.session.peer.is_some() {
-        draw_peer_crumb(frame, gui, content, &count);
-        draw_bar_controls(frame, gui, content, content.y + 1);
-        return;
-    }
-    let count_x = right_at(content, &count);
-    put(frame, count_x, y, &count, dim());
-
-    let forward_glyph = forward_glyph();
-    let mut x = content.x;
-    if !gui.app.path.is_empty() {
-        x += draw_bar_back(frame, gui, x, y);
-    }
-    let crumb = if gui.app.path.is_empty() {
-        t!("gui.nav.files").to_string()
-    } else {
-        format!("{} {} {}", t!("gui.nav.files"), forward_glyph, gui.app.path)
-    };
-    put(frame, x, y, &clip_lead(&crumb, count_x.saturating_sub(x + 2) as usize), dim());
-
-    draw_bar_controls(frame, gui, content, content.y + 1);
-}
-
-/// A connected server's crumb line (contract clause 26: a peer is read-only,
-/// and the crumb says so; keep-a-copy spec §4.5, §4.11): back ◂,
-/// "Files ▸ {path} · read-only", the key word or the open folder's copy
-/// state 3 cells after, the count at the right — giving way as §4.1.4 says,
-/// " · read-only" first and the path by whole leading segments, so the
-/// folder you are in is always on screen.
-fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: &str) {
-    let y = content.y;
-    let cells = |text: &str| crate::kit::width(text) as u16;
-    let path = gui.app.path.clone();
-    let files = t!("gui.nav.files").to_string();
-    let prefix = format!("{files} {} ", forward_glyph());
-    let tail = format!(" · {}", t!("gui.srv.read_only"));
-    let back = !path.is_empty();
-    let spot = keep_doors::page_spot(gui);
-    // The count ends one cell in (browser-top-bar clause 1).
-    let head = keep_doors::Head::crumb(content.width.saturating_sub(1), &prefix, &path, &files, &tail, count, spot.cells);
-    let plan = keep_doors::fit(&head);
-    let mut x = content.x;
-    if back {
-        x += draw_bar_back(frame, gui, x, y);
-        if !plan.short {
-            put(frame, x, y, &prefix, dim());
-            x += cells(&prefix);
-        }
-    }
-    put(frame, x, y, &plan.subject, dim());
-    x += cells(&plan.subject);
-    if plan.tail {
-        put(frame, x, y, &tail, dim());
-        x += cells(&tail);
-    }
-    if plan.count {
-        put(frame, right_at(content, count), y, count, dim());
-    }
-    if let Some(shown) = spot.shown.filter(|_| plan.spot) {
-        keep_doors::draw_spot(frame, gui, x + keep_doors::SPOT_GAP, y, &shown);
     }
 }
 
@@ -3304,10 +3174,23 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         KeyCode::Up if files => gui.walk(List::Files, Action::Up),
         KeyCode::PageDown if files => gui.walk(List::Files, Action::PageDown),
         KeyCode::PageUp if files => gui.walk(List::Files, Action::PageUp),
-        KeyCode::Enter if files => gui.row_verb(List::Files, Action::Activate),
+        // Enter and back bring the cursor into view, so no key acts on a
+        // row nobody sees (Q-S2-2): Enter where it was held — stowed, it
+        // does nothing — and back where Files' place moved.
+        KeyCode::Enter if files => {
+            let held = gui.files_view.held;
+            gui.row_verb(List::Files, Action::Activate);
+            if held {
+                gui.files_view.reveal = true;
+            }
+        }
         KeyCode::Char('h') | KeyCode::Backspace if files => {
             gui.seat(List::Files);
+            let before = gui.files_place();
             gui.forward(Action::Back);
+            if gui.files_place() != before {
+                gui.files_view.reveal = true;
+            }
         }
         KeyCode::Char('a') if files => gui.row_verb(List::Files, Action::AddToQueue),
         KeyCode::Char('N') if files => gui.row_verb(List::Files, Action::AddNext),
@@ -4285,6 +4168,14 @@ impl Gui {
         if self.active == FILES_NAV { Tab::Files } else { Tab::Library }
     }
 
+    /// Where Files stands: its path and how deep its trail runs. A drill, a
+    /// climb and a trail drained at the top each move it; a press or a key
+    /// that did nothing leaves it, so what follows a move asks this before
+    /// and after.
+    fn files_place(&self) -> (String, usize) {
+        (self.app.path.clone(), self.app.files.trail.len())
+    }
+
     /// Whether the active room wears the browse bar at all.
     fn browse_room(&self) -> bool {
         self.screen == Screen::Library
@@ -4662,7 +4553,14 @@ impl window::face::Face for GuiFace {
         ytdl::wants_paste(&self.gui) || torrent::wants_paste(&self.gui)
     }
 
+    /// A composition that changes is news for the next pass, as an input
+    /// is. The window feeds no input for it (`App::feed_now` stops there),
+    /// and a field whose caret is steady, egui's, leaves no frame stale: the
+    /// gated pass skipped its draw, and the field showed the composition,
+    /// and the input method floated past it, only once something else drew,
+    /// up to a second later. A cells field's blinking caret drew sooner.
     fn set_composition(&mut self, text: &str) {
+        self.ctx.dirty |= self.gui.ui.composition() != text;
         self.gui.ui.set_composition(text);
     }
 
@@ -5468,6 +5366,38 @@ mod tests {
         face.ctx.dirty = false;
         face.input(TermEvent::Resize(100, 30));
         assert!(face.ctx.dirty);
+    }
+
+    /// The input method's composition is news for the window face's next
+    /// pass when it changes, as an input is, and the pass draws it. The
+    /// window hands it over with no input, and a field with a steady caret,
+    /// egui's, leaves no frame stale: the gated pass skipped its draw, and
+    /// the open filter showed what was typed alone, the input method's
+    /// candidates where the caret had stood, until something else drew, up
+    /// to a second later. The same composition again is no news.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_composition_that_changes_is_news_for_the_window_faces_next_pass() {
+        use crate::gui::window::face::Face;
+        let gui = test_gui();
+        let ctx = quiet_ctx(&gui);
+        let mut face = GuiFace { gui, ctx };
+        face.ctx.gate = true;
+        let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
+        let mut drew = |face: &mut GuiFace| {
+            let before = face.ctx.drawn;
+            frame(&mut terminal, &mut face.gui, &mut face.ctx, &mut NoHost).unwrap();
+            face.ctx.drawn > before
+        };
+        assert!(drew(&mut face), "the first pass draws");
+        assert!(!drew(&mut face), "nothing new: the pass skipped its draw");
+        face.set_composition("\u{306b}\u{307b}");
+        assert!(drew(&mut face), "a composition: the next pass draws");
+        assert!(!drew(&mut face), "and the one after has nothing new");
+        face.set_composition("\u{306b}\u{307b}");
+        assert!(!drew(&mut face), "the same composition: no news");
+        face.set_composition("");
+        assert!(drew(&mut face), "the composition gone: the next pass draws");
     }
 
     /// The GUI as the window's face answers the host's reads from the Gui
@@ -6692,6 +6622,323 @@ mod tests {
         gui.pending.clear();
         let lines = draw(&mut gui);
         assert!(!lines[2].contains("◂"), "at the root there is nowhere to go: {:?}", lines[2]);
+    }
+
+    /// Back stands only where Files has somewhere to go (Q-S2-1): a
+    /// one-library server's top is its library, so at "music" line one
+    /// starts with the crumb at the room's left and nothing answers back
+    /// there; below it back stands, and at the top too while a stranded
+    /// trail column waits for back to drain it. A peer serving one library
+    /// shows none at its top either. Guards the dead back on the screen
+    /// most one-library servers open on, which `step_out` refused.
+    #[test]
+    fn a_one_library_servers_top_shows_no_back_in_either_face() {
+        let _en = crate::setup::tests::in_locale("en");
+        let line_one = |gui: &mut Gui| draw(gui)[2].chars().skip(17).collect::<String>();
+        let back = Position { x: 17, y: 2 };
+        for peer in [false, true] {
+            let mut gui = browsing_gui();
+            gui.queue_open = false;
+            gui.app.libraries = vec!["music".into()];
+            if peer {
+                gui.app.session.peer = Some(("Friend".into(), 7));
+            }
+            let tail = if peer { " · read-only" } else { "" };
+            let case = if peer { "a peer's" } else { "the own server's" };
+
+            gui.app.path = "music".into();
+            let line = line_one(&mut gui);
+            assert!(line.starts_with(&format!("Files ▸ music{tail}")), "{case} top: no back: {line:?}");
+            assert_ne!(gui.ui.hit(back), Some(Act::BarBack), "{case} top: nothing answers back");
+
+            gui.app.path = "music/Ambient".into();
+            let line = line_one(&mut gui);
+            assert!(line.starts_with(&format!("◂ Files ▸ music/Ambient{tail}")), "{case} folder: {line:?}");
+            assert_eq!(gui.ui.hit(back), Some(Act::BarBack), "{case} folder: back");
+        }
+
+        // A trail column stranded at the top: back stands, and drains it.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.libraries = vec!["music".into()];
+        gui.app.path = "music".into();
+        let stranded = vec![Entry::Dir { label: "Jazz".into(), path: "music/Jazz".into() }];
+        gui.app.files.trail.push(crate::tui::app::Trail { entries: stranded, chosen: 0 });
+        assert!(line_one(&mut gui).starts_with("◂ Files ▸ music"), "a trail to drain");
+        gui.act(Act::BarBack);
+        assert!(gui.app.files.trail.is_empty(), "back drained it");
+        assert!(line_one(&mut gui).starts_with("Files ▸ music"), "and goes with it");
+    }
+
+    /// Back and Enter bring Files' held cursor into view (Q-S2-2): Enter
+    /// into a folder lands on its first row, and ◂, h or Backspace out of
+    /// it on the row it came through, each on screen, where the list used
+    /// to keep the old scroll and leave the cursor off it. Enter with the
+    /// cursor stowed does nothing and h at the browse root goes nowhere,
+    /// and neither scrolls. Guards a key acting on a row nobody sees, and
+    /// a key that did nothing moving the list. Files' egui face windows the
+    /// same view, so this holds for both faces.
+    #[test]
+    fn back_and_enter_bring_files_cursor_into_view_in_either_face() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let key = |gui: &mut Gui, code: KeyCode| {
+            handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        let folders = |n: usize| -> Vec<Entry> {
+            let folder = |i: usize| Entry::Dir { label: format!("Folder {i:02}"), path: format!("music/Folder {i:02}") };
+            std::iter::once(Entry::Parent).chain((0..n).map(folder)).collect()
+        };
+        // The cursor's row is among the rows drawn under the bar.
+        let on_view = |gui: &mut Gui| {
+            let rows = draw(gui);
+            let at = gui.app.files.state.selected().expect("a cursor");
+            let label = gui.app.files.entries[at].label().to_string();
+            rows[5..].iter().any(|row| row.contains(&label))
+        };
+        // Enter on "Folder 30" with the cursor held there, and its listing.
+        let drill = |gui: &mut Gui| {
+            assert!(gui.files_view.held);
+            key(gui, KeyCode::Enter);
+            assert_eq!(gui.app.path, "music/Folder 30");
+            let inner = (0..40).map(|i| DirEntry { name: format!("Inner {i:02}") }).collect();
+            let listing = DirListing { path: "/music/Folder 30".into(), directories: inner, files: vec![] };
+            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            gui.pend(effects);
+        };
+
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        gui.app.files.set(folders(40));
+        gui.app.files.state.select(Some(31));
+        gui.files_view.pick_up();
+        assert!(on_view(&mut gui), "picked up on Folder 30, far down");
+        assert!(gui.files_view.scroll > 1, "the list scrolled to it: {}", gui.files_view.scroll);
+        drill(&mut gui);
+        assert_eq!(gui.app.files.state.selected(), Some(1), "the folder's first row");
+        assert!(on_view(&mut gui), "Enter into a folder: its cursor on view");
+        for how in ["h", "Backspace", "\u{25c2}"] {
+            match how {
+                "h" => key(&mut gui, KeyCode::Char('h')),
+                "Backspace" => key(&mut gui, KeyCode::Backspace),
+                _ => {
+                    gui.act(Act::BarBack);
+                }
+            }
+            assert_eq!(gui.app.path, "music", "{how}: out");
+            assert_eq!(gui.app.files.state.selected(), Some(31), "{how}: on the row it came through");
+            assert!(on_view(&mut gui), "{how}: the held cursor on view");
+            drill(&mut gui);
+            assert!(on_view(&mut gui), "{how}, then Enter: on view");
+        }
+
+        // A one-library server's top, its rows held off view.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.libraries = vec!["music".into()];
+        gui.app.path = "music".into();
+        gui.app.files.set(folders(40)[1..].to_vec());
+        gui.app.files.state.select(Some(2));
+        gui.files_view.scroll = 15;
+        draw(&mut gui);
+        key(&mut gui, KeyCode::Enter);
+        assert_eq!(gui.app.path, "music", "stowed: Enter does nothing");
+        draw(&mut gui);
+        assert_eq!(gui.files_view.scroll, 15, "and nothing scrolls");
+        gui.files_view.held = true;
+        key(&mut gui, KeyCode::Char('h'));
+        assert_eq!(gui.app.path, "music", "h at the browse root goes nowhere");
+        draw(&mut gui);
+        assert_eq!(gui.files_view.scroll, 15, "and nothing scrolls");
+    }
+
+    /// A drill or a climb by the pointer shuts the filter's prompt
+    /// (Q-S2-5, browser-top-bar clause 24): with the prompt open, a press
+    /// on a folder, on `..` and on ◂ each leave it shut, its value gone and
+    /// line two at rest; a press on a track plays and leaves the prompt as
+    /// it was. Guards the next `p`, `a` or `h` typed into a prompt left
+    /// open, empty, on a listing it was never typed against.
+    #[test]
+    fn a_drill_or_a_climb_by_the_pointer_closes_the_filters_prompt() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let typing = |gui: &mut Gui, text: &str| {
+            gui.act(Act::BarFilter);
+            for c in text.chars() {
+                handle_key(gui, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            }
+            assert!(gui.app.filtering && gui.app.files.filter == text, "the prompt open on {text:?}");
+        };
+        let shut = |gui: &mut Gui, how: &str| {
+            assert!(!gui.app.filtering, "{how}: the prompt shut");
+            assert!(gui.app.files.filter.is_empty(), "{how}: its value gone");
+            let line_two: String = draw(gui)[3].chars().skip(17).collect();
+            assert!(line_two.starts_with("/ filter"), "{how}: line two at rest: {line_two:?}");
+        };
+        // A press on the row that reads `label`.
+        let open = |gui: &mut Gui, label: &str| {
+            let at = gui.app.files.entries.iter().position(|e| e.label() == label).unwrap();
+            gui.act(Act::PaneRow(List::Files, at, RowVerb::Open));
+        };
+        // A press on Ambient, and its listing.
+        let into_ambient = |gui: &mut Gui| {
+            open(gui, "Ambient");
+            assert_eq!(gui.app.path, "music/Ambient");
+            let drift = vec![DirEntry { name: "Drift".into() }];
+            let listing = DirListing { path: "/music/Ambient".into(), directories: drift, files: vec![] };
+            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            gui.pend(effects);
+        };
+
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        typing(&mut gui, "amb");
+        into_ambient(&mut gui);
+        shut(&mut gui, "a press on a folder");
+
+        typing(&mut gui, "dr");
+        open(&mut gui, "..");
+        assert_eq!(gui.app.path, "music");
+        shut(&mut gui, "a press on `..`");
+
+        into_ambient(&mut gui);
+        typing(&mut gui, "dr");
+        gui.act(Act::BarBack);
+        assert_eq!(gui.app.path, "music");
+        shut(&mut gui, "a press on back");
+
+        typing(&mut gui, "au");
+        open(&mut gui, "Aurora");
+        assert_eq!(gui.app.queue.items.len(), 1, "the track plays");
+        assert!(gui.app.filtering && gui.app.files.filter == "au", "and the prompt stays as it was");
+    }
+
+    /// A filter that leaves only the way out says nothing matched (Q-S2-3,
+    /// browser-top-bar clause 30): below a library's root `..` survives
+    /// every filter, so one that matches nothing leaves it alone on the
+    /// first row — and the empty words stand dim on the row under it, with
+    /// "0 of 3" on line one, while typing and once the filter stands. At a
+    /// root with no `..` the empty list says so on its first row, as
+    /// before. Guards a lone `..` read as a list.
+    #[test]
+    fn a_filter_that_leaves_only_the_way_out_says_nothing_matched_in_either_face() {
+        let _en = crate::setup::tests::in_locale("en");
+        let empty = t!("gui.files.empty").to_string();
+        let key = |gui: &mut Gui, code: KeyCode| {
+            handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        };
+        let filter = |gui: &mut Gui| {
+            gui.act(Act::BarFilter);
+            for c in "zzz".chars() {
+                key(gui, KeyCode::Char(c));
+            }
+        };
+        // The room's rows, drawn: line one is row 2, the list's first row 5.
+        let room = |gui: &mut Gui| {
+            let b = draw_buffer(gui);
+            let c = gui.room_rect();
+            let rows: Vec<String> =
+                (0..b.area.height).map(|y| (c.x..c.right()).map(|x| b[(x, y)].symbol()).collect()).collect();
+            (b, rows)
+        };
+        let alone = |gui: &mut Gui, how: &str| {
+            let (b, rows) = room(gui);
+            assert!(rows[2].contains("0 of 3"), "{how}: line one counts none: {:?}", rows[2]);
+            assert_eq!(rows[5].trim(), "..", "{how}: the way out on the first row");
+            assert!(rows[6].starts_with(&empty), "{how}: the empty words under it: {:?}", rows[6]);
+            assert_eq!(b[(17, 6)].fg, th().dim, "{how}: dim");
+        };
+
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        filter(&mut gui);
+        alone(&mut gui, "typing");
+        key(&mut gui, KeyCode::Enter);
+        assert!(!gui.app.filtering && gui.app.files.filter == "zzz", "the filter stands");
+        alone(&mut gui, "standing");
+
+        // A root has no `..`: the empty list says so on its first row.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        let rows = gui.app.files.entries[1..].to_vec();
+        gui.app.files.set(rows);
+        filter(&mut gui);
+        let (_, rows) = room(&mut gui);
+        assert!(rows[5].starts_with(&empty), "the empty list: {:?}", rows[5]);
+        assert!(rows[6].trim().is_empty(), "and nothing under it: {:?}", rows[6]);
+    }
+
+    /// While a folder lists, line one counts nothing (Q-S2-4): a drill
+    /// empties the pane before its reply, and "0 items" said the folder was
+    /// empty. The own server's line, the door's and a peer's crumb each
+    /// draw no count until the listing lands — the own server's crumb
+    /// running to where the count would have ended, one cell in, and cut
+    /// there — nor "n of m" with the filter opened meanwhile; then the
+    /// count is back. Guards a folder read as empty while its rows are on
+    /// the way. Files' egui face reads the same count.
+    #[test]
+    fn while_a_folder_lists_line_one_counts_nothing_in_either_face() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let one = discover::plural("gui.files.items", 1);
+        // Line one, in the room's columns.
+        let line_one = |gui: &mut Gui| {
+            let rows = draw(gui);
+            let c = gui.room_rect();
+            rows[2].chars().skip(usize::from(c.x)).take(usize::from(c.width)).collect::<String>()
+        };
+        // A press on the folder at `row`: Files lists it.
+        let drill = |gui: &mut Gui, row: usize| {
+            gui.act(Act::PaneRow(List::Files, row, RowVerb::Open));
+            assert!(gui.app.files.loading && gui.app.files.entries.is_empty(), "the folder lists");
+        };
+        // Its listing lands: one folder under `..`.
+        let land = |gui: &mut Gui| {
+            let path = format!("/{}", gui.app.path);
+            let listing = DirListing { path, directories: vec![DirEntry { name: "Drift".into() }], files: vec![] };
+            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            gui.pend(effects);
+        };
+
+        // The own server's line at 47 cells, into a folder whose crumb is cut.
+        let long = "music/The Long Way Round, Recorded Live at the Harbour";
+        let mut gui = browsing_gui();
+        gui.queue_open = true;
+        gui.app.path = "music".into();
+        gui.app.files.set(vec![Entry::Parent, Entry::Dir { label: "The Long Way Round".into(), path: long.into() }]);
+        drill(&mut gui, 1);
+        let line = line_one(&mut gui);
+        let crumb = clip_lead(&format!("Files {} {long}", forward_glyph()), 44);
+        assert_eq!(line.trim_end(), format!("{} {crumb}", back_glyph()), "no count, the crumb cut one cell in");
+        assert_eq!(crate::kit::width(line.trim_end()), 46);
+        gui.act(Act::BarFilter);
+        assert!(!line_one(&mut gui).contains(" of "), "nor n of m with the filter open");
+        gui.act(Act::BarClear);
+        land(&mut gui);
+        assert!(line_one(&mut gui).trim_end().ends_with(&one), "the listing landed: the count is back");
+
+        // The door's line.
+        let mut gui = ytdl_here::tests::files_gui(1);
+        drill(&mut gui, 1);
+        let line = line_one(&mut gui);
+        assert!(line.contains(&*t!("gui.ytdl.door")) && !line.contains("item"), "the door's line, no count: {line:?}");
+        land(&mut gui);
+        let line = line_one(&mut gui);
+        assert!(line.contains(&*t!("gui.ytdl.door")) && line.trim_end().ends_with(&one), "the count is back: {line:?}");
+
+        // A peer's crumb.
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.session.peer = Some(("Friend".into(), 7));
+        gui.app.path = "music".into();
+        drill(&mut gui, 1);
+        let line = line_one(&mut gui);
+        assert!(line.contains("music/Ambient \u{b7} read-only") && !line.contains("item"), "a peer's, no count: {line:?}");
+        land(&mut gui);
+        assert!(line_one(&mut gui).trim_end().ends_with(&one), "the count is back");
     }
 
     #[test]
