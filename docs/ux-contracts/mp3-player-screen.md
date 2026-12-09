@@ -3611,7 +3611,9 @@ setting no locale, prints in English.
     the cells lay a blue slab under the bold label.
   - **Amber, not blue** (D3), as the egui pages under the strip wear it;
     the Library's cells beside it keep their blue (the mixed seam is the
-    owner's ruling R12).
+    owner's ruling R12). *(2026-12-03: the Library's nav, its pick's
+    banner and its queue are Studio's too, library-shell.md; a room keeps
+    the cells' blue until its own egui face is drawn.)*
   - **Studio's hover** (D4): words to the text colour and the semibold.
   - **The sync's figure keeps its tone on the up tab** (D6): with no slab
     there is nothing for it to fight.

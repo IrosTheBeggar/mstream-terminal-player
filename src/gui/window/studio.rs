@@ -17,6 +17,8 @@
 //!
 //! Built only with the window: the terminal build has no panel to draw in.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -882,6 +884,47 @@ pub(crate) fn led_mid(ui: &Ui, mid: f32, font: &FontId, capitals: bool) -> f32 {
     mid + centred_baseline(ui, font.size) - ink / 2.0
 }
 
+/// Where a line in `font` set centred on its middle ([`text`],
+/// [`small_caps`]) has that middle to stand in `row`: its capitals centred
+/// on the row's middle, or higher where the feet of its letters would run
+/// out under the row ([`feet`]), where the next row's fill, or the edge of
+/// what is painted, would cut them off. For a line on a row no taller than
+/// itself, the cells' 16 points: on the row's own middle it stands about a
+/// point low in Segoe UI ([`led_mid`] says why), and in the Mac's face at
+/// 125 % a Polish line's feet ran a pixel under the row even with its
+/// capitals centred. Its baseline stands on a whole pixel, the one over it
+/// where it falls between two, so egui, which rounds a text's place to the
+/// nearest, sets it no lower.
+pub(crate) fn caps_mid(ui: &Ui, row: Rangef, font: &FontId) -> f32 {
+    let ppp = ui.pixels_per_point().max(f32::MIN_POSITIVE);
+    // A thousandth of a pixel is arithmetic's.
+    let pixel = |y: f32| (y * ppp + 0.001).floor() / ppp;
+    let centred = pixel(row.center() + metrics(ui, font).capital / 2.0);
+    let lowest = pixel(row.max - feet(ui, font));
+    centred.min(lowest) - centred_baseline(ui, font.size)
+}
+
+/// How far under its baseline a line in `font` paints, as egui paints it
+/// (each letter's whole pixels): the deepest of the letters that hang
+/// lowest in the languages the GUI speaks and in common titles, a "g", a
+/// "y", a bracket, an ogonek, a cedilla. None under it, nothing.
+pub(crate) fn feet(ui: &Ui, font: &FontId) -> f32 {
+    let galley = ui.painter().layout_no_wrap("gjpqyQ()[]\u{e7}\u{105}\u{119}".to_string(), font.clone(), Color32::WHITE);
+    let Some(glyphs) = galley.rows.first().map(|row| &row.row.glyphs) else { return 0.0 };
+    let Some(line) = glyphs.first().map(|g| g.pos.y) else { return 0.0 };
+    glyphs.iter().map(|g| g.pos.y + g.uv_rect.offset.y + g.uv_rect.size.y - line).fold(0.0, f32::max)
+}
+
+/// `words`, a tag's, as one line: without its line breaks and other control
+/// characters, as the cells draw it, and without the selectors after a
+/// symbol that ask for its picture (U+FE0F, in "❤️"). egui ends a line at a
+/// break and says with an ellipsis that there is more, draws a tab as four
+/// spaces, and most of the others as boxes.
+pub(crate) fn one_line(words: &str) -> Cow<'_, str> {
+    let dropped = |c: char| c.is_control() || matches!(c, '\u{fe00}'..='\u{fe0f}');
+    if words.contains(dropped) { words.chars().filter(|c| !dropped(*c)).collect() } else { Cow::Borrowed(words) }
+}
+
 /// A chevron, two strokes, centred on `at`, pointing down (or up).
 pub(crate) fn chevron(ui: &Ui, at: Pos2, color: Color32, up: bool) {
     let (dx, dy) = (4.0, if up { -2.5 } else { 2.5 });
@@ -923,7 +966,8 @@ pub(crate) fn pointer(ui: &Ui, at: Pos2, color: Color32) {
     ui.painter().add(Shape::convex_polygon(points, color, Stroke::NONE));
 }
 
-/// The canvas's small icons, drawn in 12 points with 1.6-point strokes.
+/// The canvas's small icons, drawn in 12 points with 1.6-point strokes or
+/// in filled dots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
     /// A window's close: the cross.
@@ -936,6 +980,11 @@ pub(crate) enum Icon {
     Download,
     /// An add: the plus, the top bar's [+].
     Add,
+    /// A row's further actions, its sheet: three dots in a line, the cells'
+    /// "[⋯]".
+    More,
+    /// A row's grip, to drag it by: six dots, two by three, the cells' "≡".
+    Grip,
 }
 
 /// `icon` in `color`, centred on `at`.
@@ -966,6 +1015,21 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
         Icon::Add => {
             painter.line_segment([p(6.0, 1.5), p(6.0, 10.5)], stroke);
             painter.line_segment([p(1.5, 6.0), p(10.5, 6.0)], stroke);
+        }
+        // Circles of 1.2 at 2.5, 6 and 9.5 across.
+        Icon::More => {
+            for x in [2.5, 6.0, 9.5] {
+                painter.circle_filled(p(x, 6.0), 1.2, color);
+            }
+        }
+        // Circles of 1.1 at 3 and 7 across a box 10 points wide, 2.5, 6 and
+        // 9.5 down it.
+        Icon::Grip => {
+            for y in [2.5, 6.0, 9.5] {
+                for x in [3.0, 7.0] {
+                    painter.circle_filled(p(x + 1.0, y), 1.1, color);
+                }
+            }
         }
     }
 }
@@ -1168,21 +1232,25 @@ pub(crate) fn form_button_width(ui: &Ui, label: &str) -> f32 {
 /// brighten under the pointer. `label` is drawn [`bare`] of the cells'
 /// arrows, as no board draws one on a button.
 pub(crate) fn form_button(ui: &Ui, id: Id, rect: Rect, label: &str, primary: bool, pal: &Pal) -> Response {
-    let label = bare(label);
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let hovered = response.hovered();
+    form_button_look(ui, rect, label, primary, response.hovered(), pal);
+    response
+}
+
+/// A [`form_button`]'s look at `rect`, paint only, the pointer's while
+/// `hot`: for a face that takes its presses another way ([`Gate`]).
+pub(crate) fn form_button_look(ui: &Ui, rect: Rect, label: &str, primary: bool, hot: bool, pal: &Pal) {
     let color = if primary {
-        ui.painter().rect_filled(rect, square(), if hovered { pal.accent_hot } else { pal.accent });
+        ui.painter().rect_filled(rect, square(), if hot { pal.accent_hot } else { pal.accent });
         pal.on_accent
     } else {
-        if hovered {
+        if hot {
             ui.painter().rect_filled(rect, square(), pal.raised);
         }
         ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
-        if hovered { pal.text } else { pal.dim }
+        if hot { pal.text } else { pal.dim }
     };
-    caps(ui, rect.center(), label, FORM_BUTTON_SIZE, color, rect.width(), Align2::CENTER_CENTER);
-    response
+    caps(ui, rect.center(), bare(label), FORM_BUTTON_SIZE, color, rect.width(), Align2::CENTER_CENTER);
 }
 
 /// A button that is only its icon, centred on `at`: a [`HIT`]-square
@@ -1191,14 +1259,22 @@ pub(crate) fn form_button(ui: &Ui, id: Id, rect: Rect, label: &str, primary: boo
 pub(crate) fn icon_button(ui: &Ui, id: Id, at: Pos2, icon: Icon, tone: Color32, pal: &Pal) -> Response {
     let rect = Rect::from_center_size(at, Vec2::splat(HIT));
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let color = if response.hovered() {
+    let hot = response.hovered();
+    if hot {
         ui.painter().rect_filled(rect, square(), pal.raised);
-        if icon == Icon::Remove { pal.danger } else { pal.text }
-    } else {
-        tone
-    };
-    draw_icon(ui, at, icon, color);
+    }
+    draw_icon(ui, at, icon, icon_ink(icon, tone, hot, pal));
     response
+}
+
+/// The ink an icon that takes the click wears: its `tone` at rest, the text
+/// colour under the pointer — or the danger red, for a remove.
+fn icon_ink(icon: Icon, tone: Color32, hot: bool, pal: &Pal) -> Color32 {
+    match (hot, icon) {
+        (false, _) => tone,
+        (true, Icon::Remove) => pal.danger,
+        (true, _) => pal.text,
+    }
 }
 
 /// What a [`tool_button`] takes of the pointer.
@@ -3379,18 +3455,34 @@ pub(crate) fn link_card(ui: &Ui, id: Id, rect: Rect, label: &str, focused: bool,
     response
 }
 
+/// A [`quiet_button`]'s words.
+const QUIET_SIZE: f32 = 13.0;
+
 /// A button that is only its words (the canvas's QUIET BUTTON, the cells'
 /// one-row text button), their left middle at `at`: `label` in the
 /// 13-point dim with no frame and no fill, cut with an ellipsis at `max_w`,
 /// on a target as wide as the words (no wider than `max_w`) and [`HIT`]
 /// tall; under the pointer the words in the text colour and the hand.
 pub(crate) fn quiet_button(ui: &Ui, id: Id, at: Pos2, label: &str, max_w: f32, pal: &Pal) -> Response {
-    let w = width_of(ui, label, body(13.0)).min(max_w).max(8.0);
-    let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+    let rect = quiet_rect(ui, at, label, QUIET_SIZE, HIT, max_w);
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let ink = if response.hovered() { pal.text } else { pal.dim };
-    text(ui, at, label, body(13.0), ink, max_w.max(1.0), Align2::LEFT_CENTER);
+    quiet_look(ui, at, label, QUIET_SIZE, max_w, response.hovered(), pal);
     response
+}
+
+/// The target of quiet words `size` points, their left middle at `at`: as
+/// wide as `label`, no wider than `max_w`, and `h` tall.
+pub(crate) fn quiet_rect(ui: &Ui, at: Pos2, label: &str, size: f32, h: f32, max_w: f32) -> Rect {
+    let w = width_of(ui, label, body(size)).min(max_w).max(8.0);
+    Rect::from_min_size(pos2(at.x, at.y - h / 2.0), vec2(w, h))
+}
+
+/// The look of quiet words `size` points ([`quiet_button`]'s are 13), paint
+/// only: `label` dim from `at`, its left middle, cut with an ellipsis at
+/// `max_w`, in the text colour while `hot`.
+pub(crate) fn quiet_look(ui: &Ui, at: Pos2, label: &str, size: f32, max_w: f32, hot: bool, pal: &Pal) {
+    let ink = if hot { pal.text } else { pal.dim };
+    text(ui, at, label, body(size), ink, max_w.max(1.0), Align2::LEFT_CENTER);
 }
 
 /// A page's heading, as the wizard's boards set it: the title's 28-point
@@ -3472,15 +3564,9 @@ fn kept_offset(fresh: bool, last: f32, bring: Option<Rangef>, view_h: f32) -> (f
 /// inside an edge hairline, raised under the pointer with its words in the
 /// text colour and the hand; as wide as its words ([`select_chip_width`]).
 pub(crate) fn select_chip(ui: &Ui, id: Id, at: Pos2, words: &str, pal: &Pal) -> Response {
-    let w = select_chip_width(ui, words);
-    let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+    let rect = select_chip_rect(ui, at, words);
     let response = hand(ui.interact(rect, id, Sense::click()));
-    let hovered = response.hovered();
-    ui.painter().rect_filled(rect, square(), if hovered { pal.raised } else { pal.panel });
-    ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge), StrokeKind::Inside);
-    let ink = if hovered { pal.text } else { pal.soft };
-    chevron(ui, pos2(rect.min.x + 16.0, at.y), ink, false);
-    text(ui, pos2(rect.min.x + 30.0, at.y), words, body(13.0), ink, w, Align2::LEFT_CENTER);
+    select_chip_look(ui, rect, words, response.hovered(), false, pal);
     response
 }
 
@@ -3488,6 +3574,35 @@ pub(crate) fn select_chip(ui: &Ui, id: Id, at: Pos2, words: &str, pal: &Pal) -> 
 /// the words, and 10.
 pub(crate) fn select_chip_width(ui: &Ui, words: &str) -> f32 {
     10.0 + 12.0 + 8.0 + width_of(ui, words, body(13.0)) + 10.0
+}
+
+/// The box of a [`select_chip`] of `words`, its left middle at `at`.
+pub(crate) fn select_chip_rect(ui: &Ui, at: Pos2, words: &str) -> Rect {
+    Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(select_chip_width(ui, words), HIT))
+}
+
+/// How near a lit [`select_chip_look`]'s words come to its right edge.
+const CHIP_LIT_END: f32 = 2.0;
+
+/// A [`select_chip`]'s look in `rect`, its box ([`select_chip_rect`]), paint
+/// only: the pointer's while `hot`; while `lit` (its list hangs) its words
+/// in the accent's semibold, under the pointer or not, as a [`select_box`]'s
+/// are. The box is as wide as the words at rest, so a chip keeps its place
+/// as its list opens: the wider face takes of the room after them, and is
+/// cut with an ellipsis short of the box's edge.
+pub(crate) fn select_chip_look(ui: &Ui, rect: Rect, words: &str, hot: bool, lit: bool, pal: &Pal) {
+    ui.painter().rect_filled(rect, square(), if hot { pal.raised } else { pal.panel });
+    ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge), StrokeKind::Inside);
+    let ink = if hot { pal.text } else { pal.soft };
+    let mid = rect.center().y;
+    chevron(ui, pos2(rect.min.x + 16.0, mid), ink, false);
+    let at = pos2(rect.min.x + 30.0, mid);
+    if lit {
+        let room = (rect.max.x - CHIP_LIT_END - at.x).max(1.0);
+        text(ui, at, words, strong(13.0), pal.accent, room, Align2::LEFT_CENTER);
+    } else {
+        text(ui, at, words, body(13.0), ink, select_chip_width(ui, words), Align2::LEFT_CENTER);
+    }
 }
 
 /// The marks a sentence of a list is led by in the cells: an upside's "+"
@@ -4241,11 +4356,21 @@ pub(crate) fn hung_over(
 /// show and no shorter than [`THUMB_MIN`], standing where the view does,
 /// `first` the line at its top.
 pub(crate) fn list_thumb(ui: &Ui, pane: Rect, rows: usize, len: usize, first: usize, pal: &Pal) {
+    thumb_look(ui, thumb_in(pane, rows, len, first), pal.dim.gamma_multiply(THUMB_REST));
+}
+
+/// Where a list's thumb stands at `pane`'s right ([`list_thumb`],
+/// [`live_thumb`]).
+fn thumb_in(pane: Rect, rows: usize, len: usize, first: usize) -> Rect {
     let h = (pane.height() * rows as f32 / len.max(1) as f32).max(THUMB_MIN).min(pane.height());
     let travel = pane.height() - h;
     let top = pane.min.y + travel * first as f32 / len.saturating_sub(rows).max(1) as f32;
-    let rect = Rect::from_min_size(pos2(pane.max.x - THUMB_W, top), vec2(THUMB_W, h));
-    ui.painter().rect_filled(rect, CornerRadius::same((THUMB_W / 2.0) as u8), pal.dim.gamma_multiply(THUMB_REST));
+    Rect::from_min_size(pos2(pane.max.x - THUMB_W, top), vec2(THUMB_W, h))
+}
+
+/// A list's thumb in `rect`, its ends rounded, in `color`.
+fn thumb_look(ui: &Ui, rect: Rect, color: Color32) {
+    ui.painter().rect_filled(rect, CornerRadius::same((THUMB_W / 2.0) as u8), color);
 }
 
 /// A card's frame as the MP3 tab's boards draw every card: a 1-point
@@ -4655,21 +4780,33 @@ pub(crate) fn picture_in(ui: &Ui, rect: Rect, texture: &egui::TextureHandle, rad
 // on its rows; the cells' star as a shape; the quiet − and + that step a
 // level, and a level's segment. Nothing here knows the chrome.
 
-/// Where this pass's primary presses came down, in the order they came,
+/// Where this pass's presses of `button` came down, in the order they came,
 /// read off the pass's own events: a tap's press and its release can come
 /// in one pass, and egui lets go of where a press began once its release
 /// is in, before any control asks. A pass egui runs again hears none, so a
 /// press is heard once.
-pub(crate) fn pass_presses(ui: &Ui) -> Vec<Pos2> {
+pub(crate) fn pass_presses_of(ui: &Ui, button: egui::PointerButton) -> Vec<Pos2> {
     ui.input(|i| {
         i.events
             .iter()
             .filter_map(|event| match *event {
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } => Some(pos),
+                egui::Event::PointerButton { pos, button: of, pressed: true, .. } if of == button => Some(pos),
                 _ => None,
             })
             .collect()
     })
+}
+
+/// Where this pass's primary presses came down ([`pass_presses_of`]).
+pub(crate) fn pass_presses(ui: &Ui) -> Vec<Pos2> {
+    pass_presses_of(ui, egui::PointerButton::Primary)
+}
+
+/// Whether `button` was let go in this pass, wherever the pointer was, read
+/// off the pass's events as its presses are ([`pass_presses_of`]): a pass
+/// egui runs again hears no release either.
+pub(crate) fn pass_released(ui: &Ui, button: egui::PointerButton) -> bool {
+    ui.input(|i| i.events.iter().any(|event| matches!(*event, egui::Event::PointerButton { button: of, pressed: false, .. } if of == button)))
 }
 
 /// The last of [`pass_presses`]: where this pass's press came down, the one
@@ -4775,10 +4912,9 @@ const STAR_INNER: f32 = 0.45;
 /// The cells' star — the rating's ★, its half and its empty ☆, the default
 /// server's ★ — as a shape of [`STAR_R`]'s radius, its ink's middle at
 /// `at`: filled in `color` for `fill` of it from the left (whole, half or
-/// none), its outline over that. Drawn, for none of the panel's faces has
-/// the cells' ★ or ☆ (Segoe UI, Hack and Ubuntu Light lack both), and a
-/// borrowed one would set them in another size on each platform. The fill
-/// is a fan from the middle, the star being all in sight of it; the
+/// none), its outline over that. Drawn, for a rating needs a star half
+/// filled, and each at this size and place, whatever face is in use. The
+/// fill is a fan from the middle, the star being all in sight of it; the
 /// outline's stroke smooths its edge.
 pub(crate) fn star(ui: &Ui, at: Pos2, fill: f32, color: Color32) {
     use std::f32::consts::{FRAC_PI_2, PI};
@@ -4831,10 +4967,283 @@ pub(crate) fn level_segment(ui: &Ui, at: Pos2, color: Color32) -> Rect {
     rect
 }
 
+// ── The Library frame's pieces: a gate, short icons, a live thumb ─────────
+//
+// What the Library's frame drawn by egui (src/gui/middle.rs and the faces
+// it hosts) needed first and is no face's own: the gate a face's controls
+// answer the pointer through, only on the cells the cells' registry leaves
+// the face; an icon's look in a slot too short for the kit's icon button;
+// the raised box of an item under the pointer, the mark of the row a list
+// stands at, and the rule down a column's edge; a list's thumb that takes
+// the hand. Nothing here knows the Library.
+
+/// The gate between the pointer and the controls of a face that holds only
+/// some of the window's cells (the chrome's, less what the cells laid over
+/// it): a control senses the pointer only where some of it is live, and
+/// lights, shows the hand and takes a press only while the pointer is on a
+/// live point of its own. egui alone goes further: it hovers and presses a
+/// control from a gap beside it, within its reach for a fingertip, and
+/// through a layer of the cells' that lies over it.
+pub(crate) struct Gate<'a> {
+    /// The face's live cells, in points.
+    live: &'a [Rect],
+    /// Where the pointer is, on a live point of a face that lights.
+    under: Option<Pos2>,
+    /// A button is held down, whatever took its press.
+    held: bool,
+    /// A control came up under the pointer in this pass.
+    fresh: Cell<bool>,
+}
+
+impl<'a> Gate<'a> {
+    /// This pass's gate to a face whose live cells are `live`, in points:
+    /// none where the cells hold them all. It lights under the pointer only
+    /// while `lit` (no modal and no popup up); its presses are taken either
+    /// way.
+    pub(crate) fn of(ui: &Ui, live: &'a [Rect], lit: bool) -> Gate<'a> {
+        let (at, held) = ui.input(|i| (i.pointer.hover_pos(), i.pointer.any_down()));
+        let mut gate = Gate { live, under: None, held, fresh: Cell::new(false) };
+        gate.under = at.filter(|at| lit && gate.live_at(*at));
+        gate
+    }
+
+    /// Whether `at` is a live point of the face.
+    pub(crate) fn live_at(&self, at: Pos2) -> bool {
+        self.live.iter().any(|rect| within(*rect, at))
+    }
+
+    /// A control in `rect` that senses the click, where some of it is live;
+    /// nothing where none of it is, and its face draws it at rest.
+    pub(crate) fn sense(&self, ui: &Ui, rect: Rect, id: Id) -> Option<Response> {
+        if !self.live.iter().any(|live| live.intersect(rect).is_positive()) {
+            return None;
+        }
+        if self.under.is_some_and(|at| within(rect, at)) && ui.ctx().read_response(id).is_none() {
+            self.fresh.set(true);
+        }
+        Some(ui.interact(rect, id, Sense::click()))
+    }
+
+    /// Whether a control came up under the pointer in this pass: a verb of
+    /// the row the pointer came onto, a control that was not live before.
+    /// egui lights only what its last pass laid out, so the host owes the
+    /// next at once: else it would stay dim, its tooltip's dwell not begun,
+    /// until something else drew.
+    pub(crate) fn fresh(&self) -> bool {
+        self.fresh.get()
+    }
+
+    /// Whether the pointer lights a control: egui hovers it, and the pointer
+    /// is on a live point of its own, where the hand shows.
+    pub(crate) fn hot(&self, response: Option<&Response>) -> bool {
+        let Some(response) = response.filter(|r| r.hovered() && self.on(r)) else { return false };
+        let _ = hand(response.clone());
+        true
+    }
+
+    /// [`Gate::hot`] for a row with controls of its own drawn in it: it stays
+    /// lit under them, which egui hovers in its stead, as a [`Table`]'s row
+    /// does (egui's `contains_pointer` stays true under a widget of the same
+    /// layer). While a button is held only what its press came down on
+    /// lights: a grip or a thumb dragged over the rows lights none of them.
+    pub(crate) fn over(&self, response: Option<&Response>) -> bool {
+        self.hot(response) || (!self.held && response.is_some_and(|r| r.contains_pointer() && self.on(r)))
+    }
+
+    /// This pass's press ([`pass_press`]), where a control took it: it came
+    /// down on a live point of the control's own, and no other control stood
+    /// over it there ([`pressed_at`]). Wherever the pointer went after it in
+    /// the same pass: egui's word ([`pressed`]) is for where the pointer
+    /// stood as the pass ended, so a press on a row's verb that slipped off
+    /// it was the row's, and one that went further than a click may was no
+    /// control's.
+    pub(crate) fn took(&self, ui: &Ui, response: Option<&Response>) -> Option<Pos2> {
+        let response = response?;
+        pass_press(ui).filter(|at| within(response.interact_rect, *at) && self.live_at(*at) && pressed_at(response, *at))
+    }
+
+    /// Where a secondary press of this pass came down on a live point of
+    /// `rect`, the last that did: a row's right press anywhere on it, its
+    /// own controls among them.
+    pub(crate) fn context_in(&self, ui: &Ui, rect: Rect) -> Option<Pos2> {
+        pass_presses_of(ui, egui::PointerButton::Secondary).into_iter().rfind(|at| within(rect, *at) && self.live_at(*at))
+    }
+
+    /// Whether the pointer is on a live point of the control's own, on a face
+    /// that lights.
+    fn on(&self, response: &Response) -> bool {
+        self.under.is_some_and(|at| within(response.interact_rect, at))
+    }
+}
+
+/// Whether `at` is in `rect` as a point is in a cell: its left and its top
+/// edge are its own, its right and its bottom edge the next one's. So where
+/// two rows meet, a point on their edge is the lower row's alone, the one
+/// egui gives a press there.
+pub(crate) fn within(rect: Rect, at: Pos2) -> bool {
+    rect.min.x <= at.x && at.x < rect.max.x && rect.min.y <= at.y && at.y < rect.max.y
+}
+
+/// Whether a press at `at` is `response`'s control's, by where the last pass
+/// laid the controls that sense the click: it is the last of its layer's
+/// there, and no higher layer (a popup) has one over it.
+fn pressed_at(response: &Response, at: Pos2) -> bool {
+    let takes = |w: &egui::WidgetRect| w.enabled && w.sense.senses_click() && within(w.interact_rect, at);
+    response.ctx.viewport(|viewport| {
+        let widgets = &viewport.prev_pass.widgets;
+        let covered = widgets.layers().any(|(layer, rects)| layer.order > response.layer_id.order && rects.iter().any(takes));
+        let top = widgets.get_layer(response.layer_id).filter(|w| takes(w)).last();
+        !covered && top.is_some_and(|w| w.id == response.id)
+    })
+}
+
+/// An icon button's look in a slot of any size, paint only ([`icon_button`]
+/// is a [`HIT`] square that takes the click): `icon` at the middle of `rect`
+/// in `tone`, in the text colour while `hot` — or the danger red, for a
+/// remove — and never a fill. A verb on a 16-point line.
+pub(crate) fn icon_look(ui: &Ui, rect: Rect, icon: Icon, tone: Color32, hot: bool, pal: &Pal) {
+    draw_icon(ui, rect.center(), icon, icon_ink(icon, tone, hot, pal));
+}
+
+/// The pointer's look on an item of several lines (the queue's): the raised
+/// fill over `rect` with the desk's corners. A row of one line is a
+/// [`raised_row`].
+pub(crate) fn raised_box(ui: &Ui, rect: Rect, pal: &Pal) {
+    ui.painter().rect_filled(rect, square(), pal.raised);
+}
+
+/// How wide a [`marked_row`]'s rule is.
+const MARK_RULE: f32 = 2.0;
+
+/// The look of the row a list stands at, the nav's current room: the raised
+/// fill over `rect`, square, and the accent's rule [`MARK_RULE`] points wide
+/// down its left edge, as the strip's marked tab has its rule along the
+/// foot.
+pub(crate) fn marked_row(ui: &Ui, rect: Rect, pal: &Pal) {
+    ui.painter().rect_filled(rect, 0.0, pal.raised);
+    ui.painter().rect_filled(rect.with_max_x(rect.min.x + MARK_RULE), 0.0, pal.accent);
+}
+
+/// A rule down a column's edge from `top` to `bottom` (the nav's, the
+/// queue's): a hairline in the edge colour, on the pixel column from `x`, as
+/// [`rule`] is one on a pixel row.
+pub(crate) fn vrule(ui: &Ui, x: f32, top: f32, bottom: f32, pal: &Pal) {
+    ui.painter().vline(x + 0.5, top..=bottom, Stroke::new(1.0, pal.edge));
+}
+
+/// What a pass of a [`live_thumb`] gave its face.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Thumbed {
+    /// The thumb, where the list has more rows than it shows.
+    pub rect: Option<Rect>,
+    /// A press on the track beside the thumb, and the row it brings to the
+    /// view's top: the press's act.
+    pub jump: Option<(Pos2, usize)>,
+    /// The row the hand's move brings to the view's top while it holds the
+    /// thumb, where that is not the row there already.
+    pub drag: Option<usize>,
+}
+
+/// What a [`live_thumb`] keeps from pass to pass while the hand holds it:
+/// how far under its top it was taken, and the last pass that drew it.
+#[derive(Clone, Copy)]
+struct ThumbHold {
+    under: f32,
+    pass: u64,
+}
+
+/// A list's thumb that takes the hand: the kit's ([`list_thumb`]'s place and
+/// size) on `track`, a column at the list's right, over the model's rows,
+/// `visible` of its `len` from `first`; none while the list shows them all.
+/// The model keeps `first`, and the face hands it what this reports.
+///
+/// The hand works it as it works the server log's (server_log/egui_view.rs).
+/// A press on the track brings the thumb's middle under it. A press on the
+/// thumb takes it where it came down and moves nothing. Held, the thumb
+/// follows the hand by whole rows, on the track or off it, until the
+/// release, whatever comes over the face meanwhile. Only a move of the hand
+/// is reported, and only to another row: a host that draws again for every
+/// act it is handed comes to rest under a thumb held still. A thumb that no
+/// pass drew since (its list folded away under the hand) is let go of.
+///
+/// Dim at [`THUMB_REST`] at rest, the dim under the pointer on its track,
+/// the accent while held, with the hand over it and while it is held. What
+/// holds it is kept under `id`, which is its own.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn live_thumb(ui: &Ui, id: Id, track: Rect, len: usize, visible: usize, first: usize, gate: &Gate, pal: &Pal) -> Thumbed {
+    if len <= visible || !track.is_positive() {
+        return Thumbed::default();
+    }
+    let last = len - visible;
+    let first = first.min(last);
+    let thumb = thumb_in(track, visible, len, first);
+    let travel = track.height() - thumb.height();
+    // The row at the view's top with the thumb's top at `top`.
+    let row_at = |top: f32| {
+        if travel <= 0.0 {
+            return first;
+        }
+        (((top - track.min.y) / travel).clamp(0.0, 1.0) * last as f32).round() as usize
+    };
+    let response = gate.sense(ui, track, id);
+    let (took, hot) = (gate.took(ui, response.as_ref()), gate.hot(response.as_ref()));
+
+    let pass = ui.ctx().cumulative_pass_nr();
+    let kept = ui.ctx().data(|d| d.get_temp::<ThumbHold>(id));
+    let mut held = kept.filter(|hold| hold.pass + 1 >= pass).map(|hold| hold.under);
+    let mut shown = Thumbed { rect: Some(thumb), ..Thumbed::default() };
+    // In the order they came: a press, its moves and its release can come in
+    // one pass.
+    for event in ui.input(|i| i.events.clone()) {
+        match event {
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if took == Some(pos) => {
+                let under = pos.y - thumb.min.y;
+                if (0.0..=thumb.height()).contains(&under) {
+                    held = Some(under);
+                } else {
+                    // The press's act is applied before what the hand did
+                    // after it, so what it did before is over.
+                    held = Some(thumb.height() / 2.0);
+                    shown.jump = Some((pos, row_at(pos.y - thumb.height() / 2.0)));
+                    shown.drag = None;
+                }
+            }
+            egui::Event::PointerMoved(pos) => {
+                if let Some(under) = held {
+                    shown.drag = Some(row_at(pos.y - under));
+                }
+            }
+            egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: false, .. } => held = None,
+            _ => {}
+        }
+    }
+    let there = shown.jump.map_or(first, |(_, row)| row);
+    shown.drag = shown.drag.filter(|row| *row != there);
+    // A release no event told of (the window let go): nothing is held.
+    if !ui.input(|i| i.pointer.primary_down()) {
+        held = None;
+    }
+    ui.ctx().data_mut(|d| {
+        if let Some(under) = held {
+            d.insert_temp(id, ThumbHold { under, pass });
+        } else {
+            d.remove::<ThumbHold>(id);
+        }
+    });
+    let color = match (held, hot) {
+        (Some(_), _) => pal.accent,
+        (None, true) => pal.dim,
+        (None, false) => pal.dim.gamma_multiply(THUMB_REST),
+    };
+    if held.is_some() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    thumb_look(ui, thumb, color);
+    shown
+}
+
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
     use super::*;
 
     fn context() -> egui::Context {
@@ -6106,6 +6515,88 @@ mod tests {
         let middle = (small.0 + small.1) / 2.0;
         assert!((leds[0] - middle).abs() <= 1.0, "on the small letters' middle: {leds:?}, their ink {small:?}, baseline {b_words}");
         assert!(leds[1] < leds[0], "a capital's middle is higher: {leds:?}");
+    }
+
+    /// A line's capitals stand centred where [`caps_mid`] is asked to put
+    /// them, in either weight and at any size, or up to a pixel over it, as
+    /// the letters' own ink shows; and the line's place is a whole pixel,
+    /// which egui's rounding leaves as it is.
+    #[test]
+    fn a_lines_capitals_stand_centred_on_the_middle_caps_mid_is_asked_for() {
+        let ctx = context();
+        let pal = Pal::now();
+        let lines = [(body(60.0), "HEN"), (strong(60.0), "HIM"), (body(13.0), "HUE"), (strong(12.5), "HIT")];
+        let mid = |k: usize| 60.0 + 80.0 * k as f32;
+        let out = pass(&ctx, vec2(600.0, 400.0), Vec::new(), &mut |ui| {
+            for (k, (font, words)) in lines.iter().enumerate() {
+                let at = pos2(10.0, caps_mid(ui, Rangef::new(mid(k) - 40.0, mid(k) + 40.0), font));
+                let _ = text(ui, at, words, font.clone(), pal.text, 500.0, Align2::LEFT_CENTER);
+            }
+        });
+        for (k, (font, words)) in lines.iter().enumerate() {
+            let ink = out.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.text() == *words => {
+                    let row = &t.galley.rows[0];
+                    let glyph = &row.row.glyphs[0];
+                    let top = t.pos.y + row.pos.y + glyph.pos.y + glyph.uv_rect.offset.y;
+                    Some((top, top + glyph.uv_rect.size.y, t.pos.y))
+                }
+                _ => None,
+            });
+            let (top, foot, at) = ink.expect("the line drawn");
+            let off = (top + foot) / 2.0 - mid(k);
+            assert!((-1.0..=0.02).contains(&off), "{font:?}: its H from {top} to {foot}, about {}", mid(k));
+            assert!((at - at.round()).abs() <= 0.02, "{font:?}: the line at {at}");
+        }
+    }
+
+    /// A line on a row too short for its capitals to stand centred and its
+    /// feet inside stands higher, so that the feet of its letters stay in the
+    /// row, in either weight and at every scale: 13-point words with their
+    /// lowest letters on a 14-point row. In the Mac's face a 13-point line
+    /// with its capitals centred on a 16-point row ran a pixel under it.
+    #[test]
+    fn a_line_on_a_short_row_keeps_its_feet_inside_it() {
+        let pal = Pal::now();
+        let lines = [(body(13.0), "Gypsy jig (quickly), pocz\u{105}tek"), (strong(13.0), "Gypsy jig [quickly], pocz\u{105}tek"), (body(12.5), "Qualquer can\u{e7}\u{e3}o")];
+        let row = |k: usize| Rangef::new(40.0 + 30.0 * k as f32, 54.0 + 30.0 * k as f32);
+        for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+            let ctx = context();
+            style_once(&ctx, &pal);
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), ..Default::default() };
+            input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+            let mut out = ctx.run_ui(input, |ui| {
+                for (k, (font, words)) in lines.iter().enumerate() {
+                    let at = pos2(10.0, caps_mid(ui, row(k), font));
+                    let _ = text(ui, at, words, font.clone(), pal.text, 580.0, Align2::LEFT_CENTER);
+                }
+            });
+            out.textures_delta.clear();
+            for (k, (_, words)) in lines.iter().enumerate() {
+                let foot = out.shapes.iter().find_map(|c| match &c.shape {
+                    Shape::Text(t) if t.galley.text() == *words => Some(t.pos.round_to_pixels(ppp).y + t.galley.mesh_bounds.max.y),
+                    _ => None,
+                });
+                let foot = foot.expect("the line drawn");
+                assert!(foot <= row(k).max + 0.01, "{ppp}: {words:?} to {foot}, its row to {}", row(k).max);
+            }
+        }
+    }
+
+    #[test]
+    fn a_tags_words_are_one_line_of_what_egui_draws() {
+        for (tag, line) in [
+            ("Intro", "Intro"),
+            ("Intro\n", "Intro"),
+            ("Part 1\r\nPart 2", "Part 1Part 2"),
+            ("\tA \u{7}B", "A B"),
+            ("\u{2764}\u{fe0f} Song", "\u{2764} Song"),
+            ("\n", ""),
+            ("", ""),
+        ] {
+            assert_eq!(one_line(tag), line, "{tag:?}");
+        }
+        assert!(matches!(one_line("Intro"), Cow::Borrowed(_)), "copied only where something is dropped");
     }
 
     #[test]
@@ -7805,5 +8296,858 @@ mod chrome_shared {
         let shapes = pass(&ctx, 0.1, Vec::new(), &mut |ui| rect = level_segment(ui, at, Color32::WHITE));
         assert_eq!(rect, Rect::from_min_size(pos2(at.x, at.y - LEVEL_SEG.y / 2.0), LEVEL_SEG));
         assert!(shapes.iter().any(|s| matches!(&s.shape, Shape::Rect(r) if r.rect == rect && r.corner_radius == CornerRadius::same(1))));
+    }
+}
+
+/// The Library frame's pieces, each held to what it promises.
+#[cfg(test)]
+mod frame_pieces {
+    use std::cell::{Cell, RefCell};
+
+    use egui::PointerButton::{self, Middle, Primary, Secondary};
+
+    use super::*;
+
+    fn context() -> egui::Context {
+        let ctx = egui::Context::default();
+        super::super::panel::fonts(&ctx);
+        style_once(&ctx, &Pal::now());
+        dwell(&ctx);
+        ctx
+    }
+
+    const SCREEN: Vec2 = vec2(400.0, 200.0);
+
+    /// Passes over one context, a tenth of a second apart.
+    struct Rig {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            Rig { ctx: context(), time: 0.0 }
+        }
+
+        /// The next pass, with `events`: what it put out.
+        fn pass(&mut self, events: Vec<egui::Event>, run: &mut dyn FnMut(&mut Ui)) -> egui::FullOutput {
+            self.time += 0.1;
+            let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
+            let mut out = self.ctx.run_ui(input, |ui| run(ui));
+            out.textures_delta.clear();
+            out
+        }
+
+        /// The next pass, with `events`, which egui runs twice.
+        fn twice(&mut self, events: Vec<egui::Event>, run: &mut dyn FnMut(&mut Ui)) {
+            let mut runs = 0;
+            let _ = self.pass(events, &mut |ui| {
+                run(ui);
+                runs += 1;
+                ui.ctx().request_discard("a second run");
+            });
+            assert_eq!(runs, 2, "egui ran the pass again");
+        }
+    }
+
+    fn moved(at: Pos2) -> egui::Event {
+        egui::Event::PointerMoved(at)
+    }
+
+    fn button(at: Pos2, button: PointerButton, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::default() }
+    }
+
+    /// Whether a pass asked for the hand.
+    fn hand_in(out: &egui::FullOutput) -> bool {
+        out.platform_output.cursor_icon == CursorIcon::PointingHand
+    }
+
+    /// A control half of whose rect is live lights, shows the hand and takes
+    /// its press on that half alone: not on its other half, nor on the gap
+    /// beside it, though egui hovers and presses it on both; one with none
+    /// of it live is not there to egui at all. The press is taken once, on
+    /// the pass it came in: a tap's too, none while it is held, none where
+    /// egui runs the pass again. A face that is not lit lights nothing and
+    /// shows no hand, and still takes its press. On egui's word alone a nav
+    /// line lit under a cells layer, and a press on the ground beside a
+    /// control worked it.
+    #[test]
+    fn a_gate_senses_nothing_off_its_live_cells_and_takes_only_its_own_press() {
+        let mut rig = Rig::new();
+        let control = Rect::from_min_size(pos2(40.0, 20.0), vec2(60.0, 20.0));
+        let off = Rect::from_min_size(pos2(200.0, 20.0), vec2(60.0, 20.0));
+        let live = [Rect::from_min_max(Pos2::ZERO, pos2(70.0, SCREEN.y))];
+        let (own, dead, gap) = (pos2(55.0, 30.0), pos2(85.0, 30.0), pos2(37.0, 30.0));
+        let lit = Cell::new(true);
+        // What egui says of the control, and what the gate makes of it.
+        let (hovered, down, hot) = (Cell::new(false), Cell::new(false), Cell::new(false));
+        let took: RefCell<Vec<Pos2>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, lit.get());
+            assert!(gate.sense(ui, off, Id::new("probe-off")).is_none(), "none of it live: nothing to sense");
+            assert!(!gate.hot(None) && !gate.over(None) && gate.took(ui, None).is_none(), "and it answers nothing");
+            let half = gate.sense(ui, control, Id::new("probe-half")).expect("half of it is live");
+            hovered.set(half.hovered());
+            down.set(pressed(&half));
+            hot.set(gate.hot(Some(&half)));
+            took.borrow_mut().extend(gate.took(ui, Some(&half)));
+            assert!(gate.live_at(own) && gate.live_at(gap) && !gate.live_at(dead), "the live half and the gap beside it");
+        };
+        let _ = rig.pass(vec![moved(pos2(390.0, 190.0))], &mut run);
+        assert!(rig.ctx.read_response(Id::new("probe-off")).is_none(), "nothing of it for egui to hover or press");
+
+        for (at, lights, what) in [(own, true, "its live half"), (dead, false, "its other half"), (gap, false, "the gap beside it")] {
+            let out = rig.pass(vec![moved(at)], &mut run);
+            assert!(hovered.get(), "{what}: egui hovers it there");
+            assert_eq!((hot.get(), hand_in(&out)), (lights, lights), "{what}: lit, with the hand");
+            let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+            assert!(down.get(), "{what}: egui presses it there");
+            assert_eq!(took.take(), if lights { vec![at] } else { Vec::new() }, "{what}: its press");
+            let _ = rig.pass(Vec::new(), &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert!(took.take().is_empty(), "{what}: held and let go, no more");
+        }
+        let _ = rig.pass(vec![moved(own)], &mut run);
+        let _ = rig.pass(vec![button(own, Primary, true), button(own, Primary, false)], &mut run);
+        assert_eq!(took.take(), [own], "a tap inside one pass");
+        rig.twice(vec![button(own, Primary, true)], &mut run);
+        assert_eq!(took.take(), [own], "once, though egui ran the pass again");
+        let _ = rig.pass(vec![button(own, Primary, false)], &mut run);
+
+        lit.set(false);
+        let out = rig.pass(vec![moved(own)], &mut run);
+        assert!(hovered.get() && !hot.get() && !hand_in(&out), "not lit: no light and no hand");
+        let _ = rig.pass(vec![button(own, Primary, true)], &mut run);
+        assert_eq!(took.take(), [own], "its press all the same");
+    }
+
+    /// A press is the control's it came down on, wherever the pointer went
+    /// after it in the same pass: the verb's when it slipped off the verb
+    /// onto its row, the row's when it slipped onto the verb, and theirs
+    /// still when it went further than a click may, its release with it or
+    /// not. Of two presses in a pass the last is taken, by its control
+    /// alone; on a verb that moved away since, or under a control of a
+    /// higher layer, it is neither's. Told by where the pointer stood as the
+    /// pass ended, a press on an item's remove that slipped a few points
+    /// played the item, and a thumb pressed on the move was not taken.
+    #[test]
+    fn a_gates_press_is_the_controls_it_came_down_on_wherever_the_pointer_went_after() {
+        let mut rig = Rig::new();
+        let row = Rect::from_min_size(pos2(10.0, 20.0), vec2(290.0, 48.0));
+        let verb = Rect::from_min_size(pos2(260.0, 20.0), vec2(20.0, 16.0));
+        let live = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        let (moved_by, covered) = (Cell::new(0.0), Cell::new(false));
+        let took: RefCell<Vec<(&str, Pos2)>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, true);
+            for (name, rect) in [("row", row), ("verb", verb.translate(vec2(moved_by.get(), 0.0)))] {
+                let response = gate.sense(ui, rect, Id::new(name));
+                took.borrow_mut().extend(gate.took(ui, response.as_ref()).map(|at| (name, at)));
+            }
+            if covered.get() {
+                let area = egui::Area::new(Id::new("probe-over")).order(egui::Order::Foreground).fixed_pos(Pos2::ZERO).constrain(false).fade_in(false);
+                area.show(ui.ctx(), |ui| ui.interact(verb, Id::new("probe-popup"), Sense::click()));
+            }
+        };
+        let (on_verb, on_row, far) = (pos2(262.0, 28.0), pos2(258.0, 28.0), pos2(50.0, 150.0));
+        let _ = rig.pass(vec![moved(on_row)], &mut run);
+        for (down, to, who) in [(on_verb, on_row, "verb"), (on_row, on_verb, "row"), (on_verb, far, "verb"), (on_row, far, "row")] {
+            for tap in [false, true] {
+                let mut events = vec![moved(down), button(down, Primary, true), moved(to)];
+                if tap {
+                    events.push(button(to, Primary, false));
+                }
+                let _ = rig.pass(events, &mut run);
+                assert_eq!(took.take(), [(who, down)], "from {down:?} to {to:?}, let go there {tap}");
+                let _ = rig.pass(if tap { Vec::new() } else { vec![button(to, Primary, false)] }, &mut run);
+                assert!(took.take().is_empty(), "once");
+            }
+        }
+        let _ = rig.pass(vec![moved(on_row), button(on_row, Primary, true), button(on_row, Primary, false), button(on_verb, Primary, true)], &mut run);
+        let _ = rig.pass(vec![button(on_verb, Primary, false)], &mut run);
+        assert_eq!(took.take(), [("verb", on_verb)], "of two presses the last, its control's alone");
+        moved_by.set(-100.0);
+        let _ = rig.pass(vec![button(on_verb, Primary, true)], &mut run);
+        assert!(took.take().is_empty(), "where the verb stood a pass ago: lost, not its row's");
+        moved_by.set(0.0);
+        let _ = rig.pass(vec![button(on_verb, Primary, false)], &mut run);
+        covered.set(true);
+        let _ = rig.pass(Vec::new(), &mut run);
+        for (at, who) in [(on_verb, None), (on_row, Some("row"))] {
+            let _ = rig.pass(vec![moved(at), button(at, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert_eq!(took.take(), who.map(|who| (who, at)).into_iter().collect::<Vec<_>>(), "a popup's control over the verb alone");
+        }
+    }
+
+    /// A row stays lit under a control drawn in it, which egui hovers in its
+    /// stead, and a press there is the control's alone; a point on the edge
+    /// where two rows meet is the lower one's alone. While a button is held
+    /// only what it came down on lights. Without the first a queue's item
+    /// blinked out under its own verbs, without the second two items lit at
+    /// once, and without the last a drag lit every item it crossed.
+    #[test]
+    fn a_gated_row_stays_lit_under_its_verb_and_no_other_lights_while_a_press_is_held() {
+        let mut rig = Rig::new();
+        let rows = [Rect::from_min_size(pos2(10.0, 20.0), vec2(290.0, 48.0)), Rect::from_min_size(pos2(10.0, 68.0), vec2(290.0, 48.0))];
+        let verb = Rect::from_min_size(pos2(260.0, 20.0), vec2(20.0, 16.0));
+        let (first, second, edge) = (pos2(100.0, 44.0), pos2(100.0, 92.0), pos2(100.0, 68.0));
+        let live = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        let lit = Cell::new(true);
+        // What lights: the first row, its verb, the second row.
+        let seen = Cell::new((false, false, false));
+        let took: RefCell<Vec<(&str, Pos2)>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, lit.get());
+            let [a, v, b] = [(rows[0], "first"), (verb, "verb"), (rows[1], "second")].map(|(rect, name)| (name, gate.sense(ui, rect, Id::new(name))));
+            seen.set((gate.over(a.1.as_ref()), gate.hot(v.1.as_ref()), gate.over(b.1.as_ref())));
+            for (name, response) in [a, v, b] {
+                took.borrow_mut().extend(gate.took(ui, response.as_ref()).map(|at| (name, at)));
+            }
+        };
+        let _ = rig.pass(vec![moved(pos2(390.0, 190.0))], &mut run);
+        assert_eq!(seen.get(), (false, false, false), "nothing under the pointer");
+        let out = rig.pass(vec![moved(verb.center())], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((true, true, false), true), "on the verb: its row stays lit under it");
+        let out = rig.pass(vec![moved(first)], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((true, false, false), true), "on the row itself");
+        let _ = rig.pass(vec![moved(edge)], &mut run);
+        assert_eq!(seen.get(), (false, false, true), "on the edge the two share: the lower row alone");
+        let _ = rig.pass(vec![button(edge, Primary, true)], &mut run);
+        let _ = rig.pass(vec![button(edge, Primary, false)], &mut run);
+        assert_eq!(took.take(), [("second", edge)], "its press there");
+
+        // A press on the verb is the verb's alone; held, dragged over the
+        // other row, it lights nothing; let go there, the row lights.
+        let at = verb.center();
+        let _ = rig.pass(vec![moved(at)], &mut run);
+        let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+        assert_eq!(took.take(), [("verb", at)], "the verb's, not its row's");
+        let out = rig.pass(vec![moved(second)], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((false, false, false), false), "held over the other row");
+        let _ = rig.pass(vec![button(second, Primary, false)], &mut run);
+        let _ = rig.pass(Vec::new(), &mut run);
+        assert_eq!(seen.get(), (false, false, true), "let go there");
+        assert!(took.take().is_empty(), "a release takes nothing");
+
+        // Of either button: what the press came down on stays lit under it.
+        for held in [Primary, Secondary] {
+            let _ = rig.pass(vec![moved(first)], &mut run);
+            let _ = rig.pass(vec![button(first, held, true)], &mut run);
+            assert_eq!(seen.get(), (true, false, false), "{held:?}: the row pressed");
+            let _ = rig.pass(vec![moved(second)], &mut run);
+            assert_eq!(seen.get(), (false, false, false), "{held:?}: dragged off it, nothing");
+            let _ = rig.pass(vec![button(second, held, false)], &mut run);
+        }
+        assert_eq!(took.take(), [("first", first)], "and only the primary press is a press");
+
+        lit.set(false);
+        let out = rig.pass(vec![moved(verb.center())], &mut run);
+        assert_eq!((seen.get(), hand_in(&out)), ((false, false, false), false), "a face that is not lit");
+    }
+
+    /// A gate says when a control came up under the pointer in its pass, where
+    /// the pass before laid it out nowhere: once, and only where the pointer
+    /// will light it, on a live point of it and on a face that is lit. Its
+    /// host draws again at once for it.
+    #[test]
+    fn a_gate_says_when_a_control_came_up_under_the_pointer() {
+        let mut rig = Rig::new();
+        let control = Rect::from_min_size(pos2(40.0, 20.0), vec2(60.0, 20.0));
+        let live = [Rect::from_min_max(Pos2::ZERO, pos2(70.0, SCREEN.y))];
+        let (there, lit, fresh) = (Cell::new(false), Cell::new(true), Cell::new(false));
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, lit.get());
+            if there.get() {
+                let _ = gate.sense(ui, control, Id::new("probe-fresh"));
+            }
+            fresh.set(gate.fresh());
+        };
+        let (own, dead, away, foot) = (pos2(55.0, 30.0), pos2(85.0, 30.0), pos2(20.0, 150.0), pos2(55.0, 40.0));
+        for (at, shines, says, what) in [
+            (own, true, true, "under the pointer"),
+            (dead, true, false, "on cells another has"),
+            (away, true, false, "elsewhere"),
+            (foot, true, false, "on its lower edge, the next control's"),
+            (own, false, false, "a face that is not lit"),
+        ] {
+            there.set(false);
+            lit.set(shines);
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            assert!(!fresh.get(), "{what}: nothing there");
+            there.set(true);
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert_eq!(fresh.get(), says, "{what}: it came up");
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(!fresh.get(), "{what}: there since");
+        }
+    }
+
+    /// A right press is a rect's where it came down on a live point of it,
+    /// whatever control egui gave it, and once: not on a dead point of it,
+    /// nor where egui runs the pass again; a primary press is none of it,
+    /// and a right press is no control's press. Read off egui's click it
+    /// waited for the release and went to the verb under the pointer.
+    #[test]
+    fn a_gate_hears_a_right_press_on_the_live_points_of_a_rect() {
+        let mut rig = Rig::new();
+        let rows = [Rect::from_min_size(pos2(10.0, 20.0), vec2(290.0, 48.0)), Rect::from_min_size(pos2(10.0, 68.0), vec2(290.0, 48.0))];
+        let verb = Rect::from_min_size(pos2(110.0, 20.0), vec2(20.0, 16.0));
+        let live = [Rect::from_min_max(Pos2::ZERO, pos2(150.0, SCREEN.y))];
+        let heard: RefCell<Vec<(usize, Pos2)>> = RefCell::default();
+        let took = Cell::new(0);
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, true);
+            for (k, rect) in [(0, rows[0]), (2, verb), (1, rows[1])] {
+                let response = gate.sense(ui, rect, Id::new("probe").with(k));
+                took.set(took.get() + usize::from(gate.took(ui, response.as_ref()).is_some()));
+            }
+            for (k, row) in rows.iter().enumerate() {
+                heard.borrow_mut().extend(gate.context_in(ui, *row).map(|at| (k, at)));
+            }
+        };
+        let _ = rig.pass(Vec::new(), &mut run);
+        for (at, row, what) in [
+            (pos2(100.0, 44.0), Some(0), "the first row"),
+            (verb.center(), Some(0), "its verb"),
+            (pos2(100.0, 68.0), Some(1), "the edge the two share"),
+            (pos2(200.0, 44.0), None, "a dead point of the first"),
+            (pos2(100.0, 150.0), None, "no row"),
+        ] {
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let _ = rig.pass(vec![button(at, Secondary, true)], &mut run);
+            let want: Vec<(usize, Pos2)> = row.map(|row| (row, at)).into_iter().collect();
+            assert_eq!(heard.take(), want, "{what}");
+            let _ = rig.pass(vec![button(at, Secondary, false)], &mut run);
+            assert!(heard.take().is_empty(), "{what}: its release is none");
+        }
+        assert_eq!(took.get(), 0, "no control's press");
+        let at = pos2(100.0, 44.0);
+        rig.twice(vec![moved(at), button(at, Secondary, true)], &mut run);
+        assert_eq!(heard.take(), [(0, at)], "once, though egui ran the pass again");
+        let _ = rig.pass(vec![button(at, Secondary, false)], &mut run);
+        let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+        assert_eq!((heard.take().len(), took.get()), (0, 1), "a primary press is the row's press, no right press");
+    }
+
+    /// A pass hears each button's presses, in the order they came, apart
+    /// from the others', and which buttons were let go in it; a pass with
+    /// none of them, or one egui runs again, hears none. A pass that took
+    /// any button's press for the primary's would play a queue's item on a
+    /// right press; one that heard them in both runs would act twice.
+    #[test]
+    fn pass_presses_of_hears_each_button_once() {
+        /// Where each button's presses came down, and which were let go.
+        type Heard = ([Vec<Pos2>; 3], [bool; 3]);
+        let mut rig = Rig::new();
+        let (a, b, c) = (pos2(50.0, 40.0), pos2(300.0, 150.0), pos2(120.0, 90.0));
+        let heard: RefCell<Vec<Heard>> = RefCell::default();
+        let mut run = |ui: &mut Ui| {
+            let buttons = [Primary, Secondary, Middle];
+            let presses = buttons.map(|of| pass_presses_of(ui, of));
+            assert_eq!(pass_presses(ui), presses[0], "the primary's, as every caller hears them");
+            heard.borrow_mut().push((presses, buttons.map(|of| pass_released(ui, of))));
+        };
+        let none = || ([Vec::new(), Vec::new(), Vec::new()], [false; 3]);
+        rig.twice(vec![moved(a), button(a, Primary, true), button(a, Primary, false), button(b, Secondary, true), button(c, Primary, true)], &mut run);
+        assert_eq!(heard.take(), [([vec![a, c], vec![b], Vec::new()], [true, false, false]), none()], "each its own, the second run none");
+        let _ = rig.pass(Vec::new(), &mut run);
+        assert_eq!(heard.take(), [none()], "held: no press");
+        rig.twice(vec![moved(b), button(b, Secondary, false), button(b, Middle, true), button(b, Middle, false)], &mut run);
+        assert_eq!(heard.take(), [([Vec::new(), Vec::new(), vec![b]], [false, true, true]), none()], "let go in this pass, wherever the pointer is");
+        let _ = rig.pass(vec![button(a, Primary, false)], &mut run);
+        assert_eq!(heard.take(), [([Vec::new(), Vec::new(), Vec::new()], [true, false, false])], "the primary's release");
+    }
+
+    /// An icon's look in a short slot draws the canvas's paths about the
+    /// slot's middle, inside its 12 points and the slot: More's three dots
+    /// in a line, Grip's six, two by three. Each icon is in its tone at rest
+    /// and in the text colour under the pointer, only Remove in the danger
+    /// red there, and none of them fills its slot. Grip's dots stand in a
+    /// box 10 points wide: set from the left of a 12-point one, they stand a
+    /// point beside the line's middle. A red that is not Remove's, or not
+    /// the pointer's, warns of nothing.
+    #[test]
+    fn icon_look_inks_more_grip_and_remove_as_the_canvas_does() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let slot = Rect::from_min_size(pos2(100.0, 40.0), vec2(20.0, 16.0));
+        let mid = slot.center();
+        let mut look = |icon: Icon, hot: bool| rig.pass(Vec::new(), &mut |ui| icon_look(ui, slot, icon, pal.dim, hot, &pal)).shapes;
+        let pair = |y: f32| [vec2(-2.0, y), vec2(2.0, y)];
+        for (icon, radius, places) in [
+            (Icon::More, 1.2, vec![vec2(-3.5, 0.0), Vec2::ZERO, vec2(3.5, 0.0)]),
+            (Icon::Grip, 1.1, [pair(-3.5), pair(0.0), pair(3.5)].concat()),
+        ] {
+            let dots: Vec<(Vec2, f32)> = look(icon, false)
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    Shape::Circle(dot) => Some((dot.center - mid, dot.radius)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(dots, places.into_iter().map(|at| (at, radius)).collect::<Vec<_>>(), "{icon:?}: the canvas's dots about the middle");
+        }
+        for icon in [Icon::More, Icon::Grip, Icon::Remove, Icon::Close, Icon::Add] {
+            for (hot, ink) in [(false, pal.dim), (true, if icon == Icon::Remove { pal.danger } else { pal.text })] {
+                let shapes = look(icon, hot);
+                let inks = shapes.iter().map(|c| match &c.shape {
+                    Shape::Circle(dot) => dot.fill,
+                    Shape::LineSegment { stroke, .. } => stroke.color,
+                    other => panic!("{icon:?}: neither a dot nor a stroke: {other:?}"),
+                });
+                assert!(inks.clone().count() > 0 && inks.clone().all(|c| c == ink), "{icon:?}, hot {hot}: {:?}", inks.collect::<Vec<_>>());
+                let span = shapes.iter().map(|c| c.shape.visual_bounding_rect()).fold(Rect::NOTHING, |a, b| a.union(b));
+                assert!(slot.contains_rect(span) && Rect::from_center_size(mid, Vec2::splat(12.0)).contains_rect(span), "{icon:?} in its box: {span:?}");
+                assert!((span.center() - mid).length() < 0.01, "{icon:?} at the slot's middle: {span:?}");
+            }
+        }
+    }
+
+    /// Every rect a pass filled, in order, with its corners and its colour;
+    /// it drew nothing else.
+    fn fills(out: &egui::FullOutput) -> Vec<(Rect, CornerRadius, Color32)> {
+        out.shapes
+            .iter()
+            .map(|c| match &c.shape {
+                Shape::Rect(r) if r.stroke.is_empty() => (r.rect, r.corner_radius, r.fill),
+                other => panic!("no filled rect: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// The marked row is the raised fill over the whole of its rect, its
+    /// corners square, under the accent's rule 2 points wide down its left
+    /// edge; the raised box is that fill with the desk's corners. A vertical
+    /// rule inks the point-wide column from where it is asked for, between
+    /// its two ends and in the edge colour, at 100, 125 and 200 %: set on
+    /// the column's left edge, it stands a pixel to its left at 200 %.
+    #[test]
+    fn the_marked_row_has_a_left_rule_and_vrule_stands_on_its_pixel_column() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let row = Rect::from_min_size(pos2(0.0, 32.0), vec2(124.0, 16.0));
+        let out = rig.pass(Vec::new(), &mut |ui| marked_row(ui, row, &pal));
+        let rule = Rect::from_min_size(row.min, vec2(2.0, 16.0));
+        assert_eq!(fills(&out), [(row, CornerRadius::ZERO, pal.raised), (rule, CornerRadius::ZERO, pal.accent)], "the fill, then its rule at the left");
+        let item = Rect::from_min_size(pos2(20.0, 56.0), vec2(232.0, 48.0));
+        let out = rig.pass(Vec::new(), &mut |ui| raised_box(ui, item, &pal));
+        assert_eq!(fills(&out), [(item, CornerRadius::same(3), pal.raised)], "the canvas's corners of 3");
+
+        let (x, top, bottom) = (124.0, 32.0, 152.0);
+        for scale in [1.0, 1.25, 2.0] {
+            let mut rig = Rig::new();
+            rig.ctx.set_zoom_factor(scale);
+            let _ = rig.pass(Vec::new(), &mut |_| {});
+            let out = rig.pass(Vec::new(), &mut |ui| vrule(ui, x, top, bottom, &pal));
+            assert_eq!(out.pixels_per_point, scale);
+            let inked: Vec<Pos2> = rig
+                .ctx
+                .tessellate(out.shapes, out.pixels_per_point)
+                .into_iter()
+                .flat_map(|job| match job.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) => mesh.vertices,
+                    _ => Vec::new(),
+                })
+                .filter(|v| v.color == pal.edge)
+                .map(|v| v.pos)
+                .collect();
+            assert!(!inked.is_empty(), "at {scale}: drawn in the edge colour");
+            let column = Rect::from_min_max(pos2(x, top), pos2(x + 1.0, bottom));
+            assert!(inked.iter().all(|at| column.contains(*at)), "at {scale}: on the column from {x}, {top} to {bottom}: {inked:?}");
+        }
+    }
+
+    // The form button, the quiet button and the select chip as the kit drew
+    // them whole, before their looks came apart from their presses.
+
+    fn form_button_whole(ui: &Ui, id: Id, rect: Rect, label: &str, primary: bool, pal: &Pal) -> Response {
+        let label = bare(label);
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let hovered = response.hovered();
+        let color = if primary {
+            ui.painter().rect_filled(rect, square(), if hovered { pal.accent_hot } else { pal.accent });
+            pal.on_accent
+        } else {
+            if hovered {
+                ui.painter().rect_filled(rect, square(), pal.raised);
+            }
+            ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
+            if hovered { pal.text } else { pal.dim }
+        };
+        caps(ui, rect.center(), label, FORM_BUTTON_SIZE, color, rect.width(), Align2::CENTER_CENTER);
+        response
+    }
+
+    fn quiet_button_whole(ui: &Ui, id: Id, at: Pos2, label: &str, max_w: f32, pal: &Pal) -> Response {
+        let w = width_of(ui, label, body(13.0)).min(max_w).max(8.0);
+        let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let ink = if response.hovered() { pal.text } else { pal.dim };
+        text(ui, at, label, body(13.0), ink, max_w.max(1.0), Align2::LEFT_CENTER);
+        response
+    }
+
+    fn select_chip_whole(ui: &Ui, id: Id, at: Pos2, words: &str, pal: &Pal) -> Response {
+        let w = select_chip_width(ui, words);
+        let rect = Rect::from_min_size(pos2(at.x, at.y - HIT / 2.0), vec2(w, HIT));
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let hovered = response.hovered();
+        ui.painter().rect_filled(rect, square(), if hovered { pal.raised } else { pal.panel });
+        ui.painter().rect_stroke(rect, square(), Stroke::new(1.0, pal.edge), StrokeKind::Inside);
+        let ink = if hovered { pal.text } else { pal.soft };
+        chevron(ui, pos2(rect.min.x + 16.0, at.y), ink, false);
+        text(ui, pos2(rect.min.x + 30.0, at.y), words, body(13.0), ink, w, Align2::LEFT_CENTER);
+        response
+    }
+
+    /// The words `s` a pass drew: where, and the face and the ink of their
+    /// first run.
+    fn words_in(out: &egui::FullOutput, s: &str) -> (Rect, FontId, Color32) {
+        out.shapes
+            .iter()
+            .find_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.text() == s => {
+                    let format = &t.galley.job.sections[0].format;
+                    Some((Rect::from_min_size(t.pos, t.galley.size()), format.font_id.clone(), format.color))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{s:?} drawn"))
+    }
+
+    /// The form button, the quiet button and the select chip draw, at rest
+    /// and under the pointer, shape for shape what they drew when their
+    /// paint and their press were one, on the same target with the same
+    /// hand; and each one's look alone, told what the pointer does, draws
+    /// that too and takes nothing. Quiet words of another size stand on a
+    /// target as tall as asked and as wide as they are. Without it a page's
+    /// button and a face's, the same piece, could part by a shade or a
+    /// point.
+    #[test]
+    fn the_looks_apart_from_their_presses_draw_what_the_buttons_drew() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let id = Id::new("probe-look");
+        let (rect, at) = (Rect::from_min_size(pos2(30.5, 43.25), vec2(180.0, FORM_BUTTON_H)), pos2(30.5, 60.25));
+        let (form, quiet, chip) = ("Pick a random song ▸", "Skip for now", "Recently played");
+        type Button<'a> = Box<dyn Fn(&Ui) -> Response + 'a>;
+        type Look<'a> = Box<dyn Fn(&Ui, bool) + 'a>;
+        let mut cases: Vec<(&str, Button, Button, Look)> = Vec::new();
+        for (what, primary) in [("the primary", true), ("the form's button", false)] {
+            cases.push((
+                what,
+                Box::new(move |ui: &Ui| form_button(ui, id, rect, form, primary, pal)),
+                Box::new(move |ui: &Ui| form_button_whole(ui, id, rect, form, primary, pal)),
+                Box::new(move |ui: &Ui, hot| form_button_look(ui, rect, form, primary, hot, pal)),
+            ));
+        }
+        for (what, max_w) in [("the quiet button", 300.0), ("the quiet button, cut", 40.0)] {
+            cases.push((
+                what,
+                Box::new(move |ui: &Ui| quiet_button(ui, id, at, quiet, max_w, pal)),
+                Box::new(move |ui: &Ui| quiet_button_whole(ui, id, at, quiet, max_w, pal)),
+                Box::new(move |ui: &Ui, hot| quiet_look(ui, at, quiet, 13.0, max_w, hot, pal)),
+            ));
+        }
+        cases.push((
+            "the select chip",
+            Box::new(move |ui: &Ui| select_chip(ui, id, at, chip, pal)),
+            Box::new(move |ui: &Ui| select_chip_whole(ui, id, at, chip, pal)),
+            Box::new(move |ui: &Ui, hot| select_chip_look(ui, select_chip_rect(ui, at, chip), chip, hot, false, pal)),
+        ));
+        for (what, button, whole, look) in &cases {
+            let mut drawn = Vec::new();
+            for hot in [false, true] {
+                let pointer = if hot { pos2(40.0, 60.0) } else { pos2(390.0, 190.0) };
+                let target = Cell::new(Rect::NOTHING);
+                // Once first, so the pass after it finds the pointer on it.
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| target.set(button(ui).rect));
+                let now = rig.pass(Vec::new(), &mut |ui| target.set(button(ui).rect));
+                let on = target.get();
+                let was = rig.pass(Vec::new(), &mut |ui| target.set(whole(ui).rect));
+                assert!(now.shapes == was.shapes, "{what}, hot {hot}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                assert_eq!((on, hand_in(&now), hand_in(&was)), (target.get(), hot, hot), "{what}, hot {hot}: its target and its hand");
+                let alone = rig.pass(Vec::new(), &mut |ui| look(ui, hot));
+                assert!(alone.shapes == now.shapes, "{what}, hot {hot}: the look alone: {:?} for {:?}", alone.shapes, now.shapes);
+                let alone = rig.pass(Vec::new(), &mut |ui| look(ui, hot));
+                assert!(rig.ctx.read_response(id).is_none() && !hand_in(&alone), "{what}: the look takes nothing");
+                drawn.push(now.shapes);
+            }
+            assert!(!drawn[0].is_empty() && drawn[0] != drawn[1], "{what}: the pointer changes its look");
+        }
+
+        let got = Cell::new((Rect::NOTHING, Rect::NOTHING, 0.0));
+        let _ = rig.pass(Vec::new(), &mut |ui| {
+            got.set((quiet_rect(ui, at, "clear", 12.5, 20.0, 300.0), quiet_rect(ui, at, "clear", 12.5, 20.0, 15.0), width_of(ui, "clear", body(12.5))));
+        });
+        let (whole, cut, w) = got.get();
+        assert_eq!(whole, Rect::from_min_size(pos2(at.x, at.y - 10.0), vec2(w, 20.0)), "as wide as its words, as tall as asked");
+        assert_eq!((cut.min, cut.width()), (whole.min, 15.0), "no wider than its room");
+        for (hot, ink) in [(false, pal.dim), (true, pal.text)] {
+            let out = rig.pass(Vec::new(), &mut |ui| quiet_look(ui, at, "clear", 12.5, 300.0, hot, pal));
+            let (drawn, font, color) = words_in(&out, "clear");
+            assert_eq!((font, color), (body(12.5), ink), "hot {hot}");
+            assert!(drawn.min.x == whole.min.x && (drawn.width() - w).abs() < 0.01, "on its target: {drawn:?} in {whole:?}");
+        }
+    }
+
+    /// While its list hangs a select chip's words are in the accent's
+    /// semibold, under the pointer or not, and the chip keeps the box it had
+    /// at rest, its fill, its edge and its chevron the pointer's as ever: a
+    /// wider face takes of the room after the words and is cut before the
+    /// box's edge. A box measured anew for the semibold would grow under the
+    /// list it opens.
+    #[test]
+    fn a_lit_select_chip_wears_the_accents_semibold_inside_the_box_it_had() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        for words in ["Recently played", "Songs played last, in the house and out of it"] {
+            for hot in [false, true] {
+                let boxed = Cell::new(Rect::NOTHING);
+                let mut draw = |lit: bool| {
+                    rig.pass(Vec::new(), &mut |ui| {
+                        boxed.set(select_chip_rect(ui, pos2(24.0, 60.0), words));
+                        select_chip_look(ui, boxed.get(), words, hot, lit, &pal);
+                    })
+                };
+                let (rest, lit) = (draw(false), draw(true));
+                let ((was, plain, quiet), (now, font, ink)) = (words_in(&rest, words), words_in(&lit, words));
+                assert_eq!((plain, quiet), (body(13.0), if hot { pal.text } else { pal.soft }), "{words:?}, hot {hot}: at rest");
+                assert_eq!((font, ink), (strong(13.0), pal.accent), "{words:?}, hot {hot}: lit");
+                assert_eq!(now.min.x, was.min.x, "from where they stood");
+                assert!(now.max.x <= boxed.get().max.x - 1.0, "{words:?} inside the box's edge: {now:?} in {:?}", boxed.get());
+                let beside = |out: &egui::FullOutput| out.shapes.iter().filter(|c| !matches!(c.shape, Shape::Text(_))).cloned().collect::<Vec<_>>();
+                assert!(beside(&rest) == beside(&lit), "the fill, the edge and the chevron as ever");
+                // A face so much wider that they cannot stand whole.
+                let narrow = boxed.get().with_max_x(boxed.get().max.x - 20.0);
+                let out = rig.pass(Vec::new(), &mut |ui| select_chip_look(ui, narrow, words, hot, true, &pal));
+                let (cut, ..) = words_in(&out, words);
+                assert!(cut.max.x <= narrow.max.x - 1.0 && cut.width() < now.width(), "{words:?} cut inside the edge: {cut:?} in {narrow:?}");
+            }
+        }
+    }
+
+    /// A list's column, its rows and how many of them show: a thumb 40
+    /// points long with 120 to run, 4 a row.
+    const TRACK: Rect = Rect { min: pos2(380.0, 20.0), max: pos2(386.0, 180.0) };
+    const ROWS: usize = 40;
+    const VIEW: usize = 10;
+
+    /// A model's list under a live thumb, which what the thumb reports moves
+    /// as the frame's duties move theirs: the press's act, then the drag.
+    struct List {
+        rig: Rig,
+        first: usize,
+        /// Whether its cells are live, and whether egui runs its passes
+        /// twice.
+        live: bool,
+        again: bool,
+    }
+
+    /// What a pass over a [`List`] gave: what its runs reported between
+    /// them, each once at most, the thumb it drew and its colour, and
+    /// whether it asked for the hand.
+    struct Step {
+        jump: Option<(Pos2, usize)>,
+        drag: Option<usize>,
+        thumb: Rect,
+        color: Color32,
+        hand: bool,
+    }
+
+    impl Step {
+        /// What it reported.
+        fn told(&self) -> (Option<(Pos2, usize)>, Option<usize>) {
+            (self.jump, self.drag)
+        }
+
+        /// How it drew the thumb: its colour, and the hand.
+        fn look(&self) -> (Color32, bool) {
+            (self.color, self.hand)
+        }
+    }
+
+    impl List {
+        fn new(first: usize) -> List {
+            List { rig: Rig::new(), first, live: true, again: false }
+        }
+
+        /// The next pass, with `events`.
+        fn step(&mut self, events: Vec<egui::Event>) -> Step {
+            let live = if self.live { vec![Rect::from_min_size(Pos2::ZERO, SCREEN)] } else { Vec::new() };
+            let (first, again) = (self.first, self.again);
+            let mut given: Vec<Thumbed> = Vec::new();
+            let out = self.rig.pass(events, &mut |ui| {
+                let gate = Gate::of(ui, &live, true);
+                given.push(live_thumb(ui, Id::new("probe-thumb"), TRACK, ROWS, VIEW, first, &gate, &Pal::now()));
+                if again {
+                    ui.ctx().request_discard("a second run");
+                }
+            });
+            assert_eq!(given.len(), if again { 2 } else { 1 });
+            let jumps: Vec<(Pos2, usize)> = given.iter().filter_map(|run| run.jump).collect();
+            let drags: Vec<usize> = given.iter().filter_map(|run| run.drag).collect();
+            assert!(jumps.len() <= 1 && drags.len() <= 1, "reported once: {given:?}");
+            let drawn = fills(&out);
+            assert_eq!(drawn.len(), 1, "the thumb alone: {drawn:?}");
+            let (thumb, corners, color) = drawn[0];
+            assert_eq!((corners, given.last().unwrap().rect), (CornerRadius::same(3), Some(thumb)));
+            self.first = jumps.first().map_or(self.first, |(_, row)| *row);
+            self.first = drags.first().copied().unwrap_or(self.first);
+            Step { jump: jumps.first().copied(), drag: drags.first().copied(), thumb, color, hand: hand_in(&out) }
+        }
+    }
+
+    /// The point of [`TRACK`] `y` down the screen.
+    fn on_track(y: f32) -> Pos2 {
+        pos2(TRACK.center().x, y)
+    }
+
+    /// The hand works a live thumb as it works the server log's: a press on
+    /// the track brings its middle under it, one on the thumb takes it where
+    /// it came down and moves nothing, and held it follows the hand by whole
+    /// rows, on the track or off it and no further than its ends, to the
+    /// release, its accent and the hand kept. Held still, or moved within
+    /// its row, it reports nothing: reported on every pass, a scroll to
+    /// where the view stood redrew the player a hundred times a second under
+    /// a thumb no one moved.
+    #[test]
+    fn a_live_thumb_jumps_takes_and_lets_go_by_whole_rows() {
+        let pal = Pal::now();
+        let (rest, held) = (pal.dim.gamma_multiply(THUMB_REST), (pal.accent, true));
+        let on = on_track;
+        let mut list = List::new(0);
+        let _ = list.step(vec![moved(on(140.0))]);
+        let step = list.step(vec![button(on(140.0), Primary, true)]);
+        assert_eq!((step.told(), step.look()), ((Some((on(140.0), 25)), None), held), "a press on the track: a jump, and the thumb in the hand");
+        let step = list.step(Vec::new());
+        assert_eq!((step.told(), step.thumb.center().y), ((None, None), 140.0), "held still: nothing more, its middle under the hand");
+        for (to, row, what) in [
+            (on(141.0), None, "moved within its row"),
+            (pos2(200.0, 100.0), Some(15), "moved off the track"),
+            (pos2(200.0, -50.0), Some(0), "over its top"),
+            (on(500.0), Some(30), "past its foot"),
+        ] {
+            let step = list.step(vec![moved(to)]);
+            assert_eq!((step.told(), step.look()), ((None, row), held), "{what}");
+            let step = list.step(Vec::new());
+            assert_eq!((step.told(), step.look()), ((None, None), held), "{what}, then still");
+        }
+        let step = list.step(vec![button(on(500.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((None, None), (rest, false)), "let go");
+        assert_eq!(list.step(vec![moved(on(60.0))]).told(), (None, None), "and followed no more");
+
+        // The thumb, at the list's end: 140 to 180.
+        let _ = list.step(vec![moved(on(150.0))]);
+        let step = list.step(vec![button(on(150.0), Primary, true)]);
+        assert_eq!((step.told(), step.look()), ((None, None), held), "a press on the thumb takes it and moves nothing");
+        assert_eq!(list.step(vec![moved(on(130.0))]).told(), (None, Some(25)), "20 points up, five rows: held where it was taken");
+        let step = list.step(vec![moved(on(110.0)), button(on(110.0), Primary, false), moved(on(60.0))]);
+        assert_eq!((step.told(), step.look()), ((None, Some(20)), (pal.dim, true)), "a move, the release and a move in one pass: the first move alone");
+
+        // Presses whose release or moves come in the same pass.
+        let step = list.step(vec![button(on(40.0), Primary, true), button(on(40.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((Some((on(40.0), 0)), None), (pal.dim, true)), "a tap: a jump, and nothing held");
+        assert_eq!(list.step(vec![moved(on(90.0))]).told(), (None, None));
+        let step = list.step(vec![button(on(140.0), Primary, true), moved(on(40.0))]);
+        assert_eq!((step.told(), list.first), ((Some((on(140.0), 25)), Some(0)), 0), "a press and a move back: the jump, then the way back from it");
+        let _ = list.step(vec![button(on(40.0), Primary, false)]);
+        let _ = list.step(vec![button(on(30.0), Primary, true)]);
+        let step = list.step(vec![moved(on(90.0)), button(on(90.0), Primary, false), button(on(170.0), Primary, true)]);
+        assert_eq!((step.told(), list.first), ((Some((on(170.0), 30)), None), 30), "a move before the press is over: where the press brings it");
+        let _ = list.step(vec![button(on(170.0), Primary, false)]);
+
+        // Passes egui runs twice: [`List::step`] holds each to one report.
+        list.again = true;
+        assert_eq!(list.step(vec![button(on(60.0), Primary, true)]).told(), (Some((on(60.0), 5)), None), "a press");
+        let step = list.step(vec![moved(on(100.0))]);
+        assert_eq!((step.told(), step.look()), ((None, Some(15)), held), "a move, the thumb still in the hand");
+        let step = list.step(vec![button(on(100.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((None, None), (pal.dim, true)), "the release");
+    }
+
+    /// At rest a live thumb is the kit's, where `list_thumb` stands it, the
+    /// dim under the pointer with the hand, and none is drawn while the list
+    /// shows its every row. Over dead cells it lights nothing and takes no
+    /// press, while a hold that began over live ones goes on to its release.
+    /// A thumb that no pass drew since is let go of: its release came while
+    /// its list was folded away, and kept, the hold moved the list with no
+    /// button down once the list was back.
+    #[test]
+    fn a_live_thumb_is_the_kits_at_rest_and_keeps_no_hold_it_did_not_draw() {
+        let pal = Pal::now();
+        let (rest, lit, held) = ((pal.dim.gamma_multiply(THUMB_REST), false), (pal.dim, true), (pal.accent, true));
+        let on = on_track;
+        for first in [0, 7, 30] {
+            let mut list = List::new(first);
+            let kit = list.rig.pass(vec![moved(pos2(10.0, 10.0))], &mut |ui| list_thumb(ui, TRACK, VIEW, ROWS, first, &pal));
+            let step = list.step(Vec::new());
+            assert_eq!(fills(&kit), [(step.thumb, CornerRadius::same(3), step.color)], "row {first} at its top: the kit's thumb");
+            assert_eq!((step.told(), step.look()), ((None, None), rest), "at rest");
+            let step = list.step(vec![moved(on(170.0))]);
+            assert_eq!((step.told(), step.look()), ((None, None), lit), "the pointer on its track");
+        }
+        let mut rig = Rig::new();
+        for (len, visible, track) in [(VIEW, VIEW, TRACK), (3, VIEW, TRACK), (0, 0, TRACK), (ROWS, VIEW, TRACK.with_max_y(TRACK.min.y))] {
+            let given = Cell::new(Thumbed { rect: Some(TRACK), ..Thumbed::default() });
+            let out = rig.pass(Vec::new(), &mut |ui| {
+                let gate = Gate::of(ui, &[], true);
+                given.set(live_thumb(ui, Id::new("probe-none"), track, len, visible, 0, &gate, &pal));
+            });
+            assert!(given.get() == Thumbed::default() && out.shapes.is_empty(), "{len} rows, {visible} in view of {track:?}: none");
+        }
+        // As short as a thumb gets, and still on its track at either end,
+        // and where the list has shortened under its view.
+        for first in [0, 3990, 4100] {
+            let given = Cell::new(None);
+            let _ = rig.pass(Vec::new(), &mut |ui| {
+                let gate = Gate::of(ui, &[], true);
+                given.set(live_thumb(ui, Id::new("probe-long"), TRACK, 4000, VIEW, first, &gate, &pal).rect);
+            });
+            let thumb = given.get().expect("a thumb");
+            assert!(thumb.height() == THUMB_MIN && TRACK.expand(0.01).contains_rect(thumb), "from row {first}: {thumb:?}");
+        }
+        // A track no longer than its thumb: held, it has nowhere to go.
+        let live = [TRACK.with_max_y(TRACK.min.y + 10.0)];
+        let given = Cell::new(Thumbed::default());
+        for events in [vec![moved(on(25.0))], vec![button(on(25.0), Primary, true)], vec![moved(on(90.0))], vec![button(on(90.0), Primary, false)]] {
+            let _ = rig.pass(events, &mut |ui| {
+                let gate = Gate::of(ui, &live, true);
+                given.set(live_thumb(ui, Id::new("probe-short"), live[0], ROWS, VIEW, 7, &gate, &pal));
+            });
+            assert_eq!(given.get(), Thumbed { rect: Some(live[0]), ..Thumbed::default() }, "as long as its track, and still");
+        }
+
+        let mut list = List::new(0);
+        list.live = false;
+        let step = list.step(vec![moved(on(140.0))]);
+        assert_eq!((step.told(), step.look()), ((None, None), rest), "dead cells: no light and no hand");
+        let step = list.step(vec![button(on(140.0), Primary, true)]);
+        assert_eq!((step.told(), step.look()), ((None, None), rest), "and no press");
+        assert_eq!(list.step(vec![moved(on(100.0))]).told(), (None, None));
+        let _ = list.step(vec![button(on(100.0), Primary, false)]);
+        list.live = true;
+        let _ = list.step(vec![moved(on(30.0))]);
+        let _ = list.step(vec![button(on(30.0), Primary, true)]);
+        list.live = false;
+        let step = list.step(vec![moved(on(50.0))]);
+        assert_eq!((step.told(), step.look()), ((None, Some(5)), held), "a hold begun over live cells goes on");
+        let step = list.step(vec![button(on(50.0), Primary, false)]);
+        assert_eq!((step.told(), step.look()), ((None, None), rest), "to its release");
+
+        // Held while its list is folded away, the button let go there or
+        // not: nothing is held when it is back.
+        for released in [true, false] {
+            let mut list = List::new(0);
+            let _ = list.step(vec![moved(on(30.0))]);
+            assert_eq!(list.step(vec![button(on(30.0), Primary, true)]).look(), held);
+            let away = if released { vec![button(on(30.0), Primary, false)] } else { Vec::new() };
+            let _ = list.rig.pass(away, &mut |_| {});
+            let step = list.step(vec![moved(on(90.0))]);
+            assert_eq!((step.told(), step.color == pal.accent), ((None, None), false), "released {released}: let go of");
+        }
     }
 }

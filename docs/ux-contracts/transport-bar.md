@@ -290,7 +290,10 @@ each half on its own, as the plan's decision D13 drew it:
   - **The card is one raised button** under the pointer (D16).
   - **The note's tones are the kit's** (D17): the accent is Studio's amber
     where the cells' is blue, as on every egui part beside cells (the
-    canvas's D3; the mixed seam is ruling R12).
+    canvas's D3; the mixed seam is ruling R12). *(2026-12-03: the
+    Library's nav, its pick's banner and its queue are Studio's too,
+    library-shell.md; a room keeps the cells' blue until its own egui face
+    is drawn.)*
   - **Paint only** (D22–D24): the bar takes no egui pointer, so the
     cells' press, right press, wheel and hand are its own unchanged, and
     nothing can act twice when egui runs a pass twice. No greying under a

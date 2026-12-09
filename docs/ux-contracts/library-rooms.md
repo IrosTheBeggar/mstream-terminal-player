@@ -365,7 +365,8 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     YouTube alone end on 17, so only the blank under Search goes, at
     100×24 with the footer on — and Settings keeps its row alone, the bar
     right under it, at every size; from 100×26 with the footer off
-    nothing moves.
+    nothing moves. In the desktop window egui draws the nav on these same
+    rows, and it rises the same way (library-shell.md clause 7).
 38. **Empty, and the counts**: an empty answer under a mood filter reads
     `(nothing here)`, as the text filter's miss does — never "(no albums
     in the library)" or "Nothing here yet", which would call the library
@@ -631,3 +632,8 @@ forms (ru 2, 5, 21; pl 1, 2, 5; ja one form).
   under the top tabs), and the LIBRARY rows with them (Albums 3 … Rated
   7 … Most played 10, the tools 11–16, Settings 17). Only there, only
   with all six; `NAV[16]` takes no digit.
+- **2026-12-03 — The nav drawn by egui in the window** (clause 37;
+  library-shell.md clause 7). Nothing of the clause moves: one count of the
+  rooms, their rows and the rise (`nav::lines`) serves both faces. The
+  owner's ruling 1 of 2026-12-01 (20-point rows) is for the rooms' lists:
+  the nav keeps 16 points, so that all its lines fit the opening window.

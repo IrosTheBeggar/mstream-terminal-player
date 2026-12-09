@@ -79,7 +79,7 @@ impl HeldInput {
 
     /// The next frame's share of the replay, oldest first: everything up to
     /// and including the next act ([`acts`]), or what is left when no act
-    /// is. The moves, releases and window changes before an act ride with
+    /// is. The moves, keys let go and window changes before an act ride with
     /// it — they change nothing the next input lands on that a frame must
     /// draw first — so a frame runs between any two acts and no more
     /// frames than acts are spent.
@@ -100,18 +100,18 @@ impl HeldInput {
 }
 
 /// An input that acts on the screen as the last frame drew it, and may
-/// change what the next one lands on: a key or a button pressed, text an
-/// input method or the clipboard gave. A frame must draw between two of
-/// them (a `/` opens the search, whose field the next key types into; a
-/// click opens a room the next click is on).
+/// change what the next one lands on: a key pressed, a button pressed or let
+/// go, text an input method or the clipboard gave. A frame must draw between
+/// two of them (a `/` opens the search, whose field the next key types into;
+/// a click opens a room the next click is on). A click takes two frames, the
+/// release the second, because egui's chrome acts a frame late: the frame
+/// after a press hears it, and runs its act once it has drawn (`chrome`'s
+/// `after_draw`), so what the press opened is drawn by the one after that.
 fn acts(held: &Held) -> bool {
     matches!(
         held,
         Held::Raw(
-            Raw::Key { pressed: true, .. }
-                | Raw::Button { down: true, .. }
-                | Raw::ImeCommit(_)
-                | Raw::Paste(_)
+            Raw::Key { pressed: true, .. } | Raw::Button { .. } | Raw::ImeCommit(_) | Raw::Paste(_)
         )
     )
 }
@@ -256,12 +256,36 @@ mod tests {
                 vec![release('/'), moved(2.0), key('a')],
                 vec![release('a'), key('b')],
                 vec![release('b'), button(true)],
+                vec![button(false)],
                 // No act is left: the tail goes in one frame.
-                vec![button(false), Held::Resized],
+                vec![Held::Resized],
             ]
         );
         assert!(held.is_empty());
         assert!(held.next_step().is_empty(), "an empty queue has no step");
+    }
+
+    /// Two clicks made on the blank window: a frame runs between the first
+    /// one's press and its release, and another before the next click, so
+    /// that what the first opened (a room off the nav, whose press acts after
+    /// the frame that hears it) is drawn under the second.
+    #[test]
+    fn a_held_click_takes_two_frames() {
+        let mut held = HeldInput::default();
+        for item in [moved(1.0), button(true), button(false), moved(2.0), button(true), button(false)] {
+            held.push(item);
+        }
+        let steps: Vec<Vec<Held>> =
+            std::iter::from_fn(|| Some(held.next_step()).filter(|step| !step.is_empty())).collect();
+        assert_eq!(
+            steps,
+            [
+                vec![moved(1.0), button(true)],
+                vec![button(false)],
+                vec![moved(2.0), button(true)],
+                vec![button(false)],
+            ]
+        );
     }
 
     /// Text from an input method and the clipboard is an act like a key:

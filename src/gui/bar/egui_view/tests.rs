@@ -77,7 +77,7 @@ fn state(gui: &Gui) -> String {
 
 fn context() -> egui::Context {
     let ctx = egui::Context::default();
-    crate::gui::window::panel::fonts(&ctx);
+    crate::gui::window::panel::fonts_for_titles(&ctx);
     ctx
 }
 

@@ -73,7 +73,7 @@ pub(crate) struct DjUi {
     /// Quick config, when it is up over the bar.
     pub quick: Option<quick::Quick>,
     /// The empty queue's Recently played list, when it is down: its cursor
-    /// row, and where it hangs (set by the panel's draw).
+    /// row, and where it hangs (set at the panel's place in the draw).
     pub recent: Option<usize>,
     recent_anchor: Option<Rect>,
     /// Whether this emptiness of the armed queue has asked for the songs
@@ -1489,13 +1489,36 @@ pub(crate) fn banner(gui: &Gui) -> Option<String> {
     Some(words.to_string())
 }
 
+/// What the empty queue panel offers under its label (clause 16), whichever
+/// face draws it: the DJ armed, and so the hint and the openers; the songs
+/// played last in hand, and so the third opener; that one's list down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EmptyQueue {
+    pub armed: bool,
+    pub recent: bool,
+    pub open: bool,
+}
+
+/// What it offers now.
+pub(crate) fn empty_queue(gui: &Gui) -> EmptyQueue {
+    EmptyQueue { armed: gui.app.dj_armed(), recent: !gui.app.dj_recent_songs().is_empty(), open: gui.dj.recent.is_some() }
+}
+
+/// Where the opener of Recently played stands this frame, for its list to
+/// hang under ([`draw_recent_list`]); None where it is not drawn, and the
+/// list closes.
+pub(crate) fn anchor_recent(gui: &mut Gui, at: Option<Rect>) {
+    gui.dj.recent_anchor = at;
+}
+
 /// The empty queue panel's openers (clause 16): while the DJ is armed, the
 /// hint and the ways to give it an opening song, under the label — a random
 /// one, one from the library, and, where the server has some, one of the
 /// songs played last.
 pub(crate) fn draw_empty_queue(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, width: usize) {
-    gui.dj.recent_anchor = None;
-    if !gui.app.dj_armed() {
+    let EmptyQueue { armed, recent, open } = empty_queue(gui);
+    anchor_recent(gui, None);
+    if !armed {
         return;
     }
     let forward = super::forward_glyph();
@@ -1509,14 +1532,14 @@ pub(crate) fn draw_empty_queue(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16,
     let choose = format!("{} {forward}", t!("gui.queue.empty_dj_choose"));
     text_button(frame, gui, x, y + 1, &random, true, Act::DjSurprise);
     text_button(frame, gui, x, y + 2, &choose, false, Act::DjPick);
-    if !gui.app.dj_recent_songs().is_empty() {
-        let recent = format!("{} {}", t!("gui.dj.first_recent"), down_glyph());
-        if gui.dj.recent.is_some() {
-            put(frame, x, y + 3, &recent, accent().add_modifier(Modifier::BOLD));
+    if recent {
+        let words = format!("{} {}", t!("gui.dj.first_recent"), down_glyph());
+        if open {
+            put(frame, x, y + 3, &words, accent().add_modifier(Modifier::BOLD));
         } else {
-            text_button(frame, gui, x, y + 3, &recent, false, Act::DjRecentOpen);
+            text_button(frame, gui, x, y + 3, &words, false, Act::DjRecentOpen);
         }
-        gui.dj.recent_anchor = Some(Rect { x, y: y + 3, width: width as u16, height: 1 });
+        anchor_recent(gui, Some(Rect { x, y: y + 3, width: width as u16, height: 1 }));
     }
 }
 
