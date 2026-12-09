@@ -49,8 +49,9 @@ use crate::tui::app::{Entry, Tab};
 const ONE_OVER: f32 = 4.0;
 const ONE_UNDER: f32 = 16.0;
 /// How tall line one is, whatever the cells' height: the queue's head,
-/// which starts where it does across the panel's rule, stands its words on
-/// as many points from its top (queue/egui_view.rs).
+/// which starts where it does across the panel's rule while no pick's banner
+/// stands, stands its words on as many points from its top
+/// (queue/egui_view.rs).
 pub(crate) const LINE_ONE: f32 = ONE_OVER + ONE_UNDER;
 /// Where line two begins under the first row's top, and how tall it is
 /// (Main.dc.html:76, "y 52-76").

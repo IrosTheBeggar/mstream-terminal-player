@@ -1082,11 +1082,12 @@ fn a_standing_filter_is_a_chip_as_wide_as_its_words_with_its_clear_inside() {
 /// and one more would not; three, two and play alone each stand at some
 /// step, and the widest chip leaves play alone. Beside a filter's edge an
 /// eighth of a point short of where three, then two, leave exactly 16
-/// points, and on to two points short, they stand; as far past it, one
-/// fewer. Guards verbs moving under the pointer, play popped, every verb
-/// alike, and a room before the verbs of other than 16 points, to an eighth
-/// of a point, in any face: the letter sweep alone caught only a room some
-/// points off, by where its chips' edges fell in the face in use.
+/// points, and on a quarter point at a time to an eighth short of two
+/// points, they stand; as far past it, one fewer. Guards verbs moving under
+/// the pointer, play popped, every verb alike, and a room before the verbs
+/// of other than 16 points, to an eighth of a point, in any face: the
+/// letter sweep alone caught only a room some points off, by where its
+/// chips' edges fell in the face in use.
 #[test]
 fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_under_the_pointer() {
     let _en = in_locale("en");
@@ -1154,8 +1155,8 @@ fn the_verbs_stand_only_with_tracks_and_give_way_from_the_tail_without_moving_un
     // The rule to the point, whatever the face's widths: the face's own pen
     // draws the verbs beside a filter's edge an eighth of a point either side
     // of where all three, then play and queue all, leave exactly 16 points
-    // before them, and on a quarter point at a time to two points off. Short
-    // of that edge they stand; past it the tail one goes.
+    // before them, and on a quarter point at a time to an eighth short of two
+    // points off. Short of that edge they stand; past it the tail one goes.
     let all = rig.verbs_beside(LEFT);
     assert_eq!(all.iter().map(|(_, act)| act.clone()).collect::<Vec<_>>(), acts, "all three beside an edge at the room's left");
     for n in [3, 2] {

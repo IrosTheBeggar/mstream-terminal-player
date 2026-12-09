@@ -2680,7 +2680,7 @@ fn the_room_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale()
 /// stands by its capitals (DESIGN-S2 §6): a point and a half under it in
 /// Segoe UI, a point over it in Arial. Then by its own band's capitals,
 /// which on those cells ends on row 2's foot, 19 points under its top where
-/// line one has 20, and stood a pixel off the room's.
+/// line one has 20, and on most of them stood a pixel off the room's.
 #[test]
 fn files_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and_scale() {
     let _en = crate::setup::tests::in_locale("en");

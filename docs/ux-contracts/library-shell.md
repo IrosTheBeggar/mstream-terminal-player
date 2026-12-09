@@ -844,10 +844,12 @@ the other contracts are the chrome plan's.
     - the queue's head centred its words' line boxes on its band, off the
       room's line one across the panel's rule: at 100 %, 1.5 points under
       it in Segoe UI, half a point under it in Verdana, DejaVu Sans and
-      Noto Sans, a point over it in Arial. Its words now stand on that
-      line's baseline, on the 20 points from the head's top: on cells of
-      no whole number of points the head's own band is about 19 points
-      tall, and words stood on it came a pixel off (clause 9);
+      Noto Sans, a point over it in Arial. Its words now stand where that
+      line's do, on the 20 points from the head's top, so on its baseline
+      while no pick's banner stands. On cells about 15 points tall, as at
+      101 by 26 cells over 1003 by 487 pixels at 125 %, the head's own
+      band is about 19 points, and words stood on it came a pixel off
+      (clause 9);
     - the input method's composition did not show in the open filter until
       the next redraw, up to a second later: the window hands it over with
       no input, and a pass with nothing new skips its draw (the cells'
@@ -880,9 +882,11 @@ the other contracts are the chrome plan's.
     - where a filter leaves only `..`, the typed letters pick the cursor
       up on it, so type, Enter, Enter climbs out of the folder.
 
-    And in German, Japanese, Russian and Polish, at the opening size in
-    Segoe UI, line two's verbs give way with the filter at rest: the three
-    do not all fit after it, so shuffle goes, and play and queue all stand.
+    And in every language but English, French and Chinese (German,
+    Spanish, Italian, Japanese, Polish, Portuguese and Russian), at the
+    opening size in Segoe UI, line two's verbs give way with the filter at
+    rest: the three do not all fit after it, so shuffle goes, and play and
+    queue all stand.
 
     And a double click at the right end of the row the cursor rests on
     plays from it with the first press, which stows the cursor, and the

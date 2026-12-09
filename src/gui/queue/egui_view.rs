@@ -10,8 +10,9 @@
 //! the cells' columns. Its head is a row 20 points tall round the cells' row
 //! 2: the title in small capitals, `clear` 12 points after it while
 //! something is queued, and at the right how many tracks there are and how
-//! long they play, which give way to `clear`; its words on the baseline of
-//! Files' line one beside it, at any size of the cells.
+//! long they play, which give way to `clear`; its words where Files' line
+//! one beside it stands its own, at any size of the cells, so on that line's
+//! baseline while no pick's banner stands.
 //!
 //! Under the head's rule come the items, as many as the cells fit. Each is
 //! the cells' three rows tall and half a row higher than the cells set it:
@@ -395,8 +396,9 @@ struct Pen<'a> {
 impl Pen<'_> {
     /// The head: the title, and while something is queued `clear` after it
     /// and the count at the panel's right, its figures in the monospace.
-    /// `clear` and the count stand on the baseline of Files' line one, the
-    /// 20 points from the head's top ([`ROOM_WORDS`]), the title centred
+    /// `clear` and the count stand where Files' line one stands its words,
+    /// on the 20 points from the head's top ([`ROOM_WORDS`]), so on that
+    /// line's baseline while no pick's banner stands; the title centred
     /// where `clear` is; `clear`'s target is the head's band. The count keeps
     /// [`COUNT_CLEAR`] from `clear`: where it would come nearer it loses the
     /// length, and where it still would, it is left out whole (D9).
