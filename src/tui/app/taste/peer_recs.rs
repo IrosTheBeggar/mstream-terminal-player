@@ -338,6 +338,13 @@ impl App {
             || r.probing.is_some_and(|p| matches!(p.source, Reprobe::Taste | Reprobe::NetworkNull))
     }
 
+    /// A stowed ← →'s debounce runs (R8): the tick ends it at its due, in an
+    /// open visit, and may then draw the tab's kept answer, or take the
+    /// asking down where no ask can go, sending nothing that would answer.
+    pub fn peer_recs_debouncing(&self) -> bool {
+        self.peer_recs.open && self.peer_recs.select_due.is_some()
+    }
+
     /// The window the header's list shows, as Discover's (D15).
     pub fn peer_recs_window_shown(&self) -> Option<u32> {
         self.peer_recs.taste.shown_window()
