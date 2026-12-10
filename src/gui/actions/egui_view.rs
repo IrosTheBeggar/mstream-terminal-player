@@ -17,21 +17,25 @@
 //! and acts after the draw through the frame's duties.
 //!
 //! The sheet's window stands whole: its head (the cover, the title, the
-//! byline and the spec beside it), its badge row with the stars, its rows;
-//! its layers are still to draw. A press off the window closes whatever
-//! stands on top, and the window keeps the cells' sheet
-//! (`chrome::LAYERS_ON`).
+//! byline and the spec beside it), its badge row with the stars, its rows,
+//! and a lead's form with its clip's mark, Get it's plug-in and its job.
+//! Every window stands centred on the window, or in Peer recs held under
+//! the band's row so a clip never plays out of its sight. The layers are
+//! still to draw. A press off the window closes whatever stands on top,
+//! and the window keeps the cells' sheet (`chrome::LAYERS_ON`).
 
 use std::time::Duration;
 
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Align2, Color32, FontId, Id, Order, PointerButton, Pos2, Rangef, Rect, Response, Ui, Vec2, pos2, vec2};
 use rust_i18n::t;
 
-use super::{Badge, Badges, Head, Layer, RowTone, SheetSlot, SheetView};
+use super::{Badge, Badges, Clip, Head, Layer, RowTone, SheetSlot, SheetView};
+use crate::api::types::JobMark;
 use crate::gui::discover::DiscAct;
 use crate::gui::keep::LinksView;
 use crate::gui::window::panel::{Cells, Part};
-use crate::gui::window::studio::{self, Gate, Pal, Tip, Window, body, mono, strong};
+use crate::gui::window::studio::{self, Gate, Mark, Pal, Tip, Window, body, mono, strong};
 use crate::gui::{Act, cover, middle};
 use crate::tui::art::Art;
 
@@ -64,6 +68,9 @@ const FIELD_H: f32 = 34.0;
 /// and how far under the close its top may rise.
 const LINKS_DROP: f32 = 2.0;
 const LINKS_CLEAR: f32 = 4.0;
+/// How far under Peer recs' band row every window of the layer stands, so
+/// its shadow never shades the band (PeerRecs.dc.html:191-193).
+const HELD_UNDER: f32 = 4.0;
 
 /// The head's rows: the title's, a modal title's row, then the byline's and
 /// the spec's, the three as tall as the cover beside them; the words 12
@@ -90,6 +97,15 @@ const ONLINE_GAP: f32 = 6.0;
 /// (TrackSheet.dc.html:222, `padding: 0 12px`).
 const ROW_WORDS: f32 = 14.0;
 const ROW_IN: f32 = 12.0;
+/// A lead's rows (PeerRecs.dc.html:200-210): Preview's clip mark in a
+/// 10-point box, its word 8 after it; Get it's plug-in 16 after its word
+/// and its job word at the row's end, both smaller, the plug-in stopping 8
+/// short of the job word.
+const MARK: f32 = 10.0;
+const MARK_GAP: f32 = 8.0;
+const SMALL: f32 = 12.5;
+const PLUGIN_GAP: f32 = 16.0;
+const PLUGIN_SHORT: f32 = 8.0;
 
 /// What the sheet's face is handed besides the view.
 pub(crate) struct SheetCx<'a> {
@@ -231,16 +247,19 @@ pub(crate) enum LayerKind {
 }
 
 /// The counts the geometry needs: the sheet's rows and the keyboard's
-/// cursor among them, the top every window is held to in Peer recs (the
-/// band row's foot and 4 under it, in points), what stands over the sheet
-/// and its count (the picker's names, Song Info's facts, Open elsewhere's
-/// lines), and the row Open elsewhere's list hangs from.
-#[allow(dead_code)] // used from commit 21
+/// cursor among them, Peer recs' band row where every window is held under
+/// it, what stands over the sheet and its count (the picker's names, Song
+/// Info's facts, Open elsewhere's lines), and the row Open elsewhere's list
+/// hangs from.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Counts {
     pub rows: usize,
     pub cursor: usize,
-    pub held: Option<f32>,
+    /// Peer recs' band row, in the grid's cells, while the room stands
+    /// under the layer: every window's top stands 4 points under its foot,
+    /// whether the band or the verbs line is on it. In cells, so the face
+    /// lays it out on the pass's own as the slot does on its.
+    pub held: Option<ratatui::layout::Rect>,
     pub layer: LayerKind,
     pub n: usize,
     pub links_row: Option<usize>,
@@ -249,8 +268,9 @@ pub(crate) struct Counts {
 impl Counts {
     /// The counts of `view`, its cursor on row `cursor` (the sheet's own,
     /// which the view leaves out where the row takes no cursor), with Open
-    /// elsewhere's `links` while its list hangs, held at `held`.
-    pub(crate) fn of(view: &SheetView, cursor: usize, links: Option<&LinksView>, held: Option<f32>) -> Counts {
+    /// elsewhere's `links` while its list hangs, held under the band row
+    /// `held`.
+    pub(crate) fn of(view: &SheetView, cursor: usize, links: Option<&LinksView>, held: Option<ratatui::layout::Rect>) -> Counts {
         let (layer, n) = match &view.layer {
             Layer::Picker(picker) if picker.naming.is_some() => (LayerKind::Naming, 0),
             Layer::Picker(picker) => (LayerKind::Picker, match &picker.names {
@@ -268,20 +288,28 @@ impl Counts {
 }
 
 /// The sheet's geometry on `cells` for `counts` (§6 of the slice's design):
-/// the sheet centred on the window, 16 points kept on every side, its edges
-/// on whole pixels; its rows windowed round the cursor where the window
-/// holds fewer than all of them; the picker, its New playlist form or Song
-/// Info centred over it; Open elsewhere's list's room beside its row.
+/// every window centred on the window, or in Peer recs held 4 points under
+/// the band's row, always, so nothing moves as a clip starts (D-S3-7); 16
+/// points kept on every side but a held window's top, its edges on whole
+/// pixels. The sheet stands as tall as the rows its room holds, windowed
+/// round the cursor where it holds fewer than all of them; the picker, its
+/// New playlist form or Song Info over it, as many names or facts as their
+/// room holds; Open elsewhere's list's room beside its row.
 pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
     let (screen, ppp) = (cells.points, cells.ppp);
-    // The tallest a centred window stands, on its pixels.
-    let tallest = Window::centred(screen, 0.0, f32::INFINITY, ppp).frame.height();
+    let top = counts.held.map(|row| cells.hole(row).max.y + HELD_UNDER);
+    let place = |w: f32, h: f32| match top {
+        Some(top) => Window::held(screen, top, w, h, ppp),
+        None => Window::centred(screen, w, h, ppp),
+    };
+    // The tallest a window stands where it is placed, on its pixels.
+    let tallest = place(0.0, f32::INFINITY).frame.height();
     let fits = |base: f32, each: f32| ((tallest - base) / each + 1e-3).floor().max(0.0) as usize;
-    let sheet = Window::centred(screen, SHEET_W, SHEET_BASE + ROW_H * counts.rows as f32, ppp);
+    let rows_fit = fits(SHEET_BASE, ROW_H).min(counts.rows);
+    let sheet = place(SHEET_W, SHEET_BASE + ROW_H * rows_fit as f32);
     let inner = sheet.inner;
     let head = Rect::from_min_size(inner.min, vec2(inner.width(), HEAD_H));
     let badges = Rect::from_min_size(pos2(inner.min.x, head.max.y + GAP), vec2(inner.width(), BADGES_H));
-    let rows_fit = (((sheet.frame.height() - SHEET_BASE) / ROW_H + 1e-3).floor().max(0.0) as usize).min(counts.rows);
     let rows_first = studio::hung_first(Some(counts.cursor), rows_fit, counts.rows);
     let rows = Rect::from_min_size(pos2(inner.min.x, badges.max.y + GAP), vec2(inner.width(), ROW_H * rows_fit as f32));
     let (layer, fit, field) = match counts.layer {
@@ -289,17 +317,16 @@ pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
             // New playlist's row, then the names, or the row that says why
             // there are none.
             let fit = counts.n.min(fits(LAYER_BASE, ROW_H).saturating_sub(1));
-            let window = Window::centred(screen, PICKER_W, LAYER_BASE + ROW_H * (1 + fit.max(1)) as f32, ppp);
-            (Some(window), fit, None)
+            (Some(place(PICKER_W, LAYER_BASE + ROW_H * (1 + fit.max(1)) as f32)), fit, None)
         }
         LayerKind::Naming => {
-            let window = Window::centred(screen, PICKER_W, NAMING_H, ppp);
+            let window = place(PICKER_W, NAMING_H);
             let top = window.inner.min.y + 2.0 * TITLE_H;
             (Some(window), 0, Some(Rect::from_min_size(pos2(window.inner.min.x, top), vec2(window.inner.width(), FIELD_H))))
         }
         LayerKind::Info => {
             let fit = counts.n.min(fits(LAYER_BASE, FACT_H));
-            (Some(Window::centred(screen, INFO_W, LAYER_BASE + FACT_H * fit as f32, ppp)), fit, None)
+            (Some(place(INFO_W, LAYER_BASE + FACT_H * fit as f32)), fit, None)
         }
         LayerKind::Links | LayerKind::None => (None, 0, None),
     };
@@ -354,7 +381,7 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         run.taken.extend(pressed.map(|at| (at, Act::SheetClose)));
         run.shown.tip(tip);
         let starred = view.view.badges.rating.map(|rating| stars(ui, own, geom.badges, rating, cx, &mut run));
-        badges(ui, geom.badges, starred, &view.view.badges, cx.pal);
+        badges(ui, geom.badges, starred, &view.view.badges, view.view.lead, cx.pal);
         rows(ui, own, &geom, &view.view, cx.pal, &mut run);
         shown = run.shown;
         shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, run.taken);
@@ -407,6 +434,12 @@ fn stars(ui: &Ui, gate: &Gate, row: Rect, rating: u32, cx: &SheetCx, run: &mut R
 /// changed since the pass the hand saw takes nothing, never the row that
 /// came to stand there. A muted row senses nothing: the frame's guard holds
 /// it.
+///
+/// A lead's rows (§6.4): Preview leads with its clip's mark in a 10-point
+/// box, its word 8 after it; Get it's job word stands at the row's end in
+/// its mark's tone, and the plug-in a Get it is for 16 after its word, dim
+/// and regular on the cursor too, cut 8 short of the job word, both on the
+/// word's baseline. Where the list hangs the view gives no job word.
 fn rows(ui: &Ui, gate: &Gate, geom: &SheetGeom, view: &SheetView, pal: &Pal, run: &mut Run) {
     for (k, index) in (geom.rows_first..view.rows.len()).take(geom.rows_fit).enumerate() {
         let row = &view.rows[index];
@@ -421,11 +454,51 @@ fn rows(ui: &Ui, gate: &Gate, geom: &SheetGeom, view: &SheetView, pal: &Pal, run
             RowTone::Muted => pal.dim,
         };
         let font = if on || hot || row.tone == RowTone::Lit { strong(ROW_WORDS) } else { body(ROW_WORDS) };
-        let x = rect.min.x + ROW_IN;
-        let at = pos2(x, studio::caps_mid(ui, rect.y_range(), &font));
-        let room = (rect.max.x - ROW_IN - x).floor().max(1.0);
-        studio::text(ui, at, &studio::one_line(&row.words), font, ink, room, Align2::LEFT_CENTER);
+        let (mut x, end) = (rect.min.x + ROW_IN, rect.max.x - ROW_IN);
+        let mid = studio::caps_mid(ui, rect.y_range(), &font);
+        if let Some(clip) = row.lead {
+            clip_mark(ui, pos2(x + MARK / 2.0, studio::led_mid(ui, mid, &font, true)), clip, pal);
+            x += MARK + MARK_GAP;
+        }
+        let baseline = mid + studio::centred_baseline(ui, ROW_WORDS);
+        // The job word first, for where the words before it must stop.
+        let short = row.job.as_ref().map_or(end, |(word, mark)| {
+            let job = [(studio::one_line(word).into_owned(), body(SMALL), job_ink(*mark, pal))];
+            studio::runs_on(ui, end, baseline, &job, (end - x).floor().max(1.0), Align::Max).min.x - PLUGIN_SHORT
+        });
+        let words = studio::text(ui, pos2(x, mid), &studio::one_line(&row.words), font, ink, (short - x).floor().max(1.0), Align2::LEFT_CENTER);
+        if let Some(plugin) = &row.plugin {
+            let x = words.max.x + PLUGIN_GAP;
+            if short - x >= 1.0 {
+                let named = [(studio::one_line(plugin).into_owned(), body(SMALL), pal.dim)];
+                studio::runs_on(ui, x, baseline, &named, (short - x).floor(), Align::Min);
+            }
+        }
         run.control(ui, gate, rect, response.as_ref(), Act::SheetVerb(row.action));
+    }
+}
+
+/// A lead's Preview mark, centred on `at` (§6.4): the pause mark in the
+/// accent while its clip sounds; the play mark in the accent while it is
+/// idle or paused, dim while the lead has no clip this visit; a gold ring
+/// while it resolves, as the cells' busy glyph.
+fn clip_mark(ui: &Ui, at: Pos2, clip: Clip, pal: &Pal) {
+    match clip {
+        Clip::Playing => studio::mark_sized(ui, at, Mark::Pause, MARK, pal.accent),
+        Clip::Idle | Clip::Paused => studio::mark_sized(ui, at, Mark::Play, MARK, pal.accent),
+        Clip::Muted => studio::mark_sized(ui, at, Mark::Play, MARK, pal.dim),
+        Clip::Busy => studio::busy_ring(ui, at, MARK, pal.gold),
+    }
+}
+
+/// A job word's ink by its mark, the cells' tokens (keep.rs's `mark_style`):
+/// a live copy in the accent, kept ok, the troubled gold, the rest dim.
+fn job_ink(mark: JobMark, pal: &Pal) -> Color32 {
+    match mark {
+        JobMark::Copying => pal.accent,
+        JobMark::Kept => pal.ok,
+        JobMark::Failed | JobMark::Stopped | JobMark::Refused => pal.gold,
+        JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled => pal.dim,
     }
 }
 
@@ -471,8 +544,11 @@ fn head(ui: &Ui, rect: Rect, head: &Head, art: Option<&Art>, pal: &Pal) {
 /// the figures in the monospace; then whose song it is ("from {server}")
 /// and, while it answers, 24 after it the ok LED and 6 after that
 /// "online". Each fact stands only where it ends inside the row, in order,
-/// the next tried where one does not, as the cells drop them.
-fn badges(ui: &Ui, row: Rect, stars: Option<f32>, badges: &Badges, pal: &Pal) {
+/// the next tried where one does not, as the cells drop them. On a lead's
+/// form (`lead`) whose song it is names a peer, whose label is a
+/// stranger's, of any length: it is cut with an ellipsis to what the row
+/// leaves once "online" is kept, as the cells cut it, so both stand.
+fn badges(ui: &Ui, row: Rect, stars: Option<f32>, badges: &Badges, lead: bool, pal: &Pal) {
     let baseline = studio::caps_mid(ui, row.y_range(), &body(WORDS)) + studio::centred_baseline(ui, WORDS);
     let fits = |x: f32, s: &str, font: &FontId| x + studio::width_of(ui, s, font.clone()) <= row.max.x;
     // Where it ends.
@@ -502,13 +578,21 @@ fn badges(ui: &Ui, row: Rect, stars: Option<f32>, badges: &Badges, pal: &Pal) {
         }
     }
     let Some((server, online)) = &badges.from else { return };
-    let from = t!("gui.act.from_server", server = server);
     let x = next(end);
-    if !fits(x, &from, &body(WORDS)) {
+    let said = t!("gui.act.online");
+    let server = if lead {
+        let kept = if *online { LED_GAP + LED_SIDE + ONLINE_GAP + studio::width_of(ui, &said, body(WORDS)) } else { 0.0 };
+        let frame = studio::width_of(ui, &t!("gui.act.from_server", server = ""), body(WORDS));
+        let Some(cut) = cut_line(ui, server, body(WORDS), (row.max.x - x - frame - kept).floor()) else { return };
+        cut
+    } else {
+        server.clone()
+    };
+    let from = t!("gui.act.from_server", server = server);
+    if !lead && !fits(x, &from, &body(WORDS)) {
         return;
     }
     let led = put(x, &from, body(WORDS), pal.dim) + LED_GAP;
-    let said = t!("gui.act.online");
     let x = led + LED_SIDE + ONLINE_GAP;
     if *online && fits(x, &said, &body(WORDS)) {
         // On the middle of the small letters beside it.
@@ -516,6 +600,23 @@ fn badges(ui: &Ui, row: Rect, stars: Option<f32>, badges: &Badges, pal: &Pal) {
         studio::led(ui, pos2(led + LED_SIDE / 2.0, mid), pal.ok);
         put(x, &said, body(WORDS), pal.dim);
     }
+}
+
+/// `s` in `font` cut with an ellipsis to `max_w`, as egui cuts a line it
+/// draws: whole where it fits; None where not one letter fits before the
+/// ellipsis.
+fn cut_line(ui: &Ui, s: &str, font: FontId, max_w: f32) -> Option<String> {
+    let cut = laid_lines(ui, s, font, TextWrapping::truncate_at_width(max_w.max(1.0))).into_iter().next()?;
+    cut.chars().any(|c| c != '\u{2026}').then_some(cut)
+}
+
+/// The lines egui lays `s` out in, set in `font` and wrapped by `wrap`:
+/// each line's letters, with the ellipsis where egui cut it.
+fn laid_lines(ui: &Ui, s: &str, font: FontId, wrap: TextWrapping) -> Vec<String> {
+    let mut job = LayoutJob::single_section(s.to_string(), TextFormat { font_id: font, ..Default::default() });
+    job.wrap = wrap;
+    let galley = ui.painter().layout_job(job);
+    galley.rows.iter().map(|row| row.row.glyphs.iter().map(|g| g.chr).collect::<String>().trim_end().to_string()).collect()
 }
 
 /// What a press off the sheet does: closes what stands on top of it, as the

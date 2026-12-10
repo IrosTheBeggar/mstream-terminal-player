@@ -5151,7 +5151,6 @@ pub(crate) fn star_row_width() -> f32 {
 
 /// A small ring, a clip on its way (the cells' gold ◌ where a preview
 /// resolves): its ink `size` across, stroked 1.3, centred on `at`.
-#[allow(dead_code)] // used from commit 21
 pub(crate) fn busy_ring(ui: &Ui, at: Pos2, size: f32, color: Color32) {
     const WEIGHT: f32 = 1.3;
     ui.painter().circle_stroke(at, ((size - WEIGHT) / 2.0).max(0.0), Stroke::new(WEIGHT, color));
@@ -5663,7 +5662,6 @@ impl Window {
     /// foot no lower than 16 above the screen's, as [`Window::centred`]
     /// keeps. A caller whose content is taller windows or scrolls it to the
     /// height this leaves.
-    #[allow(dead_code)] // used from commit 21
     pub(crate) fn held(screen: Rect, top: f32, w: f32, h: f32, ppp: f32) -> Window {
         let room = kept(screen, ppp);
         let top = (top * ppp - 1e-3).ceil() / ppp;

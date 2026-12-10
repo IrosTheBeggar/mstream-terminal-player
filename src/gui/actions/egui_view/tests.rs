@@ -6,6 +6,7 @@
 
 use egui::epaint::{CornerRadius, Shape};
 use egui::{Event, FullOutput, RawInput, Stroke, ViewportId};
+use rust_i18n::t;
 
 use super::*;
 use crate::gui::actions::{RowView, SheetAction};
@@ -43,6 +44,28 @@ fn cassini() -> SheetView {
         cursor: Some(0),
         layer: Layer::None,
         lead: false,
+    }
+}
+
+/// The PeerRecs board's lead form: Escape Velocity from Nightjar, online,
+/// no cover and no stars, its four rows (Preview, its clip idle, then Get
+/// it, Open elsewhere… and Copy title), the cursor on Get it as it opens.
+fn escape_velocity() -> SheetView {
+    use SheetAction::{CopyTitle, GetIt, OpenElsewhere, Preview};
+    let mut preview = row(Preview, RowTone::Text);
+    preview.lead = Some(Clip::Idle);
+    SheetView {
+        head: Head {
+            title: "Escape Velocity".into(),
+            byline: "The Hohmann Transfer \u{b7} Burn".into(),
+            spec: "4:12".into(),
+            art: None,
+        },
+        badges: Badges { rating: None, facts: Vec::new(), from: Some(("Nightjar".into(), true)) },
+        rows: vec![preview, row(GetIt(0), RowTone::Accent), row(OpenElsewhere, RowTone::Text), row(CopyTitle, RowTone::Text)],
+        cursor: Some(1),
+        layer: Layer::None,
+        lead: true,
     }
 }
 
@@ -91,10 +114,13 @@ impl Shot {
                 Shape::Text(t) => {
                     let format = &t.galley.job.sections.first()?.format;
                     let row = t.galley.rows.first()?;
-                    // A letter of another script stands on its own face's
-                    // baseline: the line's is its Latin letters'.
+                    // A letter of another face stands on that face's
+                    // baseline: the line's is its Latin letters', or its
+                    // Cyrillic ones' (a mark before them, a tick, may be
+                    // another face's).
                     let glyphs = &row.row.glyphs;
-                    let glyph = glyphs.iter().find(|g| g.chr.is_ascii_alphanumeric()).or(glyphs.first())?;
+                    let own = |g: &&egui::epaint::text::Glyph| g.chr.is_alphabetic() && u32::from(g.chr) < 0x2e80;
+                    let glyph = glyphs.iter().find(|g| g.chr.is_ascii_alphanumeric()).or_else(|| glyphs.iter().find(own)).or(glyphs.first())?;
                     Some(Drawn {
                         words: t.galley.text().to_string(),
                         rect: Rect::from_min_size(t.pos, t.galley.size()),
@@ -188,6 +214,22 @@ impl Shot {
     fn hand(&self) -> bool {
         self.full.platform_output.cursor_icon == egui::CursorIcon::PointingHand
     }
+
+    /// The marks standing in `rect`, no words: a bar of the pause mark, the
+    /// play mark's triangle or a ring, each with its ink.
+    fn marks(&self, rect: Rect) -> Vec<(&'static str, Color32)> {
+        self.full
+            .shapes
+            .iter()
+            .filter(|clipped| rect.contains(clipped.shape.visual_bounding_rect().center()))
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.blur_width == 0.0 && r.rect.width() < rect.width() => Some(("bar", r.fill)),
+                Shape::Path(path) if path.closed => Some(("triangle", path.fill)),
+                Shape::Circle(circle) => Some(("ring", circle.stroke.color)),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// Passes of the face over one context, a tenth of a second apart, over a
@@ -200,6 +242,8 @@ struct Rig {
     cells: Cells,
     /// The layer's live cells, in points, where a test leaves it only some.
     live: Option<Vec<Rect>>,
+    /// Peer recs' band row, in cells, where the windows are held under it.
+    held: Option<ratatui::layout::Rect>,
     key_hints: bool,
     time: f64,
     /// The face's area has been laid out once: egui's first pass of a new
@@ -214,18 +258,19 @@ impl Rig {
             crate::gui::window::panel::fonts_for_titles(&ctx);
             ctx
         };
-        Rig { ctx: context(), ruler: context(), cells: cells(w, h), live: None, key_hints: false, time: 0.0, sized: false }
+        let cells = cells(w, h);
+        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, key_hints: false, time: 0.0, sized: false }
     }
 
     /// The next pass over `view`, the cover it names decoded as `art` or not
     /// yet, hearing `events`, laid out as the sheet's slot lays it out: from
-    /// the view's counts on the rig's cells.
+    /// the view's counts on the rig's cells, held under the rig's band row.
     fn pass(&mut self, view: &SheetView, art: Option<&Art>, events: Vec<Event>) -> Shot {
         if !self.sized {
             self.sized = true;
             let _ = self.pass(view, art, Vec::new());
         }
-        let counts = Counts::of(view, view.cursor.unwrap_or(0), None, None);
+        let counts = Counts::of(view, view.cursor.unwrap_or(0), None, self.held);
         let geom = geom(self.cells, &counts);
         let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info: None, names: None, caret: None };
         let of = SheetViewOf { view: view.clone(), slot: &slot, links: None, art, composition: "", key_hints: self.key_hints };
@@ -650,4 +695,179 @@ fn keep_a_copy_rests_in_the_accent_and_open_elsewhere_lights_while_its_list_hang
     assert!(shot.outlined(Stroke::new(1.0, pal.accent)).is_empty(), "and no ring");
     assert!(shot.fills(pal.raised).is_empty() && !shot.hand(), "nothing beneath the list lights");
     assert_eq!(shot.text(&KeepCopy.label()).font, body(14.0), "Keep a copy… at rest under the pointer");
+}
+
+/// The lead's form is the track sheet's look (D-S3-15), held in Peer recs
+/// under the band's row (D-S3-7, D-S3-14, §6.5): its top 4 points under the
+/// row's foot, whichever row the band stands on (row 6, a row lower under a
+/// pick's banner, row 5 or 4 at the floor with the key hints off or on), its
+/// foot no lower than 16 above the window's, as tall as the rows that room
+/// holds; at the floor a five- or a six-row form shows four, windowed round
+/// the cursor. Its head has no cover, its words from the cover's place, and
+/// its badge row no stars: whose the lead is from the row's left, the LED 24
+/// after it and "online"; a peer's label too long for the row is cut with an
+/// ellipsis, so "online" still stands. A form centred on the window stood
+/// on the band; one held by a gap that shrinks stood flush on its row.
+#[test]
+fn the_lead_form_wears_the_sheets_look_held_under_the_band_row() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let band = |y: u16| ratatui::layout::Rect::new(17, y, 80, 1);
+    let held = |rows: usize, cursor: usize, y: u16| Counts { cursor, held: Some(band(y)), ..counts(rows, LayerKind::None, 0) };
+    for (w, h, y, rows, top, foot, on_view) in [
+        (800.0, 480.0, 6, 4, 116.0, 376.0, 4),
+        (800.0, 480.0, 6, 5, 116.0, 404.0, 5),
+        (800.0, 480.0, 7, 4, 132.0, 392.0, 4),
+        (800.0, 480.0, 7, 5, 132.0, 420.0, 5),
+        (800.0, 384.0, 5, 4, 100.0, 360.0, 4),
+        (800.0, 384.0, 5, 5, 100.0, 360.0, 4),
+        (800.0, 384.0, 4, 4, 84.0, 344.0, 4),
+        (800.0, 384.0, 4, 5, 84.0, 344.0, 4),
+        (1280.0, 800.0, 6, 4, 116.0, 376.0, 4),
+        (1280.0, 800.0, 6, 5, 116.0, 404.0, 5),
+    ] {
+        let what = format!("{w}×{h}, the band on row {y}, {rows} rows");
+        let at = geom(cells(w, h), &held(rows, 0, y));
+        let left = (w - 528.0) / 2.0;
+        assert_eq!(at.sheet.frame, edges(left, top, left + 528.0, foot), "{what}");
+        assert_eq!(at.sheet.frame.min.y, 16.0 * f32::from(y + 1) + 4.0, "{what}: 4 under the band row");
+        assert!(at.sheet.frame.max.y <= h - 16.0, "{what}: 16 clear of the window's foot");
+        assert_eq!((at.rows_first, at.rows_fit, at.rows.height()), (0, on_view, 28.0 * on_view as f32), "{what}: the rows on view");
+    }
+    for y in [5, 4] {
+        for (cursor, first) in [(0, 0), (3, 0), (4, 1), (5, 2)] {
+            let at = geom(cells(800.0, 384.0), &held(6, cursor, y));
+            assert_eq!((at.rows_first, at.rows_fit), (first, 4), "six rows at the floor, the band on row {y}, the cursor on {cursor}");
+        }
+    }
+
+    let mut rig = Rig::new(800.0, 480.0);
+    rig.held = Some(band(6));
+    let view = escape_velocity();
+    let shot = rig.pass(&view, None, Vec::new());
+    let frame = edges(136.0, 116.0, 664.0, 376.0);
+    assert_eq!(shot.geom.sheet.frame, frame, "held under the band row");
+    assert_eq!(shot.outlined(Stroke::new(1.0, pal.edge_strong)), [frame], "no cover's slot");
+    assert!(shot.pictures().is_empty(), "no cover");
+    for (words, font, ink, row) in [
+        ("Escape Velocity", strong(16.0), pal.text, Rangef::new(140.0, 160.0)),
+        ("The Hohmann Transfer \u{b7} Burn", body(13.0), pal.dim, Rangef::new(160.0, 178.0)),
+        ("4:12", mono(12.0), pal.dim, Rangef::new(178.0, 196.0)),
+    ] {
+        let drawn = shot.text(words);
+        assert_eq!((drawn.font.clone(), drawn.ink), (font.clone(), ink), "{words:?}");
+        assert!(near(drawn.rect.min.x, 160.0), "{words:?} from the cover's place: {:?}", drawn.rect);
+        let on = rig.baseline(row, font);
+        assert!(near(drawn.baseline, on), "{words:?} by its capitals on {row:?}: {} for {on}", drawn.baseline);
+    }
+    let said = shot.on(shot.geom.badges);
+    let words: Vec<&str> = said.iter().map(|d| d.words.as_str()).collect();
+    assert_eq!(words, ["from Nightjar", "online"], "no stars, no rating's words");
+    assert!(near(said[0].rect.min.x, 160.0), "from the row's left: {:?}", said[0].rect);
+    let led = shot.fills(pal.ok);
+    assert!(led.len() == 1 && near(led[0].0.min.x, said[0].rect.max.x + 24.0), "the LED 24 after it: {led:?}");
+
+    let mut long = escape_velocity();
+    long.badges.from = Some(("Nightjar Collective of the Long Hohmann Transfer Orbit, Burn Division".repeat(3), true));
+    let shot = rig.pass(&long, None, Vec::new());
+    let said = shot.on(shot.geom.badges);
+    assert_eq!(said.len(), 2, "the peer and online: {said:?}");
+    assert!(said[0].words.starts_with("from Nightjar") && said[0].words.ends_with('\u{2026}'), "the peer's label cut: {:?}", said[0].words);
+    assert_eq!(said[1].words, "online", "online kept");
+    assert!(said[1].rect.max.x <= 640.01, "inside the row: {:?}", said[1].rect);
+    let led = shot.fills(pal.ok);
+    assert!(led.len() == 1 && near(led[0].0.min.x, said[0].rect.max.x + 24.0), "the LED between them: {led:?}");
+}
+
+/// A lead's rows say what the cells' lead form says (§6.4): Preview leads
+/// with its clip's mark in a 10-point box 12 in, its word 8 after it at
+/// 190: the play mark in the accent while the clip is idle or paused, the
+/// pause mark while it sounds, a gold ring while it resolves; with no clip
+/// this visit the play mark dim and "No preview" dim, inert (no hand, no
+/// fill, a press on it the frame's). Get it stands in the accent, and the
+/// plug-in it is for 16 after it, dim and regular on the cursor too, on its
+/// word's baseline; the job word at the row's end, 12 in, in its mark's
+/// tone; a plug-in too long for the room before a long job word is cut 8
+/// short of it, the job word whole; while Open elsewhere's list hangs the
+/// view gives no job word and none stands. In the languages whose job
+/// words run longest too. A plug-in over its job word, or a job word beside
+/// the list, fails here.
+#[test]
+fn the_lead_forms_preview_get_it_and_job_words() {
+    let Some(_code) = crate::setup::tests::in_own_process(&["de", "en", "ru"]) else { return };
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    let slot = |shot: &Shot, k: usize| Rect::from_min_size(shot.geom.rows.min + vec2(0.0, 28.0 * k as f32), vec2(480.0, 28.0));
+    // On the window's frame beside the head's words.
+    let away = pos2(560.0, 150.0);
+    for (clip, mark, ink) in [
+        (Clip::Idle, vec!["triangle"], pal.accent),
+        (Clip::Paused, vec!["triangle"], pal.accent),
+        (Clip::Playing, vec!["bar", "bar"], pal.accent),
+        (Clip::Busy, vec!["ring"], pal.gold),
+        (Clip::Muted, vec!["triangle"], pal.dim),
+    ] {
+        let mut view = escape_velocity();
+        view.rows[0].lead = Some(clip);
+        if clip == Clip::Muted {
+            view.rows[0].words = t!("gui.peer_recs.no_preview").to_string();
+            (view.rows[0].tone, view.rows[0].live) = (RowTone::Muted, false);
+        }
+        let shot = rig.rest(&view, away);
+        let row = slot(&shot, 0);
+        let marks = shot.marks(Rect::from_min_max(pos2(172.0, row.min.y), pos2(182.0, row.max.y)));
+        assert_eq!(marks, mark.iter().map(|kind| (*kind, ink)).collect::<Vec<_>>(), "{clip:?}'s mark");
+        let word = shot.text(&view.rows[0].words);
+        assert!(near(word.rect.min.x, 190.0), "{clip:?}: its word 8 after the mark: {:?}", word.rect);
+        if clip == Clip::Muted {
+            assert_eq!(word.ink, pal.dim, "No preview dim");
+            let shot = rig.rest(&view, row.center());
+            assert!(!shot.hand() && !shot.fills(pal.raised).iter().any(|(rect, _)| *rect == row), "muted: nothing lights");
+            let tap = vec![Event::PointerButton { pos: row.center(), button: PointerButton::Primary, pressed: true, modifiers: Default::default() }];
+            assert_eq!(rig.pass(&view, None, tap).shown.presses, [(row.center(), None)], "muted: a press is the frame's");
+            let _ = rig.pass(&view, None, vec![Event::PointerButton { pos: row.center(), button: PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        }
+    }
+
+    let mut view = escape_velocity();
+    view.rows[1].plugin = Some("Peer fetch".into());
+    for (cursor, font) in [(Some(1), strong(14.0)), (Some(3), body(14.0))] {
+        view.cursor = cursor;
+        let shot = rig.rest(&view, away);
+        let get_it = shot.text(&view.rows[1].words);
+        assert_eq!((get_it.font, get_it.ink), (font, pal.accent), "Get it in the accent, the cursor on {cursor:?}");
+        assert!(near(get_it.rect.min.x, 172.0), "12 in: {:?}", get_it.rect);
+        let plugin = shot.text("Peer fetch");
+        assert_eq!((plugin.font, plugin.ink), (body(12.5), pal.dim), "its plug-in dim and regular, the cursor on {cursor:?}");
+        assert!(near(plugin.rect.min.x, get_it.rect.max.x + 16.0), "16 after it: {:?} after {:?}", plugin.rect, get_it.rect);
+        assert!(near(plugin.baseline, get_it.baseline), "on its baseline: {} for {}", plugin.baseline, get_it.baseline);
+    }
+
+    let words = |mark: JobMark| match mark {
+        JobMark::Copying => crate::gui::keep::ell(&t!("gui.peer_recs.downloading")),
+        other => crate::gui::keep::mark_word(other),
+    };
+    for (mark, ink) in [(JobMark::Copying, pal.accent), (JobMark::Kept, pal.ok), (JobMark::Failed, pal.gold), (JobMark::Waiting, pal.dim)] {
+        view.rows[1].job = Some((words(mark), mark));
+        let shot = rig.rest(&view, away);
+        let job = shot.text(&words(mark));
+        assert_eq!((job.font, job.ink), (body(12.5), ink), "{mark:?}'s word in its tone");
+        assert!(near(job.rect.max.x, 628.0) && !job.cut, "{mark:?}: whole, its end 12 in: {:?}", job.rect);
+        assert!(near(job.baseline, shot.text(&view.rows[1].words).baseline), "{mark:?}: on the row's baseline");
+    }
+
+    view.rows[1].plugin = Some("Peer fetch through the long way round, by the river and over the hills".into());
+    view.rows[1].job = Some((words(JobMark::Refused), JobMark::Refused));
+    let shot = rig.rest(&view, away);
+    let job = shot.text(&words(JobMark::Refused));
+    let plugin = shot.texts().into_iter().find(|d| d.words.starts_with("Peer fetch")).expect("the plug-in");
+    assert!(plugin.cut && plugin.rect.max.x <= job.rect.min.x - 8.0 + 0.01, "cut 8 short of the job word: {:?}, {:?}", plugin.rect, job.rect);
+    assert!(near(job.rect.max.x, 628.0) && !job.cut, "the job word whole: {:?}", job.rect);
+
+    view.rows[1].job = None;
+    view.rows[2].tone = RowTone::Lit;
+    (view.cursor, view.layer) = (None, Layer::Links);
+    let shot = rig.rest(&view, away);
+    let said: Vec<String> = shot.on(slot(&shot, 1)).into_iter().map(|d| d.words).collect();
+    assert_eq!(said, [view.rows[1].words.clone(), view.rows[1].plugin.clone().unwrap_or_default()], "the list hangs: no job word");
 }

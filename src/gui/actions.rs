@@ -978,9 +978,9 @@ pub(super) fn sheet_slot(gui: &mut Gui) {
     let cells = gui.panel.as_ref().and_then(|panel| panel.cells(grid)).unwrap_or_else(|| Cells::opening(grid));
     let links = matches!(view.layer, Layer::Links).then(|| super::keep::links_view(&gui.app, &gui.discover.links));
     let cursor = gui.actions.sheet.as_ref().map_or(0, |sheet| sheet.row);
-    // Where every window in Peer recs is held: 4 points under the band's
-    // row, whether the band or the verbs line stands on it.
-    let held = gui.peer_recs.band_row.map(|(row, _)| cells.rect(row).max.y + 4.0);
+    // Every window in Peer recs is held under the band's row, whether the
+    // band or the verbs line stands on it.
+    let held = gui.peer_recs.band_row.map(|(row, _)| row);
     let counts = egui_view::Counts::of(&view, cursor, links.as_ref(), held);
     let geom = egui_view::geom(cells, &counts);
     let mut slot = SheetSlot { cells, counts, geom, links: None, info: None, names: None, caret: None };
