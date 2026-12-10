@@ -2936,7 +2936,7 @@ const MODAL_PAD: f32 = 24.0;
 const MODAL_GAP: f32 = 20.0;
 const TITLE_H: f32 = 20.0;
 /// The room a modal's close takes at its title's right.
-const CLOSE_ROOM: f32 = 40.0;
+pub(crate) const CLOSE_ROOM: f32 = 40.0;
 /// How far a modal's scrolled body reaches into the window's right
 /// padding for its thumb: the thumb 10 points past the body, 8 in from the
 /// window's edge.
@@ -5742,7 +5742,6 @@ pub(crate) fn lay(ui: &Ui, gate: &Gate, id: Id, screen: Rect, window: Window, ha
 /// key only while `key_hints`, [`tip_keyed`]) and its square. It senses
 /// through `gate`: where none of it is live it is drawn at rest and takes
 /// nothing.
-#[allow(dead_code)] // used from commit 19
 pub(crate) fn close(
     ui: &Ui,
     gate: &Gate,

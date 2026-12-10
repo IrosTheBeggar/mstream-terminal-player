@@ -16,21 +16,22 @@
 //! press, only on the cells the layer holds of the pointer (`Live.layer`),
 //! and acts after the draw through the frame's duties.
 //!
-//! The sheet's head, badge row and rows, and its layers, are still to draw:
-//! for now the face lays the sheet's window alone, a press off it closing
-//! whatever stands on top, and the window keeps the cells' sheet
-//! (`chrome::LAYERS_ON`).
+//! The sheet's window stands with its head (the cover, the title, the byline
+//! and the spec beside it) and its badge row; its rows and its layers are
+//! still to draw. A press off the window closes whatever stands on top, and
+//! the window keeps the cells' sheet (`chrome::LAYERS_ON`).
 
 use std::time::Duration;
 
-use egui::{Id, Order, PointerButton, Pos2, Rect, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, FontId, Id, Order, PointerButton, Pos2, Rangef, Rect, Ui, Vec2, pos2, vec2};
+use rust_i18n::t;
 
-use super::{Layer, RowTone, SheetSlot, SheetView};
+use super::{Badge, Badges, Head, Layer, RowTone, SheetSlot, SheetView};
 use crate::gui::discover::DiscAct;
 use crate::gui::keep::LinksView;
 use crate::gui::window::panel::{Cells, Part};
-use crate::gui::window::studio::{self, Gate, Pal, Window};
-use crate::gui::{Act, middle};
+use crate::gui::window::studio::{self, Gate, Pal, Tip, Window, body, mono, strong};
+use crate::gui::{Act, cover, middle};
 use crate::tui::art::Art;
 
 /// The track sheet's width, its head (the cover's height), its badge row,
@@ -63,8 +64,29 @@ const FIELD_H: f32 = 34.0;
 const LINKS_DROP: f32 = 2.0;
 const LINKS_CLEAR: f32 = 4.0;
 
+/// The head's rows: the title's, a modal title's row, then the byline's and
+/// the spec's, the three as tall as the cover beside them; the words 12
+/// after the cover (TrackSheet.dc.html:195-204).
+const TITLE_ROW: f32 = 20.0;
+const LINE_ROW: f32 = 18.0;
+const COVER_GAP: f32 = 12.0;
+const COVER_RADIUS: u8 = 3;
+/// The title's size; every other word's on the head and the badge row, and
+/// the figures' (TrackSheet.dc.html:199, 203-204, 212-218).
+const TITLE_SIZE: f32 = 16.0;
+const WORDS: f32 = 13.0;
+const FIGURES: f32 = 12.0;
+/// The badge row: the rating's words 8 after the stars, each fact 16 after
+/// the last, the ok LED 24 after whose song it is and "online" 6 after the
+/// LED, which is 6 points square (TrackSheet.dc.html:212-218;
+/// PeerRecs.dc.html:196-198; `studio::led`).
+const RATING_GAP: f32 = 8.0;
+const FACT_GAP: f32 = 16.0;
+const LED_GAP: f32 = 24.0;
+const LED_SIDE: f32 = 6.0;
+const ONLINE_GAP: f32 = 6.0;
+
 /// What the sheet's face is handed besides the view.
-#[allow(dead_code)] // used from commit 19
 pub(crate) struct SheetCx<'a> {
     /// Where the grid's cells stand in points this pass: the face lays its
     /// windows out on them ([`geom`]).
@@ -118,6 +140,16 @@ pub(crate) struct SheetShown {
     /// What a held thumb did as the hand moved, applied after the presses as
     /// the frame's are.
     pub plain: Vec<Act>,
+}
+
+impl SheetShown {
+    /// A tooltip of the kit's: while it shows, a part of its own with nothing
+    /// cut out of it, as the cells' tooltips stand over everything; while it
+    /// waits out the dwell, the pass it owes then.
+    fn tip(&mut self, tip: Tip) {
+        self.parts.extend(tip.shown.map(|rect| Part { rect, holes: Vec::new() }));
+        self.wake = self.wake.into_iter().chain(tip.wake).min();
+    }
 }
 
 /// Where the sheet's windows stand, in points, laid out from the model's
@@ -258,11 +290,15 @@ pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
 
 /// The sheet and whatever stands over it, in one area over the whole
 /// window, its paint in front of the chrome's other parts and its popups.
-/// For now the sheet's window alone: its catcher, which closes whatever
-/// stands on top (the picker, Song Info, Open elsewhere's list, else the
-/// sheet), its frame, which takes a press and does nothing, and its ground,
-/// painted through a clip of its part, cut round what the cells stacked over
-/// the layer and the rows the scrim spares.
+/// For now the sheet's window: its catcher, which closes whatever stands on
+/// top (the picker, Song Info, Open elsewhere's list, else the sheet), its
+/// frame, which takes a press and does nothing, its ground, its head, its
+/// close and its badge row, all painted through a clip of its part, cut
+/// round what the cells stacked over the layer and the rows the scrim
+/// spares. While a layer stands over it the sheet rests: nothing of it
+/// lights, shows the hand, hangs a tooltip or takes a press, the catcher
+/// closing the layer on a press anywhere, as the cells' catcher of each
+/// layer covers the sheet.
 pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown {
     let mut shown = SheetShown::default();
     let geom = geom(cx.cells, &view.slot.counts);
@@ -272,6 +308,9 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
     let area = egui::Area::new(id).order(Order::Foreground).fixed_pos(screen.min).constrain(false).fade_in(false);
     area.show(&ctx, |ui| {
         let gate = Gate::of(ui, cx.live, true);
+        let rests = view.view.layer != Layer::None;
+        let still = Gate::of(ui, &[], false);
+        let own = if rests { &still } else { &gate };
         let close = closes(&view.view.layer);
         let laid = studio::lay(ui, &gate, id, screen, geom.sheet, true, cx.pal);
         // What the window draws from here on stands inside its part.
@@ -280,13 +319,112 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         shown.parts.push(Part { rect: part, holes: cx.holes.to_vec() });
         shown.spots.push((screen, close.clone()));
         shown.spots.push((geom.sheet.frame, Act::Guard));
-        let taken = laid.scrim.map(|at| (at, close)).into_iter().collect();
+        let mut taken: Vec<(Pos2, Act)> = laid.scrim.map(|at| (at, close)).into_iter().collect();
+        head(ui, geom.head, &view.view.head, view.art, cx.pal);
+        let (pressed, tip, rect) = studio::close(ui, own, id, geom.sheet, view.key_hints, cx.since_key, cx.pal);
+        if !rests {
+            shown.spots.push((rect, Act::SheetClose));
+        }
+        taken.extend(pressed.map(|at| (at, Act::SheetClose)));
+        shown.tip(tip);
+        // The rating's words stand after the five stars' boxes.
+        let stars = view.view.badges.rating.map(|_| geom.badges.min.x + 5.0 * studio::STAR_PITCH);
+        badges(ui, geom.badges, stars, &view.view.badges, cx.pal);
         shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, taken);
         if gate.fresh() {
             shown.wake = Some(Duration::ZERO);
         }
     });
     shown
+}
+
+/// The sheet's head in `rect` (D-S3-16): the cover where the track names
+/// one, a picture with the desk's corners, its slot's hairline until the
+/// picture lands; beside it, 12 after, the words on their three rows,
+/// which stand where they stand whether or not their words do, so nothing
+/// moves as the server's full block lands or the picture decodes: the
+/// title in the 16-point semibold, cut before the close's room; the byline
+/// in the body, dim; the spec in the monospace, dim. Where the track names
+/// no cover the words start at the cover's place. Each line by its
+/// capitals on its row, cut with an ellipsis where it runs long.
+fn head(ui: &Ui, rect: Rect, head: &Head, art: Option<&Art>, pal: &Pal) {
+    let mut x = rect.min.x;
+    if head.art.is_some() {
+        let slot = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
+        cover::egui_view::picture(ui, Id::new("library-sheet-cover"), slot, art, COVER_RADIUS, pal);
+        x = slot.max.x + COVER_GAP;
+    }
+    let title = Rangef::new(rect.min.y, rect.min.y + TITLE_ROW);
+    let byline = Rangef::new(title.max, title.max + LINE_ROW);
+    let spec = Rangef::new(byline.max, byline.max + LINE_ROW);
+    let lines = [
+        (title, &head.title, strong(TITLE_SIZE), pal.text, rect.max.x - studio::CLOSE_ROOM),
+        (byline, &head.byline, body(WORDS), pal.dim, rect.max.x),
+        (spec, &head.spec, mono(FIGURES), pal.dim, rect.max.x),
+    ];
+    for (row, words, font, color, end) in lines {
+        let words = studio::one_line(words);
+        if !words.is_empty() {
+            // egui cuts a line at the whole point nearest the room it is
+            // asked: the whole points under it never cross the line's end.
+            let at = pos2(x, studio::caps_mid(ui, row, &font));
+            studio::text(ui, at, &words, font, color, (end - x).floor().max(1.0), Align2::LEFT_CENTER);
+        }
+    }
+}
+
+/// The badge row in `row` (D-S3-20), every word on one baseline, the body's
+/// by its capitals on the row: on your own songs the rating's words 8 after
+/// the stars, which end at `stars` ("3.5" in the monospace, gold; "Rate",
+/// dim, while unrated); then the key, the tempo and Lyrics, 16 apart, dim,
+/// the figures in the monospace; then whose song it is ("from {server}")
+/// and, while it answers, 24 after it the ok LED and 6 after that
+/// "online". Each fact stands only where it ends inside the row, in order,
+/// the next tried where one does not, as the cells drop them.
+fn badges(ui: &Ui, row: Rect, stars: Option<f32>, badges: &Badges, pal: &Pal) {
+    let baseline = studio::caps_mid(ui, row.y_range(), &body(WORDS)) + studio::centred_baseline(ui, WORDS);
+    let fits = |x: f32, s: &str, font: &FontId| x + studio::width_of(ui, s, font.clone()) <= row.max.x;
+    // Where it ends.
+    let put = |x: f32, s: &str, font: FontId, color: Color32| {
+        let room = (row.max.x - x).max(1.0);
+        studio::runs_on(ui, x, baseline, &[(s.to_string(), font, color)], room, Align::Min).max.x
+    };
+    let mut end = None;
+    if let (Some(rating), Some(stars)) = (badges.rating, stars) {
+        let words = super::rating_words(Some(rating));
+        let x = stars + RATING_GAP;
+        end = Some(if words.is_empty() {
+            put(x, &t!("gui.act.rate"), body(WORDS), pal.dim)
+        } else {
+            put(x, &words, mono(FIGURES), pal.gold)
+        });
+    }
+    let next = |end: Option<f32>| end.map_or(row.min.x, |end| end + FACT_GAP);
+    for badge in &badges.facts {
+        let (words, font) = match badge {
+            Badge::Figures(words) => (studio::one_line(words), mono(FIGURES)),
+            Badge::Words(words) => (studio::one_line(words), body(WORDS)),
+        };
+        let x = next(end);
+        if fits(x, &words, &font) {
+            end = Some(put(x, &words, font, pal.dim));
+        }
+    }
+    let Some((server, online)) = &badges.from else { return };
+    let from = t!("gui.act.from_server", server = server);
+    let x = next(end);
+    if !fits(x, &from, &body(WORDS)) {
+        return;
+    }
+    let led = put(x, &from, body(WORDS), pal.dim) + LED_GAP;
+    let said = t!("gui.act.online");
+    let x = led + LED_SIDE + ONLINE_GAP;
+    if *online && fits(x, &said, &body(WORDS)) {
+        // On the middle of the small letters beside it.
+        let mid = studio::led_mid(ui, studio::mid_on(ui, baseline, WORDS), &body(WORDS), false);
+        studio::led(ui, pos2(led + LED_SIDE / 2.0, mid), pal.ok);
+        put(x, &said, body(WORDS), pal.dim);
+    }
 }
 
 /// What a press off the sheet does: closes what stands on top of it, as the

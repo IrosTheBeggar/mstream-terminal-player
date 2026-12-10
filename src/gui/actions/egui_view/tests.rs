@@ -1,13 +1,261 @@
-//! The sheet's face, alone: its geometry from the model's counts.
+//! The sheet's face, alone: its geometry from the model's counts, and the
+//! face drawn headless over a view built by hand, in a context of its own
+//! styled and timed as the chrome runs it, over a window of 8 by 16 points
+//! a cell. Every measure is taken from the face in use: the sheet is set in
+//! the system's UI face, which is not Segoe UI on every machine.
 
-use egui::Rangef;
+use egui::epaint::{CornerRadius, Shape};
+use egui::{Event, FullOutput, RawInput, Stroke, ViewportId};
 
 use super::*;
+use crate::gui::actions::{RowView, SheetAction};
+use crate::setup::tests::in_locale;
 
 /// A window of `w` by `h` points at 100 %, 8 by 16 points a cell.
 fn cells(w: f32, h: f32) -> Cells {
     let grid = ratatui::layout::Rect::new(0, 0, (w / 8.0) as u16, (h / 16.0) as u16);
     Cells { points: Rect::from_min_size(Pos2::ZERO, vec2(w, h)), grid, ppp: 1.0 }
+}
+
+/// One of the sheet's rows as the view words it: live, in `tone`.
+fn row(action: SheetAction, tone: RowTone) -> RowView {
+    RowView { action, words: action.label(), tone, live: true, lead: None, plugin: None, job: None }
+}
+
+/// The TrackSheet board's sheet: Cassini VI on your own server, rated 7 on
+/// the wire (three and a half stars), its key, tempo and lyrics, its cover
+/// named, five rows, the cursor on Play now as the sheet opens.
+fn cassini() -> SheetView {
+    use SheetAction::{AddEnd, AddNext, AddPlaylist, Info, PlayNow};
+    SheetView {
+        head: Head {
+            title: "Cassini VI".into(),
+            byline: "Vela \u{b7} Cassini".into(),
+            spec: "FLAC \u{b7} 898 kbps \u{b7} 44.1 kHz \u{b7} 3:21".into(),
+            art: Some("cassini.jpg".into()),
+        },
+        badges: Badges {
+            rating: Some(7),
+            facts: vec![Badge::Figures("\u{266a} 11B".into()), Badge::Figures("96 BPM".into()), Badge::Words("Lyrics".into())],
+            from: None,
+        },
+        rows: [PlayNow, AddNext, AddEnd, AddPlaylist, Info].map(|action| row(action, RowTone::Text)).to_vec(),
+        cursor: Some(0),
+        layer: Layer::None,
+        lead: false,
+    }
+}
+
+/// A cover `side` pixels square, decoded.
+fn picture(side: u32) -> Art {
+    Art::from_rgb(side, side, vec![120; (side * side * 3) as usize]).expect("a picture")
+}
+
+/// A pass's input over `cells`, at their pixels a point.
+fn input(cells: Cells, time: f64, events: Vec<Event>) -> RawInput {
+    let mut input = RawInput { screen_rect: Some(cells.points), time: Some(time), events, ..Default::default() };
+    input.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point = Some(cells.ppp);
+    input
+}
+
+/// A text a pass drew: its words, where, the face and the ink of its first
+/// run, where its line's own letters stand on their baseline, and whether
+/// it was cut.
+#[derive(Clone, Debug)]
+struct Drawn {
+    words: String,
+    rect: Rect,
+    font: FontId,
+    ink: Color32,
+    baseline: f32,
+    cut: bool,
+}
+
+/// What a pass of the face drew and gave, and where its geometry stood.
+struct Shot {
+    shown: SheetShown,
+    geom: SheetGeom,
+    full: FullOutput,
+}
+
+impl Shot {
+    fn texts(&self) -> Vec<Drawn> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(t) => {
+                    let format = &t.galley.job.sections.first()?.format;
+                    let row = t.galley.rows.first()?;
+                    // A letter of another script stands on its own face's
+                    // baseline: the line's is its Latin letters'.
+                    let glyphs = &row.row.glyphs;
+                    let glyph = glyphs.iter().find(|g| g.chr.is_ascii_alphanumeric()).or(glyphs.first())?;
+                    Some(Drawn {
+                        words: t.galley.text().to_string(),
+                        rect: Rect::from_min_size(t.pos, t.galley.size()),
+                        font: format.font_id.clone(),
+                        ink: format.color,
+                        baseline: t.pos.y + row.pos.y + glyph.pos.y,
+                        cut: t.galley.elided,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn text(&self, words: &str) -> Drawn {
+        let texts = self.texts();
+        let drawn: Vec<&str> = texts.iter().map(|d| d.words.as_str()).collect();
+        texts.iter().find(|d| d.words == words).cloned().unwrap_or_else(|| panic!("{words:?} drawn: {drawn:?}"))
+    }
+
+    /// The texts whose middle stands in `band`, from the left.
+    fn on(&self, band: Rect) -> Vec<Drawn> {
+        let mut on: Vec<Drawn> = self.texts().into_iter().filter(|d| band.contains(d.rect.center())).collect();
+        on.sort_by(|a, b| a.rect.min.x.total_cmp(&b.rect.min.x));
+        on
+    }
+
+    /// The rects filled in `color` with no picture, and their corners.
+    fn fills(&self, color: Color32) -> Vec<(Rect, CornerRadius)> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.fill == color && r.blur_width == 0.0 && r.fill_texture_id() == egui::TextureId::default() => {
+                    Some((r.rect, r.corner_radius))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The boxes stroked with `stroke`.
+    fn outlined(&self, stroke: Stroke) -> Vec<Rect> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.stroke == stroke => Some(r.rect),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The blurred rects, the shadows, with their fills.
+    fn shadows(&self) -> Vec<(Rect, Color32)> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.blur_width > 0.0 => Some((r.rect, r.fill)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The pictures drawn, with their corners.
+    fn pictures(&self) -> Vec<(Rect, CornerRadius)> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Rect(r) if r.fill_texture_id() != egui::TextureId::default() => Some((r.rect, r.corner_radius)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The strokes of lines drawn, by their middles and inks.
+    fn segments(&self) -> Vec<(Pos2, Color32)> {
+        self.full
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::LineSegment { points, stroke } => Some((points[0] + (points[1] - points[0]) / 2.0, stroke.color)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Passes of the face over one context, a tenth of a second apart, over a
+/// window of `cells`, all of it live unless a test says otherwise.
+struct Rig {
+    ctx: egui::Context,
+    /// A context in the same faces, for a test to measure in: a pass of the
+    /// face's own would lose what its last one laid out.
+    ruler: egui::Context,
+    cells: Cells,
+    /// The layer's live cells, in points, where a test leaves it only some.
+    live: Option<Vec<Rect>>,
+    key_hints: bool,
+    time: f64,
+    /// The face's area has been laid out once: egui's first pass of a new
+    /// area only sizes it, drawing nothing and taking no press.
+    sized: bool,
+}
+
+impl Rig {
+    fn new(w: f32, h: f32) -> Rig {
+        let context = || {
+            let ctx = egui::Context::default();
+            crate::gui::window::panel::fonts_for_titles(&ctx);
+            ctx
+        };
+        Rig { ctx: context(), ruler: context(), cells: cells(w, h), live: None, key_hints: false, time: 0.0, sized: false }
+    }
+
+    /// The next pass over `view`, the cover it names decoded as `art` or not
+    /// yet, hearing `events`, laid out as the sheet's slot lays it out: from
+    /// the view's counts on the rig's cells.
+    fn pass(&mut self, view: &SheetView, art: Option<&Art>, events: Vec<Event>) -> Shot {
+        if !self.sized {
+            self.sized = true;
+            let _ = self.pass(view, art, Vec::new());
+        }
+        let counts = Counts::of(view, view.cursor.unwrap_or(0), None, None);
+        let geom = geom(self.cells, &counts);
+        let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info: None, names: None, caret: None };
+        let of = SheetViewOf { view: view.clone(), slot: &slot, links: None, art, composition: "", key_hints: self.key_hints };
+        let live = self.live.clone().unwrap_or_else(|| vec![self.cells.points]);
+        let pal = Pal::now();
+        let cx = SheetCx { cells: self.cells, live: &live, holes: &[], since_key: None, pal: &pal };
+        self.time += 0.1;
+        let mut shown = None;
+        let mut full = self.ctx.run_ui(input(self.cells, self.time, events), |ui| {
+            studio::style_once(ui.ctx(), &pal);
+            studio::dwell(ui.ctx());
+            shown = Some(show(ui, &of, &cx));
+        });
+        full.textures_delta.clear();
+        Shot { shown: shown.expect("a run"), geom, full }
+    }
+
+    /// What `read` says in the rig's faces.
+    fn measure<R>(&self, read: impl Fn(&Ui) -> R) -> R {
+        let mut read_off = None;
+        let mut full = self.ruler.run_ui(input(self.cells, 0.0, Vec::new()), |ui| read_off = Some(read(ui)));
+        full.textures_delta.clear();
+        read_off.expect("a run")
+    }
+
+    /// How wide `s` lays out in `font`.
+    fn width(&self, s: &str, font: FontId) -> f32 {
+        self.measure(|ui| studio::width_of(ui, s, font.clone()))
+    }
+
+    /// Where a line in `font` stands on its baseline by its capitals on
+    /// `row`, as the sheet stands each of its lines.
+    fn baseline(&self, row: Rangef, font: FontId) -> f32 {
+        self.measure(|ui| studio::caps_mid(ui, row, &font) + studio::centred_baseline(ui, font.size))
+    }
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
 }
 
 /// A sheet of `rows` rows, its cursor on the first, `layer` over it with `n`
@@ -94,4 +342,198 @@ fn the_sheets_windows_stand_from_the_counts_where_the_boards_put_them() {
         assert_eq!(at.links, Some(links), "Open elsewhere's list at 800×{h}");
         assert_eq!(at.layer, None, "{h}: no window of its own");
     }
+}
+
+/// The track sheet stands where the TrackSheet board puts it at 800×480:
+/// its window 136-664 by 96-384 on its ground (the lifted shadow 10 under
+/// it, the panel's fill, the strong edge's hairline), every shape of it
+/// clipped to its part; the cover 160-216 by 120-176 with the desk's
+/// corners; the title from 228 in the 16-point semibold in the text
+/// colour, cut before the close's 40 points (at 600); the byline in the
+/// body and the spec in the monospace, both dim, each line by its capitals
+/// on its row (the title's 120-140, the byline's 140-158, the spec's
+/// 158-176); the close's 28-point square at 618-646 by 116-144, its cross
+/// dim. A window off its place, or a title running under the close, fails
+/// here.
+#[test]
+fn the_track_sheet_stands_where_the_board_puts_it() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    let mut view = cassini();
+    view.head.title = "Cassini VI, live at Kepler: the long version, with the encore and the crowd".into();
+    let shot = rig.pass(&view, Some(&picture(112)), Vec::new());
+    let frame = edges(136.0, 96.0, 664.0, 384.0);
+    assert_eq!(shot.geom.sheet.frame, frame);
+    assert_eq!(shot.shadows(), [(frame.translate(vec2(0.0, 10.0)), Color32::from_black_alpha(115))], "the lifted shadow");
+    assert_eq!(shot.fills(pal.panel), [(frame, CornerRadius::same(3))], "the panel's fill");
+    assert_eq!(shot.outlined(Stroke::new(1.0, pal.edge_strong)), [frame], "the strong edge's hairline");
+    let part = studio::lifted_reach(frame);
+    assert_eq!(shot.shown.parts.iter().map(|part| part.rect).collect::<Vec<_>>(), [part], "its part");
+    assert!(shot.full.shapes.iter().all(|shape| shape.clip_rect == part), "every shape clipped to its part");
+
+    assert_eq!(shot.pictures(), [(edges(160.0, 120.0, 216.0, 176.0), CornerRadius::same(3))], "the cover");
+    let title = shot.text(&view.head.title);
+    assert_eq!((title.font, title.ink, title.cut), (strong(16.0), pal.text, true), "the title");
+    assert!(near(title.rect.min.x, 228.0) && title.rect.max.x <= 600.01, "from 228, cut before 600: {:?}", title.rect);
+    for (words, font, row) in [
+        (&view.head.title, strong(16.0), Rangef::new(120.0, 140.0)),
+        (&view.head.byline, body(13.0), Rangef::new(140.0, 158.0)),
+        (&view.head.spec, mono(12.0), Rangef::new(158.0, 176.0)),
+    ] {
+        let drawn = shot.text(words);
+        assert_eq!(drawn.font, font, "{words:?}");
+        assert!(near(drawn.rect.min.x, 228.0), "{words:?} from 228: {:?}", drawn.rect);
+        let on = rig.baseline(row, font);
+        assert!(near(drawn.baseline, on), "{words:?} by its capitals on {row:?}: {} for {on}", drawn.baseline);
+    }
+    assert_eq!((shot.text(&view.head.byline).ink, shot.text(&view.head.spec).ink), (pal.dim, pal.dim), "the byline and the spec dim");
+
+    let close = edges(618.0, 116.0, 646.0, 144.0);
+    assert!(shot.shown.spots.contains(&(close, Act::SheetClose)), "the close's square: {:?}", shot.shown.spots);
+    let cross: Vec<Color32> = shot.segments().into_iter().filter(|(at, _)| close.contains(*at)).map(|(_, ink)| ink).collect();
+    assert_eq!(cross, [pal.dim; 2], "its cross, dim");
+}
+
+/// The head keeps its rows whatever stands in them (D-S3-16): with a cover
+/// named the words start at 228 while the picture is still to land, its
+/// slot standing as the strong edge's hairline, and they stay there as the
+/// picture lands; with none named they start at the cover's place, 160,
+/// and no slot stands; with no byline the spec stays on its own row. As
+/// the server's full block lands, its words in place of the row's own, the
+/// badge row stands where it stood. With the words placed by the decoded
+/// picture the title would jump 68 points as it decodes; with the lines
+/// stacked the spec would climb a row.
+#[test]
+fn the_head_keeps_its_rows_with_or_without_a_cover_or_its_lines() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    let (frame, slot) = (edges(136.0, 96.0, 664.0, 384.0), edges(160.0, 120.0, 216.0, 176.0));
+    let hairlines = |shot: &Shot| shot.outlined(Stroke::new(1.0, pal.edge_strong));
+    let view = cassini();
+    let waiting = rig.pass(&view, None, Vec::new());
+    assert_eq!(hairlines(&waiting), [frame, slot], "the frame's hairline, then the cover's empty slot");
+    assert!(waiting.pictures().is_empty(), "no picture yet");
+    let landed = rig.pass(&view, Some(&picture(112)), Vec::new());
+    assert_eq!(landed.pictures().len(), 1, "the picture landed");
+    for words in [&view.head.title, &view.head.byline, &view.head.spec] {
+        let (was, now) = (waiting.text(words), landed.text(words));
+        assert!(near(was.rect.min.x, 228.0), "{words:?} beside the slot: {:?}", was.rect);
+        assert_eq!((was.rect, was.baseline), (now.rect, now.baseline), "{words:?} unmoved as the picture lands");
+    }
+
+    let mut bare = cassini();
+    bare.head.art = None;
+    let shot = rig.pass(&bare, None, Vec::new());
+    assert!(near(shot.text("Cassini VI").rect.min.x, 160.0), "no cover named: from its place");
+    assert!(shot.pictures().is_empty() && hairlines(&shot) == [frame], "and no slot");
+
+    let mut lone = cassini();
+    lone.head.byline.clear();
+    let shot = rig.pass(&lone, None, Vec::new());
+    let (spec, was) = (shot.text(&lone.head.spec), waiting.text(&view.head.spec));
+    assert_eq!((spec.rect, spec.baseline), (was.rect, was.baseline), "no byline: the spec on its own row");
+
+    let mut full = cassini();
+    full.head.title = "Cassini VI (Remastered)".into();
+    full.head.byline = "Vela \u{b7} Cassini (Deluxe Edition)".into();
+    full.head.spec = "FLAC \u{b7} 1411 kbps \u{b7} 96 kHz \u{b7} 3:21".into();
+    let shot = rig.pass(&full, None, Vec::new());
+    let badges = |shot: &Shot| shot.on(shot.geom.badges).into_iter().map(|d| (d.words, d.rect)).collect::<Vec<_>>();
+    assert!(!badges(&waiting).is_empty());
+    assert_eq!(badges(&shot), badges(&waiting), "the badge row unmoved as the full block lands");
+    assert_eq!(shot.geom, waiting.geom, "nor the window");
+}
+
+/// The badge row says the rating's words 8 after the fifth star's box,
+/// "3.5" in the monospace in the gold, "Rate" dim in the body while the
+/// song is unrated; then the key and the tempo in the monospace and Lyrics
+/// in the body, dim, each 16 after the last; on a song that is not yours,
+/// from the row's left, and then "from {server}" dim, 24 after it the ok
+/// LED, 6 points square, and 6 after it "online" dim, which stand only
+/// while the server answers; every word on one baseline, the body's by its
+/// capitals on the row. A fact that would end past the row's right is left
+/// out and the next tried, as the cells leave it: a long key leaves the
+/// tempo out, a longer one itself, and nothing runs out of the window.
+/// Measured in the face in use.
+#[test]
+fn the_badge_row_says_its_facts_and_gives_way_fact_by_fact() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    let row = Rangef::new(188.0, 208.0);
+    let line = rig.baseline(row, body(13.0));
+    let words = |said: &[Drawn]| said.iter().map(|d| d.words.clone()).collect::<Vec<_>>();
+    let apart = |said: &[Drawn], what: &str| {
+        for pair in said.windows(2) {
+            assert!(near(pair[1].rect.min.x, pair[0].rect.max.x + 16.0), "{what}: 16 apart: {:?}, {:?}", pair[0], pair[1]);
+        }
+        assert!(said.iter().all(|d| near(d.baseline, line)), "{what}: one baseline, {line}: {said:?}");
+        assert!(said.iter().all(|d| d.rect.max.x <= 640.01 && !d.cut), "{what}: whole, inside the row: {said:?}");
+    };
+
+    let shot = rig.pass(&cassini(), None, Vec::new());
+    assert_eq!(shot.geom.badges.y_range(), row, "the badge row's band");
+    let said = shot.on(shot.geom.badges);
+    assert_eq!(words(&said), ["3.5", "\u{266a} 11B", "96 BPM", "Lyrics"]);
+    let looks: Vec<(FontId, Color32)> = said.iter().map(|d| (d.font.clone(), d.ink)).collect();
+    assert_eq!(looks, [(mono(12.0), pal.gold), (mono(12.0), pal.dim), (mono(12.0), pal.dim), (body(13.0), pal.dim)]);
+    assert!(near(said[0].rect.min.x, 160.0 + 5.0 * 11.0 + 8.0), "8 after the fifth star's box: {:?}", said[0].rect);
+    apart(&said, "an own song");
+
+    let mut unrated = cassini();
+    unrated.badges.rating = Some(0);
+    let shot = rig.pass(&unrated, None, Vec::new());
+    let said = shot.on(shot.geom.badges);
+    assert_eq!(words(&said), ["Rate", "\u{266a} 11B", "96 BPM", "Lyrics"], "unrated");
+    assert_eq!((said[0].font.clone(), said[0].ink), (body(13.0), pal.dim), "Rate, dim");
+    assert!(near(said[0].rect.min.x, 223.0), "in the rating's place: {:?}", said[0].rect);
+    apart(&said, "unrated");
+
+    // A connected server's song: no stars, whose song it is, online.
+    let mut theirs = cassini();
+    theirs.badges = Badges { rating: None, facts: vec![Badge::Figures("96 BPM".into())], from: Some(("Stage Peer B".into(), true)) };
+    let shot = rig.pass(&theirs, None, Vec::new());
+    let said = shot.on(shot.geom.badges);
+    assert_eq!(words(&said), ["96 BPM", "from Stage Peer B", "online"]);
+    assert!(near(said[0].rect.min.x, 160.0), "from the row's left: {:?}", said[0].rect);
+    assert!(near(said[1].rect.min.x, said[0].rect.max.x + 16.0) && said[1].ink == pal.dim && said[1].font == body(13.0), "{:?}", said[1]);
+    let led = shot.fills(pal.ok);
+    assert_eq!(led.len(), 1, "the ok LED");
+    let (led, corners) = led[0];
+    assert!(near(led.min.x, said[1].rect.max.x + 24.0) && near(led.width(), 6.0) && near(led.height(), 6.0), "24 after it: {led:?}");
+    assert_eq!(corners, CornerRadius::same(1));
+    assert!(row.contains(led.center().y), "on the row: {led:?}");
+    assert!(near(said[2].rect.min.x, led.max.x + 6.0) && said[2].ink == pal.dim, "online 6 after it: {:?}", said[2]);
+    assert!(said.iter().all(|d| near(d.baseline, line)), "one baseline: {said:?}");
+    theirs.badges.from = Some(("Stage Peer B".into(), false));
+    let shot = rig.pass(&theirs, None, Vec::new());
+    assert_eq!(words(&shot.on(shot.geom.badges)), ["96 BPM", "from Stage Peer B"], "offline: no LED, no online");
+    assert!(shot.fills(pal.ok).is_empty());
+
+    // The give-way: a key that leaves no room for the tempo leaves it out,
+    // and Lyrics stands after the key where it still fits; a key that
+    // would itself run past the row is left out, the tempo in its place.
+    let figures = |s: &str| rig.width(s, mono(12.0));
+    let first = 223.0 + figures("3.5") + 16.0;
+    let (tempo, lyrics) = (figures("96 BPM"), rig.width("Lyrics", body(13.0)));
+    let keyed = |n: usize| format!("\u{266a} {}", "B".repeat(n));
+    let key = (1..200).map(keyed).find(|key| first + figures(key) + 16.0 + tempo > 640.0).expect("a key that leaves no room for the tempo");
+    let mut want = vec!["3.5".to_string(), key.clone()];
+    if first + figures(&key) + 16.0 + lyrics <= 640.0 {
+        want.push("Lyrics".into());
+    }
+    let mut long = cassini();
+    long.badges.facts[0] = Badge::Figures(key);
+    let shot = rig.pass(&long, None, Vec::new());
+    let said = shot.on(shot.geom.badges);
+    assert_eq!(words(&said), want, "the tempo left out");
+    apart(&said, "a long key");
+    long.badges.facts[0] = Badge::Figures(keyed(80));
+    let shot = rig.pass(&long, None, Vec::new());
+    let said = shot.on(shot.geom.badges);
+    assert_eq!(words(&said), ["3.5", "96 BPM", "Lyrics"], "a key too long left out itself");
+    assert!(near(said[1].rect.min.x, first), "the tempo in its place: {:?}", said[1].rect);
+    apart(&said, "a key too long");
 }

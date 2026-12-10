@@ -3517,3 +3517,107 @@ fn under_the_layer_no_tip_beneath_ripens_and_the_windows_are_cut_round_the_quit_
     assert_eq!(holes(&gui, grid()).layer, [band], "its row spared");
     assert_eq!(window_holes(&gui), in_points(&[band]), "the sheet's part");
 }
+
+/// A press anywhere off the sheet's window closes the sheet, through the
+/// pass and the frame's duties, as a press on the cells' backdrop does
+/// (ruling 3): on the strip, the room, the queue and the bar, and in Peer
+/// recs on the band's row, which the scrim leaves bright but which is the
+/// modal's to answer. A press on the window's frame off its controls (the
+/// head beside its words, the badge row's gap after its last word) does
+/// nothing and the sheet stays, as the cells' guard holds. A press under
+/// the scrim left to what lies there would work it; one on the frame left
+/// to the catcher would close the sheet, or take another press's act.
+#[test]
+fn a_press_on_the_scrim_closes_the_sheet_and_one_on_its_frame_does_nothing() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let mut gui = frame_gui(3);
+    for (x, y, what) in [(5, 0, "the strip"), (30, 2, "the room"), (90, 10, "the queue"), (50, 27, "the bar")] {
+        gui.act(Act::QueueMore(0));
+        let at = stage.at(x, y);
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, Some(Act::SheetClose))], "a press on {what}");
+        assert!(gui.actions.sheet.is_none(), "{what}: the sheet closed");
+    }
+
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    let geom = gui.actions.laid.as_ref().expect("the sheet's slot").geom.clone();
+    let words_end = geom.head.min.x + 56.0 + 12.0 + 120.0;
+    for (at, what) in [
+        (egui::pos2(words_end, geom.head.min.y + 30.0), "the head, beside its words"),
+        (egui::pos2(geom.badges.max.x - 20.0, geom.badges.center().y), "the badge row's gap"),
+    ] {
+        assert!(geom.sheet.frame.contains(at) && !geom.sheet.close_rect().contains(at), "{what} on the frame");
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, None)], "a press on {what}");
+        assert!(gui.actions.sheet.is_some(), "{what}: the sheet stays");
+    }
+
+    // Peer recs' band's row, the window's right of it: the sheet's still
+    // centred, standing over the row's left.
+    let mut gui = band_gui();
+    let song = crate::gui::queue::tests::queued("music/q.mp3", "Night Drive", Some("Vela"), None, 180.0, crate::gui::peer_recs::kit::HOST);
+    gui.app.queue.items.push(song);
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    assert_eq!(gui.peer_recs.band_row, Some((Rect { x: 17, y: 6, width: 80, height: 1 }, true)), "the band stands");
+    let at = stage.at(90, 6);
+    let frame = gui.actions.laid.as_ref().expect("the sheet's slot").geom.sheet.frame;
+    assert!(!frame.contains(at), "off the window: {frame:?}");
+    let (presses, ..) = stage.press(&mut gui, at, left);
+    assert_eq!(presses, [(at, Some(Act::SheetClose))], "a press on the band's row");
+    assert!(gui.actions.sheet.is_none(), "the band's row: the sheet closed");
+}
+
+/// The sheet's close works as the cells' [X]: the act the cells register
+/// there (`SheetClose`) is its press's, through the pass and the frame's
+/// duties, and the sheet closes; after the cells' dwell its tooltip hangs
+/// 4 under it with the words the cells' tip has, "Close" with key hints
+/// off and "Close — Esc" with them on. A close of its own wording, or one
+/// that acted on the release, would part the faces.
+#[test]
+fn the_sheets_close_works_as_the_cells_x() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    for hints in [false, true] {
+        // The cells' [X]: its act and its tip.
+        let mut gui = frame_gui(3);
+        gui.config.gui.key_hints = hints;
+        gui.ui.key_hints = hints;
+        gui.chrome.forced = Some(LAYERS_CELLS);
+        gui.act(Act::QueueMore(0));
+        draw(&mut gui);
+        let clicks = gui.ui.clicks_since(Mark::default()).to_vec();
+        let x = clicks.iter().find(|(rect, act)| rect.width == 3 && rect.height == 1 && *act == Act::SheetClose).expect("the cells' [X]").0;
+        let words = gui.ui.tips.iter().find(|(rect, _)| *rect == x).expect("its tip").1.clone();
+        assert_eq!(words, if hints { "Close \u{2014} Esc" } else { "Close" }, "the cells' tip, key hints {hints}");
+
+        gui.chrome.forced = Some(FRAME);
+        draw(&mut gui);
+        let close = gui.actions.laid.as_ref().expect("the sheet's slot").geom.sheet.close_rect();
+        let at = close.center();
+        // The area sized in the pass it appears in, the close hovered from
+        // the pass after the one that laid it out, then the dwell.
+        let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
+        for _ in 0..2 {
+            let _ = stage.pass(&gui, Vec::new());
+        }
+        stage.clock.set(stage.clock.get() + 1.0);
+        let (out, full) = stage.shot(&gui, Vec::new(), false);
+        let tip = full.shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text().starts_with("Close") => Some((clipped.clip_rect, text.galley.text().to_string())),
+            _ => None,
+        });
+        let (rect, said) = tip.expect("the close's tooltip, after the dwell");
+        assert_eq!(said, words, "the cells' words, key hints {hints}");
+        assert!((rect.min.y - (close.max.y + 4.0)).abs() < 0.51, "4 under the close: {rect:?} under {close:?}");
+        assert!(out.parts.iter().any(|part| part.rect == rect && part.holes.is_empty()), "a part of its own: {:?}", out.parts);
+
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, Some(Act::SheetClose))], "its press, key hints {hints}");
+        assert!(gui.actions.sheet.is_none(), "the sheet closed");
+    }
+}
