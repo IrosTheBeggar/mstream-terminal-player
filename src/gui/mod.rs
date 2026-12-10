@@ -4294,14 +4294,18 @@ impl Gui {
             return;
         }
         // Song Info over the track-actions sheet scrolls its facts, and the
-        // add-to-playlist picker its names (not while one is typed), under
-        // the wheel wherever the pointer is (Q-S3-7).
+        // add-to-playlist picker its names, under the wheel wherever the
+        // pointer is (Q-S3-7). Not while a name is typed, nor while the
+        // names are out or refused: no view of them stands to clamp a step,
+        // and they would open scrolled past their first.
         if self.actions.sheet.is_some() {
             if self.actions.info {
                 self.act(Act::ScrollBy(List::Info, delta));
                 return;
             }
-            if self.actions.picker.as_ref().is_some_and(|p| p.naming.is_none()) {
+            if self.actions.picker.as_ref().is_some_and(|p| p.naming.is_none())
+                && self.app.playlist_names.listed().is_some()
+            {
                 self.act(Act::ScrollBy(List::Picker, delta));
                 return;
             }

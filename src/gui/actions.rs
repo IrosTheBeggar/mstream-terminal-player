@@ -4106,4 +4106,44 @@ mod tests {
         assert_eq!(gui.actions.pick_view.scroll, 0, "nothing scrolled");
         assert_eq!(gui.ui.hit(Position { x: fx + 51, y: fy + 4 }), Some(Act::Guard), "no bar where every name fits");
     }
+
+    /// A wheel over the picker while its names are out or refused moves nothing: no view of
+    /// them stands for it to move, and the names open at their top when they land, as each
+    /// layer opens at the top of its list. At the 100 × 24 floor, ten notches while the names
+    /// are listing, then forty names: List 0 is the first on view. Ten more after a refusal
+    /// scroll nothing either. The wheel stepped the view with nothing to clamp it, and the
+    /// names opened scrolled down, their first out of sight.
+    #[test]
+    fn a_wheel_while_the_names_are_out_leaves_them_to_open_at_their_top() {
+        let _en = room::english();
+        let picker = || {
+            let mut gui = files_gui();
+            gui.act(Act::More(Tab::Files, 0));
+            gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
+            room::frame(&mut gui, 100, 24);
+            gui
+        };
+        let wheel = |gui: &mut Gui| {
+            for _ in 0..10 {
+                gui.wheel(Position { x: 5, y: 20 }, 1);
+            }
+            room::frame(gui, 100, 24);
+        };
+        let mut gui = picker();
+        wheel(&mut gui);
+        assert_eq!(gui.actions.pick_view.scroll, 0, "listing: nothing scrolled");
+        let names = (0..40).map(|i| format!("List {i}")).collect();
+        let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(names) });
+        gui.pend(effects);
+        let rows = room::rows(&room::frame(&mut gui, 100, 24));
+        let (fx, fy) = framed(&rows, 52, "Add to playlist").expect("the picker");
+        let first = gui.ui.hit(Position { x: fx + 3, y: fy + 4 });
+        assert_eq!(first, Some(Act::PickPlaylist("List 0".into())), "the names open at their top:\n{}", rows.join("\n"));
+
+        let mut gui = picker();
+        let effects = gui.app.apply_event(Event::PlaylistNames { names: None });
+        gui.pend(effects);
+        wheel(&mut gui);
+        assert_eq!(gui.actions.pick_view.scroll, 0, "refused: nothing scrolled");
+    }
 }
