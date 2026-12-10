@@ -4647,9 +4647,10 @@ pub(crate) struct LinksUi {
     pub anchor: Option<(Rect, u16, u16)>,
     /// Where the list stood last frame, for the wheel.
     pub at: Option<Rect>,
-    /// The answer the view last windowed (asking, the links, a failure): a
-    /// new one brings the held line into view ([`links_window`]).
-    windowed: Option<std::mem::Discriminant<LinksStatus>>,
+    /// The answer the view last windowed (asking, the links, a failure),
+    /// by its kind and the ask it answers: a new one brings the held line
+    /// into view ([`links_window`]).
+    windowed: Option<(std::mem::Discriminant<LinksStatus>, u64)>,
     tx: std::sync::mpsc::Sender<Opened>,
     rx: std::sync::mpsc::Receiver<Opened>,
 }
@@ -4781,9 +4782,10 @@ fn link_stops(lines: &[LinkLine]) -> Vec<usize> {
 /// whose reason runs past the room shows Try again, the line Enter works,
 /// and links the keys opened show their first; with nothing held the view
 /// stays where it stood, and the wheel and the thumb move it freely between
-/// answers.
+/// answers. An answer is known by its kind and its ask, not its kind alone:
+/// a retry's failure landing on a failure before a frame is drawn is new.
 pub(crate) fn links_window(gui: &mut Gui, len: usize, held: Option<usize>, fit: usize) -> (usize, usize) {
-    let answer = gui.app.keep.links.as_ref().map(|state| std::mem::discriminant(&state.status));
+    let answer = gui.app.keep.links.as_ref().map(|state| (std::mem::discriminant(&state.status), state.seq()));
     let links = &mut gui.discover.links;
     if links.windowed != answer {
         links.windowed = answer;
@@ -11705,6 +11707,53 @@ pub(crate) mod tests {
             let (first, visible) = on_view(&mut gui);
             let (line, _, _) = held(&gui);
             assert!((first..first + visible).contains(&line), "egui: the first link on view from {first}");
+        }
+    }
+
+    /// Each answer brings the held line into view, not each kind of answer
+    /// (clause 140): a failure drawn, the view wheeled to the list's top,
+    /// then Try again's ask and its own failure landing before the next
+    /// frame, Try again stands on view at the list's foot again, in the
+    /// cells and in egui's window of the lines. Keyed on the answer's kind
+    /// alone, the second failure looked like the first, the view stayed at
+    /// the top and Try again, the line Enter works, stayed out of sight.
+    #[test]
+    fn a_retrys_failure_landing_before_a_frame_brings_try_again_into_view_again() {
+        use super::{LinkLine, LinksStatus};
+        let _en = english();
+        let words = "the links plug-in gave up waiting on every source it was asked to search, ".repeat(5);
+        let failed = || Err(crate::api::PluginFailure::Refused { status: 504, words: words.clone() });
+        // `frame` draws a frame in one face and says which of the lines its
+        // window shows: the first, and how many.
+        let again = |gui: &mut Gui, frame: &dyn Fn(&mut Gui) -> (usize, usize), face: &str| {
+            land_links(gui, failed());
+            let _ = frame(gui);
+            // The wheel takes the view to the list's top.
+            gui.discover.links.view.step(-1000);
+            gui.act(Act::Disc(DiscAct::LinksRetry));
+            assert!(matches!(gui.app.keep.links.as_ref().map(|l| &l.status), Some(LinksStatus::Asking)), "{face}: asking again");
+            land_links(gui, failed());
+            let (first, visible) = frame(gui);
+            let view = super::links_view(&gui.app, &gui.discover.links);
+            let line = view.held.expect("a line held");
+            assert_eq!(view.lines[line], LinkLine::Retry, "{face}: Try again held");
+            assert!(view.lines.len() > visible, "{face}: the failure outruns the list: {} lines, {visible} on view", view.lines.len());
+            assert_eq!(line, first + visible - 1, "{face}: Try again on view at the list's foot again, from {first}");
+        };
+        let in_cells = |gui: &mut Gui| {
+            let _ = draw(gui, 100, 30);
+            let rect = gui.discover.links.at.expect("the list hangs");
+            (gui.discover.links.view.scroll, usize::from(rect.height - 2))
+        };
+        again(&mut links_gui(), &in_cells, "cells");
+        #[cfg(feature = "window")]
+        {
+            let in_egui = |gui: &mut Gui| {
+                gui.chrome.forced = Some(crate::gui::middle::tests::FRAME);
+                let _ = draw(gui, 100, 30);
+                gui.actions.laid.as_ref().and_then(|laid| laid.links).expect("egui's window of the lines")
+            };
+            again(&mut links_gui(), &in_egui, "egui");
         }
     }
 
