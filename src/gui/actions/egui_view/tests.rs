@@ -854,7 +854,9 @@ fn the_lead_form_wears_the_sheets_look_held_under_the_band_row() {
 /// short of it, the job word whole; while Open elsewhere's list hangs the
 /// view gives no job word and none stands. In the languages whose job
 /// words run longest too. A plug-in over its job word, or a job word beside
-/// the list, fails here.
+/// the list, fails here. The long plug-in is measured too long for its row
+/// in the face in use: a name only Segoe's widths made too long fitted
+/// whole in macOS's face, and the cut went untested there.
 #[test]
 fn the_lead_forms_preview_get_it_and_job_words() {
     let Some(_code) = crate::setup::tests::in_own_process(&["de", "en", "ru"]) else { return };
@@ -919,7 +921,14 @@ fn the_lead_forms_preview_get_it_and_job_words() {
         assert!(near(job.baseline, shot.text(&view.rows[1].words).baseline), "{mark:?}: on the row's baseline");
     }
 
-    view.rows[1].plugin = Some("Peer fetch through the long way round, by the river and over the hills".into());
+    // Too long for its room in any face: grown until it outruns the whole
+    // row as measured in the face in use (in macOS's, narrower than
+    // Segoe's, one telling of the phrase fitted whole).
+    let mut far = String::from("Peer fetch");
+    while rig.width(&far, body(12.5)) <= 480.0 {
+        far.push_str(" through the long way round, by the river and over the hills");
+    }
+    view.rows[1].plugin = Some(far);
     view.rows[1].job = Some((words(JobMark::Refused), JobMark::Refused));
     let shot = rig.rest(&view, away);
     let job = shot.text(&words(JobMark::Refused));
