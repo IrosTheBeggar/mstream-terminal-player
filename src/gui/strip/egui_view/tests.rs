@@ -420,27 +420,39 @@ fn every_language_measures_the_strip_in_points_and_keeps_the_label_off_it() {
 /// rest, the semibold's as the regular's, and so does the lit Visualizer's
 /// word: within half a point, whole inside the strip. Japanese's up tab
 /// once stood 4 points lower, its feet through the amber rule and cut off
-/// at the strip's foot.
+/// at the strip's foot. The semibold's name is drawn in the CJK face's
+/// bold where the system keeps one, set down as far as the regular but
+/// with strokes that end a little off the regular's (the top of YaHei
+/// Bold's 音 a quarter of a point under the regular's at 12.5 points),
+/// so its pixels' edges may fall a row off the regular's at the opening
+/// scale, one pixel a point: the two stand compared on a fine grid, a
+/// pixel an eighth of a point, and whole inside the strip at both scales.
 #[test]
 fn a_cjk_name_stands_as_high_marked_or_lit_as_at_rest() {
     let Some(locale) = in_own_process(&["ja", "zh"]) else { return };
     let mut gui = gui_on(&[ATTIC, OFFICE]);
-    let mut rig = Rig::new(100, 30);
     let ink = |shot: &Shot, words: &str| {
         let d = find(&drawn(&shot.full), words);
         d.galley.mesh_bounds.translate(d.rect.min.to_vec2())
     };
-    gui.screen = Screen::NowPlaying;
-    let rest = rig.settle(&strip::view(&gui));
-    gui.screen = Screen::Library;
-    let mut view = strip::view(&gui);
-    view.viz.lit = true;
-    let up = rig.settle(&view);
-    for words in [view.tabs[0].label.clone(), view.viz.label.clone()] {
-        let (at_rest, lit) = (ink(&rest, &words), ink(&up, &words));
-        assert_eq!(find(&drawn(&up.full), &words).family, strong_family(), "{locale}: {words} in the semibold");
-        assert!((lit.center().y - at_rest.center().y).abs() <= 0.5, "{locale}: {words} stands at {lit:?}, at rest at {at_rest:?}");
-        assert!(lit.min.y >= up.slots.strip.min.y && lit.max.y <= up.slots.strip.max.y, "{locale}: {words} whole inside the strip: {lit:?}");
+    for scale in [1.0, 8.0] {
+        let mut rig = Rig::new(100, 30);
+        rig.cells.ppp = scale;
+        rig.ctx.set_pixels_per_point(scale);
+        gui.screen = Screen::NowPlaying;
+        let rest = rig.settle(&strip::view(&gui));
+        gui.screen = Screen::Library;
+        let mut view = strip::view(&gui);
+        view.viz.lit = true;
+        let up = rig.settle(&view);
+        for words in [view.tabs[0].label.clone(), view.viz.label.clone()] {
+            let (at_rest, lit) = (ink(&rest, &words), ink(&up, &words));
+            assert_eq!(find(&drawn(&up.full), &words).family, strong_family(), "{locale}: {words} in the semibold");
+            if scale > 1.0 {
+                assert!((lit.center().y - at_rest.center().y).abs() <= 0.5, "{locale}: {words} stands at {lit:?}, at rest at {at_rest:?}");
+            }
+            assert!(lit.min.y >= up.slots.strip.min.y && lit.max.y <= up.slots.strip.max.y, "{locale} at {scale}: {words} whole inside the strip: {lit:?}");
+        }
     }
 }
 
