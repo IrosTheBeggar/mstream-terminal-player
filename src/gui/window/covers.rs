@@ -160,9 +160,12 @@ impl Board {
         panel.was_under = panel.under;
         panel.under = false;
         panel.shown = false;
+        panel.fresh = false;
         panel.overlays.clear();
         drop(panel);
-        self.chrome().shown = false;
+        let mut chrome = self.chrome();
+        chrome.shown = false;
+        chrome.fresh = false;
     }
 
     /// The frame is over. A face that skipped its draw (nothing new,
@@ -180,16 +183,14 @@ impl Board {
         if !drew {
             panel.under = panel.was_under;
         } else if !panel.shown && panel.area.is_some() {
-            panel.area = None;
-            panel.jobs = Some(Vec::new());
+            panel.off();
         }
         drop(panel);
         // A drawn frame that showed no chrome (the mini player) takes its
         // paint off the screen, and its claims on the pointer with it.
         let mut chrome = self.chrome();
         if drew && !chrome.shown && chrome.area.is_some() {
-            chrome.area = None;
-            chrome.jobs = Some(Vec::new());
+            chrome.off();
         }
     }
 
@@ -208,16 +209,20 @@ impl Board {
         self.chrome().area.is_some()
     }
 
-    /// The chrome's pass over the grid `area` this frame. Texture changes
-    /// pile up behind any the post-processor has not taken yet.
+    /// The surface was cleared: each layer's next pass is news, whatever it
+    /// paints, so the frame that draws the screen whole presents it.
+    pub(super) fn forget_painted(&self) {
+        self.panel().painted = None;
+        self.chrome().painted = None;
+    }
+
+    /// The chrome's pass over the grid `area` this frame, news only where
+    /// it changed what the chrome paints ([`Paint::land`]).
     pub(super) fn chrome_drawn(&self, area: Rect, pass: Paint) {
         let mut chrome = self.chrome();
         chrome.area = Some(area);
         chrome.shown = true;
-        chrome.jobs = pass.jobs;
-        chrome.pixels_per_point = pass.pixels_per_point;
-        chrome.set.extend(pass.set);
-        chrome.free.extend(pass.free);
+        chrome.land(pass);
     }
 
     /// A panel is on screen and painted: the last drawn frame showed one,
@@ -227,29 +232,28 @@ impl Board {
         panel.area.is_some() && !panel.under
     }
 
-    /// The frame just drawn painted egui: its face showed the panel and no
-    /// overlay stood over it, or it showed the chrome. Its pass presents
-    /// though no cell changed (`needs_update`), which is how the window
-    /// knows a frame of a face drawn by egui alone was presented.
+    /// The frame just drawn painted egui anew: its face showed the panel
+    /// with no overlay over it, or showed the chrome, and that layer's pass
+    /// changed what it paints ([`Paint::land`]). Its pass presents though
+    /// no cell changed (`needs_update`), which is how the window knows a
+    /// frame of a face drawn by egui alone was presented.
     pub(super) fn panel_painted(&self) -> bool {
         let page = {
             let panel = self.panel();
-            panel.shown && !panel.under
+            panel.shown && !panel.under && panel.fresh
         };
-        page || self.chrome().shown
+        let chrome = self.chrome();
+        page || (chrome.shown && chrome.fresh)
     }
 
-    /// The face's pass over `area` this frame. Texture changes pile up
-    /// behind any the post-processor has not taken yet.
+    /// The face's pass over `area` this frame, news only where it changed
+    /// what the panel paints ([`Paint::land`]).
     pub(super) fn panel_drawn(&self, area: Rect, pass: Paint) {
         let mut panel = self.panel();
         panel.under = panel.overlays.iter().any(|overlay| overlay.intersects(area));
         panel.area = Some(area);
         panel.shown = true;
-        panel.jobs = pass.jobs;
-        panel.pixels_per_point = pass.pixels_per_point;
-        panel.set.extend(pass.set);
-        panel.free.extend(pass.free);
+        panel.land(pass);
     }
 
     /// A resample the worker finished waits for a present: the next frame
@@ -912,7 +916,8 @@ impl PostProcessor for CoverPost {
     /// The backend composites and presents only when a cell changed; a
     /// cover arriving on a still screen, one that moved without its cells
     /// changing, or a sharper texture landing must present too — and so
-    /// must a new pass of the panel's.
+    /// must a pass of the panel's or the chrome's that changed what it
+    /// paints ([`Paint::land`]).
     fn needs_update(&self) -> bool {
         let changed = {
             let inner = self.board.lock();
@@ -1150,6 +1155,61 @@ mod tests {
         board.end_frame(true);
         assert!(!board.chrome_on_screen(), "a drawn frame without it takes it off");
         assert_eq!(board.chrome().jobs.as_ref().map(Vec::len), Some(0), "and paints none");
+    }
+
+    /// A pass that paints what its layer already paints, at the same scale
+    /// and with no texture change, is no news: its jobs stay as the
+    /// post-processor left them, so nothing presents for it, and the frame
+    /// painted no egui as the stats lever counts it. A pass that moves a
+    /// vertex, changes the scale or a texture is news, and so is the first
+    /// pass after the layer was off the screen, or after the surface was
+    /// cleared, though it paints what it painted before. The page layer and
+    /// the chrome alike.
+    #[test]
+    fn a_pass_that_paints_what_its_layer_paints_is_no_news() {
+        use egui::epaint::{ClippedPrimitive, ImageDelta, Primitive};
+        let board = Board::default();
+        let grid = Rect::new(0, 0, 100, 30);
+        let job = |x: f32| {
+            let mut mesh = egui::Mesh::default();
+            mesh.add_colored_rect(egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(4.0, 4.0)), egui::Color32::WHITE);
+            ClippedPrimitive { clip_rect: egui::Rect::EVERYTHING, primitive: Primitive::Mesh(mesh) }
+        };
+        let pass = |x: f32, ppp: f32| Paint { jobs: Some(vec![job(x)]), pixels_per_point: ppp, ..Paint::default() };
+        for page in [false, true] {
+            let layer = || if page { board.panel() } else { board.chrome() };
+            // One drawn frame with `paint` for the layer: whether it was news,
+            // and whether the frame painted egui; then the post-processor
+            // takes what it left.
+            let frame = |paint: Option<Paint>| {
+                board.begin_frame();
+                if let Some(paint) = paint {
+                    if page { board.panel_drawn(grid, paint) } else { board.chrome_drawn(grid, paint) }
+                }
+                board.end_frame(true);
+                let news = layer().is_news();
+                let seen = (news, board.panel_painted());
+                let mut taken = layer();
+                taken.jobs.take();
+                taken.set.clear();
+                taken.free.clear();
+                seen
+            };
+            assert_eq!(frame(Some(pass(1.0, 2.0))), (true, true), "{page}: the first pass");
+            assert_eq!(frame(Some(pass(1.0, 2.0))), (false, false), "{page}: the same again: no news");
+            assert!(layer().jobs.is_none(), "{page}: the jobs stay as the post-processor left them");
+            assert_eq!(frame(Some(pass(1.5, 2.0))), (true, true), "{page}: a vertex moved");
+            assert_eq!(frame(Some(pass(1.5, 2.5))), (true, true), "{page}: another scale");
+            assert_eq!(frame(Some(pass(1.5, 2.5))), (false, false), "{page}: and the same at it");
+            let delta = ImageDelta::full(egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]), egui::TextureOptions::LINEAR);
+            let textured = Paint { set: vec![(egui::TextureId::Managed(0), delta)], ..pass(1.5, 2.5) };
+            assert_eq!(frame(Some(textured)), (true, true), "{page}: a texture changed");
+            assert_eq!(frame(None), (true, false), "{page}: a drawn frame without the layer takes it off");
+            assert_eq!(frame(Some(pass(1.5, 2.5))), (true, true), "{page}: back: news, though it paints what it did");
+            assert_eq!(frame(Some(pass(1.5, 2.5))), (false, false), "{page}: the same again");
+            board.forget_painted();
+            assert_eq!(frame(Some(pass(1.5, 2.5))), (true, true), "{page}: the surface cleared: drawn whole");
+        }
     }
 
     /// A modal registered after covers were placed stands down the ones it

@@ -24,7 +24,7 @@ use rust_i18n::t;
 use crate::clock::Instant;
 use crate::kit::ListView;
 use crate::kit::clipboard::Copied;
-use crate::tui::app::peer_recs::previews::PreviewNote;
+use crate::tui::app::peer_recs::previews::{BandFacts, PreviewNote};
 use crate::tui::app::peer_recs::rules::{RecsPane, StripAct, StripItem};
 use crate::tui::app::peer_recs::{PeerRecsWatch, StripView};
 use crate::tui::app::taste::TasteState;
@@ -353,13 +353,19 @@ pub(crate) fn settle(gui: &mut Gui) {
 /// Drawn is Shown; the room in front but not drawn, or a pick of its own out, is Covered;
 /// anything else is Away. The sheet and the bar's modals are drawn over the room, so they are
 /// not a cover. A note the previews owe is worded at the bar's note, dim.
+///
+/// What this changes comes after the frame drew, so a fresh visit, a watch that moved (what it
+/// starts or ends) and a note owe the next frame (`Gui::hot`): no pass draws every frame for the
+/// room's sake (`moving`), and the gated pass would leave them unseen until news came.
 pub(crate) fn frame_tick(gui: &mut Gui) {
     let drawn = std::mem::take(&mut gui.peer_recs.drawn);
+    let mut owed = false;
     // Drawn over a closed visit: a server switch whose `Connected` landed off the Library, where
     // `reopen_room` passes the room by. The room on screen is a fresh visit on this session
     // (peer-recs contract §1.1.8). A visit kept under another screen is still open, and stands.
     if drawn && gui.active == ROOM_NAV && !gui.app.peer_recs_visit_open() && gate(&gui.app) {
         reopen(gui);
+        owed = true;
     }
     let state = if drawn {
         PeerRecsWatch::Shown
@@ -368,9 +374,14 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
     } else {
         PeerRecsWatch::Away
     };
+    owed |= gui.app.peer_recs.watch != state;
     watch(gui, state);
     if let Some(PreviewNote::NoPreview) = gui.app.peer_recs_take_note() {
         gui.note = Some((t!("gui.peer_recs.no_preview").to_string(), false));
+        owed = true;
+    }
+    if owed {
+        gui.hot = true;
     }
 }
 
@@ -865,10 +876,25 @@ pub(crate) fn dims(gui: &Gui) -> bool {
     up(gui) && gui.peer_recs.bar.seeds.is_some()
 }
 
-/// While the room is up every pass draws: the band's bar moves, the poll and the debounce tick,
-/// and the first frame drawn without the room ends its clip.
-pub(crate) fn moving(gui: &Gui) -> bool {
-    up(gui)
+/// What the room shows of its clip, at any one time: whether a clip lives (the tips line's), and
+/// the band's facts with the clip's place as its bar shows it, which the grid's and the sheet's
+/// slots follow. The engine reports a live clip every tick (120 ms), paused too, and its bar
+/// moves a cell in a tenth of the clip: a report that leaves this as it was is no news to the
+/// pass (peer-recs contract §1.8).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ClipFace {
+    live: bool,
+    /// The band's facts, its place and length left out, and what its bar shows of the place.
+    band: Option<(BandFacts, u32)>,
+}
+
+pub(crate) fn clip_face(gui: &Gui) -> ClipFace {
+    let band = gui.app.peer_recs_band().map(|mut facts| {
+        let shows = band::bar_shows(facts.position, facts.duration);
+        (facts.position, facts.duration) = (0.0, 0.0);
+        (facts, shows)
+    });
+    ClipFace { live: gui.app.peer_recs_clip_live(), band }
 }
 
 /// The grid's viewport, for the shell's scrollbar acts.
