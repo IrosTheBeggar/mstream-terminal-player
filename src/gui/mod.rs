@@ -1894,6 +1894,11 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     let mini = area.width < MIN_W || area.height < MIN_H;
     device::drawn_as_mini(gui, mini);
     if mini {
+        // The mini player draws no modal and lies under none, which count
+        // only where they are drawn (D-S3-3): the pointer is its own.
+        if inert {
+            gui.ui.pointer = pointer;
+        }
         // The Peer recs room is not drawn as the mini player: its clip
         // ends, its poll pauses (peer-recs contract §1.8).
         peer_recs::hidden(gui);
@@ -6520,6 +6525,39 @@ mod tests {
             let (x, y) = at(needle).unwrap_or_else(|| panic!("no {needle:?}:\n{all}"));
             assert_eq!(gui.ui.hit(Position { x: x + 2, y }), Some(act), "{needle}");
         }
+    }
+
+    /// A modal that dims the window makes the screen beneath it inert, but
+    /// the mini player draws no modal and lies under none (D-S3-3: a modal
+    /// counts only where it is drawn): with the track sheet left up on Now
+    /// Playing and the window under the floor, the mini player's play lights
+    /// under a resting pointer, and the pointer is still the pointer after
+    /// the frame. The stash took the pointer before the mini player's branch,
+    /// which returned without putting it back: nothing of the mini player
+    /// lit, and the pointer stayed gone until the next move.
+    #[test]
+    fn the_mini_player_lights_under_the_pointer_with_a_sheet_left_up() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = test_gui();
+        gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+        gui.act(Act::Screen(Screen::NowPlaying));
+        let area = Rect { x: 0, y: 0, width: 70, height: 20 };
+        let mut terminal = Terminal::new(TestBackend::new(70, 20)).unwrap();
+        terminal.draw(|frame| render(frame, &mut gui)).unwrap();
+        // Play's label, on its frame's middle row, past the border and the pad.
+        let (x, y) = mini::plan(&gui, area).mini.transport.expect("the frames");
+        let frame = (x..area.width).map(|x| Position { x, y: y + 1 }).find(|at| gui.ui.hit(*at) == Some(Act::PlayPause));
+        let play = frame.map(|at| Position { x: at.x + 2, ..at }).expect("play's frame");
+        let lit = |gui: &mut Gui, terminal: &mut Terminal<TestBackend>| {
+            gui.ui.pointer = Some(play);
+            terminal.draw(|frame| render(frame, gui)).unwrap();
+            terminal.backend().buffer()[(play.x, play.y)].fg == th().bright
+        };
+        assert!(lit(&mut gui, &mut terminal), "with nothing up play lights under the pointer");
+        gui.act(Act::NowMore);
+        assert!(gui.dims_the_window(), "the sheet is up");
+        assert!(lit(&mut gui, &mut terminal), "with the sheet left up the mini player's play lights all the same");
+        assert_eq!(gui.ui.pointer, Some(play), "and the pointer is still the pointer after the frame");
     }
 
     #[test]
