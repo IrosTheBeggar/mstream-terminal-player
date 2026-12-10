@@ -4647,6 +4647,9 @@ pub(crate) struct LinksUi {
     pub anchor: Option<(Rect, u16, u16)>,
     /// Where the list stood last frame, for the wheel.
     pub at: Option<Rect>,
+    /// The answer the view last windowed (asking, the links, a failure): a
+    /// new one brings the held line into view ([`links_window`]).
+    windowed: Option<std::mem::Discriminant<LinksStatus>>,
     tx: std::sync::mpsc::Sender<Opened>,
     rx: std::sync::mpsc::Receiver<Opened>,
 }
@@ -4654,15 +4657,17 @@ pub(crate) struct LinksUi {
 impl Default for LinksUi {
     fn default() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        LinksUi { held: None, view: ListView::default(), anchor: None, at: None, tx, rx }
+        LinksUi { held: None, view: ListView::default(), anchor: None, at: None, windowed: None, tx, rx }
     }
 }
 
 impl LinksUi {
-    /// A list (re)opened: nothing held, the view at its top.
+    /// A list (re)opened: nothing held, the view at its top, no answer
+    /// windowed yet.
     pub(crate) fn reset(&mut self) {
         self.held = None;
         self.view = ListView::default();
+        self.windowed = None;
     }
 }
 
@@ -4769,6 +4774,24 @@ fn link_stops(lines: &[LinkLine]) -> Vec<usize> {
     lines.iter().enumerate().filter(|(_, l)| matches!(l, LinkLine::Link(..) | LinkLine::Retry)).map(|(i, _)| i).collect()
 }
 
+/// The list's window over its `len` lines in `fit` lines of room, `held`
+/// the line the keys hold, whichever face draws it: the view's, which a
+/// new answer (asking, the links, a failure) or the list opened anew sets
+/// to bring the held line into view, as a walking key does. So a failure
+/// whose reason runs past the room shows Try again, the line Enter works,
+/// and links the keys opened show their first; with nothing held the view
+/// stays where it stood, and the wheel and the thumb move it freely between
+/// answers.
+pub(crate) fn links_window(gui: &mut Gui, len: usize, held: Option<usize>, fit: usize) -> (usize, usize) {
+    let answer = gui.app.keep.links.as_ref().map(|state| std::mem::discriminant(&state.status));
+    let links = &mut gui.discover.links;
+    if links.windowed != answer {
+        links.windowed = answer;
+        links.view.reveal = true;
+    }
+    links.view.window(len, held, fit)
+}
+
 /// The held stop, Try again held whenever it stands alone (clause 140:
 /// "Try again is held, so Enter asks again").
 fn links_held(links: &LinksUi, lines: &[LinkLine]) -> Option<usize> {
@@ -4822,7 +4845,7 @@ pub(crate) fn draw_links(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.discover.links.at = Some(rect);
     let held_line = view.held;
     let visible = usize::from(inner.height);
-    let (first, shown) = gui.discover.links.view.window(lines.len(), held_line, visible);
+    let (first, shown) = links_window(gui, lines.len(), held_line, visible);
     for (i, line) in lines.iter().enumerate().skip(first).take(shown) {
         let y = inner.y + (i - first) as u16;
         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
@@ -11620,6 +11643,69 @@ pub(crate) mod tests {
         assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::PluginLinks { .. }))), "{:?}", gui.pending);
         let shown = sheet_rows(&draw(&mut gui, 100, 30));
         assert!(shown[11].contains("asking…"));
+    }
+
+    /// Open elsewhere's list brings the line the keys hold into view as its
+    /// answer lands, in both faces, which window the one view (clause 140:
+    /// Try again is held, so Enter asks again). At 100 × 30 a failure whose
+    /// reason runs past the list's room leaves Try again on view, at its
+    /// foot, held on the slab in the cells, and on view in egui's window of
+    /// the lines; links opened by the keys leave their first on view. The
+    /// view left at its top as the failure landed hid Try again below the
+    /// fold, Enter asking again from a line out of sight.
+    #[test]
+    fn the_links_lists_held_line_comes_into_view_as_its_answer_lands() {
+        use super::LinkLine;
+        let _en = english();
+        let words = "the links plug-in gave up waiting on every source it was asked to search, ".repeat(5);
+        let failed = || Err(crate::api::PluginFailure::Refused { status: 504, words: words.clone() });
+        // The keys' line, and the lines the list holds once drawn.
+        let held = |gui: &Gui| {
+            let view = super::links_view(&gui.app, &gui.discover.links);
+            let held = view.held.expect("a line held");
+            (held, view.lines[held].clone(), view.lines.len())
+        };
+
+        // The cells draw the list.
+        let mut gui = links_gui();
+        land_links(&mut gui, failed());
+        let drawn = buffer(&mut gui, 100, 30);
+        let (line, retry, len) = held(&gui);
+        assert_eq!(retry, LinkLine::Retry, "Try again held");
+        let rect = gui.discover.links.at.expect("the list hangs");
+        let (first, shown) = (gui.discover.links.view.scroll, usize::from(rect.height - 2));
+        assert!(len > shown, "the failure outruns the list: {len} lines, {shown} on view");
+        assert_eq!(line, first + shown - 1, "Try again on view at the list's foot, from {first}");
+        assert_eq!(bg(&drawn, Position { x: rect.x + 2, y: rect.bottom() - 2 }), th().accent, "on the slab");
+        let mut gui = links_gui();
+        land_links(&mut gui, Ok(links_answer()));
+        let _ = draw(&mut gui, 100, 30);
+        let (line, link, _) = held(&gui);
+        assert!(matches!(link, LinkLine::Link(0, _)), "the first link held: {link:?}");
+        let rect = gui.discover.links.at.expect("the list hangs");
+        let first = gui.discover.links.view.scroll;
+        assert!((first..first + usize::from(rect.height - 2)).contains(&line), "the first link on view from {first}");
+
+        // egui draws it, in the window's own room.
+        #[cfg(feature = "window")]
+        {
+            let on_view = |gui: &mut Gui| {
+                gui.chrome.forced = Some(crate::gui::middle::tests::FRAME);
+                let _ = draw(gui, 100, 30);
+                gui.actions.laid.as_ref().and_then(|laid| laid.links).expect("egui's window of the lines")
+            };
+            let mut gui = links_gui();
+            land_links(&mut gui, failed());
+            let (first, visible) = on_view(&mut gui);
+            let (line, _, len) = held(&gui);
+            assert!(len > visible, "egui: the failure outruns the list: {len} lines, {visible} on view");
+            assert_eq!(line, first + visible - 1, "egui: Try again on view at the list's foot, from {first}");
+            let mut gui = links_gui();
+            land_links(&mut gui, Ok(links_answer()));
+            let (first, visible) = on_view(&mut gui);
+            let (line, _, _) = held(&gui);
+            assert!((first..first + visible).contains(&line), "egui: the first link on view from {first}");
+        }
     }
 
     /// Open elsewhere's failure leads with "! ", as every gold line does

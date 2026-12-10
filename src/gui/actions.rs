@@ -1011,7 +1011,7 @@ pub(super) fn sheet_slot(gui: &mut Gui) {
             let lines = links.as_ref().map_or(0, |links| links.lines.len());
             let held = links.as_ref().and_then(|links| links.held);
             let fit = slot.geom.links.map_or(0, |links| links.fit);
-            slot.links = Some(gui.discover.links.view.window(lines, held, fit));
+            slot.links = Some(super::keep::links_window(gui, lines, held, fit));
         }
         Layer::Info(info) => {
             let (first, shown) = gui.actions.info_view.window(info.facts.len(), None, slot.geom.fit);
