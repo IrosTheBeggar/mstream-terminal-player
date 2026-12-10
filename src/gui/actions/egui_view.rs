@@ -25,9 +25,10 @@
 //! with its field, whose caret the input method floats by: the slot notes
 //! it in the cells' order and the pass refines it (`actions::sheet_slot`,
 //! `actions::caret_after_pass`). Song Info stands over the sheet the same
-//! way, its facts scrolling by the model's view. Open elsewhere's list is
-//! still to draw, a press off the sheet folding it. The window keeps the
-//! cells' sheet (`chrome::LAYERS_ON`).
+//! way, its facts scrolling by the model's view. Open elsewhere's list
+//! hangs beside its row, the sheet at rest under it, and folds on a press
+//! off it ([`links`]). The window keeps the cells' sheet
+//! (`chrome::LAYERS_ON`).
 
 use std::time::Duration;
 
@@ -160,7 +161,6 @@ pub(crate) struct SheetCx<'a> {
 /// as the pass's views are (the chrome's pass sees nothing else): the
 /// decoded cover the head names, the input method's composition and whether
 /// key hints are on.
-#[allow(dead_code)] // used from commit 25
 pub(crate) struct SheetViewOf<'a> {
     pub view: SheetView,
     pub slot: &'a SheetSlot,
@@ -195,6 +195,9 @@ pub(crate) struct SheetShown {
     /// The New playlist field's caret foot, while it is drawn: where the
     /// input method floats its words.
     pub name_caret: Option<Pos2>,
+    /// Where Open elsewhere's list stood, while it hangs: where the wheel
+    /// scrolls it.
+    pub links_at: Option<Rect>,
 }
 
 impl SheetShown {
@@ -259,7 +262,6 @@ pub(crate) struct SheetGeom {
 /// Where Open elsewhere's list may hang beside its row: its foot 2 under
 /// the row's, its top no higher than 4 under the sheet's close, its right
 /// the rows' right, and how many of its lines the height between holds.
-#[allow(dead_code)] // used from commit 25
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LinksGeom {
     pub bottom: f32,
@@ -399,8 +401,9 @@ pub(crate) fn name_start(at: &SheetGeom) -> Option<Pos2> {
 /// takes a press, and the keyboard's ring stays on the row that opened the
 /// layer (D-S3-11). Then the picker or Song Info, laid the same way over
 /// the whole window, its catcher made after the sheet's and so taking every
-/// press off it ([`picker_layer`], [`info_layer`]); while Open elsewhere's
-/// list, whose face is still to draw, hangs, the sheet's catcher folds it.
+/// press off it ([`picker_layer`], [`info_layer`]); or Open elsewhere's
+/// list beside its row, whose catcher folds it on a press off it, on the
+/// sheet's frame and close as anywhere else ([`links::show`]).
 pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown {
     let mut shown = SheetShown::default();
     // The picker grows a row where why it lists no names wraps, which only
@@ -443,14 +446,18 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         run.shown.tip(tip);
         let starred = view.view.badges.rating.map(|rating| stars(ui, own, geom.badges, rating, cx, &mut run));
         badges(ui, geom.badges, starred, &view.view.badges, view.view.lead, cx.pal);
-        rows(ui, own, &geom, &view.view, cx.pal, &mut run);
+        let label = rows(ui, own, &geom, &view.view, cx.pal, &mut run);
         // A layer's catcher covers the whole window: laid with the area's
         // clip, not the sheet's part, which would cut it to the part.
         ui.set_clip_rect(whole);
         match &view.view.layer {
             Layer::Picker(picker) => picker_layer(ui, &gate, &geom, picker, view, cx, &mut run),
             Layer::Info(info) => info_layer(ui, &gate, &geom, info, view, cx, &mut run),
-            Layer::Links | Layer::None => {}
+            Layer::Links => {
+                let at = links::show(ui, &gate, &geom, view, label.unwrap_or(geom.rows.min.x), cx, &mut run);
+                run.shown.links_at = at;
+            }
+            Layer::None => {}
         }
         shown = run.shown;
         shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, run.taken);
@@ -758,7 +765,11 @@ fn stars(ui: &Ui, gate: &Gate, row: Rect, rating: u32, cx: &SheetCx, run: &mut R
 /// its mark's tone, and the plug-in a Get it is for 16 after its word, dim
 /// and regular on the cursor too, cut 8 short of the job word, both on the
 /// word's baseline. Where the list hangs the view gives no job word.
-fn rows(ui: &Ui, gate: &Gate, geom: &SheetGeom, view: &SheetView, pal: &Pal, run: &mut Run) {
+///
+/// Returns where the words of the row Open elsewhere's list hangs from end,
+/// while it stands on view: the list never stands over them.
+fn rows(ui: &Ui, gate: &Gate, geom: &SheetGeom, view: &SheetView, pal: &Pal, run: &mut Run) -> Option<f32> {
+    let mut label = None;
     for (k, index) in (geom.rows_first..view.rows.len()).take(geom.rows_fit).enumerate() {
         let row = &view.rows[index];
         let rect = Rect::from_min_size(geom.rows.min + vec2(0.0, ROW_H * k as f32), vec2(geom.rows.width(), ROW_H));
@@ -785,6 +796,9 @@ fn rows(ui: &Ui, gate: &Gate, geom: &SheetGeom, view: &SheetView, pal: &Pal, run
             studio::runs_on(ui, end, baseline, &job, (end - x).floor().max(1.0), Align::Max).min.x - PLUGIN_SHORT
         });
         let words = studio::text(ui, pos2(x, mid), &studio::one_line(&row.words), font, ink, (short - x).floor().max(1.0), Align2::LEFT_CENTER);
+        if row.tone == RowTone::Lit {
+            label = Some(words.max.x);
+        }
         if let Some(plugin) = &row.plugin {
             let x = words.max.x + PLUGIN_GAP;
             if short - x >= 1.0 {
@@ -794,6 +808,7 @@ fn rows(ui: &Ui, gate: &Gate, geom: &SheetGeom, view: &SheetView, pal: &Pal, run
         }
         run.control(ui, gate, rect, response.as_ref(), Act::SheetVerb(row.action));
     }
+    label
 }
 
 /// A lead's Preview mark, centred on `at` (§6.4): the pause mark in the
@@ -948,6 +963,8 @@ fn closes(layer: &Layer) -> Act {
         Layer::None => Act::SheetClose,
     }
 }
+
+mod links;
 
 #[cfg(test)]
 mod tests;

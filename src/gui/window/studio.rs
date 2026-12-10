@@ -4425,11 +4425,7 @@ pub(crate) fn hung_list_by(
         let row = Rect::from_min_size(pos2(frame.min.x + HUNG_IN, top), vec2((frame.width() - 2.0 * HUNG_IN - gutter).max(1.0), HUNG_ROW_H));
         let response = id_of(k).map(|id| hand(ui.interact(row, id, Sense::click())));
         let on = cursor == Some(k);
-        if on {
-            ui.painter().rect_filled(row, CornerRadius::same(2), pal.accent);
-        } else if response.as_ref().is_some_and(Response::hovered) {
-            raised_row(ui, row, pal);
-        }
+        hung_entry_look(ui, row, on, response.as_ref().is_some_and(Response::hovered), pal);
         words(ui, k, row.shrink2(vec2(HUNG_PAD, 0.0)), on);
         let took = |r: &Response| match pick {
             Pick::Click => r.clicked(),
@@ -4446,6 +4442,18 @@ pub(crate) fn hung_list_by(
         list_thumb(ui, pane, n, len, first, pal);
     }
     picked
+}
+
+/// A [`hung_list`]'s entry's look at `row`, paint only, for a face that
+/// senses its entries itself (through a [`Gate`]): the keyboard's cursor
+/// filled in the accent where `on`, its words then in the ink on the
+/// accent; else the raised fill while `hot`.
+pub(crate) fn hung_entry_look(ui: &Ui, row: Rect, on: bool, hot: bool, pal: &Pal) {
+    if on {
+        ui.painter().rect_filled(row, CornerRadius::same(2), pal.accent);
+    } else if hot {
+        raised_row(ui, row, pal);
+    }
 }
 
 /// [`hung_list`] on a layer of its own over the modal `parent`'s, so it

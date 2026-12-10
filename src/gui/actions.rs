@@ -940,7 +940,6 @@ fn slot(gui: &mut Gui) -> bool {
 /// of the lists over the sheet on their model views, each `(first,
 /// visible)`, so a key's reveal is spent on the rows the face shows.
 #[cfg(feature = "window")]
-#[allow(dead_code)] // used from commit 25
 #[derive(Clone, Debug)]
 pub(crate) struct SheetSlot {
     /// Where the window's cells stood in points as the slot ran

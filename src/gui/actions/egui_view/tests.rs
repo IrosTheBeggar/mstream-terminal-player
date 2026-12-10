@@ -10,6 +10,7 @@ use rust_i18n::t;
 
 use super::*;
 use crate::gui::actions::{RowView, SheetAction};
+use crate::gui::keep::{LineTone, LinkLine};
 use crate::kit::ListView;
 use crate::setup::tests::in_locale;
 
@@ -250,6 +251,10 @@ struct Rig {
     pick: ListView,
     /// The model's view over Song Info's facts (`ActionsUi.info_view`).
     info: ListView,
+    /// Open elsewhere's lines, while its list hangs from the sheet's row,
+    /// and the model's view over them (`LinksUi.view`).
+    links: Option<LinksView>,
+    hung: ListView,
     /// What the input method composes.
     composition: String,
     key_hints: bool,
@@ -267,22 +272,28 @@ impl Rig {
             ctx
         };
         let cells = cells(w, h);
-        let (pick, info, composition) = (ListView::default(), ListView::default(), String::new());
-        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, pick, info, composition, key_hints: false, time: 0.0, sized: false }
+        let (pick, info, hung, composition) = (ListView::default(), ListView::default(), ListView::default(), String::new());
+        let (live, held, links) = (None, None, None);
+        Rig { ctx: context(), ruler: context(), cells, live, held, pick, info, links, hung, composition, key_hints: false, time: 0.0, sized: false }
     }
 
     /// The next pass over `view`, the cover it names decoded as `art` or not
     /// yet, hearing `events`, laid out as the sheet's slot lays it out: from
     /// the view's counts on the rig's cells, held under the rig's band row,
-    /// the picker's names and Song Info's facts windowed by the rig's views
-    /// over them.
+    /// the picker's names, Song Info's facts and Open elsewhere's lines
+    /// windowed by the rig's views over them.
     fn pass(&mut self, view: &SheetView, art: Option<&Art>, events: Vec<Event>) -> Shot {
         if !self.sized {
             self.sized = true;
             let _ = self.pass(view, art, Vec::new());
         }
-        let counts = Counts::of(view, view.cursor.unwrap_or(0), None, self.held);
+        let links = self.links.clone().filter(|_| view.layer == Layer::Links);
+        let counts = Counts::of(view, view.cursor.unwrap_or(0), links.as_ref(), self.held);
         let geom = geom(self.cells, &counts);
+        let hung = match (&links, geom.links) {
+            (Some(links), Some(at)) => Some(self.hung.window(links.lines.len(), links.held, at.fit)),
+            _ => None,
+        };
         let names = match &view.layer {
             Layer::Picker(PickerView { names: Names::Listed(names), naming: None, row, .. }) => {
                 Some(self.pick.window(names.len(), Some(row.saturating_sub(1)), geom.fit))
@@ -293,8 +304,8 @@ impl Rig {
             Layer::Info(info) => Some(self.info.window(info.facts.len(), None, geom.fit)),
             _ => None,
         };
-        let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info, names, caret: None };
-        let of = SheetViewOf { view: view.clone(), slot: &slot, links: None, art, composition: &self.composition, key_hints: self.key_hints };
+        let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: hung, info, names, caret: None };
+        let of = SheetViewOf { view: view.clone(), slot: &slot, links, art, composition: &self.composition, key_hints: self.key_hints };
         let live = self.live.clone().unwrap_or_else(|| vec![self.cells.points]);
         let pal = Pal::now();
         let cx = SheetCx { cells: self.cells, live: &live, holes: &[], since_key: None, pal: &pal };
@@ -1329,4 +1340,240 @@ fn song_info_lists_its_facts_with_measured_labels_and_the_path_cut_from_the_left
         assert_eq!(values.len(), 14 - rated, "{code}: scrolled {scroll}: the values on view but the rating's");
         assert!(values.iter().all(|d| near(d.rect.min.x, x)), "{code}: scrolled {scroll}: every value from {x}: {values:?}");
     }
+}
+
+/// A connected server's song's sheet, its last row Open elsewhere…, whose
+/// list hangs from it: the row in the accent's semibold, the keyboard's
+/// cursor given up to the list.
+fn hanging() -> SheetView {
+    use SheetAction::{AddEnd, AddNext, Info, KeepCopy, OpenElsewhere, PlayNow};
+    let tones = [(PlayNow, RowTone::Text), (AddNext, RowTone::Text), (AddEnd, RowTone::Text), (KeepCopy, RowTone::Accent), (Info, RowTone::Text), (OpenElsewhere, RowTone::Lit)];
+    SheetView {
+        badges: Badges { rating: None, facts: Vec::new(), from: Some(("Stage Peer B".into(), true)) },
+        rows: tones.map(|(action, tone)| row(action, tone)).to_vec(),
+        cursor: None,
+        layer: Layer::Links,
+        ..cassini()
+    }
+}
+
+/// Open elsewhere's lines as the cells word an answer of four links:
+/// CANONICAL over its one, SEARCH over three; the keys holding line `held`.
+fn l2(held: Option<usize>) -> LinksView {
+    let head = |key: &str| LinkLine::Head(t!(key).to_uppercase());
+    let link = |k: usize, label: &str| LinkLine::Link(k, label.into());
+    let lines = vec![
+        head("gui.discover.links.canonical"),
+        link(0, "MusicBrainz ISRC"),
+        head("gui.discover.links.search"),
+        link(1, "Search MusicBrainz"),
+        link(2, "Search Deezer"),
+        link(3, "Search Apple Music"),
+    ];
+    LinksView { lines, held }
+}
+
+/// `n` search links under their head.
+fn searches(n: usize) -> LinksView {
+    let head = LinkLine::Head(t!("gui.discover.links.search").to_uppercase());
+    let links = (0..n).map(|k| LinkLine::Link(k, format!("Search engine {k:02}")));
+    LinksView { lines: std::iter::once(head).chain(links).collect(), held: None }
+}
+
+/// Entry `k` of a list that hangs in `frame`: 2 in from its edges, 28 tall.
+fn entry(frame: Rect, k: usize) -> Rect {
+    Rect::from_min_size(pos2(frame.min.x + 2.0, frame.min.y + 2.0 + 28.0 * k as f32), vec2(frame.width() - 4.0, 28.0))
+}
+
+/// Open elsewhere's list hangs beside its row (D-S3-25, §6.8): at 800×480
+/// on a connected server's song's six-row sheet, with six lines, its frame
+/// 384-640 by 204-376 on the kit's hung ground (the panel's fill, the
+/// accent's hairline, the lifted shadow), painted through a clip of its
+/// part; its last line level with its row (346-374), its right on the rows'
+/// right; the heads 10 in, each link 16 further in, under its head, every
+/// line by its capitals on its entry. With thirty-one lines it rises over
+/// the rows above to no higher than 4 under the close (134), eight lines on
+/// view and a thumb at their right; at the floor the same, its row 298-326,
+/// its top no higher than 86. It is as wide as its widest line, 256 at
+/// least; where the row's label leaves less, the label wins: the list
+/// stands 16 after the label's end, narrower, its long line cut; where the
+/// label leaves nothing, the cells' narrowest, and nothing panics. A list
+/// over the close or its label, or a clamp whose floor stood over its
+/// ceiling, fails here.
+#[test]
+fn the_links_list_hangs_beside_its_row_rising_over_the_rows_never_over_the_close() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    // On the scrim, over the sheet.
+    let away = pos2(400.0, 20.0);
+    let view = hanging();
+    let mut rig = Rig::new(800.0, 480.0);
+    rig.links = Some(l2(None));
+    let shot = rig.rest(&view, away);
+    let frame = edges(384.0, 204.0, 640.0, 376.0);
+    assert_eq!(shot.shown.links_at, Some(frame), "six lines beside the sixth row");
+    assert!(shot.outlined(Stroke::new(1.0, pal.accent)).contains(&frame), "the accent's hairline");
+    assert!(shot.fills(pal.panel).iter().any(|(rect, _)| *rect == frame), "the panel's fill");
+    assert!(shot.shadows().contains(&(frame.translate(vec2(0.0, 10.0)), Color32::from_black_alpha(115))), "the lifted shadow");
+    let part = studio::lifted_reach(frame);
+    assert!(shot.shown.parts.iter().any(|p| p.rect == part), "its part: {:?}", shot.shown.parts);
+    let clipped: Vec<&str> = shot
+        .full
+        .shapes
+        .iter()
+        .filter(|shape| shape.clip_rect == part)
+        .filter_map(|shape| match &shape.shape {
+            Shape::Text(text) => Some(text.galley.text()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clipped.len(), 6, "every line painted through a clip of its part: {clipped:?}");
+
+    let row = Rangef::new(346.0, 374.0);
+    assert_eq!(entry(frame, 5).y_range(), row, "its last line level with its row");
+    let lines = [("CANONICAL", 0, 396.0), ("MusicBrainz ISRC", 1, 412.0), ("SEARCH", 2, 396.0), ("Search Apple Music", 5, 412.0)];
+    for (words, k, x) in lines {
+        let drawn = shot.text(words);
+        assert!(near(drawn.rect.min.x, x), "{words:?} from {x}: {:?}", drawn.rect);
+        let font = if x < 400.0 { strong(studio::LABEL_SIZE) } else { body(13.0) };
+        let on = rig.baseline(entry(frame, k).y_range(), font);
+        assert!(near(drawn.baseline, on), "{words:?} by its capitals on its entry: {} for {on}", drawn.baseline);
+    }
+    let spots = &shot.shown.spots;
+    let fold = Act::Disc(DiscAct::LinksFold);
+    for spot in [(edges(0.0, 0.0, 800.0, 480.0), fold), (frame, Act::Guard), (entry(frame, 4), Act::Disc(DiscAct::LinkOpen(2)))] {
+        assert!(spots.contains(&spot), "{spot:?} in {spots:?}");
+    }
+
+    // Thirty-one lines: eight on view, never over the close; at the floor
+    // too.
+    for (h, frame) in [(480.0, edges(384.0, 148.0, 640.0, 376.0)), (384.0, edges(384.0, 100.0, 640.0, 328.0))] {
+        let mut rig = Rig::new(800.0, h);
+        rig.links = Some(searches(30));
+        let shot = rig.rest(&view, away);
+        assert_eq!(shot.shown.links_at, Some(frame), "thirty-one lines at 800×{h}");
+        let close = shot.geom.sheet.close_rect();
+        assert!(frame.min.y >= close.max.y + 4.0 && frame.min.y - 28.0 < close.max.y + 4.0, "as high as it may stand, under the close {close:?}");
+        let links = shot.texts().into_iter().filter(|d| d.words.starts_with("Search engine")).count();
+        assert_eq!(links, 7, "the head and seven links on view at 800×{h}");
+        let thumb = shot.fills(pal.dim.gamma_multiply(studio::THUMB_REST)).into_iter().filter(|(rect, _)| near(rect.max.x, 636.0)).count();
+        assert_eq!(thumb, 1, "a thumb at their right at 800×{h}");
+    }
+
+    // A label that leaves less than 256: the list 16 after it, its long
+    // line cut.
+    let mut rig = Rig::new(800.0, 480.0);
+    let label = (1..40).map(|n| format!("Open elsewhere{}", ", far".repeat(n))).find(|w| rig.width(w, strong(14.0)) > 230.0).expect("a long label");
+    let mut long = hanging();
+    long.rows[5].words = label.clone();
+    let mut lines = l2(None);
+    lines.lines[1] = LinkLine::Link(0, "MusicBrainz ISRC, the recording's own page with every release it is on".into());
+    rig.links = Some(lines);
+    let shot = rig.rest(&long, away);
+    let end = shot.text(&label).rect.max.x;
+    let frame = shot.shown.links_at.expect("the list");
+    assert_eq!(frame.min.x, (end + 16.0).ceil(), "16 after the label, which ends at {end}");
+    assert!(frame.width() < 256.0 && frame.max.x == 640.0, "narrower, its right where it was: {frame:?}");
+    let cut = shot.texts().into_iter().find(|d| d.words.starts_with("MusicBrainz ISRC")).expect("the long link");
+    assert!(cut.cut && cut.rect.max.x <= frame.max.x - 12.0 + 0.01, "cut inside its entry: {cut:?}");
+    // One that leaves nothing.
+    long.rows[5].words = format!("Open elsewhere{}", ", far".repeat(80));
+    let shot = rig.rest(&long, away);
+    let frame = shot.shown.links_at.expect("the list");
+    assert!(near(frame.width(), 96.0) && frame.max.x == 640.0, "the cells' narrowest: {frame:?}");
+}
+
+/// Open elsewhere's lines say what the cells' say, each in its look
+/// (D-S3-25, D-S3-26): "asking…" in the accent, 10 in; the failure's head
+/// with its "! " and its reason in the gold, 10 in, and Try again in the
+/// accent 16 further in, filled in the accent with its words in the ink on
+/// it where the keys hold it, as they do while it stands alone, its press
+/// asking again; "no links" dim; the heads in the small capitals, dim, and
+/// the links in the body in the text colour, the one the keys hold filled
+/// in the accent with its words in the ink on it, the one under the
+/// pointer raised with the hand, its press opening it; a press on a head
+/// is the frame's. A link too long for the list is cut with an ellipsis
+/// inside its entry. A line in another's ink, or a held line left unfilled,
+/// fails here.
+#[test]
+fn the_links_lists_lines_say_asking_failure_none_heads_and_links() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let away = pos2(400.0, 20.0);
+    let view = hanging();
+    let look = |shot: &Shot, words: &str| {
+        let drawn = shot.text(words);
+        (drawn.font, drawn.ink, drawn.rect.min.x)
+    };
+    let held = |shot: &Shot| shot.fills(pal.accent).into_iter().filter(|(_, corners)| *corners == CornerRadius::same(2)).map(|(rect, _)| rect).collect::<Vec<_>>();
+
+    // Asking: one line, 384-640 by 344-376.
+    let mut rig = Rig::new(800.0, 480.0);
+    rig.links = Some(LinksView { lines: vec![LinkLine::Words("asking\u{2026}".into(), LineTone::Accent)], held: None });
+    let shot = rig.rest(&view, away);
+    assert_eq!(shot.shown.links_at, Some(edges(384.0, 344.0, 640.0, 376.0)), "one line, level with its row");
+    assert_eq!(look(&shot, "asking\u{2026}"), (body(13.0), pal.accent, 396.0), "asking, in the accent, 10 in");
+
+    // The failure, Try again held.
+    let (head, reason) = ("! couldn't get links:", "the links plug-in timed out");
+    let failed = vec![LinkLine::Words(head.into(), LineTone::Gold), LinkLine::Words(reason.into(), LineTone::Gold), LinkLine::Retry];
+    rig.links = Some(LinksView { lines: failed, held: Some(2) });
+    let shot = rig.rest(&view, away);
+    let frame = shot.shown.links_at.expect("the failure's list");
+    assert_eq!(look(&shot, head), (body(13.0), pal.gold, 396.0), "the failure's head in the gold, behind its bang");
+    assert_eq!(look(&shot, reason), (body(13.0), pal.gold, 396.0), "its reason in the gold");
+    let again = t!("gui.discover.retry").to_string();
+    assert_eq!(look(&shot, &again), (body(13.0), pal.on_accent, 412.0), "Try again 16 further in, held");
+    assert_eq!(held(&shot), [entry(frame, 2)], "its entry filled in the accent");
+    let at = entry(frame, 2).center();
+    let _ = rig.rest(&view, at);
+    let tap = rig.pass(&view, None, vec![button(at, true)]);
+    assert_eq!(tap.shown.presses, [(at, Some(Act::Disc(DiscAct::LinksRetry)))], "Try again asks again");
+    let _ = rig.pass(&view, None, vec![button(at, false)]);
+    rig.links.as_mut().expect("the lines").held = None;
+    let shot = rig.rest(&view, away);
+    assert_eq!(look(&shot, &again).1, pal.accent, "Try again at rest, in the accent");
+
+    // None.
+    let none = "no links for this song";
+    rig.links = Some(LinksView { lines: vec![LinkLine::Words(none.into(), LineTone::Dim)], held: None });
+    let shot = rig.rest(&view, away);
+    assert_eq!(look(&shot, none), (body(13.0), pal.dim, 396.0), "none, dim");
+
+    // The links, the keys holding Search Deezer.
+    let mut rig = Rig::new(800.0, 480.0);
+    rig.links = Some(l2(Some(4)));
+    let shot = rig.rest(&view, away);
+    let frame = shot.shown.links_at.expect("the links' list");
+    assert_eq!(look(&shot, "CANONICAL"), (strong(studio::LABEL_SIZE), pal.dim, 396.0), "a head in the small capitals, dim");
+    assert_eq!(look(&shot, "Search MusicBrainz"), (body(13.0), pal.text, 412.0), "a link in the text colour");
+    assert_eq!(look(&shot, "Search Deezer"), (body(13.0), pal.on_accent, 412.0), "the held link in the ink on the accent");
+    assert_eq!(held(&shot), [entry(frame, 4)], "its entry filled in the accent");
+
+    // The pointer on Search MusicBrainz: raised, the hand, its press opens
+    // it; a press on a head is the frame's.
+    let at = entry(frame, 3).center();
+    let shot = rig.rest(&view, at);
+    let raised: Vec<Rect> = shot.fills(pal.raised).into_iter().map(|(rect, _)| rect).collect();
+    assert!(raised.contains(&entry(frame, 3)) && shot.hand(), "the pointer's link raised, with the hand: {raised:?}");
+    assert_eq!(look(&shot, "Search MusicBrainz").1, pal.text, "its words as at rest");
+    let tap = rig.pass(&view, None, vec![button(at, true)]);
+    assert_eq!(tap.shown.presses, [(at, Some(Act::Disc(DiscAct::LinkOpen(1))))], "its press opens it");
+    let _ = rig.pass(&view, None, vec![button(at, false)]);
+    let at = entry(frame, 2).center();
+    let shot = rig.rest(&view, at);
+    assert!(!shot.hand(), "no hand over a head");
+    let tap = rig.pass(&view, None, vec![button(at, true)]);
+    assert_eq!(tap.shown.presses, [(at, None)], "a press on a head is the frame's");
+    let _ = rig.pass(&view, None, vec![button(at, false)]);
+
+    // A link too long for the list: cut inside its entry.
+    let long = "Search MusicBrainz for the recording, its releases and every artist credited on it";
+    let mut lines = l2(None);
+    lines.lines[3] = LinkLine::Link(1, long.into());
+    rig.links = Some(lines);
+    let shot = rig.rest(&view, away);
+    let frame = shot.shown.links_at.expect("the list");
+    let cut = shot.texts().into_iter().find(|d| d.words.starts_with("Search MusicBrainz for")).expect("the long link");
+    assert!(cut.cut && cut.rect.max.x <= entry(frame, 3).max.x - 10.0 + 0.01, "cut with an ellipsis inside its entry: {cut:?}");
 }

@@ -4305,3 +4305,171 @@ fn song_info_scrolls_in_egui_by_the_model() {
     assert!(x > 144.0 + 104.0 - 0.01, "after the labels' column: {x}");
     assert!(top_xs.iter().chain(&foot_xs).all(|at| (at - x).abs() < 0.01), "every value from {x}: {top_xs:?}, {foot_xs:?}");
 }
+
+/// A link of Open elsewhere's answer, `kind` canonical or search.
+fn web_link(k: usize, label: &str, kind: &str) -> crate::api::types::PluginLink {
+    crate::api::types::PluginLink { id: format!("link-{k}"), label: label.into(), url: format!("https://links.example/{k}"), kind: kind.into() }
+}
+
+/// An answer of a canonical link and six searches: nine lines with their
+/// heads, one more than a six-row sheet's list holds at 100×30.
+fn seven_links() -> Vec<crate::api::types::PluginLink> {
+    let searches = ["Search MusicBrainz", "Search Deezer", "Search Apple Music", "Search YouTube", "Search Bandcamp", "Search Discogs"];
+    let searches = searches.iter().enumerate().map(|(k, label)| web_link(k + 1, label, "search"));
+    std::iter::once(web_link(0, "MusicBrainz ISRC", "canonical")).chain(searches).collect()
+}
+
+/// A connected server's song's sheet in Discover, every part of the chrome
+/// egui's, its six rows the last Open elsewhere…, whose list the pointer
+/// opened (no line held) and `links` answered.
+fn hanging_gui(links: Vec<crate::api::types::PluginLink>) -> Gui {
+    use crate::gui::actions::SheetAction;
+    use crate::gui::discover::DiscAct;
+    use crate::tui::app::Effect;
+    use crate::tui::worker::ApiCmd;
+    let mut gui = crate::gui::keep::tests::canvas_gui(&crate::gui::keep::tests::canvas_jobs());
+    gui.chrome.forced = Some(FRAME);
+    draw(&mut gui);
+    gui.act(Act::Disc(DiscAct::More(2)));
+    draw(&mut gui);
+    gui.act(Act::SheetVerb(SheetAction::OpenElsewhere));
+    let ask = gui.pending.iter().rev().find_map(|effect| match effect {
+        Effect::Api(ApiCmd::PluginLinks { seq, generation, .. }) => Some((*seq, *generation)),
+        _ => None,
+    });
+    let (seq, generation) = ask.unwrap_or_else(|| panic!("Open elsewhere asks: {:?}", gui.pending));
+    gui.pending.clear();
+    let effects = gui.app.apply_event(News::PluginLinks { seq, generation, answer: Ok(links) });
+    gui.pend(effects);
+    gui
+}
+
+/// Open elsewhere's list scrolls by the model in egui (D-S3-25, C4). With
+/// thirty searches on a connected server's song's six-row sheet at 100×30,
+/// eight of its thirty-one lines on view, the pass says where the list
+/// stood, in cells, for the wheel (`links.at`), and the wheel over it moves
+/// its view a line. A press on the thumb's track beside the thumb brings the
+/// view there, through the pass and the frame's duties; the thumb taken and
+/// moved two lines gives two plain acts, one a line, the view following.
+/// Once the list folds, the pass leaves no rect for the wheel; where the
+/// cells draw the list, the pass leaves theirs. A thumb that cannot be
+/// dragged, or a wheel dead over the list or alive where it no longer
+/// stands, fails here.
+#[test]
+fn the_links_list_scrolls_by_its_thumb_and_the_wheel_where_it_stands() {
+    use crate::gui::discover::DiscAct;
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let searches = || (0..30).map(|k| web_link(k, &format!("Search engine {k:02}"), "search")).collect::<Vec<_>>();
+    let mut gui = hanging_gui(searches());
+    stage.turn(&mut gui, Vec::new());
+    let on_view = |gui: &Gui| gui.actions.laid.as_ref().and_then(|laid| laid.links);
+    assert_eq!(on_view(&gui), Some((0, 8)), "eight of thirty-one lines on view");
+    let frame = stage.pass(&gui, Vec::new()).links_at.expect("the list stands");
+    assert_eq!(frame, egui::Rect::from_min_max(egui::pos2(384.0, 148.0), egui::pos2(640.0, 376.0)), "beside the sixth row, under the close");
+    assert_eq!(gui.discover.links.at, Some(Rect { x: 48, y: 9, width: 32, height: 15 }), "where it stood, in cells, for the wheel");
+
+    // The wheel over it.
+    gui.wheel(Position { x: 60, y: 15 }, 1);
+    assert_eq!(gui.discover.links.view.scroll, 1, "the wheel over the list moves its view");
+    stage.turn(&mut gui, Vec::new());
+    assert_eq!(on_view(&gui), Some((1, 8)), "and the slot windows it there");
+
+    // A press on the track under the thumb, which stands at the top: the
+    // thumb's track in the middle of its gutter, 4 in from the frame.
+    gui.act(Act::Disc(DiscAct::LinksJump(0)));
+    let (top, foot) = (frame.min.y + 4.0, frame.max.y - 4.0);
+    let on_track = |y: f32| egui::pos2(frame.max.x - 4.0 - studio::THUMB_W / 2.0, y);
+    let at = on_track(foot - 12.0);
+    let (presses, ..) = stage.press(&mut gui, at, left);
+    let jumped = match presses.as_slice() {
+        [(pos, Some(Act::Disc(DiscAct::LinksJump(row))))] if *pos == at => *row,
+        other => panic!("a press on the track: {other:?}"),
+    };
+    assert!(jumped > 0 && gui.discover.links.view.scroll == jumped, "the view brought there: {jumped}");
+    assert_eq!(on_view(&gui), Some((jumped, 8)), "and the slot windows it there");
+
+    // The thumb taken at the top and moved down two lines, a line at a time.
+    gui.act(Act::Disc(DiscAct::LinksJump(0)));
+    let grip = on_track(top + 20.0);
+    for _ in 0..2 {
+        stage.turn(&mut gui, vec![egui::Event::PointerMoved(grip)]);
+    }
+    let (presses, _, plain) = stage.turn(&mut gui, vec![button(grip, left, true)]);
+    assert_eq!((presses.as_slice(), plain.as_slice()), ([(grip, None)].as_slice(), [].as_slice()), "a press on the thumb takes hold of it");
+    let travel = (foot - top) - (foot - top) * 8.0 / 31.0;
+    let line = travel / 23.0;
+    let mut plains = Vec::new();
+    for k in 1..=2 {
+        let (_, _, plain) = stage.turn(&mut gui, vec![egui::Event::PointerMoved(grip + egui::vec2(0.0, line * k as f32 + 1.0))]);
+        plains.extend(plain);
+        assert_eq!(gui.discover.links.view.scroll, k, "line {k}: the view follows");
+    }
+    assert_eq!(plains, [Act::Disc(DiscAct::LinksJump(1)), Act::Disc(DiscAct::LinksJump(2))], "two lines, two plain acts");
+    stage.turn(&mut gui, vec![button(grip + egui::vec2(0.0, 2.0 * line + 1.0), left, false)]);
+
+    // Folded, it stands nowhere.
+    gui.act(Act::Disc(DiscAct::LinksFold));
+    stage.turn(&mut gui, Vec::new());
+    assert!(gui.actions.sheet.is_some(), "the sheet stays");
+    assert_eq!(gui.discover.links.at, None, "folded: no rect for the wheel");
+
+    // Where the cells draw the list, the pass leaves their rect.
+    let mut gui = hanging_gui(searches());
+    gui.chrome.forced = Some(LAYERS_CELLS);
+    stage.turn(&mut gui, Vec::new());
+    let overlays = gui.ui.overlays_since(Mark::default()).to_vec();
+    let at = gui.discover.links.at.expect("the cells' list's rect, after the pass");
+    assert!(overlays.contains(&at), "the cells' list's own: {at:?} in {overlays:?}");
+}
+
+/// A press off Open elsewhere's list folds it and the sheet stays, in egui
+/// too (D-S3-38), through the pass and the frame's duties: on Play now
+/// beside it, on the sheet's close, on the room beside the sheet and on the
+/// strip, the list's catcher takes it (`LinksFold`), as the cells' catcher
+/// does: the list folds, asked no more, the sheet stands, and nothing is
+/// queued or asked. A press on its frame off its links, on a head, does
+/// nothing; one on a link opens it, the list staying. A press beside the
+/// list that played Play now, or closed the sheet, fails here.
+#[test]
+fn a_press_off_the_links_list_folds_it_in_egui_too() {
+    use crate::gui::discover::DiscAct;
+    use crate::tui::app::Effect;
+    use crate::tui::worker::ApiCmd;
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let fold = Act::Disc(DiscAct::LinksFold);
+    let mut probe = hanging_gui(seven_links());
+    stage.turn(&mut probe, Vec::new());
+    let geom = probe.actions.laid.as_ref().expect("the sheet's slot").geom.clone();
+    let out = stage.pass(&probe, Vec::new());
+    let frame = out.links_at.expect("the list stands");
+    let play_now = egui::pos2(geom.rows.min.x + 20.0, geom.rows.min.y + 14.0);
+    let close = geom.sheet.close_rect().center();
+    assert!(!frame.contains(play_now) && !frame.contains(close), "Play now and the close beside the list {frame:?}");
+    for (what, at) in [("Play now", play_now), ("the sheet's close", close), ("the room beside the sheet", stage.at(30, 2)), ("the strip", stage.at(50, 0))] {
+        let mut gui = hanging_gui(seven_links());
+        let queued = gui.app.queue.items.len();
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, Some(fold.clone()))], "a press on {what}: the list's catcher");
+        let sheet = gui.actions.sheet.as_ref().unwrap_or_else(|| panic!("{what}: the sheet stays"));
+        assert!(!sheet.links && gui.app.keep.links.is_none(), "{what}: the list folds, asked no more");
+        assert_eq!(gui.app.queue.items.len(), queued, "{what}: nothing queued");
+        let asked = gui.pending.iter().any(|effect| matches!(effect, Effect::Api(ApiCmd::PluginLinks { .. })));
+        assert!(!asked, "{what}: the links not asked again");
+    }
+
+    // On the list its own presses stand: a head is its frame's, a link
+    // opens and keeps it.
+    let mut gui = probe;
+    let head = egui::pos2(frame.center().x - 20.0, frame.min.y + 2.0 + 14.0);
+    let (presses, ..) = stage.press(&mut gui, head, left);
+    assert_eq!(presses, [(head, None)], "a press on a head");
+    assert!(gui.actions.sheet.as_ref().is_some_and(|sheet| sheet.links), "a press on a head keeps the list");
+    let deezer = out.spots.iter().find(|(_, act)| *act == Act::Disc(DiscAct::LinkOpen(2))).expect("Search Deezer's line").0.center();
+    let (presses, ..) = stage.press(&mut gui, deezer, left);
+    assert_eq!(presses, [(deezer, Some(Act::Disc(DiscAct::LinkOpen(2))))], "a press on Search Deezer");
+    assert!(gui.actions.sheet.as_ref().is_some_and(|sheet| sheet.links), "a link opened, the list stays");
+}

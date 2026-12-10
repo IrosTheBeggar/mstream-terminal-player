@@ -494,8 +494,9 @@ pub(super) struct Views<'a> {
 /// reported for it, and on the Library's frame the right presses and what a
 /// held press did. The rest describes the screen and is the last run's: the
 /// items, the menu's scroll, the parts of the paint, how long until a tooltip
-/// is due, the empty queue's Recently played chip, and the foot of the caret
-/// of Files' open filter and of the picker's New playlist field.
+/// is due, the empty queue's Recently played chip, the foot of the caret of
+/// Files' open filter and of the picker's New playlist field, and where Open
+/// elsewhere's list stood.
 #[derive(Default)]
 pub(super) struct Out {
     pub presses: Vec<(egui::Pos2, Option<Act>)>,
@@ -508,6 +509,7 @@ pub(super) struct Out {
     pub recent_chip: Option<egui::Rect>,
     pub caret: Option<egui::Pos2>,
     pub name_caret: Option<egui::Pos2>,
+    pub links_at: Option<egui::Rect>,
 }
 
 /// The pass's body on `ui`, the whole window: the strip in row 0, the bar
@@ -531,6 +533,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
     out.recent_chip = None;
     out.caret = None;
     out.name_caret = None;
+    out.links_at = None;
     let presses = studio::pass_presses(ui);
     let pal = Pal::now();
     studio::style_once(ui.ctx(), &pal);
@@ -643,6 +646,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
             out.plain.extend(shown.plain);
         }
         out.name_caret = shown.name_caret;
+        out.links_at = shown.links_at;
         framed.extend(shown.presses);
     }
     // A release ends a grip's drag: one that was on, or one that a press of
@@ -762,7 +766,9 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
 /// sheet, each of which notes it only where nothing drawn after its slot
 /// touched the caret (`middle::caret_after_pass`,
 /// `actions::caret_after_pass`): at most one of them, the sheet's slot
-/// laying itself over the room's note.
+/// laying itself over the room's note. Where egui draws the modal layer,
+/// where Open elsewhere's list stood goes to the wheel, or that it stood
+/// nowhere: the cells, which draw no list then, leave no rect of theirs.
 fn note_pass(gui: &mut Gui, cells: Cells, pass: Out) {
     let in_cells = |(at, act): (egui::Pos2, Option<Act>)| (cells.under(at), act);
     gui.chrome.presses.extend(pass.presses.into_iter().map(in_cells));
@@ -778,6 +784,9 @@ fn note_pass(gui: &mut Gui, cells: Cells, pass: Out) {
     }
     if let Some(foot) = pass.name_caret {
         actions::caret_after_pass(gui, super::window::panel::caret_cell(foot, cells.points, cells.grid));
+    }
+    if gui.faces.layers {
+        gui.discover.links.at = pass.links_at.map(|rect| cells_of(cells, rect));
     }
 }
 
