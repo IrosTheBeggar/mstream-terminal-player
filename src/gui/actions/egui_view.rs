@@ -24,9 +24,10 @@
 //! over the sheet, the sheet at rest under it, and its New playlist form
 //! with its field, whose caret the input method floats by: the slot notes
 //! it in the cells' order and the pass refines it (`actions::sheet_slot`,
-//! `actions::caret_after_pass`). Song Info and Open elsewhere's list are
-//! still to draw, a press off the sheet closing whichever of them stands.
-//! The window keeps the cells' sheet (`chrome::LAYERS_ON`).
+//! `actions::caret_after_pass`). Song Info stands over the sheet the same
+//! way, its facts scrolling by the model's view. Open elsewhere's list is
+//! still to draw, a press off the sheet folding it. The window keeps the
+//! cells' sheet (`chrome::LAYERS_ON`).
 
 use std::time::Duration;
 
@@ -34,7 +35,7 @@ use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Align2, Color32, FontId, Id, Order, PointerButton, Pos2, Rangef, Rect, Response, Ui, Vec2, pos2, vec2};
 use rust_i18n::t;
 
-use super::{Badge, Badges, Clip, Head, Layer, Names, PickerView, RowTone, SheetSlot, SheetView};
+use super::{Badge, Badges, Clip, Fact, Head, InfoView, Layer, Names, PickerView, RowTone, SheetSlot, SheetView};
 use crate::api::types::JobMark;
 use crate::gui::discover::DiscAct;
 use crate::gui::keep::LinksView;
@@ -128,6 +129,14 @@ const NAME_IN: f32 = 10.0;
 /// The picker's id, its window's and its controls' root, whichever form it
 /// stands in.
 const PICKER: &str = "library-sheet-picker";
+/// Song Info (SheetLayers.dc.html:268-289): its labels' column as wide as
+/// the widest of them, 104 points at least and 160 at most, the values 8
+/// after it; while the facts outgrow the window their thumb stands 10 out
+/// from their right, in the window's padding.
+const LABEL_MIN: f32 = 104.0;
+const LABEL_MAX: f32 = 160.0;
+const LABEL_GAP: f32 = 8.0;
+const FACTS_THUMB_OUT: f32 = 10.0;
 
 /// What the sheet's face is handed besides the view.
 pub(crate) struct SheetCx<'a> {
@@ -388,10 +397,10 @@ pub(crate) fn name_start(at: &SheetGeom) -> Option<Pos2> {
 /// layer and the rows the scrim spares. While a layer stands over it the
 /// sheet rests: nothing of it lights, shows the hand, hangs a tooltip or
 /// takes a press, and the keyboard's ring stays on the row that opened the
-/// layer (D-S3-11). Then the picker, laid the same way over the whole
-/// window, its catcher made after the sheet's and so taking every press off
-/// the picker ([`picker_layer`]); where a layer's face is still to draw, the
-/// sheet's catcher closes it.
+/// layer (D-S3-11). Then the picker or Song Info, laid the same way over
+/// the whole window, its catcher made after the sheet's and so taking every
+/// press off it ([`picker_layer`], [`info_layer`]); while Open elsewhere's
+/// list, whose face is still to draw, hangs, the sheet's catcher folds it.
 pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown {
     let mut shown = SheetShown::default();
     // The picker grows a row where why it lists no names wraps, which only
@@ -438,8 +447,10 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         // A layer's catcher covers the whole window: laid with the area's
         // clip, not the sheet's part, which would cut it to the part.
         ui.set_clip_rect(whole);
-        if let Layer::Picker(picker) = &view.view.layer {
-            picker_layer(ui, &gate, &geom, picker, view, cx, &mut run);
+        match &view.view.layer {
+            Layer::Picker(picker) => picker_layer(ui, &gate, &geom, picker, view, cx, &mut run),
+            Layer::Info(info) => info_layer(ui, &gate, &geom, info, view, cx, &mut run),
+            Layer::Links | Layer::None => {}
         }
         shown = run.shown;
         shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, run.taken);
@@ -608,6 +619,95 @@ fn hint(ui: &Ui, row: Rect, title: &str, pal: &Pal) {
     let words = t!("gui.act.name_hint", title = kept);
     let at = pos2(row.min.x, studio::caps_mid(ui, row.y_range(), &font));
     studio::text(ui, at, &words, font, pal.dim, room, Align2::LEFT_CENTER);
+}
+
+/// Song Info over the sheet (D-S3-24, §6.7), its window laid as the
+/// picker's: its catcher over the whole window, which closes Song Info
+/// alone, the sheet staying (ruling 4), with the hand; its frame, which
+/// takes a press and does nothing; its ground. Then, through a clip of its
+/// part, its title ("Song Info") and its close, and under them one fact a
+/// row of 18 points, those on view by the model's window over them (Q-S3-7):
+/// the label dim in the small capitals, in a column as wide as the widest
+/// label of all the track's facts, on view or not, so no value moves as
+/// they scroll ([`label_column`]); the value 8 after it ([`fact_value`]);
+/// label and value on one baseline, the body's by its capitals on the row.
+/// While the facts outgrow the window a thumb stands in the padding at
+/// their right: a press on its track brings the view there, and held it
+/// moves the view with the hand.
+fn info_layer(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, info: &InfoView, view: &SheetViewOf, cx: &SheetCx, run: &mut Run) {
+    let Some(window) = geom.layer else { return };
+    let (id, screen, pal) = (Id::new("library-sheet-info"), geom.screen, cx.pal);
+    let laid = studio::lay(ui, gate, id, screen, window, true, pal);
+    let part = window.part(screen);
+    ui.set_clip_rect(part);
+    run.shown.parts.push(Part { rect: part, holes: cx.holes.to_vec() });
+    run.shown.spots.push((screen, Act::InfoClose));
+    run.shown.spots.push((window.frame, Act::Guard));
+    run.taken.extend(laid.scrim.map(|at| (at, Act::InfoClose)));
+    let top = studio::window_title(ui, window, &t!("gui.act.info"), pal);
+    let (pressed, tip, rect) = studio::close(ui, gate, id, window, view.key_hints, cx.since_key, pal);
+    run.shown.spots.push((rect, Act::InfoClose));
+    run.taken.extend(pressed.map(|at| (at, Act::InfoClose)));
+    run.shown.tip(tip);
+
+    let facts = &info.facts;
+    // The model's window, kept to the rows this pass's window holds.
+    let (first, shown) = view.slot.info.unwrap_or((0, 0));
+    let first = first.min(facts.len());
+    let shown = shown.min(geom.fit).min(facts.len() - first);
+    let inner = window.inner;
+    let column = label_column(ui, facts);
+    let x = inner.min.x + column + LABEL_GAP;
+    for (k, (label, fact)) in facts.iter().skip(first).take(shown).enumerate() {
+        let row = Rangef::new(top + FACT_H * k as f32, top + FACT_H * (k + 1) as f32);
+        let baseline = studio::caps_mid(ui, row, &body(WORDS)) + studio::centred_baseline(ui, WORDS);
+        let at = pos2(inner.min.x, studio::mid_on(ui, baseline, studio::LABEL_SIZE));
+        studio::small_caps(ui, at, &studio::one_line(label), pal.dim, column, Align2::LEFT_CENTER);
+        fact_value(ui, x, inner.max.x, row, baseline, fact, pal);
+    }
+    if shown < facts.len() {
+        let left = inner.max.x + FACTS_THUMB_OUT;
+        let track = Rect::from_min_max(pos2(left, top), pos2(left + studio::THUMB_W, top + FACT_H * shown as f32));
+        let thumb = studio::live_thumb(ui, id.with("thumb"), track, facts.len(), shown, first, gate, pal);
+        run.taken.extend(thumb.jump.map(|(at, first)| (at, Act::ScrollTo(List::Info, first))));
+        run.shown.plain.extend(thumb.drag.map(|first| Act::ScrollTo(List::Info, first)));
+    }
+}
+
+/// Song Info's labels' column (D-S3-24, B6): as wide as the widest label of
+/// all the track's facts, measured in the face in use, so the values stand
+/// where they stand however the facts scroll; 104 points at least, 160 at
+/// most, a label past that cut with an ellipsis.
+fn label_column(ui: &Ui, facts: &[(String, Fact)]) -> f32 {
+    let widest = facts.iter().map(|(label, _)| studio::small_caps_width(ui, &studio::one_line(label))).fold(0.0, f32::max);
+    widest.ceil().clamp(LABEL_MIN, LABEL_MAX)
+}
+
+/// A fact's value on Song Info's `row` from `x` to `end`, on `baseline`,
+/// cut with an ellipsis where it runs long: words in the body and figures
+/// in the monospace, both in the text colour; the path in the monospace's
+/// softer ink, cut from its left so its file name stands; the rating the
+/// kit's star row with its words 8 after it in the gold, as the badge row
+/// has them, paint only: the cells' Song Info takes no press on it.
+fn fact_value(ui: &Ui, x: f32, end: f32, row: Rangef, baseline: f32, fact: &Fact, pal: &Pal) {
+    let room = (end - x).floor().max(1.0);
+    let put = |x: f32, s: &str, font: FontId, color: Color32| {
+        studio::runs_on(ui, x, baseline, &[(studio::one_line(s).into_owned(), font, color)], (end - x).floor().max(1.0), Align::Min);
+    };
+    match fact {
+        Fact::Words(words) => put(x, words, body(WORDS), pal.text),
+        Fact::Figures(figures) => put(x, figures, mono(FIGURES), pal.text),
+        Fact::Path(path) => {
+            let (path, _) = studio::cut_start(ui, &studio::one_line(path), mono(FIGURES), room);
+            put(x, &path, mono(FIGURES), pal.soft);
+        }
+        Fact::Rating(rating) => {
+            // From the column's start, as the badge row's stars from its.
+            let left = x + studio::STAR_PITCH / 2.0 - studio::STAR_R;
+            let boxes = studio::star_row(ui, left, row, *rating, None, pal);
+            put(boxes[4].max.x + RATING_GAP, &super::rating_words(Some(*rating)), mono(FIGURES), pal.gold);
+        }
+    }
 }
 
 /// The rating's five stars at the badge row's left (D-S3-19), on your own

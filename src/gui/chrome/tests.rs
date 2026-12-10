@@ -3893,9 +3893,10 @@ fn every_window_in_peer_recs_stands_under_its_band_row() {
 /// while the keyboard's ring and its semibold stay on the row that opened
 /// the layer, Add to playlist under the picker and Song Info under Song
 /// Info. A press on the sheet beside the picker closes the picker alone,
-/// through the pass and the frame's duties, the sheet staying (ruling 4).
-/// The sheet lighting under the picker, as the cells' sheet does, its ring
-/// dropped, or a press beside the picker taken by the sheet, fails here.
+/// and beside Song Info it closes Song Info alone, through the pass and the
+/// frame's duties, the sheet staying (ruling 4). The sheet lighting under
+/// the picker, as the cells' sheet does, its ring dropped, or a press beside
+/// a layer taken by the sheet, fails here.
 #[test]
 fn under_a_layer_the_sheet_rests_and_a_press_off_the_layer_closes_it_alone() {
     use crate::tui::app::PlaylistNames;
@@ -3961,6 +3962,9 @@ fn under_a_layer_the_sheet_rests_and_a_press_off_the_layer_closes_it_alone() {
     key(&mut gui, KeyCode::Enter);
     assert!(gui.actions.info, "Song Info opens");
     at_rest(&mut gui, 4, "Song Info", "under Song Info");
+    let (presses, ..) = stage.press(&mut gui, at, left);
+    assert_eq!(presses, [(at, Some(Act::InfoClose))], "a press beside Song Info");
+    assert!(!gui.actions.info && gui.actions.sheet.is_some(), "Song Info closed, the sheet stays");
 }
 
 /// A queue item's sheet with the picker's New playlist form over it, opened
@@ -4164,4 +4168,140 @@ fn the_name_fields_caret_is_noted_where_the_cells_note_it_and_refined_after_the_
     note_pass(&mut gui, stage.cells, out);
     assert_eq!(gui.ui.caret_at(), Some(cell(foot)), "the name field's, refined after the pass");
     assert!(cell(filter_foot) != cell(foot) && gui.middle.caret == Some(filter), "never the filter's: {filter:?}");
+}
+
+/// A queue item's sheet with Song Info over it, the server's full block
+/// landed with every one of its nineteen facts.
+fn every_fact_gui() -> Gui {
+    use crate::gui::actions::SheetAction;
+    let mut gui = frame_gui(3);
+    gui.act(Act::QueueMore(0));
+    gui.act(Act::SheetVerb(SheetAction::Info));
+    let filepath = gui.actions.sheet.as_ref().expect("the sheet").track.filepath.clone();
+    let metadata = TrackMetadata {
+        title: Some("Mysterons".into()),
+        artist: Some("Portishead".into()),
+        album: Some("Dummy".into()),
+        year: Some(1994),
+        track: Some(1),
+        track_total: Some(11),
+        disk: Some(1),
+        disc_total: Some(2),
+        duration: Some(306.0),
+        bpm: Some(70),
+        musical_key: Some("8A".into()),
+        genres: vec!["Trip hop".into()],
+        format: Some("flac".into()),
+        bitrate: Some(912_000),
+        sample_rate: Some(44_100),
+        bit_depth: Some(16),
+        channels: Some(2),
+        file_size: Some(31_234_567),
+        play_count: Some(42),
+        rating: Some(9),
+        ..TrackMetadata::default()
+    };
+    gui.app.track_info = Some(Track { filepath, metadata });
+    gui
+}
+
+/// Song Info's facts scroll by the model in egui too (Q-S3-7 c). At the
+/// floor, where fourteen of the full block's nineteen fit, the slot windows
+/// them on its view and hands PgUp and PgDn its count; a press on the
+/// thumb's track beside the thumb brings the view there, through the pass
+/// and the frame's duties; the thumb taken and moved two rows gives two
+/// plain acts, one a row, the view following; the wheel moves it a fact.
+/// As the facts scroll no value moves sideways: every value on view stands
+/// from one place at the top of the facts and at their foot. A thumb that
+/// cannot be dragged, or values that move, fail here.
+#[test]
+fn song_info_scrolls_in_egui_by_the_model() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::sized(100, 24, 1.0);
+    let left = egui::PointerButton::Primary;
+    let mut gui = every_fact_gui();
+    draw_at(&mut gui, 100, 24);
+    let laid = gui.actions.laid.as_ref().expect("the sheet's slot");
+    assert_eq!((laid.info, gui.actions.info_fit), (Some((0, 14)), 14), "fourteen of nineteen on view, PgUp and PgDn's step");
+    let window = laid.geom.layer.expect("Song Info's window");
+    assert_eq!(window.frame, egui::Rect::from_min_max(egui::pos2(120.0, 22.0), egui::pos2(680.0, 362.0)), "Song Info at the floor");
+    // The thumb's track in the padding at the facts' right, beside them.
+    let (top, foot) = (86.0, 86.0 + 18.0 * 14.0);
+    let on_track = |y: f32| egui::pos2(669.0, y);
+    let first = |gui: &Gui| gui.actions.laid.as_ref().and_then(|laid| laid.info).map(|(first, _)| first);
+
+    // A press on the track under the thumb, which stands at the top.
+    let at = on_track(foot - 4.0);
+    let (presses, ..) = stage.press(&mut gui, at, left);
+    let jumped = match presses.as_slice() {
+        [(pos, Some(Act::ScrollTo(List::Info, row)))] if *pos == at => *row,
+        other => panic!("a press on the track: {other:?}"),
+    };
+    assert!(jumped > 0 && gui.actions.info_view.scroll == jumped, "the view brought there: {jumped}");
+    assert_eq!(first(&gui), Some(jumped), "and the slot windows it there");
+
+    // The thumb taken at the top and moved down two rows, a row at a time.
+    gui.act(Act::ScrollTo(List::Info, 0));
+    let grip = on_track(top + 20.0);
+    for _ in 0..2 {
+        stage.turn(&mut gui, vec![egui::Event::PointerMoved(grip)]);
+    }
+    let (presses, _, plain) = stage.turn(&mut gui, vec![button(grip, left, true)]);
+    assert_eq!((presses.as_slice(), plain.as_slice()), ([(grip, None)].as_slice(), [].as_slice()), "a press on the thumb takes hold of it");
+    let travel = {
+        let thumb = (foot - top) * 14.0 / 19.0;
+        (foot - top) - thumb
+    };
+    let row = travel / 5.0;
+    let mut plains = Vec::new();
+    for k in 1..=2 {
+        let (_, _, plain) = stage.turn(&mut gui, vec![egui::Event::PointerMoved(grip + egui::vec2(0.0, row * k as f32 + 1.0))]);
+        plains.extend(plain);
+        assert_eq!(gui.actions.info_view.scroll, k, "row {k}: the view follows");
+    }
+    assert_eq!(plains, [Act::ScrollTo(List::Info, 1), Act::ScrollTo(List::Info, 2)], "two rows, two plain acts");
+    stage.turn(&mut gui, vec![button(grip + egui::vec2(0.0, 2.0 * row + 1.0), left, false)]);
+
+    // The wheel, a fact.
+    gui.wheel(Position { x: 50, y: 12 }, 1);
+    draw_at(&mut gui, 100, 24);
+    assert_eq!(first(&gui), Some(3), "the wheel");
+
+    // No value moves sideways as the facts scroll.
+    let values = |gui: &mut Gui, scroll: usize| -> Vec<f32> {
+        gui.act(Act::ScrollTo(List::Info, scroll));
+        draw_at(gui, 100, 24);
+        let _ = stage.pass(gui, Vec::new());
+        let (_, full) = stage.shot(gui, Vec::new(), false);
+        let Some(crate::gui::actions::SheetView { layer: crate::gui::actions::Layer::Info(info), .. }) = crate::gui::actions::view(gui) else {
+            panic!("Song Info's view")
+        };
+        let on_view: Vec<String> = info.facts[scroll..scroll + 14]
+            .iter()
+            .filter_map(|(_, fact)| match fact {
+                crate::gui::actions::Fact::Words(words) | crate::gui::actions::Fact::Figures(words) => Some(words.clone()),
+                crate::gui::actions::Fact::Path(path) => Some(path.clone()),
+                crate::gui::actions::Fact::Rating(_) => None,
+            })
+            .collect();
+        on_view
+            .iter()
+            .map(|words| {
+                // A value's face, not the head's title's, which names the
+                // song too.
+                let value = |font: &egui::FontId| *font == studio::body(13.0) || *font == studio::mono(12.0);
+                let drawn = full.shapes.iter().find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == words && value(&text.galley.job.sections[0].format.font_id) => {
+                        Some(text.pos.x)
+                    }
+                    _ => None,
+                });
+                drawn.unwrap_or_else(|| panic!("scrolled {scroll}: {words:?} drawn"))
+            })
+            .collect()
+    };
+    let (top_xs, foot_xs) = (values(&mut gui, 0), values(&mut gui, 5));
+    let x = top_xs[0];
+    assert!(x > 144.0 + 104.0 - 0.01, "after the labels' column: {x}");
+    assert!(top_xs.iter().chain(&foot_xs).all(|at| (at - x).abs() < 0.01), "every value from {x}: {top_xs:?}, {foot_xs:?}");
 }

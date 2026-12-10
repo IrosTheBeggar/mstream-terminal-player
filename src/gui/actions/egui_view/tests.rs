@@ -248,6 +248,8 @@ struct Rig {
     /// The model's view over the picker's names, which the slot windows
     /// (`ActionsUi.pick_view`).
     pick: ListView,
+    /// The model's view over Song Info's facts (`ActionsUi.info_view`).
+    info: ListView,
     /// What the input method composes.
     composition: String,
     key_hints: bool,
@@ -265,14 +267,15 @@ impl Rig {
             ctx
         };
         let cells = cells(w, h);
-        let (pick, composition) = (ListView::default(), String::new());
-        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, pick, composition, key_hints: false, time: 0.0, sized: false }
+        let (pick, info, composition) = (ListView::default(), ListView::default(), String::new());
+        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, pick, info, composition, key_hints: false, time: 0.0, sized: false }
     }
 
     /// The next pass over `view`, the cover it names decoded as `art` or not
     /// yet, hearing `events`, laid out as the sheet's slot lays it out: from
     /// the view's counts on the rig's cells, held under the rig's band row,
-    /// the picker's names windowed by the rig's view over them.
+    /// the picker's names and Song Info's facts windowed by the rig's views
+    /// over them.
     fn pass(&mut self, view: &SheetView, art: Option<&Art>, events: Vec<Event>) -> Shot {
         if !self.sized {
             self.sized = true;
@@ -286,7 +289,11 @@ impl Rig {
             }
             _ => None,
         };
-        let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info: None, names, caret: None };
+        let info = match &view.layer {
+            Layer::Info(info) => Some(self.info.window(info.facts.len(), None, geom.fit)),
+            _ => None,
+        };
+        let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info, names, caret: None };
         let of = SheetViewOf { view: view.clone(), slot: &slot, links: None, art, composition: &self.composition, key_hints: self.key_hints };
         let live = self.live.clone().unwrap_or_else(|| vec![self.cells.points]);
         let pal = Pal::now();
@@ -1178,4 +1185,148 @@ fn the_new_playlist_field_draws_its_value_caret_and_composition_and_create_adds(
     let hint = shot.texts().into_iter().find(|d| d.words.starts_with("Enter adds ")).expect("the hint");
     assert!(hint.words.ends_with(" to it \u{b7} Esc back") && hint.words.contains('\u{2026}'), "its title cut, its keys whole: {:?}", hint.words);
     assert!(!hint.cut && hint.rect.max.x <= 584.01, "inside the window: {:?}", hint.rect);
+}
+
+/// Mysterons as the server's full block has it at `path`: every one of
+/// Song Info's nineteen facts, rated 9 on the wire (four and a half stars).
+fn mysterons(path: &str) -> crate::api::types::Track {
+    use crate::api::types::{Track, TrackMetadata};
+    let metadata = TrackMetadata {
+        title: Some("Mysterons".into()),
+        artist: Some("Portishead".into()),
+        album: Some("Dummy".into()),
+        year: Some(1994),
+        track: Some(1),
+        track_total: Some(11),
+        disk: Some(1),
+        disc_total: Some(2),
+        duration: Some(306.0),
+        bpm: Some(70),
+        musical_key: Some("8A".into()),
+        genres: vec!["Trip hop".into(), "Downtempo".into()],
+        format: Some("flac".into()),
+        bitrate: Some(912_000),
+        sample_rate: Some(44_100),
+        bit_depth: Some(16),
+        channels: Some(2),
+        file_size: Some(31_234_567),
+        play_count: Some(42),
+        rating: Some(9),
+        ..Default::default()
+    };
+    Track { filepath: path.into(), metadata }
+}
+
+/// Cassini's sheet with Song Info over it, its cursor on Song Info, the
+/// facts of `track` as the view words them.
+fn informed(track: &crate::api::types::Track) -> SheetView {
+    let facts = super::super::info_facts(track);
+    SheetView { cursor: Some(4), layer: Layer::Info(InfoView { facts }), ..cassini() }
+}
+
+/// Song Info over the sheet (D-S3-24, §6.7): at 800×480 with the full
+/// block's nineteen facts its window 120-680 by 25-455, titled "Song Info"
+/// from 144 on 49-69, its close 634-662 by 45-73; one fact a row of 18 from
+/// 89, its label dim in the small capitals from 144, its value 8 after a
+/// column as wide as the widest label of them all (104 points at least):
+/// words in the body and figures in the monospace in the text colour, the
+/// path in the monospace's softer ink, the rating the kit's stars with
+/// "4.5" in the gold 8 after them; label and value on the body's baseline
+/// by its capitals on the row. A path of 300 letters is cut from its left
+/// and keeps its file name, inside the window. The stars are paint only:
+/// no hand over them, and a press on them is the frame's. Portuguese's and
+/// French's labels make the column wider than 104, the values after it. At
+/// the floor, where fourteen of the nineteen are on view, no value moves
+/// as the facts scroll from the top to the foot, in every language:
+/// Spanish's and Russian's widest label, Play count's, is off view at the
+/// top and sets the column all the same. Path's end lost, or values that
+/// move as the facts scroll, fail here.
+#[test]
+fn song_info_lists_its_facts_with_measured_labels_and_the_path_cut_from_the_left() {
+    let Some(code) = crate::setup::tests::in_own_process(&["en", "es", "fr", "pt", "ru"]) else { return };
+    let pal = Pal::now();
+    // On the scrim, under every window.
+    let away = pos2(400.0, 470.0);
+    let path = format!("{}11 Mysterons.flac", "music/Portishead/Dummy (Deluxe Edition)/".repeat(8));
+    assert!(path.chars().count() >= 300);
+    let view = informed(&mysterons(&path));
+    let Layer::Info(info) = &view.layer else { panic!("Song Info") };
+    assert_eq!(info.facts.len(), 19, "{code}: every fact");
+    let mut rig = Rig::new(800.0, 480.0);
+    let widest = |rig: &Rig, facts: &[(String, Fact)]| rig.measure(|ui| facts.iter().map(|(label, _)| studio::small_caps_width(ui, label)).fold(0.0, f32::max));
+    let column = widest(&rig, &info.facts).ceil().clamp(104.0, 160.0);
+    let x = 144.0 + column + 8.0;
+    if code == "pt" || code == "fr" {
+        assert!(column > 104.0, "{code}: the column wider than 104: {column}");
+    }
+
+    let shot = rig.rest(&view, away);
+    let frame = edges(120.0, 25.0, 680.0, 455.0);
+    assert!(shot.outlined(Stroke::new(1.0, pal.edge_strong)).contains(&frame), "{code}: Song Info's window");
+    let title = shot.texts().into_iter().find(|d| d.words == t!("gui.act.info") && d.font == strong(16.0)).expect("its title");
+    assert!(near(title.rect.min.x, 144.0) && Rangef::new(49.0, 69.0).contains(title.rect.center().y), "{code}: its title: {:?}", title.rect);
+    let spots = &shot.shown.spots;
+    for spot in [(edges(0.0, 0.0, 800.0, 480.0), Act::InfoClose), (frame, Act::Guard), (edges(634.0, 45.0, 662.0, 73.0), Act::InfoClose)] {
+        assert!(spots.contains(&spot), "{code}: {spot:?} in {spots:?}");
+    }
+    let texts = shot.texts();
+    let found = |words: &str, font: &FontId| texts.iter().find(|d| d.words == words && d.font == *font).cloned();
+    for (k, (label, fact)) in info.facts.iter().enumerate() {
+        let row = Rangef::new(89.0 + 18.0 * k as f32, 107.0 + 18.0 * k as f32);
+        let line = rig.baseline(row, body(13.0));
+        let caps = found(&label.to_uppercase(), &strong(studio::LABEL_SIZE)).unwrap_or_else(|| panic!("{code}: {label:?}'s label"));
+        assert!(caps.ink == pal.dim && near(caps.rect.min.x, 144.0) && caps.rect.max.x <= 144.0 + column + 0.01, "{code}: {label:?}'s label in its column: {caps:?}");
+        assert!((caps.baseline - line).abs() < 0.51, "{code}: {label:?}'s label on the row's baseline: {} for {line}", caps.baseline);
+        let (value, start) = match fact {
+            Fact::Words(words) => (found(words, &body(13.0)).map(|d| (d, pal.text)), x),
+            Fact::Figures(figures) => (found(figures, &mono(12.0)).map(|d| (d, pal.text)), x),
+            Fact::Path(_) => {
+                let cut = texts.iter().find(|d| d.words.ends_with("11 Mysterons.flac") && d.font == mono(12.0)).cloned();
+                (cut.map(|d| (d, pal.soft)), x)
+            }
+            Fact::Rating(_) => (found("4.5", &mono(12.0)).map(|d| (d, pal.gold)), x + 5.0 * 11.0 + 8.0),
+        };
+        let (value, ink) = value.unwrap_or_else(|| panic!("{code}: {label:?}'s value {fact:?}"));
+        assert_eq!(value.ink, ink, "{code}: {label:?}'s value's ink");
+        assert!(near(value.rect.min.x, start) && value.rect.max.x <= 656.01, "{code}: {label:?}'s value from {start}: {:?}", value.rect);
+        assert!(near(value.baseline, line), "{code}: {label:?}'s value on the row's baseline: {} for {line}", value.baseline);
+        if let Fact::Path(_) = fact {
+            assert!(value.words.starts_with('\u{2026}'), "{code}: the path cut from its left: {:?}", value.words);
+        }
+    }
+
+    // The stars, paint only.
+    let rated = info.facts.iter().position(|(_, fact)| matches!(fact, Fact::Rating(_))).expect("the rating");
+    let star = pos2(x + 11.0 * 2.0 + 5.5, 98.0 + 18.0 * rated as f32);
+    let shot = rig.rest(&view, star);
+    assert!(!shot.hand(), "{code}: no hand over the stars");
+    assert!(!shot.shown.spots.iter().any(|(_, act)| matches!(act, Act::Rate(_))), "{code}: no star listed");
+    let tap = rig.pass(&view, None, vec![button(star, true)]);
+    assert_eq!(tap.shown.presses, [(star, None)], "{code}: a press on them the frame's");
+    let _ = rig.pass(&view, None, vec![button(star, false)]);
+
+    // At the floor the facts scroll and no value moves.
+    let mut rig = Rig::new(800.0, 384.0);
+    if code == "es" || code == "ru" {
+        let (all, on_view) = (widest(&rig, &info.facts), widest(&rig, &info.facts[..14]));
+        assert!(all > on_view, "{code}: the widest label off view at the top: {all} over {on_view}");
+    }
+    for scroll in [0, 5] {
+        rig.info.scroll = scroll;
+        let shot = rig.rest(&view, away);
+        let texts = shot.texts();
+        let on_view = &info.facts[scroll..scroll + 14];
+        let values: Vec<&Drawn> = on_view
+            .iter()
+            .filter_map(|(_, fact)| match fact {
+                Fact::Words(words) => texts.iter().find(|d| d.words == *words && d.font == body(13.0)),
+                Fact::Figures(figures) => texts.iter().find(|d| d.words == *figures && d.font == mono(12.0)),
+                Fact::Path(_) => texts.iter().find(|d| d.words.ends_with("11 Mysterons.flac")),
+                Fact::Rating(_) => None,
+            })
+            .collect();
+        let rated = on_view.iter().filter(|(_, fact)| matches!(fact, Fact::Rating(_))).count();
+        assert_eq!(values.len(), 14 - rated, "{code}: scrolled {scroll}: the values on view but the rating's");
+        assert!(values.iter().all(|d| near(d.rect.min.x, x)), "{code}: scrolled {scroll}: every value from {x}: {values:?}");
+    }
 }
