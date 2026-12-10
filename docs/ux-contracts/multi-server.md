@@ -744,7 +744,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   and takes its press only where the cells' registry leaves row 0 to the
   strip, and under the open menu a press on it is the catcher's
   (mp3-player-screen.md's deviation of 2026-11-28 has the strip's whole
-  answer).
+  answer). *(2026-12-09: answered for the GUI's modals that dim the
+  window: in the window the strip lies under their scrim, the label with
+  it, and in either face it lights nothing there, library-shell.md
+  clauses 18–19. The open menu's half stands.)*
 - **2026-12-03 — The panel drawn by egui in the window (clause 34).** The
   rows of the 2026-09-20 entry are items of 48 points, as many as the
   cells show, and their covers egui's textures. The count gives way to

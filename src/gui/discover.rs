@@ -309,6 +309,8 @@ pub(crate) enum DiscAct {
     LinksRetry,
     LinksScroll(i32),
     LinksJump(usize),
+    /// A press off the list: it folds, the sheet stays (D-S3-38).
+    LinksFold,
     /// The Keep a copy modal's controls (clauses 106–110).
     Keep(KeepAct),
 }
@@ -2041,6 +2043,19 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
         || gui.app.keep.flow.is_some()
 }
 
+/// Whether one of the room's modals that dims the window is drawn: Based on
+/// (the bar's seeds) while the Library shows the room, as [`draw_modals`]
+/// draws it, and Keep a copy or the Copies list while the Library is up, as
+/// `keep_doors::draw_window` draws them. The tile's list and the window list
+/// hang from their controls and lay no scrim (Q-S3-3 b). [`modal_open`] has
+/// no room term: a modal left standing off its room is not drawn, and dims
+/// nothing (D-S3-3).
+pub(crate) fn dims(gui: &Gui) -> bool {
+    let library = gui.screen == Screen::Library;
+    (library && gui.active == super::DISCOVER_NAV && gui.discover.bar.seeds.is_some())
+        || (library && super::keep_doors::window_open(gui))
+}
+
 /// Everything hung over the room goes: the window's list, the seeds modal,
 /// the tile's list, the Keep a copy and Copies modals — a copy keeps
 /// running on the server.
@@ -2160,9 +2175,11 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         | DiscAct::CopiesTryAgain
         | DiscAct::CopiesScroll(_)
         | DiscAct::CopiesJump(_)) => super::keep::copies_act(gui, &act),
-        act @ (DiscAct::LinkOpen(_) | DiscAct::LinksRetry | DiscAct::LinksScroll(_) | DiscAct::LinksJump(_)) => {
-            super::keep::links_act(gui, &act)
-        }
+        act @ (DiscAct::LinkOpen(_)
+        | DiscAct::LinksRetry
+        | DiscAct::LinksScroll(_)
+        | DiscAct::LinksJump(_)
+        | DiscAct::LinksFold) => super::keep::links_act(gui, &act),
         DiscAct::Keep(act) => super::keep::act(gui, act),
     }
     true
@@ -4717,6 +4734,50 @@ mod tests {
     fn head_of(gui: &Gui, rows: &[String]) -> String {
         let content = gui.discover.content;
         rows[content.y as usize].chars().skip(content.x as usize).take(content.width as usize).collect::<String>().trim_end().to_string()
+    }
+
+    /// Under the window's list no tip of the room beneath ripens: the list hangs over the room
+    /// at rest, undimmed and dead (Q-S3-3 b), and the room's tips go with its light. The window
+    /// control registers its tip wherever the pointer is; clicked and left resting, its "The
+    /// plays your seeds come from" ripened over its own list and hid its first two windows.
+    /// What stands over the room registers its own tips after they are dropped: Based on's
+    /// [X] on a pin still ripens its tip.
+    #[test]
+    fn the_window_controls_tip_never_ripens_over_its_own_list() {
+        let _en = english();
+        // The tip that ripens with the pointer resting at `at`: the frame drawn, the dwell
+        // ticked and aged past the delay.
+        let ripe = |gui: &mut Gui, at: Position| {
+            gui.ui.pointer = Some(at);
+            draw(gui);
+            gui.ui.dwell_tick();
+            gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+            let tip = gui.ui.ripe_tooltip().map(|(_, text)| text.to_string());
+            gui.ui.dismiss_tooltip();
+            tip
+        };
+        // A tip's words before its key's tail, which goes with the key hints.
+        let head = |key: &str| t!(key).split(" \u{2014} ").next().unwrap_or_default().to_string();
+        let mut gui = answered_gui();
+        let rows = draw(&mut gui);
+        let window = at(&rows, "Last 30 days \u{25be}");
+        let tip = ripe(&mut gui, window);
+        let words = head("gui.discover.window_tip");
+        assert!(tip.as_deref().is_some_and(|tip| tip.starts_with(&words)), "with nothing up its tip ripens: {tip:?}");
+        gui.act(Act::Disc(DiscAct::Bar(BarAct::Window)));
+        assert!(draw(&mut gui).join("\n").contains("All time"), "its list hangs");
+        assert_eq!(gui.ui.hit(window), Some(Act::Disc(DiscAct::Bar(BarAct::MenuClose))), "a press there is the list's");
+        assert_eq!(ripe(&mut gui, window), None, "with its list hanging the control's tip never ripens");
+
+        let mut gui = answered_gui();
+        let track = crate::api::types::Track { filepath: "music/pin.mp3".into(), metadata: Default::default() };
+        gui.app.taste.pins.push(crate::tui::app::taste::TastePin { track });
+        gui.act(Act::Disc(DiscAct::Bar(BarAct::Seeds)));
+        draw(&mut gui);
+        let unpin = head("gui.discover.unpin_tip");
+        let found = gui.ui.tips.iter().find(|(_, text)| text.starts_with(&unpin)).cloned();
+        let (cell, words) = found.expect("the pin's [X] and its tip");
+        assert_eq!(ripe(&mut gui, Position { x: cell.x + 1, y: cell.y }), Some(words), "Based on's own tip ripens");
     }
 
     #[test]

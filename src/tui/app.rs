@@ -814,9 +814,10 @@ fn climb(retry: &mut HashMap<String, TunnelRetry>, name: String) {
 struct ArtOnView {
     wall: Vec<String>,
     queue: std::ops::Range<usize>,
-    /// The sheet reads its track's cover from the cache without a claim of
-    /// its own; kept here, a claim elsewhere cannot take it out from under
-    /// the open sheet (the review of performance audit #91).
+    /// The sheet reads its track's cover from the cache, claiming it only
+    /// where egui draws the sheet and nothing has yet; kept here, a claim
+    /// elsewhere cannot take it out from under the open sheet (the review
+    /// of performance audit #91).
     sheet: Option<String>,
 }
 

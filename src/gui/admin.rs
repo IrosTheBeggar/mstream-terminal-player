@@ -504,9 +504,10 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let by_egui = ByEgui::default();
     // Under egui's room's modal, the GUI's cells beside the room read as
     // under its scrim too; the GUI dims them last, over the pick banner.
+    // Under a GUI modal that dims the window the chrome's scrim alone does.
     #[cfg(feature = "window")]
     {
-        gui.admin.under_modal = if by_egui.room && modal { under_modal(&lay, log_on) } else { Vec::new() };
+        gui.admin.under_modal = beside_modal(gui, by_egui.room, modal, &lay, log_on);
     }
     let admin = &mut gui.admin;
     let mut drew_room = false;
@@ -581,6 +582,17 @@ fn under_modal(lay: &Layout, log_on: bool) -> Vec<Rect> {
     }
     cells.retain(|r| !r.is_empty());
     cells
+}
+
+/// The GUI's cells beside the room that read as under its modal's scrim
+/// this frame ([`under_modal`]): while egui draws the room (`by_egui`) and
+/// its modal is up, but none under a GUI modal that dims the window. The
+/// page stands down under that one, and the chrome's scrim is the only one
+/// over them (D-S3-34): dimmed for the room's as well, they read darker
+/// than the room beside them.
+#[cfg(feature = "window")]
+fn beside_modal(gui: &Gui, by_egui: bool, modal: bool, lay: &Layout, log_on: bool) -> Vec<Rect> {
+    if by_egui && modal && !gui.dims_the_window() { under_modal(lay, log_on) } else { Vec::new() }
 }
 
 /// The cells [`under_modal`] noted this frame dimmed as the room's modal's
@@ -1650,6 +1662,37 @@ mod tests {
         assert_eq!(buf[(0, 0)].bg, scrim(ground), "the ground under the scrim");
         assert_eq!((buf[(1, 0)].fg, buf[(1, 0)].symbol()), (scrim((122, 130, 160)), "│"), "the rule seen through it");
         assert_eq!(buf[(2, 0)].bg, ratatui::style::Color::Reset, "past the rect, as it was");
+    }
+
+    /// Under a GUI modal that dims the window, opened over a room's own
+    /// modal (the servers' form, which the strip's [+] opens, over the Users
+    /// room's add form), none of the GUI's cells beside the room is noted
+    /// for the room's scrim: the page stands down under the GUI's modal, and
+    /// the chrome's scrim is the only one over them (D-S3-34). Noted as well,
+    /// the room's first row and the gutter were dimmed twice and read darker
+    /// than the room beside them. Under the room's modal alone they are
+    /// noted as before, and with the room in cells never.
+    #[cfg(feature = "window")]
+    #[test]
+    fn under_a_gui_modal_that_dims_the_window_nothing_beside_the_room_is_dimmed_twice() {
+        let _en = english();
+        let mut gui = admin_gui();
+        gui.act(Act::Adm(AdmAct::Open(Hall::Room(RoomId::Users))));
+        render_at(&mut gui, 176, 46);
+        press(&mut gui, KeyCode::Char('a'));
+        render_at(&mut gui, 176, 46);
+        let modal = gui.admin.room.as_ref().is_some_and(|room| room.modal_up());
+        assert!(modal, "the Users room's add form is up");
+        let lay = layout(176, 46, gui.footer(), false, gui.admin.showing);
+        let noted = under_modal(&lay, true);
+        assert!(!noted.is_empty(), "the banner's row and the gutter");
+        assert_eq!(beside_modal(&gui, true, modal, &lay, true), noted, "under the room's modal alone, as before");
+        assert_eq!(beside_modal(&gui, false, modal, &lay, true), Vec::<Rect>::new(), "the room in cells: none");
+        gui.act(Act::SrvAdd);
+        render_at(&mut gui, 176, 46);
+        assert!(gui.dims_the_window(), "the servers' form is up");
+        assert!(gui.admin.room.as_ref().is_some_and(|room| room.modal_up()), "over the add form");
+        assert_eq!(beside_modal(&gui, true, modal, &lay, true), Vec::<Rect>::new(), "under the servers' form: none");
     }
 
     /// The ground the GUI paints, as the dimming reads it.

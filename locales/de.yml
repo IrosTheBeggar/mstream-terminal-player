@@ -2466,6 +2466,7 @@ gui:
     sheet: "↑ ↓ Zeilen · Enter wählen · ← → 1-5 bewerten · 0 löschen · Esc schließen"
     picker: "↑ ↓ Zeilen · Enter wählen · Esc zurück"
     info: "Esc schließen"
+    info_scroll: "↑ ↓ PgUp PgDn Home End blättern · Esc schließen"
     queue: "↑ ↓ Zeile · Enter Play · < > schieben · d löschen · C leeren · m Aktionen · i läuft · Esc zurück"
     files_stowed: "↓ Zeile wählen · h zurück · f filtern · Tab Warteschlange · Space Wiedergabe · q beenden"
     search_stowed: "↓ Zeile wählen · h zurück · ← → Klasse · t umschalten · / bearbeiten · q beenden"

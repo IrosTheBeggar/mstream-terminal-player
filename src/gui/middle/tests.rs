@@ -18,13 +18,20 @@ use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
 use crate::tui::worker::ApiCmd;
 
-/// Every part of the chrome egui's, the Library's frame among them, and the
-/// room inside it where it has a face of its own (Files on its own server).
-pub(crate) const FRAME: Faces = Faces { strip: true, bar: true, quick: true, middle: true, room: true };
+/// Every part of the chrome egui's, the Library's frame among them, the
+/// room inside it where it has a face of its own (Files on its own server),
+/// the scrim under a modal that dims the window, and the modal layer: the
+/// track sheet and its layers, and the empty queue's Recently played list.
+pub(crate) const FRAME: Faces =
+    Faces { strip: true, bar: true, quick: true, middle: true, room: true, scrim: true, layers: true };
 
 /// Every part of the chrome egui's but the Library's frame and its room,
 /// which the cells draw.
 pub(crate) const FRAME_CELLS: Faces = Faces { middle: false, room: false, ..FRAME };
+
+/// Every part of the chrome egui's but the modal layer, which the cells draw
+/// over it: the track sheet and its layers, and Recently played.
+pub(crate) const LAYERS_CELLS: Faces = Faces { layers: false, ..FRAME };
 
 /// The session's server in the queue's fixture.
 const HOST: &str = "http://host:3000";
@@ -663,11 +670,12 @@ fn recent_list(gui: &Gui) -> (usize, Rect) {
 
 /// The empty queue's Recently played list hangs under its chip, as the last
 /// pass drew it (a window draws none in a test: the chip is set by hand, its
-/// rows with a hint of two lines and of three): from the chip's last row, on
-/// the panel's columns and as wide as the cells hang it. Near the bar it
-/// hangs from higher up, over the openers, so it keeps room for five songs,
-/// or for all of them where there are fewer: at the floor the egui chip would
-/// leave it one, and on the third line's hint would hang it over the bar.
+/// rows with a hint of two lines and of three), where the cells draw the
+/// list: from the chip's last row, on the panel's columns and as wide as the
+/// cells hang it. Near the bar it hangs from higher up, over the openers, so
+/// it keeps room for five songs, or for all of them where there are fewer:
+/// at the floor the egui chip would leave it one, and on the third line's
+/// hint would hang it over the bar.
 #[test]
 fn the_recently_played_list_hangs_under_the_egui_chip_and_keeps_five_songs_at_the_floor() {
     let _en = in_locale("en");
@@ -690,6 +698,7 @@ fn the_recently_played_list_hangs_under_the_egui_chip_and_keeps_five_songs_at_th
     for (w, h, hints, chip, songs, first, shown) in cases {
         let what = format!("{w}×{h}, hints {hints}, a chip on {chip:?}, {songs} songs");
         let mut gui = openers_gui(songs);
+        gui.chrome.forced = Some(LAYERS_CELLS);
         gui.config.gui.key_hints = hints;
         gui.ui.key_hints = hints;
         draw_at(&mut gui, w, h);
@@ -739,9 +748,9 @@ fn the_recently_played_list_closes_where_no_chip_is_drawn() {
 }
 
 /// The frame lights only where the pointer stood as the Library drew, no
-/// popup of the chrome's is up and no modal: the cells' nav lights under the
-/// playlist and Sonic dialogs, which do not stash the pointer, and the frame
-/// does not.
+/// popup of the chrome's is up and no modal: the sheet and a Sonic dialog
+/// each stash the pointer for the screen beneath, as every modal that dims
+/// the window does (D-S3-39), and the frame is unlit under either.
 #[test]
 fn the_frame_lights_only_with_the_pointer_and_nothing_up_over_it() {
     let _en = in_locale("en");
@@ -762,6 +771,6 @@ fn the_frame_lights_only_with_the_pointer_and_nothing_up_over_it() {
 
     gui.sonic.menu = Some(SonicSide::Start);
     draw(&mut gui);
-    assert!(gui.middle.mark.as_ref().unwrap().pointer, "a Sonic dialog stashes none");
-    assert!(!lit(&gui, false), "and the frame is unlit under it all the same");
+    assert!(!gui.middle.mark.as_ref().unwrap().pointer, "a Sonic dialog stashes it too");
+    assert!(!lit(&gui, false), "and the frame is unlit under it");
 }

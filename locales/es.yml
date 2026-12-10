@@ -2466,6 +2466,7 @@ gui:
     sheet: "↑ ↓ filas · Intro elegir · ← → 1-5 valorar · 0 borrar · Esc cerrar"
     picker: "↑ ↓ filas · Intro elegir · Esc volver"
     info: "Esc cerrar"
+    info_scroll: "↑ ↓ PgUp PgDn Home End mover · Esc cerrar"
     queue: "↑ ↓ fila · Intro reproducir · < > mover · d quitar · C vaciar · m acciones · i actual · Esc atrás"
     files_stowed: "↓ elegir fila · h atrás · f filtrar · Tab cola · Space reproducir · q salir"
     search_stowed: "↓ elegir fila · h atrás · ← → clase · t alternar · / editar · q salir"

@@ -2466,6 +2466,7 @@ gui:
     sheet: "↑ ↓ wiersze · Enter wybór · ← → 1-5 ocena · 0 usuń ocenę · Esc zamknij"
     picker: "↑ ↓ wiersze · Enter wybór · Esc wstecz"
     info: "Esc zamknij"
+    info_scroll: "↑ ↓ PgUp PgDn Home End przewiń · Esc zamknij"
     queue: "↑ ↓ wiersz · Enter odtwórz · < > przesuń · d usuń · C wyczyść · m akcje · i bieżący · Esc wstecz"
     files_stowed: "↓ wybierz wiersz · h wstecz · f filtruj · Tab kolejka · Space odtwarzaj · q wyjdź"
     search_stowed: "↓ wybierz wiersz · h wstecz · ← → klasa · t przełącz · / edytuj · q wyjdź"
