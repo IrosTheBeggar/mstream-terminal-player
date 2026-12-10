@@ -2192,12 +2192,18 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     if inert {
         gui.ui.pointer = pointer;
     }
-    // Under a modal that dims the window only the modal's own tooltips
-    // ripen: every tip registered so far is the screen's beneath, and the
-    // dwell ripens the first one under the pointer (D-S3-39). So under the
-    // Recently played list egui draws, which dims nothing but stands over
-    // all the cells drew: a tip of theirs would ripen through it.
-    if gui.dims_the_window() || (gui.faces.layers && gui.faces.middle && gui.dj.recent.is_some()) {
+    // Under a modal that dims the window, and under the lists that hang and
+    // quick config over the Library (the stash above), only what stands
+    // over the screen ripens a tooltip: every tip registered so far is the
+    // screen's beneath, which draws dead, and the dwell ripens the first one
+    // under the pointer (D-S3-39; auto-dj clause 58). Each of them registers
+    // its own from here on. So under the Recently played list egui draws,
+    // which stands over all the cells drew: a tip of theirs would ripen
+    // through it.
+    if inert
+        || gui.dims_the_window()
+        || (gui.faces.layers && gui.faces.middle && gui.dj.recent.is_some())
+    {
         gui.ui.drop_tips();
     }
     // The modal layers begin here: what the cells register from now on
@@ -7939,6 +7945,48 @@ mod tests {
         gui.app.dj_chooser = Some(Default::default());
         assert!(!lit(&mut gui), "under the DJ's question it does not");
         assert_eq!(gui.ui.pointer, Some(tab), "the question gets the pointer back");
+    }
+
+    /// Under quick config and First song's list, which dim nothing, no tip
+    /// of the Library beneath ripens either (auto-dj clause 58): the stash
+    /// draws the room dead under them, and its tips go with its light. Skip
+    /// words' value, too long for its row, registers its tip wherever the
+    /// pointer is; resting on the row off each layer's window past the
+    /// dwell, it ripened under both, the bug the stash's own comment names.
+    #[test]
+    fn under_quick_config_and_first_songs_list_no_tip_beneath_ripens() {
+        let _en = crate::setup::tests::in_locale("en");
+        // The tip that ripens with the pointer resting at `at`: the frame
+        // drawn, the dwell ticked and aged past the delay.
+        let ripe = |gui: &mut Gui, at: Position| {
+            gui.ui.pointer = Some(at);
+            draw_buffer(gui);
+            gui.ui.dwell_tick();
+            gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+            let tip = gui.ui.ripe_tooltip().map(|(_, text)| text.to_string());
+            gui.ui.dismiss_tooltip();
+            tip
+        };
+        let layers = [
+            ("quick config", Act::DjQuick(dj::QuickAct::Toggle), Act::DjQuick(dj::QuickAct::Close)),
+            ("First song's list", Act::DjRowKey(dj::Row::FirstSong), Act::DjFirstClose),
+        ];
+        for (what, open, catcher) in layers {
+            let mut gui = six_tools_gui();
+            gui.active = DJ_NAV;
+            gui.app.dj.keyword_filter = true;
+            gui.app.dj.keywords = (0..12).map(|i| format!("keyword{i}")).collect();
+            draw_buffer(&mut gui);
+            let found = gui.ui.tips.iter().find(|(_, text)| text.starts_with("keyword0 \u{b7} ")).cloned();
+            let (row, words) = found.expect("Skip words' tip, its value cut");
+            let on = Position { x: row.x + 2, y: row.y };
+            assert_eq!(ripe(&mut gui, on), Some(words), "{what}: with nothing up the row's tip ripens");
+            let _ = gui.act(open);
+            assert!(dj::modal_open(&gui) && !gui.dims_the_window(), "{what} is up and dims nothing");
+            draw_buffer(&mut gui);
+            assert_eq!(gui.ui.hit(on), Some(catcher), "{what}: the probe is off its window");
+            assert_eq!(ripe(&mut gui, on), None, "{what}: under it the row's tip never ripens");
+        }
     }
 
     /// Which modals dim the window (ruling 2, D-S3-3): the track sheet, on
