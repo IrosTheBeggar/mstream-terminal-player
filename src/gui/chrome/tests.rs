@@ -1366,15 +1366,68 @@ fn what_a_pass_gave_is_put_on_the_gui_in_cells() {
 }
 
 /// A press on the empty queue's Recently played chip, as the pass drew it,
-/// opens the list, which the cells hang from it in the next frame where they
-/// draw it: from its last row on the panel's columns, or at the floor from
-/// higher up, so that it shows five songs in any language. It stands from
-/// frame to frame, the chip under it, and has every press while it does;
-/// once it is closed the chip's press is its own again.
+/// opens the list (D-S3-27, §6.9), in every language at 100×30, at the floor
+/// with the key hints off and on, and at 160×50. Where egui draws it, it
+/// hangs from the chip the same pass drew: from the chip's left to 8 points
+/// short of the window's right, from the chip's foot, or at the floor from
+/// as high as five songs need over the bar's top less 4, rising over the
+/// openers; as many songs as stand whole over that, five at least, each
+/// its 28-point entry with its press; and a pass over a window grown since
+/// the last one hangs it from the chip it drew, not the last pass's. Where
+/// the cells draw it, they hang it from the chip in the next frame: from
+/// its last row on the panel's columns, or at the floor from higher up,
+/// five songs on view. It stands from frame to frame, the chip under it,
+/// and has every press while it does; once it is closed the chip's press is
+/// its own again. A list a frame behind its chip, or one that shows fewer
+/// than five songs at the floor, fails here.
 #[test]
-fn the_recently_played_list_hangs_from_the_chip_the_pass_drew() {
+fn the_recently_played_list_hangs_from_the_chip_the_same_pass_drew() {
     let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
     let left = egui::PointerButton::Primary;
+    // The egui list's frame in a pass (listed after its catcher), its songs,
+    // and the chip the pass drew.
+    let hung = |out: &Out| -> (egui::Rect, usize, egui::Rect) {
+        let songs = out.spots.iter().filter(|(_, act)| matches!(act, Act::DjRecentPick(_))).count();
+        let catcher = out.spots.iter().position(|(_, act)| *act == Act::DjRecentClose).expect("the list's catcher");
+        let (frame, act) = out.spots[catcher + 1].clone();
+        assert_eq!(act, Act::Guard, "{locale}: the list's frame after its catcher: {:?}", out.spots);
+        (frame, songs, out.recent_chip.expect("the chip, this pass"))
+    };
+    // Open in egui at `stage`'s size, `hints` on or off.
+    let opened = |stage: &Stage, hints: bool| -> Gui {
+        let mut gui = openers_gui(20);
+        gui.config.gui.key_hints = hints;
+        gui.ui.key_hints = hints;
+        stage.turn(&mut gui, Vec::new());
+        let at = stage.pass(&gui, Vec::new()).recent_chip.unwrap_or_else(|| panic!("{locale}: the chip is drawn")).center();
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, Some(Act::DjRecentOpen))], "{locale}: a press on the chip, in egui");
+        stage.turn(&mut gui, Vec::new());
+        gui
+    };
+    for (w, h, hints) in [(100, 30, false), (100, 24, false), (100, 24, true), (160, 50, false)] {
+        let what = format!("{locale}, {w}×{h}, hints {hints}");
+        let stage = Stage::sized(w, h, 1.0);
+        let gui = opened(&stage, hints);
+        let (frame, songs, chip) = hung(&stage.pass(&gui, Vec::new()));
+        let bar_top = stage.cells.rect(Rect { x: 0, y: bar::top(stage.cells.grid, hints), width: 1, height: 1 }).min.y;
+        let floor = bar_top - 4.0;
+        let top = chip.max.y.min(floor - (5.0 * 28.0 + 4.0));
+        let at = egui::Rect::from_min_max(egui::pos2(chip.min.x, top), egui::pos2(f32::from(w) * 8.0 - 8.0, top + 28.0 * songs as f32 + 4.0));
+        assert_eq!(frame, at, "{what}: from the chip {chip:?}, or high enough for five, over the bar at {bar_top}");
+        assert_eq!(songs, studio::hung_fits(top, floor).min(20), "{what}: as many songs as stand whole");
+        assert!(songs >= 5, "{what}: five songs at least: {songs}");
+    }
+    // A window grown since the last pass: the list hangs from the chip this
+    // pass drew.
+    let (small, wide) = (Stage::new(), Stage::sized(160, 50, 1.0));
+    let mut gui = opened(&small, false);
+    let (_, _, was) = hung(&small.pass(&gui, Vec::new()));
+    draw_at(&mut gui, 160, 50);
+    let (frame, _, chip) = hung(&wide.pass(&gui, Vec::new()));
+    assert!(chip.min.x > was.min.x && frame.min.x == chip.min.x, "{locale}: from this pass's chip {chip:?}, not the last pass's {was:?}");
+
+    // Where the cells draw it.
     // The songs the list shows, and its box.
     let list = |gui: &Gui| -> (usize, Rect) {
         let songs = gui.ui.clicks_since(Mark::default()).iter().filter(|(_, act)| matches!(act, Act::DjRecentPick(_))).count();
@@ -4472,4 +4525,121 @@ fn a_press_off_the_links_list_folds_it_in_egui_too() {
     let (presses, ..) = stage.press(&mut gui, deezer, left);
     assert_eq!(presses, [(deezer, Some(Act::Disc(DiscAct::LinkOpen(2))))], "a press on Search Deezer");
     assert!(gui.actions.sheet.as_ref().is_some_and(|sheet| sheet.links), "a link opened, the list stays");
+}
+
+/// The empty queue with twenty songs played last at 100×30, every part of
+/// the chrome egui's, its Recently played list opened by a press on its
+/// chip, the chip the pass drew.
+fn recent_gui(stage: &Stage) -> (Gui, egui::Rect) {
+    let mut gui = openers_gui(20);
+    stage.turn(&mut gui, Vec::new());
+    let chip = stage.pass(&gui, Vec::new()).recent_chip.expect("the chip");
+    let _ = stage.press(&mut gui, chip.center(), egui::PointerButton::Primary);
+    assert_eq!(gui.dj.recent, Some(0), "the list opens");
+    (gui, chip)
+}
+
+/// A press anywhere off the Recently played list egui draws closes it,
+/// through the pass and the frame's duties, as the cells' catcher does: on
+/// the chip it hangs from, the strip, the room and the bar
+/// (`DjRecentClose`), nothing queued. A press on its frame off its songs,
+/// in the thumb's gutter, does nothing; one on a song picks it, the song's
+/// place in the list, and the list closes. ↑ ↓ and the wheel step its
+/// cursor, the list keeping it in sight, and the next pass fills the song
+/// it stands on in the accent: at 100×30, as many of the twenty as stand
+/// whole on view, the eleventh brought to the foot. A press beside the list that worked
+/// what lies under it, a song that picked another, or a cursor walked out
+/// of sight, fails here.
+#[test]
+fn a_press_off_recently_played_closes_it_and_on_a_song_picks_it() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let (probe, chip) = recent_gui(&stage);
+    let out = stage.pass(&probe, Vec::new());
+    let song = |out: &Out, index: usize| out.spots.iter().find(|(_, act)| *act == Act::DjRecentPick(index)).map(|(rect, _)| *rect);
+    // As many songs as stand whole from the chip's foot over the bar.
+    let floor = stage.cells.rect(Rect { x: 0, y: bar::top(stage.cells.grid, false), width: 1, height: 1 }).min.y - 4.0;
+    let n = studio::hung_fits(chip.max.y, floor);
+    assert!((5..20).contains(&n), "fewer than twenty songs on view, five at least: {n}");
+    let frame = egui::Rect::from_min_max(egui::pos2(chip.min.x, chip.max.y), egui::pos2(792.0, chip.max.y + 28.0 * n as f32 + 4.0));
+    assert!(out.spots.contains(&(frame, Act::Guard)), "{n} songs from the chip's foot: {:?}", out.spots);
+    for (what, at) in [("the chip", chip.center()), ("the strip", stage.at(50, 0)), ("the room", stage.at(30, 10)), ("the bar", stage.at(50, 27))] {
+        let (mut gui, _) = recent_gui(&stage);
+        let (presses, ..) = stage.press(&mut gui, at, left);
+        assert_eq!(presses, [(at, Some(Act::DjRecentClose))], "a press on {what}");
+        assert_eq!(gui.dj.recent, None, "{what}: the list closed");
+        assert!(gui.app.queue.items.is_empty(), "{what}: nothing queued");
+    }
+
+    // Its frame off its songs: the thumb's gutter.
+    let (mut gui, _) = recent_gui(&stage);
+    let gutter = egui::pos2(frame.max.x - 6.0, frame.min.y + 30.0);
+    assert!(!song(&out, 0).is_some_and(|rect| rect.contains(gutter)), "the gutter is no song's");
+    let (presses, ..) = stage.press(&mut gui, gutter, left);
+    assert_eq!(presses, [(gutter, None)], "a press on its frame");
+    assert_eq!(gui.dj.recent, Some(0), "the list stands");
+    // A song.
+    let at = song(&out, 2).expect("the third song").center();
+    let (presses, ..) = stage.press(&mut gui, at, left);
+    assert_eq!(presses, [(at, Some(Act::DjRecentPick(2)))], "a press on the third song");
+    assert_eq!(gui.dj.recent, None, "picked: the list closed");
+
+    // The keys and the wheel walk the cursor.
+    let (mut gui, _) = recent_gui(&stage);
+    let filled = |gui: &Gui| {
+        let (_, full) = stage.shot(gui, Vec::new(), false);
+        let fills = full.shapes.iter().filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(r) if r.fill == pal.accent && frame.contains_rect(r.rect) => Some(r.rect),
+            _ => None,
+        });
+        fills.collect::<Vec<_>>()
+    };
+    crate::gui::handle_key(&mut gui, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    stage.turn(&mut gui, Vec::new());
+    let out = stage.pass(&gui, Vec::new());
+    assert_eq!(gui.dj.recent, Some(1), "Down: the second song");
+    assert_eq!(filled(&gui), [song(&out, 1).expect("the second song on view")], "the second song filled");
+    gui.wheel(Position { x: 80, y: 18 }, 9);
+    assert_eq!(gui.dj.recent, Some(10), "the wheel walks the cursor");
+    stage.turn(&mut gui, Vec::new());
+    let out = stage.pass(&gui, Vec::new());
+    let on_view: Vec<usize> = (0..20).filter(|index| song(&out, *index).is_some()).collect();
+    assert_eq!(on_view, (11 - n..=10).collect::<Vec<_>>(), "the eleventh song brought into sight, at the foot");
+    assert_eq!(filled(&gui), [song(&out, 10).expect("the eleventh song")], "and filled");
+    crate::gui::handle_key(&mut gui, KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    assert_eq!(gui.dj.recent, Some(9), "Up: back a song");
+}
+
+/// Recently played lays no scrim (Q-S3-3 b), a guard: while egui's list
+/// hangs the pass paints no scrim and pushes no part of the whole window,
+/// the window beneath at rest; the chip it hangs from stands lit, its words
+/// in the accent's semibold, and takes no press of its own, its spot gone:
+/// a press on it is the list's catcher's, which closes the list. A scrim
+/// under a list that hangs, or a chip that opened it again, fails here.
+#[test]
+fn recently_played_lays_no_scrim_and_its_chip_stays_lit() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let stage = Stage::new();
+    let (mut gui, chip) = recent_gui(&stage);
+    stage.turn(&mut gui, Vec::new());
+    let (out, full) = stage.shot(&gui, Vec::new(), false);
+    assert!(scrim_shapes(&full).is_empty(), "no scrim under the list");
+    assert!(!out.parts.iter().any(|part| part.rect == stage.cells.points), "no part of the whole window: {:?}", out.parts);
+    let words = rust_i18n::t!("gui.dj.first_recent").to_string();
+    let lit = full.shapes.iter().any(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) => {
+            let format = &text.galley.job.sections[0].format;
+            text.galley.text() == words && format.font_id == studio::strong(13.0) && format.color == pal.accent
+        }
+        _ => false,
+    });
+    assert!(lit, "the chip lit: its words in the accent's semibold");
+    assert!(!out.spots.iter().any(|(_, act)| *act == Act::DjRecentOpen), "the chip lists no press of its own: {:?}", out.spots);
+    let at = chip.center();
+    let (presses, ..) = stage.press(&mut gui, at, egui::PointerButton::Primary);
+    assert_eq!(presses, [(at, Some(Act::DjRecentClose))], "a press on the chip is the list's catcher's");
+    assert_eq!(gui.dj.recent, None, "which closes it");
 }

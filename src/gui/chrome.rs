@@ -610,6 +610,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         let cx = dj::egui_view::RecentCx { cells, live: &layer, holes: &layer_holes, chip, bar_top, pal: &pal };
         let shown = dj::egui_view::show(ui, view, &cx);
         out.parts.extend(shown.part);
+        out.wake = out.wake.into_iter().chain(shown.wake).min();
         out.spots.extend(shown.spots);
         framed.extend(shown.presses);
     }
