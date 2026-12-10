@@ -76,6 +76,22 @@ play:
   skipping_why: "Piste illisible ignorée — %{what} : %{why}"
   skipping: "Piste illisible ignorée — %{what}"
 
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "connexion à %{server}…"
+  connected_one: "connecté à %{server} (%{count} bibliothèque)"
+  connected_few: "connecté à %{server} (%{count} bibliothèques)"
+  connected_many: "connecté à %{server} (%{count} bibliothèques)"
+  connected_other: "connecté à %{server} (%{count} bibliothèques)"
+  code_gone: "le code d'appairage du dernier serveur a disparu — collez-le à nouveau pour vous reconnecter"
+  need_password: "saisissez un mot de passe, ou videz l'utilisateur pour un serveur public"
+  expired: "session expirée — reconnectez-vous"
+  parked: "Connexion à %{server}…"
+  renewing: "Renouvellement de l'accès à %{server}…"
+  lost: "Connexion perdue — en pause. Reprend dès que vous êtes de nouveau en ligne."
+  back_online: "de nouveau en ligne — reprise"
+
 login_problem:
   username: "choisissez un nom d'utilisateur"
   password: "choisissez un mot de passe"

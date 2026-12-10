@@ -115,6 +115,34 @@ impl Tab {
     }
 }
 
+/// The plural form a count takes in the running locale, the suffix of a
+/// `_one` / `_few` / `_many` / `_other` family's key. Every family carries
+/// all four in every locale, so the form a language picks is always there.
+pub(crate) fn plural_form(count: u64) -> &'static str {
+    plural_form_in(count, &rust_i18n::locale())
+}
+
+/// [`plural_form`] in `lang`, passed rather than switched, so a test can
+/// read a count in every language while others read English. The CLDR
+/// rule by hand for the two languages here with more than one plural;
+/// Japanese and Chinese have none. Here rather than in the GUI, whose
+/// families read it too, because the App's own notes are built in the
+/// browser build as well.
+pub(crate) fn plural_form_in(count: u64, lang: &str) -> &'static str {
+    let few_many = |n: u64| (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100));
+    match &lang[..lang.len().min(2)] {
+        "pl" if count == 1 => "one",
+        "pl" if few_many(count) => "few",
+        "pl" => "many",
+        "ru" if count % 10 == 1 && count % 100 != 11 => "one",
+        "ru" if few_many(count) => "few",
+        "ru" => "many",
+        "ja" | "zh" => "other",
+        _ if count == 1 => "one",
+        _ => "other",
+    }
+}
+
 /// Seconds of blend as a person reads them: whole when whole, one decimal
 /// when the config was hand-written fractional.
 fn fmt_blend(seconds: f32) -> String {
@@ -5160,7 +5188,7 @@ impl App {
         self.probing = None;
         self.announced = None;
         let id = item.origin.server.clone();
-        self.info(format!("Connecting to {}…", crate::quickconnect::display_server(&id)));
+        self.info(t!("conn.parked", server = crate::quickconnect::display_server(&id)));
         self.tunnel_wait = Some(TunnelWait { index, id });
         // Whatever was on goes quiet until the tunnel answers.
         vec![Effect::Audio(AudioCmd::Stop)]
@@ -5211,7 +5239,7 @@ impl App {
                 state.last_ask = None;
                 let what = self.server_name_of(&pid);
                 self.tunnel_wait = Some(TunnelWait { index, id: pid });
-                self.info(format!("Renewing access to {what}…"));
+                self.info(t!("conn.renewing", server = what));
                 return vec![Effect::Audio(AudioCmd::Stop)];
             }
         }
@@ -5271,7 +5299,7 @@ impl App {
             let index = stall.index;
             self.stall = None;
             self.retries = 0;
-            self.info("back online — resuming");
+            self.info(t!("conn.back_online"));
             return self.play_index(index);
         }
         let Some(index) = self.probing.take() else {
@@ -5292,7 +5320,7 @@ impl App {
             server: server.to_string(),
             asked: crate::clock::Instant::now(),
         });
-        self.error("Lost the connection — paused. Resumes when you’re back online.");
+        self.error(t!("conn.lost"));
         vec![Effect::Audio(AudioCmd::Stop)]
     }
 

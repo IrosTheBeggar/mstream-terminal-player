@@ -76,6 +76,22 @@ play:
   skipping_why: "Pomijam utwór, którego nie da się odtworzyć — %{what}: %{why}"
   skipping: "Pomijam utwór, którego nie da się odtworzyć — %{what}"
 
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "łączenie z %{server}…"
+  connected_one: "połączono z %{server} (%{count} biblioteka)"
+  connected_few: "połączono z %{server} (%{count} biblioteki)"
+  connected_many: "połączono z %{server} (%{count} bibliotek)"
+  connected_other: "połączono z %{server} (%{count} biblioteki)"
+  code_gone: "kod parowania ostatniego serwera przepadł — wklej go ponownie, aby połączyć się znowu"
+  need_password: "podaj hasło albo wyczyść nazwę użytkownika dla serwera publicznego"
+  expired: "sesja wygasła — zaloguj się ponownie"
+  parked: "Łączenie z %{server}…"
+  renewing: "Odnawianie dostępu do %{server}…"
+  lost: "Utracono połączenie — wstrzymano. Odtwarzanie wznowi się po powrocie do sieci."
+  back_online: "znów w sieci — wznawiam"
+
 login_problem:
   username: "wybierz nazwę użytkownika"
   password: "wybierz hasło"

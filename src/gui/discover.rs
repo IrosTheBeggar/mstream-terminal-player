@@ -500,20 +500,10 @@ pub(crate) fn plural_form(count: u64) -> &'static str {
 }
 
 /// [`plural_form`] in `lang` — passed, never switched, so a test can lay a
-/// count out in every language while others read English.
+/// count out in every language while others read English. The App's rule,
+/// which its own notes read in the browser build too.
 pub(crate) fn plural_form_in(count: u64, lang: &str) -> &'static str {
-    let few_many = |n: u64| (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100));
-    match &lang[..lang.len().min(2)] {
-        "pl" if count == 1 => "one",
-        "pl" if few_many(count) => "few",
-        "pl" => "many",
-        "ru" if count % 10 == 1 && count % 100 != 11 => "one",
-        "ru" if few_many(count) => "few",
-        "ru" => "many",
-        "ja" | "zh" => "other",
-        _ if count == 1 => "one",
-        _ => "other",
-    }
+    crate::tui::app::plural_form_in(count, lang)
 }
 
 /// A `_*` family's words for `count` (the contract's Wording: `%{count}` is

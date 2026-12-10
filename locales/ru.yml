@@ -76,6 +76,22 @@ play:
   skipping_why: "Пропускаю трек, который не играет — %{what}: %{why}"
   skipping: "Пропускаю трек, который не играет — %{what}"
 
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "подключение к %{server}…"
+  connected_one: "подключено к %{server} (%{count} библиотека)"
+  connected_few: "подключено к %{server} (%{count} библиотеки)"
+  connected_many: "подключено к %{server} (%{count} библиотек)"
+  connected_other: "подключено к %{server} (%{count} библиотеки)"
+  code_gone: "код сопряжения последнего сервера утерян — вставьте его снова, чтобы переподключиться"
+  need_password: "введите пароль или очистите имя пользователя для публичного сервера"
+  expired: "сеанс истёк — войдите снова"
+  parked: "Подключение к %{server}…"
+  renewing: "Обновление доступа к %{server}…"
+  lost: "Соединение потеряно — пауза. Воспроизведение продолжится, когда вы снова будете в сети."
+  back_online: "снова в сети — продолжаю"
+
 login_problem:
   username: "укажите имя пользователя"
   password: "укажите пароль"

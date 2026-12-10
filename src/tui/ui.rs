@@ -3312,6 +3312,7 @@ mod tests {
 
     #[test]
     fn a_long_connect_message_wraps_instead_of_losing_its_ending() {
+        let _en = english();
         // The plaintext warning ends in the instruction, so a hard cut at the
         // terminal edge threw away the only actionable part of it.
         let mut app = App::new(None, None, None);
@@ -3336,6 +3337,7 @@ mod tests {
 
     #[test]
     fn a_remembered_tunnel_with_no_code_left_says_so_where_you_land() {
+        let _en = english();
         // Noticed during #62's smoke round: the error is set while deciding
         // there is nothing to dial, and what shows next is the method
         // chooser. If that screen didn't draw messages, the session would

@@ -420,10 +420,10 @@ already exists (`gui.srv.*`).
 | {n} songs added to queue | browserSongsAdded | — |
 | Resume queue on launch — Save the play queue and your place, and restore them when you reopen the app. | settingsResumeQueue / settingsResumeQueueSubtitle | — |
 | Skipping a track that won’t play. | *(no key — an English literal in the record)* | — |
-| Connecting to {server}… *(the row parked on a tunnel that is not up yet, clause 37)* | *(no key — the record parks silently and shows the strip)* | — |
-| Renewing access to {peer}… *(a direct peer refused its guest token; the parent re-mints, clause 27)* | *(no key — the record logs it)* | — |
+| Connecting to {server}… *(the row parked on a tunnel that is not up yet, clause 37)* | *(no key — the record parks silently and shows the strip)* | conn.parked |
+| Renewing access to {peer}… *(a direct peer refused its guest token; the parent re-mints, clause 27)* | *(no key — the record logs it)* | conn.renewing |
 | direct · via {parent} *(a peer reached over a tunnel of its own; the mark leads so a clipped row keeps it)* | *(no key — the record's strip follows the tunnel)* | gui.srv.direct |
-| Lost the connection — paused. Resumes when you’re back online. | *(no key)* | — |
+| Lost the connection — paused. Resumes when you’re back online. | *(no key)* | conn.lost |
 | Can't play these tracks — check the files or server. | *(no key)* | — |
 | The queue mixes songs from {count} servers ({names}). Sharing only works when every song comes from a single server. | shareMultiServerBody | (kept for a share feature) |
 | The server "{name}" is no longer in your server list. Re-add it to share its queue. | shareServerGoneBody | (kept for a share feature) |
@@ -434,6 +434,12 @@ New, written here (ten locales at implementation):
 |---|---|
 | Came with the installer | gui.srv.bundled |
 | This server was installed with the player, so it can't be removed from here. Other servers can be added and removed as usual. | gui.srv.bundled_note |
+| connected to {server} ({n} library / libraries) *(the ping's status line; the e2e legs gate on its "connected to")* | conn.connected_one / few / many / other |
+| connecting to {server}… *(a server found on this network, chosen)* | conn.connecting |
+| the pairing code for the last server is gone — paste it again to reconnect | conn.code_gone |
+| enter a password, or clear the username for a public server | conn.need_password |
+| session expired — sign in again | conn.expired |
+| back online — resuming | conn.back_online |
 
 ## Out of scope here
 
@@ -781,3 +787,15 @@ additions to drawn idioms. Revisit if discussion disagrees.
   where the title keeps two from `clear`: two would take the length off
   an album's head in English, Spanish and Portuguese. The order is the
   one the egui face's head gives way in (the Library port's D9, PR #100).
+- **2026-12-10 — The connection notes are in the locale** (Wording;
+  clauses 27 and 37). The ping's "connected to {server} ({n} libraries)"
+  read in English in every language, beside the locale's own words, in
+  both faces: the App built it with `format!` and made the English plural
+  by hand. It, the notes the connect flow says, and a held row's
+  Connecting, Renewing, Lost and back online are keys now, `conn.*`, with
+  the count a plural family read by the locale's rule (Polish and Russian
+  part 2, 5, 12, 21 and 22). The notes the servers room says in the same
+  words read its `gui.srv` keys. English is unchanged to the byte, so the
+  e2e legs' "connected to" still gates. Left in English: the reason a
+  row's server can't be reached (its tunnel still dialling, its tunnel
+  closed, no longer a saved server), said inside the skip line's `why`.
