@@ -5304,6 +5304,16 @@ pub(crate) fn within(rect: Rect, at: Pos2) -> bool {
     rect.min.x <= at.x && at.x < rect.max.x && rect.min.y <= at.y && at.y < rect.max.y
 }
 
+/// Whether the area `id` was laid out unseen in the last pass: egui's first
+/// pass of a new area only sizes it, and senses nothing of it, so in the
+/// pass after nothing of it is hovered yet, though its controls stood in
+/// that first pass and none of them comes up fresh ([`Gate::fresh`]). A
+/// face whose area that is owes the next pass at once, or a control that
+/// came up under a still pointer would stay dim until the hand moved.
+pub(crate) fn sized_unseen(ui: &Ui, id: Id) -> bool {
+    egui::AreaState::load(ui.ctx(), id).is_some_and(|state| !state.interactable)
+}
+
 /// Whether a press at `at` is `response`'s control's, by where the last pass
 /// laid the controls that sense the click: it is the last of its layer's
 /// there, and no higher layer (a popup) has one over it.

@@ -420,6 +420,9 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
     let screen = geom.screen;
     let id = Id::new("library-sheet");
     let ctx = ui.ctx().clone();
+    // The pass after the area's first, which only sized it, hovers nothing
+    // of it yet: the row under a still pointer lights from the next.
+    let unseen = studio::sized_unseen(ui, id);
     let area = egui::Area::new(id).order(Order::Foreground).fixed_pos(screen.min).constrain(false).fade_in(false);
     area.show(&ctx, |ui| {
         let whole = ui.clip_rect();
@@ -461,7 +464,7 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         }
         shown = run.shown;
         shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, run.taken);
-        if gate.fresh() {
+        if gate.fresh() || unseen {
             shown.wake = Some(Duration::ZERO);
         }
     });

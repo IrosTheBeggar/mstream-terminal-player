@@ -729,6 +729,30 @@ fn keep_a_copy_rests_in_the_accent_and_open_elsewhere_lights_while_its_list_hang
     assert_eq!(shot.text(&KeepCopy.label()).font, body(14.0), "Keep a copy… at rest under the pointer");
 }
 
+/// A row under a still pointer lights in the pass after the sheet's first
+/// two: egui's first pass of the sheet's area only sizes it, and in the
+/// pass after nothing of it is hovered yet, though its rows stood in the
+/// first and none of them comes up fresh. That pass owes the next at once,
+/// which raises the row and shows the hand, and owes nothing more. Owing
+/// none, the row stayed dim under the arrow until the hand moved.
+#[test]
+fn the_pass_after_the_sheets_first_owes_the_next_where_nothing_is_hovered_yet() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    // The sheet's area laid out by hand from its first pass on.
+    rig.sized = true;
+    let view = cassini();
+    let row = edges(160.0, 276.0, 640.0, 304.0);
+    let _ = rig.pass(&view, None, vec![moved(row.center())]);
+    let after = rig.pass(&view, None, Vec::new());
+    assert!(!after.hand() && !after.fills(pal.raised).iter().any(|(rect, _)| *rect == row), "nothing hovered yet");
+    assert_eq!(after.shown.wake, Some(Duration::ZERO), "the next pass owed at once");
+    let lit = rig.pass(&view, None, Vec::new());
+    assert!(lit.hand() && lit.fills(pal.raised).iter().any(|(rect, _)| *rect == row), "the row raised, with the hand");
+    assert_eq!(lit.shown.wake, None, "and nothing more owed");
+}
+
 /// The lead's form is the track sheet's look (D-S3-15), held in Peer recs
 /// under the band's row (D-S3-7, D-S3-14, §6.5): its top 4 points under the
 /// row's foot, whichever row the band stands on (row 6, a row lower under a

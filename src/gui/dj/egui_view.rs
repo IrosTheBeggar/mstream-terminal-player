@@ -88,6 +88,9 @@ pub(crate) fn show(ui: &mut Ui, view: &RecentView, cx: &RecentCx) -> RecentShown
     let frame = studio::hung_frame(pos2(cx.chip.min.x, top), (right - cx.chip.min.x).max(1.0), n);
     let id = Id::new("library-recent");
     let ctx = ui.ctx().clone();
+    // The pass after the area's first, which only sized it, hovers nothing
+    // of it yet: a song under a still pointer lights from the next.
+    let unseen = studio::sized_unseen(ui, id);
     let area = egui::Area::new(id).order(Order::Foreground).fixed_pos(screen.min).constrain(false).fade_in(false);
     area.show(&ctx, |ui| {
         let gate = Gate::of(ui, cx.live, true);
@@ -129,7 +132,7 @@ pub(crate) fn show(ui: &mut Ui, view: &RecentView, cx: &RecentCx) -> RecentShown
             }
         }
         shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, taken);
-        if gate.fresh() {
+        if gate.fresh() || unseen {
             shown.wake = Some(Duration::ZERO);
         }
     });
