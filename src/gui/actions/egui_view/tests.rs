@@ -1100,10 +1100,11 @@ fn new_playlist_stops_short_of_the_thumbs_gutter_while_the_names_overflow() {
 /// dim in the body at 14 from 228, wrapped on the names' room to two lines
 /// at most, each line on its own 28-point row by its capitals, the window a
 /// row taller where they wrap (144 points on one line, 172 on two). In
-/// every language each stands whole, Japanese's none yet on two lines; and
-/// words too long for two lines are cut on the second, never past the
-/// window. A state cut where its instruction starts, or a window that cuts
-/// its second line, fails here.
+/// every language each stands whole, Japanese's none yet on two lines where
+/// the face in use has its glyphs (with none, narrow boxes stand in for
+/// them, which fit one); and words too long for two lines are cut on the
+/// second, never past the window. A state cut where its instruction starts,
+/// or a window that cuts its second line, fails here.
 #[test]
 fn the_pickers_states_say_listing_failed_or_none_under_new() {
     let Some(code) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
@@ -1132,7 +1133,10 @@ fn the_pickers_states_say_listing_failed_or_none_under_new() {
         let said: String = lines.iter().map(|d| d.words.as_str()).collect();
         assert_eq!(bare(&said), bare(&words), "{code} {key}: whole");
         assert_eq!(window.height(), 88.0 + 28.0 * (1 + lines.len()) as f32, "{code} {key}: a row for each line");
-        if code == "ja" && key == "gui.act.no_playlists" {
+        // In a face with Japanese's glyphs its none yet outgrows one line;
+        // in one without, each falls back to a narrow box and it fits.
+        let glyphs = || rig.measure(|ui| ui.ctx().fonts_mut(|fonts| fonts.has_glyphs(&body(14.0), &words)));
+        if code == "ja" && key == "gui.act.no_playlists" && glyphs() {
             assert_eq!(lines.len(), 2, "ja's none yet wraps");
         }
     }
