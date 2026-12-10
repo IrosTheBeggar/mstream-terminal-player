@@ -10,6 +10,7 @@ use rust_i18n::t;
 
 use super::*;
 use crate::gui::actions::{RowView, SheetAction};
+use crate::kit::ListView;
 use crate::setup::tests::in_locale;
 
 /// A window of `w` by `h` points at 100 %, 8 by 16 points a cell.
@@ -244,6 +245,9 @@ struct Rig {
     live: Option<Vec<Rect>>,
     /// Peer recs' band row, in cells, where the windows are held under it.
     held: Option<ratatui::layout::Rect>,
+    /// The model's view over the picker's names, which the slot windows
+    /// (`ActionsUi.pick_view`).
+    pick: ListView,
     key_hints: bool,
     time: f64,
     /// The face's area has been laid out once: egui's first pass of a new
@@ -259,12 +263,14 @@ impl Rig {
             ctx
         };
         let cells = cells(w, h);
-        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, key_hints: false, time: 0.0, sized: false }
+        let pick = ListView::default();
+        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, pick, key_hints: false, time: 0.0, sized: false }
     }
 
     /// The next pass over `view`, the cover it names decoded as `art` or not
     /// yet, hearing `events`, laid out as the sheet's slot lays it out: from
-    /// the view's counts on the rig's cells, held under the rig's band row.
+    /// the view's counts on the rig's cells, held under the rig's band row,
+    /// the picker's names windowed by the rig's view over them.
     fn pass(&mut self, view: &SheetView, art: Option<&Art>, events: Vec<Event>) -> Shot {
         if !self.sized {
             self.sized = true;
@@ -272,7 +278,13 @@ impl Rig {
         }
         let counts = Counts::of(view, view.cursor.unwrap_or(0), None, self.held);
         let geom = geom(self.cells, &counts);
-        let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info: None, names: None, caret: None };
+        let names = match &view.layer {
+            Layer::Picker(PickerView { names: Names::Listed(names), naming: None, row, .. }) => {
+                Some(self.pick.window(names.len(), Some(row.saturating_sub(1)), geom.fit))
+            }
+            _ => None,
+        };
+        let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info: None, names, caret: None };
         let of = SheetViewOf { view: view.clone(), slot: &slot, links: None, art, composition: "", key_hints: self.key_hints };
         let live = self.live.clone().unwrap_or_else(|| vec![self.cells.points]);
         let pal = Pal::now();
@@ -322,7 +334,7 @@ fn near(a: f32, b: f32) -> bool {
 /// A sheet of `rows` rows, its cursor on the first, `layer` over it with `n`
 /// of its own.
 fn counts(rows: usize, layer: LayerKind, n: usize) -> Counts {
-    Counts { rows, cursor: 0, held: None, layer, n, links_row: None }
+    Counts { rows, cursor: 0, held: None, layer, n, links_row: None, state_lines: 1 }
 }
 
 fn edges(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
@@ -870,4 +882,174 @@ fn the_lead_forms_preview_get_it_and_job_words() {
     let shot = rig.rest(&view, away);
     let said: Vec<String> = shot.on(slot(&shot, 1)).into_iter().map(|d| d.words).collect();
     assert_eq!(said, [view.rows[1].words.clone(), view.rows[1].plugin.clone().unwrap_or_default()], "the list hangs: no job word");
+}
+
+/// A press of the primary button at `at`, or its release.
+fn button(at: Pos2, pressed: bool) -> Event {
+    Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+/// Cassini's sheet, its cursor on Add to playlist, the picker over it with
+/// `names`, its cursor on row `row` (New playlist is 0).
+fn picking(names: Names, row: usize) -> SheetView {
+    let picker = PickerView { row, names, naming: None, title: "Cassini VI".into() };
+    SheetView { cursor: Some(3), layer: Layer::Picker(picker), ..cassini() }
+}
+
+/// `n` playlists' names, in order.
+fn mixes(n: usize) -> Names {
+    Names::Listed((0..n).map(|k| format!("Mix {k:02}")).collect())
+}
+
+/// The picker over the sheet (D-S3-22, §6.6): at 800×480 with six names its
+/// window 192-608 by 98-382 on the kit's ground, its part pushed; its title
+/// "Add to playlist" in the 16-point semibold from 216 on 122-142; its close
+/// 562-590 by 118-146; New playlist on 162-190, the kit's plus centred on
+/// 234 and its word from 248, both in the accent, the keyboard's ring on it
+/// as the picker opens; the names under it from 190, 28 each, their words 12
+/// in at 14 in the text colour by their capitals on their rows, and no
+/// thumb. The pointer's name raised and semibold with the hand, its press
+/// adding to that name. With thirty names the window holds eleven (eight
+/// at the floor), the keys' cursor brought into view, and a thumb stands at
+/// the names' right, the names stopping 10 short of it: a press on its
+/// track brings the view there; held and moved it moves the view. A name
+/// past the frame, or a list that ends with no thumb, fails here.
+#[test]
+fn the_picker_leads_with_new_playlist_and_windows_its_names_from_the_cursor() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    // On the scrim, off every window.
+    let away = pos2(400.0, 20.0);
+    let view = picking(mixes(6), 0);
+    let shot = rig.rest(&view, away);
+    let frame = edges(192.0, 98.0, 608.0, 382.0);
+    assert!(shot.outlined(Stroke::new(1.0, pal.edge_strong)).contains(&frame), "the picker's window: {:?}", shot.outlined(Stroke::new(1.0, pal.edge_strong)));
+    assert!(shot.shown.parts.iter().any(|part| part.rect == studio::lifted_reach(frame)), "its part: {:?}", shot.shown.parts);
+    let title = shot.texts().into_iter().find(|d| d.words == "Add to playlist" && d.font == strong(16.0)).expect("its title");
+    assert!(near(title.rect.min.x, 216.0) && Rangef::new(122.0, 142.0).contains(title.rect.center().y), "its title on its row: {:?}", title.rect);
+    let spots = &shot.shown.spots;
+    let new = edges(216.0, 162.0, 584.0, 190.0);
+    for spot in [(edges(0.0, 0.0, 800.0, 480.0), Act::PickClose), (frame, Act::Guard), (edges(562.0, 118.0, 590.0, 146.0), Act::PickClose), (new, Act::PickNew)] {
+        assert!(spots.contains(&spot), "{spot:?} in {spots:?}");
+    }
+    assert!(shot.outlined(Stroke::new(1.0, pal.accent)).contains(&new), "the ring on New playlist as the picker opens");
+    let plus: Vec<Pos2> = shot.segments().into_iter().filter(|(at, ink)| *ink == pal.accent && new.contains(*at)).map(|(at, _)| at).collect();
+    assert!(plus.len() == 2 && plus.iter().all(|at| near(at.x, 234.0)), "the plus at 228-240: {plus:?}");
+    let word = shot.text("New playlist");
+    assert_eq!((word.font, word.ink), (strong(14.0), pal.accent), "New playlist on the cursor");
+    assert!(near(word.rect.min.x, 248.0), "8 after the plus: {:?}", word.rect);
+    let row = |k: usize| edges(216.0, 190.0 + 28.0 * k as f32, 584.0, 218.0 + 28.0 * k as f32);
+    for k in 0..6 {
+        let name = format!("Mix {k:02}");
+        let drawn = shot.text(&name);
+        assert_eq!((drawn.font.clone(), drawn.ink), (body(14.0), pal.text), "{name}");
+        assert!(near(drawn.rect.min.x, 228.0), "{name} 12 in: {:?}", drawn.rect);
+        let on = rig.baseline(row(k).y_range(), body(14.0));
+        assert!(near(drawn.baseline, on), "{name} by its capitals on its row: {} for {on}", drawn.baseline);
+        assert!(spots.contains(&(row(k), Act::PickPlaylist(name.clone()))), "{name}'s row: {spots:?}");
+    }
+    let thumbs = |shot: &Shot| {
+        let inks = [pal.dim.gamma_multiply(studio::THUMB_REST), pal.dim, pal.accent];
+        inks.into_iter().flat_map(|ink| shot.fills(ink)).map(|(rect, _)| rect).filter(|rect| near(rect.width(), studio::THUMB_W) && near(rect.max.x, 584.0)).collect::<Vec<_>>()
+    };
+    assert!(thumbs(&shot).is_empty(), "all six on view: no thumb");
+
+    let shot = rig.rest(&view, row(2).center());
+    let lit = shot.text("Mix 02");
+    assert_eq!((lit.font, lit.ink), (strong(14.0), pal.text), "the pointer's name in the semibold");
+    assert!(shot.fills(pal.raised).iter().any(|(rect, _)| *rect == row(2)) && shot.hand(), "raised, with the hand");
+    let at = row(2).center();
+    let shot = rig.pass(&view, None, vec![button(at, true)]);
+    assert_eq!(shot.shown.presses, [(at, Some(Act::PickPlaylist("Mix 02".into())))], "its press adds to it");
+    let _ = rig.pass(&view, None, vec![button(at, false)]);
+
+    for (h, fit) in [(480.0, 11), (384.0, 8)] {
+        let mut rig = Rig::new(800.0, h);
+        let shot = rig.rest(&picking(mixes(30), 0), away);
+        let names = shot.texts().into_iter().filter(|d| d.words.starts_with("Mix ")).count();
+        assert_eq!(names, fit, "thirty names at 800×{h}");
+        assert_eq!(thumbs(&shot).len(), 1, "a thumb at 800×{h}");
+    }
+    let mut rig = Rig::new(800.0, 480.0);
+    let top = 28.0 + 24.0 + 40.0 + 28.0;
+    let named = |k: usize| edges(216.0, top + 28.0 * k as f32, 574.0, top + 28.0 * (k + 1) as f32);
+    let view = picking(mixes(30), 20);
+    rig.pick.reveal = true;
+    let shot = rig.rest(&view, away);
+    assert_eq!(rig.pick.scroll, 9, "the keys' cursor, Mix 19, brought into view at its foot");
+    assert!(shot.outlined(Stroke::new(1.0, pal.accent)).contains(&named(10)), "ringed on the last row on view");
+    assert!(shot.shown.spots.contains(&(named(10), Act::PickPlaylist("Mix 19".into()))), "the names 10 short of the thumb");
+    let thumb = thumbs(&shot);
+    assert_eq!(thumb.len(), 1, "the thumb");
+    assert!(near(thumb[0].min.x, 578.0) && thumb[0].min.y > top && thumb[0].max.y < top + 28.0 * 11.0, "beside the names, from the view's place: {thumb:?}");
+
+    let track = pos2(581.0, top + 4.0);
+    let _ = rig.rest(&view, track);
+    let shot = rig.pass(&view, None, vec![button(track, true)]);
+    assert_eq!(shot.shown.presses, [(track, Some(Act::ScrollTo(List::Picker, 0)))], "a press on its track brings the view there");
+    rig.pick.scroll = 0;
+    let _ = rig.pass(&view, None, vec![button(track, false)]);
+    let shot = rig.rest(&view, track);
+    let grip = thumbs(&shot)[0].center();
+    let _ = rig.rest(&view, grip);
+    let shot = rig.pass(&view, None, vec![button(grip, true)]);
+    assert!(shot.shown.plain.is_empty(), "a press on the thumb takes hold of it");
+    let shot = rig.pass(&view, None, vec![moved(grip + vec2(0.0, 120.0))]);
+    let first = match shot.shown.plain.as_slice() {
+        [Act::ScrollTo(List::Picker, first)] => *first,
+        other => panic!("held and moved, the view moves: {other:?}"),
+    };
+    assert!(first > 0, "down the names: {first}");
+    let _ = rig.pass(&view, None, vec![button(grip + vec2(0.0, 120.0), false)]);
+}
+
+/// The picker says why it lists no names under New playlist (D-S3-22,
+/// B12): "listing…" while they are asked for, the failure, or none yet,
+/// dim in the body at 14 from 228, wrapped on the names' room to two lines
+/// at most, each line on its own 28-point row by its capitals, the window a
+/// row taller where they wrap (144 points on one line, 172 on two). In
+/// every language each stands whole, Japanese's none yet on two lines; and
+/// words too long for two lines are cut on the second, never past the
+/// window. A state cut where its instruction starts, or a window that cuts
+/// its second line, fails here.
+#[test]
+fn the_pickers_states_say_listing_failed_or_none_under_new() {
+    let Some(code) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    for (names, key) in [(Names::Listing, "busy.listing"), (Names::Failed, "gui.act.playlists_failed"), (mixes(0), "gui.act.no_playlists")] {
+        let words = t!(key).to_string();
+        let shot = rig.pass(&picking(names, 0), None, Vec::new());
+        let frames = shot.outlined(Stroke::new(1.0, pal.edge_strong));
+        let window = frames.iter().copied().find(|frame| near(frame.width(), 416.0)).unwrap_or_else(|| panic!("{code} {key}: the picker: {frames:?}"));
+        let below = window.min.y + 24.0 + 40.0 + 28.0;
+        let lines: Vec<Drawn> = shot.texts().into_iter().filter(|d| d.ink == pal.dim && d.font == body(14.0)).collect();
+        assert!((1..=2).contains(&lines.len()), "{code} {key}: {lines:?}");
+        for (k, line) in lines.iter().enumerate() {
+            let row = Rangef::new(below + 28.0 * k as f32, below + 28.0 * (k + 1) as f32);
+            assert!(near(line.rect.min.x, 228.0) && line.rect.max.x <= 584.01 && !line.cut, "{code} {key}: line {k} in the room: {line:?}");
+            // A line of kana or hanzi stands on its own face's baseline.
+            if line.words.chars().any(|c| c.is_alphabetic() && u32::from(c) < 0x2e80) {
+                let on = rig.baseline(row, body(14.0));
+                assert!(near(line.baseline, on), "{code} {key}: line {k} by its capitals on {row:?}: {} for {on}", line.baseline);
+            } else {
+                assert!(row.contains(line.rect.center().y), "{code} {key}: line {k} on {row:?}: {line:?}");
+            }
+        }
+        let said: String = lines.iter().map(|d| d.words.as_str()).collect();
+        assert_eq!(bare(&said), bare(&words), "{code} {key}: whole");
+        assert_eq!(window.height(), 88.0 + 28.0 * (1 + lines.len()) as f32, "{code} {key}: a row for each line");
+        if code == "ja" && key == "gui.act.no_playlists" {
+            assert_eq!(lines.len(), 2, "ja's none yet wraps");
+        }
+    }
+    if code == "en" {
+        let window = geom(cells(800.0, 480.0), &counts(5, LayerKind::Picker, 0)).layer.expect("the picker's window");
+        let long = "No playlists yet, and none on the way: New playlist creates one. ".repeat(4);
+        let lines = rig.measure(|ui| state_lines(ui, &long, window));
+        assert!(lines.len() == 2 && lines[1].ends_with('\u{2026}'), "too long for two lines: the second cut: {lines:?}");
+        assert!(lines.iter().all(|line| rig.width(line, body(14.0)) <= 584.0 - 228.0 + 0.01), "each inside the room: {lines:?}");
+    }
 }

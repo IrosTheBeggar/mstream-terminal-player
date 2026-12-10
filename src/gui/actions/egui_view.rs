@@ -20,9 +20,11 @@
 //! byline and the spec beside it), its badge row with the stars, its rows,
 //! and a lead's form with its clip's mark, Get it's plug-in and its job.
 //! Every window stands centred on the window, or in Peer recs held under
-//! the band's row so a clip never plays out of its sight. The layers are
-//! still to draw. A press off the window closes whatever stands on top,
-//! and the window keeps the cells' sheet (`chrome::LAYERS_ON`).
+//! the band's row so a clip never plays out of its sight. The picker stands
+//! over the sheet, the sheet at rest under it; the picker's New playlist
+//! field, Song Info and Open elsewhere's list are still to draw, a press
+//! off the sheet closing whichever of them stands. The window keeps the
+//! cells' sheet (`chrome::LAYERS_ON`).
 
 use std::time::Duration;
 
@@ -30,13 +32,13 @@ use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align, Align2, Color32, FontId, Id, Order, PointerButton, Pos2, Rangef, Rect, Response, Ui, Vec2, pos2, vec2};
 use rust_i18n::t;
 
-use super::{Badge, Badges, Clip, Head, Layer, RowTone, SheetSlot, SheetView};
+use super::{Badge, Badges, Clip, Head, Layer, Names, PickerView, RowTone, SheetSlot, SheetView};
 use crate::api::types::JobMark;
 use crate::gui::discover::DiscAct;
 use crate::gui::keep::LinksView;
 use crate::gui::window::panel::{Cells, Part};
-use crate::gui::window::studio::{self, Gate, Mark, Pal, Tip, Window, body, mono, strong};
-use crate::gui::{Act, cover, middle};
+use crate::gui::window::studio::{self, Gate, Icon, Mark, Pal, Tip, Window, body, mono, strong};
+use crate::gui::{Act, List, cover, middle};
 use crate::tui::art::Art;
 
 /// The track sheet's width, its head (the cover's height), its badge row,
@@ -106,6 +108,12 @@ const MARK_GAP: f32 = 8.0;
 const SMALL: f32 = 12.5;
 const PLUGIN_GAP: f32 = 16.0;
 const PLUGIN_SHORT: f32 = 8.0;
+/// The picker (SheetLayers.dc.html:250-251): New playlist led by the kit's
+/// 12-point plus, its word 8 after it; why there are no names, on two
+/// lines at most.
+const PLUS: f32 = 12.0;
+const PLUS_GAP: f32 = 8.0;
+const STATE_LINES: usize = 2;
 
 /// What the sheet's face is handed besides the view.
 pub(crate) struct SheetCx<'a> {
@@ -263,6 +271,11 @@ pub(crate) struct Counts {
     pub layer: LayerKind,
     pub n: usize,
     pub links_row: Option<usize>,
+    /// The lines the picker says why it lists no names on: one, or two
+    /// where its words wrap (D-S3-22). Only a face can measure them: a
+    /// slot's counts say one, and the slot windows no names while there
+    /// are none.
+    pub state_lines: usize,
 }
 
 impl Counts {
@@ -283,7 +296,7 @@ impl Counts {
         };
         // The row the list hangs from wears its own tone while it does.
         let links_row = view.rows.iter().position(|row| row.tone == RowTone::Lit).filter(|_| layer == LayerKind::Links);
-        Counts { rows: view.rows.len(), cursor, held, layer, n, links_row }
+        Counts { rows: view.rows.len(), cursor, held, layer, n, links_row, state_lines: 1 }
     }
 }
 
@@ -314,10 +327,11 @@ pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
     let rows = Rect::from_min_size(pos2(inner.min.x, badges.max.y + GAP), vec2(inner.width(), ROW_H * rows_fit as f32));
     let (layer, fit, field) = match counts.layer {
         LayerKind::Picker => {
-            // New playlist's row, then the names, or the row that says why
+            // New playlist's row, then the names, or the lines that say why
             // there are none.
             let fit = counts.n.min(fits(LAYER_BASE, ROW_H).saturating_sub(1));
-            (Some(place(PICKER_W, LAYER_BASE + ROW_H * (1 + fit.max(1)) as f32)), fit, None)
+            let below = if counts.n == 0 { counts.state_lines.clamp(1, STATE_LINES) } else { fit.max(1) };
+            (Some(place(PICKER_W, LAYER_BASE + ROW_H * (1 + below) as f32)), fit, None)
         }
         LayerKind::Naming => {
             let window = place(PICKER_W, NAMING_H);
@@ -341,24 +355,38 @@ pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
 }
 
 /// The sheet and whatever stands over it, in one area over the whole
-/// window, its paint in front of the chrome's other parts and its popups.
-/// For now the sheet's window: its catcher, which closes whatever stands on
-/// top (the picker, Song Info, Open elsewhere's list, else the sheet), its
-/// frame, which takes a press and does nothing, its ground, its head, its
-/// close, its badge row and its rows, all painted through a clip of its
-/// part, cut round what the cells stacked over the layer and the rows the
-/// scrim spares. While a layer stands over it the sheet rests: nothing of
-/// it lights, shows the hand, hangs a tooltip or takes a press, the
-/// catcher closing the layer on a press anywhere, as the cells' catcher of
-/// each layer covers the sheet; the keyboard's ring stays where it stood.
+/// window, its paint in front of the chrome's other parts and its popups,
+/// drawn bottom to top. First the sheet's window: its catcher, which closes
+/// whatever stands on top (the picker, Song Info, Open elsewhere's list,
+/// else the sheet), its frame, which takes a press and does nothing, its
+/// ground, its head, its close, its badge row and its rows, all painted
+/// through a clip of its part, cut round what the cells stacked over the
+/// layer and the rows the scrim spares. While a layer stands over it the
+/// sheet rests: nothing of it lights, shows the hand, hangs a tooltip or
+/// takes a press, and the keyboard's ring stays on the row that opened the
+/// layer (D-S3-11). Then the picker, laid the same way over the whole
+/// window, its catcher made after the sheet's and so taking every press off
+/// the picker ([`picker_layer`]); where a layer's face is still to draw, the
+/// sheet's catcher closes it.
 pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown {
     let mut shown = SheetShown::default();
-    let geom = geom(cx.cells, &view.slot.counts);
+    // The picker grows a row where why it lists no names wraps, which only
+    // the face can measure.
+    let mut counts = view.slot.counts.clone();
+    if let Layer::Picker(picker) = &view.view.layer
+        && picker.naming.is_none()
+        && let Some(words) = said(&picker.names)
+        && let Some(window) = geom(cx.cells, &counts).layer
+    {
+        counts.state_lines = state_lines(ui, &words, window).len();
+    }
+    let geom = geom(cx.cells, &counts);
     let screen = geom.screen;
     let id = Id::new("library-sheet");
     let ctx = ui.ctx().clone();
     let area = egui::Area::new(id).order(Order::Foreground).fixed_pos(screen.min).constrain(false).fade_in(false);
     area.show(&ctx, |ui| {
+        let whole = ui.clip_rect();
         let gate = Gate::of(ui, cx.live, true);
         let rests = view.view.layer != Layer::None;
         let still = Gate::of(ui, &[], false);
@@ -383,6 +411,12 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         let starred = view.view.badges.rating.map(|rating| stars(ui, own, geom.badges, rating, cx, &mut run));
         badges(ui, geom.badges, starred, &view.view.badges, view.view.lead, cx.pal);
         rows(ui, own, &geom, &view.view, cx.pal, &mut run);
+        // A layer's catcher covers the whole window: laid with the area's
+        // clip, not the sheet's part, which would cut it to the part.
+        ui.set_clip_rect(whole);
+        if let Layer::Picker(picker) = &view.view.layer {
+            picker_layer(ui, &gate, &geom, picker, view, cx, &mut run);
+        }
         shown = run.shown;
         shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, run.taken);
         if gate.fresh() {
@@ -390,6 +424,114 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         }
     });
     shown
+}
+
+/// The add-to-playlist picker over the sheet (D-S3-22, §6.6), its window
+/// laid as the sheet's is: its catcher over the whole window, which closes
+/// the picker alone, the sheet staying (ruling 4), with the hand; its
+/// frame, which takes a press and does nothing; its ground. Then, through a
+/// clip of its part, its title ("Add to playlist", or "New playlist" while a
+/// name is typed) and its close; under them New playlist, led by the kit's
+/// plus, both in the accent, and the names on view by the model's window
+/// over them, in the text colour, each cut with an ellipsis 12 short of its
+/// row's end; the keyboard's cursor ringed, the pointer's row raised, both
+/// in the semibold. With no names listed, why (listing, a failure, none
+/// yet), dim, wrapped on the names' room to two lines at most, each on its
+/// own row. While the names outgrow the window a thumb stands at their
+/// right, the names stopping short of it: a press on its track brings the
+/// view there, and held it moves the view with the hand. A name's id is its
+/// place and its name, so a press on a place whose name changed since the
+/// pass the hand saw takes nothing. The New playlist form's field is still
+/// to draw.
+fn picker_layer(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, picker: &PickerView, view: &SheetViewOf, cx: &SheetCx, run: &mut Run) {
+    let Some(window) = geom.layer else { return };
+    let (id, screen, pal) = (Id::new("library-sheet-picker"), geom.screen, cx.pal);
+    let laid = studio::lay(ui, gate, id, screen, window, true, pal);
+    let part = window.part(screen);
+    ui.set_clip_rect(part);
+    run.shown.parts.push(Part { rect: part, holes: cx.holes.to_vec() });
+    run.shown.spots.push((screen, Act::PickClose));
+    run.shown.spots.push((window.frame, Act::Guard));
+    run.taken.extend(laid.scrim.map(|at| (at, Act::PickClose)));
+    let title = if picker.naming.is_some() { t!("gui.pl.new") } else { t!("gui.act.add_playlist") };
+    let top = studio::window_title(ui, window, &title, pal);
+    let (pressed, tip, rect) = studio::close(ui, gate, id, window, view.key_hints, cx.since_key, pal);
+    run.shown.spots.push((rect, Act::PickClose));
+    run.taken.extend(pressed.map(|at| (at, Act::PickClose)));
+    run.shown.tip(tip);
+    if picker.naming.is_some() {
+        return;
+    }
+
+    let inner = window.inner;
+    let new = Rect::from_min_size(pos2(inner.min.x, top), vec2(inner.width(), ROW_H));
+    let response = gate.sense(ui, new, id.with("new"));
+    let (on, hot) = (picker.row == 0, gate.hot(response.as_ref()));
+    studio::list_row_look(ui, new, on, hot, pal);
+    let font = if on || hot { strong(ROW_WORDS) } else { body(ROW_WORDS) };
+    let mid = studio::caps_mid(ui, new.y_range(), &font);
+    studio::icon(ui, pos2(new.min.x + ROW_IN + PLUS / 2.0, studio::led_mid(ui, mid, &font, true)), Icon::Add, pal.accent);
+    let x = new.min.x + ROW_IN + PLUS + PLUS_GAP;
+    studio::text(ui, pos2(x, mid), &t!("gui.pl.new"), font, pal.accent, (new.max.x - ROW_IN - x).floor().max(1.0), Align2::LEFT_CENTER);
+    run.control(ui, gate, new, response.as_ref(), Act::PickNew);
+
+    let below = new.max.y;
+    let x = inner.min.x + ROW_IN;
+    if let Some(words) = said(&picker.names) {
+        let font = body(ROW_WORDS);
+        for (k, line) in state_lines(ui, &words, window).iter().enumerate() {
+            let row = Rangef::new(below + ROW_H * k as f32, below + ROW_H * (k + 1) as f32);
+            studio::text(ui, pos2(x, studio::caps_mid(ui, row, &font)), line, font.clone(), pal.dim, state_room(window), Align2::LEFT_CENTER);
+        }
+        return;
+    }
+    let Names::Listed(names) = &picker.names else { return };
+    // The model's window, kept to the rows this pass's window holds.
+    let (first, visible) = view.slot.names.unwrap_or((0, 0));
+    let visible = visible.min(geom.fit).min(names.len().saturating_sub(first));
+    let overflows = visible < names.len();
+    let right = if overflows { inner.max.x - studio::BAR_ROOM } else { inner.max.x };
+    for (k, (index, name)) in names.iter().enumerate().skip(first).take(visible).enumerate() {
+        let rect = Rect::from_min_max(pos2(inner.min.x, below + ROW_H * k as f32), pos2(right, below + ROW_H * (k + 1) as f32));
+        let response = gate.sense(ui, rect, id.with(("name", k, name.as_str())));
+        let (on, hot) = (picker.row == index + 1, gate.hot(response.as_ref()));
+        studio::list_row_look(ui, rect, on, hot, pal);
+        let font = if on || hot { strong(ROW_WORDS) } else { body(ROW_WORDS) };
+        let at = pos2(x, studio::caps_mid(ui, rect.y_range(), &font));
+        studio::text(ui, at, &studio::one_line(name), font, pal.text, (rect.max.x - ROW_IN - x).floor().max(1.0), Align2::LEFT_CENTER);
+        run.control(ui, gate, rect, response.as_ref(), Act::PickPlaylist(name.clone()));
+    }
+    if overflows {
+        let track = Rect::from_min_max(pos2(inner.max.x - studio::THUMB_W, below), pos2(inner.max.x, below + ROW_H * visible as f32));
+        let thumb = studio::live_thumb(ui, id.with("thumb"), track, names.len(), visible, first, gate, pal);
+        run.taken.extend(thumb.jump.map(|(at, first)| (at, Act::ScrollTo(List::Picker, first))));
+        run.shown.plain.extend(thumb.drag.map(|first| Act::ScrollTo(List::Picker, first)));
+    }
+}
+
+/// Why the picker lists no names: still listing them, a failure, or none
+/// yet. None while it lists some.
+fn said(names: &Names) -> Option<String> {
+    match names {
+        Names::Listing => Some(t!("busy.listing").to_string()),
+        Names::Failed => Some(t!("gui.act.playlists_failed").to_string()),
+        Names::Listed(names) if names.is_empty() => Some(t!("gui.act.no_playlists").to_string()),
+        Names::Listed(_) => None,
+    }
+}
+
+/// The picker's `words` in `window` as they wrap on the names' room: two
+/// lines at most, the second cut with an ellipsis where they still run on
+/// (D-S3-22), so an instruction past one line is not cut where it starts.
+fn state_lines(ui: &Ui, words: &str, window: Window) -> Vec<String> {
+    let wrap = TextWrapping { max_width: state_room(window), max_rows: STATE_LINES, break_anywhere: false, overflow_character: Some('\u{2026}') };
+    laid_lines(ui, words, body(ROW_WORDS), wrap)
+}
+
+/// The names' room in a picker's `window`: from their words, 12 in, to its
+/// right.
+fn state_room(window: Window) -> f32 {
+    (window.inner.width() - ROW_IN).floor().max(1.0)
 }
 
 /// The rating's five stars at the badge row's left (D-S3-19), on your own

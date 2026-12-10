@@ -3813,7 +3813,8 @@ fn every_window_in_peer_recs_stands_under_its_band_row() {
     let band = |y: u16| Rect::new(17, y, 80, 1);
     let edges = |x0: f32, y0: f32, x1: f32, y1: f32| egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
     let laid = |h: u16, y: u16, rows: usize, layer: LayerKind, n: usize| {
-        geom(Cells::opening(Rect::new(0, 0, 100, h)), &Counts { rows, cursor: 0, held: Some(band(y)), layer, n, links_row: None })
+        let counts = Counts { rows, cursor: 0, held: Some(band(y)), layer, n, links_row: None, state_lines: 1 };
+        geom(Cells::opening(Rect::new(0, 0, 100, h)), &counts)
     };
     for (h, y, rows, frame, on_view) in [(30, 6, 5, edges(136.0, 116.0, 664.0, 404.0), 5), (30, 6, 7, edges(136.0, 116.0, 664.0, 460.0), 7), (24, 5, 7, edges(136.0, 100.0, 664.0, 360.0), 4)] {
         let at = laid(h, y, rows, LayerKind::None, 0);
@@ -3884,4 +3885,80 @@ fn every_window_in_peer_recs_stands_under_its_band_row() {
             }
         }
     }
+}
+
+/// Under a layer the sheet rests (D-S3-11, B5): under the picker and under
+/// Song Info, the pointer on one of the sheet's rows beside the layer,
+/// nothing of the sheet is raised and the pass lists none of its controls,
+/// while the keyboard's ring and its semibold stay on the row that opened
+/// the layer, Add to playlist under the picker and Song Info under Song
+/// Info. A press on the sheet beside the picker closes the picker alone,
+/// through the pass and the frame's duties, the sheet staying (ruling 4).
+/// The sheet lighting under the picker, as the cells' sheet does, its ring
+/// dropped, or a press beside the picker taken by the sheet, fails here.
+#[test]
+fn under_a_layer_the_sheet_rests_and_a_press_off_the_layer_closes_it_alone() {
+    use crate::tui::app::PlaylistNames;
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let key = |gui: &mut Gui, code: KeyCode| {
+        crate::gui::handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+    };
+    let mut gui = frame_gui(3);
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    let rows = gui.actions.laid.as_ref().expect("the sheet's slot").geom.rows;
+    let row = |k: usize| egui::Rect::from_min_size(rows.min + egui::vec2(0.0, 28.0 * k as f32), egui::vec2(rows.width(), 28.0));
+    // The pointer on Remove from queue, the sheet's last row, beside the
+    // layer over it.
+    let at = egui::pos2(row(5).min.x + 6.0, row(5).max.y - 4.0);
+    // A pass with the pointer resting there: its shapes and what it lists.
+    let rest = |gui: &mut Gui| {
+        for _ in 0..2 {
+            stage.turn(gui, vec![egui::Event::PointerMoved(at)]);
+        }
+        draw(gui);
+        stage.shot(gui, Vec::new(), false)
+    };
+    let sheets = |act: &Act| matches!(act, Act::SheetVerb(_) | Act::Rate(_) | Act::SheetClose);
+    let at_rest = |gui: &mut Gui, opened: usize, words: &str, what: &str| {
+        let layer = gui.actions.laid.as_ref().and_then(|laid| laid.geom.layer);
+        assert!(layer.is_none_or(|layer| !layer.frame.contains(at)), "{what}: the pointer beside the layer");
+        let (out, full) = rest(gui);
+        let rects = |pick: &dyn Fn(&egui::epaint::RectShape) -> bool| {
+            full.shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Rect(r) if pick(r) => Some(r.rect),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        assert!(!rects(&|r| r.fill == pal.raised).contains(&row(5)), "{what}: the sheet's row unlit under the pointer");
+        assert!(rects(&|r| r.stroke == egui::Stroke::new(1.0, pal.accent)).contains(&row(opened)), "{what}: the ring kept on {words}");
+        let semibold = full.shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => text.galley.text() == words && text.galley.job.sections[0].format.font_id == studio::strong(14.0),
+            _ => false,
+        });
+        assert!(semibold, "{what}: {words} in the semibold");
+        assert!(!out.spots.iter().any(|(_, act)| sheets(act)), "{what}: none of the sheet's controls listed: {:?}", out.spots);
+    };
+
+    // The picker, opened by the keys on Add to playlist.
+    for _ in 0..3 {
+        key(&mut gui, KeyCode::Down);
+    }
+    key(&mut gui, KeyCode::Enter);
+    assert!(gui.actions.picker.is_some(), "the picker opens");
+    gui.app.playlist_names = PlaylistNames::Listed(vec!["Mix".into()]);
+    draw(&mut gui);
+    at_rest(&mut gui, 3, "Add to playlist", "under the picker");
+    let (presses, ..) = stage.press(&mut gui, at, left);
+    assert_eq!(presses, [(at, Some(Act::PickClose))], "a press beside the picker");
+    assert!(gui.actions.picker.is_none() && gui.actions.sheet.is_some(), "the picker closed, the sheet stays");
+
+    // Song Info, opened by the keys on its row.
+    key(&mut gui, KeyCode::Down);
+    key(&mut gui, KeyCode::Enter);
+    assert!(gui.actions.info, "Song Info opens");
+    at_rest(&mut gui, 4, "Song Info", "under Song Info");
 }

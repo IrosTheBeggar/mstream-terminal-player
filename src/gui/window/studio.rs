@@ -5776,7 +5776,6 @@ pub(crate) fn close(
 /// where it runs long, three lines at most), clear of the close at its
 /// right. Returns where the body starts: 20 points under the title, on a
 /// pixel.
-#[allow(dead_code)] // used from commit 22
 pub(crate) fn window_title(ui: &Ui, window: Window, title: &str, pal: &Pal) -> f32 {
     let inner = window.inner;
     let title = modal_title(ui, title, (inner.width() - CLOSE_ROOM).max(1.0), pal.text);
