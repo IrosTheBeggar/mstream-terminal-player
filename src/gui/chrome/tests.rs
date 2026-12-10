@@ -227,6 +227,28 @@ fn the_bar_lights_only_what_a_press_would_work() {
     assert_eq!(gui.chrome.hot, None);
 }
 
+/// Once the pointer has left the window the bar lights nothing, as the strip
+/// and the Library's frame beside it go unlit when egui hears it go: resting
+/// on play, play lights; after the panel heard the leave it does not, though
+/// the cells keep their pointer on it (the terminal's rule, which never hears
+/// a leave). The bar lit from that pointer alone, so the control it last
+/// rested on stayed lit after the pointer dropped off the window.
+#[test]
+fn once_the_pointer_has_left_the_window_nothing_of_the_bar_lights() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = forced_gui();
+    draw(&mut gui);
+    let play = gui.chrome.bar.as_ref().unwrap().layout.group[2].0;
+    let on = Position { x: play.x + 1, y: play.y + 1 };
+    gui.ui.pointer = Some(on);
+    draw(&mut gui);
+    assert_eq!(gui.chrome.hot, Some((play, Act::PlayPause)), "resting on play, it lights");
+    gui.panel = Some(std::sync::Arc::new(crate::gui::window::panel::Panel::after_a_leave()));
+    draw(&mut gui);
+    assert_eq!(gui.ui.pointer, Some(on), "the cells keep their pointer");
+    assert_eq!(gui.chrome.hot, None, "the pointer gone, play does not light");
+}
+
 /// Each part is cut round the overlays the cells registered after its
 /// slot, and paint in no part round every overlay: a layer the cells draw
 /// under the menu cuts nothing of it, one drawn over it does.

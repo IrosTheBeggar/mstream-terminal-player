@@ -340,6 +340,15 @@ impl Panel {
         Panel { board, live: Mutex::new(live) }
     }
 
+    /// A panel with no window that heard the pointer leave it, as the
+    /// chrome's tests host one: it runs no pass.
+    #[cfg(test)]
+    pub(crate) fn after_a_leave() -> Panel {
+        let panel = Panel::new(Arc::new(Board::default()));
+        panel.route(&Raw::Leave);
+        panel
+    }
+
     fn lock(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -489,6 +498,14 @@ impl Panel {
     /// Whether the chrome holds a press.
     pub(super) fn chrome_holds(&self) -> bool {
         self.lock().chrome.captured.is_some()
+    }
+
+    /// The pointer left the window, or the window lost the keyboard, since
+    /// winit last placed the pointer in it ([`Raw::Leave`]): egui heard it
+    /// go, and the cells' pointer, which never hears a leave, stands where
+    /// it was. Never asked inside a pass, which holds the lock.
+    pub(crate) fn pointer_left(&self) -> bool {
+        self.lock().left
     }
 
     /// When egui wants its next pass, of a layer on screen.

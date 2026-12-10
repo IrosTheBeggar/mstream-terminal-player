@@ -30,8 +30,8 @@
 //!   as the pointer moves (a grip's drag, a thumb's) runs last.
 //! - the bar takes no pointer at all: the cells draw and register it as
 //!   always, then blank its rows, and egui paints the very layout they
-//!   registered, lit from what the registry says the pointer is over
-//!   ([`bar_hot`]).
+//!   registered, lit from what the registry says the pointer is over while
+//!   the pointer is in the window ([`bar_hot`]).
 //!
 //! Each part's paint is cut around the overlays the cells registered after
 //! its slot ([`holes`]), so a modal stays over the bar and the menu stays
@@ -343,11 +343,13 @@ fn cut(rect: Rect, over: &[Rect]) -> Vec<Rect> {
 /// The bar's control the pointer is over, which lights: the topmost click
 /// under the pointer, when the bar registered it and nothing the cells drew
 /// after covers it there; none while a popup holds the pointer, where the
-/// pointer did not stand as the bar drew (a modal stashed it), or where a
-/// layer dropped the registries since. The bar's presses need nothing of
-/// this: they are the cells registry's.
+/// pointer did not stand as the bar drew (a modal stashed it), where a
+/// layer dropped the registries since, or once the pointer has left the
+/// window. The cells' pointer never hears it go (the terminal's rule); the
+/// panel does, as egui does for the strip and the frame beside the bar. The
+/// bar's presses need nothing of this: they are the cells registry's.
 pub(super) fn bar_hot(gui: &Gui, claims: &Claims) -> Option<(Rect, Act)> {
-    if claims.popup {
+    if claims.popup || gui.panel.as_ref().is_some_and(|panel| panel.pointer_left()) {
         return None;
     }
     let mark = gui.chrome.bar.as_ref().filter(|mark| mark.pointer)?;
