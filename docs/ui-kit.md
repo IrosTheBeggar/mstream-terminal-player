@@ -66,6 +66,14 @@ Rules:
   not `Modifier::DIM` (uneven terminal support).
 - Selection bg is ACCENT with ON-ACCENT fg. **Hover never uses the
   selection bg — hover brightens** (DIM→BRIGHT, ACCENT→BRIGHT).
+- **In the desktop window DANGER is the pointer's alone** (2026-12-09,
+  the owner's ruling 5 of 2026-12-01): the Studio kit's `danger_ink`
+  gives a word or a mark that destroys its red only under the pointer,
+  its own ink at rest — the queue's cross, the track sheet's Remove from
+  queue. Where the cells set it at rest (the sheet's Remove from queue, a
+  seed row's Remove) they keep it, the window's `MSTREAM_WINDOW_CELLS=1`
+  and the cells modals still on the scrim among them, until each has its
+  egui face.
 - Cards and panels have **no background fill** — the ground is the only
   background (the wizard's painted GROUND on fixed tiers, the terminal's
   own on the floor).
@@ -124,7 +132,9 @@ border, pointing at the target) · `█▀▄` half-blocks (QR only).
   (`kit::theme::swatch_glyph`).
 - ◌ U+25CC is also the **busy slot**: a preview resolving or waiting out
   a limit, GOLD, in the Peer recs room's grid, band and sheet; a legacy
-  console draws `~` (`kit::theme::busy_glyph`, 2026-11-20).
+  console draws `~` (`kit::theme::busy_glyph`, 2026-11-20). The desktop
+  window's sheet draws it as the Studio kit's `busy_ring`, a gold ring
+  (2026-12-09).
 - `‹ ›` (U+2039 / U+203A, `angle_glyphs`) mark a tab strip's overflow,
   ACCENT and only where there is more that way (Tabs); a legacy console
   draws `<` `>`.
@@ -137,7 +147,13 @@ border, pointing at the target) · `█▀▄` half-blocks (QR only).
   plus, a folder's outline and the filter's magnifier. `small_pointer` is
   a crumb's step, and `mark_sized` draws the transport's marks at any
   size, their strokes scaled with them. A face that lacks a symbol never
-  shows a box for one.
+  shows a box for one. **The rating's stars** (`star_row`, 2026-12-09)
+  are shapes too, 11 points from one's middle to the next, the bar
+  card's pitch, which the card reads from the kit: lit whole or by half
+  in the GOLD with a GOLD outline, the rest a DIM outline; the star under
+  the pointer keeps its share of fill and turns to the text colour, fill
+  and outline, so a star is never drawn set before its press
+  (docs/ux-contracts/library-shell.md clause 21).
 - Glyphs live in code, never in the locale strings: a string that carries
   one bypasses the console gate (`legacy_conhost`) and draws as a question
   mark on bare conhost. The GUI's `forward_glyph`, `check_glyphs`,
@@ -302,7 +318,12 @@ right edge one cell past the chevron — and, hung from a modal's row and
 from a text button, the two Recently played lists (songs, not values: no
 `•`, a title and its artist DIM; at most twenty, as many as the place
 affords showing at once — ↑ ↓ and the wheel walk the cursor and the
-window follows it).
+window follows it). In the desktop window the empty queue's Recently
+played list is the Studio kit's hung list (2026-12-09;
+docs/ux-contracts/library-shell.md clause 27): the panel's fill, the
+accent's hairline and the lifted shadow, 28-point entries, the
+keyboard's song in the accent's fill, the pointer's raised; the First
+song question's stays the cells'.
 
 ### Context list
 The verbs a thing has beyond its one hover verb, hung from the thing
@@ -331,7 +352,16 @@ UPPERCASE heads between groups, the items indented under them, the held
 one in the plain selection colours and the hovered one BRIGHT — neither
 bold (the board `TermCopies` G); the row
 it hangs from gives up its slab and wears ACCENT BOLD while the list
-holds the keyboard's; Esc or ← folds it and the modal stays.
+holds the keyboard's; Esc or ← folds it and the modal stays, and so does
+a click anywhere off it, the modal's own rows and close among it — the
+grammar it already names, which Open elsewhere's list now keeps too
+(2026-12-09; before, a click beside it worked the modal's row there). In
+the desktop window it is the Studio kit's hung list over the modal
+(docs/ux-contracts/library-shell.md clause 26): its items still under
+their heads, 16 points further in, the heads in the small capitals, the
+held one in the accent's fill; as wide as its widest line, 256 points at
+least, but never over its row's label, its lines then cut with an
+ellipsis.
 **On a seed row** (the Auto DJ Seeds sheet, auto-dj clause 64;
 2026-11-17, the canvas "Auto DJ Seeds · Desktop", A-Drift): the list
 serves a song row — the one exception to "a context list is for a thing
@@ -416,7 +446,10 @@ in the accent, the line windowed to the caret. `field_box` is that look
 at the pages' size with a press of its own (the admin rooms, the MP3
 tab, the setup window); Files' filter draws the look alone and is sensed
 through the Library frame's gate (docs/ux-contracts/library-shell.md,
-clause 14).
+clause 14). So does the track sheet picker's New playlist field
+(2026-12-09, clause 24 there): the look at 14 points, its words by their
+capitals level with its Create button's beside it, taking no press of
+its own.
 
 **A settings room's rows: one row per setting, one sheet behind each**
 (the Auto DJ room, from the canvas "Auto DJ Panel · GUI", 2026-11-10, and
@@ -643,7 +676,11 @@ viewport's reveal keeps using the real cursor, so a click's drill still
 scrolls the new listing to its top. In the desktop window the kit's
 `ModelRows` (`window/studio.rs`) draws the cursor from the same
 `ListView::shown`, over the window the model keeps; it never scrolls by
-itself (Files' rows, 2026-12-08).
+itself (Files' rows, 2026-12-08). A face that takes its presses another
+way draws a row's look alone, `list_row_look` (2026-12-09): the
+keyboard's cursor the raised fill and the accent's ring, else the
+raised fill under the pointer — the track sheet's rows and the picker's
+names, and the kit's own list rows through it.
 
 ### Table
 ratatui's `Table`: header row fg DarkGray UPPERCASE over a single `─`
@@ -803,11 +840,44 @@ click would press: a modal's `Guard` over the screen is no control.
 The track-actions sheet keeps this law in every room since 2026-11-20
 (docs/ux-contracts/track-actions.md clause 9); before, the GUI blanked
 the pointer only under the Discover room's modals, the mood filter and
-the Keep a copy and Add YouTube windows.
+the Keep a copy and Add YouTube windows. Since 2026-12-09 every GUI
+modal that dims the window keeps it on every screen, in either face
+(docs/ux-contracts/library-shell.md clause 19): the screen beneath draws
+with no pointer, and the tooltips it registered are dropped
+(`Surface::drop_tips`) before the modals draw, so only a modal's own
+ripen.
+**A modal in the desktop window** lies on one scrim over the whole
+window, the strip and the bar included (`studio::SCRIM`, painted by the
+chrome's pass in `gui/chrome.rs`, 2026-12-09;
+docs/ux-contracts/library-shell.md clause 18), cut round the modal and
+what stacks on it: a layer over it, a list hung from its row, its own
+tooltip, the quit's gate. The scrim is paint alone: a press on it is
+the modal's to answer, as its catcher answers in cells. A layer over a
+modal lays no scrim of its own. A Dropdown, a list that hangs from a
+control, the chrome's popups and the quit's gate lay none: the window
+beneath them stays at rest. A page's modal (Admin, the MP3 tab, the
+wizard) keeps the page's `Dialog`, its scrim over its room alone.
+**The track sheet and its layers** stand in the Studio kit's window on
+the chrome (`studio::Window`, 2026-12-09;
+docs/ux-contracts/library-shell.md clauses 20–25): centred on the whole
+window with 16 points kept on every side, or held under a row
+(`Window::held`), its edges on whole pixels. `lay` lays its catcher over
+the whole window first, which reports a press off the window for the
+modal to answer, with the hand where that closes it; then its frame,
+which takes a press and does nothing, with no hand; then its ground
+(`window_ground`: the lifted shadow, the panel's fill and a hairline in
+the strong edge, which the pages' modal window draws too). `close` is its
+cross on the title's row and `window_title` its title. Its controls
+sense through the face's `Gate`, and their presses act after the draw. A
+window that opens under a still pointer lights what comes up under it
+with no move of the hand: egui's first pass of a new area only sizes it,
+so the face owes the next pass at once (`sized_unseen`).
 Dismissable pickers (path entry, the server browser) carry a `[X]`
 close on the title row, right edge: DIM, hover BRIGHT + BOLD —
 dismissal is neutral; red stays reserved for the destructive row
-remove. Its tooltip names the keyboard path ("Close — Esc"). Warning
+remove. Its tooltip names the keyboard path ("Close — Esc"); the GUI's
+names it only while key hints are on (`tip_keyed`), as every GUI
+tooltip's key tail. Warning
 gates (the public-mode modal) get NO `[X]` — they force an explicit
 choice. A gate may name its safe choice for what it keeps rather than
 "Cancel" (the MP3 Player page's "◂ Keep v0.8.0"); it is still first and
@@ -825,8 +895,11 @@ and first clears the room's whole width on its own rows — **the band**:
 and then cleared — so nothing of the room shows beside it, while the
 rows above and below stay drawn. Not a scrim and not a dim: the kit's
 own `Clear`, wider (Keep a copy and Copies, clauses 106 and 117; a
-narrower room's modal centres over the frame as before). Its bottom
-never covers the player bar; it rises toward row 1 only when it must.
+narrower room's modal centres over the frame as before), though in the
+desktop window the scrim dims the band's blank ground with the window
+round it, the frame alone bright (`Surface::overlay_banded`,
+2026-12-09). Its bottom never covers the player bar; it rises toward
+row 1 only when it must.
 A modal whose height varies (the suggestion list) anchors as if always
 at full height: title and input hold one spot, the list grows DOWNWARD.
 **Keyboard stops** in a modal of radios, checkboxes and 1-row buttons

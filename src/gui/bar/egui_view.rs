@@ -52,9 +52,8 @@ const LAMP_GAP: f32 = 8.0;
 const TITLE_SIZE: f32 = 13.0;
 const BYLINE_SIZE: f32 = 12.5;
 const FIGURE_SIZE: f32 = 11.5;
-/// From one rating star's middle to the next (the kit's stars,
-/// [`studio::STAR_R`] in radius), and the room after the fifth.
-const STAR_PITCH: f32 = 11.0;
+/// The room after the fifth rating star (the kit's stars, [`studio::STAR_R`]
+/// in radius, [`studio::STAR_PITCH`] from one's middle to the next).
 const STARS_GAP: f32 = 8.0;
 /// The cover's corners, the desk's.
 const COVER_RADIUS: u8 = 3;
@@ -325,9 +324,9 @@ fn rating_line(ui: &Ui, row: egui::Rect, now: &Now, pal: &Pal) {
                 '½' | 'h' => 0.5,
                 _ => 0.0,
             };
-            studio::star(ui, pos2(x + studio::STAR_R + k as f32 * STAR_PITCH, y), fill, pal.gold);
+            studio::star(ui, pos2(x + studio::STAR_R + k as f32 * studio::STAR_PITCH, y), fill, pal.gold);
         }
-        x += 4.0 * STAR_PITCH + 2.0 * studio::STAR_R + STARS_GAP;
+        x += studio::star_row_width() + STARS_GAP;
     }
     if let Some(facts) = facts(now) {
         studio::text(ui, pos2(x, mid), &facts, figures, pal.dim, (row.max.x - x).max(1.0), Align2::LEFT_CENTER);

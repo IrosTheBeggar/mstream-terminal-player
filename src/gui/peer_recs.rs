@@ -97,6 +97,13 @@ pub(crate) struct PeerRecsUi {
     /// The tabs row and the grid's rows per screen as last drawn, for the keys.
     tabs_row: Rect,
     rows: u16,
+    /// The row the band stands on as the room drew it this frame, the room's columns on the
+    /// verbs line's row, and whether the band stood there (else the verbs line, or neither):
+    /// what the scrim spares while the band stands, so a clip is never out of sight of its
+    /// attribution, and what every window of the modal layer is held under (D-S3-6, D-S3-7).
+    /// None where the room was not drawn connected this frame: the frame clears it first.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(crate) band_row: Option<(Rect, bool)>,
 }
 
 impl PeerRecsUi {
@@ -403,10 +410,14 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         }
     }
 
-    // Row 6: the live clip's band, else the verbs line while the tab has rows.
+    // Row 6: the live clip's band, else the verbs line while the tab has rows. The row is noted
+    // either way, for what is laid over the room (D-S3-6).
     let pane = gui.app.peer_recs_pane();
     let offered = gui.app.peer_recs_preview_offered();
-    if let Some(band) = gui.app.peer_recs_band() {
+    let band = gui.app.peer_recs_band();
+    let row = Rect { x: content.x, y: lay.verbs_y, width: content.width, height: 1 };
+    gui.peer_recs.band_row = Some((row, band.is_some()));
+    if let Some(band) = band {
         let get_it = band.index.is_some() && gui.app.peer_recs_get_it_on();
         band::draw_band(frame, &mut gui.ui, content, lay.verbs_y, &band, get_it);
     } else if pane == RecsPane::Ready {
@@ -846,6 +857,12 @@ pub(crate) fn tips(gui: &Gui) -> String {
 /// that moved the room in front without the nav) holds nothing: it is not drawn there.
 pub(crate) fn modal_open(gui: &Gui) -> bool {
     up(gui) && taste_bar::modal_open(&gui.peer_recs.bar)
+}
+
+/// The bar's Based on is up over the room, which dims the window; the window
+/// list hangs from its control and lays no scrim (Q-S3-3 b).
+pub(crate) fn dims(gui: &Gui) -> bool {
+    up(gui) && gui.peer_recs.bar.seeds.is_some()
 }
 
 /// While the room is up every pass draws: the band's bar moves, the poll and the debounce tick,
@@ -1951,6 +1968,73 @@ mod tests {
         let mut gui = room("peers_admin", "taste_error");
         let buf = frame(&mut gui, 100, 30);
         assert_eq!(hit(&gui, x_of(&buf, 9, "Try again"), 9), Some(Act::Peer(PeerAct::TryAgain)));
+    }
+
+    /// The room notes where its band's row stands as it draws it (D-S3-6): the room's columns on
+    /// the verbs line's row, and whether the band stands there. Row 6 at 100 × 30, the queue
+    /// folded or open; at the 100 × 24 floor row 5 with key hints off and row 4 with them on; a
+    /// row lower under a pick's banner; true while a clip lives, its controls on that row, and
+    /// false under the verbs line or a pane with neither. None where the room is not drawn
+    /// connected this frame: disconnected, another room, another screen. A stale or missing row
+    /// would spare the wrong row from the scrim and hold the modal layer's windows on it.
+    #[test]
+    fn peer_recs_says_where_its_band_row_stands_and_whether_the_band_is_up() {
+        use crate::tui::app::{Capture, SonicSide};
+        use ratatui::layout::Rect;
+        let _en = english();
+        let row = |y, width, band| Some((Rect { x: 17, y, width, height: 1 }, band));
+        let mut gui = admin_room();
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 80, false), "the verbs line, the queue folded");
+        assert_eq!(hit(&gui, 17, 6), Some(Act::Peer(PeerAct::PreviewAll)), "on the row noted");
+        gui.queue_open = true;
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 47, false), "the queue open");
+        gui.queue_open = false;
+        frame(&mut gui, 100, 24);
+        assert_eq!(gui.peer_recs.band_row, row(5, 80, false), "the floor, hints off");
+        gui.config.gui.key_hints = true;
+        gui.ui.key_hints = true;
+        frame(&mut gui, 100, 24);
+        assert_eq!(gui.peer_recs.band_row, row(4, 80, false), "the floor, hints on");
+        gui.config.gui.key_hints = false;
+        gui.ui.key_hints = false;
+        gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+        let all = rows(&frame(&mut gui, 100, 30)).join("\n");
+        let banner = rust_i18n::t!("gui.sonic.pick_banner_start");
+        let words = banner.split(" · ").next().unwrap_or_default();
+        assert!(all.contains(words), "a pick's banner:\n{all}");
+        assert_eq!(gui.peer_recs.band_row, row(7, 80, false), "a row lower under the banner");
+        gui.app.capture = None;
+
+        let mut gui = room("peers_admin", "taste_attic");
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 80, false), "a pane, no verbs line and no band");
+
+        let mut gui = playing_room(AsidePhase::Playing);
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 80, true), "the band");
+        assert_eq!(hit(&gui, 17, 6), Some(Act::Peer(PeerAct::Toggle)), "its controls on the row noted");
+        gui.queue_open = true;
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 47, true), "the band beside the queue");
+        gui.queue_open = false;
+        frame(&mut gui, 100, 24);
+        assert_eq!(gui.peer_recs.band_row, row(5, 80, true), "the band at the floor");
+
+        gui.app.connected = false;
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, None, "disconnected");
+        gui.app.connected = true;
+        frame(&mut gui, 100, 30);
+        assert!(gui.peer_recs.band_row.is_some(), "connected again");
+        gui.act(Act::Screen(Screen::NowPlaying));
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, None, "another screen");
+        gui.act(Act::Screen(Screen::Library));
+        gui.act(Act::Nav(super::super::FILES_NAV));
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, None, "another room");
     }
 
     #[test]

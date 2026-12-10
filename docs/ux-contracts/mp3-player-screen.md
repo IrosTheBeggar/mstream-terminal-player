@@ -439,9 +439,11 @@ comes from the cache, or a download, beside them.
     stack over the strip; the up tab's press changes nothing and still
     shows the hand. The wheel and a right press stay the cells'. Nothing is
     greyed while the strip takes no press: it is drawn at rest, its marks
-    and its lamp kept. `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames
-    before the window exists keep the strip in cells, as this clause tells
-    it above.
+    and its lamp kept, but under a modal of the GUI's that dims the window
+    it lies under the scrim with the rest of the window, and lights
+    nothing (library-shell.md clauses 18–19). `MSTREAM_WINDOW_CELLS=1`, a
+    terminal and the frames before the window exists keep the strip in
+    cells, as this clause tells it above.
 17. **The tab wears the slab** while the screen is up, as the other tabs
     do; in the window, clause 16's marked look.
 
@@ -3622,7 +3624,11 @@ setting no locale, prints in English.
     a count of cells.
   - **Presses on the press, once** (D23), a tap's included, as the cells
     act.
-  - **No greying** (D22): an inert strip is drawn at rest.
+  - **No greying** (D22): an inert strip is drawn at rest. *(2026-12-09:
+    no longer under a modal of the GUI's that dims the window, which lays
+    the scrim over the whole window, the strip with it, on every screen,
+    library-shell.md clause 18; the strip is still drawn at rest under the
+    server menu, quick config and the quit's gate.)*
 
   Left for the owner, drawn as the code behaves: whether the promise that
   `http://localhost:3000 ▾` stands whole at 100 columns holds during a
@@ -3659,3 +3665,17 @@ setting no locale, prints in English.
   heavier than the kit's quiet steps, and its segments were the desk's
   LED stacks; the cells draw the row as the volume widget, so egui now
   draws it with the volume's pieces, one look for each thing.
+- **2026-12-09 — The strip dims under a modal (clause 16;
+  library-shell.md clauses 18–19).** In the window a modal of the GUI's
+  that dims the window lays one scrim over the whole of it, the strip
+  with it, on every screen, this tab's too: the owner's ruling 2 of
+  2026-12-01, which his answer of 2026-12-09 to the Library's modal
+  layer plan (its Q-S3-4) takes to every screen. So the 2026-11-28
+  entry's "No greying" no longer holds under those modals (its note).
+  Under them the strip lights nothing in either face (his answer to its
+  Q-S3-5): the pointer is stashed for the screen beneath every such
+  modal, on every screen, and the tooltips registered beneath, [+]'s
+  among them, are dropped before the modals draw. That answers R4 for
+  those modals; it stays open for the open menu and the quit's gate,
+  which lay no scrim. On this tab the window's last row, whose hint is
+  always drawn, stays bright under the scrim.
