@@ -957,6 +957,14 @@ pub(crate) struct Paint {
     /// A new pass since the post-processor last took one: the shapes to
     /// paint from now on (empty to paint none).
     pub jobs: Option<Vec<ClippedPrimitive>>,
+    /// What the post-processor paints for the layer, as the last pass that
+    /// was news left it, or the frame that took the layer off the screen:
+    /// what the next pass is held to ([`Paint::land`]). None before the
+    /// first pass.
+    pub painted: Option<Vec<ClippedPrimitive>>,
+    /// This frame's pass was news: it changed what the layer paints, its
+    /// scale or its textures.
+    pub fresh: bool,
     pub pixels_per_point: f32,
     pub set: Vec<(TextureId, ImageDelta)>,
     pub free: Vec<TextureId>,
@@ -985,10 +993,51 @@ impl Paint {
         }
     }
 
+    /// This frame's pass of the layer. Texture changes pile up behind any
+    /// the post-processor has not taken yet. A pass that paints the shapes
+    /// the layer already paints, at the same scale and with no texture
+    /// change, is no news: the jobs stay as they were, so the
+    /// post-processor paints what it painted and presents nothing for it
+    /// ([`Paint::is_news`]). egui runs a pass on every frame the face
+    /// draws, and most of them paint what the last one painted: a frame
+    /// drawn for a cell that changed elsewhere, or the loop's redraw once a
+    /// second, or every frame of a screen that draws every pass.
+    pub(super) fn land(&mut self, pass: Paint) {
+        let same = pass.set.is_empty()
+            && pass.free.is_empty()
+            && pass.pixels_per_point == self.pixels_per_point
+            && matches!((&pass.jobs, &self.painted), (Some(new), Some(old)) if same_shapes(new, old));
+        self.fresh = !same;
+        self.set.extend(pass.set);
+        self.free.extend(pass.free);
+        if !same {
+            self.painted.clone_from(&pass.jobs);
+            self.jobs = pass.jobs;
+            self.pixels_per_point = pass.pixels_per_point;
+        }
+    }
+
+    /// The layer leaves the screen: it paints nothing from now on.
+    pub(super) fn off(&mut self) {
+        self.area = None;
+        self.jobs = Some(Vec::new());
+        self.painted = Some(Vec::new());
+    }
+
     /// The post-processor must present though no cell changed.
     pub fn is_news(&self) -> bool {
         self.jobs.is_some() || !self.set.is_empty()
     }
+}
+
+/// Two passes' shapes paint the same: the same meshes in the same order,
+/// each in the same clip rect. A callback is never the same as anything.
+pub(crate) fn same_shapes(a: &[ClippedPrimitive], b: &[ClippedPrimitive]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.clip_rect == b.clip_rect
+                && matches!((&a.primitive, &b.primitive), (Primitive::Mesh(a), Primitive::Mesh(b)) if a == b)
+        })
 }
 
 /// egui's paint on the backend's device, owned by the post-processor: the

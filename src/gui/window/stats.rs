@@ -11,28 +11,32 @@
 //! flush), and the whole redraw the window handles (the frame plus the
 //! script's step and any dump).
 //!
-//! A frame presents when it changed a cell, when it painted egui, or when
-//! it made a present that was owed. The cells are counted in [`Counted`],
-//! a pass-through backend the window always draws through: ratatui hands a
-//! backend only the cells that differ from the last frame, so the cells it
-//! is handed say whether a frame changed any, which nothing else outside
-//! ratatui-wgpu can. It costs a counter per changed cell. egui hands the
-//! backend no cell: the panel's and the chrome's passes leave their cells
-//! blank and are painted over them by the post-processor, which presents
-//! for a new pass though no cell changed (covers.rs, `needs_update`). So
-//! the window also tells the lever whether the frame painted egui
-//! (`Board::panel_painted`, the same test that shows a window made hidden),
-//! save a frame that retried a present the surface had refused and was
-//! refused again: it painted egui, and presented nothing
-//! ([`painted_presented`]). Before egui was counted (December 2026) the
-//! fields that hang on a present (`first_present_ms`,
+//! A frame presents when it changed a cell, when its egui pass changed what
+//! a layer paints, or when it made a present that was owed. The cells are
+//! counted in [`Counted`], a pass-through backend the window always draws
+//! through: ratatui hands a backend only the cells that differ from the
+//! last frame, so the cells it is handed say whether a frame changed any,
+//! which nothing else outside ratatui-wgpu can. It costs a counter per
+//! changed cell. egui hands the backend no cell: the panel's and the
+//! chrome's passes leave their cells blank and are painted over them by
+//! the post-processor, which presents for a pass that changed what its
+//! layer paints though no cell changed (covers.rs, `needs_update`; a pass
+//! that paints what the last one painted presents nothing, panel.rs,
+//! `Paint::land`). So the window also tells the lever whether the frame
+//! painted egui anew (`Board::panel_painted`, the same test that shows a
+//! window made hidden), save a frame that retried a present the surface
+//! had refused and was refused again: it painted egui, and presented
+//! nothing ([`painted_presented`]). Before egui was counted (December
+//! 2026) the fields that hang on a present (`first_present_ms`,
 //! `first_visible_present_ms`, `frames_unchanged`, `present_flush_ms`)
 //! meant "changed a cell": a screen drawn by egui alone read as unchanged
 //! frames, and its first present waited for the first frame that changed
 //! a cell, however late that came; reports from before then are read that
-//! way. A frame that presents only for a cover (one landing or moving on a
-//! still screen with no egui on it) still counts as unchanged; the covers'
-//! own `processed` counts every present.
+//! way. Until a pass the same as the last was no news (later that month,
+//! after PR 108's tour), every frame that ran an egui pass presented and
+//! counted as a present. A frame that presents only for a cover (one
+//! landing or moving on a still screen with no egui on it) still counts as
+//! unchanged; the covers' own `processed` counts every present.
 //!
 //! The timings cost clock reads, and asking the board costs its locks, so
 //! without the lever there are none: no flush is timed, no redraw is

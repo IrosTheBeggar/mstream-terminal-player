@@ -1190,6 +1190,13 @@ impl App {
         // owed, for a cover the worker resampled since.
         let must_draw =
             !self.shown || self.cleared || owed || self.board.has_news() || self.panel.wants_pass();
+        // After a clear the frame is drawn whole, egui's layers too, though
+        // their passes paint what they painted before: a face drawn by egui
+        // alone may hand the backend no cell, and the window just shown, or
+        // resized, would wait for the next change to present.
+        if self.cleared {
+            self.board.forget_painted();
+        }
         self.board.begin_frame();
         let _ = terminal.backend_mut().take_drew();
         let framed = self

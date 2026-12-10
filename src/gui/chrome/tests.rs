@@ -412,6 +412,33 @@ fn a_frame_drawn_as_the_mini_player_claims_nothing() {
     assert_eq!(hit_debug(&gui, at), None, "the cells answer the dumps");
 }
 
+/// The chrome's pass at rest paints what its last pass painted, mesh for
+/// mesh, so the window presents nothing for it (`Paint::land`): the loop's
+/// redraw once a second, and every frame a screen that draws every pass
+/// draws, ran a pass like it and presented it. Once the seek line has moved
+/// a second of the demo seat's track, the pass paints anew.
+#[test]
+fn a_chrome_pass_at_rest_paints_what_the_last_one_painted() {
+    use crate::gui::window::panel::same_shapes;
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = forced_gui();
+    draw(&mut gui);
+    let stage = Stage::new();
+    let paint = |gui: &Gui| {
+        let (_, out) = stage.shot(gui, Vec::new(), false);
+        stage.ctx.tessellate(out.shapes, out.pixels_per_point)
+    };
+    // The first passes lay egui's areas out unseen.
+    let _ = (paint(&gui), paint(&gui));
+    let last = paint(&gui);
+    assert!(!last.is_empty(), "the strip and the bar paint");
+    let again = paint(&gui);
+    assert!(same_shapes(&again, &last), "at rest: the same meshes in the same clips");
+    gui.demo.as_mut().expect("the demo seat").elapsed += 1.0;
+    draw(&mut gui);
+    assert!(!same_shapes(&paint(&gui), &again), "the seek line moved a second of 302");
+}
+
 /// Nothing panics at the floor with the tips row under the bar, nor wide,
 /// popups up and every face forced, the pass run in a context of its own.
 #[test]
