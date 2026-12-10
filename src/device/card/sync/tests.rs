@@ -2638,6 +2638,7 @@ fn the_hidden_commands_rate_line_says_where_the_copying_stands() {
 }
 
 mod bench;
+mod folder;
 mod moods;
 mod peers;
 mod span;

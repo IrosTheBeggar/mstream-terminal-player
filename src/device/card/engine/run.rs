@@ -559,6 +559,16 @@ impl<'r, 'c> Runner<'r, 'c> {
         Ok(())
     }
 
+    /// The day a file put in place is dated, in Unix ms: the server's
+    /// `modified` of it, for a folder's copy of the server's own bytes
+    /// ([`Target::Folder`](super::super::volume::Target)). None for a card,
+    /// whose files are dated when they were written; for a conversion,
+    /// which was made today; and for a file the server gave no date.
+    fn dated(&self, file: &WantedFile) -> Option<u64> {
+        let at = file.ledger.server_modified;
+        (self.s.card.target().folder() && file.original() && at != 0).then_some(at)
+    }
+
     /// A file just put in place, as the card stores it now (2.8.3, step 7;
     /// 2.3.4): its folder listed, the one entry of its name's key.
     fn read_back(&mut self, rel: &str) -> Result<(String, Item), Stop> {
@@ -771,6 +781,13 @@ impl<'r, 'c> Runner<'r, 'c> {
         let target = self.s.music.card_path(&w.path);
         if let Some(step) = self.clear(w, file, events)? {
             return Ok(Some(step));
+        }
+        // A folder's copy is dated as the server's file is, now that its
+        // last byte is written and checked: the stamp its record takes is
+        // the one read back below, as ever (2.3.4). A drive that won't date
+        // a file leaves it dated today, which is no failure of the file.
+        if let Some(at) = self.dated(file) {
+            let _ = self.s.bound.alive()?.open(from).and_then(|mut f| f.set_modified(at));
         }
         if let Err(e) = self.s.bound.alive()?.rename(from, &target) {
             // A name the card says is taken, where the listing showed none

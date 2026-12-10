@@ -2990,7 +2990,7 @@ history=1
             "Velvet Static/Harbour Songs/04 - Low Tide.flac".into(),
             "Velvet Static/Harbour Songs/05 - Undertow.flac".into(),
         ];
-        let fit = Fit { needed: 2_000_000_000, room: 22_600_000_000, tracks: 4_822 };
+        let fit = Fit { needed: 2_000_000_000, room: 22_600_000_000, tracks: 4_822, cap: 20_000 };
         view.next = Next::Plan(Box::new(Planned {
             asked: now,
             new: 12,
