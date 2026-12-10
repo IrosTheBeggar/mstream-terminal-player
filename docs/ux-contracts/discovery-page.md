@@ -243,7 +243,10 @@ answer and the visit (the session generation, clause 31).
     it, and the choice is **remembered locally** in `[gui]
     discover_window` (7, 30, 90 or 0; unset or any other number asks the
     default 30). Every ask sends the window. It is the first of the
-    header's controls (clause 17).
+    header's controls (clause 17). While its list hangs the room beneath
+    draws dead and none of its tooltips ripens, the window's own among
+    them, which would cover the list it opened (2026-12-10; in either
+    face, and in Peer recs', which borrows it).
 16. **Nothing is the server's** (2026-10-14). The route keeps nothing
     between calls: no prefs are read or written, no `remember`, `filter`
     or `staleDays` is sent (they are a 400). The room's memories of its
@@ -1729,7 +1732,13 @@ three other Boukmanflow albums, the destination `copies` with
      link opens that link. While the list hangs, the row gives up its
      selection slab — the list holds the keyboard's — and wears ACCENT
      BOLD; ↑ ↓ and Enter are the list's; Try again stands held after a
-     failure, the server's words wrapped GOLD above it.
+     failure, the server's words wrapped GOLD above it. As the list opens,
+     and as each answer lands (asking, the links, a failure), the held
+     line comes into view, as a walking key brings it: Try again at the
+     list's foot under a reason too long for it, the first link where
+     the keys opened the list; with nothing held, opened by a click, the
+     list stands at its top (`keep::links_window`, either face,
+     2026-12-10).
      *In the desktop window* (2026-12-09) the list is egui's, over the
      egui sheet, which rests beneath it, unlit (library-shell.md clause
      26): the kit's hung look, its foot 2 points under the row's, rising
@@ -1740,7 +1749,10 @@ three other Boukmanflow albums, the destination `copies` with
      28-point lines: the heads in the small capitals, DIM; the links and
      Try again still under them, 16 points further in; the held link in
      the accent's fill; a thumb while the lines outgrow it. Its lines are
-     the cells', wrapped by their count.
+     the cells', wrapped by their count. Each line is known by its place
+     on view, so the link that comes up under a still pointer as the
+     wheel or the keys move the list lights with no move of the hand
+     (library-shell.md clause 28; 2026-12-10).
 141. **Opening a link** — through `gui::opener::open_target` (honouring
      `MSTREAM_NO_OPEN`): "opening Deezer…" (ACCENT) while the hand-off
      runs; "opened Deezer" (TEXT) once the system took it — the list stays
@@ -4617,3 +4629,27 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     their count, where the cells wrap them to the width the list takes.
     Clause 103 now says what the entry before this one says of the
     tile's list: it hangs over the window undimmed.
+- **2026-12-10 — What the live tour and the review found in the lists
+  that hang, before the modal layer was merged** (clauses 15 and 140;
+  library-shell.md clauses 18, 26 and 28, that day's entry).
+  - **The window control's tooltip ripened over its own list**, in
+    either face: pressed and left resting, "The plays your seeds come
+    from" hid the list's first choices. The room drew dead under the
+    window list and the tile's list, but the tooltips it registered were
+    dropped only under a modal that dims the window. They are dropped
+    under the lists that hang too now, in this room and in Peer recs',
+    so nothing of the room ripens one over them (clause 15).
+  - **Open elsewhere's failure hid Try again**, the line Enter works,
+    past the foot of the egui list beside a lead's form, in English,
+    Italian and Russian: the view brought the held line into view only
+    after a walking key. As the list opens, and as each answer lands, the
+    held line comes into view now, in either face. The cells' list grows
+    to hold every line, so there only a reason longer still hid it
+    (clause 140).
+  - **A link that came up under a still pointer stayed dim** in the egui
+    list, the review found: a link was known by its number and its label,
+    not by its place on view, so one the wheel or the keys moved under
+    the pointer was no new control to egui, and lit only when the hand
+    moved. It is known by its place, its number and its label now, and
+    Try again by its place; a press on a place whose line changed since
+    still takes nothing (clause 140).

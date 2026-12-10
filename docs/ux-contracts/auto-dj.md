@@ -2608,7 +2608,20 @@ where this player differs, the build settled it so:
   press where the wheel has moved another song since takes nothing;
   the kit's thumb shows where the songs on view stand, and takes no
   press; and the tooltips registered beneath are dropped while egui draws
-  it, as under a modal, where under the cells' list one can still ripen.
-  Left as it is: the list opens with its cursor where the pointer lit it,
-  and the wheel steps that cursor wherever the pointer is. The First song
-  question's own Recently played list stays the cells'.
+  it, as under a modal, where under the cells' list one can still ripen
+  *(2026-12-10: no longer; they are dropped under the cells' list too,
+  that day's entry)*. Left as it is: the list opens with its cursor where
+  the pointer lit it, and the wheel steps that cursor wherever the
+  pointer is. The First song question's own Recently played list stays
+  the cells'.
+- **2026-12-10 — Clause 58 holds under quick config and First song's
+  list** (clauses 58 and 68; library-shell.md clauses 5 and 18, that
+  day's entry). The Library drew without the pointer under quick config
+  and the DJ's lists that hang, but the tooltips it registered were
+  dropped only under the layers that dim the window, so one registered
+  wherever the pointer is still ripened: the review found a DJ row's
+  value, cut short, ripening its tooltip under quick config, against the
+  clause's "nothing of it lights or ripens a tooltip". They are dropped
+  under quick config, First song's list and the empty queue's Recently
+  played list too now, in either face, so the clause holds as written,
+  and the Recently played list's two faces no longer part on it.

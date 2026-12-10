@@ -119,7 +119,9 @@ drags it; `clear` empties the queue and ends playback.
    on it (the owner's ruling 5 of 2026-12-01). The head's rows stand
    whether or not their words do, and the words' place follows the cover
    the track names, so nothing moves as the full block lands or the
-   picture decodes.
+   picture decodes. The sheet asks the track's own server for that
+   cover, its small copy, where nothing has asked for it yet and the
+   server can be reached (2026-12-10); the cells' sheet asks for none.
 
 ### Rating
 
@@ -155,7 +157,9 @@ drags it; `clear` empties the queue and ends playback.
     and a blank name does nothing. Esc goes back to the list. On the list
     Esc leaves without adding, back to the sheet, and so does a press off
     the picker. Where the names outgrow the picker the wheel and a scroll
-    bar move them, and ↑ ↓ keep the cursor in sight (2026-12-09).
+    bar move them, and ↑ ↓ keep the cursor in sight (2026-12-09). The
+    wheel moves nothing while they are listing or could not be listed,
+    so they open at their top when they land (2026-12-10).
 13. **A failure is one sentence**: "Couldn't add to the playlist." — the
     playlists contract's habit is followed where the server said
     something: `Couldn't add to the playlist — <the server's words>`.
@@ -168,9 +172,10 @@ drags it; `clear` empties the queue and ends playback.
     (library-shell.md clauses 23–24): 416 points wide, "Add to playlist",
     New playlist in the accent behind its plus, then the names on 28-point
     rows, each cut with an ellipsis, a thumb at their right while they
-    outgrow it. Listing, a failure or none yet stand dim under New
-    playlist, on a second row where they wrap. New playlist's form keeps
-    its keys in sight: the song's title in the hint is cut with an
+    outgrow it, New playlist and its ring stopping short of it as the
+    names do (2026-12-10). Listing, a failure or none yet stand dim under
+    New playlist, on a second row where they wrap. New playlist's form
+    keeps its keys in sight: the song's title in the hint is cut with an
     ellipsis to the room the rest leaves, where the cells' hint runs out
     of the frame. Its field's caret is where the input method floats its
     words.
@@ -191,7 +196,11 @@ drags it; `clear` empties the queue and ends playback.
     (2026-12-09): ↑ ↓ a fact, PgUp and PgDn a frame's worth, Home and End
     to their ends, the wheel, and a scroll bar at their right; Esc and
     Enter still close. Before, the facts that did not fit were left out,
-    the path first.
+    the path first. With key hints on, the tips line then names those
+    keys, "↑ ↓ PgUp PgDn Home End scroll · Esc close", and reads "Esc
+    close" where the facts fit (2026-12-10). It asks the frame of the face
+    that draws Song Info, so where egui's window and the cells' frame
+    hold different counts of facts the two faces' tips can differ.
 
     *This surface, in the desktop window:* Song Info is egui's, over the
     sheet, which rests beneath it, unlit, its ring on Song info
@@ -326,6 +335,7 @@ these clauses serve.
 | New playlist · No playlists yet — New playlist creates one ⚑ · Added to {name} · Couldn't add to the playlist. | `gui.pl.new` (exists) · `gui.act.no_playlists` · `act.added_to` · `act.add_failed_why` — `playlistsNew` · `addToPlaylistEmpty` · `addedToPlaylist` · `trackAddToPlaylistFailed` |
 | Lyrics (the badge) | `gui.act.lyrics` — `lyricsTitle` |
 | Track N of M · Disc N of M · Length · BPM · Key · Genre · Format · Bitrate · Sample rate · Bit depth · Channels · File size · Play count · Path | `gui.info.*` — the record's chips are self-labelling; the labels here are this surface's |
+| Esc close · ↑ ↓ PgUp PgDn Home End scroll · Esc close (Song Info's tips line; the second while its facts outgrow the frame, clause 16) | `gui.tips.info` · `gui.tips.info_scroll` (2026-12-10) — this surface's own |
 | clear (the header verb) · Clear queue (its tip) | `gui.queue.clear` · `gui.queue.clear_tip` — `mainClearQueue` |
 | Drag to reorder (the grip's tip) | `gui.queue.grip_tip` |
 | The lead form: Preview · No preview · Get it · downloading… · Copy title · Copied · Couldn't copy | `gui.peer_recs.preview` · `no_preview` · `get_it` · `downloading` · `copy` · `copied` · `copy_failed` (2026-11-20) |
@@ -513,3 +523,29 @@ while the queue has focus and stop when a browse click takes it back;
     for the links again; Create with a blank name doing nothing, and
     saying nothing; a press on a row leaving the keyboard's cursor where
     it was.
+- **2026-12-10 — What the review and the live tour found in the sheet
+  and its layers, before they were merged** (clauses 9, 12, 14 and 16;
+  library-shell.md, that day's entry).
+  - **The review**: the wheel over the picker while its names were
+    listing, or after they could not be listed, banked its notches, so
+    the names opened scrolled past their first as they landed. It moves
+    nothing now until they are listed, in either face (clause 12).
+  - **The live tour**, in the window: a sheet opened on a song whose
+    cover nothing on screen had asked for, from Recent with the queue
+    empty, kept the head's hairline square empty for as long as it
+    stood, though the server had the picture; the egui sheet asks for it
+    now, and the cells' asks for nothing new (clause 9). While the
+    picker's names outgrew it, New playlist and its ring ran on into the
+    thumb's gutter, and as the picker opened the thumb hung from the
+    ring's corner; they stop short of it now, as the names do (clause
+    14). With key hints on, Song Info's tips read "Esc close" alone where
+    its facts scroll; they name the keys that scroll them now, in either
+    face, by the frame of the face that draws it (clause 16, the new
+    `gui.tips.info_scroll` in the ten locales). Open elsewhere's failure
+    hid Try again past the list's foot; the held line comes into view
+    now as the list opens and as each answer lands (discovery-page.md
+    clause 140).
+  - **Where the two faces part**, besides: Song Info's tips, where egui's
+    window and the cells' frame hold different counts of facts, as in
+    Peer recs, where egui's is held under the band's row; and the cover,
+    which only the egui sheet asks for.

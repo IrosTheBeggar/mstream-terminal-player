@@ -890,9 +890,13 @@ shadow lies on it, and a press there closes the sheet, as a press
 anywhere off it does. Where the sheet's rows do not all fit, at the
 floor, they show round the keyboard's cursor. A track's sheet from the
 bar's card, the picker and Song Info stand held under the row the same
-way. Its head and badge row are §1.9.3's in the window's look: no cover
-and no stars, "from {peer label}", then the ok LED and `online` while
-the peer answers, a long label cut with an ellipsis so they still stand.
+way. The 4 points between the row and each held window, across its
+width, are the ground as the scrim leaves it, the window's shadow on
+them, so the room's column heads, which the window cuts beneath, show
+no cut letters under the band (2026-12-10). The sheet's head and badge
+row are §1.9.3's in the window's look: no cover and no stars, "from
+{peer label}", then the ok LED and `online` while the peer answers, a
+long label cut with an ellipsis so they still stand.
 
 1.9.3 **The head** has no cover: the title BOLD at x 19, inner row 1; the
 byline `Artist · Album` dim (either half may be missing); the
@@ -1432,3 +1436,22 @@ band itself stays the cells', and no window covers it; a press on its
 row while a sheet is up is the sheet's, and closes it. Left as it is:
 in a terminal at 100×24 with key hints off the cells' lead sheet can
 cover the band's row.
+
+### 2026-12-10 — The slot under the band's row, and the lists' tooltips
+
+The live tour of the Library's modal layer, before it was merged, saw
+the 4 points between the band's row and a held window show the tops of
+the room's column heads, which the window cuts beneath: dimmed, but a
+dashed rule right under the bright band, under the held windows at the
+opening size and at the floor, in German, Polish, Russian and Japanese
+as in English. The PeerRecs board draws the slot clean. Each held
+window now grounds the slot across its width in the ground as the scrim
+leaves it, before its shadow, which falls on it as on the dimmed ground
+beside; the band's row stays bright with nothing on it (§1.9.2). The 4
+points are D-S3-7's and stay.
+
+The window list, Discover's lent through `taste_bar` (§1.4.3), hung
+over a room whose tooltips still ripened; the tooltips the room
+registered beneath are dropped while it hangs now, as under a modal, so
+the window control's own no longer covers the list it opened
+(discovery-page.md clause 15, its entry of this day).

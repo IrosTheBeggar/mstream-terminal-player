@@ -142,10 +142,14 @@ opens the queue.
     hand (clauses 9–12). A control lights only where the registry says
     the pointer is over it, between the bar's marks: none while a chrome
     popup holds the pointer, none where a modal stashed it, none under a
-    layer that dropped the registries. Under a modal that dims the window
-    the chrome's scrim lies over the bar's paint (library-shell.md clause
-    18). The quit's countdown stays the cells' to write, and egui's paint
-    is cut round it (clause 14), the scrim's too.
+    layer that dropped the registries, and none once the pointer has left
+    the window, or the window has lost the keyboard, until the pointer
+    moves in it again, though the registry's pointer, which hears no
+    leave (the terminal's rule), still stands on the control it left
+    (2026-12-10). Under a modal that dims the window the chrome's scrim
+    lies over the bar's paint (library-shell.md clause 18). The quit's
+    countdown stays the cells' to write, and egui's paint is cut round it
+    (clause 14), the scrim's too.
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
     exists keep the bar in cells, as clauses 1–14 tell it.
 16. **The ground and the seek line**: the panel's fill over all five rows
@@ -334,3 +338,19 @@ each half on its own, as the plan's decision D13 drew it:
   those modals (its note above), and open question 14 is answered for
   them. The bar is still drawn at rest, undimmed, under the server menu,
   quick config, the quit's gate and an Admin room's own modal.
+- **2026-12-10 — The bar unlit once the pointer has left the window
+  (clause 15).** The live tour of the Library's modal layer pressed the
+  scrim over the play button to close a sheet, then took the pointer out
+  of the window: the strip's and the nav's controls, left the same way,
+  went unlit, and play stayed lit, the hand still named over it. The
+  strip and the frame light from egui's own hover, which the window
+  clears as the pointer leaves; the bar lights from the cells' registry,
+  whose pointer never hears a leave, the terminal's rule, so whatever
+  control the pointer last stood on stayed lit, older than the layer.
+  The window's panel already notes the leave (the pointer leaving, or
+  the window losing the keyboard, until the next move), and the bar now
+  lights nothing while it stands. The cells' pointer, the terminal and
+  the window's cells are as they were: there the control stays lit, so
+  the two faces part on it. Left as it is: the cells still name the hand
+  over that control, which shows nowhere while the pointer is out of the
+  window.

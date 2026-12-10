@@ -136,8 +136,9 @@ to every room and the list about to play stay where they are.
    - **Under a modal** a press is the modal's. The frame also loses its
      hover under every modal that dims the window (clause 19 names them),
      and no tooltip of it ripens there. It loses its hover under the
-     Library's lists that hang and quick config too. Under the server menu
-     it still lights where the pointer is.
+     Library's lists that hang and quick config too, and no tooltip of it
+     ripens under them either (2026-12-10). Under the server menu it still
+     lights where the pointer is.
    - **Under the quit's gate** (mp3-player-screen.md clause 57), which lays
      no catcher over the window, the frame lights and a left press works
      it.
@@ -490,7 +491,11 @@ to every room and the list about to play stay where they are.
       gate, nor by the lists that hang from a control: the empty queue's
       Recently played list, First song's list, Discover's tile lists and
       the taste menus, YouTube's song menu. The window beneath them is
-      undimmed, lit or dead as clauses 5 and 10 tell it.
+      undimmed, lit or dead as clauses 5 and 10 tell it. Over the Library
+      the lists and quick config leave it dead, and the tooltips the screen
+      registered beneath are dropped, as under a modal (clause 19), so a
+      control's own tooltip never ripens over the list it hung
+      (2026-12-10).
     - **Paint alone**: it takes no press and claims none of the pointer
       (clause 19). A terminal, `MSTREAM_WINDOW_CELLS=1` and the frames
       before the window exists lay none: there a modal stands on the
@@ -532,10 +537,12 @@ to every room and the list about to play stay where they are.
     hairline in the strong edge. Inside its 24-point padding:
     - **The head**, 56 points: the cover, 56 points square with its
       corners rounded by 3, where the track names one, a hairline square
-      until the picture lands; 12 points after it the title in the
-      16-point semibold, the byline in the body, dim, and the file's spec
-      in the monospace, dim, on rows of 20, 18 and 18 points. The rows
-      stand whether or not their words do, so nothing moves as the
+      until the picture lands, whose small copy the sheet asks of the
+      song's own server where nothing has asked for it yet and that
+      server can be reached (2026-12-10); 12 points after it the title in
+      the 16-point semibold, the byline in the body, dim, and the file's
+      spec in the monospace, dim, on rows of 20, 18 and 18 points. The
+      rows stand whether or not their words do, so nothing moves as the
       server's full block lands or the picture decodes. Where the track
       names no cover the words start at the cover's place. The title is
       cut 40 points before the room's right, the close's room.
@@ -602,7 +609,10 @@ to every room and the list about to play stay where they are.
       window's. Where that leaves too little room the sheet's rows show
       round the keyboard's cursor, the window as tall as the rows it
       shows, the picker's names show round its cursor, and Song Info
-      scrolls (clause 25).
+      scrolls (clause 25). The 4 points between the row and the window,
+      across the window's width, are the ground as the scrim leaves it,
+      the window's shadow falling on them, so the room's row beneath,
+      which the window cuts, shows no cut letters there (2026-12-10).
     - **The band's row**, and the window's last row while the scrim spares
       it (clause 18), are cut out of every window's paint, its shadow's
       too. A press on the band's row is a press off the window (clause
@@ -628,13 +638,16 @@ to every room and the list about to play stay where they are.
     the semibold, the hand on each. It is as tall as the names it shows,
     as many as the window holds, from where the list's view stands; the
     keys keep the cursor in sight. While the names outgrow it a thumb
-    stands at their right, the names stopping short of it: a press on its
-    track brings the view there, and held it moves the view with the
-    hand. The wheel scrolls them too, wherever the pointer is. While the
-    names are listing, could not be listed or are none yet, the words
-    that say so stand dim on the row under New playlist, wrapped on the
-    names' width onto a second row where one is too short, the second cut
-    with an ellipsis where they still run on.
+    stands at their right, the names stopping short of it, and New
+    playlist with its ring as they do (2026-12-10): a press on the
+    thumb's track brings the view there, and held the thumb moves the
+    view with the hand. The wheel scrolls them too, wherever the pointer
+    is, once they are listed: while they are listing or could not be
+    listed it scrolls nothing, so they open at their top (2026-12-10).
+    While the names are listing, could not be listed or are none yet, the
+    words that say so stand dim on the row under New playlist, wrapped on
+    the names' width onto a second row where one is too short, the second
+    cut with an ellipsis where they still run on.
     - **New playlist** turns the window to "New playlist", the sheet still
       at rest beneath it: on one row the kit's field, 34 points tall and
       focused, its words at 14 by their capitals, level with Create's, what
@@ -660,7 +673,8 @@ to every room and the list about to play stay where they are.
     PgDn a window's worth, Home and End go to their ends, and the wheel
     scrolls them wherever the pointer is; a thumb stands in the padding
     at their right, which a press on its track or a hold moves as the
-    picker's does. Esc and Enter close it.
+    picker's does; and with key hints on the tips row names those keys
+    (track-actions.md clause 16; 2026-12-10). Esc and Enter close it.
 26. **Open elsewhere's list** (discovery-page.md clause 140) hangs beside
     its row in the kit's hung look: the panel's fill, the accent's
     hairline and the lifted shadow. Its foot stands 2 points under the
@@ -677,13 +691,17 @@ to every room and the list about to play stay where they are.
     dim, and a failure in the gold behind "! ". Its lines are the cells',
     wrapped by their count, each cut with an ellipsis where it runs long.
     While they outgrow it a thumb stands in its gutter, as the picker's,
-    and the wheel over it scrolls it. A press on a link opens it, on Try
-    again asks again, and on a head, the words or the list's frame does
-    nothing; a press anywhere off it, on the sheet's rows and close as
-    anywhere else, folds it and the sheet stays, the hand showing there,
-    in either face. A press acts on the line that stood in its place as
-    it came down; where an answer has moved another there since, it takes
-    nothing.
+    and the wheel over it scrolls it. As the list opens, and as each
+    answer lands, the line the keys hold comes into view, in either face:
+    Try again, which a failure always holds, under a reason that runs
+    past the list, and the first link where the keys opened it; opened by
+    the pointer, with nothing held, the list stands at its top
+    (2026-12-10). A press on a link opens it, on Try again asks again,
+    and on a head, the words or the list's frame does nothing; a press
+    anywhere off it, on the sheet's rows and close as anywhere else,
+    folds it and the sheet stays, the hand showing there, in either face.
+    A press acts on the line that stood in its place as it came down;
+    where an answer has moved another there since, it takes nothing.
 27. **The empty queue's Recently played list** (auto-dj.md clauses 8, 16
     and 68) is drawn by egui wherever the frame is: the kit's hung list,
     hung from the chip the same pass drew (clause 9), from the chip's
@@ -713,7 +731,9 @@ to every room and the list about to play stay where they are.
       act, nothing on a window's frame, and off the window the catcher's
       (clause 19). A right press does nothing.
     - **What comes up under a still pointer**, as a window opens or a
-      list moves, lights with no move of the hand.
+      list moves, lights with no move of the hand, Open elsewhere's links
+      too (2026-12-10): each row, name, link and song is known by its
+      place on view.
     - **While a thumb is held** nothing else lights, and its moves step
       its view.
     - **The keys and the wheel** stay the GUI's, as in cells
@@ -823,18 +843,23 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   anchor; the list's closing where its chip or its songs are gone),
   registers nothing, and is marked by the chrome (`chrome::sheet_mark`,
   `recent_mark`). The sheet's also takes the caret as a modal does
-  (`Surface::modal_over`) and windows the lists over the sheet by the
-  face's own geometry (`actions::egui_view::geom`, which the face lays
-  out again on the pass's cells). `Live.layer` is the grid less what the cells stacked
-  over a slot, which empties the strip's, the popups' and the frame's
-  claims; `Holes.layer` cuts every window round that and round the rows
-  the scrim spares. Both faces draw from views either face reads
-  (`actions::view`, `keep::links_view`, `dj::recent_view`), each in one
-  area of its own: `actions::egui_view::show` the sheet and its layers,
-  bottom to top, `dj::egui_view::show` the list. The picker's caret is
-  noted at the slot and moved after the pass (`actions::caret_after_pass`)
-  as Files' is; where Open elsewhere's list stood is written after the
-  pass for the wheel (`links.at`).
+  (`Surface::modal_over`), asks for the cover the head names where
+  nothing has (`App::claim_art`), and windows the lists over the sheet by
+  the face's own geometry (`actions::laid_out`, over
+  `actions::egui_view::geom`, which the face lays out again on the pass's
+  cells); Open elsewhere's lines go through `keep::links_window` in either
+  face, which brings the held line into view as an answer lands, and
+  Song Info's tips ask the same geometry whether its facts outgrow the
+  window (`actions::info_scrolls`). `Live.layer` is the grid less what
+  the cells stacked over a slot, which empties the strip's, the popups'
+  and the frame's claims; `Holes.layer` cuts every window round that and
+  round the rows the scrim spares. Both faces draw from views either
+  face reads (`actions::view`, `keep::links_view`, `dj::recent_view`),
+  each in one area of its own: `actions::egui_view::show` the sheet and
+  its layers, bottom to top, `dj::egui_view::show` the list. The
+  picker's caret is noted at the slot and moved after the pass
+  (`actions::caret_after_pass`) as Files' is; where Open elsewhere's list
+  stood is written after the pass for the wheel (`links.at`).
 - **The kit** (`window/studio.rs`): `Gate` (a face that holds only some of
   the window's cells), `icon_look` with the grip and the three dots,
   `marked_row`, `raised_box`, `vrule`, `quiet_look`, `form_button_look`,
@@ -1289,7 +1314,9 @@ the other contracts are the chrome plan's.
     - the quit's gate lays no scrim of its own, and over a modal it stands
       bright in the scrim's hole (open question 5 stays open);
     - under quick config, which dims nothing, a tooltip that registers
-      wherever the pointer is can still ripen;
+      wherever the pointer is can still ripen *(2026-12-10: no longer;
+      the tooltips registered beneath are dropped under quick config and
+      the lists that hang too, that day's entry)*;
     - under the sheet the Now Playing band lights where the pointer rests
       on it, by the App's own pointer (now-playing.md clause 4);
     - a note that lands on the bar while a modal is up is dimmed with the
@@ -1451,7 +1478,9 @@ the other contracts are the chrome plan's.
     - Open elsewhere's failure, wrapped by its count here and to the width
       the list takes in cells;
     - under the Recently played list the tooltips registered beneath are
-      dropped here, as under a modal, and can ripen in cells.
+      dropped here, as under a modal, and can ripen in cells *(2026-12-10:
+      no longer; they are dropped under the cells' list too, that day's
+      entry)*.
   - **What the tests mended**, before the change was merged: a row that
     came up under a still pointer as a window opened stayed dim until the
     hand moved. egui's first pass of a new area only sizes it, and the
@@ -1492,3 +1521,111 @@ the other contracts are the chrome plan's.
   left dimmed under the scrim: the sheet is egui's in the window, and
   lies over the room whole, cutting nothing; the cut stands under the
   other cells modals alone, dimmed.
+- **2026-12-10 — What the review, the live tour and the stand-in faces
+  found in the modal layer, before it was merged (clauses 5, 18, 20 and
+  22–28).** The two entries before are the change's; this one is what
+  its review, its live tour in the window and its runs under other UI
+  faces found in it, and what was mended.
+  - **What the review mended**:
+    - a link of Open elsewhere's list was known by its number and its
+      label, not by its place on view as the entry before says every
+      control is, so where the wheel or the keys moved the list a line
+      under a still pointer, the link that came up under it stayed dim
+      until the hand moved (clause 28). A link is known by its place, its
+      number and its label now, and Try again by its place; a press on a
+      place whose line changed since the hand saw it still takes nothing;
+    - the wheel over the picker while its names were listing, or after
+      they could not be listed, banked its notches, and the names opened
+      scrolled past their first as they landed; it scrolls nothing now
+      until they are listed (clause 24);
+    - the frame took the pointer from the screen beneath a modal that
+      dims the window before it asked whether the window is too small for
+      the screens, and the mini player never gave it back: with a modal
+      left up on the screen it stood in for, nothing of it lit and its
+      seek line previewed no time. It has the pointer now, a modal
+      counting only where it is drawn (mini-player.md clause 1);
+    - under the servers' form opened over one of Admin's room modals,
+      which the strip's [+] and the server menu's Add server still do,
+      the cells beside the room lay under the room's scrim and the
+      chrome's both; they lie under the chrome's alone now
+      (admin-screen.md clause 35);
+    - under quick config and First song's list a tooltip of the Library
+      beneath could still ripen, though auto-dj.md clause 58 says none
+      does: the live tour's first point below.
+  - **What the live tour mended**:
+    - Discover's window control, pressed and left resting, ripened its
+      tooltip over its own open list, in both faces, hiding the list's
+      first choices: under the lists that hang and quick config the
+      Library drew dead, but the tooltips it registered were dropped only
+      under a modal that dims. They are dropped there too now, in both
+      faces, so under the cells' Recently played list as under egui's
+      (clauses 5 and 18; discovery-page.md clause 15);
+    - Open elsewhere's failure beside the lead form showed its head and
+      the start of its reason, with Try again, the line Enter works,
+      below the list's foot: the view brought the held line into view
+      only after a walking key. As the list opens, and as each answer
+      lands, the held line comes into view now, in either face (clause
+      26; discovery-page.md clause 140);
+    - a sheet opened on a song whose cover nothing on screen had asked
+      for kept its hairline square empty for as long as it stood, the
+      server having the picture: the sheet asks for it now (clause 20);
+    - while the picker's names outgrew it, New playlist's row and its
+      ring ran on into the thumb's gutter, so as the picker opened the
+      thumb hung from the ring's corner; they stop short of it now, as
+      the names do (clause 24);
+    - in Peer recs the 4 points between the band's row and a held window
+      showed the tops of the room's column heads, which the window cuts,
+      as a dashed rule under the band; the slot is the dimmed ground now
+      (clause 22; peer-recommendations.md §1.9.2);
+    - Song Info's tips, with key hints on, read "Esc close" alone where
+      its facts scroll; where they outgrow the window of the face that
+      draws Song Info the tips name ↑ ↓ PgUp PgDn Home End now (clause
+      25; track-actions.md clause 16);
+    - the bar in the window kept the control the pointer last stood on
+      lit once the pointer had left the window, where the strip and the
+      frame went unlit; now it lights nothing until the pointer comes
+      back (transport-bar.md clause 15).
+  - **The stand-in faces** (Verdana, Arial, DejaVu Sans and Noto; Segoe
+    UI with no face for Chinese, Japanese and Korean, and with
+    Japanese's alone; Verdana with Korean's alone; and egui's own faces
+    alone): the window's egui tests ran in each, and all passed but one,
+    which held the picker's "none yet" in Japanese to two rows in every
+    face. With no face for Japanese egui draws its letters as narrow
+    boxes and one row holds them; the test now asks the face for those
+    letters first, the picker having wrapped by what the face measures
+    all along. The review also found that the test of where the layer's
+    paint lands, at every size and scale, held only that it lands in
+    some part, which the scrim's part, the whole window, always holds;
+    it now holds each window's paint to a part of its own (D-S3-40).
+  - **Corrected here**: clause 23 said the keyboard's ring stays on the
+    row that opened every layer, Open elsewhere's list among them, which
+    holds the ring itself (clause 20); the entry before cited
+    track-actions.md clause 15 for Song Info's scrolling, which is clause
+    16; and of the two entries before, the tooltip left ripening under
+    quick config and the one under the cells' Recently played list no
+    longer do (their notes).
+  - **Where the two faces part**, besides: Song Info's tips name its keys
+    by the window of the face that draws it, so where the two hold
+    different counts of facts, as in Peer recs, where egui's window is
+    held under the band's row, their tips can differ; and once the
+    pointer has left the window the egui bar lights nothing, where the
+    cells' keeps the control it last stood on lit.
+  - **Left as they are**, seen by the tour:
+    - a cells tooltip ripe as the pointer leaves the window stays until
+      the pointer comes back: the cells' pointer never hears a leave
+      (the terminal's rule);
+    - a short picker, centred on the window, can stand its top across a
+      line of the sheet's head beneath, cutting its words, as a window
+      cuts what it lies over (D-S3-13);
+    - in Peer recs at the floor a held sheet shows its rows round the
+      cursor with no mark that more stand below, and the wheel walks
+      none of them (D-S3-7);
+    - a cells modal's hole in the scrim is its whole window, so the
+      outer half of its border cells, beyond its line, stays undimmed;
+    - the egui queue's items are cut through their letters at a cells
+      modal's edges, dimmed, as Files' rows are (the entries before);
+    - Open elsewhere's list can end on a head whose links lie past its
+      foot, as the cells' can;
+    - in Japanese the chrome's semibold, the layer's labels with it,
+      draws kana and kanji regular where the face that has them has no
+      bold.
