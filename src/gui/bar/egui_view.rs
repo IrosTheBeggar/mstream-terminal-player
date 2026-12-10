@@ -326,7 +326,7 @@ fn rating_line(ui: &Ui, row: egui::Rect, now: &Now, pal: &Pal) {
             };
             studio::star(ui, pos2(x + studio::STAR_R + k as f32 * studio::STAR_PITCH, y), fill, pal.gold);
         }
-        x += 4.0 * studio::STAR_PITCH + 2.0 * studio::STAR_R + STARS_GAP;
+        x += studio::star_row_width() + STARS_GAP;
     }
     if let Some(facts) = facts(now) {
         studio::text(ui, pos2(x, mid), &facts, figures, pal.dim, (row.max.x - x).max(1.0), Align2::LEFT_CENTER);

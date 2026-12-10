@@ -51,6 +51,10 @@ fn picture(side: u32) -> Art {
     Art::from_rgb(side, side, vec![120; (side * side * 3) as usize]).expect("a picture")
 }
 
+fn moved(at: Pos2) -> Event {
+    Event::PointerMoved(at)
+}
+
 /// A pass's input over `cells`, at their pixels a point.
 fn input(cells: Cells, time: f64, events: Vec<Event>) -> RawInput {
     let mut input = RawInput { screen_rect: Some(cells.points), time: Some(time), events, ..Default::default() };
@@ -179,6 +183,11 @@ impl Shot {
             })
             .collect()
     }
+
+    /// Whether the pass asked for the hand.
+    fn hand(&self) -> bool {
+        self.full.platform_output.cursor_icon == egui::CursorIcon::PointingHand
+    }
 }
 
 /// Passes of the face over one context, a tenth of a second apart, over a
@@ -232,6 +241,13 @@ impl Rig {
         });
         full.textures_delta.clear();
         Shot { shown: shown.expect("a run"), geom, full }
+    }
+
+    /// The pointer brought to `at`, and the pass after, which hovers what
+    /// the move's pass laid out.
+    fn rest(&mut self, view: &SheetView, at: Pos2) -> Shot {
+        let _ = self.pass(view, None, vec![moved(at)]);
+        self.pass(view, None, Vec::new())
     }
 
     /// What `read` says in the rig's faces.
@@ -347,7 +363,7 @@ fn the_sheets_windows_stand_from_the_counts_where_the_boards_put_them() {
 /// The track sheet stands where the TrackSheet board puts it at 800×480:
 /// its window 136-664 by 96-384 on its ground (the lifted shadow 10 under
 /// it, the panel's fill, the strong edge's hairline), every shape of it
-/// clipped to its part; the cover 160-216 by 120-176 with the desk's
+/// clipped inside its part; the cover 160-216 by 120-176 with the desk's
 /// corners; the title from 228 in the 16-point semibold in the text
 /// colour, cut before the close's 40 points (at 600); the byline in the
 /// body and the spec in the monospace, both dim, each line by its capitals
@@ -370,7 +386,9 @@ fn the_track_sheet_stands_where_the_board_puts_it() {
     assert_eq!(shot.outlined(Stroke::new(1.0, pal.edge_strong)), [frame], "the strong edge's hairline");
     let part = studio::lifted_reach(frame);
     assert_eq!(shot.shown.parts.iter().map(|part| part.rect).collect::<Vec<_>>(), [part], "its part");
-    assert!(shot.full.shapes.iter().all(|shape| shape.clip_rect == part), "every shape clipped to its part");
+    let clips: Vec<Rect> = shot.full.shapes.iter().map(|shape| shape.clip_rect).collect();
+    assert!(clips.iter().all(|clip| part.contains_rect(*clip)), "every shape clipped inside its part: {clips:?}");
+    assert!(clips.iter().filter(|clip| **clip == part).count() > 1, "its paint through a clip of its part: {clips:?}");
 
     assert_eq!(shot.pictures(), [(edges(160.0, 120.0, 216.0, 176.0), CornerRadius::same(3))], "the cover");
     let title = shot.text(&view.head.title);
@@ -401,9 +419,9 @@ fn the_track_sheet_stands_where_the_board_puts_it() {
 /// picture lands; with none named they start at the cover's place, 160,
 /// and no slot stands; with no byline the spec stays on its own row. As
 /// the server's full block lands, its words in place of the row's own, the
-/// badge row stands where it stood. With the words placed by the decoded
-/// picture the title would jump 68 points as it decodes; with the lines
-/// stacked the spec would climb a row.
+/// badge row and the rows stand where they stood. With the words placed by
+/// the decoded picture the title would jump 68 points as it decodes; with
+/// the lines stacked the spec would climb a row.
 #[test]
 fn the_head_keeps_its_rows_with_or_without_a_cover_or_its_lines() {
     let _en = in_locale("en");
@@ -440,9 +458,11 @@ fn the_head_keeps_its_rows_with_or_without_a_cover_or_its_lines() {
     full.head.byline = "Vela \u{b7} Cassini (Deluxe Edition)".into();
     full.head.spec = "FLAC \u{b7} 1411 kbps \u{b7} 96 kHz \u{b7} 3:21".into();
     let shot = rig.pass(&full, None, Vec::new());
-    let badges = |shot: &Shot| shot.on(shot.geom.badges).into_iter().map(|d| (d.words, d.rect)).collect::<Vec<_>>();
-    assert!(!badges(&waiting).is_empty());
-    assert_eq!(badges(&shot), badges(&waiting), "the badge row unmoved as the full block lands");
+    let on = |shot: &Shot, band: Rect| shot.on(band).into_iter().map(|d| (d.words, d.rect)).collect::<Vec<_>>();
+    for (band, what) in [(waiting.geom.badges, "the badge row"), (waiting.geom.rows, "the rows")] {
+        assert!(!on(&waiting, band).is_empty(), "{what} drawn");
+        assert_eq!(on(&shot, band), on(&waiting, band), "{what} unmoved as the full block lands");
+    }
     assert_eq!(shot.geom, waiting.geom, "nor the window");
 }
 
@@ -536,4 +556,98 @@ fn the_badge_row_says_its_facts_and_gives_way_fact_by_fact() {
     assert_eq!(words(&said), ["3.5", "96 BPM", "Lyrics"], "a key too long left out itself");
     assert!(near(said[1].rect.min.x, first), "the tempo in its place: {:?}", said[1].rect);
     apart(&said, "a key too long");
+}
+
+/// The rows wear the kit's list row's look (D-S3-17, D-S3-18): the
+/// keyboard's cursor, which stands on Play now as the sheet opens, the
+/// raised fill and the accent's ring, its words in the semibold; the
+/// pointer's row the raised fill and the semibold, with the hand; every
+/// other row at rest, its words in the body in the text colour. Each row
+/// is 28 points, 160 to 640 on a queue item's six-row sheet from 206, its
+/// words 12 in at 14 by their capitals on the row. Remove from queue
+/// stands in the text colour at rest and on the keyboard's cursor, and
+/// turns the danger red only under the pointer (ruling 5). A cursor lost
+/// at the open, a row lit by nothing, or Remove red at rest fails here.
+#[test]
+fn the_rows_wear_the_cursors_ring_the_pointers_fill_and_remove_red_only_under_it() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut gui = crate::gui::middle::tests::frame_gui(3);
+    gui.act(Act::QueueMore(0));
+    let view = super::super::view(&gui).expect("a queue item's sheet");
+    assert_eq!(view.cursor, Some(0), "the cursor on Play now from the open");
+    let labels: Vec<String> = view.rows.iter().map(|row| row.words.clone()).collect();
+    assert_eq!(labels, ["Play now", "Add next", "Add to end of queue", "Add to playlist", "Song Info", "Remove from queue"]);
+    let mut rig = Rig::new(800.0, 480.0);
+    let slot = |k: usize| edges(160.0, 206.0 + 28.0 * k as f32, 640.0, 234.0 + 28.0 * k as f32);
+    let raised = |shot: &Shot| shot.fills(pal.raised).into_iter().map(|(rect, _)| rect).collect::<Vec<_>>();
+    let ringed = |shot: &Shot| shot.outlined(Stroke::new(1.0, pal.accent));
+    // On the window's frame beside the head's words: no row, no hand.
+    let frame = pos2(500.0, 150.0);
+
+    let shot = rig.rest(&view, frame);
+    assert_eq!(shot.geom.rows, edges(160.0, 206.0, 640.0, 374.0), "six rows of 28");
+    assert_eq!((raised(&shot), ringed(&shot)), (vec![slot(0)], vec![slot(0)]), "the cursor's row raised and ringed");
+    assert!(!shot.hand(), "no hand on the frame");
+    for (k, words) in labels.iter().enumerate() {
+        let drawn = shot.text(words);
+        let font = if k == 0 { strong(14.0) } else { body(14.0) };
+        assert_eq!((drawn.font.clone(), drawn.ink), (font.clone(), pal.text), "{words:?} at rest");
+        assert!(near(drawn.rect.min.x, 172.0), "{words:?} 12 in: {:?}", drawn.rect);
+        let on = rig.baseline(slot(k).y_range(), font);
+        assert!(near(drawn.baseline, on), "{words:?} by its capitals on its row: {} for {on}", drawn.baseline);
+    }
+
+    let shot = rig.rest(&view, slot(2).center());
+    assert_eq!((raised(&shot), ringed(&shot)), (vec![slot(0), slot(2)], vec![slot(0)]), "the pointer's row raised");
+    let lit = shot.text("Add to end of queue");
+    assert_eq!((lit.font, lit.ink), (strong(14.0), pal.text), "the pointer's row in the semibold");
+    assert!(shot.hand(), "the hand on a row");
+
+    let shot = rig.rest(&view, slot(5).center());
+    let remove = shot.text("Remove from queue");
+    assert_eq!((remove.font, remove.ink), (strong(14.0), pal.danger), "Remove red under the pointer");
+    assert_eq!(raised(&shot), [slot(0), slot(5)]);
+    let mut keyed = view.clone();
+    keyed.cursor = Some(5);
+    let shot = rig.rest(&keyed, frame);
+    let remove = shot.text("Remove from queue");
+    assert_eq!((remove.font, remove.ink), (strong(14.0), pal.text), "Remove on the keyboard's cursor: not red");
+    assert_eq!(ringed(&shot), [slot(5)]);
+}
+
+/// Keep a copy… rests in the accent in the body, as the TrackSheet board
+/// describes it, Open elsewhere… at rest in the text colour; while Open
+/// elsewhere's list hangs from its row, Open elsewhere… stands in the
+/// accent's semibold and wears no ring, the list holding the keyboard's
+/// (the view gives its cursor up), and nothing of the sheet beneath the
+/// list lights or shows the hand under the pointer. Keep a copy… in the
+/// text colour, or a ring left on the row the list hangs from, fails here.
+#[test]
+fn keep_a_copy_rests_in_the_accent_and_open_elsewhere_lights_while_its_list_hangs() {
+    use SheetAction::{AddEnd, AddNext, Info, KeepCopy, OpenElsewhere, PlayNow};
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut view = cassini();
+    view.badges = Badges { rating: None, facts: Vec::new(), from: Some(("Stage Peer B".into(), true)) };
+    let tones = [(PlayNow, RowTone::Text), (AddNext, RowTone::Text), (AddEnd, RowTone::Text), (KeepCopy, RowTone::Accent), (Info, RowTone::Text), (OpenElsewhere, RowTone::Text)];
+    view.rows = tones.map(|(action, tone)| row(action, tone)).to_vec();
+    let mut rig = Rig::new(800.0, 480.0);
+    let slot = |k: usize| edges(160.0, 206.0 + 28.0 * k as f32, 640.0, 234.0 + 28.0 * k as f32);
+    let frame = pos2(500.0, 150.0);
+
+    let shot = rig.rest(&view, frame);
+    let (keep, open) = (shot.text(&KeepCopy.label()), shot.text(&OpenElsewhere.label()));
+    assert_eq!((keep.font, keep.ink), (body(14.0), pal.accent), "Keep a copy… in the accent at rest");
+    assert_eq!((open.font, open.ink), (body(14.0), pal.text), "Open elsewhere… at rest");
+
+    view.rows[5].tone = RowTone::Lit;
+    view.cursor = None;
+    view.layer = Layer::Links;
+    let shot = rig.rest(&view, slot(3).center());
+    let open = shot.text(&OpenElsewhere.label());
+    assert_eq!((open.font, open.ink), (strong(14.0), pal.accent), "the list hangs: the accent's semibold");
+    assert!(shot.outlined(Stroke::new(1.0, pal.accent)).is_empty(), "and no ring");
+    assert!(shot.fills(pal.raised).is_empty() && !shot.hand(), "nothing beneath the list lights");
+    assert_eq!(shot.text(&KeepCopy.label()).font, body(14.0), "Keep a copy… at rest under the pointer");
 }

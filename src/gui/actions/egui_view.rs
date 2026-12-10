@@ -16,14 +16,15 @@
 //! press, only on the cells the layer holds of the pointer (`Live.layer`),
 //! and acts after the draw through the frame's duties.
 //!
-//! The sheet's window stands with its head (the cover, the title, the byline
-//! and the spec beside it) and its badge row; its rows and its layers are
-//! still to draw. A press off the window closes whatever stands on top, and
-//! the window keeps the cells' sheet (`chrome::LAYERS_ON`).
+//! The sheet's window stands whole: its head (the cover, the title, the
+//! byline and the spec beside it), its badge row with the stars, its rows;
+//! its layers are still to draw. A press off the window closes whatever
+//! stands on top, and the window keeps the cells' sheet
+//! (`chrome::LAYERS_ON`).
 
 use std::time::Duration;
 
-use egui::{Align, Align2, Color32, FontId, Id, Order, PointerButton, Pos2, Rangef, Rect, Ui, Vec2, pos2, vec2};
+use egui::{Align, Align2, Color32, FontId, Id, Order, PointerButton, Pos2, Rangef, Rect, Response, Ui, Vec2, pos2, vec2};
 use rust_i18n::t;
 
 use super::{Badge, Badges, Head, Layer, RowTone, SheetSlot, SheetView};
@@ -85,6 +86,10 @@ const FACT_GAP: f32 = 16.0;
 const LED_GAP: f32 = 24.0;
 const LED_SIDE: f32 = 6.0;
 const ONLINE_GAP: f32 = 6.0;
+/// A row's words: their size, and how far in from the row's ends they stand
+/// (TrackSheet.dc.html:222, `padding: 0 12px`).
+const ROW_WORDS: f32 = 14.0;
+const ROW_IN: f32 = 12.0;
 
 /// What the sheet's face is handed besides the view.
 pub(crate) struct SheetCx<'a> {
@@ -149,6 +154,26 @@ impl SheetShown {
     fn tip(&mut self, tip: Tip) {
         self.parts.extend(tip.shown.map(|rect| Part { rect, holes: Vec::new() }));
         self.wake = self.wake.into_iter().chain(tip.wake).min();
+    }
+}
+
+/// What a run of the face gathers as it draws: each press a control took,
+/// with its act, for the pairing by point at the run's end, and the run's
+/// report.
+#[derive(Default)]
+struct Run {
+    taken: Vec<(Pos2, Act)>,
+    shown: SheetShown,
+}
+
+impl Run {
+    /// A control at `rect` that `gate` sensed as `response`: its spot for
+    /// the dumps where it was sensed, and the press it took, with `act`.
+    fn control(&mut self, ui: &Ui, gate: &Gate, rect: Rect, response: Option<&Response>, act: Act) {
+        if response.is_some() {
+            self.shown.spots.push((rect, act.clone()));
+        }
+        self.taken.extend(gate.took(ui, response).map(|at| (at, act)));
     }
 }
 
@@ -293,12 +318,12 @@ pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
 /// For now the sheet's window: its catcher, which closes whatever stands on
 /// top (the picker, Song Info, Open elsewhere's list, else the sheet), its
 /// frame, which takes a press and does nothing, its ground, its head, its
-/// close and its badge row, all painted through a clip of its part, cut
-/// round what the cells stacked over the layer and the rows the scrim
-/// spares. While a layer stands over it the sheet rests: nothing of it
-/// lights, shows the hand, hangs a tooltip or takes a press, the catcher
-/// closing the layer on a press anywhere, as the cells' catcher of each
-/// layer covers the sheet.
+/// close, its badge row and its rows, all painted through a clip of its
+/// part, cut round what the cells stacked over the layer and the rows the
+/// scrim spares. While a layer stands over it the sheet rests: nothing of
+/// it lights, shows the hand, hangs a tooltip or takes a press, the
+/// catcher closing the layer on a press anywhere, as the cells' catcher of
+/// each layer covers the sheet; the keyboard's ring stays where it stood.
 pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown {
     let mut shown = SheetShown::default();
     let geom = geom(cx.cells, &view.slot.counts);
@@ -316,26 +341,92 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
         // What the window draws from here on stands inside its part.
         let part = geom.sheet.part(screen);
         ui.set_clip_rect(part);
-        shown.parts.push(Part { rect: part, holes: cx.holes.to_vec() });
-        shown.spots.push((screen, close.clone()));
-        shown.spots.push((geom.sheet.frame, Act::Guard));
-        let mut taken: Vec<(Pos2, Act)> = laid.scrim.map(|at| (at, close)).into_iter().collect();
+        let mut run = Run::default();
+        run.shown.parts.push(Part { rect: part, holes: cx.holes.to_vec() });
+        run.shown.spots.push((screen, close.clone()));
+        run.shown.spots.push((geom.sheet.frame, Act::Guard));
+        run.taken.extend(laid.scrim.map(|at| (at, close)));
         head(ui, geom.head, &view.view.head, view.art, cx.pal);
         let (pressed, tip, rect) = studio::close(ui, own, id, geom.sheet, view.key_hints, cx.since_key, cx.pal);
         if !rests {
-            shown.spots.push((rect, Act::SheetClose));
+            run.shown.spots.push((rect, Act::SheetClose));
         }
-        taken.extend(pressed.map(|at| (at, Act::SheetClose)));
-        shown.tip(tip);
-        // The rating's words stand after the five stars' boxes.
-        let stars = view.view.badges.rating.map(|_| geom.badges.min.x + 5.0 * studio::STAR_PITCH);
-        badges(ui, geom.badges, stars, &view.view.badges, cx.pal);
-        shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, taken);
+        run.taken.extend(pressed.map(|at| (at, Act::SheetClose)));
+        run.shown.tip(tip);
+        let starred = view.view.badges.rating.map(|rating| stars(ui, own, geom.badges, rating, cx, &mut run));
+        badges(ui, geom.badges, starred, &view.view.badges, cx.pal);
+        rows(ui, own, &geom, &view.view, cx.pal, &mut run);
+        shown = run.shown;
+        shown.presses = middle::egui_view::paired(ui, &gate, PointerButton::Primary, run.taken);
         if gate.fresh() {
             shown.wake = Some(Duration::ZERO);
         }
     });
     shown
+}
+
+/// The rating's five stars at the badge row's left (D-S3-19), on your own
+/// songs: the kit's star row, each star centred in its box (160-171 to
+/// 204-215 at 800×480), lit whole or by half from `rating`; the star under
+/// the pointer keeps its share of fill in the text colour, with the hand
+/// and, after the dwell, its tooltip "Rate", the words alone. A press on a
+/// star sets its whole star, or clears the rating on the star that is it,
+/// the rating this pass draws, as the cells' stars do. Returns where the
+/// stars' boxes end.
+fn stars(ui: &Ui, gate: &Gate, row: Rect, rating: u32, cx: &SheetCx, run: &mut Run) -> f32 {
+    // A star is a point narrower than its box: its ink half a point in.
+    let left = row.min.x + studio::STAR_PITCH / 2.0 - studio::STAR_R;
+    let boxes = studio::star_boxes(left, row.y_range());
+    let mut hot = None;
+    for (k, rect) in boxes.into_iter().enumerate() {
+        let whole = 2 * (k as u32 + 1);
+        let response = gate.sense(ui, rect, Id::new("library-sheet-star").with(k));
+        if gate.hot(response.as_ref()) {
+            hot = Some(k);
+            if let Some(response) = &response {
+                run.shown.tip(studio::tip_under(response, &t!("gui.act.rate"), cx.since_key, cx.pal));
+            }
+        }
+        run.control(ui, gate, rect, response.as_ref(), Act::Rate(if rating == whole { 0 } else { whole }));
+    }
+    studio::star_row(ui, left, row.y_range(), rating, hot, cx.pal);
+    boxes[4].max.x
+}
+
+/// The sheet's rows on view (D-S3-17, D-S3-18), from the geometry's first:
+/// each the kit's list row's look, 28 points, the body's width, the
+/// keyboard's cursor (which stands from the open) the raised fill and the
+/// accent's ring, the pointer's the raised fill, both in the semibold; its
+/// words 12 in, at 14 by their capitals, cut with an ellipsis 12 short of
+/// the row's end, in the row's tone: the text colour; the accent for Keep a
+/// copy… and Get it; the accent's semibold for Open elsewhere… while its
+/// list hangs, the list holding the keyboard's ring; Remove from queue in
+/// the text colour at rest and the danger red only under the pointer
+/// (ruling 5); a muted Preview dim. A press on a row runs its action. A
+/// row's id is its place and its action, so a press on a place whose row
+/// changed since the pass the hand saw takes nothing, never the row that
+/// came to stand there. A muted row senses nothing: the frame's guard holds
+/// it.
+fn rows(ui: &Ui, gate: &Gate, geom: &SheetGeom, view: &SheetView, pal: &Pal, run: &mut Run) {
+    for (k, index) in (geom.rows_first..view.rows.len()).take(geom.rows_fit).enumerate() {
+        let row = &view.rows[index];
+        let rect = Rect::from_min_size(geom.rows.min + vec2(0.0, ROW_H * k as f32), vec2(geom.rows.width(), ROW_H));
+        let response = if row.live { gate.sense(ui, rect, Id::new("library-sheet-row").with((k, row.action))) } else { None };
+        let (on, hot) = (view.cursor == Some(index), gate.hot(response.as_ref()));
+        studio::list_row_look(ui, rect, on, hot, pal);
+        let ink = match row.tone {
+            RowTone::Text => pal.text,
+            RowTone::Accent | RowTone::Lit => pal.accent,
+            RowTone::Danger => studio::danger_ink(pal.text, hot, pal),
+            RowTone::Muted => pal.dim,
+        };
+        let font = if on || hot || row.tone == RowTone::Lit { strong(ROW_WORDS) } else { body(ROW_WORDS) };
+        let x = rect.min.x + ROW_IN;
+        let at = pos2(x, studio::caps_mid(ui, rect.y_range(), &font));
+        let room = (rect.max.x - ROW_IN - x).floor().max(1.0);
+        studio::text(ui, at, &studio::one_line(&row.words), font, ink, room, Align2::LEFT_CENTER);
+        run.control(ui, gate, rect, response.as_ref(), Act::SheetVerb(row.action));
+    }
 }
 
 /// The sheet's head in `rect` (D-S3-16): the cover where the track names

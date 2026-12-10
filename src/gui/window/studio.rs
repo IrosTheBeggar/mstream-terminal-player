@@ -5113,12 +5113,10 @@ pub(crate) const STAR_PITCH: f32 = 11.0;
 /// at `hot` keeps its share of fill and wears the text colour for its fill
 /// and its outline, so a star the pointer is on is never drawn set before
 /// its press: an unlit one is a text outline. Paint only; each star's box
-/// for the face to sense: [`STAR_PITCH`] wide, centred on its star, the
-/// row's height.
-#[allow(dead_code)] // used from commit 20
+/// for the face to sense ([`star_boxes`]).
 pub(crate) fn star_row(ui: &Ui, left: f32, row: Rangef, rating: u32, hot: Option<usize>, pal: &Pal) -> [Rect; 5] {
     let mid = row.center();
-    std::array::from_fn(|k| {
+    for k in 0..5 {
         let x = left + STAR_R + k as f32 * STAR_PITCH;
         let fill = match rating.min(10).saturating_sub(2 * k as u32) {
             0 => 0.0,
@@ -5131,13 +5129,22 @@ pub(crate) fn star_row(ui: &Ui, left: f32, row: Rangef, rating: u32, hot: Option
             (false, false) => pal.dim,
         };
         star(ui, pos2(x, mid), fill, ink);
+    }
+    star_boxes(left, row)
+}
+
+/// The boxes of a [`star_row`] from `left` on `row`: [`STAR_PITCH`] wide,
+/// each centred on its star, the row's height. A face senses them before
+/// it paints the row, which wears the star under the pointer in its ink.
+pub(crate) fn star_boxes(left: f32, row: Rangef) -> [Rect; 5] {
+    std::array::from_fn(|k| {
+        let x = left + STAR_R + k as f32 * STAR_PITCH;
         Rect::from_x_y_ranges(Rangef::new(x - STAR_PITCH / 2.0, x + STAR_PITCH / 2.0), row)
     })
 }
 
 /// How far a [`star_row`] reaches from its `left`: four pitches and the
 /// last star's width.
-#[allow(dead_code)] // used from commit 20
 pub(crate) fn star_row_width() -> f32 {
     4.0 * STAR_PITCH + 2.0 * STAR_R
 }

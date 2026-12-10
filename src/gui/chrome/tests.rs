@@ -3621,3 +3621,145 @@ fn the_sheets_close_works_as_the_cells_x() {
         assert!(gui.actions.sheet.is_none(), "the sheet closed");
     }
 }
+
+/// A star sets its whole star and the star that is the rating clears it,
+/// through the pass and the frame's duties, by the rating the pass drew:
+/// on an unrated song the third star's press rates it three (6 on the
+/// wire), and the next pass lights three stars; a press on the third again
+/// clears it. The pointer resting on a star hangs "Rate" 4 under its box,
+/// centred on it, after the dwell. A write the server refuses puts the
+/// last rating back, and the stars drawn with it. A star that set the
+/// wrong value, or stars that kept a refused rating, fail here.
+#[test]
+fn a_star_sets_its_whole_star_the_rating_clears_and_rate_hangs_under_it() {
+    use crate::tui::app::Effect;
+    use crate::tui::worker::ApiCmd;
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let file = "music/0.mp3";
+    let mut gui = frame_gui(3);
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    let badges = gui.actions.laid.as_ref().expect("the sheet's slot").geom.badges;
+    // Star k's box: 11 points from the badge row's left.
+    let star = |k: usize| egui::Rect::from_min_size(egui::pos2(badges.min.x + 11.0 * k as f32, badges.min.y), egui::vec2(11.0, badges.height()));
+    // The stars a pass draws lit, whole or by half: their fills.
+    let lit = |gui: &Gui| {
+        let (_, full) = stage.shot(gui, Vec::new(), false);
+        let fill = |shape: &egui::Shape| matches!(shape, egui::Shape::Mesh(mesh) if badges.contains(mesh.calc_bounds().center()));
+        full.shapes.iter().filter(|clipped| fill(&clipped.shape)).count()
+    };
+    assert_eq!(gui.app.rating_of(file), None, "unrated");
+    assert_eq!(lit(&gui), 0);
+
+    let third = star(2).center();
+    let (presses, ..) = stage.press(&mut gui, third, left);
+    assert_eq!(presses, [(third, Some(Act::Rate(6)))], "the third star sets three");
+    assert_eq!((gui.app.rating_of(file), lit(&gui)), (Some(6), 3), "three stars lit");
+    let (presses, ..) = stage.press(&mut gui, third, left);
+    assert_eq!(presses, [(third, Some(Act::Rate(0)))], "the star that is the rating clears it");
+    assert_eq!((gui.app.rating_of(file), lit(&gui)), (None, 0), "none lit");
+
+    // Rate, after the dwell, 4 under the fifth star's box.
+    let fifth = star(4);
+    let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(fifth.center())]);
+    for _ in 0..2 {
+        let _ = stage.pass(&gui, Vec::new());
+    }
+    stage.clock.set(stage.clock.get() + 1.0);
+    let (_, full) = stage.shot(&gui, Vec::new(), false);
+    let tip = full.shapes.iter().find_map(|clipped| match &clipped.shape {
+        egui::Shape::Text(text) if text.galley.text() == "Rate" && clipped.clip_rect.min.y > badges.max.y => Some(clipped.clip_rect),
+        _ => None,
+    });
+    let tip = tip.expect("Rate, the star's tooltip");
+    assert!((tip.min.y - (fifth.max.y + 4.0)).abs() < 0.51, "4 under the star's box: {tip:?} under {fifth:?}");
+    assert!((tip.center().x - fifth.center().x).abs() < 0.51, "centred on it: {tip:?} on {fifth:?}");
+
+    // A refused write puts the last rating back, and its stars.
+    let _ = stage.press(&mut gui, star(1).center(), left);
+    let _ = stage.press(&mut gui, fifth.center(), left);
+    assert_eq!((gui.app.rating_of(file), lit(&gui)), (Some(10), 5), "five stars");
+    let seq = gui.pending.iter().rev().find_map(|effect| match effect {
+        Effect::Api(ApiCmd::RateSong { seq, .. }) => Some(*seq),
+        _ => None,
+    });
+    let refused = News::Rated { filepath: file.into(), rating: Some(10), seq: seq.expect("the write"), error: Some("refused".into()) };
+    let effects = gui.app.apply_event(refused);
+    gui.pend(effects);
+    assert_eq!((gui.app.rating_of(file), lit(&gui)), (Some(4), 2), "refused: two stars again");
+}
+
+/// A press on a row runs what the last pass drew there, once: Add to end
+/// of queue, pressed in a pass egui runs twice, puts the song at the
+/// queue's end one time, and the sheet closes. A press on a place whose
+/// row changed between the pass the hand saw and the one that hears it
+/// takes nothing: the song no longer yours, Add to playlist goes, the
+/// window shrinks a row and Remove from queue comes to stand where Song
+/// Info stood, and the press removes nothing. A second press in the pass
+/// that opens the picker takes nothing on it: a press on Add to playlist
+/// never lands on a name. A press reported twice, or run on the row that
+/// came to stand in its place, fails here.
+#[test]
+fn a_press_on_a_row_acts_what_the_last_pass_drew_and_a_new_layer_takes_none() {
+    use crate::gui::actions::SheetAction;
+    use crate::tui::app::{Effect, PlaylistNames};
+    use crate::tui::worker::ApiCmd;
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let tap = |at: egui::Pos2| vec![button(at, left, true), button(at, left, false)];
+    let moved = |gui: &mut Gui, at: egui::Pos2| {
+        for _ in 0..2 {
+            stage.turn(gui, vec![egui::Event::PointerMoved(at)]);
+        }
+    };
+    let mut gui = frame_gui(3);
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    let rows = gui.actions.laid.as_ref().expect("the sheet's slot").geom.rows;
+    let place = |k: usize, down: f32| egui::pos2(rows.center().x, rows.min.y + 28.0 * k as f32 + down);
+
+    // Add to end of queue, its pass run twice.
+    let at = place(2, 14.0);
+    moved(&mut gui, at);
+    draw(&mut gui);
+    let out = stage.pass_again(&gui, tap(at), true);
+    assert_eq!(out.presses, [(at, Some(Act::SheetVerb(SheetAction::AddEnd)))], "Add to end of queue, once");
+    note_pass(&mut gui, stage.cells, out);
+    after_draw(&mut gui);
+    assert_eq!(gui.app.queue.items.len(), 4, "one song more");
+    assert!(gui.actions.sheet.is_none(), "the sheet closed");
+
+    // Song Info's place, which Remove from queue takes as the rows change.
+    gui.act(Act::QueueMore(0));
+    let at = place(4, 20.0);
+    moved(&mut gui, at);
+    gui.actions.sheet.as_mut().expect("the sheet").origin.peer = Some(3);
+    let (presses, ..) = stage.turn(&mut gui, tap(at));
+    let now = gui.actions.laid.as_ref().expect("the sheet's slot").geom.rows;
+    assert!(now.min.y + 28.0 * 4.0 <= at.y && at.y < now.min.y + 28.0 * 5.0, "Remove from queue now there: {now:?}");
+    assert_eq!(presses, [(at, None)], "a press on a row that changed takes nothing");
+    assert_eq!(gui.app.queue.items.len(), 4, "nothing removed");
+    assert!(gui.actions.sheet.is_some() && !gui.actions.info, "the sheet stands, Song Info not open");
+
+    // The picker opened, and a press where its name stands in the pass that
+    // first draws it.
+    gui.actions.sheet.as_mut().expect("the sheet").origin.peer = None;
+    draw(&mut gui);
+    let at = place(3, 14.0);
+    moved(&mut gui, at);
+    let (presses, ..) = stage.turn(&mut gui, tap(at));
+    assert_eq!(presses, [(at, Some(Act::SheetVerb(SheetAction::AddPlaylist)))], "Add to playlist");
+    assert!(gui.actions.picker.is_some(), "the picker opens");
+    // The server's names land before the next pass.
+    gui.app.playlist_names = PlaylistNames::Listed(vec!["Mix".into()]);
+    draw(&mut gui);
+    let picker = gui.actions.laid.as_ref().and_then(|laid| laid.geom.layer).expect("the picker's window");
+    let name = egui::pos2(picker.inner.center().x, picker.inner.min.y + 40.0 + 28.0 + 14.0);
+    let (presses, ..) = stage.turn(&mut gui, tap(name));
+    assert_eq!(presses, [(name, None)], "a press where its name stands takes nothing");
+    let added = gui.pending.iter().any(|effect| matches!(effect, Effect::Api(ApiCmd::AddToPlaylist { .. })));
+    assert!(gui.actions.picker.is_some() && !added, "the picker stands, nothing added");
+}

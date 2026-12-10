@@ -123,8 +123,9 @@ pub(crate) struct Picker {
     pub naming: Option<Input>,
 }
 
-/// The sheet's rows, in the contract's order (clause 4).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The sheet's rows, in the contract's order (clause 4). Hashed for an
+/// egui row's id, which names the row it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SheetAction {
     PlayNow,
     AddNext,
