@@ -243,7 +243,10 @@ answer and the visit (the session generation, clause 31).
     it, and the choice is **remembered locally** in `[gui]
     discover_window` (7, 30, 90 or 0; unset or any other number asks the
     default 30). Every ask sends the window. It is the first of the
-    header's controls (clause 17).
+    header's controls (clause 17). While its list hangs the room beneath
+    draws dead and none of its tooltips ripens, the window's own among
+    them, which would cover the list it opened (2026-12-10; in either
+    face, and in Peer recs', which borrows it).
 16. **Nothing is the server's** (2026-10-14). The route keeps nothing
     between calls: no prefs are read or written, no `remember`, `filter`
     or `staleDays` is sent (they are a 400). The room's memories of its
@@ -855,7 +858,11 @@ three other Boukmanflow albums, the destination `copies` with
      and name the sheet's song wherever it now stands; once the new answer
      leaves it out, both rows go (hidden, never grey — what they would
      send is gone), except a links list already asked, which hangs on, its
-     Try again asking again for the row it was first asked for.
+     Try again asking again for the row it was first asked for. *In the
+     desktop window* (2026-12-09) the sheet is egui's (library-shell.md
+     clause 20), and its badge row reads "from Stage Peer B", DIM, then 24
+     points after it the kit's ok LED and, 6 after that, "online", DIM,
+     each only where it fits whole; Keep a copy… stands in the accent.
 103. **On a connected server's tile.** A click on the hovered tile's
      `[⋯]` (clause 48 — the left click's way in, for a terminal that
      reports no right click, Apple's), a right click on the tile, or `m`
@@ -874,7 +881,9 @@ three other Boukmanflow albums, the destination `copies` with
      parked). ↑ ↓ rows
      (the accent slab), Enter picks, `a` and `c` act from the list too;
      Esc, `m` again or a click elsewhere closes and keeps; hover BRIGHT +
-     BOLD. While the list hangs the strip's tooltips stand down: the hand
+     BOLD. In the desktop window it lays no scrim: the window beneath
+     stays undimmed (library-shell.md clause 18). While the list hangs
+     the strip's tooltips stand down: the hand
      that clicked the `[⋯]` (or right-clicked the tile) rests where it was,
      and its tip, drawn over everything, would cover the list it opened. The list keeps Play album, Queue album and Open on {server}
      whatever the gate; Keep a copy… stands only while it holds and the
@@ -1079,12 +1088,15 @@ three other Boukmanflow albums, the destination `copies` with
      nothing of the room shows beside it (no LENGTH column, no lit
      tile's slab; the strip covers it touches fall to the mosaic for a
      frame, then are cleared); the rows above and below stay drawn; no
-     scrim and no dim. The room beneath is inert, its hover and tooltips
-     asleep: the frame beneath draws without the pointer (the tabs, the
-     nav, the room and the bar light nothing under it; the room's other
-     modals, the tile's list, too), `open_window` drops every rect it
-     registered before the window registers its own, so no tooltip,
-     context or click of the room's outlives it, and the OSC 22 hand
+     scrim and no dim in cells, while in the desktop window the scrim
+     dims the whole window round the frame, the band's blank ground with
+     it (library-shell.md clause 18). The room beneath is inert, its
+     hover and tooltips asleep: the frame beneath draws without the
+     pointer (the tabs, the nav, the room and the bar light nothing
+     under it; the room's other modals, the tile's list, too),
+     `open_window` drops every rect it registered before the window
+     registers its own, so no tooltip, context or click of the room's
+     outlives it, and the OSC 22 hand
      shows only over the window's own controls (`Act::Guard` is no
      control, `gui::over_control`) — the Copies list and Where copies
      land alike. **Rows**, top to bottom: **the top border**, "Keep a copy"
@@ -1696,14 +1708,20 @@ three other Boukmanflow albums, the destination `copies` with
      UPPERCASE heads, items indented, the plug-in's labels, **https only**
      (`PluginLink::is_web`), never a URL. States: **asking…** (ACCENT);
      the list; **no links for this song** (DIM); **couldn't get links:**
-     and the server's words (GOLD) with **Try again** held (Enter asks
-     again). Keys: ↑ ↓ to the row, Enter or → opens the list; ↑ ↓ rows;
-     Enter opens the held link; Esc or ← closes the list. Mouse: click the
-     row, then a link; hover BRIGHT, the held link in selection colours;
-     more links than fit scroll. Tips: "↑ ↓ rows · Enter open · Esc back".
+     and the server's words (GOLD), behind "! " as every gold line
+     (2026-12-09), with **Try again** held (Enter asks again). Keys: ↑ ↓
+     to the row, Enter or → opens the list; ↑ ↓ rows; Enter opens the
+     held link; Esc or ← closes the list. Mouse: click the row, then a
+     link; hover BRIGHT, the held link in selection colours; more links
+     than fit scroll; a click anywhere off the list folds it and the
+     sheet stays (2026-12-09), on the sheet's rows, `[X]` and frame too.
+     Tips: "↑ ↓ rows · Enter open · Esc back".
      **As built** (`gui::keep::draw_links`, 2026-10-20): 30 cells inside
-     (wider for a longer label, never over the row's label), its right
-     edge three cells in from the sheet's, its bottom border one row under
+     (wider for a longer line, never over the row's label: a link's
+     label, and since 2026-12-09 the failure's head with its "! " and a
+     reason with no blank to wrap at, so the head stands whole in
+     Italian, Polish and Russian), its right edge three cells in from
+     the sheet's, its bottom border one row under
      the row, rising to at most the sheet's title row and scrolling past
      that (the kit's bar on its right border, the wheel over it); the
      heads DIM and uppercased in code, the links three cells in, the
@@ -1714,7 +1732,27 @@ three other Boukmanflow albums, the destination `copies` with
      link opens that link. While the list hangs, the row gives up its
      selection slab — the list holds the keyboard's — and wears ACCENT
      BOLD; ↑ ↓ and Enter are the list's; Try again stands held after a
-     failure, the server's words wrapped GOLD above it.
+     failure, the server's words wrapped GOLD above it. As the list opens,
+     and as each answer lands (asking, the links, a failure), the held
+     line comes into view, as a walking key brings it: Try again at the
+     list's foot under a reason too long for it, the first link where
+     the keys opened the list; with nothing held, opened by a click, the
+     list stands at its top (`keep::links_window`, either face,
+     2026-12-10).
+     *In the desktop window* (2026-12-09) the list is egui's, over the
+     egui sheet, which rests beneath it, unlit (library-shell.md clause
+     26): the kit's hung look, its foot 2 points under the row's, rising
+     over the rows above to no higher than 4 points under the close, its
+     right on the rows' right; as wide as its widest line, 256 points at
+     least, but never over the row's label, so where the label leaves
+     less the list is narrower and its lines cut, each with an ellipsis.
+     28-point lines: the heads in the small capitals, DIM; the links and
+     Try again still under them, 16 points further in; the held link in
+     the accent's fill; a thumb while the lines outgrow it. Its lines are
+     the cells', wrapped by their count. Each line is known by its place
+     on view, so the link that comes up under a still pointer as the
+     wheel or the keys move the list lights with no move of the hand
+     (library-shell.md clause 28; 2026-12-10).
 141. **Opening a link** — through `gui::opener::open_target` (honouring
      `MSTREAM_NO_OPEN`): "opening Deezer…" (ACCENT) while the hand-off
      runs; "opened Deezer" (TEXT) once the system took it — the list stays
@@ -4554,3 +4592,64 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   library-shell.md clause 7). The rows and the rise are the cells' own; the
   looks are library-shell.md's. The translation notes name the nav's gates
   by their new home, `nav::shown`.
+- **2026-12-09 — The window dims under Keep a copy and Based on** (clause
+  106; library-shell.md clauses 18–19). In the desktop window Keep a
+  copy, Where copies land, Into a folder and the Copies list lay the
+  scrim over the whole window, as every modal of the GUI's that dims it
+  does (the owner's ruling 2 of 2026-12-01), each only while the Library
+  is up: the band's blank ground dims with the window, and the frame
+  alone stands bright. So does Based on (clause 13), in this room and in
+  Peer recs'. The tile's list and the window list hang from their
+  controls and lay none (the owner's answer of 2026-12-09 to the
+  Library's modal layer plan, its Q-S3-3). A press on the scrim is the
+  modal's, as before: under Keep a copy, the Copies list and Based on
+  their `Guard` takes it. So the 2026-10-24 entry's "No kit-wide dim"
+  (its item 2) holds in cells alone: in the window the scrim dims the
+  whole window, the strip's pixel covers with it.
+- **2026-12-09, later — Open elsewhere's list folds on a press off it, and
+  the sheet and the list are egui's in the window** (clauses 102, 103 and
+  140; library-shell.md clauses 20 and 26).
+  - **A press off the list folds it, the sheet staying, in either face.**
+    The list laid no catcher, so a press beside it worked the sheet's row
+    there, while the kit's law for a list hung from a modal's row
+    (docs/ui-kit.md, Context list), and the Seeds sheet's row menu,
+    already folded alone. A press on the sheet's `[X]` or frame beside
+    the list folds it too, so the sheet does not close while the list
+    hangs.
+  - **Its failure leads with "! "**, as every gold line does (the owner's
+    ruling 6 of 2026-12-01), in either face, and the list counts its
+    words lines in the width it takes, so the head stands whole: in
+    Italian, Polish and Russian it widens the list, and so does a reason
+    with no blank to wrap at, as Japanese's "no answer", where it was
+    cut.
+  - **In the desktop window** the sheet (clause 102) and the list (clause
+    140) are drawn by egui, over the scrim. Where the faces part: the
+    list's width in points, its lines cut with an ellipsis where the
+    label leaves it less than its least; a failure's words wrapped by
+    their count, where the cells wrap them to the width the list takes.
+    Clause 103 now says what the entry before this one says of the
+    tile's list: it hangs over the window undimmed.
+- **2026-12-10 — What the live tour and the review found in the lists
+  that hang, before the modal layer was merged** (clauses 15 and 140;
+  library-shell.md clauses 18, 26 and 28, that day's entry).
+  - **The window control's tooltip ripened over its own list**, in
+    either face: pressed and left resting, "The plays your seeds come
+    from" hid the list's first choices. The room drew dead under the
+    window list and the tile's list, but the tooltips it registered were
+    dropped only under a modal that dims the window. They are dropped
+    under the lists that hang too now, in this room and in Peer recs',
+    so nothing of the room ripens one over them (clause 15).
+  - **Open elsewhere's failure hid Try again**, the line Enter works,
+    past the foot of the egui list beside a lead's form, in English,
+    Italian and Russian: the view brought the held line into view only
+    after a walking key. As the list opens, and as each answer lands, the
+    held line comes into view now, in either face. The cells' list grows
+    to hold every line, so there only a reason longer still hid it
+    (clause 140).
+  - **A link that came up under a still pointer stayed dim** in the egui
+    list, the review found: a link was known by its number and its label,
+    not by its place on view, so one the wheel or the keys moved under
+    the pointer was no new control to egui, and lit only when the hand
+    moved. It is known by its place, its number and its label now, and
+    Try again by its place; a press on a place whose line changed since
+    still takes nothing (clause 140).

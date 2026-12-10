@@ -2450,6 +2450,7 @@ gui:
     sheet: "↑ ↓ rows · Enter choose · ← → 1-5 rate · 0 clear · Esc close"
     picker: "↑ ↓ rows · Enter choose · Esc back"
     info: "Esc close"
+    info_scroll: "↑ ↓ PgUp PgDn Home End scroll · Esc close"
     queue: "↑ ↓ rows · Enter play · < > move · d remove · C clear · m actions · i playing · Esc back"
     files_stowed: "↓ pick a row · h back · f filter · Tab queue panel · Space play/pause · q quit"
     search_stowed: "↓ pick a row · h back · ← → class · t toggle · / edit · q quit"

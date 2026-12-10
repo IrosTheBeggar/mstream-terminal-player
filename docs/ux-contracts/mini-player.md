@@ -36,7 +36,9 @@ for the whole player again.
 
 1. **Below the screens' size, the mini player is the whole window**: no top
    bar, nav, queue panel, bar, note line, footer, modal or tooltip. At or
-   above it, nothing about the screens changes.
+   above it, nothing about the screens changes. A modal left open waits
+   with its screen, undrawn, and leaves nothing here inert: the transport
+   and the seek line light under the pointer as ever (2026-12-10).
 2. **The cover** is the playing track's, drawn the card's way — real pixels
    where the terminal draws them, the ▀-mosaic elsewhere — square in cells
    (twice as wide as tall). Before it is decoded, or with nothing playing,
@@ -104,3 +106,16 @@ words are the track's; the stars, the key's `♪` and `BPM` are the card's.
   after the title and before the artist — where the song is comes second
   only to what it is — and the parts' order became one ranking the layout
   maximises over every count of lines, with the seek line and without.
+- **2026-12-10 — Lit under a modal left open** (clause 1). A modal
+  makes the screen beneath draw without the pointer, and the frame took
+  the pointer before it asked whether the window is too small for the
+  screens, giving it back only after the screens drew, which the mini
+  player never reaches. So with such a modal left up and the window
+  shrunk under the screens' size, nothing here lit, the seek line
+  previewed no time, and the pointer stayed gone until the next move.
+  The Library's own modals did so on the Library before; since
+  2026-12-09 every modal of the GUI's that dims the window does on every
+  screen (library-shell.md clause 19), the track's sheet left up on Now
+  Playing, a Playlists dialog and the servers' form among them. The
+  review of the Library's modal layer found it. A modal counts only
+  where it is drawn, so the mini player keeps its pointer now.
