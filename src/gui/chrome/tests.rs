@@ -5392,19 +5392,23 @@ fn the_window_keeps_the_terminals_sheet_and_lists_without_the_panel() {
 /// Info with the full block, Open elsewhere's list, Recently played, and in
 /// Peer recs a queue item's sheet held under the band's row. Every
 /// primitive the pass paints lands in a part, none cut round every overlay
-/// instead; each window of the layer stands where its geometry on the
-/// pass's own cells puts it, its part pushed, its edges on whole pixels, 16
-/// points kept from the window's sides and foot, a held window's top 4
-/// under the band's row and a centred one's 16 from the window's top; where
-/// a cell is 8 by 16 points, on §6's places (the six-row sheet 136-664 by
-/// 82-398 at 100×30, by 34-350 at the floor, 376-904 by 242-558 at 160×50;
-/// the picker with eleven names on view, eight at the floor and twenty-three
-/// wide; Song Info with all nineteen facts, fourteen at the floor), within
-/// half a pixel where §6's place falls between two. And nothing the scrim
-/// or a window of the layer paints, cut as the panel cuts it, meets a row
-/// the scrim spares: the tips row with key hints on, Peer recs' band row.
-/// Paint past its part, a window off its pixels or a shadow on the band
-/// fails here.
+/// instead; under the scrim, whose part is the whole window and so holds
+/// every clip, the scrim's fill alone lands in that part, each window's
+/// paint in a smaller one of its own, none cut round the scrim's holes in
+/// place of the layer's. Each window of the layer stands where its geometry
+/// on the pass's own cells puts it, its part pushed, its edges on whole
+/// pixels, 16 points kept from the window's sides and foot, a held window's
+/// top 4 under the band's row and a centred one's 16 from the window's top;
+/// where a cell is 8 by 16 points, on §6's places (the six-row sheet 136-664
+/// by 82-398 at 100×30, by 34-350 at the floor, 376-904 by 242-558 at
+/// 160×50; the picker with eleven names on view, eight at the floor and
+/// twenty-three wide; Song Info with all nineteen facts, fourteen at the
+/// floor), within half a pixel where §6's place falls between two. And
+/// nothing the scrim or a window of the layer paints, cut as the panel cuts
+/// it, meets a row the scrim spares: the tips row with key hints on, Peer
+/// recs' band row. Paint past its part, a window's paint clipped to the
+/// whole window, a window off its pixels or a shadow on the band fails
+/// here.
 #[test]
 fn the_modal_layer_stands_at_the_floor_wide_and_odd_windows_at_every_scale() {
     use crate::gui::actions::SheetAction;
@@ -5462,9 +5466,25 @@ fn the_modal_layer_stands_at_the_floor_wide_and_odd_windows_at_every_scale() {
                 stage.turn(&mut gui, Vec::new());
             }
             let (out, full) = stage.shot(&gui, Vec::new(), false);
+            // The smallest part that holds a clip: the one whose holes
+            // `panel::holed` cuts a primitive so clipped round.
+            let smallest = |clip: egui::Rect| {
+                let holding = out.parts.iter().filter(|part| part.rect.expand(0.01).contains_rect(clip));
+                holding.min_by(|a, b| a.rect.area().total_cmp(&b.rect.area())).map(|part| part.rect)
+            };
+            // The scrim's part is the whole window and holds every clip: its
+            // fill alone lands there, each window's paint in a part of its own.
+            let scrimmed = out.parts.iter().any(|part| part.rect == screen);
             for clipped in full.shapes.iter().filter(|clipped| !matches!(clipped.shape, egui::Shape::Noop)) {
-                let held = out.parts.iter().any(|part| part.rect.expand(0.01).contains_rect(clipped.clip_rect));
-                assert!(held, "{what}: drawn in no part, clipped to {:?}: {:?}", clipped.clip_rect, clipped.shape);
+                let landed = smallest(clipped.clip_rect);
+                assert!(landed.is_some(), "{what}: drawn in no part, clipped to {:?}: {:?}", clipped.clip_rect, clipped.shape);
+                let scrim = matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill == studio::SCRIM);
+                if scrim {
+                    assert_eq!(landed, Some(screen), "{what}: the scrim's fill in its part, clipped to {:?}", clipped.clip_rect);
+                } else if scrimmed {
+                    let shape = &clipped.shape;
+                    assert_ne!(landed, Some(screen), "{what}: cut round the scrim's holes, clipped to {:?}: {shape:?}", clipped.clip_rect);
+                }
             }
 
             // Each window where the pass's own geometry puts it.
@@ -5533,10 +5553,6 @@ fn the_modal_layer_stands_at_the_floor_wide_and_odd_windows_at_every_scale() {
             if let Some(mark) = gui.middle.mark.as_ref() {
                 theirs.extend(mark.parts.all().map(|part| stage.cells.rect(part)));
             }
-            let smallest = |clip: egui::Rect| {
-                let holding = out.parts.iter().filter(|part| part.rect.expand(0.01).contains_rect(clip));
-                holding.min_by(|a, b| a.rect.area().total_cmp(&b.rect.area())).map(|part| part.rect)
-            };
             let jobs = stage.ctx.tessellate(full.shapes, full.pixels_per_point);
             let jobs: Vec<_> = jobs.into_iter().filter(|job| smallest(job.clip_rect).is_some_and(|rect| !theirs.contains(&rect))).collect();
             let every: Vec<egui::Rect> = holes(&gui, stage.cells.grid).every.iter().map(|rect| stage.cells.hole(*rect)).collect();
