@@ -788,8 +788,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
   clauses 27 and 37). The ping's "connected to {server} ({n} libraries)"
   read in English in every language, beside the locale's own words, in
   both faces: the App built it with `format!` and made the English plural
-  by hand. It and every other note the connect flow and a row's server
-  say are keys now, `conn.*`, with the count a plural family read by the
-  locale's rule (Polish and Russian part 2, 5, 12, 21 and 22). The notes
-  the servers room says in the same words read its `gui.srv` keys. English
-  is unchanged to the byte, so the e2e legs' "connected to" still gates.
+  by hand. It, the notes the connect flow says, and a held row's
+  Connecting, Renewing, Lost and back online are keys now, `conn.*`, with
+  the count a plural family read by the locale's rule (Polish and Russian
+  part 2, 5, 12, 21 and 22). The notes the servers room says in the same
+  words read its `gui.srv` keys. English is unchanged to the byte, so the
+  e2e legs' "connected to" still gates. Left in English: the reason a
+  row's server can't be reached (its tunnel still dialling, its tunnel
+  closed, no longer a saved server), said inside the skip line's `why`.

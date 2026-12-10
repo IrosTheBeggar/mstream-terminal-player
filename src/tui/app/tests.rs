@@ -2295,6 +2295,7 @@ fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in()
 
 #[test]
 fn a_401_on_a_direct_row_renews_the_ticket_and_plays_the_row_again_or_through_the_proxy() {
+    let _en = english();
     let mut app = federated_app();
     app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
     app.tunnels.insert(nas(), tunnel_up("http://127.0.0.1:5000"));
@@ -2605,6 +2606,7 @@ fn the_ladder_spaces_the_dials_and_a_refused_code_is_never_redialled_on_its_own(
 
 #[test]
 fn a_row_on_a_tunnel_not_yet_up_is_held_and_starts_when_it_comes_up() {
+    let _en = english();
     // Contract clause 37's tunnel step: brought up and re-seeded without
     // skipping.
     let mut app = connected_app();
@@ -2761,6 +2763,7 @@ fn a_playing_row_from_another_server_asks_that_server_for_its_cover_and_shape() 
 
 #[test]
 fn a_remembered_tunnel_with_no_code_says_so_instead_of_hanging() {
+    let _en = english();
     // Credentials deleted, or a config.toml copied to a new machine
     // without the file holding its secrets.
     let mut app = App::new(Some("mstream+iroh://endpointabc".into()), None, None);
@@ -2840,6 +2843,7 @@ fn an_empty_pairing_code_is_refused_without_a_request() {
 
 #[test]
 fn an_open_tunnel_leads_to_the_login_form() {
+    let _en = english();
     // The secret gates the pipe, not the API — so the tunnel coming up
     // means "now sign in", not "you're in".
     let mut app = App::new(None, None, None);
@@ -3036,6 +3040,7 @@ fn adopting_a_server_keeps_the_music_and_the_queue() {
 
 #[test]
 fn a_row_on_a_closed_tunnel_walks_on_like_a_refused_one() {
+    let _en = english();
     // Contract clauses 30 and 37: a tunnel row is reachable only while its
     // bridge is open; until then it is skipped with a word, not a stall.
     let mut app = connected_app();
@@ -3662,6 +3667,7 @@ fn an_unusable_address_is_refused_without_a_round_trip() {
 
 #[test]
 fn a_username_without_a_password_is_caught_here_not_by_the_server() {
+    let _en = english();
     let mut app = at_direct("http://host:3000");
     app.connect.username = "alice".into();
     assert!(app.handle_action(Action::Submit).is_empty());
@@ -4956,6 +4962,7 @@ fn a_failure_that_reads_as_the_networks_probes_the_server_first() {
 
 #[test]
 fn an_unreachable_server_holds_the_row_and_resumes_when_it_answers() {
+    let _en = english();
     // Contract clause 37: no connectivity pauses and holds — the row is
     // never skipped — and the server is asked again on a cadence.
     let mut app = connected_app();
