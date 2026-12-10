@@ -1164,10 +1164,11 @@ fn install_fonts(ctx: &egui::Context, lang: &str, titles: bool) {
 /// (`symbol_face`), so the page's context and the chrome's, and a page's
 /// faces set again, hold one copy of each between them. The semibold asks
 /// the faces the UI face does, each CJK face's bold (mapped, [`heavier`])
-/// just ahead of it where the system keeps one: a semibold run's kana,
-/// hanzi and hangul come from the bold, where egui drew them in the
-/// regular beside semibold Latin, and what a bold lacks from its own
-/// script's regular before any other script's face, so Han keeps the
+/// just ahead of it where the system keeps one and its semibold is heavier
+/// than its UI face (not on a Mac, whose is SF at its default): a semibold
+/// run's kana, hanzi and hangul come from the bold, where egui drew them
+/// in the regular beside semibold Latin, and what a bold lacks from its
+/// own script's regular before any other script's face, so Han keeps the
 /// script's forms whichever of the bolds the system has.
 fn definitions(lang: &str, titles: bool) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
@@ -1193,10 +1194,18 @@ fn definitions(lang: &str, titles: bool) -> FontDefinitions {
     let set_down = |words: Option<&Arc<FontData>>, face: &FontData, sample: &str| {
         words.and_then(|words| script_drop(words, face, sample)).unwrap_or(0.0)
     };
+    // The bolds only beside a semibold heavier than the UI face: a Mac's
+    // is SF read at its default, the regular weight, beside which a bold's
+    // kana and hanzi stood heavier than the Latin, and their ink a pixel
+    // under the row's foot at a pixel a point.
+    let bolder = {
+        let heft = |name: &String| fonts.font_data.get(name).and_then(|face| weight_of(face));
+        heft(&bold[0]) > heft(&proportional[0])
+    };
     for Behind { name, mut face, sample, heavier } in faces_behind(lang, titles) {
         // The bold in the semibold alone, set down on the semibold's own
         // capitals, as the regular is on the UI face's.
-        if let Some(mut heavier) = heavier {
+        if let Some(mut heavier) = heavier.filter(|_| bolder) {
             heavier.tweak.y_offset_factor = set_down(fonts.font_data.get(&bold[0]), &heavier, sample);
             let strong = format!("{name}-strong");
             fonts.font_data.insert(strong.clone(), Arc::new(heavier));
@@ -1303,8 +1312,8 @@ fn mapped_faces(
 /// The bold of `face`'s family, where the system keeps one: of the faces
 /// in `path`, `face`'s file, and in the file beside it that the platform
 /// keeps the family's bold in ([`heavier_files`]), one of its family
-/// ([`family_of`]) and heavier, the nearest to semibold, the heavier of two
-/// as near. Yu Gothic UI takes its Semibold (600, as Segoe UI's semibold
+/// ([`family_of`]), upright and heavier, the nearest to semibold, the
+/// heavier of two as near. Yu Gothic UI takes its Semibold (600, as Segoe UI's semibold
 /// is) over its Bold; Yu Gothic, YaHei and Malgun Gothic, whose only
 /// heavier weight is Bold, take that. Mapped ([`mapped`]), not read: a
 /// bold is a second collection of 13 to 17 megabytes, of which a map
@@ -1329,7 +1338,8 @@ fn heavier(path: &Path, face: &FontData) -> Option<FontData> {
         for (index, other) in collection.fonts().enumerate() {
             let Ok(other) = other else { continue };
             let heft = weight(&other);
-            if heft <= light || family_of(&other).as_ref() != Some(&family) {
+            let upright = other.attributes().style == skrifa::attribute::Style::Normal;
+            if heft <= light || !upright || family_of(&other).as_ref() != Some(&family) {
                 continue;
             }
             let off = (heft - semibold).abs();
@@ -1356,6 +1366,13 @@ fn family_of(face: &skrifa::FontRef) -> Option<String> {
         .into_iter()
         .find_map(|id| face.localized_strings(id).english_or_first())
         .map(|name| name.to_string())
+}
+
+/// A face's weight as its OS/2 table gives it: a variable face's at its
+/// default, as egui draws it; None where the face can't be read.
+fn weight_of(face: &FontData) -> Option<f32> {
+    use skrifa::MetadataProvider;
+    skrifa::FontRef::from_index(&face.font, face.index).ok().map(|face| face.attributes().weight.value())
 }
 
 /// The files a CJK face's bold may be in, by the regular's, `path`: its
@@ -1871,6 +1888,13 @@ mod tests {
                 }
                 assert_eq!(fonts.families[&strong], want, "{lang} titles {titles}: each bold just ahead of its own regular");
                 assert!(!fonts.families[&FontFamily::Monospace].iter().any(|name| name.ends_with("-strong")), "{lang} titles {titles}: the monospace asks no bold");
+                // None beside a semibold no heavier than the UI face, as a
+                // Mac's SF is at its default.
+                let heft = |family: &FontFamily| weight_of(&fonts.font_data[&fonts.families[family][0]]);
+                if heft(&strong) <= heft(&FontFamily::Proportional) {
+                    let bolds: Vec<&String> = fonts.families[&strong].iter().filter(|name| name.ends_with("-strong") && *name != "system-ui-strong").collect();
+                    assert!(bolds.is_empty(), "{lang} titles {titles}: a bold beside a semibold no heavier than the UI face: {bolds:?}");
+                }
                 for name in regular.iter().filter(|name| name.starts_with("system-cjk") || name.starts_with("script-")) {
                     let Some(heavy) = fonts.font_data.get(&bold_of(name)) else { continue };
                     let (family, weight) = read(heavy).expect("a face egui reads");
@@ -1891,9 +1915,14 @@ mod tests {
         if !cfg!(windows) {
             return;
         }
-        // The stand-in faces' folders keep the regulars alone, and ask none.
+        // The stand-in faces' folders keep the regulars alone, and ask none;
+        // nor does one whose semibold is no heavier than its UI face.
         let folder = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows")).join("Fonts");
         let kept = |files: [&str; 2]| files.iter().all(|file| folder.join(file).exists());
+        let bolder = |fonts: &FontDefinitions| {
+            let heft = |name: &str| fonts.font_data.get(name).and_then(|face| weight_of(face));
+            heft("system-ui-strong") > heft("system-ui")
+        };
         let (ja, zh, chrome) = (definitions("ja", false), definitions("zh", false), definitions("en", true));
         for (fonts, name, files, weight) in [
             (&ja, "system-cjk-strong", ["YuGothR.ttc", "YuGothB.ttc"], 700.0),
@@ -1903,7 +1932,7 @@ mod tests {
             (&chrome, "script-ko-strong", ["malgun.ttf", "malgunbd.ttf"], 700.0),
         ] {
             let asked = fonts.font_data.get(name).map(|face| read(face).expect("a face egui reads").1);
-            assert_eq!(asked, kept(files).then_some(weight), "{name}: {} beside {}", files[1], files[0]);
+            assert_eq!(asked, (kept(files) && bolder(fonts)).then_some(weight), "{name}: {} beside {}", files[1], files[0]);
         }
     }
 

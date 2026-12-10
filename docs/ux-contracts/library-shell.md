@@ -326,7 +326,10 @@ to every room and the list about to play stay where they are.
       for hanzi and one for hangul, where the system has them, the
       language's own script first: a title is in whatever script it was
       tagged in, and has the symbols it was tagged with (☯, ★). Their
-      letters stand centred on the capitals beside them.
+      letters stand centred on the capitals beside them. The semibold
+      sets kana, hanzi and hangul in each of those faces' bolds, where the
+      system keeps one and its semibold is heavier than its UI face, each
+      just ahead of its own regular (2026-12-10).
     - **Words too long for their place** are cut with an ellipsis, in any
       language: a name in the nav, a title, an opener.
     - **A tag's line breaks** and other control characters are not drawn, as
@@ -1635,4 +1638,8 @@ the other contracts are the chrome plan's.
       foot, as the cells' can;
     - in Japanese the chrome's semibold, the layer's labels with it,
       draws kana and kanji regular where the face that has them has no
-      bold.
+      bold *(2026-12-10: the bolds of Yu Gothic, Meiryo, YaHei, Malgun
+      Gothic, Noto Sans CJK and NanumGothic are asked now; still regular
+      in MS Gothic, SimSun, Gulim and the other faces with no bold, and
+      on a Mac, whose semibold is SF at its regular weight, beside which
+      a bold would stand heavier than the Latin)*.
