@@ -4115,9 +4115,14 @@ pub(crate) fn modal_window(ui: &mut Ui, over: Rect, window: Rect, edge: Color32,
 /// modal lays it on its own scrim ([`modal_window`]); a window on the
 /// chrome's layer on the host's ([`lay`]).
 pub(crate) fn window_ground(ui: &Ui, frame: Rect, edge: Color32, pal: &Pal) {
-    ui.painter().add(lifted().as_shape(frame, square()));
-    ui.painter().rect_filled(frame, square(), pal.panel);
-    ui.painter().rect_stroke(frame, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
+    ground_on(ui.painter(), frame, edge, pal);
+}
+
+/// [`window_ground`] through `painter`, whose clip it keeps.
+fn ground_on(painter: &egui::Painter, frame: Rect, edge: Color32, pal: &Pal) {
+    painter.add(lifted().as_shape(frame, square()));
+    painter.rect_filled(frame, square(), pal.panel);
+    painter.rect_stroke(frame, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
 }
 
 /// The kit's [`pointer`] turned back, centred on `at`: the cells' "◂"
@@ -5666,6 +5671,21 @@ impl Window {
     fn framed(frame: Rect) -> Window {
         Window { frame, inner: frame.shrink(MODAL_PAD) }
     }
+
+    /// Its part of the chrome's paint on `screen`: its frame grown by its
+    /// shadow ([`lifted_reach`]), kept to the screen. Its paint goes through
+    /// a clip of exactly this rect, never the area's, which egui rounds to a
+    /// 32nd of a point and which may then stand past every part.
+    pub(crate) fn part(&self, screen: Rect) -> Rect {
+        lifted_reach(self.frame).intersect(screen)
+    }
+
+    /// Where its close stands ([`close`]): a [`HIT`]-point square on the
+    /// first row of its head, 8 points in from the padding's right.
+    pub(crate) fn close_rect(&self) -> Rect {
+        // The canvas pulls the close button 6 points past the padding.
+        Rect::from_center_size(pos2(self.inner.max.x - 8.0, self.inner.min.y + TITLE_H / 2.0), Vec2::splat(HIT))
+    }
 }
 
 /// Where a window may stand on `screen`: [`WINDOW_KEEP`] points in from
@@ -5696,9 +5716,12 @@ pub(crate) struct Laid {
 /// A window laid in its modal's area: the catcher over `screen` first, with
 /// the hand over it where `hand` (a modal that closes on a press there); the
 /// window's frame over that, which shows no hand, as the cells' guard shows
-/// none; then its ground ([`window_ground`], in the strong edge). Both sense
-/// through `gate`, so neither stirs off the face's live cells, and each
-/// takes this pass's press on the press. Controls laid after them, over the
+/// none; then its ground ([`window_ground`], in the strong edge), painted
+/// through a clip of its part ([`Window::part`]). Both sense through `gate`,
+/// so neither stirs off the face's live cells, and each takes this pass's
+/// press on the press. `ui`'s clip must hold `screen`, or the catcher would
+/// sense only what the clip leaves it: a face sets its window's part as the
+/// clip only once the window is laid. Controls laid after them, over the
 /// frame, take their own. It paints no scrim: the host lays the one scrim
 /// under every modal's window.
 #[allow(dead_code)] // used from commit 18
@@ -5709,7 +5732,7 @@ pub(crate) fn lay(ui: &Ui, gate: &Gate, id: Id, screen: Rect, window: Window, ha
     }
     let frame = gate.sense(ui, window.frame, id.with("frame"));
     let laid = Laid { scrim: gate.took(ui, scrim.as_ref()), frame: gate.took(ui, frame.as_ref()) };
-    window_ground(ui, window.frame, pal.edge_strong, pal);
+    ground_on(&ui.painter().with_clip_rect(window.part(screen)), window.frame, pal.edge_strong, pal);
     laid
 }
 
@@ -5730,9 +5753,8 @@ pub(crate) fn close(
     since_key: Option<std::time::Duration>,
     pal: &Pal,
 ) -> (Option<Pos2>, Tip, Rect) {
-    // The canvas pulls the close button 6 points past the padding.
-    let at = pos2(window.inner.max.x - 8.0, window.inner.min.y + TITLE_H / 2.0);
-    let rect = Rect::from_center_size(at, Vec2::splat(HIT));
+    let rect = window.close_rect();
+    let at = rect.center();
     let response = gate.sense(ui, rect, id.with("close"));
     let hot = gate.hot(response.as_ref());
     if hot {
@@ -10482,8 +10504,13 @@ mod frame_pieces {
             took.set(gate.took(ui, gate.sense(ui, control, Id::new("probe-control")).as_ref()));
         };
         let out = rig.pass(vec![moved(pos2(395.0, 195.0))], &mut run);
-        let ground = rig.pass(Vec::new(), &mut |ui| window_ground(ui, window.frame, pal.edge_strong, &pal));
+        // Through a clip of its part alone, never the screen's.
+        let ground = rig.pass(Vec::new(), &mut |ui| {
+            ui.set_clip_rect(window.part(screen));
+            window_ground(ui, window.frame, pal.edge_strong, &pal);
+        });
         assert!(out.shapes == ground.shapes, "its ground and nothing else: {:?}", out.shapes);
+        assert!(out.shapes.iter().all(|shape| shape.clip_rect == lifted_reach(window.frame)), "clipped to its part: {:?}", out.shapes);
 
         let (off, frame, on_control, dead) = (pos2(20.0, 20.0), pos2(window.frame.min.x + 4.0, window.frame.center().y), control.center(), pos2(380.0, 20.0));
         // Where the press came down, and whether the catcher, the frame or
