@@ -5156,6 +5156,43 @@ fn the_sheet_lights_at_once_under_a_still_pointer_and_asks_no_pass_at_rest() {
     assert!(k > 0 && wake.is_none(), "Recently played: lit on a pass after the first, owing nothing more: {k}, {wake:?}");
 }
 
+/// The egui sheet asks for the cover its head names (D-S3-16): Files' song
+/// with a cover nothing else on screen asked for, its sheet opened where
+/// egui draws it, leaves one ask for that cover, the small copy, as Keep a
+/// copy's subject asks for its own, and the next frame asks no more; where
+/// the cells draw the sheet, whose head draws no cover in the window,
+/// nothing is asked. A head that kept an empty hairline box for good, where
+/// the server had the cover, fails here.
+#[test]
+fn the_egui_sheet_asks_for_the_cover_its_head_names() {
+    use crate::tui::app::Effect;
+    use crate::tui::worker::ApiCmd;
+    let _en = crate::setup::tests::in_locale("en");
+    let asks = |gui: &Gui| -> Vec<bool> {
+        let asked = gui.pending.iter().filter_map(|effect| match effect {
+            Effect::Api(ApiCmd::AlbumArt { file, small, .. }) if file == "night-drive.jpeg" => Some(*small),
+            _ => None,
+        });
+        asked.collect()
+    };
+    for (faces, asked) in [(FRAME, vec![true]), (LAYERS_CELLS, vec![])] {
+        let what = if faces.layers { "egui" } else { "the cells" };
+        let mut gui = frame_gui(0);
+        gui.chrome.forced = Some(faces);
+        if let Some(Entry::Track { track, .. }) = gui.app.files.entries.get_mut(1) {
+            track.metadata.album_art = Some("night-drive.jpeg".into());
+        }
+        draw(&mut gui);
+        gui.pending.clear();
+        gui.act(Act::More(Tab::Files, 1));
+        assert!(gui.actions.sheet.is_some(), "{what}: Night Drive's sheet");
+        draw(&mut gui);
+        assert_eq!(asks(&gui), asked, "{what}: the cover asked for as the sheet opens");
+        draw(&mut gui);
+        assert_eq!(asks(&gui), asked, "{what}: and no more");
+    }
+}
+
 /// The layers egui shows after `stage`'s last pass.
 fn visible_in(stage: &Stage) -> Vec<egui::LayerId> {
     stage.ctx.memory(|memory| memory.areas().visible_layer_ids().into_iter().collect())

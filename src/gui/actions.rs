@@ -976,10 +976,11 @@ pub(crate) struct SheetSlot {
 /// window's cells and the sheet's geometry on them, from the view's counts,
 /// and the lists over the sheet windowed once a frame by it: Open
 /// elsewhere's lines, Song Info's facts and the picker's names. The cells'
-/// cover slot is let go, egui drawing the cover. It registers nothing: no
-/// click, no tip, no overlay, so the covers and a page stand under the
-/// sheet as they are and egui paints over them. No panel stands in the
-/// tests, whose cells are the window's opening size's at every scale.
+/// cover slot is let go, egui drawing the cover, which the slot asks for
+/// where nothing has yet. It registers nothing: no click, no tip, no
+/// overlay, so the covers and a page stand under the sheet as they are and
+/// egui paints over them. No panel stands in the tests, whose cells are the
+/// window's opening size's at every scale.
 ///
 /// While a name is typed in the picker's New playlist form the slot also
 /// notes the field's caret, here in the cells' order, where their field
@@ -996,6 +997,18 @@ pub(super) fn sheet_slot(gui: &mut Gui) {
     gui.discover.links.at = None;
     gui.actions.slot = None;
     let Some(view) = view(gui) else { return };
+    // The head keeps a slot for the cover it names: the sheet asks for it,
+    // the small copy from the song's own server, as Keep a copy's subject
+    // asks for its own (`keep_cover`), else one nothing else on screen
+    // fetched left the slot empty for good (D-S3-16 keeps it empty only for
+    // a cover the server has none for). Nothing is asked while the cache
+    // holds or awaits it, or where the song's server is out of reach.
+    if let Some(file) = view.head.art.as_deref().filter(|file| !gui.app.art.contains_key(*file))
+        && let Some(Ok(reach)) = gui.actions.sheet.as_ref().map(|sheet| gui.app.row_reach_checked(&sheet.origin))
+    {
+        let effects = gui.app.claim_art(file, reach);
+        gui.pend(effects);
+    }
     let grid = Rect { x: 0, y: 0, width: gui.last_width, height: gui.last_height };
     let cells = gui.panel.as_ref().and_then(|panel| panel.cells(grid)).unwrap_or_else(|| Cells::opening(grid));
     let links = matches!(view.layer, Layer::Links).then(|| super::keep::links_view(&gui.app, &gui.discover.links));
