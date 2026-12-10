@@ -483,11 +483,12 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
 /// in the semibold. With no names listed, why (listing, a failure, none
 /// yet), dim, wrapped on the names' room to two lines at most, each on its
 /// own row. While the names outgrow the window a thumb stands at their
-/// right, the names stopping short of it: a press on its track brings the
-/// view there, and held it moves the view with the hand. A name's id is its
-/// place and its name, so a press on a place whose name changed since the
-/// pass the hand saw takes nothing. While a name is typed the window is the
-/// New playlist form ([`naming`]).
+/// right, New playlist and the names stopping short of its gutter, the ring
+/// with them: a press on its track brings the view there, and held it moves
+/// the view with the hand. A name's id is its place and its name, so a
+/// press on a place whose name changed since the pass the hand saw takes
+/// nothing. While a name is typed the window is the New playlist form
+/// ([`naming`]).
 fn picker_layer(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, picker: &PickerView, view: &SheetViewOf, cx: &SheetCx, run: &mut Run) {
     let Some(window) = geom.layer else { return };
     let (id, screen, pal) = (Id::new(PICKER), geom.screen, cx.pal);
@@ -510,7 +511,18 @@ fn picker_layer(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, picker: &PickerView,
     }
 
     let inner = window.inner;
-    let new = Rect::from_min_size(pos2(inner.min.x, top), vec2(inner.width(), ROW_H));
+    let names = match &picker.names {
+        Names::Listed(names) => names.as_slice(),
+        Names::Listing | Names::Failed => &[],
+    };
+    // The model's window, kept to the rows this pass's window holds. While
+    // the names outgrow it New and the names stop short of the thumb's
+    // gutter, so the thumb never hangs from New's ring.
+    let (first, visible) = view.slot.names.unwrap_or((0, 0));
+    let visible = visible.min(geom.fit).min(names.len().saturating_sub(first));
+    let overflows = visible < names.len();
+    let right = if overflows { inner.max.x - studio::BAR_ROOM } else { inner.max.x };
+    let new = Rect::from_min_max(pos2(inner.min.x, top), pos2(right, top + ROW_H));
     let response = gate.sense(ui, new, id.with("new"));
     let (on, hot) = (picker.row == 0, gate.hot(response.as_ref()));
     studio::list_row_look(ui, new, on, hot, pal);
@@ -531,12 +543,6 @@ fn picker_layer(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, picker: &PickerView,
         }
         return;
     }
-    let Names::Listed(names) = &picker.names else { return };
-    // The model's window, kept to the rows this pass's window holds.
-    let (first, visible) = view.slot.names.unwrap_or((0, 0));
-    let visible = visible.min(geom.fit).min(names.len().saturating_sub(first));
-    let overflows = visible < names.len();
-    let right = if overflows { inner.max.x - studio::BAR_ROOM } else { inner.max.x };
     for (k, (index, name)) in names.iter().enumerate().skip(first).take(visible).enumerate() {
         let rect = Rect::from_min_max(pos2(inner.min.x, below + ROW_H * k as f32), pos2(right, below + ROW_H * (k + 1) as f32));
         let response = gate.sense(ui, rect, id.with(("name", k, name.as_str())));

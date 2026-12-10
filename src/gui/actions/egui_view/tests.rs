@@ -1055,6 +1055,46 @@ fn the_picker_leads_with_new_playlist_and_windows_its_names_from_the_cursor() {
     let _ = rig.pass(&view, None, vec![button(grip + vec2(0.0, 120.0), false)]);
 }
 
+/// While the picker's names overflow, New playlist's row stops where the
+/// names' rows stop, short of the thumb's gutter, its keyboard ring with it
+/// (§6.6: the thumb in a gutter of its own at the names' right). With
+/// thirty-four names at 800×480 and at the floor, the picker opening with
+/// the cursor on New and the view at its top, New's press and its ring end
+/// 10 short of the room's right, and the thumb, standing from the names'
+/// top, keeps at least a point clear of the ring. With six names, none
+/// overflowing, New spans the room as before. Across the gutter, the ring's
+/// corner touched the thumb's top, which hung from it.
+#[test]
+fn new_playlist_stops_short_of_the_thumbs_gutter_while_the_names_overflow() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let away = pos2(400.0, 20.0);
+    let new = |shot: &Shot| shot.shown.spots.iter().find(|(_, act)| *act == Act::PickNew).map(|(rect, _)| *rect).expect("New playlist's press");
+    let ringed = |shot: &Shot, rect: Rect| shot.outlined(Stroke::new(1.0, pal.accent)).contains(&rect);
+    for h in [480.0, 384.0] {
+        let mut rig = Rig::new(800.0, h);
+        let shot = rig.rest(&picking(mixes(34), 0), away);
+        let inner = shot.geom.layer.expect("the picker").inner;
+        let row = new(&shot);
+        assert_eq!(row.max.x, inner.max.x - studio::BAR_ROOM, "800×{h}: New stops where the names stop: {row:?}");
+        assert!(ringed(&shot, row), "800×{h}: its ring with it");
+        let inks = [pal.dim.gamma_multiply(studio::THUMB_REST), pal.dim, pal.accent];
+        let thumb = inks
+            .into_iter()
+            .flat_map(|ink| shot.fills(ink))
+            .map(|(rect, _)| rect)
+            .find(|rect| near(rect.width(), studio::THUMB_W) && near(rect.max.x, inner.max.x))
+            .unwrap_or_else(|| panic!("800×{h}: the thumb"));
+        let apart = (thumb.min.x - row.max.x).max(thumb.min.y - row.max.y);
+        assert!(apart >= 1.0, "800×{h}: the thumb {thumb:?} {apart} clear of New's ring {row:?}");
+    }
+    let mut rig = Rig::new(800.0, 480.0);
+    let shot = rig.rest(&picking(mixes(6), 0), away);
+    let row = new(&shot);
+    assert_eq!(row, edges(216.0, 162.0, 584.0, 190.0), "six names: New spans the room");
+    assert!(ringed(&shot, row), "its ring with it");
+}
+
 /// The picker says why it lists no names under New playlist (D-S3-22,
 /// B12): "listing…" while they are asked for, the failure, or none yet,
 /// dim in the body at 14 from 228, wrapped on the names' room to two lines
