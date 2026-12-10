@@ -610,9 +610,12 @@ to every room and the list about to play stay where they are.
       round the keyboard's cursor, the window as tall as the rows it
       shows, the picker's names show round its cursor, and Song Info
       scrolls (clause 25). The 4 points between the row and the window,
-      across the window's width, are the ground as the scrim leaves it,
-      the window's shadow falling on them, so the room's row beneath,
-      which the window cuts, shows no cut letters there (2026-12-10).
+      where the window spans the row, are the ground as the scrim leaves
+      it, the window's shadow falling on them, so the room's row beneath,
+      which the window cuts, shows no cut letters there. Beside the row,
+      where the window reaches over the open queue or the nav, no band
+      stands above and nothing is laid there: what stands there shows
+      under the scrim down to the window's top (2026-12-10).
     - **The band's row**, and the window's last row while the scrim spares
       it (clause 18), are cut out of every window's paint, its shadow's
       too. A press on the band's row is a press off the window (clause
@@ -1576,6 +1579,10 @@ the other contracts are the chrome plan's.
     - in Peer recs the 4 points between the band's row and a held window
       showed the tops of the room's column heads, which the window cuts,
       as a dashed rule under the band; the slot is the dimmed ground now
+      under the row, as far as the window spans it. Grounded across the
+      whole window, it ran on past the row's end over the open queue and
+      cut a queue title standing over the row's foot mid-glyph; beside
+      the row the queue's items show whole down to the window's top again
       (clause 22; peer-recommendations.md §1.9.2);
     - Song Info's tips, with key hints on, read "Esc close" alone where
       its facts scroll; where they outgrow the window of the face that

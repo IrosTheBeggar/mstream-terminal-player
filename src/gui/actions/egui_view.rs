@@ -257,9 +257,10 @@ pub(crate) struct SheetGeom {
     pub field: Option<Rect>,
     /// The picker's names or Song Info's facts on view.
     pub fit: usize,
-    /// The foot of Peer recs' band row, where every window is held under
-    /// it.
-    pub held: Option<f32>,
+    /// Peer recs' band row, where every window is held under it: its foot
+    /// sets their tops, and its span across is where the slot under it is
+    /// grounded ([`held_slot`]).
+    pub held: Option<Rect>,
 }
 
 /// Where Open elsewhere's list may hang beside its row: its foot 2 under
@@ -340,8 +341,8 @@ impl Counts {
 /// room holds; Open elsewhere's list's room beside its row.
 pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
     let (screen, ppp) = (cells.points, cells.ppp);
-    let held = counts.held.map(|row| cells.hole(row).max.y);
-    let top = held.map(|foot| foot + HELD_UNDER);
+    let held = counts.held.map(|row| cells.hole(row));
+    let top = held.map(|band| band.max.y + HELD_UNDER);
     let place = |w: f32, h: f32| match top {
         Some(top) => Window::held(screen, top, w, h, ppp),
         None => Window::centred(screen, w, h, ppp),
@@ -393,17 +394,21 @@ pub(crate) fn name_start(at: &SheetGeom) -> Option<Pos2> {
     at.field.map(|row| pos2(row.min.x + NAME_IN, row.center().y))
 }
 
-/// The slot between Peer recs' band row, whose foot is `held`, and a
-/// `window` held 4 points under it (D-S3-7), across the window: painted the
+/// The slot between Peer recs' band row `held` and a `window` held 4
+/// points under it (D-S3-7), where the window spans the row: painted the
 /// ground as the scrim leaves it, before the window's shadow, which falls
 /// on it as on the dimmed ground. Bare, it showed the tops of the room's
 /// next row, which the window cuts, as a dashed rule under the band; the
-/// PeerRecs board draws the slot clean (PeerRecs.dc.html:191-193). Through a
+/// PeerRecs board draws the slot clean (PeerRecs.dc.html:191-193). Beside
+/// the row no band stands above it: where the window reaches over the open
+/// queue, its items, off the cells' grid, show whole down to the window's
+/// top, and a fill across the window cut a title there mid-glyph. Through a
 /// clip of the window's part, of which the band row is a hole, so nothing
 /// lands on the band. Nothing where no window is held.
-fn held_slot(ui: &Ui, window: Window, held: Option<f32>, screen: Rect, pal: &Pal) {
-    let Some(foot) = held else { return };
-    let slot = Rect::from_min_max(pos2(window.frame.min.x, foot), pos2(window.frame.max.x, window.frame.min.y));
+fn held_slot(ui: &Ui, window: Window, held: Option<Rect>, screen: Rect, pal: &Pal) {
+    let Some(band) = held else { return };
+    let (left, right) = (window.frame.min.x.max(band.min.x), window.frame.max.x.min(band.max.x));
+    let slot = Rect::from_min_max(pos2(left, band.max.y), pos2(right, window.frame.min.y));
     if slot.is_positive() {
         ui.painter().with_clip_rect(window.part(screen)).rect_filled(slot, 0.0, studio::under_scrim(pal.ground));
     }

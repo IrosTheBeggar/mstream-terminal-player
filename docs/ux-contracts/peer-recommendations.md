@@ -890,10 +890,12 @@ shadow lies on it, and a press there closes the sheet, as a press
 anywhere off it does. Where the sheet's rows do not all fit, at the
 floor, they show round the keyboard's cursor. A track's sheet from the
 bar's card, the picker and Song Info stand held under the row the same
-way. The 4 points between the row and each held window, across its
-width, are the ground as the scrim leaves it, the window's shadow on
+way. The 4 points between the row and each held window, where it spans
+the row, are the ground as the scrim leaves it, the window's shadow on
 them, so the room's column heads, which the window cuts beneath, show
-no cut letters under the band (2026-12-10). The sheet's head and badge
+no cut letters under the band; beside the row, where the window reaches
+over the open queue, nothing is laid, and the queue's items show down
+to the window's top (2026-12-10). The sheet's head and badge
 row are §1.9.3's in the window's look: no cover and no stars, "from
 {peer label}", then the ok LED and `online` while the peer answers, a
 long label cut with an ellipsis so they still stand.
@@ -1445,10 +1447,13 @@ the room's column heads, which the window cuts beneath: dimmed, but a
 dashed rule right under the bright band, under the held windows at the
 opening size and at the floor, in German, Polish, Russian and Japanese
 as in English. The PeerRecs board draws the slot clean. Each held
-window now grounds the slot across its width in the ground as the scrim
-leaves it, before its shadow, which falls on it as on the dimmed ground
-beside; the band's row stays bright with nothing on it (§1.9.2). The 4
-points are D-S3-7's and stay.
+window now grounds the slot where it spans the band's row, in the ground
+as the scrim leaves it, before its shadow, which falls on it as on the
+dimmed ground beside; the band's row stays bright with nothing on it
+(§1.9.2). Beside the row nothing is laid: grounded across the whole
+window, the slot ran on over the open queue, where no band stands above,
+and cut a queue title standing over the row's foot mid-glyph, as the
+tour's second pass saw. The 4 points are D-S3-7's and stay.
 
 The window list, Discover's lent through `taste_bar` (§1.4.3), hung
 over a room whose tooltips still ripened; the tooltips the room

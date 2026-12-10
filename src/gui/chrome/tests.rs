@@ -3966,12 +3966,16 @@ fn every_window_in_peer_recs_stands_under_its_band_row() {
 /// the ground as the scrim leaves it, not the letters the window cuts
 /// (D-S3-7; PeerRecs.dc.html:191-193 draws the slot clean): under the
 /// lead's form, a track's sheet from the bar's card and Song Info over it,
-/// at 100×30 and at the floor, the points from the band row's foot to each
-/// window's top, across the window, are filled in that colour through a
-/// clip of the window's part, under its shadow; and nothing the layer
-/// paints, cut as the panel cuts it, lands on the band row. Left bare, the
-/// slot showed the tops of the room's column heads, which the window cut,
-/// as a dimmed dashed rule right under the bright band.
+/// at 100×30 and at the floor, the queue folded and open, the points from
+/// the band row's foot to each window's top, where the window spans the
+/// row, are filled in that colour through a clip of the window's part,
+/// under its shadow, and nothing else of the window's part is; and nothing
+/// the layer paints, cut as the panel cuts it, lands on the band row. Left
+/// bare, the slot showed the tops of the room's column heads, which the
+/// window cut, as a dimmed dashed rule right under the bright band; filled
+/// across the whole window, the fill ran on past the row's end over the
+/// open queue, where no band stands above, and cut the title of a queue
+/// item standing there mid-glyph.
 #[test]
 fn the_slot_under_the_band_row_shows_the_dimmed_ground_not_cut_letters() {
     let _en = crate::setup::tests::in_locale("en");
@@ -3990,12 +3994,13 @@ fn the_slot_under_the_band_row_shows_the_dimmed_ground_not_cut_letters() {
             gui.actions.info = true;
         }),
     ];
-    for h in [30, 24] {
+    for (h, queue) in [(30, true), (24, true), (30, false), (24, false)] {
         let stage = Stage::sized(100, h, 1.0);
         let screen = stage.cells.points;
         for (what, up) in windows {
-            let what = format!("{what} at 100×{h}");
+            let what = format!("{what} at 100×{h}, the queue open {queue}");
             let mut gui = band_gui();
+            gui.queue_open = queue;
             up(&mut gui);
             draw_at(&mut gui, 100, h);
             let (row, true) = gui.peer_recs.band_row.unwrap_or_else(|| panic!("{what}: no band row")) else { panic!("{what}: the band stands") };
@@ -4004,11 +4009,26 @@ fn the_slot_under_the_band_row_shows_the_dimmed_ground_not_cut_letters() {
             let _ = stage.pass(&gui, Vec::new());
             let (_, full) = stage.shot(&gui, Vec::new(), false);
             for window in [Some(geom.sheet), geom.layer].into_iter().flatten() {
-                let slot = egui::Rect::from_min_max(egui::pos2(window.frame.min.x, band.max.y), egui::pos2(window.frame.max.x, window.frame.min.y));
+                // Beside the queue every window reaches past the row's end.
+                assert!(!queue || window.frame.max.x > band.max.x, "{what}: {:?} past the end of {band:?}", window.frame);
+                let (left, right) = (window.frame.min.x.max(band.min.x), window.frame.max.x.min(band.max.x));
+                let slot = egui::Rect::from_min_max(egui::pos2(left, band.max.y), egui::pos2(right, window.frame.min.y));
                 let part = window.part(screen);
                 let at = |is: &dyn Fn(&egui::epaint::RectShape) -> bool| {
                     full.shapes.iter().position(|clipped| clipped.clip_rect == part && matches!(&clipped.shape, egui::Shape::Rect(r) if is(r)))
                 };
+                let fills: Vec<egui::Rect> = full
+                    .shapes
+                    .iter()
+                    .filter(|clipped| clipped.clip_rect == part)
+                    .filter_map(|clipped| match &clipped.shape {
+                        egui::Shape::Rect(r) if r.fill == ground => Some(r.rect),
+                        _ => None,
+                    })
+                    .collect();
+                let beside = fills.iter().filter(|fill| fill.min.x < band.min.x || fill.max.x > band.max.x).collect::<Vec<_>>();
+                assert!(beside.is_empty(), "{what}: nothing filled beside the band row {band:?}: {beside:?}");
+                assert_eq!(fills, [slot], "{what}: the slot under {band:?} filled where the window spans it");
                 let fill = at(&|r| r.fill == ground && r.rect == slot).unwrap_or_else(|| panic!("{what}: the slot {slot:?} under {band:?} filled"));
                 let shadow = at(&|r| r.blur_width > 0.0 && r.rect == window.frame.translate(egui::vec2(0.0, 10.0))).expect("the window's shadow");
                 assert!(fill < shadow, "{what}: the fill under the window's shadow");
