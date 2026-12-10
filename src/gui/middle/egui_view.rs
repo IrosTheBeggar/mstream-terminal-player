@@ -240,8 +240,9 @@ impl Gathered {
 /// This pass's presses of `button` that came down on a live point of the
 /// frame, in order, each with the act taken at its point, or none where it
 /// came down on the frame's ground. Of two presses on one point the last has
-/// the act: the gate gives a control no other.
-fn paired(ui: &Ui, gate: &Gate, button: PointerButton, taken: Vec<(Pos2, Act)>) -> Vec<(Pos2, Option<Act>)> {
+/// the act: the gate gives a control no other. The modal layer's faces pair
+/// theirs so too, a window's frame off its controls their ground.
+pub(crate) fn paired(ui: &Ui, gate: &Gate, button: PointerButton, taken: Vec<(Pos2, Act)>) -> Vec<(Pos2, Option<Act>)> {
     let on_frame = studio::pass_presses_of(ui, button).into_iter().filter(|at| gate.live_at(*at));
     let mut presses: Vec<(Pos2, Option<Act>)> = on_frame.map(|at| (at, None)).collect();
     for (at, act) in taken {

@@ -47,14 +47,16 @@ use egui::{Align, Layout, UiBuilder};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 
+use super::actions::egui_view::{SheetCx, SheetViewOf};
 use super::bar::{self, BarLayout, BarView, Now};
+use super::dj::RecentView;
 use super::dj::quick::{self, QuickView};
 use super::middle::egui_view::{FrameCtx, FrameView};
 use super::servers::{self, MenuView};
 use super::strip::{self, StripView};
 use super::window::panel::{Cells, Claims, Part};
 use super::window::studio::{self, Pal};
-use super::{Act, Faces, Gui, Screen, device, middle};
+use super::{Act, Faces, Gui, Screen, actions, device, dj, keep, middle};
 use crate::kit::Mark;
 
 /// The chrome's state on the Gui: where the cells would have drawn each
@@ -75,6 +77,10 @@ pub(crate) struct ChromeUi {
     /// the first modal: what the cells register from there on stands over
     /// the scrim.
     layers: Option<Mark>,
+    /// The registry at the track sheet's slot and at the empty queue's
+    /// Recently played list's, while egui draws each.
+    sheet: Option<Mark>,
+    recent: Option<Mark>,
     /// The presses the chrome's passes took since the frame's duties last
     /// ran, each at its cell with the act a face reported for it.
     pub(super) presses: Vec<(Position, Option<Act>)>,
@@ -129,6 +135,8 @@ impl ChromeUi {
         self.menu = None;
         self.quick = None;
         self.layers = None;
+        self.sheet = None;
+        self.recent = None;
         self.spots.clear();
         self.hand = false;
         self.claims = Claims::default();
@@ -138,20 +146,25 @@ impl ChromeUi {
     }
 }
 
+/// Whether egui draws the modal layer once the panel is ready: off until
+/// the sheet's and its layers' faces are whole, the cells drawing them
+/// meanwhile.
+pub(super) const LAYERS_ON: bool = false;
+
 /// Which of the chrome's parts egui draws this frame: every one, once the
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
 /// covers its tooltips and the server menu, the Library's frame the room
 /// that has a face of its own (Files on the session's own server); the
-/// scrim lies under a modal that dims the window. A test may force any of
-/// them.
+/// scrim lies under a modal that dims the window. The modal layer waits for
+/// [`LAYERS_ON`] as well. A test may force any of them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready, scrim: ready }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready, scrim: ready, layers: ready && LAYERS_ON }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.
@@ -182,6 +195,18 @@ pub(super) fn layers_mark(gui: &mut Gui) {
     gui.chrome.layers = Some(gui.ui.mark());
 }
 
+/// The track sheet's slot among the modals, where egui draws it and its
+/// layers instead.
+pub(super) fn sheet_mark(gui: &mut Gui) {
+    gui.chrome.sheet = Some(gui.ui.mark());
+}
+
+/// The empty queue's Recently played list's slot among the DJ's layers,
+/// where egui draws it instead.
+pub(super) fn recent_mark(gui: &mut Gui) {
+    gui.chrome.recent = Some(gui.ui.mark());
+}
+
 /// What of the grid a primary press is the chrome's, by part.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Live {
@@ -194,6 +219,11 @@ pub(super) struct Live {
     /// reaches into the nav or the banner counts); none while a popup is up.
     /// A right press there is the chrome's too.
     pub middle: Vec<Rect>,
+    /// While the modal layer egui draws stands (the track sheet and its
+    /// layers, Recently played), the grid less what the cells stacked over
+    /// its slot (the quit's gate's buttons). Nothing else of the chrome's
+    /// is live then: the strip, the popups and the frame lie under it.
+    pub layer: Vec<Rect>,
 }
 
 /// Where the chrome takes the pointer this frame, read off the registry at
@@ -226,8 +256,24 @@ fn live_with(gui: &Gui, grid: Rect, writing: bool) -> Live {
             live.popup.extend(cut(grid, &after(mark)));
         }
     }
+    // The modal layer registers nothing in cells, so the strip's row 0 and an
+    // open popup's grid would stay theirs under it: the layer takes them.
+    let layers = [
+        (faces.layers && actions::modal_open(gui), gui.chrome.sheet),
+        (faces.layers && faces.middle && gui.dj.recent.is_some(), gui.chrome.recent),
+    ];
+    for (up, mark) in layers {
+        if let Some(mark) = mark.filter(|mark| up && gui.ui.kept(*mark)) {
+            live.layer.extend(cut(grid, &after(mark)));
+        }
+    }
+    if !live.layer.is_empty() {
+        live.strip.clear();
+        live.popup.clear();
+    }
     if faces.middle
         && live.popup.is_empty()
+        && live.layer.is_empty()
         && let Some(frame) = gui.middle.mark.as_ref().filter(|frame| gui.ui.kept(frame.mark))
     {
         let over = after(frame.mark);
@@ -240,12 +286,13 @@ fn live_with(gui: &Gui, grid: Rect, writing: bool) -> Live {
 }
 
 /// [`live`] as the panel's router holds it. Right presses are the chrome's on
-/// the Library's frame alone.
+/// the Library's frame alone. The modal layer holds the pointer as a popup
+/// does: the page layer hears none of it, and the hand is the chrome's.
 pub(super) fn claims(live: &Live) -> Claims {
     Claims {
-        live: live.strip.iter().chain(&live.popup).chain(&live.middle).copied().collect(),
+        live: live.strip.iter().chain(&live.popup).chain(&live.middle).chain(&live.layer).copied().collect(),
         context: live.middle.clone(),
-        popup: !live.popup.is_empty(),
+        popup: !live.popup.is_empty() || !live.layer.is_empty(),
     }
 }
 
@@ -314,6 +361,11 @@ pub(super) struct Holes {
     /// the band stands there and the window's last row while it carries the
     /// tips or the quit's countdown.
     pub scrim: Vec<Rect>,
+    /// Every window's of the modal layer egui draws, while it stands: what
+    /// the cells registered over its slot (the quit's gate, a tooltip), and
+    /// while the scrim stands the rows it spares, so no window's frame or
+    /// shadow lands on them.
+    pub layer: Vec<Rect>,
 }
 
 /// This frame's [`Holes`]: the overlays registered after each part's slot.
@@ -322,7 +374,8 @@ pub(super) struct Holes {
 /// While a quit waits for a sync's save the cells write the countdown on the
 /// grid's last row (the bar's bottom row with key hints off), so the bar is
 /// cut round it too. The scrim has holes only where it stands
-/// ([`scrim_holes`]).
+/// ([`scrim_holes`]), the modal layer only where egui draws it
+/// ([`layer_holes`]).
 pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
     let since = |mark: Option<Mark>| mark.map(|mark| gui.ui.overlays_since(mark).to_vec()).unwrap_or_default();
     let frame = gui.middle.mark.as_ref();
@@ -335,6 +388,7 @@ pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
         queue: since(frame.and_then(|frame| frame.queue_from)),
         every: since(Some(Mark::default())),
         scrim: scrim_holes(gui, grid),
+        layer: layer_holes(gui, grid),
     };
     if let Some(frame) = frame {
         holes.middle.extend(&frame.spill);
@@ -356,15 +410,45 @@ pub(super) fn holes(gui: &Gui, grid: Rect) -> Holes {
 /// modal's keys (the tips row) or the quit's countdown, which read as dead
 /// dimmed. Nothing where the scrim does not stand.
 fn scrim_holes(gui: &Gui, grid: Rect) -> Vec<Rect> {
-    let stands = gui.faces.scrim && gui.dims_the_window();
-    let Some(mark) = gui.chrome.layers.filter(|_| stands) else { return Vec::new() };
+    let Some(mark) = scrim_mark(gui) else { return Vec::new() };
     let mut holes = gui.ui.windows_since(mark);
+    holes.extend(spared(gui, grid, mark));
+    holes
+}
+
+/// The modal layers' mark, where the scrim stands this frame: its face on,
+/// a modal that dims the window up.
+fn scrim_mark(gui: &Gui) -> Option<Mark> {
+    let stands = gui.faces.scrim && gui.dims_the_window();
+    gui.chrome.layers.filter(|_| stands)
+}
+
+/// The rows the scrim spares, the modal layers beginning at `mark`: Peer
+/// recs' band row while the band stands there, less what a modal laid over
+/// it, and the window's last row while it carries the tips or the
+/// countdown.
+fn spared(gui: &Gui, grid: Rect, mark: Mark) -> Vec<Rect> {
+    let mut rows = Vec::new();
     if let Some((row, true)) = gui.peer_recs.band_row {
-        holes.extend(cut(row, gui.ui.overlays_since(mark)));
+        rows.extend(cut(row, gui.ui.overlays_since(mark)));
     }
     let last = device::quit_words(gui).is_some() || gui.footer() || gui.screen == Screen::Device;
     if last && grid.height > 0 {
-        holes.push(Rect { x: grid.x, y: grid.bottom() - 1, width: grid.width, height: 1 });
+        rows.push(Rect { x: grid.x, y: grid.bottom() - 1, width: grid.width, height: 1 });
+    }
+    rows
+}
+
+/// What every window of the modal layer egui draws is cut round (D-S3-7),
+/// where egui draws it this frame: the overlays the cells registered from
+/// its slot on, the quit's gate and a tooltip of theirs, which stand over
+/// it; and while the scrim stands the rows it spares, so no window's frame
+/// or shadow lands on Peer recs' band or on the tips row.
+fn layer_holes(gui: &Gui, grid: Rect) -> Vec<Rect> {
+    let Some(slot) = gui.chrome.sheet.or(gui.chrome.recent).filter(|_| gui.faces.layers) else { return Vec::new() };
+    let mut holes = gui.ui.overlays_since(slot).to_vec();
+    if let Some(mark) = scrim_mark(gui) {
+        holes.extend(spared(gui, grid, mark));
     }
     holes
 }
@@ -388,6 +472,12 @@ pub(super) struct Views<'a> {
     /// The scrim stands this pass: its face on and a modal up that dims the
     /// window.
     pub dims: bool,
+    /// The track sheet and what stands over it, while egui draws them and
+    /// their slot laid them out this frame.
+    pub sheet: Option<SheetViewOf<'a>>,
+    /// The empty queue's Recently played list, while egui draws it and its
+    /// slot was marked this frame.
+    pub recent: Option<RecentView<'a>>,
     /// A queue item is dragged by its grip, which any release ends.
     pub dragging: bool,
     /// The frame before drew no chrome (the mini player had the window): a
@@ -422,14 +512,16 @@ pub(super) struct Out {
 /// The pass's body on `ui`, the whole window: the strip in row 0, the bar
 /// in its rows and the Library's frame in its parts, each in a child clipped
 /// to its cells on the ground, the scrim over all three while a modal dims
-/// the window, then the open popup over them. The presses are read off the
-/// pass's events first (`studio::pass_presses`), as a tap's press and
-/// release may come in one pass. Each is paired with the act a face reported
-/// for it, or with none where it pressed nothing: a gap of row 0, a popup's
-/// frame, the ground of the Library's frame, the scrim. The Library's frame
-/// says which presses are its own, by the point each came down on; the
-/// other parts' acts go to the other presses in turn. Testable without a
-/// window: a test runs it in `Context::run_ui`.
+/// the window, then the modal layer egui draws, the empty queue's Recently
+/// played list under the open popup and the track sheet over it. The
+/// presses are read off the pass's events first (`studio::pass_presses`),
+/// as a tap's press and release may come in one pass. Each is paired with
+/// the act a face reported for it, or with none where it pressed nothing: a
+/// gap of row 0, a popup's frame, the ground of the Library's frame, a
+/// window's frame, the scrim. The Library's frame and the modal layer say
+/// which presses are their own, by the point each came down on; the other
+/// parts' acts go to the other presses in turn. Testable without a window:
+/// a test runs it in `Context::run_ui`.
 pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out) {
     out.spots.clear();
     out.parts.clear();
@@ -502,6 +594,20 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         ui.painter().with_clip_rect(cells.points).rect_filled(cells.points, 0.0, studio::SCRIM);
         out.parts.push(Part { rect: cells.points, holes: holes(&views.holes.scrim) });
     }
+    // The modal layer's presses are the frame's way: each where it came down,
+    // with the act taken there or none (a window's frame), paired by point.
+    let layer = points(&views.live.layer);
+    let layer_holes = holes(&views.holes.layer);
+    // The empty queue's Recently played list hangs from the chip this very
+    // pass drew.
+    if let (Some(view), Some(chip), Some(frame)) = (&views.recent, out.recent_chip, &views.middle) {
+        let bar_top = cells.rect(Rect { x: cells.grid.x, y: frame.bar_top, width: 1, height: 1 }).min.y;
+        let cx = dj::egui_view::RecentCx { cells, live: &layer, holes: &layer_holes, chip, bar_top, pal: &pal };
+        let shown = dj::egui_view::show(ui, view, &cx);
+        out.parts.extend(shown.part);
+        out.spots.extend(shown.spots);
+        framed.extend(shown.presses);
+    }
     let live = points(&views.live.popup);
     if let Some(view) = &views.menu {
         let cx = strip::egui_view::MenuCtx { cells, live: &live, pal: &pal };
@@ -521,6 +627,20 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         }
         out.spots.extend(shown.items);
         acts.extend(shown.act);
+    }
+    // The track sheet and its layers, over everything but the tooltips.
+    if let Some(view) = &views.sheet {
+        let cx = SheetCx { cells, live: &layer, holes: &layer_holes, since_key: views.since_key, pal: &pal };
+        let shown = actions::egui_view::show(ui, view, &cx);
+        out.parts.extend(shown.parts);
+        out.wake = out.wake.into_iter().chain(shown.wake).min();
+        out.spots.extend(shown.spots);
+        // A thumb held into the mini player and back moves nothing, as the
+        // frame's.
+        if !views.back {
+            out.plain.extend(shown.plain);
+        }
+        framed.extend(shown.presses);
     }
     // A release ends a grip's drag: one that was on, or one that a press of
     // this same pass begins. If the button is down again as the pass ends, a
@@ -560,7 +680,9 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
         view.art = super::playing_art(&gui.app);
         (view, &mark.layout)
     });
-    let popup = !live.popup.is_empty();
+    // The modal layer holds the pointer as a popup does: nothing under it
+    // lights.
+    let popup = !live.popup.is_empty() || !live.layer.is_empty();
     Views {
         strip: faces.strip.then(|| strip::view(gui)),
         menu: if faces.strip { servers::menu_view(gui) } else { None },
@@ -571,12 +693,26 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
         hover: gui.chrome.strip.is_some_and(|(_, pointer)| pointer) && !popup,
         lit: middle::lit(gui, popup),
         dims: faces.scrim && gui.dims_the_window(),
+        sheet: sheet_view(gui),
+        recent: gui.chrome.recent.filter(|_| faces.layers && faces.middle).and_then(|_| dj::recent_view(gui)),
         dragging: gui.actions.drag.is_some(),
         back: gui.chrome.back,
         live,
         since_key: gui.chrome.key_at.map(|at| at.elapsed()),
         holes,
     }
+}
+
+/// What the track sheet's face draws from, where egui draws the sheet and its
+/// slot laid it out this frame (`actions::sheet_slot`): its view, read after
+/// the sheet's duties, and what only the Gui knows.
+fn sheet_view(gui: &Gui) -> Option<SheetViewOf<'_>> {
+    let slot = gui.actions.laid.as_ref().filter(|_| gui.faces.layers)?;
+    let view = actions::view(gui)?;
+    let hangs = gui.actions.sheet.as_ref().is_some_and(|sheet| sheet.links);
+    let links = hangs.then(|| keep::links_view(&gui.app, &gui.discover.links));
+    let art = view.head.art.as_deref().and_then(|file| gui.app.art.get(file)).and_then(Option::as_ref);
+    Some(SheetViewOf { view, slot, links, art, composition: gui.ui.composition(), key_hints: gui.ui.key_hints })
 }
 
 /// The chrome's pass at the end of the frame's draw: what it claims of
@@ -594,7 +730,7 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
     gui.chrome.claims = claims.clone();
     gui.chrome.hot = hot.clone();
     let faces = gui.faces;
-    if !(faces.strip || faces.bar || faces.quick || faces.middle || faces.scrim) {
+    if !(faces.strip || faces.bar || faces.quick || faces.middle || faces.scrim || faces.layers) {
         return;
     }
     let Some(panel) = gui.panel.clone() else { return };

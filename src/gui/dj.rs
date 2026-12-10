@@ -38,6 +38,8 @@ use crate::tui::worker::DjNote;
 use super::{Act, DJ_NAV, Gui, Screen, accent, bright_bold, put, sel, text_button};
 
 // Quick config's view is the window's chrome's too (src/gui/chrome.rs).
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
 pub(crate) mod quick;
 mod seeds;
 mod sheets;
@@ -883,7 +885,14 @@ fn draw_row(frame: &mut Frame, gui: &mut Gui, rect: Rect, row: Row) {
 pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     quick::settle_screen(gui);
     draw_first_list(frame, gui, area);
-    draw_recent_list(frame, gui, area);
+    // Where egui draws the empty queue's panel and the modal layer, the
+    // list's slot here (src/gui/dj/egui_view.rs).
+    if gui.faces.layers && gui.faces.middle {
+        #[cfg(feature = "window")]
+        recent_slot(gui);
+    } else {
+        draw_recent_list(frame, gui, area);
+    }
     // Where egui draws quick config (src/gui/chrome.rs), its slot here.
     if gui.faces.quick {
         #[cfg(feature = "window")]
@@ -1016,6 +1025,24 @@ pub(crate) fn recent_view(gui: &Gui) -> Option<RecentView<'_>> {
     let songs = gui.app.dj_recent_songs();
     let standing = !songs.is_empty() && gui.app.dj_armed() && gui.app.queue.items.is_empty();
     standing.then(|| RecentView { songs, cursor: cursor.min(songs.len() - 1) })
+}
+
+/// The empty queue's Recently played list's slot, where egui draws it: its
+/// duty as the cells' draw has it, the list closing where the last pass drew
+/// no chip for it to hang from or it no longer stands (the DJ off, no songs,
+/// an item queued); else the chrome marks where it would draw, and what the
+/// cells register after stands over it. It registers nothing.
+#[cfg(feature = "window")]
+fn recent_slot(gui: &mut Gui) {
+    if gui.dj.recent.is_none() {
+        return;
+    }
+    let anchor = gui.dj.recent_anchor.take();
+    if anchor.is_none() || recent_view(gui).is_none() {
+        gui.dj.recent = None;
+        return;
+    }
+    super::chrome::recent_mark(gui);
 }
 
 /// The empty queue's Recently played list (clause 16): under its opener,

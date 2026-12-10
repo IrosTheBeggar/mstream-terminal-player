@@ -4327,7 +4327,7 @@ pub(crate) fn select_button(ui: &Ui, id: Id, rect: Rect, words: &str, also: &[&s
 /// point.
 pub(crate) const HUNG_ROW_H: f32 = 28.0;
 pub(crate) const HUNG_PAD: f32 = 10.0;
-const HUNG_IN: f32 = 2.0;
+pub(crate) const HUNG_IN: f32 = 2.0;
 
 /// How many whole entries a list hanging from `top` holds over `bottom`.
 pub(crate) fn hung_fits(top: f32, bottom: f32) -> usize {
@@ -5632,7 +5632,6 @@ const WINDOW_KEEP: f32 = 16.0;
 /// layers): its frame, and the room inside its 24-point padding. The host
 /// paints the one scrim under it; the window paints none, and a press off it
 /// is reported for the modal to say what it does (ruling 3).
-#[allow(dead_code)] // used from commit 18
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Window {
     /// Its edges, each on a whole pixel.
@@ -5644,7 +5643,6 @@ pub(crate) struct Window {
 impl Window {
     /// `w` by `h` at most, centred on `screen` with 16 points kept on every
     /// side, on whole pixels at `ppp`.
-    #[allow(dead_code)] // used from commit 18
     pub(crate) fn centred(screen: Rect, w: f32, h: f32, ppp: f32) -> Window {
         let room = kept(screen, ppp);
         let size = vec2(whole_pixels(w.min(room.width()), ppp), whole_pixels(h.min(room.height()), ppp));
@@ -5703,13 +5701,15 @@ fn whole_pixels(n: f32, ppp: f32) -> f32 {
 }
 
 /// What the pointer did to a window on the chrome in a pass ([`lay`]).
-#[allow(dead_code)] // used from commit 18
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Laid {
     /// This pass's press off the window, on the scrim, where its catcher
     /// took it.
     pub scrim: Option<Pos2>,
-    /// One on the window's frame off its controls (the cells' guard).
+    /// One on the window's frame off its controls (the cells' guard). A face
+    /// that pairs its presses by point gives it no act unasked, so only the
+    /// tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub frame: Option<Pos2>,
 }
 
@@ -5724,7 +5724,6 @@ pub(crate) struct Laid {
 /// clip only once the window is laid. Controls laid after them, over the
 /// frame, take their own. It paints no scrim: the host lays the one scrim
 /// under every modal's window.
-#[allow(dead_code)] // used from commit 18
 pub(crate) fn lay(ui: &Ui, gate: &Gate, id: Id, screen: Rect, window: Window, hand: bool, pal: &Pal) -> Laid {
     let scrim = gate.sense(ui, screen, id.with("scrim"));
     if hand {

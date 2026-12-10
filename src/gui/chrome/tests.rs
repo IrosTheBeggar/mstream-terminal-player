@@ -13,16 +13,17 @@ use super::*;
 use crate::api::types::{DirListing, FileEntry, FileMetadata, MoodFilter, Track, TrackMetadata};
 use crate::config::{Config, ServerEntry};
 use crate::gui::files::egui_view::Geom;
-use crate::gui::middle::tests::{FRAME, frame_gui, openers_gui};
+use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, frame_gui, openers_gui};
 use crate::gui::window::panel::Cells;
 use crate::gui::{ALBUMS_NAV, List, RowVerb, SETTINGS_NAV, SONIC_NAV, Screen, demo_now, moods, render, ytdl_here};
 use crate::tui::app::{App, Capture, Entry, Focus, SonicSide, Tab};
 use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
 
 /// Every part but the Library's frame and its room, whose own tests take
-/// them all (`middle::tests::FRAME`), and the scrim, which slice 1's tests
-/// here leave out.
-const EVERY: Faces = Faces { strip: true, bar: true, quick: true, middle: false, room: false, scrim: false };
+/// them all (`middle::tests::FRAME`), and the scrim and the modal layer,
+/// which slice 1's tests here leave out.
+const EVERY: Faces =
+    Faces { strip: true, bar: true, quick: true, middle: false, room: false, scrim: false, layers: false };
 
 /// The demo seat playing, the faces forced on.
 fn forced_gui() -> Gui {
@@ -615,6 +616,7 @@ fn before_the_frame(gui: &Gui, grid: Rect) -> (Live, Claims, Holes) {
         queue: Vec::new(),
         every: since(Some(Mark::default())),
         scrim: Vec::new(),
+        layer: Vec::new(),
     };
     (live, claims, holes)
 }
@@ -622,9 +624,11 @@ fn before_the_frame(gui: &Gui, grid: Rect) -> (Live, Claims, Holes) {
 /// With the frame in cells the strip, the bar, the menu and quick config claim
 /// and are cut as they were before the frame was a part of the chrome, and no
 /// right press is the chrome's. With the frame in egui nothing of theirs
-/// changes either. Checked with nothing up, with a pick armed, under a popup,
-/// a modal, a sheet and a layer that drops the cells' registries, and on
-/// another screen.
+/// changes either, the cells drawing the sheet. Checked with nothing up, with
+/// a pick armed, under a popup, a modal, a sheet and a layer that drops the
+/// cells' registries, and on another screen. Where egui draws the sheet too,
+/// the layer holds the whole grid and the strip and the popups nothing, the
+/// menu shut as the sheet opened.
 #[test]
 fn with_the_frame_off_every_part_claims_and_cuts_as_on_main() {
     let _en = crate::setup::tests::in_locale("en");
@@ -662,8 +666,12 @@ fn with_the_frame_off_every_part_claims_and_cuts_as_on_main() {
         assert_eq!(holes(&off, grid()), holes_were, "{what}: the cuts");
         assert!(off.middle.mark.is_none() && middle::view(&off).is_none(), "{what}: no slot, no view");
 
+        let sheet = what.contains("sheet");
         let mut on = frame_gui(3);
         assert_eq!(on.chrome.forced, Some(FRAME));
+        if sheet {
+            on.chrome.forced = Some(LAYERS_CELLS);
+        }
         up(&mut on);
         draw(&mut on);
         let (is, cuts) = (live(&on, grid()), holes(&on, grid()));
@@ -673,6 +681,15 @@ fn with_the_frame_off_every_part_claims_and_cuts_as_on_main() {
             (holes_were.strip, holes_were.bar, holes_were.menu, holes_were.quick, holes_were.every),
             "{what}: and their cuts"
         );
+
+        if sheet {
+            let mut layer = frame_gui(3);
+            up(&mut layer);
+            draw(&mut layer);
+            let is = live(&layer, grid());
+            assert_eq!((is.layer, is.strip, is.popup), (vec![grid()], Vec::new(), Vec::new()), "{what}: egui's sheet holds the grid");
+            assert!(!layer.servers.drop_open, "{what}: the menu shut");
+        }
     }
 }
 
@@ -739,11 +756,12 @@ fn the_frame_is_live_where_the_registry_leaves_it() {
 }
 
 /// Each part of the frame is cut round every overlay the cells registered
-/// after its slot, and none before it: the song's sheet, the Recently played
-/// list, a tooltip of the room's that reaches over the nav. The queue's slot
-/// comes after the room's, so what the room laid over the nav cuts none of the
-/// queue, which lies over it in cells too. Each of the frame's parts of the
-/// pass carries its cuts, in points rounded out to whole pixels.
+/// after its slot, and none before it: a playlist's name dialog, the song's
+/// sheet and the Recently played list where the cells draw them, a tooltip
+/// of the room's that reaches over the nav. The queue's slot comes after the
+/// room's, so what the room laid over the nav cuts none of the queue, which
+/// lies over it in cells too. Each of the frame's parts of the pass carries
+/// its cuts, in points rounded out to whole pixels.
 #[test]
 fn the_frame_is_cut_round_every_overlay_after_its_slot() {
     let _en = crate::setup::tests::in_locale("en");
@@ -780,12 +798,22 @@ fn the_frame_is_cut_round_every_overlay_after_its_slot() {
 
     draw(&mut gui);
     assert!(cut_round(&gui, "nothing up").is_empty());
+    gui.active = crate::gui::PLAYLISTS_NAV;
+    gui.act(Act::PlNew);
+    draw(&mut gui);
+    let cuts = cut_round(&gui, "a playlist's name dialog");
+    assert!(cuts.len() == 1 && (cuts[0].width, cuts[0].height) == (52, 7), "the dialog's window: {cuts:?}");
+
+    // The sheet and Recently played, where the cells draw them.
+    let mut gui = frame_gui(3);
+    gui.chrome.forced = Some(LAYERS_CELLS);
     gui.act(Act::QueueMore(0));
     draw(&mut gui);
     let cuts = cut_round(&gui, "the sheet");
     covers(&gui, &cuts, |act| matches!(act, Act::SheetVerb(_)), "the sheet");
 
     let mut gui = openers_gui(3);
+    gui.chrome.forced = Some(LAYERS_CELLS);
     gui.middle.recent_chip = Some(Rect::new(68, 12, 17, 3));
     gui.act(Act::DjRecentOpen);
     draw(&mut gui);
@@ -861,6 +889,7 @@ fn the_room_is_live_where_the_registry_leaves_it_and_takes_its_right_presses() {
     gui.act(Act::More(Tab::Files, 1));
     assert!(gui.actions.sheet.is_some(), "the song's sheet");
     nothing(&mut gui, "the song's sheet");
+    assert_eq!(live(&gui, grid()).layer, [grid()], "egui's sheet holds the grid");
     gui.act(Act::SheetClose);
     gui.act(Act::SrvAdd);
     nothing(&mut gui, "the add form");
@@ -882,10 +911,11 @@ fn the_room_is_live_where_the_registry_leaves_it_and_takes_its_right_presses() {
 }
 
 /// The room is cut round every overlay the cells registered after the
-/// frame's mark, as the nav and the banner are: a song's sheet, a tooltip of
-/// the cells' hung over it, Add from YouTube's window over the folder. Its
-/// part of the pass carries the cuts, in points rounded out to whole pixels.
-/// Uncut, egui's room would paint over the cells' modal.
+/// frame's mark, as the nav and the banner are: a tooltip of the cells' hung
+/// over it, Add from YouTube's window over the folder; not round a song's
+/// sheet egui draws, which registers none and stands over the room's paint.
+/// Its part of the pass carries the cuts, in points rounded out to whole
+/// pixels. Uncut, egui's room would paint over the cells' modal.
 #[test]
 fn the_room_is_cut_round_every_overlay_after_the_frames_mark() {
     let _en = crate::setup::tests::in_locale("en");
@@ -905,8 +935,7 @@ fn the_room_is_cut_round_every_overlay_after_the_frames_mark() {
     assert!(cut_round(&gui, "nothing up").is_empty());
     gui.act(Act::More(Tab::Files, 1));
     draw(&mut gui);
-    let cuts = cut_round(&gui, "the song's sheet");
-    assert!(cuts.iter().any(|cut| cut.intersects(ROOM)), "over the room: {cuts:?}");
+    assert!(cut_round(&gui, "the song's sheet").is_empty(), "egui's sheet registers no overlay");
 
     let mut gui = frame_gui(3);
     draw(&mut gui);
@@ -1337,11 +1366,11 @@ fn what_a_pass_gave_is_put_on_the_gui_in_cells() {
 }
 
 /// A press on the empty queue's Recently played chip, as the pass drew it,
-/// opens the list, which hangs from it in the next frame: from its last row
-/// on the panel's columns, or at the floor from higher up, so that it shows
-/// five songs in any language. It stands from frame to frame, the chip under
-/// it, and has every press while it does; once it is closed the chip's press
-/// is its own again.
+/// opens the list, which the cells hang from it in the next frame where they
+/// draw it: from its last row on the panel's columns, or at the floor from
+/// higher up, so that it shows five songs in any language. It stands from
+/// frame to frame, the chip under it, and has every press while it does;
+/// once it is closed the chip's press is its own again.
 #[test]
 fn the_recently_played_list_hangs_from_the_chip_the_pass_drew() {
     let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
@@ -1357,6 +1386,7 @@ fn the_recently_played_list_hangs_from_the_chip_the_pass_drew() {
         let what = format!("{locale}, {w}×{h}, hints {hints}");
         let stage = Stage::sized(w, h, 1.0);
         let mut gui = openers_gui(20);
+        gui.chrome.forced = Some(LAYERS_CELLS);
         gui.config.gui.key_hints = hints;
         gui.ui.key_hints = hints;
         stage.turn(&mut gui, Vec::new());
@@ -1541,16 +1571,18 @@ fn what_the_hand_did_in_the_mini_player_moves_nothing_when_the_frame_comes_back(
 /// asks for no hand, and no control of it takes a press or a right press. The
 /// cells stash the pointer under most of their modals, but not under a
 /// playlist's gate or a Sonic dialog, and their own nav lights under those:
-/// the queue would offer a remove under a modal that has every press. The
-/// quit's gate is no such modal: it lays no catcher, so under it a press
-/// works the frame, which lights to say so, as with nothing up.
+/// the queue would offer a remove under a modal that has every press. A
+/// song's sheet egui draws holds the pointer as a popup does, its catcher
+/// showing the hand. The quit's gate is no such modal: it lays no catcher, so
+/// under it a press works the frame, which lights to say so, as with nothing
+/// up.
 #[test]
 fn nothing_of_the_frame_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     let _en = crate::setup::tests::in_locale("en");
     let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
     type Up = fn(&mut Gui);
     let states: [(&str, bool, Up); 7] = [
-        ("a song's sheet", false, |gui| {
+        ("a song's sheet", true, |gui| {
             gui.act(Act::QueueMore(0));
         }),
         ("a playlist's delete gate", false, |gui| gui.playlists.confirm = Some("Road trip".into())),
@@ -2310,12 +2342,13 @@ fn the_files_keys_drive_the_model_the_face_draws() {
 /// answers nothing, as the frame round it: it is drawn as with the pointer
 /// elsewhere, under a modal it asks for no hand, and none of its controls
 /// takes a press or a right press. That holds under the servers' add form
-/// too (D-S2-6), as it now does for the cells' Files (D-S3-39). The quit's
-/// gate lays no catcher: under it a press works the room, which lights to
-/// say so, as with nothing up; a right press on a song is heard there and
-/// opens no sheet, as no right press does in cells while a modal is up.
-/// Guards D17 broken by the room: a press through a modal on a row or a verb
-/// it hid.
+/// too (D-S2-6), as it now does for the cells' Files (D-S3-39). A song's
+/// sheet egui draws holds the pointer as a popup does, its catcher showing
+/// the hand. The quit's gate lays no catcher: under it a press works the
+/// room, which lights to say so, as with nothing up; a right press on a song
+/// is heard there and opens no sheet, as no right press does in cells while
+/// a modal is up. Guards D17 broken by the room: a press through a modal on
+/// a row or a verb it hid.
 #[test]
 fn nothing_of_the_room_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     let _en = crate::setup::tests::in_locale("en");
@@ -2328,7 +2361,7 @@ fn nothing_of_the_room_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() 
     };
     type Up = fn(&mut Gui);
     let states: [(&str, bool, Up); 7] = [
-        ("a song's sheet", false, |gui| {
+        ("a song's sheet", true, |gui| {
             gui.act(Act::More(Tab::Files, 4));
         }),
         ("a playlist's delete gate", false, |gui| gui.playlists.confirm = Some("Road trip".into())),
@@ -2828,7 +2861,9 @@ fn the_modal_layers_mark_comes_after_the_bar_and_before_the_first_modal() {
     assert!(scrim.len() == 2 && (scrim[0].width, scrim[0].height) == (52, 6), "the delete gate first: {scrim:?}");
     assert_eq!(scrim[1].width, 74, "then the quit's gate's box: {scrim:?}");
 
+    // The cells' sheet, whose window stands bright among the holes.
     let mut gui = frame_gui(3);
+    gui.chrome.forced = Some(LAYERS_CELLS);
     gui.act(Act::Screen(Screen::NowPlaying));
     gui.app.dj_panel.sources = Some(GenrePicker::default());
     gui.app.now_playing = Some(gui.app.queue.items[0].track.clone());
@@ -3251,4 +3286,234 @@ fn a_press_under_the_scrim_is_the_cells_modals_as_ruling_3_says() {
         }
         assert_eq!(gui.chrome.claims, Claims::default(), "{what}: the chrome claims nothing");
     }
+}
+
+// ── The modal layer egui draws ──────────────────────────────────────────────
+
+/// While egui draws the modal layer, a song's sheet or the empty queue's
+/// Recently played list, it holds the whole grid less what the cells stacked
+/// over its slot, the quit's gate's buttons, and nothing else of the
+/// chrome's is live: not the strip's row 0, not the server menu put up under
+/// the sheet, not the Library's frame. The router hears it as a popup, so
+/// the page is told the pointer went; the bar lights nothing, the strip does
+/// not hover and the frame does not light. Its slot registers nothing over
+/// the layers' mark, no click and no overlay, and through a pass a press
+/// anywhere off the sheet's window is its catcher's. Left to the frame or the
+/// strip, a press meant for the scrim would work what lies under it.
+#[test]
+fn the_modal_layer_holds_the_grid_less_what_stacks_over_it() {
+    let _en = crate::setup::tests::in_locale("en");
+    let left = egui::PointerButton::Primary;
+    // What the layer holds, nothing else of the chrome's live with it.
+    let only_the_layer = |gui: &Gui, what: &str| -> Vec<Rect> {
+        let live = live(gui, grid());
+        assert!(live.strip.is_empty() && live.popup.is_empty() && live.middle.is_empty(), "{what}: {live:?}");
+        assert_eq!(gui.chrome.claims, Claims { live: live.layer.clone(), context: Vec::new(), popup: true }, "{what}: the router's");
+        assert_eq!(bar_hot(gui, &gui.chrome.claims), None, "{what}: nothing of the bar lights");
+        let views = views(gui, grid(), None, live.clone(), None, holes(gui, grid()));
+        assert!(!views.hover && !views.lit, "{what}: the strip and the frame unlit");
+        live.layer
+    };
+
+    let mut gui = frame_gui(3);
+    gui.ui.pointer = Some(Position { x: 30, y: 10 });
+    gui.servers.drop_open = true;
+    gui.act(Act::QueueMore(0));
+    assert!(!gui.servers.drop_open, "the sheet's opening closed the menu");
+    draw(&mut gui);
+    assert_eq!(only_the_layer(&gui, "a song's sheet"), [grid()]);
+    let (layers, sheet) = (gui.chrome.layers.expect("the layers' mark"), gui.chrome.sheet.expect("the sheet's slot"));
+    assert!(gui.ui.overlays_since(layers).is_empty() && gui.ui.clicks_since(sheet).is_empty(), "the slot registers nothing");
+
+    // Through a pass: on the strip, in the room, on the queue and on the bar
+    // a press is the catcher's, and nothing of what lies under it acts. The
+    // sheet's area takes presses from the pass after the one it appeared in.
+    let stage = Stage::new();
+    for (x, y) in [(5, 0), (30, 3), (90, 10), (50, 27)] {
+        let at = stage.at(x, y);
+        for _ in 0..2 {
+            let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
+        }
+        let out = stage.pass(&gui, vec![button(at, left, true), button(at, left, false)]);
+        assert_eq!(out.presses, [(at, Some(Act::SheetClose))], "a press on ({x}, {y})");
+    }
+
+    // The menu put up under the sheet, which no press can do: the layer
+    // holds still.
+    gui.servers.drop_open = true;
+    draw(&mut gui);
+    assert_eq!(only_the_layer(&gui, "the menu under the sheet"), [grid()]);
+    gui.servers.drop_open = false;
+
+    gui.device.quit_gate = true;
+    draw(&mut gui);
+    let sheet = gui.chrome.sheet.expect("the sheet's slot");
+    let over: Vec<Rect> = gui.ui.clicks_since(sheet).iter().map(|(rect, _)| *rect).collect();
+    assert!(!over.is_empty(), "the gate's buttons, stacked over the sheet");
+    let held = only_the_layer(&gui, "the quit's gate over the sheet");
+    for at in grid().positions() {
+        let theirs = over.iter().any(|rect| rect.contains(at));
+        assert_eq!(held.iter().any(|rect| rect.contains(at)), !theirs, "{at:?}");
+    }
+
+    let mut gui = openers_gui(3);
+    gui.middle.recent_chip = Some(Rect::new(68, 12, 17, 3));
+    gui.act(Act::DjRecentOpen);
+    draw(&mut gui);
+    assert!(gui.dj.recent.is_some(), "Recently played stands");
+    assert_eq!(only_the_layer(&gui, "Recently played"), [grid()]);
+    let recent = gui.chrome.recent.expect("its slot");
+    assert!(gui.ui.overlays_since(recent).is_empty() && gui.ui.clicks_since(recent).is_empty(), "its slot registers nothing");
+    let at = stage.at(40, 10);
+    for _ in 0..2 {
+        let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
+    }
+    let out = stage.pass(&gui, vec![button(at, left, true), button(at, left, false)]);
+    assert_eq!(out.presses, [(at, Some(Act::DjRecentClose))], "a press off the list closes it");
+}
+
+/// The sheet's slot keeps the sheet's duties where egui draws it, as the
+/// cells' draw keeps them: the cover the sheet names on record, so the cache
+/// keeps it, and the cells' own cover slot let go, egui drawing the cover;
+/// the keys the modal's, so Files' open filter under it notes no caret and
+/// the input method stays off; Open elsewhere's rect for the wheel cleared,
+/// no cells list drawn to set it; a lead's sheet closed once its lead is out
+/// of view. What it laid out stands for its own frame alone, none on a frame
+/// that ran no slot. It registers nothing: no click, no tip, no overlay. A
+/// slot that skipped them left the input method on under the sheet, or the
+/// wheel scrolling a list no longer drawn.
+#[test]
+fn the_sheets_slot_keeps_its_duties_whichever_face_draws() {
+    use crate::gui::{FILES_NAV, actions};
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = frame_gui(3);
+    gui.app.art.insert("0.jpeg".into(), crate::tui::art::Art::from_rgb(2, 2, vec![90; 12]));
+    gui.chrome.forced = Some(LAYERS_CELLS);
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    assert!(gui.app.sheet_on_view_is(Some("0.jpeg")), "the cells': the cover on record");
+    assert!(actions::cover_slot_held(&gui), "the cells' cover slot drawn");
+    assert!(gui.actions.laid.is_none() && gui.chrome.sheet.is_none(), "no slot where the cells draw");
+
+    gui.chrome.forced = Some(FRAME);
+    gui.discover.links.at = Some(Rect::new(40, 8, 30, 6));
+    draw(&mut gui);
+    assert!(gui.app.sheet_on_view_is(Some("0.jpeg")), "egui's: the cover on record still");
+    assert!(!actions::cover_slot_held(&gui), "the cells' cover slot let go");
+    assert_eq!(gui.discover.links.at, None, "no rect for the wheel");
+    let laid = gui.actions.laid.as_ref().expect("the slot laid the sheet out");
+    assert_eq!((laid.counts.rows, laid.cells), (6, Cells::opening(grid())), "a queue item's six rows, on the opening cells");
+    let sheet = gui.chrome.sheet.expect("the sheet's slot");
+    assert!(gui.ui.clicks_since(sheet).is_empty() && gui.ui.overlays_since(sheet).is_empty(), "nothing registered after it");
+    let cells_sheet = |act: &Act| matches!(act, Act::SheetClose | Act::SheetVerb(_) | Act::Rate(_) | Act::Guard);
+    assert!(!gui.ui.clicks_since(Mark::default()).iter().any(|(_, act)| cells_sheet(act)), "no click of the cells' sheet");
+    assert!(gui.ui.tips.is_empty(), "no tip: the screen's dropped, and the slot registers none");
+    assert!(gui.ui.overlays_since(Mark::default()).is_empty(), "no overlay");
+
+    gui.act(Act::SheetClose);
+    draw(&mut gui);
+    assert!(gui.actions.laid.is_none() && gui.chrome.sheet.is_none(), "the sheet closed: no slot, none laid");
+    assert!(gui.app.sheet_on_view_is(None), "nor a cover on record");
+
+    // The open filter under the sheet holds the keys no more.
+    let mut gui = frame_gui(3);
+    gui.app.files.apply_filter("night drive".into());
+    gui.app.filtering = true;
+    draw(&mut gui);
+    assert!(gui.ui.caret_at().is_some(), "the open filter holds the keys");
+    gui.act(Act::More(Tab::Files, 0));
+    draw(&mut gui);
+    assert!(gui.actions.laid.is_some(), "egui's sheet over it");
+    assert_eq!(gui.ui.caret_at(), None, "the sheet holds them");
+
+    // A lead's sheet whose room is left: its lead out of view, it closes.
+    let mut gui = crate::gui::peer_recs::kit::admin_room();
+    gui.chrome.forced = Some(FRAME);
+    draw(&mut gui);
+    actions::open_lead(&mut gui, 0, false);
+    draw(&mut gui);
+    assert!(gui.actions.laid.as_ref().is_some_and(|laid| laid.counts.rows > 0), "a lead's sheet laid out");
+    gui.active = FILES_NAV;
+    draw(&mut gui);
+    assert!(gui.actions.sheet.is_none() && gui.actions.laid.is_none(), "the room left: the sheet closed, none laid");
+}
+
+/// Under the modal layer egui draws no tip registered beneath ripens: the
+/// pointer resting on the sheet over a DJ row whose value is cut, a row
+/// whose tip ripens with nothing up, ripens nothing past the dwell, so no
+/// cells tooltip is cut out of the sheet. And every window of the layer is
+/// cut round what stands over it or must read bright beside it: the quit's
+/// gate over the sheet, the window's last row while it carries the key
+/// hints, Peer recs' band row while the band stands, each among the holes of
+/// the sheet's window's part of the pass, in points. A cells tooltip bright
+/// through a hole in the sheet, or the sheet painted over the quit's gate,
+/// fails here.
+#[test]
+fn under_the_layer_no_tip_beneath_ripens_and_the_windows_are_cut_round_the_quit_gate() {
+    use crate::gui::DJ_NAV;
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    // The holes of the sheet's window's part of a pass.
+    let window_holes = |gui: &Gui| -> Vec<egui::Rect> {
+        let window = gui.actions.laid.as_ref().expect("the sheet's slot").geom.sheet;
+        let out = stage.pass(gui, Vec::new());
+        let part = window.part(stage.cells.points);
+        out.parts.iter().find(|of| of.rect == part).unwrap_or_else(|| panic!("the sheet's part {part:?}: {:?}", out.parts)).holes.clone()
+    };
+    let in_points = |rects: &[Rect]| rects.iter().map(|rect| stage.cells.hole(*rect)).collect::<Vec<egui::Rect>>();
+    // The tip that ripens with the pointer resting on `at`.
+    let ripe = |gui: &mut Gui, at: Position| {
+        gui.ui.pointer = Some(at);
+        draw(gui);
+        gui.ui.dwell_tick();
+        gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+        draw(gui);
+        let tip = gui.ui.ripe_tooltip().map(|(_, text)| text.to_string());
+        gui.ui.dismiss_tooltip();
+        tip
+    };
+
+    let mut gui = frame_gui(3);
+    gui.active = DJ_NAV;
+    gui.app.dj.keyword_filter = true;
+    gui.app.dj.keywords = (0..12).map(|i| format!("keyword{i}")).collect();
+    draw(&mut gui);
+    let found = gui.ui.tips.iter().find(|(_, text)| text.starts_with("keyword0 \u{b7} ")).cloned();
+    let (row, words) = found.expect("Skip words' tip, its value cut");
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    let frame = gui.actions.laid.as_ref().expect("the sheet's slot").geom.sheet.frame;
+    let under = |at: &Position| frame.contains(stage.cells.rect(Rect { x: at.x, y: at.y, width: 1, height: 1 }).center());
+    let on = row.positions().find(under).expect("the row under the sheet's window");
+    gui.act(Act::SheetClose);
+    assert_eq!(ripe(&mut gui, on), Some(words), "with nothing up the row's tip ripens");
+    gui.act(Act::QueueMore(0));
+    assert_eq!(ripe(&mut gui, on), None, "under the sheet it never does");
+    assert!(holes(&gui, grid()).layer.is_empty(), "and nothing is cut out of the sheet");
+    assert!(window_holes(&gui).is_empty(), "its window's part whole");
+
+    gui.device.quit_gate = true;
+    draw(&mut gui);
+    let gate = gui.ui.overlays_since(gui.chrome.sheet.expect("the sheet's slot")).to_vec();
+    assert_eq!(gate.len(), 1, "the quit's gate's box over the sheet");
+    assert_eq!(holes(&gui, grid()).layer, gate, "the windows cut round it");
+    assert_eq!(window_holes(&gui), in_points(&gate), "the sheet's part");
+    gui.device.quit_gate = false;
+
+    gui.config.gui.key_hints = true;
+    gui.ui.key_hints = true;
+    draw(&mut gui);
+    let last = Rect { x: 0, y: 29, width: 100, height: 1 };
+    assert_eq!(holes(&gui, grid()).layer, [last], "the tips row spared");
+    assert_eq!(window_holes(&gui), in_points(&[last]), "the sheet's part");
+
+    let mut gui = band_gui();
+    let song = crate::gui::queue::tests::queued("music/q.mp3", "Night Drive", Some("Vela"), None, 180.0, crate::gui::peer_recs::kit::HOST);
+    gui.app.queue.items.push(song);
+    gui.act(Act::QueueMore(0));
+    draw(&mut gui);
+    let band = Rect { x: 17, y: 6, width: 80, height: 1 };
+    assert_eq!(gui.peer_recs.band_row, Some((band, true)), "the band stands under the sheet");
+    assert_eq!(holes(&gui, grid()).layer, [band], "its row spared");
+    assert_eq!(window_holes(&gui), in_points(&[band]), "the sheet's part");
 }

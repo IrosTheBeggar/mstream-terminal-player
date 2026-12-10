@@ -28,7 +28,12 @@ use crate::tui::app::peer_recs::rules;
 use crate::tui::app::{Action, App, Entry, Focus, Origin, PlaylistNames, Tab};
 
 use super::cover::{Pace, Slot};
+#[cfg(feature = "window")]
+use super::window::panel::Cells;
 use super::{Act, Gui, List, SEARCH_NAV, accent, bright_bold, put, sel};
+
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
 
 // ── State ───────────────────────────────────────────────────────────────────
 
@@ -55,6 +60,11 @@ pub(crate) struct ActionsUi {
     /// cursor's name as they walk it, the wheel and the scroll bar move it
     /// freely.
     pub pick_view: ListView,
+    /// What this frame's slot laid out where egui draws the sheet
+    /// ([`sheet_slot`]); None where no slot ran, the cells drawing the sheet
+    /// or no sheet standing.
+    #[cfg(feature = "window")]
+    pub(super) laid: Option<SheetSlot>,
 }
 
 impl ActionsUi {
@@ -919,10 +929,104 @@ fn slot(gui: &mut Gui) -> bool {
     gui.actions.sheet.is_some() && refind(gui)
 }
 
+/// What the sheet's slot laid out where egui draws the sheet, in the cells'
+/// draw order: the window's cells and the geometry on them, and the windows
+/// of the lists over the sheet on their model views, each `(first,
+/// visible)`, so a key's reveal is spent on the rows the face shows.
+#[cfg(feature = "window")]
+#[allow(dead_code)] // used from commit 25
+#[derive(Clone, Debug)]
+pub(crate) struct SheetSlot {
+    /// Where the window's cells stood in points as the slot ran
+    /// (`Panel::cells`), the counts the geometry was laid out from, and the
+    /// geometry on them.
+    pub cells: Cells,
+    pub counts: egui_view::Counts,
+    pub geom: egui_view::SheetGeom,
+    /// Open elsewhere's lines on view, while its list hangs.
+    pub links: Option<(usize, usize)>,
+    /// Song Info's facts on view, and the picker's names (Q-S3-7).
+    pub info: Option<(usize, usize)>,
+    pub names: Option<(usize, usize)>,
+    /// The New playlist field's provisional cell and the surface's caret
+    /// count once it was noted.
+    pub caret: Option<(Position, u32)>,
+}
+
+/// The sheet's slot, where egui draws it and its layers, after the sheet's
+/// duties ([`slot`]): the keys are the modal's from here, so a field beneath
+/// (Files' open filter) no longer takes them, as a cells modal's frame lays
+/// itself over it; the chrome marks the slot, and what the cells register
+/// after it stands over the sheet (the quit's gate); Open elsewhere's list
+/// leaves no rect for the wheel until the pass says where it stood. Then the
+/// window's cells and the sheet's geometry on them, from the view's counts,
+/// and the lists over the sheet windowed once a frame by it: Open
+/// elsewhere's lines, Song Info's facts and the picker's names. The cells'
+/// cover slot is let go, egui drawing the cover. It registers nothing: no
+/// click, no tip, no overlay, so the covers and a page stand under the
+/// sheet as they are and egui paints over them. No panel stands in the
+/// tests, whose cells are the window's opening size's at every scale.
+#[cfg(feature = "window")]
+pub(super) fn sheet_slot(gui: &mut Gui) {
+    gui.ui.modal_over();
+    super::chrome::sheet_mark(gui);
+    gui.discover.links.at = None;
+    gui.actions.slot = None;
+    let Some(view) = view(gui) else { return };
+    let grid = Rect { x: 0, y: 0, width: gui.last_width, height: gui.last_height };
+    let cells = gui.panel.as_ref().and_then(|panel| panel.cells(grid)).unwrap_or_else(|| Cells::opening(grid));
+    let links = matches!(view.layer, Layer::Links).then(|| super::keep::links_view(&gui.app, &gui.discover.links));
+    let cursor = gui.actions.sheet.as_ref().map_or(0, |sheet| sheet.row);
+    // Where every window in Peer recs is held: 4 points under the band's
+    // row, whether the band or the verbs line stands on it.
+    let held = gui.peer_recs.band_row.map(|(row, _)| cells.rect(row).max.y + 4.0);
+    let counts = egui_view::Counts::of(&view, cursor, links.as_ref(), held);
+    let geom = egui_view::geom(cells, &counts);
+    let mut slot = SheetSlot { cells, counts, geom, links: None, info: None, names: None, caret: None };
+    match &view.layer {
+        Layer::Links => {
+            let lines = links.as_ref().map_or(0, |links| links.lines.len());
+            let held = links.as_ref().and_then(|links| links.held);
+            let fit = slot.geom.links.map_or(0, |links| links.fit);
+            slot.links = Some(gui.discover.links.view.window(lines, held, fit));
+        }
+        Layer::Info(info) => {
+            let (first, shown) = gui.actions.info_view.window(info.facts.len(), None, slot.geom.fit);
+            gui.actions.info_fit = shown;
+            slot.info = Some((first, shown));
+        }
+        Layer::Picker(picker) => {
+            if let (Names::Listed(names), None) = (&picker.names, &picker.naming) {
+                let cursor = Some(picker.row.saturating_sub(1));
+                slot.names = Some(gui.actions.pick_view.window(names.len(), cursor, slot.geom.fit));
+            }
+        }
+        Layer::None => {}
+    }
+    gui.actions.laid = Some(slot);
+}
+
+/// Whether the cells' cover slot holds the sheet's picture, for the tests.
+#[cfg(all(test, feature = "window"))]
+pub(crate) fn cover_slot_held(gui: &Gui) -> bool {
+    gui.actions.slot.is_some()
+}
+
 /// The sheet from its view, then whichever of the picker, Song info or
-/// Open elsewhere's list stands over it.
+/// Open elsewhere's list stands over it; where egui draws them, the sheet's
+/// slot instead ([`sheet_slot`]).
 pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
+    // A frame with no slot leaves none standing.
+    #[cfg(feature = "window")]
+    {
+        gui.actions.laid = None;
+    }
     if !slot(gui) {
+        return;
+    }
+    #[cfg(feature = "window")]
+    if gui.faces.layers {
+        sheet_slot(gui);
         return;
     }
     let Some(view) = view(gui) else { return };

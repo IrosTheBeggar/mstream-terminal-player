@@ -607,6 +607,11 @@ pub(crate) struct Faces {
     /// the modal layers' mark on.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub scrim: bool,
+    /// The GUI's modal layer, drawn by egui on the chrome: the track sheet
+    /// and its layers, and with `middle` the empty queue's Recently played
+    /// list. The cells mark their slots and draw nothing there.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub layers: bool,
 }
 
 pub(crate) struct Gui {
@@ -2184,8 +2189,10 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     }
     // Under a modal that dims the window only the modal's own tooltips
     // ripen: every tip registered so far is the screen's beneath, and the
-    // dwell ripens the first one under the pointer (D-S3-39).
-    if gui.dims_the_window() {
+    // dwell ripens the first one under the pointer (D-S3-39). So under the
+    // Recently played list egui draws, which dims nothing but stands over
+    // all the cells drew: a tip of theirs would ripen through it.
+    if gui.dims_the_window() || (gui.faces.layers && gui.faces.middle && gui.dj.recent.is_some()) {
         gui.ui.drop_tips();
     }
     // The modal layers begin here: what the cells register from now on
