@@ -277,6 +277,13 @@ impl Rig {
         Rig { ctx: context(), ruler: context(), cells, live, held, pick, info, links, hung, composition, key_hints: false, time: 0.0, sized: false }
     }
 
+    /// [`Rig::new`] at `ppp` pixels a point.
+    fn scaled(w: f32, h: f32, ppp: f32) -> Rig {
+        let mut rig = Rig::new(w, h);
+        rig.cells.ppp = ppp;
+        rig
+    }
+
     /// The next pass over `view`, the cover it names decoded as `art` or not
     /// yet, hearing `events`, laid out as the sheet's slot lays it out: from
     /// the view's counts on the rig's cells, held under the rig's band row,
@@ -1600,4 +1607,221 @@ fn the_links_lists_lines_say_asking_failure_none_heads_and_links() {
     let frame = shot.shown.links_at.expect("the list");
     let cut = shot.texts().into_iter().find(|d| d.words.starts_with("Search MusicBrainz for")).expect("the long link");
     assert!(cut.cut && cut.rect.max.x <= entry(frame, 3).max.x - 10.0 + 0.01, "cut with an ellipsis inside its entry: {cut:?}");
+}
+
+// ── Every language, every scale ─────────────────────────────────────────────
+
+/// In every language the modal layer's words stand inside their windows,
+/// each whole or cut with an ellipsis inside its room: at 800×480 and at
+/// the floor, a connected server's song's seven-row sheet (whose it is,
+/// online), your own rated song's with its facts and Remove, a lead's form
+/// with Get it's plug-in and a failed job's word, the picker with names and
+/// in each of its states, the New playlist form with a short title and a
+/// long one, Song Info with the full block, and Open elsewhere's list
+/// asking, failed, with no links and with links under their heads. A text
+/// stands in the room of the window its middle is in, the sheet's and its
+/// layers' 24 in from their frames, the list's 2 in from its frame; the
+/// badge row's facts stand whole or not at all; Song Info's labels stand in
+/// a column as wide as the widest, 104 to 160, a longer one cut; the hint's
+/// keys stand whole after the song's title; the failure's head stands whole
+/// with its "! ". A word that ran out of its window would be cut off by the
+/// window's edge, with nothing to say so.
+#[test]
+fn the_modal_layer_in_every_language_inside_its_windows() {
+    use SheetAction::{AddEnd, AddNext, AddPlaylist, GetIt, Info, KeepCopy, OpenElsewhere, PlayNow, Remove};
+    let Some(code) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let pal = Pal::now();
+    let tone = |action: SheetAction| match action {
+        Remove => RowTone::Danger,
+        KeepCopy | GetIt(_) => RowTone::Accent,
+        _ => RowTone::Text,
+    };
+    let rows = |actions: &[SheetAction]| actions.iter().map(|action| row(*action, tone(*action))).collect::<Vec<_>>();
+    let facts = vec![Badge::Figures("\u{266a} 11B".into()), Badge::Figures("96 BPM".into())];
+    let theirs = SheetView {
+        badges: Badges { rating: None, facts, from: Some(("Stage Peer B".into(), true)) },
+        rows: rows(&[PlayNow, AddNext, AddEnd, KeepCopy, AddPlaylist, Info, OpenElsewhere]),
+        ..cassini()
+    };
+    let mut own = cassini();
+    own.badges.facts[2] = Badge::Words(t!("gui.act.lyrics").to_string());
+    own.rows = rows(&[PlayNow, AddNext, AddEnd, AddPlaylist, Info, Remove]);
+    let mut lead = escape_velocity();
+    lead.rows[1].plugin = Some("Peer fetch".into());
+    lead.rows[1].job = Some((crate::gui::keep::mark_word(JobMark::Failed), JobMark::Failed));
+    let head = format!("! {}", t!("gui.discover.links.failed"));
+    let failed = vec![LinkLine::Words(head.clone(), LineTone::Gold), LinkLine::Words("timed out".into(), LineTone::Gold), LinkLine::Retry];
+    let lines = |lines: Vec<LinkLine>, held: Option<usize>| Some(LinksView { lines, held });
+    let asking = vec![LinkLine::Words(crate::gui::keep::ell(&t!("gui.discover.asking")), LineTone::Accent)];
+    let none = vec![LinkLine::Words(t!("gui.discover.links.none").to_string(), LineTone::Dim)];
+    let long = "Cassini VI, live at Kepler ".repeat(8);
+    let path = format!("{}11 Mysterons.flac", "music/Portishead/Dummy/".repeat(4));
+    let views: [(&str, SheetView, Option<LinksView>); 14] = [
+        ("a connected server's song's sheet", theirs, None),
+        ("your own song's sheet", own, None),
+        ("a lead's form", lead, None),
+        ("the picker", picking(mixes(3), 1), None),
+        ("the picker, listing", picking(Names::Listing, 0), None),
+        ("the picker, failed", picking(Names::Failed, 0), None),
+        ("the picker, none yet", picking(mixes(0), 0), None),
+        ("New playlist", named("Late night", 10, "Cassini VI"), None),
+        ("New playlist, a long title", named("Late night", 10, &long), None),
+        ("Song Info", informed(&mysterons(&path)), None),
+        ("the links, asking", hanging(), lines(asking, None)),
+        ("the links, failed", hanging(), lines(failed, Some(2))),
+        ("the links, none", hanging(), lines(none, None)),
+        ("the links", hanging(), l2(Some(1)).into()),
+    ];
+    // What follows the song's title in the hint: its keys.
+    let keys = t!("gui.act.name_hint", title = "\u{1}").split('\u{1}').nth(1).unwrap_or_default().to_string();
+    for (w, h) in [(800.0, 480.0), (800.0, 384.0)] {
+        for (what, view, links) in &views {
+            let what = format!("{code}, {what} at {w}\u{d7}{h}");
+            let mut rig = Rig::new(w, h);
+            rig.links = links.clone();
+            let shot = rig.rest(view, pos2(4.0, h - 4.0));
+            let (geom, screen) = (&shot.geom, shot.geom.screen);
+            // Each window's part, which its words paint through, and its room.
+            let windows: Vec<(Rect, Rect)> = [
+                shot.shown.links_at.map(|frame| (studio::lifted_reach(frame).intersect(screen), frame.shrink(2.0))),
+                geom.layer.map(|window| (window.part(screen), window.inner)),
+                Some((geom.sheet.part(screen), geom.sheet.inner)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let mut words = 0;
+            for clipped in &shot.full.shapes {
+                let Shape::Text(text) = &clipped.shape else { continue };
+                words += 1;
+                let (rect, says) = (Rect::from_min_size(text.pos, text.galley.size()), text.galley.text());
+                // The window whose part, the smallest that holds it, it paints in.
+                let holding = windows.iter().filter(|(part, _)| part.expand(0.01).contains_rect(clipped.clip_rect));
+                let room = holding.min_by(|a, b| a.0.area().total_cmp(&b.0.area())).map(|(_, room)| *room);
+                let room = room.unwrap_or_else(|| panic!("{what}: {says:?} in no window, clipped to {:?}", clipped.clip_rect));
+                assert!(rect.min.x >= room.min.x - 0.5 && rect.max.x <= room.max.x + 0.5, "{what}: {says:?} in {rect:?}, its room {room:?}");
+                if text.galley.elided {
+                    let last = text.galley.rows.last().and_then(|row| row.row.glyphs.last()).map(|glyph| glyph.chr);
+                    assert_eq!(last, Some('\u{2026}'), "{what}: {says:?} is cut");
+                }
+            }
+            assert!(words > 3, "{what}: {words} lines of words");
+            let texts = shot.texts();
+            if view.layer == Layer::None {
+                let badges: Vec<&Drawn> = texts.iter().filter(|d| geom.badges.contains(d.rect.center())).collect();
+                assert!(!badges.is_empty() && badges.iter().all(|d| !d.cut), "{what}: the badge row whole or left out: {badges:?}");
+            }
+            if let Layer::Info(info) = &view.layer {
+                let widest = rig.measure(|ui| info.facts.iter().map(|(label, _)| studio::small_caps_width(ui, label)).fold(0.0, f32::max));
+                let column = widest.ceil().clamp(104.0, 160.0);
+                let x = geom.layer.expect("Song Info's window").inner.min.x;
+                let labels: Vec<&Drawn> = texts.iter().filter(|d| d.font == strong(studio::LABEL_SIZE) && d.ink == pal.dim).collect();
+                assert!(!labels.is_empty(), "{what}: its labels");
+                for label in labels {
+                    assert!(near(label.rect.min.x, x) && label.rect.max.x <= x + column + 0.5, "{what}: {label:?} in its column {column}");
+                    assert!(!label.cut || widest > 160.0, "{what}: {label:?} cut only past the column's 160");
+                }
+            }
+            if let Layer::Picker(PickerView { naming: Some(_), .. }) = &view.layer {
+                let hint = texts.iter().find(|d| d.font == body(13.0) && d.ink == pal.dim && d.words.contains("Cassini VI"));
+                let hint = hint.unwrap_or_else(|| panic!("{what}: the hint"));
+                assert!(hint.words.ends_with(&keys) && !hint.cut, "{what}: its keys whole after the title: {hint:?}");
+            }
+            if links.as_ref().is_some_and(|links| links.lines.first() == Some(&LinkLine::Words(head.clone(), LineTone::Gold))) {
+                let drawn = shot.texts().into_iter().find(|d| d.words.starts_with("! ")).unwrap_or_else(|| panic!("{what}: the failure's head"));
+                assert!(drawn.words == head && !drawn.cut, "{what}: its head whole, with its bang: {drawn:?}");
+            }
+        }
+    }
+}
+
+/// Every line on the sheet's rows and its layers' keeps the feet of its
+/// letters inside its row at every scale, 1, 1.25, 1.5, 2 and 3, in the
+/// face in use: the head's title, byline and spec rows, the badge row's
+/// facts in the body and the monospace, the sheet's 28-point rows, a lead's
+/// with Get it's plug-in, the picker's New playlist and names, Song Info's
+/// 18-point facts and Open elsewhere's lines and its heads, each with the
+/// letters that hang lowest ("gjpqy()", ogoneks). A line stood on its row's
+/// middle by its line box would run its feet into the next row, whose fill
+/// cuts them off.
+#[test]
+fn every_line_on_the_sheets_rows_keeps_its_feet_inside_at_every_scale() {
+    use egui::emath::GuiRounding;
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let low = "gjpqy() \u{105}\u{119} \u{17c}\u{f3}\u{142}\u{107}";
+    let lowered = |view: &mut SheetView| {
+        for row in &mut view.rows {
+            row.words = format!("{} {low}", row.words);
+        }
+    };
+    let mut sheet = cassini();
+    sheet.head.title = format!("Jupiter {low}");
+    sheet.head.byline = format!("Vela {low}");
+    sheet.head.spec = format!("FLAC 3:21 {low}");
+    sheet.badges.facts = vec![Badge::Figures(format!("({low})")), Badge::Words(format!("Lyrics {low}"))];
+    lowered(&mut sheet);
+    let mut lead = escape_velocity();
+    lead.rows[1].plugin = Some(format!("Peer {low}"));
+    lowered(&mut lead);
+    let mut track = mysterons("music/gjpqy/\u{105}\u{119}.flac");
+    track.metadata.title = Some(format!("Mysterons {low}"));
+    track.metadata.genres = vec![format!("Trip hop {low}")];
+    let names = Names::Listed(vec![format!("Mix {low}"), format!("Road ({low})")]);
+    let links = LinksView {
+        lines: vec![
+            LinkLine::Head("SEARCH (GJPQY) \u{104}\u{118}".to_string()),
+            LinkLine::Link(0, format!("Search {low}")),
+            LinkLine::Words(format!("! {low}"), LineTone::Gold),
+            LinkLine::Retry,
+        ],
+        held: Some(1),
+    };
+    let views: [(&str, SheetView, Option<LinksView>); 5] = [
+        ("the sheet", sheet, None),
+        ("a lead's form", lead, None),
+        ("the picker", SheetView { layer: Layer::Picker(PickerView { row: 1, names, naming: None, title: "Cassini VI".into() }), ..cassini() }, None),
+        ("Song Info", informed(&track), None),
+        ("Open elsewhere's list", hanging(), Some(links)),
+    ];
+    for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
+        for (what, view, links) in &views {
+            let what = format!("{what} at {ppp}");
+            let mut rig = Rig::scaled(800.0, 480.0, ppp);
+            rig.links = links.clone();
+            let shot = rig.rest(view, pos2(4.0, 476.0));
+            let geom = &shot.geom;
+            // The rows a line may stand on, by the part each window paints
+            // through: the sheet's, the layer's over it, the list's.
+            let mut parts = Vec::new();
+            let head = geom.head.min.y;
+            let mut rows = vec![Rangef::new(head, head + 20.0), Rangef::new(head + 20.0, head + 38.0), Rangef::new(head + 38.0, head + 56.0)];
+            rows.push(geom.badges.y_range());
+            rows.extend((0..geom.rows_fit).map(|k| Rangef::new(geom.rows.min.y + 28.0 * k as f32, geom.rows.min.y + 28.0 * (k + 1) as f32)));
+            parts.push((geom.sheet.part(geom.screen), rows));
+            if let Some(window) = geom.layer {
+                let (title, each, n) = match &view.layer {
+                    Layer::Info(_) => (t!("gui.act.info"), 18.0, geom.fit),
+                    _ => (t!("gui.act.add_playlist"), 28.0, geom.fit + 1),
+                };
+                let top = rig.measure(|ui| studio::window_title(ui, window, &title, &pal));
+                parts.push((window.part(geom.screen), (0..n).map(|k| Rangef::new(top + each * k as f32, top + each * (k + 1) as f32)).collect()));
+            }
+            if let Some(frame) = shot.shown.links_at {
+                parts.push((studio::lifted_reach(frame).intersect(geom.screen), (0..4).map(|k| entry(frame, k).y_range()).collect()));
+            }
+            let mut stood = 0;
+            for clipped in &shot.full.shapes {
+                let Shape::Text(text) = &clipped.shape else { continue };
+                let laid = Rect::from_min_size(text.pos, text.galley.size());
+                let Some((_, rows)) = parts.iter().find(|(part, _)| *part == clipped.clip_rect) else { continue };
+                let Some(row) = rows.iter().find(|row| row.contains(laid.center().y)) else { continue };
+                stood += 1;
+                let ink = text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2());
+                let says = text.galley.text();
+                assert!(ink.min.y >= row.min - 0.01 && ink.max.y <= row.max + 0.01, "{what}: the ink of {says:?} is in {:?}, its row {row:?}", ink.y_range());
+            }
+            assert!(stood > 5, "{what}: {stood} lines on rows");
+        }
+    }
 }
