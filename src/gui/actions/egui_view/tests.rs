@@ -1609,6 +1609,45 @@ fn the_links_lists_lines_say_asking_failure_none_heads_and_links() {
     assert!(cut.cut && cut.rect.max.x <= entry(frame, 3).max.x - 10.0 + 0.01, "cut with an ellipsis inside its entry: {cut:?}");
 }
 
+/// A link that comes up under a still pointer as Open elsewhere's list moves
+/// lights with no move of the hand (library-shell.md clause 28; the kit's
+/// rows, each a slot whose id is its place on view). With thirty searches
+/// at 800×480, eight lines on view, the pointer resting on the fourth line
+/// raises it with the hand; the list stepped a line by a notch of the
+/// wheel, the pass that draws the next link on that line owes the next pass
+/// at once, which raises it with the hand and owes nothing more, and a
+/// press there opens that link. Keyed by its number in the answer and not
+/// its place, the link that came up was no news to egui: nothing lit and no
+/// pass was owed, the line dim until the hand moved.
+#[test]
+fn a_link_that_comes_up_under_a_still_pointer_as_the_list_moves_lights() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let view = hanging();
+    let mut rig = Rig::new(800.0, 480.0);
+    rig.links = Some(searches(30));
+    let frame = rig.rest(&view, pos2(400.0, 20.0)).shown.links_at.expect("the list");
+    // The fourth line, short of the thumb's gutter.
+    let line = entry(frame, 3);
+    let line = Rect::from_min_size(line.min, vec2(line.width() - studio::HUNG_GUTTER, line.height()));
+    let at = line.center();
+    let raised = |shot: &Shot| shot.fills(pal.raised).iter().any(|(rect, _)| *rect == line);
+    let shot = rig.rest(&view, at);
+    assert!(raised(&shot) && shot.hand(), "Search engine 02 under the pointer, raised with the hand");
+
+    // A notch of the wheel over the list: its view a line on.
+    rig.hung.step(1);
+    let moved = rig.pass(&view, None, Vec::new());
+    assert!(line.contains(moved.text("Search engine 03").rect.center()), "the next link on the pointer's line");
+    assert_eq!(moved.shown.wake, Some(Duration::ZERO), "the link that came up owes the next pass at once");
+    let lit = rig.pass(&view, None, Vec::new());
+    assert!(raised(&lit) && lit.hand(), "it lights with the hand, the hand still");
+    assert_eq!(lit.shown.wake, None, "and nothing more is owed");
+    let tap = rig.pass(&view, None, vec![button(at, true)]);
+    assert_eq!(tap.shown.presses, [(at, Some(Act::Disc(DiscAct::LinkOpen(3))))], "a press there opens it");
+    let _ = rig.pass(&view, None, vec![button(at, false)]);
+}
+
 // ── Every language, every scale ─────────────────────────────────────────────
 
 /// In every language the modal layer's words stand inside their windows,

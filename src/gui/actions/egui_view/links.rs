@@ -92,7 +92,7 @@ pub(super) fn show(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, view: &SheetViewO
     for (k, index) in (first..first + n).enumerate() {
         let top = frame.min.y + studio::HUNG_IN + studio::HUNG_ROW_H * k as f32;
         let row = Rect::from_min_size(pos2(frame.min.x + studio::HUNG_IN, top), vec2(entry_w, studio::HUNG_ROW_H));
-        line(ui, gate, row, &lines[index], links.held == Some(index), pal, run);
+        line(ui, gate, row, k, &lines[index], links.held == Some(index), pal, run);
     }
     if n < len {
         // In the middle of its gutter, as far in from the frame's top and
@@ -106,18 +106,22 @@ pub(super) fn show(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, view: &SheetViewO
     Some(frame)
 }
 
-/// One of the list's lines in its entry `row`: a head (CANONICAL, SEARCH)
-/// in the small capitals, dim, 10 in; words 10 in, in the body in their
-/// tone's ink ("asking…" the accent, the failure the gold behind its "! ",
-/// no links dim); a link in the text colour and Try again in the accent, 16
-/// further in, under their heads, each raised under the pointer with the
-/// hand, and the one the keys hold (`held`) filled in the accent, its words
-/// in the ink on it. A link's press opens it, Try again's asks again; a
-/// press on a head or on words is the frame's. Each is cut with an ellipsis
-/// where its room ends. A link's id is its place and its label, so a press
-/// on a place whose line changed since the pass the hand saw (an answer
-/// landed) takes nothing.
-fn line(ui: &Ui, gate: &Gate, row: Rect, line: &LinkLine, held: bool, pal: &Pal, run: &mut Run) {
+/// One of the list's lines in its entry `row`, the `k`th on view: a head
+/// (CANONICAL, SEARCH) in the small capitals, dim, 10 in; words 10 in, in
+/// the body in their tone's ink ("asking…" the accent, the failure the gold
+/// behind its "! ", no links dim); a link in the text colour and Try again
+/// in the accent, 16 further in, under their heads, each raised under the
+/// pointer with the hand, and the one the keys hold (`held`) filled in the
+/// accent, its words in the ink on it. A link's press opens it, Try
+/// again's asks again; a press on a head or on words is the frame's. Each
+/// is cut with an ellipsis where its room ends. A link's id is its place on
+/// view, its number in the answer and its label, and Try again's its place:
+/// one that comes up under a still pointer as the list moves is new to
+/// egui and lights at once (library-shell.md clause 28), and a press on a
+/// place whose line changed since the pass the hand saw (an answer landed,
+/// the list moved) takes nothing.
+#[allow(clippy::too_many_arguments)]
+fn line(ui: &Ui, gate: &Gate, row: Rect, k: usize, line: &LinkLine, held: bool, pal: &Pal, run: &mut Run) {
     let (x, end) = (row.min.x + studio::HUNG_PAD, row.max.x - studio::HUNG_PAD);
     let put = |x: f32, words: &str, ink: Color32| {
         let font = body(WORDS);
@@ -135,8 +139,8 @@ fn line(ui: &Ui, gate: &Gate, row: Rect, line: &LinkLine, held: bool, pal: &Pal,
             put(x, words, tone_ink(*tone, pal));
             return;
         }
-        LinkLine::Link(index, label) => (label.clone(), DiscAct::LinkOpen(*index), id.with(("link", *index, label.as_str())), pal.text),
-        LinkLine::Retry => (t!("gui.discover.retry").to_string(), DiscAct::LinksRetry, id.with("retry"), pal.accent),
+        LinkLine::Link(index, label) => (label.clone(), DiscAct::LinkOpen(*index), id.with(("link", k, *index, label.as_str())), pal.text),
+        LinkLine::Retry => (t!("gui.discover.retry").to_string(), DiscAct::LinksRetry, id.with(("retry", k)), pal.accent),
     };
     let response = gate.sense(ui, row, key);
     studio::hung_entry_look(ui, row, held, gate.hot(response.as_ref()), pal);
