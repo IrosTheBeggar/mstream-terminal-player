@@ -418,9 +418,11 @@ fn held_slot(ui: &Ui, window: Window, held: Option<f32>, screen: Rect, pal: &Pal
 /// through a clip of its part, cut round what the cells stacked over the
 /// layer and the rows the scrim spares. While a layer stands over it the
 /// sheet rests: nothing of it lights, shows the hand, hangs a tooltip or
-/// takes a press, and the keyboard's ring stays on the row that opened the
-/// layer (D-S3-11). Then the picker or Song Info, laid the same way over
-/// the whole window, its catcher made after the sheet's and so taking every
+/// takes a press. Under the picker and Song Info the keyboard's ring stays
+/// where it stood, on the row that opened the layer where the keys opened
+/// it (D-S3-11); Open elsewhere's list holds the ring itself, its row lit
+/// with none. Then the picker or Song Info, laid the same way over the
+/// whole window, its catcher made after the sheet's and so taking every
 /// press off it ([`picker_layer`], [`info_layer`]); or Open elsewhere's
 /// list beside its row, whose catcher folds it on a press off it, on the
 /// sheet's frame and close as anywhere else ([`links::show`]).

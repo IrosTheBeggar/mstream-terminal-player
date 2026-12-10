@@ -610,15 +610,17 @@ to every room and the list about to play stay where they are.
 23. **A layer over the sheet** (the picker, Song Info, Open elsewhere's
     list) lays no scrim of its own (the owner's ruling 4 of 2026-12-01).
     The sheet stands at rest beneath it: nothing of it lights, shows the
-    hand, hangs a tooltip or takes a press, its close among it, and the
-    keyboard's ring stays on the row that opened the layer. A press off
-    the layer closes it alone, back to the sheet, on the sheet's own rows
-    and close too, the hand showing there; on the layer's frame it does
-    nothing. The picker and Song Info are windows of the sheet's kind,
-    centred on the whole window as the sheet is (in Peer recs held,
-    clause 22): their title on the first row, in the 16-point semibold,
-    with the close at its right, as the sheet's, and their body 20 points
-    under the title.
+    hand, hangs a tooltip or takes a press, its close among it. Under the
+    picker and Song Info the keyboard's ring stays where it stood, on the
+    row that opened the layer where the keys opened it; Open elsewhere's
+    list holds the ring itself, its row lit with none (clause 20). A
+    press off the layer closes it alone, back to the sheet, on the
+    sheet's own rows and close too, the hand showing there; on the
+    layer's frame it does nothing. The picker and Song Info are windows
+    of the sheet's kind, centred on the whole window as the sheet is (in
+    Peer recs held, clause 22): their title on the first row, in the
+    16-point semibold, with the close at its right, as the sheet's, and
+    their body 20 points under the title.
 24. **The picker** is 416 points wide: "Add to playlist", then, on
     28-point rows, New playlist in the accent behind the kit's 12-point
     plus, and the names in the text colour, each cut with an ellipsis;
@@ -1333,7 +1335,7 @@ the other contracts are the chrome plan's.
       Home and End, the wheel and a thumb (the kit's bar in cells), and
       the picker's names by the wheel and a thumb over a view its keys
       keep the cursor in, the keys unchanged; each view opens at its top
-      (clauses 24 and 25; track-actions.md clauses 12 and 15).
+      (clauses 24 and 25; track-actions.md clauses 12 and 16).
     - The plan's sixth question was never asked: whether a press off
       Open elsewhere's list folds it or works what lies beside it. The
       kit's own law answers it (docs/ui-kit.md, Context list): a list hung
