@@ -22,6 +22,11 @@
 //! there ([`room_close`]). The words of Manage Servers run on past the
 //! queue's rule in some languages, and the queue lies over them. (In cells it
 //! lies over them only where it has a song.)
+//!
+//! The chrome's modal layer stands over the frame: the track sheet and its
+//! layers, and the empty queue's Recently played list, which hangs from the
+//! chip the queue's face drew in the same pass. While one stands the frame
+//! claims none of the pointer and lights nothing.
 
 use ratatui::layout::{Position, Rect};
 
@@ -256,8 +261,9 @@ pub(super) fn room_close(gui: &mut Gui) {
 /// The queue panel's slot, where the cells would draw it: the registry as it
 /// stands. The panel takes its step for this frame and claims its covers
 /// ([`queue::frame`]); the cells' own cover slots are let go; and the empty
-/// queue's Recently played list, which the cells draw later in this frame, is
-/// told where it hangs ([`recent_anchor`]).
+/// queue's Recently played list is told where it hangs ([`recent_anchor`]):
+/// the row the cells hang it under where they draw it later in this frame,
+/// and where egui draws it, whether the last pass drew a chip for it.
 pub(super) fn queue_slot(gui: &mut Gui) {
     let from = gui.ui.mark();
     let window = queue::frame(gui, queue::fit(gui));

@@ -1,8 +1,11 @@
 //! The GUI's own chrome drawn by egui in its window: the top strip (row 0,
-//! its tooltips and the server menu), the transport bar, quick config, and
-//! the Library's frame (the nav, an armed pick's banner and the queue panel
+//! its tooltips and the server menu), the transport bar, quick config, the
+//! Library's frame (the nav, an armed pick's banner and the queue panel
 //! round the room, and Files on the session's own server as a room of its
-//! own; src/gui/middle.rs), on the panel's chrome layer
+//! own; src/gui/middle.rs), the scrim under a modal that dims the window,
+//! and the modal layer (the track sheet and its layers on every screen,
+//! src/gui/actions/egui_view.rs, and the empty queue's Recently played
+//! list, src/gui/dj/egui_view.rs), on the panel's chrome layer
 //! (window/panel.rs), whose screen is the whole window and whose one pass
 //! runs at the very end of the frame's draw, once the cells have registered
 //! everything that stands over it.
@@ -13,18 +16,18 @@
 //! what a press on it does is what a press on its cells does, through the
 //! same path:
 //!
-//! - the strip, the Library's frame and the popups take the pointer in egui,
-//!   but only on the cells the cells' registry leaves them ([`claims`]): a
-//!   part's slot in the cells' draw order is marked as the frame draws
-//!   (`kit::Mark`), and whatever the cells registered after that mark — a
-//!   modal's guard, a whole-screen catcher, a sheet's backdrop, a room's
-//!   control that reaches over the nav — keeps its cells. A press the chrome
-//!   takes runs the cells' press preamble, then its act through `Gui::act`,
-//!   after the frame's draw ([`after_draw`]). The Library's frame also takes
-//!   the right presses on its cells, except under a popup; one runs as a
-//!   right press in cells does, its preamble first, then its act only while
-//!   no modal is up. What a held press does as the pointer moves (a grip's
-//!   drag, a thumb's) runs last.
+//! - the strip, the Library's frame, the popups and the modal layer take
+//!   the pointer in egui, but only on the cells the cells' registry leaves
+//!   them ([`claims`]): a part's slot in the cells' draw order is marked as
+//!   the frame draws (`kit::Mark`), and whatever the cells registered after
+//!   that mark — a modal's guard, a whole-screen catcher, a dialog's
+//!   backdrop, a room's control that reaches over the nav — keeps its
+//!   cells. A press the chrome takes runs the cells' press preamble, then
+//!   its act through `Gui::act`, after the frame's draw ([`after_draw`]).
+//!   The Library's frame also takes the right presses on its cells, except
+//!   under a popup; one runs as a right press in cells does, its preamble
+//!   first, then its act only while no modal is up. What a held press does
+//!   as the pointer moves (a grip's drag, a thumb's) runs last.
 //! - the bar takes no pointer at all: the cells draw and register it as
 //!   always, then blank its rows, and egui paints the very layout they
 //!   registered, lit from what the registry says the pointer is over
@@ -37,9 +40,24 @@
 //! window, strip, bar and frame included, under the popups: paint alone,
 //! which claims nothing, cut round what the cells registered from the modal
 //! layers' mark on, so each cells modal, what stacks on it and the rows the
-//! scrim spares stand bright. Where there is no window yet, it has no size,
-//! or `MSTREAM_WINDOW_CELLS=1` set the panel aside, the cells draw every
-//! part as they always have ([`faces`]), and nothing dims.
+//! scrim spares stand bright.
+//!
+//! The modal layer has its slots in the cells' draw order where the cells
+//! would draw it: the track sheet's among the modals
+//! (`actions::sheet_slot`), Recently played's among the DJ's layers
+//! (`dj::recent_slot`). Each keeps its cells draw's duties and registers
+//! nothing, and the chrome marks it. While a window of the layer stands it
+//! holds the whole grid less what the cells stacked over its slot (the
+//! quit's gate's buttons), as a popup holds it: the strip, the popups and
+//! the frame claim nothing and light nothing under it, and the page hears
+//! none of the pointer. Its presses are its own by the point each came down
+//! on, as the frame's are, a press off a window closing it and one on its
+//! frame doing nothing; its windows are cut round what stands over them and
+//! round the rows the scrim spares. The keys and the wheel stay the GUI's.
+//!
+//! Where there is no window yet, it has no size, or `MSTREAM_WINDOW_CELLS=1`
+//! set the panel aside, the cells draw every part as they always have
+//! ([`faces`]), the sheet and Recently played among them, and nothing dims.
 
 use std::time::Instant;
 
@@ -146,25 +164,21 @@ impl ChromeUi {
     }
 }
 
-/// Whether egui draws the modal layer once the panel is ready: off until
-/// the sheet's and its layers' faces are whole, the cells drawing them
-/// meanwhile.
-pub(super) const LAYERS_ON: bool = false;
-
 /// Which of the chrome's parts egui draws this frame: every one, once the
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
 /// covers its tooltips and the server menu, the Library's frame the room
 /// that has a face of its own (Files on the session's own server); the
-/// scrim lies under a modal that dims the window. The modal layer waits for
-/// [`LAYERS_ON`] as well. A test may force any of them.
+/// scrim lies under a modal that dims the window; the modal layer is the
+/// track sheet and its layers and the empty queue's Recently played list.
+/// A test may force any of them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
         return forced;
     }
     let ready = gui.panel.as_ref().is_some_and(|panel| panel.ready());
-    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready, scrim: ready, layers: ready && LAYERS_ON }
+    Faces { strip: ready, bar: ready, quick: ready, middle: ready, room: ready, scrim: ready, layers: ready }
 }
 
 /// The strip's slot in the cells' draw order, where egui draws it instead.

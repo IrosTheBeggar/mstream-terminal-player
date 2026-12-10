@@ -12,7 +12,8 @@
 //! (`dj::recent_slot`), registering nothing; its keys and the wheel stay
 //! the GUI's, walking its cursor, which the list keeps in sight. A press is
 //! taken on the press, only on the cells the layer holds of the pointer
-//! (`Live.layer`). The window keeps the cells' list (`chrome::LAYERS_ON`).
+//! (`Live.layer`). Without the panel the cells draw the list, as in a
+//! terminal (`dj::draw_recent_list`).
 
 use std::time::Duration;
 

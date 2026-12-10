@@ -27,8 +27,8 @@
 //! `actions::caret_after_pass`). Song Info stands over the sheet the same
 //! way, its facts scrolling by the model's view. Open elsewhere's list
 //! hangs beside its row, the sheet at rest under it, and folds on a press
-//! off it ([`links`]). The window keeps the cells' sheet
-//! (`chrome::LAYERS_ON`).
+//! off it ([`links`]). Without the panel the cells draw the sheet and its
+//! layers, as in a terminal (`actions::draw_modals`).
 
 use std::time::Duration;
 

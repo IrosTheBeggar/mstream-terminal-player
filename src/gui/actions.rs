@@ -9,6 +9,13 @@
 //! plug-in), Open elsewhere… and Copy title, each hidden when its gate
 //! fails. The sheet holds its lead by key and finds it again in the room's
 //! list on every draw, key and act (build plan D30).
+//!
+//! In the GUI's own window egui draws the sheet and its layers on the
+//! chrome's modal layer, on every screen (`egui_view`): the sheet's slot in
+//! the cells' draw order keeps the duties their draw has, lays the sheet
+//! out and notes the New playlist field's caret, and registers nothing
+//! (`sheet_slot`). The keys stay here, and the views both faces draw from
+//! ([`view`]). Without the panel, and in a terminal, the cells draw them.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event as TermEvent, KeyCode, KeyEvent};
