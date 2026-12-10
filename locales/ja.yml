@@ -2450,6 +2450,7 @@ gui:
     sheet: "↑ ↓ 行 · Enter 選択 · ← → 1-5 評価 · 0 消去 · Esc 閉じる"
     picker: "↑ ↓ 行 · Enter 選択 · Esc 戻る"
     info: "Esc 閉じる"
+    info_scroll: "↑ ↓ PgUp PgDn Home End スクロール · Esc 閉じる"
     queue: "↑ ↓ 行 · Enter 再生 · < > 移動 · d 削除 · C クリア · m 操作 · i 再生中 · Esc 戻る"
     files_stowed: "↓ 行を選択 · h 戻る · f 絞り込み · Tab キュー · Space 再生/停止 · q 終了"
     search_stowed: "↓ 行を選択 · h 戻る · ← → 分類 · t 切替 · / 編集 · q 終了"

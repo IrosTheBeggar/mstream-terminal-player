@@ -1009,15 +1009,7 @@ pub(super) fn sheet_slot(gui: &mut Gui) {
         let effects = gui.app.claim_art(file, reach);
         gui.pend(effects);
     }
-    let grid = Rect { x: 0, y: 0, width: gui.last_width, height: gui.last_height };
-    let cells = gui.panel.as_ref().and_then(|panel| panel.cells(grid)).unwrap_or_else(|| Cells::opening(grid));
-    let links = matches!(view.layer, Layer::Links).then(|| super::keep::links_view(&gui.app, &gui.discover.links));
-    let cursor = gui.actions.sheet.as_ref().map_or(0, |sheet| sheet.row);
-    // Every window in Peer recs is held under the band's row, whether the
-    // band or the verbs line stands on it.
-    let held = gui.peer_recs.band_row.map(|(row, _)| row);
-    let counts = egui_view::Counts::of(&view, cursor, links.as_ref(), held);
-    let geom = egui_view::geom(cells, &counts);
+    let (cells, links, counts, geom) = laid_out(gui, &view);
     let mut slot = SheetSlot { cells, counts, geom, links: None, info: None, names: None, caret: None };
     match &view.layer {
         Layer::Links => {
@@ -1048,6 +1040,24 @@ pub(super) fn sheet_slot(gui: &mut Gui) {
         None => gui.actions.caret = None,
     }
     gui.actions.laid = Some(slot);
+}
+
+/// The sheet laid out this frame where egui draws it: the window's cells,
+/// Open elsewhere's lines while its list hangs, `view`'s counts and the
+/// geometry on them, every window in Peer recs held under the band's row,
+/// whether the band or the verbs line stands on it. The sheet's slot lays
+/// it out so, and Song Info's tips ask it whether the facts outgrow their
+/// window ([`info_scrolls`]).
+#[cfg(feature = "window")]
+fn laid_out(gui: &Gui, view: &SheetView) -> (Cells, Option<super::keep::LinksView>, egui_view::Counts, egui_view::SheetGeom) {
+    let grid = Rect { x: 0, y: 0, width: gui.last_width, height: gui.last_height };
+    let cells = gui.panel.as_ref().and_then(|panel| panel.cells(grid)).unwrap_or_else(|| Cells::opening(grid));
+    let links = matches!(view.layer, Layer::Links).then(|| super::keep::links_view(&gui.app, &gui.discover.links));
+    let cursor = gui.actions.sheet.as_ref().map_or(0, |sheet| sheet.row);
+    let held = gui.peer_recs.band_row.map(|(row, _)| row);
+    let counts = egui_view::Counts::of(view, cursor, links.as_ref(), held);
+    let geom = egui_view::geom(cells, &counts);
+    (cells, links, counts, geom)
 }
 
 /// The pass drew the New playlist field's caret with its foot in `cell`:
@@ -1452,7 +1462,7 @@ fn draw_info(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &InfoView) {
     ui.click(area, Act::InfoClose);
     let rows = &view.facts;
     let width: u16 = 70.min(area.width.saturating_sub(2)).max(40);
-    let height = (rows.len() as u16 + 2 + 2).min(area.height.saturating_sub(2));
+    let height = info_height(rows.len(), area.height);
     let inner = modal_frame_on(frame, ui, area, width, height, th().accent);
     guard_frame(ui, inner);
     put(frame, inner.x + 1, inner.y, &t!("gui.act.info"), accent().add_modifier(Modifier::BOLD));
@@ -1485,6 +1495,28 @@ fn draw_info(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &InfoView) {
             |first| Act::ScrollTo(List::Info, first),
         );
     }
+}
+
+/// Song Info's frame in the cells, in rows: its facts under its title's
+/// two rows, in its frame's two, no taller than a window of `area` rows
+/// less the two it keeps.
+fn info_height(facts: usize, area: u16) -> u16 {
+    (facts as u16 + 2 + 2).min(area.saturating_sub(2))
+}
+
+/// Whether Song Info's facts outgrow its window this frame, in the face
+/// that draws it (Q-S3-7 c): egui's window as the sheet's slot lays it out
+/// ([`laid_out`]), held under Peer recs' band row there, or the cells'
+/// frame ([`info_height`]). The tips row is drawn before the modals, so it
+/// reads the geometry, not the count the last frame left (`info_fit`).
+fn info_scrolls(gui: &Gui) -> bool {
+    let Some(view) = view(gui) else { return false };
+    let Layer::Info(info) = &view.layer else { return false };
+    #[cfg(feature = "window")]
+    if gui.faces.layers {
+        return laid_out(gui, &view).3.fit < info.facts.len();
+    }
+    usize::from(info_height(info.facts.len(), gui.last_height).saturating_sub(4)) < info.facts.len()
 }
 
 // ── Acting ──────────────────────────────────────────────────────────────────
@@ -1950,7 +1982,9 @@ pub(crate) fn tips(gui: &Gui) -> Option<String> {
     if gui.actions.sheet.is_some() {
         let keep = gui.actions.sheet.as_ref().filter(|s| s.keep.is_some());
         let tip = if gui.actions.info {
-            t!("gui.tips.info")
+            // The keys that scroll its facts where they outgrow its window
+            // (Q-S3-7 c); where they fit, the close alone.
+            if info_scrolls(gui) { t!("gui.tips.info_scroll") } else { t!("gui.tips.info") }
         } else if gui.actions.picker.as_ref().is_some_and(|p| p.naming.is_some()) {
             t!("gui.tips.pl_dialog")
         } else if gui.actions.picker.is_some() {
@@ -4118,6 +4152,61 @@ mod tests {
         assert_eq!(names, ["List 0", "List 1", "List 2"], "every name on view");
         assert_eq!(gui.actions.pick_view.scroll, 0, "nothing scrolled");
         assert_eq!(gui.ui.hit(Position { x: fx + 51, y: fy + 4 }), Some(Act::Guard), "no bar where every name fits");
+    }
+
+    /// Song Info's tips name the keys that scroll its facts where they outgrow its window
+    /// (Q-S3-7 c), as every modal's tips name the keys it takes, and only the close where they
+    /// fit. With key hints on, at the 100 × 24 floor, where the nineteen facts outgrow the
+    /// cells' frame, the last row reads "↑ ↓ PgUp PgDn Home End scroll · Esc close", whole; at
+    /// 100 × 30, where they fit, "Esc close". Where egui draws Song Info its own window decides,
+    /// the same at both sizes. In every language the line fits the floor's 99 cells, names each
+    /// of the six keys and ends with that language's close. Tips that said "Esc close" over
+    /// facts that scroll fail here.
+    #[test]
+    fn song_info_tips_name_the_scroll_keys_where_its_facts_outgrow_the_window() {
+        let _en = room::english();
+        // Song Info over an own song's sheet, the server's full block's nineteen facts.
+        let info = || {
+            let mut gui = files_gui();
+            gui.config.gui.key_hints = true;
+            gui.ui.key_hints = true;
+            gui.act(Act::More(Tab::Files, 0));
+            gui.act(Act::SheetVerb(SheetAction::Info));
+            let mut full = track("p/mysterons.flac", "Mysterons");
+            let m = &mut full.metadata;
+            (m.year, m.track, m.track_total, m.disk, m.disc_total) = (Some(1994), Some(11), Some(11), Some(1), Some(2));
+            (m.bit_depth, m.channels, m.file_size, m.play_count) = (Some(16), Some(2), Some(31_234_567), Some(42));
+            m.genres = vec!["Trip hop".into(), "Downtempo".into()];
+            gui.app.track_info = Some(full);
+            gui
+        };
+        let scroll = "↑ ↓ PgUp PgDn Home End scroll · Esc close";
+        let sizes = [(24, scroll), (30, "Esc close")];
+        let mut gui = info();
+        for (h, words) in sizes {
+            let rows = room::rows(&room::frame(&mut gui, 100, h));
+            assert_eq!(rows[usize::from(h) - 1].trim(), words, "at 100 × {h}");
+        }
+        #[cfg(feature = "window")]
+        {
+            let mut gui = info();
+            gui.chrome.forced = Some(crate::gui::middle::tests::FRAME);
+            for (h, words) in sizes {
+                let _ = room::frame(&mut gui, 100, h);
+                assert!(gui.actions.laid.is_some(), "at 100 × {h}: egui draws Song Info");
+                assert_eq!(super::tips(&gui).as_deref(), Some(words), "egui at 100 × {h}");
+            }
+        }
+        for code in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
+            let line = rust_i18n::t!("gui.tips.info_scroll", locale = code).to_string();
+            let cells = crate::kit::width(&line);
+            assert!(cells <= 99, "{code}: gui.tips.info_scroll is {cells} cells: {line}");
+            for key in ["↑", "↓", "PgUp", "PgDn", "Home", "End"] {
+                assert!(line.split(' ').any(|word| word == key), "{code}: gui.tips.info_scroll lost its {key}: {line}");
+            }
+            let close = rust_i18n::t!("gui.tips.info", locale = code).to_string();
+            assert!(line.ends_with(&format!(" · {close}")), "{code}: gui.tips.info_scroll ends with {close:?}: {line}");
+        }
     }
 
     /// A wheel over the picker while its names are out or refused moves nothing: no view of
