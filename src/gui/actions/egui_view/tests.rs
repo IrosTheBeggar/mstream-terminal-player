@@ -248,6 +248,8 @@ struct Rig {
     /// The model's view over the picker's names, which the slot windows
     /// (`ActionsUi.pick_view`).
     pick: ListView,
+    /// What the input method composes.
+    composition: String,
     key_hints: bool,
     time: f64,
     /// The face's area has been laid out once: egui's first pass of a new
@@ -263,8 +265,8 @@ impl Rig {
             ctx
         };
         let cells = cells(w, h);
-        let pick = ListView::default();
-        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, pick, key_hints: false, time: 0.0, sized: false }
+        let (pick, composition) = (ListView::default(), String::new());
+        Rig { ctx: context(), ruler: context(), cells, live: None, held: None, pick, composition, key_hints: false, time: 0.0, sized: false }
     }
 
     /// The next pass over `view`, the cover it names decoded as `art` or not
@@ -285,7 +287,7 @@ impl Rig {
             _ => None,
         };
         let slot = SheetSlot { cells: self.cells, counts, geom: geom.clone(), links: None, info: None, names, caret: None };
-        let of = SheetViewOf { view: view.clone(), slot: &slot, links: None, art, composition: "", key_hints: self.key_hints };
+        let of = SheetViewOf { view: view.clone(), slot: &slot, links: None, art, composition: &self.composition, key_hints: self.key_hints };
         let live = self.live.clone().unwrap_or_else(|| vec![self.cells.points]);
         let pal = Pal::now();
         let cx = SheetCx { cells: self.cells, live: &live, holes: &[], since_key: None, pal: &pal };
@@ -1052,4 +1054,128 @@ fn the_pickers_states_say_listing_failed_or_none_under_new() {
         assert!(lines.len() == 2 && lines[1].ends_with('\u{2026}'), "too long for two lines: the second cut: {lines:?}");
         assert!(lines.iter().all(|line| rig.width(line, body(14.0)) <= 584.0 - 228.0 + 0.01), "each inside the room: {lines:?}");
     }
+}
+
+/// Cassini's sheet with the picker's New playlist form over it, `name`
+/// typed and the caret `caret` letters in, for a song titled `title`.
+fn named(name: &str, caret: usize, title: &str) -> SheetView {
+    let picker = PickerView { row: 0, names: mixes(3), naming: Some((name.into(), caret)), title: title.into() };
+    SheetView { cursor: Some(3), layer: Layer::Picker(picker), ..cassini() }
+}
+
+/// The text a pass drew as `words`, and the runs of it underlined.
+fn underlined(shot: &Shot, words: &str) -> Option<Vec<String>> {
+    shot.full.shapes.iter().find_map(|clipped| match &clipped.shape {
+        Shape::Text(text) if text.galley.text() == words => {
+            let job = &text.galley.job;
+            let under = job.sections.iter().filter(|s| s.format.underline.width > 0.0);
+            Some(under.map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_string()).collect())
+        }
+        _ => None,
+    })
+}
+
+/// The picker's New playlist form (D-S3-23, §6.6): at 800×480 its window
+/// 192-608 by 166-314, titled "New playlist" from 216 on 190-210; on
+/// 230-264 the field from 216 and Create, the primary form button, ending
+/// at 584, 8 after the field. The field is focused, the accent's edge, the
+/// name typed in the text colour from 10 in, its words by their capitals
+/// level with Create's, the steady caret after them, its foot handed to the
+/// host; a name longer than the field windowed to the caret wherever the
+/// keys take it (End, Home, a word back from the end); what the input
+/// method composes underlined at the caret, the caret after it. A press on
+/// Create adds the song to the name. Under them on 272-290 the hint, dim,
+/// whole with a short title, and with a title of 200 letters that title cut
+/// with an ellipsis and "· Esc back" whole inside the window. A caret out
+/// of view, words a pixel off Create's, or a hint that loses its keys,
+/// fails here.
+#[test]
+fn the_new_playlist_field_draws_its_value_caret_and_composition_and_create_adds() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new(800.0, 480.0);
+    // On the scrim, off every window.
+    let away = pos2(400.0, 20.0);
+    let caret = |shot: &Shot| {
+        let bars: Vec<Rect> = shot.fills(pal.accent).into_iter().map(|(rect, _)| rect).filter(|rect| near(rect.width(), 1.0)).collect();
+        assert_eq!(bars.len(), 1, "one caret: {bars:?}");
+        let foot = shot.shown.name_caret.expect("its foot, handed to the host");
+        assert!(near(bars[0].min.x, foot.x) && near(bars[0].max.y, foot.y), "the foot under the caret: {foot:?}, {bars:?}");
+        bars[0]
+    };
+    // How far over its baseline a line's capitals have their middle: the
+    // name's, and Create's.
+    let half = |font: FontId| rig.measure(|ui| studio::centred_baseline(ui, font.size) - studio::led_mid(ui, 0.0, &font, true));
+    let (name_half, create_half) = (half(body(14.0)), half(strong(11.5)));
+
+    let shot = rig.rest(&named("Late night", 10, "Cassini VI"), away);
+    let frame = edges(192.0, 166.0, 608.0, 314.0);
+    assert!(shot.outlined(Stroke::new(1.0, pal.edge_strong)).contains(&frame), "the form's window: {:?}", shot.outlined(Stroke::new(1.0, pal.edge_strong)));
+    let title = shot.texts().into_iter().find(|d| d.words == "New playlist" && d.font == strong(16.0)).expect("its title");
+    assert!(near(title.rect.min.x, 216.0) && Rangef::new(190.0, 210.0).contains(title.rect.center().y), "its title on its row: {:?}", title.rect);
+    let create_w = rig.measure(|ui| studio::form_button_width(ui, &t!("gui.pl.create")));
+    let create = edges(584.0 - create_w, 230.0, 584.0, 264.0);
+    let field = edges(216.0, 230.0, create.min.x - 8.0, 264.0);
+    assert!(shot.outlined(Stroke::new(1.0, pal.accent)).contains(&field), "the field, focused: the accent's edge");
+    assert!(shot.fills(pal.accent).iter().any(|(rect, _)| *rect == create), "Create, the primary, filled in the accent");
+    assert!(shot.shown.spots.contains(&(create, Act::PickCreate)), "Create's spot: {:?}", shot.shown.spots);
+    let words = shot.text("Late night");
+    assert_eq!((words.font.clone(), words.ink), (body(14.0), pal.text), "the name typed");
+    assert!(near(words.rect.min.x, 226.0), "10 in: {:?}", words.rect);
+    let label = shot.text("CREATE");
+    assert_eq!((label.font.clone(), label.ink), (strong(11.5), pal.on_accent), "Create's capitals");
+    let (ours, theirs) = (words.baseline - name_half, label.baseline - create_half);
+    assert!((ours - theirs).abs() <= 1.0, "the name's capitals level with Create's: {ours} and {theirs}");
+    let bar = caret(&shot);
+    assert!((bar.min.x - words.rect.max.x).abs() <= 1.0, "the caret after the name: {bar:?}, {:?}", words.rect);
+
+    // A name longer than the field, windowed to the caret as the keys move
+    // it: to its end, its start, a word back from the end.
+    let long = "Late night drive through the long tunnel under the hills";
+    let view_x = Rangef::new(226.0 - 0.5, field.max.x - 10.0 + 1.5);
+    let ends = long.chars().count();
+    let back = long.rfind(' ').map(|at| long[..=at].chars().count()).expect("a last word");
+    for (what, at) in [("End", ends), ("Home", 0), ("a word back", back)] {
+        let shot = rig.rest(&named(long, at, "Cassini VI"), away);
+        let bar = caret(&shot);
+        assert!(view_x.contains(bar.min.x) && view_x.contains(bar.max.x), "{what}: the caret in view: {bar:?}");
+        let drawn = shot.text(long);
+        match what {
+            "End" => assert!(drawn.rect.min.x < 226.0, "End: the name's start scrolled off: {:?}", drawn.rect),
+            "Home" => assert!(near(drawn.rect.min.x, 226.0) && near(bar.min.x, 226.0), "Home: from its start: {:?}", drawn.rect),
+            _ => {}
+        }
+    }
+
+    // What the input method composes, underlined at the caret.
+    rig.composition = "\u{306a}\u{306b}".into();
+    let shot = rig.rest(&named("Late night", 10, "Cassini VI"), away);
+    let composed = "Late night\u{306a}\u{306b}";
+    assert_eq!(underlined(&shot, composed), Some(vec!["\u{306a}\u{306b}".to_string()]), "the composition underlined after the name");
+    assert!((caret(&shot).min.x - shot.text(composed).rect.max.x).abs() <= 1.0, "the caret after it");
+    rig.composition.clear();
+
+    // Create adds the song to the name.
+    let view = named("Late night", 10, "Cassini VI");
+    let at = create.center();
+    let _ = rig.rest(&view, at);
+    let shot = rig.pass(&view, None, vec![button(at, true)]);
+    assert_eq!(shot.shown.presses, [(at, Some(Act::PickCreate))], "Create's press");
+    let _ = rig.pass(&view, None, vec![button(at, false)]);
+
+    // The hint, whole with a short title; with a long one its title cut and
+    // its keys whole.
+    let shot = rig.rest(&view, away);
+    let said = t!("gui.act.name_hint", title = "Cassini VI").to_string();
+    let hint = shot.text(&said);
+    assert_eq!((hint.font.clone(), hint.ink, hint.cut), (body(13.0), pal.dim, false), "the hint, dim, whole");
+    assert!(near(hint.rect.min.x, 216.0), "from the field's left: {:?}", hint.rect);
+    let on = rig.baseline(Rangef::new(272.0, 290.0), body(13.0));
+    assert!(near(hint.baseline, on), "by its capitals on 272-290: {} for {on}", hint.baseline);
+    let title = "Cassini VI, live at Kepler ".repeat(8);
+    assert!(title.chars().count() >= 200);
+    let shot = rig.rest(&named("Late night", 10, &title), away);
+    let hint = shot.texts().into_iter().find(|d| d.words.starts_with("Enter adds ")).expect("the hint");
+    assert!(hint.words.ends_with(" to it \u{b7} Esc back") && hint.words.contains('\u{2026}'), "its title cut, its keys whole: {:?}", hint.words);
+    assert!(!hint.cut && hint.rect.max.x <= 584.01, "inside the window: {:?}", hint.rect);
 }

@@ -65,6 +65,11 @@ pub(crate) struct ActionsUi {
     /// or no sheet standing.
     #[cfg(feature = "window")]
     pub(super) laid: Option<SheetSlot>,
+    /// The cell the New playlist field's caret stood in as the last pass
+    /// drew it, which the sheet's slot notes as the caret's before this
+    /// frame's pass; None while no name is typed in egui's picker.
+    #[cfg(feature = "window")]
+    pub(super) caret: Option<Position>,
 }
 
 impl ActionsUi {
@@ -949,8 +954,10 @@ pub(crate) struct SheetSlot {
     /// Song Info's facts on view, and the picker's names (Q-S3-7).
     pub info: Option<(usize, usize)>,
     pub names: Option<(usize, usize)>,
-    /// The New playlist field's provisional cell and the surface's caret
-    /// count once it was noted.
+    /// While a name is typed, the cell the slot noted as the New playlist
+    /// field's caret and the surface's caret count once it was noted: the
+    /// pass may refine the cell only where nothing has touched the caret
+    /// since ([`caret_after_pass`]).
     pub caret: Option<(Position, u32)>,
 }
 
@@ -967,6 +974,15 @@ pub(crate) struct SheetSlot {
 /// click, no tip, no overlay, so the covers and a page stand under the
 /// sheet as they are and egui paints over them. No panel stands in the
 /// tests, whose cells are the window's opening size's at every scale.
+///
+/// While a name is typed in the picker's New playlist form the slot also
+/// notes the field's caret, here in the cells' order, where their field
+/// would: in the cell the last pass drew it in, or before any pass where
+/// the field's words start. The quit's gate drawn after it lays itself over
+/// the note, as over a cells field's, and the window turns the input method
+/// off. The pass, which runs after every modal, may only refine the cell
+/// ([`caret_after_pass`]). The slot never asks the surface's blink: the
+/// face's caret is steady, and no frame is owed for it.
 #[cfg(feature = "window")]
 pub(super) fn sheet_slot(gui: &mut Gui) {
     gui.ui.modal_over();
@@ -1004,7 +1020,32 @@ pub(super) fn sheet_slot(gui: &mut Gui) {
         }
         Layer::None => {}
     }
+    match egui_view::name_start(&slot.geom) {
+        Some(start) => {
+            let at = gui.actions.caret.unwrap_or_else(|| slot.cells.under(start));
+            gui.ui.note_caret(at);
+            slot.caret = Some((at, gui.ui.caret_seq()));
+        }
+        None => gui.actions.caret = None,
+    }
     gui.actions.laid = Some(slot);
+}
+
+/// The pass drew the New playlist field's caret with its foot in `cell`:
+/// noted there, where nothing since the sheet's slot noted it touched the
+/// caret. The quit's gate laid over the sheet since moved the surface's
+/// caret count, and the note stands as it left it; noted after it, the
+/// caret would turn the input method back on under the gate, and let a
+/// paste into a field without the keys. By the same rule Files' open
+/// filter beneath is never refined under the sheet, whose slot laid itself
+/// over the filter's note (`middle::caret_after_pass`).
+#[cfg(feature = "window")]
+pub(super) fn caret_after_pass(gui: &mut Gui, cell: Position) {
+    let noted = gui.actions.laid.as_ref().and_then(|slot| slot.caret);
+    if noted.is_some_and(|(_, seq)| seq == gui.ui.caret_seq()) {
+        gui.ui.note_caret(cell);
+        gui.actions.caret = Some(cell);
+    }
 }
 
 /// Whether the cells' cover slot holds the sheet's picture, for the tests.

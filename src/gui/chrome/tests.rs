@@ -3962,3 +3962,206 @@ fn under_a_layer_the_sheet_rests_and_a_press_off_the_layer_closes_it_alone() {
     assert!(gui.actions.info, "Song Info opens");
     at_rest(&mut gui, 4, "Song Info", "under Song Info");
 }
+
+/// A queue item's sheet with the picker's New playlist form over it, opened
+/// as the keys and the pointer open it, `typed` typed in it by the keys.
+fn naming_gui(typed: &str) -> Gui {
+    use crate::gui::actions::SheetAction;
+    use crate::tui::app::PlaylistNames;
+    let mut gui = frame_gui(3);
+    gui.act(Act::QueueMore(0));
+    gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
+    // The server's names land after the ask.
+    gui.app.playlist_names = PlaylistNames::Listed(vec!["Mix".into()]);
+    gui.act(Act::PickNew);
+    for c in typed.chars() {
+        crate::gui::handle_key(&mut gui, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    gui
+}
+
+/// The New playlist field in the window's loop (T39's other half). The keys
+/// move its caret and each pass draws it where they left it, inside the
+/// field: Home to the name's start, End to its end, Ctrl+← a word back. The
+/// input method's composition shows on the loop's next pass, underlined
+/// after what was typed with the caret after it, and the cell the window
+/// floats the input method's candidates by moves past it in that pass; with
+/// the composition gone, both are as they were. The window hands a
+/// composition over with no input and the field's caret is steady, so a
+/// gated pass that found nothing new would skip its draw, the field showing
+/// the name alone until something else drew. A press on Create adds the
+/// song to the name typed, through the pass and the frame's duties, and the
+/// sheet closes.
+#[test]
+fn the_new_playlist_field_shows_a_composition_on_the_loops_next_pass_and_create_adds() {
+    use crate::gui::window::face::Face;
+    use crate::tui::app::Effect;
+    use crate::tui::worker::ApiCmd;
+    struct Quiet;
+    impl crate::gui::Host for Quiet {
+        fn pointer(&mut self, _hand: bool) {}
+    }
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let cell = |foot: egui::Pos2| crate::gui::window::panel::caret_cell(foot, stage.cells.points, stage.cells.grid);
+    let left = egui::PointerButton::Primary;
+
+    // The keys move the caret; each pass draws it where they left it.
+    let mut gui = naming_gui("Late night drive");
+    let mut feet = Vec::new();
+    for (code, modifiers) in [(KeyCode::Home, KeyModifiers::NONE), (KeyCode::End, KeyModifiers::NONE), (KeyCode::Left, KeyModifiers::CONTROL)] {
+        crate::gui::handle_key(&mut gui, KeyEvent::new(code, modifiers));
+        draw(&mut gui);
+        let _ = stage.pass(&gui, Vec::new());
+        let out = stage.pass(&gui, Vec::new());
+        let row = gui.actions.laid.as_ref().and_then(|laid| laid.geom.field).expect("the field's row");
+        let foot = out.name_caret.expect("the field's caret");
+        assert!(row.x_range().contains(foot.x) && row.y_range().contains(foot.y), "{code:?}: the caret in the field: {foot:?} in {row:?}");
+        feet.push(foot.x);
+    }
+    assert!(feet[0] < feet[2] && feet[2] < feet[1], "Home, then a word back from End, then End: {feet:?}");
+
+    let gui = naming_gui("Fresh");
+    let ctx = crate::gui::tests::quiet_ctx(&gui);
+    let mut face = crate::gui::GuiFace { gui, ctx };
+    face.ctx.gate = true;
+    let mut terminal = Terminal::new(crate::gui::tests::IoTest(TestBackend::new(100, 30))).unwrap();
+    // A turn of the window's loop: the gated frame half, and where it draws,
+    // the chrome's pass: what egui drew, and the field's caret's foot.
+    let mut turn = |face: &mut crate::gui::GuiFace| {
+        let before = face.ctx.drawn;
+        crate::gui::frame(&mut terminal, &mut face.gui, &mut face.ctx, &mut Quiet).unwrap();
+        (face.ctx.drawn > before).then(|| {
+            let (out, full) = stage.shot(&face.gui, Vec::new(), false);
+            let foot = out.name_caret.expect("the field's caret");
+            note_pass(&mut face.gui, stage.cells, out);
+            (full, foot)
+        })
+    };
+    // Where egui drew `words`, and its underlined runs.
+    let drawn = |full: &egui::FullOutput, words: &str| -> Option<(egui::Rect, Vec<String>)> {
+        full.shapes.iter().find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == words => {
+                let job = &text.galley.job;
+                let under = job.sections.iter().filter(|s| s.format.underline.width > 0.0);
+                let underlined = under.map(|s| job.text[s.byte_range.start.0..s.byte_range.end.0].to_string()).collect();
+                Some((egui::Rect::from_min_size(text.pos, text.galley.size()), underlined))
+            }
+            _ => None,
+        })
+    };
+
+    let (mut full, mut foot) = turn(&mut face).expect("the first pass draws");
+    for _ in 0..8 {
+        let Some(again) = turn(&mut face) else { break };
+        (full, foot) = again;
+    }
+    assert!(turn(&mut face).is_none(), "nothing new: the pass skips its draw");
+    assert!(drawn(&full, "Fresh").is_some(), "the field shows what was typed");
+    let typed = face.caret_at().expect("the field holds the keys");
+    assert_eq!(typed, cell(foot), "noted under the caret's foot");
+
+    face.set_composition("\u{306a}\u{306b}");
+    let (full, composing) = turn(&mut face).expect("a composition: the loop's next pass draws");
+    let (words, underlined) = drawn(&full, "Fresh\u{306a}\u{306b}").expect("the composition drawn in the field");
+    assert_eq!(underlined, ["\u{306a}\u{306b}"], "underlined after what was typed");
+    assert!(composing.x > foot.x && composing.x >= words.max.x - 1.0, "the caret after it: {foot:?} then {composing:?}, the words to {}", words.max.x);
+    let floated = face.caret_at().expect("still the field's");
+    assert!(floated == cell(composing) && floated.x > typed.x, "the input method's cell past the composition: {typed:?} then {floated:?}");
+
+    face.set_composition("");
+    let (full, gone) = turn(&mut face).expect("the composition gone: the loop's next pass draws");
+    assert!(drawn(&full, "Fresh").is_some() && gone == foot, "the field as it was: {gone:?}");
+    assert_eq!(face.caret_at(), Some(typed), "and the input method's cell");
+
+    // Create adds the song to the name typed.
+    let gui = &mut face.gui;
+    let out = stage.pass(gui, Vec::new());
+    let create = out.spots.iter().find(|(_, act)| *act == Act::PickCreate).expect("Create's spot").0;
+    let at = create.center();
+    let (presses, ..) = stage.press(gui, at, left);
+    assert_eq!(presses, [(at, Some(Act::PickCreate))], "Create's press");
+    let added = gui.pending.iter().any(|effect| matches!(effect, Effect::Api(ApiCmd::AddToPlaylist { playlist, .. }) if playlist == "Fresh"));
+    assert!(added && gui.actions.sheet.is_none(), "added to Fresh, the sheet closed");
+}
+
+/// The New playlist field's caret is where the window floats the input
+/// method's words, and nobody's while the quit's gate holds the keys. The
+/// sheet's slot notes it in the cells' order, where their field would:
+/// before any pass in the cell where the field's words start, and after one
+/// in the cell the last pass drew it in. After a pass the cell under the
+/// caret's foot is noted, past the letters typed, where nothing drawn
+/// after the slot touched the caret. Under the quit's gate over the form it
+/// is nobody's, before the pass and after it, though egui still draws the
+/// field. With Files' open filter under the sheet it is the name field's
+/// alone: the filter's caret is never noted under the sheet, with or
+/// without the form. With the form gone there is none, and the slot notes
+/// none. Noted after the pass alone, the caret would turn the input method
+/// back on under the gate and let a paste into a field without the keys.
+#[test]
+fn the_name_fields_caret_is_noted_where_the_cells_note_it_and_refined_after_the_pass() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let slot = |gui: &Gui| gui.actions.laid.as_ref().and_then(|laid| laid.caret);
+    let cell = |foot: egui::Pos2| crate::gui::window::panel::caret_cell(foot, stage.cells.points, stage.cells.grid);
+    let mut gui = naming_gui("");
+    draw(&mut gui);
+    let field = gui.actions.laid.as_ref().and_then(|laid| laid.geom.field).expect("the field's row");
+    let start = stage.cells.under(egui::pos2(field.min.x + 10.0, field.center().y));
+    assert_eq!(start, Position { x: 28, y: 15 }, "where the field's words start at 100×30");
+    assert_eq!(slot(&gui), Some((start, gui.ui.caret_seq())), "the slot's note, where the field's words start");
+    assert_eq!(gui.ui.caret_at(), Some(start), "noted on the surface");
+
+    for c in "Fresh mix".chars() {
+        crate::gui::handle_key(&mut gui, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    draw(&mut gui);
+    let out = stage.pass(&gui, Vec::new());
+    let foot = out.name_caret.expect("the field's caret");
+    assert!(foot.x > field.min.x + 10.0 + 40.0 && cell(foot).x > start.x, "after the letters: {foot:?}");
+    note_pass(&mut gui, stage.cells, out);
+    assert_eq!((gui.ui.caret_at(), gui.actions.caret), (Some(cell(foot)), Some(cell(foot))), "the cell under its foot");
+    draw(&mut gui);
+    assert_eq!(gui.ui.caret_at(), Some(cell(foot)), "the next frame's slot notes where the last pass drew it");
+
+    gui.device.quit_gate = true;
+    draw(&mut gui);
+    assert_eq!(gui.ui.caret_at(), None, "the quit's gate holds the keys");
+    let out = stage.pass(&gui, Vec::new());
+    assert!(out.name_caret.is_some(), "the field still drawn under it");
+    note_pass(&mut gui, stage.cells, out);
+    assert_eq!(gui.ui.caret_at(), None, "and the pass notes nothing under it");
+    gui.device.quit_gate = false;
+
+    crate::gui::handle_key(&mut gui, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    draw(&mut gui);
+    assert!(gui.actions.picker.as_ref().is_some_and(|picker| picker.naming.is_none()), "Esc: back to the names");
+    assert_eq!((slot(&gui), gui.actions.caret, gui.ui.caret_at()), (None, None, None), "the form gone");
+    assert_eq!(stage.pass(&gui, Vec::new()).name_caret, None, "and no caret drawn");
+
+    // Files' open filter under the sheet: never its caret.
+    let mut gui = frame_gui(3);
+    gui.app.files.apply_filter("night drive".into());
+    gui.app.filtering = true;
+    draw(&mut gui);
+    let out = stage.pass(&gui, Vec::new());
+    note_pass(&mut gui, stage.cells, out);
+    let filter = gui.ui.caret_at().expect("the open filter holds the keys");
+    gui.act(Act::More(Tab::Files, 0));
+    draw(&mut gui);
+    assert_eq!(gui.ui.caret_at(), None, "the sheet holds the keys");
+    let out = stage.pass(&gui, Vec::new());
+    assert!(out.caret.is_some() && out.name_caret.is_none(), "the filter still drawn under it, no name field");
+    note_pass(&mut gui, stage.cells, out);
+    assert_eq!(gui.ui.caret_at(), None, "and the pass notes neither");
+    gui.act(Act::SheetVerb(crate::gui::actions::SheetAction::AddPlaylist));
+    gui.app.playlist_names = crate::tui::app::PlaylistNames::Listed(vec!["Mix".into()]);
+    gui.act(Act::PickNew);
+    draw(&mut gui);
+    assert_eq!(gui.ui.caret_at(), Some(start), "the name field's, noted by the slot");
+    let out = stage.pass(&gui, Vec::new());
+    let (filter_foot, foot) = (out.caret.expect("the filter drawn"), out.name_caret.expect("the field drawn"));
+    note_pass(&mut gui, stage.cells, out);
+    assert_eq!(gui.ui.caret_at(), Some(cell(foot)), "the name field's, refined after the pass");
+    assert!(cell(filter_foot) != cell(foot) && gui.middle.caret == Some(filter), "never the filter's: {filter:?}");
+}

@@ -21,10 +21,12 @@
 //! and a lead's form with its clip's mark, Get it's plug-in and its job.
 //! Every window stands centred on the window, or in Peer recs held under
 //! the band's row so a clip never plays out of its sight. The picker stands
-//! over the sheet, the sheet at rest under it; the picker's New playlist
-//! field, Song Info and Open elsewhere's list are still to draw, a press
-//! off the sheet closing whichever of them stands. The window keeps the
-//! cells' sheet (`chrome::LAYERS_ON`).
+//! over the sheet, the sheet at rest under it, and its New playlist form
+//! with its field, whose caret the input method floats by: the slot notes
+//! it in the cells' order and the pass refines it (`actions::sheet_slot`,
+//! `actions::caret_after_pass`). Song Info and Open elsewhere's list are
+//! still to draw, a press off the sheet closing whichever of them stands.
+//! The window keeps the cells' sheet (`chrome::LAYERS_ON`).
 
 use std::time::Duration;
 
@@ -37,7 +39,7 @@ use crate::api::types::JobMark;
 use crate::gui::discover::DiscAct;
 use crate::gui::keep::LinksView;
 use crate::gui::window::panel::{Cells, Part};
-use crate::gui::window::studio::{self, Gate, Icon, Mark, Pal, Tip, Window, body, mono, strong};
+use crate::gui::window::studio::{self, FieldStyle, Gate, Icon, Input, Mark, Pal, Tip, Window, body, mono, strong};
 use crate::gui::{Act, List, cover, middle};
 use crate::tui::art::Art;
 
@@ -114,6 +116,18 @@ const PLUGIN_SHORT: f32 = 8.0;
 const PLUS: f32 = 12.0;
 const PLUS_GAP: f32 = 8.0;
 const STATE_LINES: usize = 2;
+/// The picker's New playlist form (SheetLayers.dc.html:243; Playlists'
+/// Rename, Playlists.dc.html:333-341): Create 8 after the field, the hint 8
+/// under them on a row of 18. The field's words at 14, 10 in, standing by
+/// their capitals as Create's beside them do.
+const CREATE_GAP: f32 = 8.0;
+const HINT_GAP: f32 = 8.0;
+const HINT_H: f32 = 18.0;
+const NAME_FIELD: FieldStyle = FieldStyle { size: ROW_WORDS, pad: NAME_IN, glass: None, end: 0.0, caps: true };
+const NAME_IN: f32 = 10.0;
+/// The picker's id, its window's and its controls' root, whichever form it
+/// stands in.
+const PICKER: &str = "library-sheet-picker";
 
 /// What the sheet's face is handed besides the view.
 pub(crate) struct SheetCx<'a> {
@@ -169,6 +183,9 @@ pub(crate) struct SheetShown {
     /// What a held thumb did as the hand moved, applied after the presses as
     /// the frame's are.
     pub plain: Vec<Act>,
+    /// The New playlist field's caret foot, while it is drawn: where the
+    /// input method floats its words.
+    pub name_caret: Option<Pos2>,
 }
 
 impl SheetShown {
@@ -205,7 +222,6 @@ impl Run {
 /// counts alone ([`geom`]): the slot windows its lists by it before the
 /// pass, and the face lays it out again on the pass's cells, so the two
 /// agree.
-#[allow(dead_code)] // used from commit 23
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SheetGeom {
     /// The whole window, which every catcher covers.
@@ -354,6 +370,14 @@ pub(crate) fn geom(cells: Cells, counts: &Counts) -> SheetGeom {
     SheetGeom { screen, sheet, head, badges, rows, rows_first, rows_fit, layer, links, field, fit }
 }
 
+/// Where the New playlist field's caret stands before a letter, on the
+/// middle of the field, in the sheet laid out by `at`: the sheet's slot
+/// notes the cell under it as the caret's until a pass says where the caret
+/// was drawn. None while no name is typed.
+pub(crate) fn name_start(at: &SheetGeom) -> Option<Pos2> {
+    at.field.map(|row| pos2(row.min.x + NAME_IN, row.center().y))
+}
+
 /// The sheet and whatever stands over it, in one area over the whole
 /// window, its paint in front of the chrome's other parts and its popups,
 /// drawn bottom to top. First the sheet's window: its catcher, which closes
@@ -441,11 +465,11 @@ pub(crate) fn show(ui: &mut Ui, view: &SheetViewOf, cx: &SheetCx) -> SheetShown 
 /// right, the names stopping short of it: a press on its track brings the
 /// view there, and held it moves the view with the hand. A name's id is its
 /// place and its name, so a press on a place whose name changed since the
-/// pass the hand saw takes nothing. The New playlist form's field is still
-/// to draw.
+/// pass the hand saw takes nothing. While a name is typed the window is the
+/// New playlist form ([`naming`]).
 fn picker_layer(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, picker: &PickerView, view: &SheetViewOf, cx: &SheetCx, run: &mut Run) {
     let Some(window) = geom.layer else { return };
-    let (id, screen, pal) = (Id::new("library-sheet-picker"), geom.screen, cx.pal);
+    let (id, screen, pal) = (Id::new(PICKER), geom.screen, cx.pal);
     let laid = studio::lay(ui, gate, id, screen, window, true, pal);
     let part = window.part(screen);
     ui.set_clip_rect(part);
@@ -460,6 +484,7 @@ fn picker_layer(ui: &mut Ui, gate: &Gate, geom: &SheetGeom, picker: &PickerView,
     run.taken.extend(pressed.map(|at| (at, Act::PickClose)));
     run.shown.tip(tip);
     if picker.naming.is_some() {
+        naming(ui, gate, geom, picker, view, cx, run);
         return;
     }
 
@@ -532,6 +557,57 @@ fn state_lines(ui: &Ui, words: &str, window: Window) -> Vec<String> {
 /// right.
 fn state_room(window: Window) -> f32 {
     (window.inner.width() - ROW_IN).floor().max(1.0)
+}
+
+/// The picker's New playlist form under its title (D-S3-23, §6.6): on one
+/// row the field and Create 8 after it, a primary form button ending at the
+/// room's right. The field is the kit's at 14, focused: the accent's edge,
+/// what was typed in the text colour and what the input method composes
+/// underlined at the caret, windowed to the steady caret, its words by
+/// their capitals level with Create's. The keys work it, as they work the
+/// cells' field: it takes no press, the frame's guard holding it. Its
+/// caret's foot goes to the host, where the input method floats. A press on
+/// Create adds the song to the name typed. Under them the hint.
+fn naming(ui: &Ui, gate: &Gate, geom: &SheetGeom, picker: &PickerView, view: &SheetViewOf, cx: &SheetCx, run: &mut Run) {
+    let (Some(row), Some((name, caret))) = (geom.field, &picker.naming) else { return };
+    let (id, pal) = (Id::new(PICKER), cx.pal);
+    let label = t!("gui.pl.create");
+    let create = Rect::from_min_max(pos2(row.max.x - studio::form_button_width(ui, &label), row.min.y), row.max);
+    let field = Rect::from_min_max(row.min, pos2(create.min.x - CREATE_GAP, row.max.y));
+    // The name as one line, its caret where it stood among what is kept.
+    let at = name.char_indices().nth(*caret).map_or(name.len(), |(at, _)| at);
+    let (before, after) = (studio::one_line(&name[..at]), studio::one_line(&name[at..]));
+    let value = format!("{before}{after}");
+    let input = Input::new(&value, before.chars().count()).focused(true, view.composition);
+    run.shown.name_caret = studio::field_look(ui, id.with("name"), field, &input, &NAME_FIELD, false, pal);
+    let response = gate.sense(ui, create, id.with("create"));
+    studio::form_button_look(ui, create, &label, true, gate.hot(response.as_ref()), pal);
+    run.control(ui, gate, create, response.as_ref(), Act::PickCreate);
+    let below = Rect::from_min_size(pos2(row.min.x, row.max.y + HINT_GAP), vec2(row.width(), HINT_H));
+    hint(ui, below, &picker.title, pal);
+}
+
+/// The New playlist form's hint in `row` (D-S3-23): what Enter adds to the
+/// name, and that Esc goes back, dim, by its capitals. The song's title is
+/// cut with an ellipsis to the room the rest of the hint leaves, so its
+/// keys always stand whole however long the title runs; the cells' hint
+/// runs out of their frame.
+fn hint(ui: &Ui, row: Rect, title: &str, pal: &Pal) {
+    let font = body(WORDS);
+    let room = row.width().floor();
+    let rest = studio::width_of(ui, &t!("gui.act.name_hint", title = ""), font.clone());
+    // A point spare, for what a cut title's last letter may add beside
+    // the words after it.
+    let left = (room - rest - 1.0).floor();
+    let title = studio::one_line(title);
+    let kept = if studio::width_of(ui, &title, font.clone()) <= left {
+        title.into_owned()
+    } else {
+        cut_line(ui, &title, font.clone(), left).unwrap_or_else(|| "\u{2026}".to_string())
+    };
+    let words = t!("gui.act.name_hint", title = kept);
+    let at = pos2(row.min.x, studio::caps_mid(ui, row.y_range(), &font));
+    studio::text(ui, at, &words, font, pal.dim, room, Align2::LEFT_CENTER);
 }
 
 /// The rating's five stars at the badge row's left (D-S3-19), on your own
