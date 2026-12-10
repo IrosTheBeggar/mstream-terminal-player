@@ -470,7 +470,10 @@ not.
     row over the room, and the cells between the room and the docked log
     (the column's blank columns and its `│`, or the band's `─` row). The
     log stays live, and the banner's row over the hallway and above the
-    log is left as it is.
+    log is left as it is. While a GUI modal that dims the window stands
+    over the room's modal too, the region stands down under it, the
+    room's scrim with it, and those cells lie under the chrome's scrim
+    alone, as the rest of the window does (2026-12-10).
 
     `MSTREAM_WINDOW_CELLS=1` (no panel), a terminal, and the frames before
     the window exists keep everything in cells, as clauses 18–34 tell it.
@@ -494,11 +497,24 @@ not.
     there is no hand either. The chrome's own server menu and quick config
     float over the region instead, which stays drawn beneath them and
     hears none of the pointer while either is up, and the strip's tooltips
-    hang over it. Under a
-    room's modal the log neither lights nor shows the hand, takes no
-    press, click or wheel, and a press on it hands it nothing; a drag held
-    on its rows or its thumb when the modal came up goes on to its
-    release, as the cells' grip does.
+    hang over it. A GUI modal that dims the window (library-shell.md
+    clause 18) also lays the chrome's scrim over the whole window, the
+    stood-down region with it, where a room's own modal lays its scrim
+    over the room alone (clause 35). The GUI's track sheet is no cells
+    overlay in the window (2026-12-09): egui draws it on the chrome's
+    layer (library-shell.md clause 20), so the region stays drawn under
+    its scrim, room and log alike, and hears none of the pointer while it
+    stands. The GUI's other modals (the servers', the DJ's question, Add
+    torrent's chooser) are still cells overlays: under them the region
+    stands down as before, and the scrim dims the blank room. The bar
+    card's right press opens no sheet while one of the room's own modals
+    is up, which takes every press below the strip; the strip stays the
+    GUI's, so its [+] and the server menu's Add server still open the
+    servers' form over it, and one scrim then lies over the window
+    (clause 35). Under a room's modal the log neither lights nor shows
+    the hand, takes no press, click or wheel, and a press on it hands it
+    nothing; a drag held on its rows or its thumb when the modal came up
+    goes on to its release, as the cells' grip does.
 37. **The log's egui face is the cells' log**, the same model drawn
     another way (boards Main and Log): a panel of the desk with its header
     — the follow state at the left, the ok green's LED and FOLLOWING, or
@@ -932,3 +948,47 @@ from every locale. The rooms' own strings (`admin.*`, `usr.*`, `bak.*`,
   in part: under a GUI modal here the egui bar lights nothing, where the
   cells' bar keeps its hover lit (transport-bar.md clause 12, its open
   question 14).
+- **2026-12-09 — The window dims under a GUI modal here too (clause 36;
+  library-shell.md clauses 18–19).** The owner's answer of 2026-12-09 to
+  the Library's modal layer plan (its Q-S3-4) takes his ruling 2, the
+  whole window dimmed under a modal, to every screen. So on this screen a
+  GUI modal that dims the window (the playing track's sheet from the bar
+  card's right press, the servers' modals, Add torrent's chooser, the
+  DJ's question) lays the chrome's scrim over the whole window, the strip
+  and the bar with it, and over the region, which stands down under the
+  modal as before. Under it the strip and the bar draw without the
+  pointer and the tooltips registered beneath are dropped, in either face
+  (his answer to its Q-S3-5): the cells' bar, which the 2026-11-28 entry
+  says keeps its hover lit under a GUI modal here, no longer does. The two
+  scrims part: a room's own modal lays its scrim over the room alone,
+  the bar beside it undimmed and still lit where the pointer rests
+  (transport-bar.md's open question 13); a GUI modal's lies over the
+  whole window.
+- **2026-12-09, later — The GUI's sheet drawn by egui over the region
+  (clause 36; library-shell.md clauses 20 and 28).** In the desktop window
+  the playing track's sheet, from the bar card's right press, is the
+  Library's egui sheet (the owner's answer of 2026-12-09 to the Library's
+  modal layer plan, its Q-S3-4). It is no overlay of the cells', so the
+  region no longer stands down under it: the room and the log stay drawn
+  under its scrim, quiet, hearing none of the pointer, where under the
+  cells' sheet the room went blank. Under the GUI's other modals, still
+  cells overlays, the region stands down as before, and the scrim dims
+  the blank room: the two differ by what draws the modal. The bar card's
+  right press opens no sheet while one of a room's own modals is up, so
+  the two scrims never lie over the room at once; that held already, the
+  room's modal taking every press below the strip, and asked for no
+  change.
+- **2026-12-10 — One scrim beside the room under a GUI modal over a
+  room's own (clause 35; library-shell.md, that day's entry).** The
+  review of the Library's modal layer found the entry before true of
+  the room and not beside it. The strip stays the GUI's under a room's
+  own modal, so its [+], or the server menu's Add server, still opens
+  the servers' form over a room egui draws with its modal up. The form
+  stands the region down, the room's scrim with it, and the chrome lays
+  its scrim over the whole window; but the GUI's cells beside the room
+  (the banner's row over it and the cells between it and the docked
+  log) were still dimmed for the room's scrim, and under the chrome's
+  read darker than the blank room and the hallway beside them. Those
+  cells are dimmed for the room's scrim only while no GUI modal dims
+  the window now, so one scrim lies over them, as over the rest. The
+  cells' Admin, with no egui room, dims none of them, as before.

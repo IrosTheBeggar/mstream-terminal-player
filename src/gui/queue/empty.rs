@@ -14,10 +14,11 @@
 //! long for a button are cut with an ellipsis in its box (R5). At the floor,
 //! under a hint of three lines, it all ends 40 points above the bar.
 //!
-//! The list itself is still the cells' (`dj::draw_recent_list`). It hangs by
-//! the chip, whose place is handed back. While it hangs the chip is lit, as
-//! the cells light their words, and takes no press: the list's catcher, over
-//! the whole window, has them all.
+//! The list itself is the chrome's modal layer's, drawn by egui from the
+//! chip this same pass drew (src/gui/dj/egui_view.rs); the chip's place is
+//! handed back too, for the list's slot to close it where no chip stands.
+//! While it hangs the chip is lit, as the cells light their words, and
+//! takes no press: the list's catcher, over the whole window, has them all.
 
 use egui::{Align2, Id, Pos2, Rangef, Rect, Ui, pos2, vec2};
 use rust_i18n::t;

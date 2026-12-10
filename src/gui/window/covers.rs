@@ -1110,6 +1110,31 @@ mod tests {
         assert!(!board.panel_painted(), "stood down under an overlay");
     }
 
+    /// The page stands down under an overlay of the cells' alone, never
+    /// under the chrome's pass over it (Q-S3-4 a): a frame whose chrome drew
+    /// the modal layer over Admin's room, which registers no overlay, leaves
+    /// the page on screen, its room drawn under the egui sheet's scrim; a
+    /// frame whose cells registered an overlay over it, as their sheet does,
+    /// stands it down, and the chrome stays. A page stood down by the chrome
+    /// would leave Admin's room blank under the egui sheet.
+    #[test]
+    fn the_page_stands_down_under_an_overlay_alone_not_under_the_chromes_pass() {
+        let board = Board::default();
+        let (grid, page) = (Rect::new(0, 0, 100, 30), Rect::new(17, 2, 83, 22));
+        board.begin_frame();
+        board.panel_drawn(page, Paint::default());
+        board.chrome_drawn(grid, Paint::default());
+        board.end_frame(true);
+        assert!(board.panel_on_screen(), "the chrome's pass over it: the page stands");
+        board.begin_frame();
+        board.panel_drawn(page, Paint::default());
+        board.chrome_drawn(grid, Paint::default());
+        board.overlay(Rect::new(17, 4, 66, 14));
+        board.end_frame(true);
+        assert!(!board.panel_on_screen(), "an overlay of the cells' over it: stood down");
+        assert!(board.chrome_on_screen(), "and the chrome stays");
+    }
+
     /// The chrome's paint is on screen from the frame that showed it until
     /// a drawn frame shows none (the mini player), which takes it off the
     /// screen, its claims on the pointer with it; a skipped draw keeps it;

@@ -1330,13 +1330,22 @@ pub(crate) fn icon_button(ui: &Ui, id: Id, at: Pos2, icon: Icon, tone: Color32, 
 }
 
 /// The ink an icon that takes the click wears: its `tone` at rest, the text
-/// colour under the pointer — or the danger red, for a remove.
+/// colour under the pointer — or the danger red, for a remove
+/// ([`danger_ink`]).
 fn icon_ink(icon: Icon, tone: Color32, hot: bool, pal: &Pal) -> Color32 {
     match (hot, icon) {
+        (_, Icon::Remove) => danger_ink(tone, hot, pal),
         (false, _) => tone,
-        (true, Icon::Remove) => pal.danger,
         (true, _) => pal.text,
     }
+}
+
+/// The ink of a word or a mark that destroys (a row's remove, the sheet's
+/// Remove from queue): `rest` at rest, the danger red only under the
+/// pointer, so nothing at rest warns of an act nobody is about to take
+/// (ruling 5).
+pub(crate) fn danger_ink(rest: Color32, hot: bool, pal: &Pal) -> Color32 {
+    if hot { pal.danger } else { rest }
 }
 
 /// What a [`tool_button`] takes of the pointer.
@@ -1641,12 +1650,20 @@ pub(crate) fn list_row(ui: &mut Ui, id: Id, h: f32, on: bool, pal: &Pal) -> (Rec
 /// [`list_row`] at `rect`.
 fn list_row_at(ui: &Ui, id: Id, rect: Rect, on: bool, pal: &Pal) -> Response {
     let response = hand(ui.interact(rect, id, Sense::click()));
+    list_row_look(ui, rect, on, response.hovered(), pal);
+    response
+}
+
+/// A [`list_row`]'s look at `rect`, paint only: the keyboard's
+/// ([`cursor_look`]) where `on`, its cursor, under the pointer or not; else
+/// the raised fill while `hot`. For a face that takes its presses another
+/// way ([`Gate`]).
+pub(crate) fn list_row_look(ui: &Ui, rect: Rect, on: bool, hot: bool, pal: &Pal) {
     if on {
         cursor_look(ui, rect, pal);
-    } else if response.hovered() {
+    } else if hot {
         ui.painter().rect_filled(rect, square(), pal.raised);
     }
-    response
 }
 
 /// The ring round what the layout drew since `top` — a group of choices
@@ -2919,7 +2936,7 @@ const MODAL_PAD: f32 = 24.0;
 const MODAL_GAP: f32 = 20.0;
 const TITLE_H: f32 = 20.0;
 /// The room a modal's close takes at its title's right.
-const CLOSE_ROOM: f32 = 40.0;
+pub(crate) const CLOSE_ROOM: f32 = 40.0;
 /// How far a modal's scrolled body reaches into the window's right
 /// padding for its thumb: the thumb 10 points past the body, 8 in from the
 /// window's edge.
@@ -4084,15 +4101,28 @@ impl Title {
 
 /// A modal's window at `window` over `over`, as [`Dialog`] draws every
 /// one: the scrim across `over`, taking every press there outside the
-/// window (what is under it is inert), and the window on the panel's fill
-/// in an `edge` hairline (the strong edge, a gate's gold) with the
-/// canvas's shadow. For a gate that lays its own body out in it.
+/// window (what is under it is inert), and the window on its ground
+/// ([`window_ground`]) in an `edge` hairline (the strong edge, a gate's
+/// gold). For a gate that lays its own body out in it.
 pub(crate) fn modal_window(ui: &mut Ui, over: Rect, window: Rect, edge: Color32, pal: &Pal) {
     let _scrim = ui.allocate_rect(over, Sense::click_and_drag());
     ui.painter().rect_filled(over, 0.0, SCRIM);
-    ui.painter().add(lifted().as_shape(window, square()));
-    ui.painter().rect_filled(window, square(), pal.panel);
-    ui.painter().rect_stroke(window, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
+    window_ground(ui, window, edge, pal);
+}
+
+/// The ground of a modal's window at `frame`: the canvas's shadow under it
+/// ([`lifted`]), the panel's fill and a hairline in `edge` inside it. A page's
+/// modal lays it on its own scrim ([`modal_window`]); a window on the
+/// chrome's layer on the host's ([`lay`]).
+pub(crate) fn window_ground(ui: &Ui, frame: Rect, edge: Color32, pal: &Pal) {
+    ground_on(ui.painter(), frame, edge, pal);
+}
+
+/// [`window_ground`] through `painter`, whose clip it keeps.
+fn ground_on(painter: &egui::Painter, frame: Rect, edge: Color32, pal: &Pal) {
+    painter.add(lifted().as_shape(frame, square()));
+    painter.rect_filled(frame, square(), pal.panel);
+    painter.rect_stroke(frame, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
 }
 
 /// The kit's [`pointer`] turned back, centred on `at`: the cells' "◂"
@@ -4297,7 +4327,7 @@ pub(crate) fn select_button(ui: &Ui, id: Id, rect: Rect, words: &str, also: &[&s
 /// point.
 pub(crate) const HUNG_ROW_H: f32 = 28.0;
 pub(crate) const HUNG_PAD: f32 = 10.0;
-const HUNG_IN: f32 = 2.0;
+pub(crate) const HUNG_IN: f32 = 2.0;
 
 /// How many whole entries a list hanging from `top` holds over `bottom`.
 pub(crate) fn hung_fits(top: f32, bottom: f32) -> usize {
@@ -4395,11 +4425,7 @@ pub(crate) fn hung_list_by(
         let row = Rect::from_min_size(pos2(frame.min.x + HUNG_IN, top), vec2((frame.width() - 2.0 * HUNG_IN - gutter).max(1.0), HUNG_ROW_H));
         let response = id_of(k).map(|id| hand(ui.interact(row, id, Sense::click())));
         let on = cursor == Some(k);
-        if on {
-            ui.painter().rect_filled(row, CornerRadius::same(2), pal.accent);
-        } else if response.as_ref().is_some_and(Response::hovered) {
-            raised_row(ui, row, pal);
-        }
+        hung_entry_look(ui, row, on, response.as_ref().is_some_and(Response::hovered), pal);
         words(ui, k, row.shrink2(vec2(HUNG_PAD, 0.0)), on);
         let took = |r: &Response| match pick {
             Pick::Click => r.clicked(),
@@ -4416,6 +4442,18 @@ pub(crate) fn hung_list_by(
         list_thumb(ui, pane, n, len, first, pal);
     }
     picked
+}
+
+/// A [`hung_list`]'s entry's look at `row`, paint only, for a face that
+/// senses its entries itself (through a [`Gate`]): the keyboard's cursor
+/// filled in the accent where `on`, its words then in the ink on the
+/// accent; else the raised fill while `hot`.
+pub(crate) fn hung_entry_look(ui: &Ui, row: Rect, on: bool, hot: bool, pal: &Pal) {
+    if on {
+        ui.painter().rect_filled(row, CornerRadius::same(2), pal.accent);
+    } else if hot {
+        raised_row(ui, row, pal);
+    }
 }
 
 /// [`hung_list`] on a layer of its own over the modal `parent`'s, so it
@@ -5072,6 +5110,60 @@ pub(crate) fn star(ui: &Ui, at: Pos2, fill: f32, color: Color32) {
     ui.painter().add(Shape::closed_line(points, Stroke::new(1.0, color)));
 }
 
+/// From one rating star's middle to the next: the bar card's, and every
+/// [`star_row`]'s.
+pub(crate) const STAR_PITCH: f32 = 11.0;
+
+/// Five [`star`]s for a rating on the wire's 0–10, as the cells' stars read
+/// it (★ ½ ☆): the first's middle [`STAR_R`] from `left`, the bar card's way,
+/// each next [`STAR_PITCH`] on, their inks' middles on `row`'s. Lit whole or
+/// by half in the gold with a gold outline, the rest a dim outline. The one
+/// at `hot` keeps its share of fill and wears the text colour for its fill
+/// and its outline, so a star the pointer is on is never drawn set before
+/// its press: an unlit one is a text outline. Paint only; each star's box
+/// for the face to sense ([`star_boxes`]).
+pub(crate) fn star_row(ui: &Ui, left: f32, row: Rangef, rating: u32, hot: Option<usize>, pal: &Pal) -> [Rect; 5] {
+    let mid = row.center();
+    for k in 0..5 {
+        let x = left + STAR_R + k as f32 * STAR_PITCH;
+        let fill = match rating.min(10).saturating_sub(2 * k as u32) {
+            0 => 0.0,
+            1 => 0.5,
+            _ => 1.0,
+        };
+        let ink = match (hot == Some(k), fill > 0.0) {
+            (true, _) => pal.text,
+            (false, true) => pal.gold,
+            (false, false) => pal.dim,
+        };
+        star(ui, pos2(x, mid), fill, ink);
+    }
+    star_boxes(left, row)
+}
+
+/// The boxes of a [`star_row`] from `left` on `row`: [`STAR_PITCH`] wide,
+/// each centred on its star, the row's height. A face senses them before
+/// it paints the row, which wears the star under the pointer in its ink.
+pub(crate) fn star_boxes(left: f32, row: Rangef) -> [Rect; 5] {
+    std::array::from_fn(|k| {
+        let x = left + STAR_R + k as f32 * STAR_PITCH;
+        Rect::from_x_y_ranges(Rangef::new(x - STAR_PITCH / 2.0, x + STAR_PITCH / 2.0), row)
+    })
+}
+
+/// How far a [`star_row`] reaches from its `left`: four pitches and the
+/// last star's width.
+pub(crate) fn star_row_width() -> f32 {
+    4.0 * STAR_PITCH + 2.0 * STAR_R
+}
+
+/// A small ring, a clip on its way (the cells' gold ◌ where a preview
+/// resolves): its ink `size` across, stroked 1.3, centred on `at`.
+pub(crate) fn busy_ring(ui: &Ui, at: Pos2, size: f32, color: Color32) {
+    const WEIGHT: f32 = 1.3;
+    ui.painter().circle_stroke(at, ((size - WEIGHT) / 2.0).max(0.0), Stroke::new(WEIGHT, color));
+}
+
 /// A quiet − or + that steps a level, centred on `at` (the volume's ends,
 /// the match bar's): strokes 6 points long and 1.5 thick, in the 8 points
 /// the cells give each ([`Icon::Add`] is wider).
@@ -5210,6 +5302,16 @@ impl<'a> Gate<'a> {
 /// egui gives a press there.
 pub(crate) fn within(rect: Rect, at: Pos2) -> bool {
     rect.min.x <= at.x && at.x < rect.max.x && rect.min.y <= at.y && at.y < rect.max.y
+}
+
+/// Whether the area `id` was laid out unseen in the last pass: egui's first
+/// pass of a new area only sizes it, and senses nothing of it, so in the
+/// pass after nothing of it is hovered yet, though its controls stood in
+/// that first pass and none of them comes up fresh ([`Gate::fresh`]). A
+/// face whose area that is owes the next pass at once, or a control that
+/// came up under a still pointer would stay dim until the hand moved.
+pub(crate) fn sized_unseen(ui: &Ui, id: Id) -> bool {
+    egui::AreaState::load(ui.ctx(), id).is_some_and(|state| !state.interactable)
 }
 
 /// Whether a press at `at` is `response`'s control's, by where the last pass
@@ -5534,6 +5636,170 @@ impl ModelRows<'_> {
         shown.thumb = live_thumb(ui, self.id.with("thumb"), self.track(), self.len, self.visible, self.first, gate, pal);
         shown
     }
+}
+
+// ── A modal's window on the chrome ────────────────────────────────────────
+//
+// The window the Library's modals drawn by egui stand in on the chrome's
+// layer (the track sheet and the layers over it), for a face that holds the
+// window's cells through a [`Gate`]: where it stands, its catcher and its
+// frame's guard, its close and its title. A page's modals stay [`Dialog`]s,
+// whose room's scrim swallows a press and whose close acts on egui's click.
+// Here the host paints the one scrim under every modal, the window none, and
+// the face says what a press off the window does.
+
+/// What a window on the chrome keeps clear of the screen's edges on every
+/// side, as a [`Dialog`] keeps its room's.
+const WINDOW_KEEP: f32 = 16.0;
+
+/// A modal's window on the chrome's layer (the Library's sheet and its
+/// layers): its frame, and the room inside its 24-point padding. The host
+/// paints the one scrim under it; the window paints none, and a press off it
+/// is reported for the modal to say what it does (ruling 3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Window {
+    /// Its edges, each on a whole pixel.
+    pub frame: Rect,
+    /// Inside its padding: where its head, its title and its body stand.
+    pub inner: Rect,
+}
+
+impl Window {
+    /// `w` by `h` at most, centred on `screen` with 16 points kept on every
+    /// side, on whole pixels at `ppp`.
+    pub(crate) fn centred(screen: Rect, w: f32, h: f32, ppp: f32) -> Window {
+        let room = kept(screen, ppp);
+        let size = vec2(whole_pixels(w.min(room.width()), ppp), whole_pixels(h.min(room.height()), ppp));
+        // On its pixel, and back in the room where the rounding took it out.
+        let min = (screen.center() - size / 2.0).round_to_pixels(ppp).min(room.max - size).max(room.min);
+        Window::framed(Rect::from_min_size(min, size))
+    }
+
+    /// The same centred across, its top at `top` (held under a row), on the
+    /// pixel at or under it, so a row it is held under is never crossed; its
+    /// foot no lower than 16 above the screen's, as [`Window::centred`]
+    /// keeps. A caller whose content is taller windows or scrolls it to the
+    /// height this leaves.
+    pub(crate) fn held(screen: Rect, top: f32, w: f32, h: f32, ppp: f32) -> Window {
+        let room = kept(screen, ppp);
+        let top = (top * ppp - 1e-3).ceil() / ppp;
+        let size = vec2(whole_pixels(w.min(room.width()), ppp), whole_pixels(h.min(room.max.y - top), ppp));
+        let left = (screen.center().x - size.x / 2.0).round_to_pixels(ppp).min(room.max.x - size.x).max(room.min.x);
+        Window::framed(Rect::from_min_size(pos2(left, top), size))
+    }
+
+    /// The window whose frame is `frame`.
+    fn framed(frame: Rect) -> Window {
+        Window { frame, inner: frame.shrink(MODAL_PAD) }
+    }
+
+    /// Its part of the chrome's paint on `screen`: its frame grown by its
+    /// shadow ([`lifted_reach`]), kept to the screen. Its paint goes through
+    /// a clip of exactly this rect, never the area's, which egui rounds to a
+    /// 32nd of a point and which may then stand past every part.
+    pub(crate) fn part(&self, screen: Rect) -> Rect {
+        lifted_reach(self.frame).intersect(screen)
+    }
+
+    /// Where its close stands ([`close`]): a [`HIT`]-point square on the
+    /// first row of its head, 8 points in from the padding's right.
+    pub(crate) fn close_rect(&self) -> Rect {
+        // The canvas pulls the close button 6 points past the padding.
+        Rect::from_center_size(pos2(self.inner.max.x - 8.0, self.inner.min.y + TITLE_H / 2.0), Vec2::splat(HIT))
+    }
+}
+
+/// Where a window may stand on `screen`: [`WINDOW_KEEP`] points in from
+/// each edge, rounded in to the pixel at `ppp` (a thousandth of a pixel's
+/// grace for the float's error).
+fn kept(screen: Rect, ppp: f32) -> Rect {
+    let room = screen.shrink(WINDOW_KEEP);
+    let (into, back) = (|x: f32| (x * ppp - 1e-3).ceil() / ppp, |x: f32| (x * ppp + 1e-3).floor() / ppp);
+    Rect::from_min_max(pos2(into(room.min.x), into(room.min.y)), pos2(back(room.max.x), back(room.max.y)))
+}
+
+/// `n` points cut to whole pixels at `ppp`, never under none.
+fn whole_pixels(n: f32, ppp: f32) -> f32 {
+    ((n * ppp + 1e-3).floor() / ppp).max(0.0)
+}
+
+/// What the pointer did to a window on the chrome in a pass ([`lay`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Laid {
+    /// This pass's press off the window, on the scrim, where its catcher
+    /// took it.
+    pub scrim: Option<Pos2>,
+    /// One on the window's frame off its controls (the cells' guard). A face
+    /// that pairs its presses by point gives it no act unasked, so only the
+    /// tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub frame: Option<Pos2>,
+}
+
+/// A window laid in its modal's area: the catcher over `screen` first, with
+/// the hand over it where `hand` (a modal that closes on a press there); the
+/// window's frame over that, which shows no hand, as the cells' guard shows
+/// none; then its ground ([`window_ground`], in the strong edge), painted
+/// through a clip of its part ([`Window::part`]). Both sense through `gate`,
+/// so neither stirs off the face's live cells, and each takes this pass's
+/// press on the press. `ui`'s clip must hold `screen`, or the catcher would
+/// sense only what the clip leaves it: a face sets its window's part as the
+/// clip only once the window is laid. Controls laid after them, over the
+/// frame, take their own. It paints no scrim: the host lays the one scrim
+/// under every modal's window.
+pub(crate) fn lay(ui: &Ui, gate: &Gate, id: Id, screen: Rect, window: Window, hand: bool, pal: &Pal) -> Laid {
+    let scrim = gate.sense(ui, screen, id.with("scrim"));
+    if hand {
+        let _ = gate.hot(scrim.as_ref());
+    }
+    let frame = gate.sense(ui, window.frame, id.with("frame"));
+    let laid = Laid { scrim: gate.took(ui, scrim.as_ref()), frame: gate.took(ui, frame.as_ref()) };
+    ground_on(&ui.painter().with_clip_rect(window.part(screen)), window.frame, pal.edge_strong, pal);
+    laid
+}
+
+/// A window's close on the first row of its head, where a [`Dialog`] has
+/// its own: the kit's cross in a [`HIT`]-point square 8 points in from the
+/// padding's right, dim; under the pointer raised, the cross in the text
+/// colour. Its press, its tooltip (the cells' `path_modal.tip_close`, its
+/// key only while `key_hints`, [`tip_keyed`]) and its square. It senses
+/// through `gate`: where none of it is live it is drawn at rest and takes
+/// nothing.
+pub(crate) fn close(
+    ui: &Ui,
+    gate: &Gate,
+    id: Id,
+    window: Window,
+    key_hints: bool,
+    since_key: Option<std::time::Duration>,
+    pal: &Pal,
+) -> (Option<Pos2>, Tip, Rect) {
+    let rect = window.close_rect();
+    let at = rect.center();
+    let response = gate.sense(ui, rect, id.with("close"));
+    let hot = gate.hot(response.as_ref());
+    if hot {
+        ui.painter().rect_filled(rect, square(), pal.raised);
+    }
+    draw_icon(ui, at, Icon::Close, icon_ink(Icon::Close, pal.dim, hot, pal));
+    let tip = match &response {
+        Some(response) if hot => tip_keyed(ui, response, &rust_i18n::t!("path_modal.tip_close"), key_hints, since_key, pal),
+        _ => Tip::default(),
+    };
+    (gate.took(ui, response.as_ref()), tip, rect)
+}
+
+/// A window's title on the first row of its head, as a [`Dialog`] sets its
+/// own ([`modal_title`]: the 16-point semibold in the text colour, wrapped
+/// where it runs long, three lines at most), clear of the close at its
+/// right. Returns where the body starts: 20 points under the title, on a
+/// pixel.
+pub(crate) fn window_title(ui: &Ui, window: Window, title: &str, pal: &Pal) -> f32 {
+    let inner = window.inner;
+    let title = modal_title(ui, title, (inner.width() - CLOSE_ROOM).max(1.0), pal.text);
+    let h = title.h;
+    title.paint(ui, inner.min);
+    (inner.min.y + h + MODAL_GAP).round_to_pixels(ui.pixels_per_point()).round_ui()
 }
 
 #[cfg(test)]
@@ -8612,6 +8878,93 @@ mod chrome_shared {
         }
     }
 
+    /// A star row reads the wire's 0–10 as the cells' stars do, a whole star
+    /// for each two and a half for an odd one: each lit star filled that far
+    /// in the gold with a gold outline, the rest a dim outline; their middles
+    /// a pitch apart from a radius past the row's left, on the row's middle,
+    /// inside the width it says; each box a pitch wide about its star, the
+    /// row's height, against the next. The star under the pointer keeps its
+    /// share of fill in the text colour: lit, whole; half lit, half filled;
+    /// unlit, a text outline with no fill; the others as at rest. A busy ring
+    /// is a 1.3 stroke round its middle, its ink as wide as asked. Filled
+    /// under the pointer, a star would read as set before its press; read
+    /// from a glyph, a half star would be lost.
+    #[test]
+    fn a_star_row_lights_whole_and_half_stars_and_the_one_under_the_pointer() {
+        let ctx = context();
+        let pal = Pal::now();
+        let (left, row) = (160.5, Rangef::new(188.0, 208.0));
+        // A star a pass drew: its outline's box and ink, and its fill's share
+        // and ink, none where it has no fill.
+        type Star = (Rect, Color32, Option<(f32, Color32)>);
+        let solid = |mode: &egui::epaint::ColorMode| match mode {
+            egui::epaint::ColorMode::Solid(color) => *color,
+            _ => panic!("an outline in one ink"),
+        };
+        let stars = |shapes: &[egui::epaint::ClippedShape]| {
+            let mut fill = None;
+            let mut drawn: Vec<Star> = Vec::new();
+            for c in shapes {
+                match &c.shape {
+                    Shape::Mesh(mesh) => fill = Some((c.clip_rect.max.x, mesh.vertices[0].color)),
+                    Shape::Path(path) if path.closed => {
+                        let outline = Rect::from_points(&path.points);
+                        // The fill's clip ends its share of two radii past
+                        // the middle's radius to the left.
+                        let share = |reach: f32| ((reach - (outline.center().x - STAR_R)) / STAR_R).round() / 2.0;
+                        drawn.push((outline, solid(&path.stroke.color), fill.take().map(|(reach, ink)| (share(reach), ink))));
+                    }
+                    other => panic!("a star's mesh or outline: {other:?}"),
+                }
+            }
+            drawn
+        };
+        for rating in 0..=10u32 {
+            let mut boxes = [Rect::NOTHING; 5];
+            let shapes = pass(&ctx, 0.0, Vec::new(), &mut |ui| boxes = star_row(ui, left, row, rating, None, &pal));
+            let drawn = stars(&shapes);
+            assert_eq!(drawn.len(), 5, "{rating}: five stars");
+            for (k, (outline, ink, fill)) in drawn.iter().enumerate() {
+                let x = left + STAR_R + k as f32 * STAR_PITCH;
+                let mid = outline.center();
+                assert!((mid.x - x).abs() < 0.01 && (mid.y - row.center()).abs() < 0.01, "{rating}, star {k}: its middle at {x}: {mid:?}");
+                assert!(outline.min.x >= left - 0.01 && outline.max.x <= left + star_row_width() + 0.01, "{rating}, star {k} in the row's width");
+                let share = (rating as f32 / 2.0 - k as f32).clamp(0.0, 1.0);
+                let lit = share > 0.0;
+                assert_eq!((*ink, *fill), (if lit { pal.gold } else { pal.dim }, lit.then_some((share, pal.gold))), "{rating}, star {k}");
+                assert_eq!(boxes[k], Rect::from_x_y_ranges(Rangef::new(x - 5.5, x + 5.5), row), "{rating}, star {k}'s box, 11 wide");
+            }
+            assert!(boxes.windows(2).all(|pair| pair[0].max.x == pair[1].min.x), "{rating}: the boxes abut");
+        }
+
+        // 3.5 of 5: three whole stars, a half and an unlit one.
+        let rest = stars(&pass(&ctx, 0.0, Vec::new(), &mut |ui| {
+            let _ = star_row(ui, left, row, 7, None, &pal);
+        }));
+        for (hot, fill, what) in [(0, Some(1.0), "a lit star"), (3, Some(0.5), "a half star"), (4, None, "an unlit star")] {
+            let drawn = stars(&pass(&ctx, 0.0, Vec::new(), &mut |ui| {
+                let _ = star_row(ui, left, row, 7, Some(hot), &pal);
+            }));
+            assert_eq!((drawn[hot].1, drawn[hot].2), (pal.text, fill.map(|share| (share, pal.text))), "{what} under the pointer");
+            assert!(drawn.iter().zip(&rest).enumerate().all(|(k, (now, was))| k == hot || now == was), "{what}: the others as at rest");
+        }
+
+        let at = pos2(177.0, 234.0);
+        for size in [10.0, 12.0] {
+            let shapes = pass(&ctx, 0.0, Vec::new(), &mut |ui| busy_ring(ui, at, size, pal.gold));
+            let ring = match shapes.as_slice() {
+                [c] => match &c.shape {
+                    Shape::Circle(ring) => (ring.center, ring.stroke, ring.fill),
+                    other => panic!("a ring: {other:?}"),
+                },
+                other => panic!("one ring: {other:?}"),
+            };
+            assert_eq!(ring, (at, Stroke::new(1.3, pal.gold), Color32::TRANSPARENT), "{size}: stroked, unfilled, on its middle");
+            let ink = shapes[0].shape.visual_bounding_rect();
+            assert!((ink.width() - size).abs() < 0.01 && (ink.height() - size).abs() < 0.01, "{size} across: {ink:?}");
+        }
+    }
+
     /// A step's mark stands in its 8 points, a plus as tall as wide; a
     /// level's segment is its size with its left middle where it is asked.
     #[test]
@@ -10094,5 +10447,396 @@ mod frame_pieces {
         assert_eq!((runs[0].verb, runs[0].shown.pressed), (Some((0, verb)), None), "the verb's press, not its row's");
         assert_eq!(runs[0].lit(), [(0, 0)], "and its row lit in the pass that presses it");
         let _ = model.pass(vec![button(verb, Primary, false)], false);
+    }
+
+    /// [`modal_window`] as the kit drew it whole, before its window's ground
+    /// came apart from its scrim.
+    fn modal_window_whole(ui: &mut Ui, over: Rect, window: Rect, edge: Color32, pal: &Pal) {
+        let _scrim = ui.allocate_rect(over, Sense::click_and_drag());
+        ui.painter().rect_filled(over, 0.0, SCRIM);
+        ui.painter().add(lifted().as_shape(window, square()));
+        ui.painter().rect_filled(window, square(), pal.panel);
+        ui.painter().rect_stroke(window, square(), Stroke::new(1.0, edge), StrokeKind::Inside);
+    }
+
+    /// A page's modal window, its ground now the one the chrome's windows
+    /// stand on, draws shape for shape what it drew, in the strong edge and
+    /// in a gate's gold; and its scrim still swallows a press off the window,
+    /// which a control of the page under it takes with no window up. Without
+    /// it Admin's, the MP3 tab's and the wizard's modals could move with the
+    /// chrome's windows, or the page under them wake.
+    #[test]
+    fn the_page_dialogs_window_draws_what_it_drew() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let over = Rect::from_min_size(pos2(20.0, 10.0), vec2(360.0, 180.0));
+        let window = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 100.0));
+        for edge in [pal.edge_strong, pal.gold] {
+            let now = rig.pass(Vec::new(), &mut |ui| modal_window(ui, over, window, edge, &pal));
+            let was = rig.pass(Vec::new(), &mut |ui| modal_window_whole(ui, over, window, edge, &pal));
+            assert!(!now.shapes.is_empty() && now.shapes == was.shapes, "as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+        }
+
+        let beneath = Rect::from_min_size(pos2(30.0, 20.0), vec2(40.0, 20.0));
+        let at = beneath.center();
+        let up = Cell::new(true);
+        let woke = Cell::new(false);
+        let mut run = |ui: &mut Ui| {
+            let response = ui.interact(beneath, Id::new("probe-beneath"), Sense::click());
+            woke.set(woke.get() || response.hovered() || pressed(&response));
+            if up.get() {
+                modal_window(ui, over, window, pal.edge_strong, &pal);
+            }
+        };
+        for (shown, wakes) in [(false, true), (true, false)] {
+            up.set(shown);
+            woke.set(false);
+            let _ = rig.pass(vec![moved(pos2(390.0, 195.0))], &mut run);
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert_eq!(woke.get(), wakes, "the window up {shown}: the page's control under the scrim hovered or pressed");
+        }
+    }
+
+    /// A window laid on the chrome reports a press off it as its catcher's
+    /// and one on its frame as its frame's, each once, on the press; a press
+    /// on a control laid after it over the frame is the control's alone, and
+    /// off the face's live cells nothing takes one. The hand shows over the
+    /// catcher only where the modal closes on it, never over the frame, never
+    /// off the live cells. It paints its ground and no scrim: the host's is
+    /// the one. Without it a press beside the sheet would be swallowed, or
+    /// one on its frame close it.
+    #[test]
+    fn a_windows_catcher_reports_a_press_off_it_and_its_frame_one_on_it() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
+        // The window's right 40 points are the cells' (a quit gate's buttons).
+        let live = [Rect::from_min_max(Pos2::ZERO, pos2(360.0, SCREEN.y))];
+        let window = Window::centred(screen, 200.0, 100.0, 1.0);
+        let control = Rect::from_min_size(window.inner.min, vec2(40.0, 20.0));
+        let hand = Cell::new(true);
+        let (laid, took) = (Cell::new(Laid::default()), Cell::new(None));
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &live, true);
+            laid.set(lay(ui, &gate, Id::new("probe-window"), screen, window, hand.get(), &pal));
+            took.set(gate.took(ui, gate.sense(ui, control, Id::new("probe-control")).as_ref()));
+        };
+        let out = rig.pass(vec![moved(pos2(395.0, 195.0))], &mut run);
+        // Through a clip of its part alone, never the screen's.
+        let ground = rig.pass(Vec::new(), &mut |ui| {
+            ui.set_clip_rect(window.part(screen));
+            window_ground(ui, window.frame, pal.edge_strong, &pal);
+        });
+        assert!(out.shapes == ground.shapes, "its ground and nothing else: {:?}", out.shapes);
+        assert!(out.shapes.iter().all(|shape| shape.clip_rect == lifted_reach(window.frame)), "clipped to its part: {:?}", out.shapes);
+
+        let (off, frame, on_control, dead) = (pos2(20.0, 20.0), pos2(window.frame.min.x + 4.0, window.frame.center().y), control.center(), pos2(380.0, 20.0));
+        // Where the press came down, and whether the catcher, the frame or
+        // the control took it.
+        for (at, [scrim, guard, own], what) in [
+            (off, [true, false, false], "off the window"),
+            (frame, [false, true, false], "on its frame"),
+            (on_control, [false, false, true], "on a control laid after it"),
+            (dead, [false, false, false], "off the live cells"),
+        ] {
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+            let want = (scrim.then_some(at), guard.then_some(at), own.then_some(at));
+            assert_eq!((laid.get().scrim, laid.get().frame, took.get()), want, "{what}");
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert_eq!((laid.get(), took.get()), (Laid::default(), None), "{what}: held, nothing more");
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert_eq!((laid.get(), took.get()), (Laid::default(), None), "{what}: its release takes nothing");
+        }
+
+        for (closes, at, shows, what) in [
+            (true, off, true, "the catcher of a modal that closes on it"),
+            (false, off, false, "the catcher of one that does not"),
+            (true, frame, false, "the frame"),
+            (true, dead, false, "off the live cells"),
+        ] {
+            hand.set(closes);
+            let _ = rig.pass(vec![moved(pos2(window.frame.center().x, window.frame.max.y - 4.0))], &mut run);
+            let out = rig.pass(vec![moved(at)], &mut run);
+            assert_eq!(hand_in(&out), shows, "the hand on {what}");
+        }
+    }
+
+    /// A window centres on the screen with 16 points kept on every side and
+    /// its edges on whole pixels: the track sheet's five, six and seven rows
+    /// where the board and the floor put them, and wide; cut to the screen
+    /// less its 16s where it would overrun; at the odd windows that fall
+    /// between pixels, at 125 and 150 %, on its pixels still, inside its
+    /// 16s, centred to a pixel and as big as asked or as the room allows.
+    /// Held under a row it stands centred across, its top on the pixel at
+    /// or under the one asked, its foot no lower than 16 above the screen's.
+    /// A window off its pixel blurs its hairline; one held a pixel high
+    /// stands on the row it is held under.
+    #[test]
+    fn a_window_centres_on_the_screen_or_holds_under_a_row_on_whole_pixels() {
+        let screen = |w: f32, h: f32| Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+        let edges = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+        for (w, h, rows, want) in [
+            (800.0, 480.0, 5, edges(136.0, 96.0, 664.0, 384.0)),
+            (800.0, 480.0, 6, edges(136.0, 82.0, 664.0, 398.0)),
+            (800.0, 480.0, 7, edges(136.0, 68.0, 664.0, 412.0)),
+            (800.0, 384.0, 5, edges(136.0, 48.0, 664.0, 336.0)),
+            (800.0, 384.0, 7, edges(136.0, 20.0, 664.0, 364.0)),
+            (1280.0, 800.0, 5, edges(376.0, 256.0, 904.0, 544.0)),
+        ] {
+            let sheet = Window::centred(screen(w, h), 528.0, 148.0 + 28.0 * rows as f32, 1.0);
+            assert_eq!((sheet.frame, sheet.inner), (want, want.shrink(24.0)), "{rows} rows at {w}x{h}");
+        }
+        let cut = Window::centred(screen(800.0, 384.0), 900.0, 600.0, 1.0);
+        assert_eq!(cut.frame, edges(16.0, 16.0, 784.0, 368.0), "cut to the screen less its 16s");
+
+        let on_pixel = |x: f32, ppp: f32| ((x * ppp) - (x * ppp).round()).abs() < 1e-3;
+        let odd = [(802.4, 389.6, 1.25), (802.4, 389.6, 1.5), (800.8, 480.8, 1.25), (1001.0 / 1.5, 577.0 / 1.5, 1.5), (800.0, 480.0, 1.5)];
+        for (w, h, ppp) in odd {
+            let screen = screen(w, h);
+            for (ask_w, ask_h) in [(528.0, 288.0), (528.0, 344.0), (416.0, 172.0), (2000.0, 2000.0)] {
+                let at = Window::centred(screen, ask_w, ask_h, ppp).frame;
+                let what = format!("{ask_w}x{ask_h} on {w}x{h} at {ppp}: {at:?}");
+                assert!([at.min.x, at.min.y, at.max.x, at.max.y].into_iter().all(|x| on_pixel(x, ppp)), "on its pixels: {what}");
+                assert!(screen.shrink(16.0).expand(1e-3).contains_rect(at), "16 kept: {what}");
+                assert!(at.width() <= ask_w + 1e-3 && at.height() <= ask_h + 1e-3, "no bigger than asked: {what}");
+                let (room_w, room_h) = (ask_w.min(w - 32.0), ask_h.min(h - 32.0));
+                assert!(at.width() > room_w - 2.0 / ppp && at.height() > room_h - 2.0 / ppp, "as big as it may be: {what}");
+                let off = (at.center() - screen.center()).abs();
+                assert!(off.x <= 1.0 / ppp + 1e-3 && off.y <= 1.0 / ppp + 1e-3, "centred to a pixel: {what}");
+            }
+        }
+
+        // The lead form under Peer recs' band row (96-112, and 80-96 at the
+        // floor with hints off): 4 under it, its rows' height asked.
+        let held = Window::held(screen(800.0, 480.0), 116.0, 528.0, 148.0 + 4.0 * 28.0, 1.0);
+        assert_eq!(held.frame, edges(136.0, 116.0, 664.0, 376.0), "four rows under the band");
+        let held = Window::held(screen(800.0, 384.0), 100.0, 528.0, 148.0 + 5.0 * 28.0, 1.0);
+        assert_eq!(held.frame, edges(136.0, 100.0, 664.0, 368.0), "five rows asked at the floor: its foot 16 above the screen's");
+        for (w, h, ppp) in odd {
+            let screen = screen(w, h);
+            // A band row's foot off the pixels, as 7 rows of 14.98 points are.
+            for top in [7.0 * 14.98 + 4.0, 116.0, 250.3] {
+                let at = Window::held(screen, top, 528.0, 288.0, ppp).frame;
+                let what = format!("held at {top} on {w}x{h} at {ppp}: {at:?}");
+                assert!(on_pixel(at.min.y, ppp) && on_pixel(at.max.y, ppp) && on_pixel(at.min.x, ppp), "on its pixels: {what}");
+                assert!(at.min.y >= top - 1e-3 && at.min.y < top + 1.0 / ppp, "on the pixel at or under its top: {what}");
+                assert!(at.max.y <= h - 16.0 + 1e-3 && at.height() <= 288.0 + 1e-3, "its foot 16 clear: {what}");
+                let centred = Window::centred(screen, 528.0, 288.0, ppp).frame;
+                assert_eq!((at.min.x, at.max.x), (centred.min.x, centred.max.x), "centred across as a centred one: {what}");
+            }
+        }
+    }
+
+    /// A window's close is the kit's cross in a 28-point square centred 8
+    /// points in from the padding's right on the head's first row: the
+    /// cross dim at rest; under the pointer raised, the cross in the text
+    /// colour, with the hand. It takes its press on the press, once, and after
+    /// the cells' dwell its tooltip says "Close", "Close — Esc" with key
+    /// hints. Off the face's live cells it is drawn at rest and takes
+    /// nothing. A page Dialog's close acts on egui's click, on the release.
+    #[test]
+    fn a_windows_close_is_the_cross_in_a_28_point_square_and_takes_the_press() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let screen = Rect::from_min_size(Pos2::ZERO, SCREEN);
+        let window = Window::centred(screen, 300.0, 150.0, 1.0);
+        let live = RefCell::new(vec![screen]);
+        let hints = Cell::new(false);
+        let got = Cell::new((None, Tip::default(), Rect::NOTHING));
+        let mut run = |ui: &mut Ui| {
+            let live = live.borrow();
+            let gate = Gate::of(ui, &live, true);
+            got.set(close(ui, &gate, Id::new("probe-window"), window, hints.get(), None, &pal));
+        };
+        // The cross's strokes' inks, and the fills under it.
+        let looks = |out: &egui::FullOutput| {
+            let (mut inks, mut fills) = (Vec::new(), Vec::new());
+            for c in &out.shapes {
+                match &c.shape {
+                    Shape::LineSegment { stroke, .. } => inks.push(stroke.color),
+                    Shape::Rect(r) if r.fill != Color32::TRANSPARENT && r.stroke.is_empty() => fills.push((r.rect, r.fill)),
+                    _ => {}
+                }
+            }
+            (inks, fills)
+        };
+        let away = pos2(5.0, 5.0);
+        let out = rig.pass(vec![moved(away)], &mut run);
+        let mid = pos2(window.inner.max.x - 8.0, window.inner.min.y + 10.0);
+        assert_eq!(got.get().2, Rect::from_center_size(mid, Vec2::splat(HIT)), "28 points square, 8 in on the head's first row");
+        assert_eq!(looks(&out), (vec![pal.dim; 2], Vec::new()), "at rest: the cross dim, no fill");
+        assert!(!hand_in(&out));
+
+        let out = rig.pass(vec![moved(mid)], &mut run);
+        assert_eq!(looks(&out), (vec![pal.text; 2], vec![(got.get().2, pal.raised)]), "under the pointer: raised, the cross in the text colour");
+        assert!(hand_in(&out), "the hand");
+        let _ = rig.pass(vec![button(mid, Primary, true)], &mut run);
+        assert_eq!(got.get().0, Some(mid), "its press, on the press");
+        let _ = rig.pass(Vec::new(), &mut run);
+        assert_eq!(got.get().0, None, "held: once");
+        let _ = rig.pass(vec![button(mid, Primary, false)], &mut run);
+        assert_eq!(got.get().0, None, "the release takes nothing");
+
+        for (keyed, says) in [(false, "Close"), (true, "Close \u{2014} Esc")] {
+            hints.set(keyed);
+            rig.time += 1.0;
+            let out = rig.pass(Vec::new(), &mut run);
+            let tip = got.get().1.shown.expect("its tooltip, after the dwell");
+            let words = out.shapes.iter().find_map(|c| match &c.shape {
+                Shape::Text(t) if c.clip_rect == tip => Some(t.galley.text().to_string()),
+                _ => None,
+            });
+            assert_eq!(words.as_deref(), Some(says), "key hints {keyed}");
+            assert!(tip.min.y >= got.get().2.max.y, "under the close: {tip:?}");
+        }
+
+        *live.borrow_mut() = vec![Rect::from_min_max(Pos2::ZERO, pos2(window.inner.max.x - 30.0, SCREEN.y))];
+        let _ = rig.pass(vec![moved(away)], &mut run);
+        let out = rig.pass(vec![moved(mid)], &mut run);
+        assert_eq!(looks(&out), (vec![pal.dim; 2], Vec::new()), "off the live cells: at rest");
+        assert!(!hand_in(&out) && got.get().1 == Tip::default(), "no hand and no tooltip");
+        let _ = rig.pass(vec![button(mid, Primary, true)], &mut run);
+        assert_eq!(got.get().0, None, "and no press");
+        let _ = rig.pass(vec![button(mid, Primary, false)], &mut run);
+    }
+
+    /// A window's title stands on the first row of its head in a Dialog's
+    /// title's face and ink, clear of its close, and its body starts 20
+    /// points under it, on a pixel; a title that wraps takes its body down
+    /// a line. Without it the picker's title and its New playlist row would
+    /// part from a page Dialog's by a point.
+    #[test]
+    fn a_windows_title_stands_on_its_first_row_and_its_body_20_under_it() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let window = Window::centred(Rect::from_min_size(Pos2::ZERO, SCREEN), 300.0, 150.0, 1.0);
+        let top = Cell::new(0.0);
+        let title = "Add to playlist";
+        let out = rig.pass(Vec::new(), &mut |ui| top.set(window_title(ui, window, title, &pal)));
+        assert_eq!(top.get(), window.inner.min.y + 40.0, "the body 20 under the title's row");
+        let (drawn, font, color) = words_in(&out, title);
+        assert_eq!((font, color), (strong(16.0), pal.text));
+        assert!(drawn.min.x == window.inner.min.x && (drawn.center().y - (window.inner.min.y + 10.0)).abs() <= 0.5, "on the first row: {drawn:?}");
+
+        let long = "A name long enough to wrap in the window, past the close at its right";
+        let out = rig.pass(Vec::new(), &mut |ui| top.set(window_title(ui, window, long, &pal)));
+        let (drawn, _, _) = words_in(&out, long);
+        assert!(drawn.max.x <= window.inner.max.x - CLOSE_ROOM + 0.5, "clear of the close: {drawn:?}");
+        let below = top.get();
+        assert!(below > window.inner.min.y + 40.0 && (below - below.round()).abs() < 1e-3, "the body a line lower, on a pixel: {below}");
+    }
+
+    // The list row and the icon button as the kit drew them whole, before
+    // the row's look came apart from its press and the remove's red from
+    // the icon's ink.
+
+    fn list_row_whole(ui: &mut Ui, id: Id, h: f32, on: bool, pal: &Pal) -> (Rect, Response) {
+        let w = ui.available_width();
+        let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        if on || h <= WORDS_BAND {
+            body_row(ui, rect.min.y, rect.max.y);
+        } else {
+            words_row(ui, rect.center().y);
+        }
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        if on {
+            cursor_look(ui, rect, pal);
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, square(), pal.raised);
+        }
+        (rect, response)
+    }
+
+    fn icon_button_whole(ui: &Ui, id: Id, at: Pos2, icon: Icon, tone: Color32, pal: &Pal) -> Response {
+        let rect = Rect::from_center_size(at, Vec2::splat(HIT));
+        let response = hand(ui.interact(rect, id, Sense::click()));
+        let hot = response.hovered();
+        if hot {
+            ui.painter().rect_filled(rect, square(), pal.raised);
+        }
+        let ink = match (hot, icon) {
+            (false, _) => tone,
+            (true, Icon::Remove) => pal.danger,
+            (true, _) => pal.text,
+        };
+        draw_icon(ui, at, icon, ink);
+        response
+    }
+
+    /// A list row's look alone draws the keyboard's (the raised fill and the
+    /// accent's ring) on its cursor, under the pointer or not; the raised
+    /// fill under the pointer elsewhere; nothing at rest. A destructive
+    /// word's ink is its own at rest and the danger red only under the
+    /// pointer (ruling 5). The list row and the icon button, a remove among
+    /// them, draw at rest and under the pointer shape for shape what they
+    /// drew, on the same target with the same hand. Without it Remove from
+    /// queue would stand red at rest, or a page's list row and the sheet's
+    /// part by a shade.
+    #[test]
+    fn a_list_rows_look_and_danger_red_only_under_the_pointer() {
+        let mut rig = Rig::new();
+        let pal = &Pal::now();
+        let rect = Rect::from_min_size(pos2(20.0, 40.0), vec2(240.0, 28.0));
+        // Each rect a pass drew: its fill, and its stroke's ink or none.
+        let looks = |out: &egui::FullOutput| -> Vec<(Rect, Color32, Option<Color32>)> {
+            out.shapes
+                .iter()
+                .map(|c| match &c.shape {
+                    Shape::Rect(r) => (r.rect, r.fill, (!r.stroke.is_empty()).then_some(r.stroke.color)),
+                    other => panic!("a row's look is rects: {other:?}"),
+                })
+                .collect()
+        };
+        let (raised, ring) = ((rect, pal.raised, None), (rect, Color32::TRANSPARENT, Some(pal.accent)));
+        for (on, hot, want, what) in [
+            (false, false, vec![], "at rest"),
+            (false, true, vec![raised], "under the pointer"),
+            (true, false, vec![raised, ring], "the cursor"),
+            (true, true, vec![raised, ring], "the cursor under the pointer"),
+        ] {
+            let out = rig.pass(Vec::new(), &mut |ui| list_row_look(ui, rect, on, hot, pal));
+            assert_eq!(looks(&out), want, "{what}");
+        }
+        for rest in [pal.text, pal.dim] {
+            assert_eq!((danger_ink(rest, false, pal), danger_ink(rest, true, pal)), (rest, pal.danger), "its own at rest, red under the pointer");
+        }
+
+        let id = Id::new("probe-look");
+        let at = pos2(200.0, 120.0);
+        type Drawn<'a> = Box<dyn Fn(&mut Ui) -> Response + 'a>;
+        let mut cases: Vec<(String, Pos2, Drawn, Drawn)> = Vec::new();
+        for on in [false, true] {
+            cases.push((
+                format!("a list row, the cursor {on}"),
+                pos2(40.0, 14.0),
+                Box::new(move |ui: &mut Ui| list_row(ui, id, HUNG_ROW_H, on, pal).1),
+                Box::new(move |ui: &mut Ui| list_row_whole(ui, id, HUNG_ROW_H, on, pal).1),
+            ));
+        }
+        for icon in [Icon::Remove, Icon::Close] {
+            cases.push((
+                format!("{icon:?}'s icon button"),
+                at,
+                Box::new(move |ui: &mut Ui| icon_button(ui, id, at, icon, pal.dim, pal)),
+                Box::new(move |ui: &mut Ui| icon_button_whole(ui, id, at, icon, pal.dim, pal)),
+            ));
+        }
+        for (what, over, button, whole) in &cases {
+            for hot in [false, true] {
+                let pointer = if hot { *over } else { pos2(390.0, 190.0) };
+                let target = Cell::new(Rect::NOTHING);
+                // Once first, so the pass after it finds the pointer on it.
+                let _ = rig.pass(vec![moved(pointer)], &mut |ui| target.set(button(ui).rect));
+                let now = rig.pass(Vec::new(), &mut |ui| target.set(button(ui).rect));
+                let on = target.get();
+                let was = rig.pass(Vec::new(), &mut |ui| target.set(whole(ui).rect));
+                assert!(now.shapes == was.shapes, "{what}, hot {hot}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
+                assert_eq!((on, hand_in(&now), hand_in(&was)), (target.get(), hot, hot), "{what}, hot {hot}: its target and its hand");
+            }
+        }
     }
 }

@@ -981,6 +981,124 @@ fn the_empty_queue_offers_the_openers_only_while_the_dj_is_armed() {
     assert!(!draw(&mut gui).join("\n").contains("Pick a random song"));
 }
 
+/// The DJ armed on an emptied queue, the server's answer to what was played last in hand: `n`
+/// songs, each edited by `edit`; drawn once, so the opener stands.
+fn recent_songs(n: usize, edit: impl Fn(usize, &mut Track)) -> Gui {
+    let mut gui = session_gui();
+    gui.app.queue.items = vec![queued("a.mp3", None)];
+    gui.act(Act::AutoDj);
+    gui.app.queue.items.clear();
+    gui.pend(Vec::new());
+    let tracks = (0..n)
+        .map(|i| {
+            let mut track = song(&format!("lib/{i}.mp3"), &format!("Song number {i}"), "Color Out");
+            edit(i, &mut track);
+            track
+        })
+        .collect();
+    let effects = gui.app.apply_event(Event::DjRecent { identity: HOST.into(), tracks });
+    gui.pend(effects);
+    draw(&mut gui);
+    gui
+}
+
+/// The empty queue's Recently played drawn at `width` × `height`, read against its view: the
+/// list hung under its opener, the panel's width; the songs on view a run of the view's that
+/// holds the cursor's, each its title and, where it fits, " · artist" after it, on the slab
+/// where the cursor is (the title bold, the artist plain) or else the title plain and the
+/// artist dim, with its press; and a press off the list closes it.
+fn recent_drawn_from_view(gui: &mut Gui, (width, height): (u16, u16), case: &str) {
+    use super::super::bar::clip;
+    use ratatui::style::{Color, Modifier};
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| render(frame, gui)).unwrap();
+    let buf = terminal.backend().buffer().clone();
+    let case = format!("{case} at {width}x{height}");
+    let rows: Vec<String> = (0..height).map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect()).collect();
+    let view = super::recent_view(gui).unwrap_or_else(|| panic!("{case}: the list stands"));
+    let (x, chip) = find(&rows, "Recently played ▾").unwrap_or_else(|| panic!("{case}: no opener:\n{}", rows.join("\n")));
+    assert_eq!(buf[(x, chip + 1)].symbol(), "╭", "{case}: the list hangs under its opener:\n{}", rows.join("\n"));
+    let right = (x..width).find(|&r| buf[(r, chip + 1)].symbol() == "╮").expect("the list's frame");
+    assert_eq!(right, width - 2, "{case}: the panel's width");
+    // A song's words stand a cell in from the frame's inside, in the room it leaves less one.
+    let (tx, room) = (x + 2, usize::from(right - x - 3));
+    let text = |at: u16, y: u16| -> String { (at..right).map(|at| buf[(at, y)].symbol()).collect() };
+
+    let shown: Vec<(u16, usize)> = (chip + 2..height)
+        .map_while(|y| match gui.ui.hit(Position { x: x + 2, y }) {
+            Some(Act::DjRecentPick(i)) => Some((y, i)),
+            _ => None,
+        })
+        .collect();
+    let first = shown.first().map(|(_, i)| *i).unwrap_or_else(|| panic!("{case}: no song on view"));
+    let on_view: Vec<usize> = shown.iter().map(|(_, i)| *i).collect();
+    assert_eq!(on_view, (first..first + shown.len()).collect::<Vec<_>>(), "{case}: a run of the songs");
+    assert!(on_view.contains(&view.cursor), "{case}: the cursor's song {} on view: {on_view:?}", view.cursor);
+    for (y, i) in shown {
+        let (title, artist) = super::song_words(&view.songs[i]);
+        let line = text(tx, y);
+        let title = clip(&title, room);
+        assert!(line.starts_with(&*title), "{case}: song {i}'s title: {line:?}");
+        let on = i == view.cursor;
+        let cell = &buf[(tx, y)];
+        if on {
+            assert_eq!((cell.fg, cell.bg), (th().on_accent, th().accent), "{case}: song {i} on the slab");
+        } else {
+            assert_eq!((cell.fg, cell.bg == th().accent), (Color::Reset, false), "{case}: song {i} at rest");
+        }
+        assert_eq!(cell.modifier.contains(Modifier::BOLD), on, "{case}: song {i}'s title bold on the slab");
+        let used = crate::kit::width(&title);
+        if let Some(artist) = artist.filter(|_| used + 4 < room) {
+            let tail = format!(" · {artist}");
+            let tail = clip(&tail, room - used);
+            let after: String = line.chars().skip(title.chars().count()).collect();
+            assert!(after.starts_with(&*tail), "{case}: song {i}'s artist: {line:?}");
+            let ink = buf[(tx + used as u16 + 1, y)].fg;
+            assert_eq!(ink, if on { th().on_accent } else { th().dim }, "{case}: song {i}'s artist's ink");
+        }
+    }
+    assert_eq!(gui.ui.hit(Position { x: 0, y: 0 }), Some(Act::DjRecentClose), "{case}: a press off it");
+}
+
+/// Recently played draws in cells from its view as before (a guard, T11's Recently played
+/// half): at 100 × 30, the 100 × 24 floor and 160 × 50, three songs with the cursor on the
+/// first and the last, twenty-five windowed round the cursor on the twenty-first, long titles
+/// and names, and songs with no artist or a blank one; and where the list no longer stands
+/// (the queue took a song) the view is None and the draw closes it. It pins the cells'
+/// drawing to the view the egui face is handed: the faces listing the songs apart, or the
+/// cells losing an ink in the move to the view, fail it.
+#[test]
+fn recently_played_draws_in_cells_from_its_view_as_before() {
+    let _en = english();
+    let open = |n: usize, downs: usize, edit: &dyn Fn(usize, &mut Track)| {
+        let mut gui = recent_songs(n, edit);
+        gui.act(Act::DjRecentOpen);
+        for _ in 0..downs {
+            key(&mut gui, KeyCode::Down);
+        }
+        gui
+    };
+    let long = |i: usize, track: &mut Track| {
+        track.metadata.title = Some(format!("A recently played song with a long title {i}"));
+        track.metadata.artist = Some("Somebody with a long name".repeat(2));
+    };
+    let bare = |i: usize, track: &mut Track| track.metadata.artist = (i % 2 == 1).then(|| "  ".into());
+    for size in [(100, 30), (100, 24), (160, 50)] {
+        recent_drawn_from_view(&mut open(3, 0, &|_, _| {}), size, "three songs");
+        recent_drawn_from_view(&mut open(3, 2, &|_, _| {}), size, "three songs, the cursor on the last");
+        recent_drawn_from_view(&mut open(25, 20, &|_, _| {}), size, "twenty-five songs, the cursor on the twenty-first");
+        recent_drawn_from_view(&mut open(4, 1, &long), size, "long titles and names");
+        recent_drawn_from_view(&mut open(4, 3, &bare), size, "no artist, or a blank one");
+    }
+
+    let mut gui = open(3, 1, &|_, _| {});
+    assert_eq!(super::recent_view(&gui).map(|view| (view.songs.len(), view.cursor)), Some((3, 1)));
+    gui.app.queue.items = vec![queued("lib/back.mp3", None)];
+    assert_eq!(super::recent_view(&gui), None, "the queue took a song");
+    draw(&mut gui);
+    assert_eq!(gui.dj.recent, None, "and the draw closes the list");
+}
+
 #[test]
 fn dj_picked_rows_wear_the_badge_and_the_road_wears_its_banner() {
     let _en = english();

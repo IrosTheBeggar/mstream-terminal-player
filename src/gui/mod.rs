@@ -367,6 +367,11 @@ pub(crate) enum List {
     /// The Peer recs room's grid: its leads live on the App
     /// (`App.peer_recs`), in blocks of two columns.
     PeerRecs,
+    /// Song Info's facts over the track sheet: a view with no cursor.
+    Info,
+    /// The add-to-playlist picker's names, its cursor kept in sight as
+    /// the keys walk it.
+    Picker,
 }
 
 impl List {
@@ -377,7 +382,13 @@ impl List {
             List::Files => Some(Tab::Files),
             List::Search => Some(Tab::Search),
             List::Library | List::AlbumTracks | List::Playlists | List::PlaylistTracks => Some(Tab::Library),
-            List::Queue | List::Sonic | List::DjSheet | List::Discover | List::PeerRecs => None,
+            List::Queue
+            | List::Sonic
+            | List::DjSheet
+            | List::Discover
+            | List::PeerRecs
+            | List::Info
+            | List::Picker => None,
         }
     }
 }
@@ -590,6 +601,17 @@ pub(crate) struct Faces {
     /// and draw nothing there. Never without `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
+    /// The scrim over the whole window, strip and bar included, while a
+    /// modal that dims it is up (`Gui::dims_the_window`): painted by the
+    /// chrome's pass under its popups, cut round what the cells stack from
+    /// the modal layers' mark on.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub scrim: bool,
+    /// The GUI's modal layer, drawn by egui on the chrome: the track sheet
+    /// and its layers, and with `middle` the empty queue's Recently played
+    /// list. The cells mark their slots and draw nothing there.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub layers: bool,
 }
 
 pub(crate) struct Gui {
@@ -1820,26 +1842,29 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     }
     gui.hot = false; // this frame's draws re-raise it if work remains
     gui.stats.drawn = false; // and the Stats screen's says it drew
-    // A Discover modal — or Keep a copy and the Copies list, over any room
-    // (keep-a-copy spec §12.3) — makes the screen beneath inert (the kit's
-    // Modal): the tabs, the nav, the room and the bar draw without the
-    // pointer, so nothing of them lights or ripens a tooltip under it; the
-    // modals get it back as they draw.
-    // The Peer recs room's taste-bar modals do the same, and so does the
-    // track-actions sheet over any room (peer-recs build plan D24). So do
-    // the DJ's layers, which own the pointer while they are up — quick
-    // config, its sheets, the First song question and its lists — and
-    // which a press anywhere off them only puts away: the room under quick
-    // config lit its rows' verbs and ripened their tooltips.
+    gui.peer_recs.band_row = None; // and the Peer recs room's notes its band's row
+    // A modal that dims the window (`Gui::dims_the_window`), on whichever
+    // screen it stands, makes the screen beneath inert (the kit's Modal;
+    // D-S3-39, in the terminal too): the tabs, the nav, the room and the bar
+    // draw without the pointer, so nothing of them lights under it; the
+    // modals get it back as they draw, and the tips registered beneath are
+    // dropped there.
+    // On the Library so do the lists that hang from a control and dim
+    // nothing — Discover's tile lists, the taste menus, the DJ's lists and
+    // quick config, a YouTube song's — which own the pointer
+    // while they are up and which a press anywhere off them only puts away:
+    // the room under quick config lit its rows' verbs and ripened their
+    // tooltips.
     let pointer = gui.ui.pointer;
-    let inert = gui.screen == Screen::Library
-        && ((gui.active == DISCOVER_NAV && discover::modal_open(gui))
-            || (gui.active == PEER_RECS_NAV && peer_recs::modal_open(gui))
-            || actions::modal_open(gui)
-            || moods::is_open(gui)
-            || dj::modal_open(gui)
-            || ytdl::window_open(gui)
-            || keep_doors::window_open(gui));
+    let inert = gui.dims_the_window()
+        || (gui.screen == Screen::Library
+            && ((gui.active == DISCOVER_NAV && discover::modal_open(gui))
+                || (gui.active == PEER_RECS_NAV && peer_recs::modal_open(gui))
+                || actions::modal_open(gui)
+                || moods::is_open(gui)
+                || dj::modal_open(gui)
+                || ytdl::window_open(gui)
+                || keep_doors::window_open(gui)));
     if inert {
         gui.ui.pointer = None;
     }
@@ -1869,6 +1894,11 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     let mini = area.width < MIN_W || area.height < MIN_H;
     device::drawn_as_mini(gui, mini);
     if mini {
+        // The mini player draws no modal and lies under none, which count
+        // only where they are drawn (D-S3-3): the pointer is its own.
+        if inert {
+            gui.ui.pointer = pointer;
+        }
         // The Peer recs room is not drawn as the mini player: its clip
         // ends, its poll pauses (peer-recs contract §1.8).
         peer_recs::hidden(gui);
@@ -2162,6 +2192,25 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     if inert {
         gui.ui.pointer = pointer;
     }
+    // Under a modal that dims the window, and under the lists that hang and
+    // quick config over the Library (the stash above), only what stands
+    // over the screen ripens a tooltip: every tip registered so far is the
+    // screen's beneath, which draws dead, and the dwell ripens the first one
+    // under the pointer (D-S3-39; auto-dj clause 58). Each of them registers
+    // its own from here on. So under the Recently played list egui draws,
+    // which stands over all the cells drew: a tip of theirs would ripen
+    // through it.
+    if inert
+        || gui.dims_the_window()
+        || (gui.faces.layers && gui.faces.middle && gui.dj.recent.is_some())
+    {
+        gui.ui.drop_tips();
+    }
+    // The modal layers begin here: what the cells register from now on
+    // stands over the scrim, bright, and nothing of the screen beneath does
+    // (src/gui/chrome.rs).
+    #[cfg(feature = "window")]
+    chrome::layers_mark(gui);
     playlists::draw_modals(frame, gui, area);
     sonic::draw_modals(frame, gui, area);
     discover::draw_modals(frame, gui, area);
@@ -3965,6 +4014,8 @@ impl Gui {
             List::DjSheet => &mut self.dj.list,
             List::Discover => &mut self.discover.view,
             List::PeerRecs => peer_recs::list_mut(self),
+            List::Info => &mut self.actions.info_view,
+            List::Picker => &mut self.actions.pick_view,
         }
     }
 
@@ -3997,6 +4048,8 @@ impl Gui {
             List::DjSheet => &self.dj.list,
             List::Discover => &self.discover.view,
             List::PeerRecs => &self.peer_recs.list,
+            List::Info => &self.actions.info_view,
+            List::Picker => &self.actions.pick_view,
         }
     }
 
@@ -4167,6 +4220,27 @@ impl Gui {
             || ytdl::modal_open(self)
     }
 
+    /// Whether a modal is up that dims the whole window beneath it, strip
+    /// and bar included (the Library's ruling 2; D-S3-3): every modal of the
+    /// GUI's drawn this frame, on whichever screen it stands, but the quit's
+    /// gate, which lays no catcher, and the lists that hang from a control
+    /// (Recently played, First song's, a tile's, the taste menus, a YouTube
+    /// song's), which hang over the window at rest as the server menu and
+    /// quick config do (Q-S3-3 b). Each family's helper keeps the gate its
+    /// draw has, so a modal left standing where it is not drawn dims nothing.
+    pub(super) fn dims_the_window(&self) -> bool {
+        actions::modal_open(self)
+            || dj::dims(self)
+            || sonic::modal_open(self)
+            || discover::dims(self)
+            || peer_recs::dims(self)
+            || moods::is_open(self)
+            || playlists::modal_open(self)
+            || self.servers.modal_open()
+            || self.torrent.modal_open()
+            || ytdl::dims(self)
+    }
+
     /// Which App tab the active browse room's pane rides — the bar's acts
     /// and keys seat it before forwarding (docs/ux-contracts/browser-top-bar.md).
     fn browse_tab(&self) -> Tab {
@@ -4229,6 +4303,23 @@ impl Gui {
         if dj::modal_open(self) {
             dj::wheel(self, delta);
             return;
+        }
+        // Song Info over the track-actions sheet scrolls its facts, and the
+        // add-to-playlist picker its names, under the wheel wherever the
+        // pointer is (Q-S3-7). Not while a name is typed, nor while the
+        // names are out or refused: no view of them stands to clamp a step,
+        // and they would open scrolled past their first.
+        if self.actions.sheet.is_some() {
+            if self.actions.info {
+                self.act(Act::ScrollBy(List::Info, delta));
+                return;
+            }
+            if self.actions.picker.as_ref().is_some_and(|p| p.naming.is_none())
+                && self.app.playlist_names.listed().is_some()
+            {
+                self.act(Act::ScrollBy(List::Picker, delta));
+                return;
+            }
         }
         // Add torrent's typed picker scrolls its suggestions under the
         // wheel, a modal like the DJ's layers.
@@ -6451,6 +6542,39 @@ mod tests {
         }
     }
 
+    /// A modal that dims the window makes the screen beneath it inert, but
+    /// the mini player draws no modal and lies under none (D-S3-3: a modal
+    /// counts only where it is drawn): with the track sheet left up on Now
+    /// Playing and the window under the floor, the mini player's play lights
+    /// under a resting pointer, and the pointer is still the pointer after
+    /// the frame. The stash took the pointer before the mini player's branch,
+    /// which returned without putting it back: nothing of the mini player
+    /// lit, and the pointer stayed gone until the next move.
+    #[test]
+    fn the_mini_player_lights_under_the_pointer_with_a_sheet_left_up() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = test_gui();
+        gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+        gui.act(Act::Screen(Screen::NowPlaying));
+        let area = Rect { x: 0, y: 0, width: 70, height: 20 };
+        let mut terminal = Terminal::new(TestBackend::new(70, 20)).unwrap();
+        terminal.draw(|frame| render(frame, &mut gui)).unwrap();
+        // Play's label, on its frame's middle row, past the border and the pad.
+        let (x, y) = mini::plan(&gui, area).mini.transport.expect("the frames");
+        let frame = (x..area.width).map(|x| Position { x, y: y + 1 }).find(|at| gui.ui.hit(*at) == Some(Act::PlayPause));
+        let play = frame.map(|at| Position { x: at.x + 2, ..at }).expect("play's frame");
+        let lit = |gui: &mut Gui, terminal: &mut Terminal<TestBackend>| {
+            gui.ui.pointer = Some(play);
+            terminal.draw(|frame| render(frame, gui)).unwrap();
+            terminal.backend().buffer()[(play.x, play.y)].fg == th().bright
+        };
+        assert!(lit(&mut gui, &mut terminal), "with nothing up play lights under the pointer");
+        gui.act(Act::NowMore);
+        assert!(gui.dims_the_window(), "the sheet is up");
+        assert!(lit(&mut gui, &mut terminal), "with the sheet left up the mini player's play lights all the same");
+        assert_eq!(gui.ui.pointer, Some(play), "and the pointer is still the pointer after the frame");
+    }
+
     #[test]
     fn the_mini_player_wears_the_playing_cover() {
         let mut gui = test_gui();
@@ -7729,10 +7853,24 @@ mod tests {
 
     /// The track-actions sheet makes the room beneath inert, over every
     /// room (build plan D24): the nav, the room and the bar draw without
-    /// the pointer, so nothing under the sheet lights.
+    /// the pointer, so nothing under the sheet lights; and no tip of the
+    /// screen beneath ripens under it, not even the top bar's [+], which
+    /// registers its tip wherever the pointer is (D-S3-39).
     #[test]
     fn a_sheet_makes_every_room_inert() {
         let _en = crate::setup::tests::in_locale("en");
+        // The tip that ripens with the pointer resting at `at`: the frame
+        // drawn, the dwell ticked and aged past the delay.
+        let ripe = |gui: &mut Gui, at: Position| {
+            gui.ui.pointer = Some(at);
+            draw_buffer(gui);
+            gui.ui.dwell_tick();
+            gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+            let tip = gui.ui.ripe_tooltip().map(|(_, text)| text.to_string());
+            gui.ui.dismiss_tooltip();
+            tip
+        };
+        let plus = Position { x: 96, y: 0 };
         let rooms = [FILES_NAV, ALBUMS_NAV, SETTINGS_NAV, DJ_NAV, DISCOVER_NAV, PEER_RECS_NAV, TORRENT_NAV];
         for room in rooms {
             let mut gui = six_tools_gui();
@@ -7751,11 +7889,14 @@ mod tests {
                 cell.fg == th().bright && cell.modifier.contains(Modifier::BOLD)
             };
             assert!(lit(&mut gui), "{:?}: the row lights under the pointer", NAV[room]);
+            let add = t!("gui.srv.add").to_string();
+            assert_eq!(ripe(&mut gui, plus), Some(add), "{:?}: [+]'s tip ripens with nothing up", NAV[room]);
             gui.act(Act::More(Tab::Files, 1));
             assert!(actions::modal_open(&gui), "{:?}: the sheet is up", NAV[room]);
             gui.ui.pointer = Some(Position { x: 4, y: 3 });
             assert!(!lit(&mut gui), "{:?}: under the sheet it does not", NAV[room]);
             assert_eq!(gui.ui.pointer, Some(Position { x: 4, y: 3 }), "the sheet gets the pointer back");
+            assert_eq!(ripe(&mut gui, plus), None, "{:?}: under the sheet [+]'s tip does not ripen", NAV[room]);
         }
     }
 
@@ -7764,7 +7905,9 @@ mod tests {
     /// song's list, own the pointer while they are up, and a press off them
     /// only puts them away or is swallowed, so nothing under them lights —
     /// the Files room's rows lit their verbs and ripened their tooltips
-    /// under quick config.
+    /// under quick config. The opening question stands over any screen and
+    /// dims the window there too: on Now Playing the top bar stays at rest
+    /// under it, in the terminal as in the window (Q-S3-5 a).
     #[test]
     fn the_djs_layers_make_the_library_inert() {
         let _en = crate::setup::tests::in_locale("en");
@@ -7790,6 +7933,477 @@ mod tests {
             gui.ui.pointer = Some(Position { x: 4, y: 3 });
             assert!(!lit(&mut gui), "{:?}: under {open:?}'s layer the row does not light", NAV[room]);
             assert_eq!(gui.ui.pointer, Some(Position { x: 4, y: 3 }), "the layer gets the pointer back");
+        }
+
+        // The top bar's Library tab, bright under the pointer on Now Playing.
+        let mut gui = six_tools_gui();
+        gui.act(Act::Screen(Screen::NowPlaying));
+        assert_eq!(gui.screen, Screen::NowPlaying);
+        let tab = Position { x: 3, y: 0 };
+        gui.ui.pointer = Some(tab);
+        let lit = |gui: &mut Gui| {
+            let buffer = draw_buffer(gui);
+            let cell = &buffer[(tab.x, tab.y)];
+            cell.fg == th().bright && cell.modifier.contains(Modifier::BOLD)
+        };
+        assert!(lit(&mut gui), "on Now Playing the Library tab lights under the pointer");
+        gui.app.dj_chooser = Some(Default::default());
+        assert!(!lit(&mut gui), "under the DJ's question it does not");
+        assert_eq!(gui.ui.pointer, Some(tab), "the question gets the pointer back");
+    }
+
+    /// Under quick config and First song's list, which dim nothing, no tip
+    /// of the Library beneath ripens either (auto-dj clause 58): the stash
+    /// draws the room dead under them, and its tips go with its light. Skip
+    /// words' value, too long for its row, registers its tip wherever the
+    /// pointer is; resting on the row off each layer's window past the
+    /// dwell, it ripened under both, the bug the stash's own comment names.
+    #[test]
+    fn under_quick_config_and_first_songs_list_no_tip_beneath_ripens() {
+        let _en = crate::setup::tests::in_locale("en");
+        // The tip that ripens with the pointer resting at `at`: the frame
+        // drawn, the dwell ticked and aged past the delay.
+        let ripe = |gui: &mut Gui, at: Position| {
+            gui.ui.pointer = Some(at);
+            draw_buffer(gui);
+            gui.ui.dwell_tick();
+            gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+            let tip = gui.ui.ripe_tooltip().map(|(_, text)| text.to_string());
+            gui.ui.dismiss_tooltip();
+            tip
+        };
+        let layers = [
+            ("quick config", Act::DjQuick(dj::QuickAct::Toggle), Act::DjQuick(dj::QuickAct::Close)),
+            ("First song's list", Act::DjRowKey(dj::Row::FirstSong), Act::DjFirstClose),
+        ];
+        for (what, open, catcher) in layers {
+            let mut gui = six_tools_gui();
+            gui.active = DJ_NAV;
+            gui.app.dj.keyword_filter = true;
+            gui.app.dj.keywords = (0..12).map(|i| format!("keyword{i}")).collect();
+            draw_buffer(&mut gui);
+            let found = gui.ui.tips.iter().find(|(_, text)| text.starts_with("keyword0 \u{b7} ")).cloned();
+            let (row, words) = found.expect("Skip words' tip, its value cut");
+            let on = Position { x: row.x + 2, y: row.y };
+            assert_eq!(ripe(&mut gui, on), Some(words), "{what}: with nothing up the row's tip ripens");
+            let _ = gui.act(open);
+            assert!(dj::modal_open(&gui) && !gui.dims_the_window(), "{what} is up and dims nothing");
+            draw_buffer(&mut gui);
+            assert_eq!(gui.ui.hit(on), Some(catcher), "{what}: the probe is off its window");
+            assert_eq!(ripe(&mut gui, on), None, "{what}: under it the row's tip never ripens");
+        }
+    }
+
+    /// Which modals dim the window (ruling 2, D-S3-3): the track sheet, on
+    /// the Library, Now Playing and Admin alike (Q-S3-4 a); the Playlists
+    /// dialogs; Sonic path's menu and save prompt; the DJ's question, over
+    /// any screen, a sheet, the Seeds sheet and Smart filters; the mood
+    /// filters; Based on in Discover and in Peer recs; the Copies list over
+    /// any room; Add from YouTube's sheets and Add torrent's; the servers'
+    /// form, on Admin too, its remove confirm and the QR. Not the chrome's
+    /// popups, the server menu and quick config; not the quit's gate, which
+    /// lays no catcher; not the lists that hang from a control (Q-S3-3 b),
+    /// though each holds the pointer; and not a modal left standing where it
+    /// is not drawn: Based on with Files the room, the Copies list off the
+    /// Library. A scrim under a menu, none under a dialog, or one under a
+    /// modal nobody sees fails here.
+    #[test]
+    fn the_modals_that_dim_are_the_dialogs_and_sheets_not_the_popups_menus_or_the_quit_gate() {
+        use crate::tui::app::SonicSide;
+        use crate::tui::app::keep::KeepPin;
+        use discover::taste_bar::Menu;
+        let _en = crate::setup::tests::in_locale("en");
+        fn seat(gui: &mut Gui, screen: Screen, nav: usize) {
+            gui.screen = screen;
+            gui.active = nav;
+        }
+        fn sheet(gui: &mut Gui) {
+            gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+            gui.act(Act::NowMore);
+        }
+        type Up = fn(&mut Gui);
+        let cases: &[(&str, Up, bool)] = &[
+            ("the track sheet", sheet, true),
+            ("the track sheet on Now Playing", |gui| {
+                seat(gui, Screen::NowPlaying, FILES_NAV);
+                sheet(gui);
+            }, true),
+            ("the track sheet on Admin", |gui| {
+                seat(gui, Screen::Admin, FILES_NAV);
+                sheet(gui);
+            }, true),
+            ("a playlist's name dialog", |gui| {
+                gui.act(Act::PlNew);
+            }, true),
+            ("a playlist's delete gate", |gui| gui.playlists.confirm = Some("Road trip".into()), true),
+            ("Sonic path's menu", |gui| gui.sonic.menu = Some(SonicSide::Start), true),
+            ("Sonic path's save prompt", |gui| gui.app.sonic_playlist_name = Some("Departure".into()), true),
+            ("the DJ's question", |gui| gui.app.dj_chooser = Some(Default::default()), true),
+            ("the DJ's question on Now Playing", |gui| {
+                seat(gui, Screen::NowPlaying, FILES_NAV);
+                gui.app.dj_chooser = Some(Default::default());
+            }, true),
+            ("a DJ sheet", |gui| {
+                seat(gui, Screen::Library, DJ_NAV);
+                gui.act(Act::DjRowKey(dj::Row::Batch));
+            }, true),
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Press(dj::quick::QStop::Seeds)));
+            }, true),
+            ("Smart filters", |gui| {
+                gui.app.dj_info = Some(crate::tui::worker::DjServerInfo {
+                    version: Some("6.33.1".into()),
+                    discovery: true,
+                    discovery_ready: Some(true),
+                    libraries: vec!["Music".into()],
+                    mood_filters: true,
+                    auto_dj: Some(1),
+                });
+                moods::open_for_dj(gui, false);
+            }, true),
+            ("the mood filters", |gui| {
+                gui.app.capabilities.mood_filters = true;
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
+            }, true),
+            ("Based on in Discover", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.discover.bar.seeds = Some(Default::default());
+            }, true),
+            ("Based on in Peer recs", |gui| {
+                seat(gui, Screen::Library, PEER_RECS_NAV);
+                gui.peer_recs.bar.seeds = Some(Default::default());
+            }, true),
+            ("the Copies list over Files", |gui| {
+                seat(gui, Screen::Library, FILES_NAV);
+                gui.discover.copies = Some(keep::CopiesUi::default());
+            }, true),
+            ("YouTube's Edit tags", |gui| {
+                seat(gui, Screen::Library, YOUTUBE_NAV);
+                gui.ytdl.draft.tags_open = true;
+            }, true),
+            ("YouTube's Format sheet", |gui| {
+                seat(gui, Screen::Library, YOUTUBE_NAV);
+                gui.ytdl.formats = Some(ytdl::FormatSheet { cursor: 0, job: None });
+            }, true),
+            ("Add torrent's Metadata sheet", |gui| {
+                gui.torrent.sheet = Some(torrent::Sheet::Metadata(torrent::MetaStop::Artist));
+            }, true),
+            ("the servers' form", |gui| {
+                gui.act(Act::SrvAdd);
+            }, true),
+            ("the servers' form on Admin", |gui| {
+                seat(gui, Screen::Admin, FILES_NAV);
+                gui.act(Act::SrvAdd);
+            }, true),
+            ("a server's remove confirm", |gui| gui.servers.confirm = Some(0), true),
+            ("a server's QR", |gui| {
+                gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
+            }, true),
+            ("the server menu", |gui| gui.servers.drop_open = true, false),
+            ("quick config", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Toggle));
+            }, false),
+            ("the quit's gate", |gui| gui.device.quit_gate = true, false),
+            ("Recently played", |gui| gui.dj.recent = Some(0), false),
+            ("First song's list", |gui| {
+                seat(gui, Screen::Library, DJ_NAV);
+                gui.act(Act::DjRowKey(dj::Row::FirstSong));
+            }, false),
+            ("a tile's list", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                let key = (7, "Borrowed Tapes".into(), "Ada".into());
+                let pin = KeepPin::Tile { key, server: "Attic".into() };
+                gui.discover.tile_list = Some(discover::TileList { pin, cursor: None });
+            }, false),
+            ("Discover's taste menu", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.discover.bar.menu = Some(Menu::Window(1));
+            }, false),
+            ("Peer recs' taste menu", |gui| {
+                seat(gui, Screen::Library, PEER_RECS_NAV);
+                gui.peer_recs.bar.menu = Some(Menu::Window(1));
+            }, false),
+            ("a YouTube song's list", |gui| {
+                seat(gui, Screen::Library, YOUTUBE_NAV);
+                gui.act(Act::Yt(ytdl::YtAct::More(0)));
+            }, false),
+            ("Based on with Files the room", |gui| {
+                seat(gui, Screen::Library, DISCOVER_NAV);
+                gui.discover.bar.seeds = Some(Default::default());
+                gui.active = FILES_NAV;
+            }, false),
+            ("the Copies list on Now Playing", |gui| {
+                seat(gui, Screen::NowPlaying, FILES_NAV);
+                gui.discover.copies = Some(keep::CopiesUi::default());
+            }, false),
+            ("the Copies list on Admin", |gui| {
+                seat(gui, Screen::Admin, FILES_NAV);
+                gui.discover.copies = Some(keep::CopiesUi::default());
+            }, false),
+            ("nothing up", |_| {}, false),
+        ];
+        for &(what, up, dims) in cases {
+            let mut gui = six_tools_gui();
+            up(&mut gui);
+            let held = gui.modal_open() || gui.servers.drop_open;
+            assert!(held || what == "nothing up", "{what}: it is up and holds the pointer");
+            assert_eq!(gui.dims_the_window(), dims, "{what}: dims the window");
+        }
+    }
+
+    /// Every modal that clears its room's width on its rows says where its
+    /// window stands in the band (D-S3-4): the mood filters, a DJ sheet, the
+    /// Seeds sheet and the Copies list, whose `keep::open_window` Keep a
+    /// copy and Add from YouTube's window over Files open through too. With
+    /// the queue folded the band, the room's width on the window's rows, is
+    /// the overlay, and `windows_since` gives the narrower window in its
+    /// place; beside the queue no band stands and the window is the overlay.
+    /// A site that registered its band alone would leave a bright stripe of
+    /// blank ground either side of its window under the scrim.
+    #[test]
+    fn every_modal_that_clears_a_band_says_where_its_window_stands_in_it() {
+        use crate::kit::Mark;
+        let _en = crate::setup::tests::in_locale("en");
+        type Up = fn(&mut Gui);
+        let cases: [(&str, Up); 4] = [
+            ("the mood filters", |gui| {
+                gui.app.capabilities.mood_filters = true;
+                gui.active = DISCOVER_NAV;
+                gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
+            }),
+            ("a DJ sheet", |gui| {
+                gui.active = DJ_NAV;
+                gui.act(Act::DjRowKey(dj::Row::Batch));
+            }),
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Press(dj::quick::QStop::Seeds)));
+            }),
+            ("the Copies list", |gui| gui.discover.copies = Some(keep::CopiesUi::default())),
+        ];
+        for (what, up) in cases {
+            for folded in [true, false] {
+                let mut gui = six_tools_gui();
+                gui.queue_open = !folded;
+                up(&mut gui);
+                draw(&mut gui);
+                assert!(gui.dims_the_window(), "{what}: it is up");
+                let overlays = gui.ui.overlays_since(Mark::default()).to_vec();
+                let windows = gui.ui.windows_since(Mark::default());
+                let room = gui.room_rect();
+                let band = overlays.iter().position(|o| o.x == room.x && o.width == room.width);
+                if !folded {
+                    assert_eq!(band, None, "{what}: no band beside the queue: {overlays:?}");
+                    assert_eq!(windows, overlays, "{what}: beside the queue the window is the overlay");
+                    continue;
+                }
+                let at = band.unwrap_or_else(|| panic!("{what}: a band, the room's width: {overlays:?}"));
+                let (band, window) = (overlays[at], windows[at]);
+                assert!(band.x < window.x && window.right() < band.right(), "{what}: {window:?} inside its band {band:?}");
+                assert_eq!((window.y, window.height), (band.y, band.height), "{what}: on the band's rows");
+                let others = |rects: &[Rect]| [&rects[..at], &rects[at + 1..]].concat();
+                assert_eq!(others(&windows), others(&overlays), "{what}: every other overlay is its own window");
+            }
+        }
+    }
+
+    /// Under a modal that dims the window nothing beneath lights or ripens a
+    /// tooltip, on any screen (D-S3-39), in the terminal as in the window
+    /// (Q-S3-5 a). The nav stays at rest under the Playlists room's dialogs,
+    /// Sonic path's menu, the servers' form over Settings and Add torrent's
+    /// sheet, and the top bar's Library tab under the sheet on Now Playing
+    /// and on Admin, a press there each time the modal's; in the window the
+    /// frame's slot is told there is no pointer. Skip words' value, too long
+    /// for its row, registers its tip whether the pointer is on it or not:
+    /// under the sheet and under the servers' form it never ripens, the
+    /// pointer resting on it past the dwell, while the modal's own close
+    /// still ripens its tip. The stash was the Library's and left those
+    /// dialogs out, so the rooms lit under them; and the dwell ripens the
+    /// first tip registered under the pointer, so the room's ripened under
+    /// any modal that left the registries standing.
+    #[test]
+    fn under_a_modal_that_dims_nothing_beneath_lights_or_ripens_a_tip_on_any_screen() {
+        use crate::tui::app::SonicSide;
+        let _en = crate::setup::tests::in_locale("en");
+        type Up = fn(&mut Gui);
+        let lit = |buffer: &ratatui::buffer::Buffer, at: Position| {
+            let cell = &buffer[(at.x, at.y)];
+            cell.fg == th().bright && cell.modifier.contains(Modifier::BOLD)
+        };
+        // Search's row in the nav (x 3–8, row 3 at 100 × 30).
+        let search = Position { x: 4, y: 3 };
+        let dialogs: [(&str, usize, Up); 5] = [
+            ("the Playlists room's name dialog", PLAYLISTS_NAV, |gui| {
+                gui.act(Act::PlNew);
+            }),
+            ("its delete gate", PLAYLISTS_NAV, |gui| gui.playlists.confirm = Some("Road trip".into())),
+            ("Sonic path's menu", SONIC_NAV, |gui| gui.sonic.menu = Some(SonicSide::Start)),
+            ("the servers' form over Settings", SETTINGS_NAV, |gui| {
+                gui.act(Act::SrvAdd);
+            }),
+            ("Add torrent's sheet", TORRENT_NAV, |gui| {
+                gui.torrent.sheet = Some(torrent::Sheet::Metadata(torrent::MetaStop::Artist));
+            }),
+        ];
+        for (what, room, up) in dialogs {
+            let mut gui = six_tools_gui();
+            gui.active = room;
+            gui.ui.pointer = Some(search);
+            let buffer = draw_buffer(&mut gui);
+            assert_eq!(buffer[(3, 3)].symbol(), "S", "{what}: the probe is on Search");
+            assert!(lit(&buffer, search), "{what}: the row lights with nothing up");
+            up(&mut gui);
+            assert!(gui.dims_the_window(), "{what} is up");
+            let buffer = draw_buffer(&mut gui);
+            assert_eq!(buffer[(3, 3)].symbol(), "S", "{what}: the probe is clear of it");
+            assert!(!lit(&buffer, search), "{what}: under it the row does not light");
+            assert!(!matches!(gui.ui.hit(search), Some(Act::Nav(_))), "{what}: a press there is the modal's");
+            assert_eq!(gui.ui.pointer, Some(search), "{what}: the modal gets the pointer back");
+        }
+
+        // The top bar's Library tab, bright under the pointer on any screen
+        // but the Library.
+        let tab = Position { x: 3, y: 0 };
+        for screen in [Screen::NowPlaying, Screen::Admin] {
+            let mut gui = six_tools_gui();
+            gui.act(Act::Screen(screen));
+            assert_eq!(gui.screen, screen);
+            gui.ui.pointer = Some(tab);
+            assert!(lit(&draw_buffer(&mut gui), tab), "{screen:?}: the Library tab lights with nothing up");
+            gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+            gui.act(Act::NowMore);
+            assert!(gui.dims_the_window(), "{screen:?}: the sheet is up");
+            assert!(!lit(&draw_buffer(&mut gui), tab), "{screen:?}: under the sheet it does not");
+            assert_eq!(gui.ui.hit(tab), Some(Act::SheetClose), "{screen:?}: a press there closes the sheet");
+            assert_eq!(gui.ui.pointer, Some(tab), "{screen:?}: the sheet gets the pointer back");
+        }
+
+        // The tip that ripens with the pointer resting at `at`: the frame
+        // drawn, the dwell ticked and aged past the delay.
+        let ripe = |gui: &mut Gui, at: Position| {
+            gui.ui.pointer = Some(at);
+            draw_buffer(gui);
+            gui.ui.dwell_tick();
+            gui.ui.dwell_backdate(crate::kit::TIP_DELAY);
+            let tip = gui.ui.ripe_tooltip().map(|(_, text)| text.to_string());
+            gui.ui.dismiss_tooltip();
+            tip
+        };
+        let modals: [(&str, Up); 2] = [
+            ("the track sheet", |gui| {
+                gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+                gui.act(Act::NowMore);
+            }),
+            ("the servers' form", |gui| {
+                gui.act(Act::SrvAdd);
+            }),
+        ];
+        // The close's tip, its key's tail cut or not with the key hints.
+        let close = t!("path_modal.tip_close").split(" \u{2014} ").next().unwrap_or_default().to_string();
+        for (what, up) in modals {
+            let mut gui = six_tools_gui();
+            gui.active = DJ_NAV;
+            gui.app.dj.keyword_filter = true;
+            gui.app.dj.keywords = (0..12).map(|i| format!("keyword{i}")).collect();
+            draw_buffer(&mut gui);
+            let found = gui.ui.tips.iter().find(|(_, text)| text.starts_with("keyword0 \u{b7} ")).cloned();
+            let (row, words) = found.expect("Skip words' tip, its value cut");
+            // The row's right end, clear of both modals' windows.
+            let on = Position { x: row.right() - 2, y: row.y };
+            assert_eq!(ripe(&mut gui, on), Some(words.clone()), "{what}: with nothing up the row's tip ripens");
+            up(&mut gui);
+            assert!(gui.dims_the_window(), "{what} is up");
+            assert_eq!(ripe(&mut gui, on), None, "{what}: under it the row's tip never ripens");
+            let found = gui.ui.tips.iter().find(|(_, text)| text.starts_with(&close)).cloned();
+            let (x, tip) = found.expect("the modal's close and its tip");
+            let at = Position { x: x.x + 1, y: x.y };
+            assert_eq!(ripe(&mut gui, at), Some(tip), "{what}: its own close ripens its tip");
+        }
+
+        // In the window the frame's slot reads the pointer for egui's paint
+        // of the nav, the room and the queue: none under each of them.
+        #[cfg(feature = "window")]
+        for (what, _, up) in dialogs {
+            let mut gui = middle::tests::frame_gui(3);
+            gui.ui.pointer = Some(search);
+            draw_buffer(&mut gui);
+            let told = |gui: &Gui| gui.middle.mark.as_ref().expect("the frame's slot").pointer;
+            assert!(told(&gui), "{what}: with nothing up the frame is told the pointer");
+            up(&mut gui);
+            draw_buffer(&mut gui);
+            assert!(!told(&gui), "{what}: under it the frame is told none");
+        }
+    }
+
+    /// The sheet's opening closes the server menu (D-S3-37): the strip lies
+    /// dead under every Library modal, and the menu is the strip's popup.
+    /// With the menu open, a right press on a song's row in Files, one on the
+    /// bar's card, a lead's sheet in Peer recs and `m` on Now Playing each
+    /// open the sheet with the menu shut, and it stays shut as the sheet
+    /// closes. In the window the frame's right press does nothing under the
+    /// menu, as before. Left open, the menu stood bright and live beside the
+    /// sheet, a press on it working the menu instead of closing the sheet.
+    #[test]
+    fn the_sheets_opening_closes_the_server_menu() {
+        let _en = crate::setup::tests::in_locale("en");
+        let right = MouseEventKind::Down(MouseButton::Right);
+        let opened = |gui: &Gui, what: &str| {
+            assert!(gui.actions.sheet.is_some(), "{what}: the sheet opened");
+            assert!(!gui.servers.drop_open, "{what}: and the menu closed as it did");
+        };
+
+        // A right press on a song's row in Files.
+        let mut gui = browsing_gui();
+        gui.servers.drop_open = true;
+        let rows = draw(&mut gui);
+        let y = rows.iter().position(|row| row.contains("Night Drive")).expect("the song's row");
+        let x = rows[y].char_indices().position(|(i, _)| rows[y][i..].starts_with("Night Drive")).unwrap();
+        let at = Position { x: x as u16 + 2, y: y as u16 };
+        assert!(gui.ui.hit_context(at).is_some(), "the row's right press, the menu open");
+        pointer_at(&mut gui, right, at.x, at.y);
+        opened(&gui, "a right press on a song's row");
+        gui.act(Act::SheetClose);
+        draw(&mut gui);
+        assert!(!gui.servers.drop_open, "the menu stays shut as the sheet closes");
+
+        // A right press on the bar's card.
+        let mut gui = browsing_gui();
+        gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+        gui.servers.drop_open = true;
+        let buffer = draw_buffer(&mut gui);
+        let area = *buffer.area();
+        let card = Position { x: area.width - 20, y: bar::top(area, false) + 1 };
+        assert_eq!(gui.ui.hit_context(card), Some(Act::NowMore), "the card's right press, the menu open");
+        pointer_at(&mut gui, right, card.x, card.y);
+        opened(&gui, "a right press on the bar's card");
+
+        // A lead's sheet in Peer recs.
+        let (mut gui, _) = peer_room();
+        gui.servers.drop_open = true;
+        actions::open_lead(&mut gui, 0, false);
+        opened(&gui, "a lead's sheet");
+
+        // `m` on Now Playing.
+        let mut gui = browsing_gui();
+        gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+        gui.act(Act::Screen(Screen::NowPlaying));
+        draw(&mut gui);
+        gui.servers.drop_open = true;
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+        opened(&gui, "`m` on Now Playing");
+
+        // In the window the frame claims no right press while the menu is
+        // up, and the cells under it register none: nothing opens.
+        #[cfg(feature = "window")]
+        {
+            let mut gui = middle::tests::frame_gui(3);
+            gui.servers.drop_open = true;
+            draw(&mut gui);
+            assert!(gui.chrome.claims.popup && gui.chrome.claims.context.is_empty(), "{:?}", gui.chrome.claims);
+            let song = Position { x: 30, y: 5 };
+            assert_eq!(gui.ui.hit_context(song), None, "nothing of the cells' under the frame's room");
+            pointer_at(&mut gui, right, song.x, song.y);
+            assert!(gui.actions.sheet.is_none() && gui.servers.drop_open, "the menu stands, and no sheet");
         }
     }
 

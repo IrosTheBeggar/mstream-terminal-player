@@ -2450,6 +2450,7 @@ gui:
     sheet: "↑ ↓ lignes · Entrée choisir · ← → 1-5 noter · 0 effacer · Échap fermer"
     picker: "↑ ↓ lignes · Entrée choisir · Échap retour"
     info: "Échap fermer"
+    info_scroll: "↑ ↓ PgUp PgDn Home End lignes · Échap fermer"
     queue: "↑ ↓ ligne · Entrée lire · < > bouger · d retirer · C vider · m actions · i actuel · Échap retour"
     files_stowed: "↓ choisir une ligne · h retour · f filtrer · Tab file · Space lecture · q quitter"
     search_stowed: "↓ choisir une ligne · h retour · ← → classe · t basculer · / modifier · q quitter"

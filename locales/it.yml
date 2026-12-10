@@ -2450,6 +2450,7 @@ gui:
     sheet: "↑ ↓ righe · Invio scegli · ← → 1-5 valuta · 0 azzera · Esc chiudi"
     picker: "↑ ↓ righe · Invio scegli · Esc indietro"
     info: "Esc chiudi"
+    info_scroll: "↑ ↓ PgUp PgDn Home End scorri · Esc chiudi"
     queue: "↑ ↓ riga · Invio riproduci · < > sposta · d togli · C svuota · m azioni · i attuale · Esc chiudi"
     files_stowed: "↓ scegli una riga · h indietro · f filtra · Tab coda · Space riproduci · q esci"
     search_stowed: "↓ scegli una riga · h indietro · ← → classe · t attiva · / modifica · q esci"
