@@ -162,6 +162,82 @@ fn the_only_library_is_the_top_of_the_browser() {
 }
 
 #[test]
+fn the_connected_line_reads_as_it_did_in_english() {
+    // The e2e legs and the GUI smoke wait for the ping's "connected to";
+    // the line went into the locale (2026-12-10) with English unchanged.
+    let _english = english();
+    for (vpaths, want) in [
+        (&["music"][..], "connected to http://host:3000 (1 library)"),
+        (&["music", "podcasts"][..], "connected to http://host:3000 (2 libraries)"),
+        (&[][..], "connected to http://host:3000 (0 libraries)"),
+    ] {
+        let app = app_with_libraries(vpaths);
+        assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some(want));
+    }
+}
+
+#[test]
+fn the_connected_line_is_in_the_locale_with_its_count_in_the_locales_plural() {
+    // The PR 108 tour's German, Polish, Russian and Japanese: the line
+    // read "connected to … (2 li…" beside the locale's own words.
+    let Some(code) = crate::setup::tests::in_own_process(&["de", "pl", "ru", "ja"]) else { return };
+    let line = |vpaths: &[&str]| app_with_libraries(vpaths).message.map(|m| m.text).unwrap_or_default();
+    let (one, two, five) = (line(&["a"]), line(&["a", "b"]), line(&["a", "b", "c", "d", "e"]));
+    let want: [&str; 3] = match code {
+        "de" => [
+            "verbunden mit http://host:3000 (1 Bibliothek)",
+            "verbunden mit http://host:3000 (2 Bibliotheken)",
+            "verbunden mit http://host:3000 (5 Bibliotheken)",
+        ],
+        "pl" => [
+            "połączono z http://host:3000 (1 biblioteka)",
+            "połączono z http://host:3000 (2 biblioteki)",
+            "połączono z http://host:3000 (5 bibliotek)",
+        ],
+        "ru" => [
+            "подключено к http://host:3000 (1 библиотека)",
+            "подключено к http://host:3000 (2 библиотеки)",
+            "подключено к http://host:3000 (5 библиотек)",
+        ],
+        _ => [
+            "http://host:3000 に接続しました（ライブラリ 1 件）",
+            "http://host:3000 に接続しました（ライブラリ 2 件）",
+            "http://host:3000 に接続しました（ライブラリ 5 件）",
+        ],
+    };
+    assert_eq!([one.as_str(), two.as_str(), five.as_str()], want, "{code}");
+}
+
+#[test]
+fn the_connected_lines_family_has_every_locales_forms() {
+    // Read where the plural rule sends each count: Polish and Russian part
+    // a dozen from twenty-two and twenty-one from eleven, and no locale
+    // but English says the English words.
+    let line = |count: u64, code: &str| {
+        let key = format!("conn.connected_{}", plural_form_in(count, code));
+        rust_i18n::t!(key.as_str(), server = "nas", count = count, locale = code).to_string()
+    };
+    for (count, pl, ru) in [
+        (1, "1 biblioteka", "1 библиотека"),
+        (4, "4 biblioteki", "4 библиотеки"),
+        (12, "12 bibliotek", "12 библиотек"),
+        (21, "21 bibliotek", "21 библиотека"),
+        (22, "22 biblioteki", "22 библиотеки"),
+        (111, "111 bibliotek", "111 библиотек"),
+    ] {
+        assert!(line(count, "pl").ends_with(&format!("({pl})")), "{}", line(count, "pl"));
+        assert!(line(count, "ru").ends_with(&format!("({ru})")), "{}", line(count, "ru"));
+    }
+    for (code, _) in crate::setup::LANGS.iter().skip(1) {
+        for count in [0, 1, 2, 5, 21] {
+            let read = line(count, code);
+            assert!(!read.contains("connected") && !read.contains("librar"), "{code}: {read}");
+            assert!(read.contains("nas") && read.contains(&count.to_string()), "{code}: {read}");
+        }
+    }
+}
+
+#[test]
 fn several_libraries_keep_the_list_of_them_reachable() {
     // With a choice to make, the top-level listing is worth going back to.
     let mut app = app_with_libraries(&["music", "podcasts"]);

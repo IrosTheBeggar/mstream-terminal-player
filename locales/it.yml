@@ -76,6 +76,22 @@ play:
   skipping_why: "Salto una traccia che non si riproduce — %{what}: %{why}"
   skipping: "Salto una traccia che non si riproduce — %{what}"
 
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "connessione a %{server}…"
+  connected_one: "connesso a %{server} (%{count} libreria)"
+  connected_few: "connesso a %{server} (%{count} librerie)"
+  connected_many: "connesso a %{server} (%{count} librerie)"
+  connected_other: "connesso a %{server} (%{count} librerie)"
+  code_gone: "il codice di associazione dell'ultimo server è andato perso — incollalo di nuovo per riconnetterti"
+  need_password: "inserisci una password, o svuota l'utente per un server pubblico"
+  expired: "sessione scaduta — accedi di nuovo"
+  parked: "Connessione a %{server}…"
+  renewing: "Rinnovo dell'accesso a %{server}…"
+  lost: "Connessione persa — in pausa. Riprende quando torni online."
+  back_online: "di nuovo online — riprendo"
+
 login_problem:
   username: "scegli un nome utente"
   password: "scegli una password"

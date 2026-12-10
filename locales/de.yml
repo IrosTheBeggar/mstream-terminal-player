@@ -76,6 +76,22 @@ play:
   skipping_why: "Überspringe einen Titel, der nicht spielt – %{what}: %{why}"
   skipping: "Überspringe einen Titel, der nicht spielt – %{what}"
 
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "verbinde mit %{server}…"
+  connected_one: "verbunden mit %{server} (%{count} Bibliothek)"
+  connected_few: "verbunden mit %{server} (%{count} Bibliotheken)"
+  connected_many: "verbunden mit %{server} (%{count} Bibliotheken)"
+  connected_other: "verbunden mit %{server} (%{count} Bibliotheken)"
+  code_gone: "der Kopplungscode für den letzten Server fehlt — zum Neuverbinden erneut einfügen"
+  need_password: "Passwort eingeben, oder für einen öffentlichen Server den Benutzernamen leeren"
+  expired: "Sitzung abgelaufen — erneut anmelden"
+  parked: "Verbinde mit %{server}…"
+  renewing: "Erneuere den Zugang zu %{server}…"
+  lost: "Verbindung verloren — pausiert. Geht weiter, sobald du wieder online bist."
+  back_online: "wieder online — geht weiter"
+
 login_problem:
   username: "Benutzernamen wählen"
   password: "Passwort wählen"

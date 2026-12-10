@@ -7,6 +7,7 @@
 //! that writes them lives next to it.
 
 use crate::discovery::DiscoveredServer;
+use rust_i18n::t;
 
 use super::{Action, App, Effect, Tab};
 use crate::tui::worker::{ApiCmd, AudioCmd, Event};
@@ -134,9 +135,7 @@ impl App {
                 // Remembered, but the code that reaches it is gone — deleted
                 // credentials, or a config copied without them.
                 self.session.server_id.clear();
-                self.error(
-                    "the pairing code for the last server is gone — paste it again to reconnect",
-                );
+                self.error(t!("conn.code_gone"));
                 return Vec::new();
             };
             self.connecting = true;
@@ -522,7 +521,7 @@ impl App {
                         self.connecting = true;
                         self.connect.submitting = true;
                         self.connect.server = server.base_url.clone();
-                        self.info(format!("connecting to {}…", server.name));
+                        self.info(t!("conn.connecting", server = server.name));
                         return vec![Effect::Api(ApiCmd::Connect {
                             identity: server.base_url.clone(),
                             server: server.base_url,
@@ -542,7 +541,7 @@ impl App {
     fn submit_quick_connect(&mut self) -> Vec<Effect> {
         let code = self.connect.code.trim().to_string();
         if code.is_empty() {
-            self.error("paste a pairing code first");
+            self.error(t!("gui.srv.need_code"));
             return Vec::new();
         }
         // The identity is in the code — the endpoint id, a public key — so
@@ -562,7 +561,7 @@ impl App {
         self.session.tunnel_code = Some(code.clone());
         self.session.server_id = id.clone();
         self.session.peer = None;
-        self.info("dialling the tunnel — this can take a few seconds…");
+        self.info(t!("gui.srv.dialling"));
         self.connect_through(&id, code)
     }
 
@@ -602,7 +601,7 @@ impl App {
         }
 
         if self.connect.password.is_empty() {
-            self.error("enter a password, or clear the username for a public server");
+            self.error(t!("conn.need_password"));
             return Vec::new();
         }
 
@@ -612,10 +611,7 @@ impl App {
             && self.connect.insecure_ack.as_deref() != Some(server.as_str())
         {
             self.connect.insecure_ack = Some(server.clone());
-            self.error(format!(
-                "{server} is plain http — your password would cross the internet \
-                 unencrypted. Enter again to send it anyway."
-            ));
+            self.error(t!("gui.srv.plain_http", server = server));
             return Vec::new();
         }
 
@@ -735,13 +731,9 @@ impl App {
                 // copy for the rest of the track (the integration check of
                 // performance audit #92).
                 let playing_cover = self.fetch_art();
-                let libraries = ping.vpaths.len();
-                self.info(format!(
-                    "connected to {} ({} librar{})",
-                    self.server_display(),
-                    libraries,
-                    if libraries == 1 { "y" } else { "ies" }
-                ));
+                let libraries = ping.vpaths.len() as u64;
+                let key = format!("conn.connected_{}", super::plural_form(libraries));
+                self.info(t!(key.as_str(), server = self.server_display(), count = libraries));
 
                 // A DJ armed on this very server learns what it offers from
                 // this ping until its probe answers (auto-dj contract, 19).
@@ -828,9 +820,9 @@ impl App {
                 match self.tunnel_at(&server).map(|(id, _)| id.to_string()) {
                     Some(id) => {
                         self.session.server_id = id;
-                        self.info("tunnel open — sign in to continue");
+                        self.info(t!("gui.srv.tunnel_signin"));
                     }
-                    None => self.info("this server needs a sign-in"),
+                    None => self.info(t!("gui.srv.sign_in")),
                 }
                 self.connect.server = server;
                 self.connect.stage = ConnectStage::Direct;
@@ -848,7 +840,7 @@ impl App {
                         state.refused = state.ticket.as_ref().map(|t| t.ticket.clone());
                         state.last_ask = None;
                     }
-                    self.info(format!("Renewing access to {what}…"));
+                    self.info(t!("conn.renewing", server = what));
                     return Vec::new();
                 }
                 // An established session went bad. Offer the login form for
@@ -863,7 +855,7 @@ impl App {
                 self.connect.stage = ConnectStage::Direct;
                 self.connect.field = 1;
                 self.session.token = None;
-                self.error("session expired — sign in again");
+                self.error(t!("conn.expired"));
                 Vec::new()
             }
             // The caller matches exactly the four arms above.

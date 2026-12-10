@@ -76,6 +76,22 @@ play:
   skipping_why: "再生できないトラックをスキップします — %{what}: %{why}"
   skipping: "再生できないトラックをスキップします — %{what}"
 
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "%{server} に接続中…"
+  connected_one: "%{server} に接続しました（ライブラリ %{count} 件）"
+  connected_few: "%{server} に接続しました（ライブラリ %{count} 件）"
+  connected_many: "%{server} に接続しました（ライブラリ %{count} 件）"
+  connected_other: "%{server} に接続しました（ライブラリ %{count} 件）"
+  code_gone: "前回のサーバーのペアリングコードが見つかりません — 再接続するには貼り直してください"
+  need_password: "パスワードを入力するか、公開サーバーならユーザー名を空にしてください"
+  expired: "セッションが切れました — 再度サインインしてください"
+  parked: "%{server} に接続中…"
+  renewing: "%{server} へのアクセスを更新中…"
+  lost: "接続が切れました — 一時停止中。オンラインに戻ると再開します。"
+  back_online: "オンラインに戻りました — 再開します"
+
 login_problem:
   username: "ユーザー名を入力してください"
   password: "パスワードを入力してください"

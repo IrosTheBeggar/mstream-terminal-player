@@ -76,6 +76,22 @@ play:
   skipping_why: "Skipping a track that won’t play — %{what}: %{why}"
   skipping: "Skipping a track that won’t play — %{what}"
 
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "connecting to %{server}…"
+  connected_one: "connected to %{server} (%{count} library)"
+  connected_few: "connected to %{server} (%{count} libraries)"
+  connected_many: "connected to %{server} (%{count} libraries)"
+  connected_other: "connected to %{server} (%{count} libraries)"
+  code_gone: "the pairing code for the last server is gone — paste it again to reconnect"
+  need_password: "enter a password, or clear the username for a public server"
+  expired: "session expired — sign in again"
+  parked: "Connecting to %{server}…"
+  renewing: "Renewing access to %{server}…"
+  lost: "Lost the connection — paused. Resumes when you’re back online."
+  back_online: "back online — resuming"
+
 login_problem:
   username: "pick a username"
   password: "pick a password"
