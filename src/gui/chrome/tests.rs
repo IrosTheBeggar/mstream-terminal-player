@@ -3962,6 +3962,64 @@ fn every_window_in_peer_recs_stands_under_its_band_row() {
     }
 }
 
+/// The slot between Peer recs' band row and a window held under it shows
+/// the ground as the scrim leaves it, not the letters the window cuts
+/// (D-S3-7; PeerRecs.dc.html:191-193 draws the slot clean): under the
+/// lead's form, a track's sheet from the bar's card and Song Info over it,
+/// at 100×30 and at the floor, the points from the band row's foot to each
+/// window's top, across the window, are filled in that colour through a
+/// clip of the window's part, under its shadow; and nothing the layer
+/// paints, cut as the panel cuts it, lands on the band row. Left bare, the
+/// slot showed the tops of the room's column heads, which the window cut,
+/// as a dimmed dashed rule right under the bright band.
+#[test]
+fn the_slot_under_the_band_row_shows_the_dimmed_ground_not_cut_letters() {
+    let _en = crate::setup::tests::in_locale("en");
+    let ground = studio::under_scrim(Pal::now().ground);
+    fn from_the_card(gui: &mut Gui) {
+        let metadata = TrackMetadata { title: Some("Glass Hours".into()), duration: Some(232.0), ..TrackMetadata::default() };
+        gui.app.now_playing = Some(Track { filepath: "music/glass.flac".into(), metadata });
+        gui.act(Act::NowMore);
+    }
+    type Up = fn(&mut Gui);
+    let windows: [(&str, Up); 3] = [
+        ("the lead's form", |gui| crate::gui::actions::open_lead(gui, 0, false)),
+        ("the card's sheet", from_the_card),
+        ("Song Info over it", |gui| {
+            from_the_card(gui);
+            gui.actions.info = true;
+        }),
+    ];
+    for h in [30, 24] {
+        let stage = Stage::sized(100, h, 1.0);
+        let screen = stage.cells.points;
+        for (what, up) in windows {
+            let what = format!("{what} at 100×{h}");
+            let mut gui = band_gui();
+            up(&mut gui);
+            draw_at(&mut gui, 100, h);
+            let (row, true) = gui.peer_recs.band_row.unwrap_or_else(|| panic!("{what}: no band row")) else { panic!("{what}: the band stands") };
+            let band = stage.cells.hole(row);
+            let geom = gui.actions.laid.as_ref().expect("the sheet's slot").geom.clone();
+            let _ = stage.pass(&gui, Vec::new());
+            let (_, full) = stage.shot(&gui, Vec::new(), false);
+            for window in [Some(geom.sheet), geom.layer].into_iter().flatten() {
+                let slot = egui::Rect::from_min_max(egui::pos2(window.frame.min.x, band.max.y), egui::pos2(window.frame.max.x, window.frame.min.y));
+                let part = window.part(screen);
+                let at = |is: &dyn Fn(&egui::epaint::RectShape) -> bool| {
+                    full.shapes.iter().position(|clipped| clipped.clip_rect == part && matches!(&clipped.shape, egui::Shape::Rect(r) if is(r)))
+                };
+                let fill = at(&|r| r.fill == ground && r.rect == slot).unwrap_or_else(|| panic!("{what}: the slot {slot:?} under {band:?} filled"));
+                let shadow = at(&|r| r.blur_width > 0.0 && r.rect == window.frame.translate(egui::vec2(0.0, 10.0))).expect("the window's shadow");
+                assert!(fill < shadow, "{what}: the fill under the window's shadow");
+            }
+            for painted in layer_paint(&stage, &gui) {
+                assert!(!painted.intersect(band).is_positive(), "{what}: {painted:?} on the band row {band:?}");
+            }
+        }
+    }
+}
+
 /// Under a layer the sheet rests (D-S3-11, B5): under the picker and under
 /// Song Info, the pointer on one of the sheet's rows beside the layer,
 /// nothing of the sheet is raised and the pass lists none of its controls,
