@@ -876,17 +876,6 @@ pub(crate) fn dims(gui: &Gui) -> bool {
     up(gui) && gui.peer_recs.bar.seeds.is_some()
 }
 
-/// The room moves on a clock of its own only while a stowed ← →'s debounce runs (R8): the tick
-/// ends it 250 ms after the last step and may then draw the tab's kept answer, or take `↻
-/// asking…` down where no ask can go, with nothing sent that would answer. Everything else the
-/// room shows comes with news the pass draws for: a key or a press, an answer, an ask its poll
-/// sends, a clip's report that moves its band ([`clip_face`]), and what the frame changed after
-/// it drew the room ([`frame_tick`]). The clip's bar is the engine's report: drawing a frame
-/// between two reports moves nothing.
-pub(crate) fn moving(gui: &Gui) -> bool {
-    up(gui) && gui.app.peer_recs_debouncing()
-}
-
 /// What the room shows of its clip, at any one time: whether a clip lives (the tips line's), and
 /// the band's facts with the clip's place as its bar shows it, which the grid's and the sheet's
 /// slots follow. The engine reports a live clip every tick (120 ms), paused too, and its bar

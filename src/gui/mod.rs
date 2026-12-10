@@ -3537,8 +3537,12 @@ where
     let ch = &ctx.channels;
     tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
     ctx.saver.tick(&gui.app);
+    // A stowed ← →'s debounce that this tick ends is news though nothing
+    // goes out: it may draw the tab's kept answer, or take `↻ asking…`
+    // down where no ask can go (R8).
+    let debouncing = gui.app.peer_recs_debouncing();
     let ticked = gui.app.tick();
-    ctx.dirty |= !ticked.is_empty();
+    ctx.dirty |= !ticked.is_empty() || (debouncing && !gui.app.peer_recs_debouncing());
     gui.pend(ticked);
     if saving {
         gui.flush_prefs();
@@ -3898,11 +3902,11 @@ fn next_wait(gui: &Gui) -> Duration {
 /// The Admin and MP3 Player screens and the Discover room do per-frame
 /// work inside their render (the server log's tail, the port watch, the
 /// copies' poll beat), so while one is up every pass draws, as before. The
-/// Peer recs room only while a tab step's debounce runs (`peer_recs::moving`):
-/// its clip's bar moves with the engine's reports, which are news when they
-/// move it, and what its frame tick changes owes the next frame. A quit
-/// that waits for a sync's next save draws every pass: its footer counts
-/// the seconds (mp3-player-screen contract, clause 57).
+/// Peer recs room never: its clip's bar moves with the engine's reports,
+/// which are news when they move it, what its frame tick changes owes the
+/// next frame, and the pass that ends a tab step's debounce draws
+/// ([`frame`]). A quit that waits for a sync's next save draws every pass:
+/// its footer counts the seconds (mp3-player-screen contract, clause 57).
 fn moving(gui: &mut Gui) -> bool {
     gui.hot
         || gui.app.drawing_audio()
@@ -3910,7 +3914,6 @@ fn moving(gui: &mut Gui) -> bool {
         || stats::stale(gui)
         || matches!(gui.screen, Screen::Admin | Screen::Device)
         || (gui.screen == Screen::Library && (gui.active == DISCOVER_NAV || keep_doors::window_open(gui)))
-        || peer_recs::moving(gui)
         || device::quit_waiting(gui)
 }
 
@@ -8635,16 +8638,15 @@ mod tests {
         assert_eq!(gui.app.peer_recs.watch, PeerRecsWatch::Away, "the visit ended");
     }
 
-    /// The Peer recs room keeps frames coming of its own (`moving`) only
-    /// while a stowed ← →'s debounce runs (R8): its end may draw the tab's
-    /// kept answer, or take `↻ asking…` down, with nothing sent that would
-    /// answer. Up and at rest, with a clip sounding or paused, under the
-    /// sheet, the loop rests between news: the clip's reports are news when
-    /// they move what the room shows. While every pass drew for the room,
-    /// the window presented about twelve frames a second with nothing on
-    /// screen changing.
+    /// The Peer recs room keeps no frames coming of its own (`moving`): up
+    /// and at rest, while a stowed ← →'s debounce runs, with a clip sounding
+    /// or paused, under the sheet, the loop rests between news. The clip's
+    /// reports are news when they move what the room shows, and the pass
+    /// that ends the debounce draws (the gated pass's test below). While
+    /// every pass drew for the room, the window presented about twelve
+    /// frames a second with nothing on screen changing.
     #[test]
-    fn the_room_draws_on_its_own_only_while_a_tab_steps_debounce_runs() {
+    fn the_room_never_draws_on_its_own() {
         use crate::api::peer_recs_door::PeerRecsCmd;
         let _en = peer_recs::kit::english();
         let mut gui = peer_recs::kit::peer_gui();
@@ -8662,9 +8664,9 @@ mod tests {
         assert!(!moving(&mut gui), "All's twelve leads at rest");
         peer_recs::kit::key(&mut gui, KeyCode::Right);
         assert!(gui.app.peer_recs_asking(), "Basement Hi-Fi has no kept answer: its ask is due");
-        assert!(moving(&mut gui), "the debounce runs");
+        assert!(gui.app.peer_recs_debouncing());
         draw(&mut gui);
-        assert!(moving(&mut gui), "every pass, until it ends");
+        assert!(!moving(&mut gui), "the debounce runs, and nothing on screen moves while it does");
         let effects = gui.app.tick_at(Instant::now() + Duration::from_secs(1));
         let asked = peer_recs::kit::door(&effects).iter().any(|cmd| matches!(cmd, PeerRecsCmd::Taste { .. }));
         assert!(asked, "its end asks: {effects:?}");
@@ -8716,12 +8718,13 @@ mod tests {
         ctx.gate = true;
         let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
         let report = |phase, position| Event::Aside(Some(AsideStatus { ticket, phase, position, duration: 30.0 }));
-        // One pass with `events` in from the audio thread: the band's row
-        // when it drew.
+        // One pass with `events` in from the audio thread, its second's
+        // redraw kept off: the band's row when it drew.
         let mut pass = |gui: &mut Gui, events: Vec<Event>| {
             for event in events {
                 ctx.channels.event_tx.send(event).unwrap();
             }
+            ctx.drawn = Instant::now();
             let before = ctx.drawn;
             frame(&mut terminal, gui, &mut ctx, &mut NoHost).unwrap();
             gui.pending.clear();
@@ -8747,6 +8750,57 @@ mod tests {
         let row = pass(&mut gui, vec![report(AsidePhase::Playing, 13.74)]).expect("the legacy console: a percent");
         assert!(row.contains("46%"), "drawn: {row}");
         assert_eq!(pass(&mut gui, vec![report(AsidePhase::Playing, 13.75)]), None, "still 46%");
+    }
+
+    /// The gated pass whose tick ends a stowed ← →'s debounce (R8) draws,
+    /// though nothing goes out: where no ask can go, as while the index
+    /// scan is pending, the end takes `↻ asking…` down with no answer to
+    /// come, and a pass drawing only on news left it up until the next
+    /// news or the second's redraw. The passes before it, while the
+    /// debounce runs, draw nothing.
+    #[test]
+    fn the_gated_pass_a_tab_steps_debounce_ends_in_draws() {
+        use crate::tui::app::taste::TasteLatch;
+        crate::kit::theme::pin_modern_terminal();
+        let _en = peer_recs::kit::english();
+        let mut gui = peer_recs::kit::admin_room();
+        let mut ctx = quiet_ctx(&gui);
+        ctx.gate = true;
+        let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
+        // One pass, with `news` from a key the loop would have read, its
+        // second's redraw kept off: whether it drew, and the screen's text.
+        let mut pass = |gui: &mut Gui, news: bool| {
+            ctx.dirty |= news;
+            ctx.drawn = Instant::now();
+            let before = ctx.drawn;
+            frame(&mut terminal, gui, &mut ctx, &mut NoHost).unwrap();
+            gui.pending.clear();
+            let buffer = terminal.backend().0.buffer();
+            let text: String = buffer.content.iter().map(|cell| cell.symbol()).collect();
+            (ctx.drawn != before, text)
+        };
+        for _ in 0..3 {
+            if !pass(&mut gui, false).0 {
+                break;
+            }
+        }
+        assert!(!pass(&mut gui, false).0, "at rest");
+        gui.app.peer_recs.taste.latch = TasteLatch::ScanPending;
+        peer_recs::kit::key(&mut gui, KeyCode::Right);
+        assert!(gui.app.peer_recs_debouncing(), "the step's debounce runs");
+        gui.pending.clear();
+        // Its end held off the clock, however slow the passes, then brought
+        // due.
+        let far = Instant::now() + Duration::from_secs(3600);
+        gui.app.peer_recs_debounce_due_at(far);
+        let (drew, asking) = pass(&mut gui, true);
+        assert!(drew && asking.contains("asking"), "the step drawn, asking: {asking}");
+        assert!(!pass(&mut gui, false).0, "the debounce runs: nothing on screen moves");
+        gui.app.peer_recs_debounce_due_at(Instant::now());
+        let (drew, after) = pass(&mut gui, false);
+        assert!(!gui.app.peer_recs_debouncing() && !gui.app.peer_recs_asking(), "ended, and no ask could go");
+        assert!(drew, "the pass that ended it draws");
+        assert!(!after.contains("asking"), "the asking taken down: {after}");
     }
 
     /// What the Peer recs room's frame tick changes after the frame drew it

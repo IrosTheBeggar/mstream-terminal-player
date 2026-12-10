@@ -345,6 +345,16 @@ impl App {
         self.peer_recs.open && self.peer_recs.select_due.is_some()
     }
 
+    /// A running debounce made due at `due`, for a test of the passes on
+    /// the real clock: held off however slow they are, then brought due
+    /// with no sleep.
+    #[cfg(test)]
+    pub(crate) fn peer_recs_debounce_due_at(&mut self, due: Instant) {
+        if self.peer_recs.select_due.is_some() {
+            self.peer_recs.select_due = Some(due);
+        }
+    }
+
     /// The window the header's list shows, as Discover's (D15).
     pub fn peer_recs_window_shown(&self) -> Option<u32> {
         self.peer_recs.taste.shown_window()
