@@ -6,7 +6,7 @@
 | **Server API** | `POST /api/v1/db/rate-song {filepath, rating}` — `rating` 0–10 or `null` to clear; 404 for a path the library does not hold · `POST /api/v1/playlist/add-song {playlist, song}` — appends the vpath-relative path, **creating the playlist when it does not exist** · `GET /api/v1/playlist/getall` → `[{name}]` sorted, case-insensitive · `POST /api/v1/db/metadata {filepath}` → the full block for one track · `GET /api/v1/db/rated` → the user's rated tracks (a browse list, not ported here) · `GET /api/v1/lyrics?path=` (not ported here). **Off the federation allowlist**: rate-song, every playlist route, lyrics — a peer's track has no rating, no playlist and no words to open. |
 | **Already in this repo** | The queue's verbs and their meanings are the multi-server contract's clauses 30–34 (Play now, Add next, Add to end, Play from here, Add all, Remove, Reorder, Clear, shuffle and repeat, what starts an empty queue, the panel's head); `Queue::{insert_next, move_row, remove, clear, replace}` and the App's `queue_selected_next`, `remove_queue_row`, `move_queue_row`, `jump_to_playing`, `play_index`; the TUI's keys `N` `P` `d` `C` `<` `>` `i`; the GUI's hover verbs `[▸] [»] [+]` on every track row (`draw_pane_rows`) and the queue panel (`src/gui/queue.rs`: rows three tall with covers, a click plays, a hover `[x]` removes, the DJ badge, the count with the total length); `TrackMetadata` carrying `rating`, `bpm`, `musical_key`, `has_lyrics`, `format`, `bitrate`, `sample_rate`, `bit_depth`, `channels`, `file_size`, `genres`, `track_total`, `disc_total`; the client's `metadata`, `playlists`, `playlist_new`; the playlists room's name dialog. **Missing**: any per-track sheet, a `rate-song` and an `add-song` client call, reorder in the GUI (a grip, or keys), a Clear verb in the panel, keyboard reach into the panel, Song info, a way to open the sheet from the playing track. |
 | **Target surface** | the GUI player — every track row (Files, the albums' tracks, the library rooms, Search, Playlists), the queue panel's rows, and the bar's playing card; the App gains the rating and add-to-playlist plumbing the TUI shares |
-| **Status** | contract extracted 2026-09-21 and **implemented the same day** — the shared half in `src/tui/app/track.rs` (rating, add to playlist, the block, playlist names), the GUI's in `src/gui/actions.rs` (the sheet, the picker, Song Info, the queue's grip, clear and keys); **checked on the rig the same day** (`smoke/gui/scenario_actions.py`: the sheet from a row's verb, a four-star rating the server kept, Song Info, a playlist created by the add and listed in its room, the header's clear); **the lead form** for the Peer recs room's network leads 2026-11-20 (entry point 5, clauses 23–31) |
+| **Status** | contract extracted 2026-09-21 and **implemented the same day** — the shared half in `src/tui/app/track.rs` (rating, add to playlist, the block, playlist names), the GUI's in `src/gui/actions.rs` (the sheet, the picker, Song Info, the queue's grip, clear and keys); **checked on the rig the same day** (`smoke/gui/scenario_actions.py`: the sheet from a row's verb, a four-star rating the server kept, Song Info, a playlist created by the add and listed in its room, the header's clear); **the lead form** for the Peer recs room's network leads 2026-11-20 (entry point 5, clauses 23–31); **in the desktop window drawn by egui** 2026-12-09 (`src/gui/actions/egui_view.rs`: the sheet, its lead form, the picker, Song Info and Open elsewhere's list, over the whole window's scrim; library-shell.md clauses 18–28) |
 
 ## Intent
 
@@ -38,8 +38,9 @@ something you can only watch.
 
 Sheet closed → **the sheet** over the room, for one track → an action
 runs and the sheet closes, or Esc closes it. From the sheet: **Add to
-playlist** opens the picker (choose one, or New playlist through the name
-dialog) → adds → says so; **Song info** opens the info modal → Esc; the
+playlist** opens the picker (choose one, or New playlist, typed into the
+picker's own name field) → adds → says so; **Song info** opens the info
+modal → Esc; the
 **rating** changes in place, at once, and reverts if the server refuses.
 The queue: a click on a row plays it (as today); a click also hands the
 panel the keys until a click lands elsewhere; a press on a row's grip
@@ -100,7 +101,25 @@ drags it; `clear` empties the queue and ends playback.
 9. **Esc closes**; a click outside closes; the sheet owns the keyboard
    while it is up (the kit's modal law). Since 2026-11-20 the room
    beneath it is also inert in every room — drawn without the pointer,
-   its hover and tooltips asleep — as that law says.
+   its hover and tooltips asleep — as that law says. Since 2026-12-09 so
+   is whichever screen it stands over, and the tooltips registered
+   beneath are dropped (library-shell.md clause 19). Opening it closes
+   the server menu, whichever way it opens (2026-12-09).
+
+   *This surface, in the desktop window:* egui draws the sheet over the
+   whole window's scrim (library-shell.md clauses 18–23), on whichever
+   screen it opens: 528 points wide, its head 56 points with the cover
+   and the title, byline and spec beside it, its badge row 20 points and
+   its rows 28, centred on the window. A press anywhere off it closes it,
+   on the strip and the bar too, with the hand; its own frame takes a
+   press and does nothing; the close on the title's row is the kit's
+   cross. The keyboard's cursor is the raised fill and the accent's ring,
+   the pointer's row the raised fill, both in the semibold; Remove from
+   queue is in the text colour at rest and red only while the pointer is
+   on it (the owner's ruling 5 of 2026-12-01). The head's rows stand
+   whether or not their words do, and the words' place follows the cover
+   the track names, so nothing moves as the full block lands or the
+   picture decodes.
 
 ### Rating
 
@@ -117,20 +136,44 @@ drags it; `clear` empties the queue and ends playback.
     since gone out, in which case the newer one stands (the record's
     latest-tap-wins).
 
+    *This surface, in the desktop window:* the stars are the kit's, 11
+    points apart, lit whole or by half in the gold, the rest a dim
+    outline, the rating's words 8 points after them ("Rate", dim, while
+    there is none). The star under the pointer keeps its share of fill
+    and turns to the text colour, with the hand and the tooltip "Rate",
+    the word alone (library-shell.md clause 21).
+
 ### Add to playlist
 
 12. **The picker** is a kit modal listing the track's server's playlists
     (`getall`), **New playlist** leading it; empty reads "No playlists yet
-    — New playlist creates one". Choosing one adds the track and says
-    "Added to {name}"; New playlist opens the playlists contract's name
-    dialog and then adds — the add route creates the playlist, so there
-    is no separate create. Esc leaves without adding.
+    — New playlist creates one". Choosing one adds the track, says
+    "Added to {name}" and closes the sheet. **New playlist** turns the
+    picker into a name field with Create beside it, and a hint under them
+    of what Enter adds; Enter or Create adds the track to the name typed —
+    the add route creates the playlist, so there is no separate create —
+    and a blank name does nothing. Esc goes back to the list. On the list
+    Esc leaves without adding, back to the sheet, and so does a press off
+    the picker. Where the names outgrow the picker the wheel and a scroll
+    bar move them, and ↑ ↓ keep the cursor in sight (2026-12-09).
 13. **A failure is one sentence**: "Couldn't add to the playlist." — the
     playlists contract's habit is followed where the server said
     something: `Couldn't add to the playlist — <the server's words>`.
 14. **The playlists room learns of a new playlist** without a restart:
     the room's list refreshes after an add that named a playlist it did
     not know.
+
+    *This surface, in the desktop window:* the picker is egui's, over
+    the sheet, which rests beneath it, unlit, its ring on Add to playlist
+    (library-shell.md clauses 23–24): 416 points wide, "Add to playlist",
+    New playlist in the accent behind its plus, then the names on 28-point
+    rows, each cut with an ellipsis, a thumb at their right while they
+    outgrow it. Listing, a failure or none yet stand dim under New
+    playlist, on a second row where they wrap. New playlist's form keeps
+    its keys in sight: the song's title in the hint is cut with an
+    ellipsis to the room the rest leaves, where the cells' hint runs out
+    of the frame. Its field's caret is where the input method floats its
+    words.
 
 ### Song info
 
@@ -143,6 +186,21 @@ drags it; `clear` empties the queue and ends playback.
 16. **The path is shown, not copied**: the record's copy button has no
     terminal equivalent this surface promises (OSC 52 is a later kit
     question); the path is plain text the terminal can select.
+
+    **Where the facts outgrow the frame they scroll**, in either face
+    (2026-12-09): ↑ ↓ a fact, PgUp and PgDn a frame's worth, Home and End
+    to their ends, the wheel, and a scroll bar at their right; Esc and
+    Enter still close. Before, the facts that did not fit were left out,
+    the path first.
+
+    *This surface, in the desktop window:* Song Info is egui's, over the
+    sheet, which rests beneath it, unlit, its ring on Song info
+    (library-shell.md clauses 23 and 25): 560 points wide, a fact a row of
+    18 points, the labels in the small capitals in a column as wide as the
+    widest label of all the song's facts, so no value moves as they
+    scroll; the rating the kit's stars, which only show it; the path in
+    the monospace, cut from its start so its file name shows, where the
+    cells cut its end.
 
 ### The queue panel
 
@@ -227,9 +285,10 @@ these clauses serve.
     the marks' `◷ waiting`, `✓ kept`, `! failed` and the rest — from one
     lookup when the sheet opens and a poll every 1.5 s while it is open
     and the job is live; it is not drawn while Open elsewhere's list
-    hangs. A live job takes no second press; after kept the row is
-    inert; after failed, stopped, cancelled or refused, Enter starts
-    again. Closing the sheet leaves the job running.
+    hangs, in the desktop window too. A live job takes no second press;
+    after kept the row is inert; after failed, stopped, cancelled or
+    refused, Enter starts again. Closing the sheet leaves the job
+    running.
 30. **Copy title** copies `Artist - Title` (the title alone when there
     is no artist), closes the sheet and leaves the note `Copied`, or
     `Couldn't copy` when nothing took it — both dim.
@@ -238,6 +297,20 @@ these clauses serve.
     picker and Song info. The room's own keys do nothing while the sheet
     is up; its Preview row is the clip's control. The tips are the
     Discover room's sheet tips.
+
+    *This surface, in the desktop window:* the lead form is egui's, in
+    the sheet's look with no cover and no stars (library-shell.md clause
+    22). Its badge row cuts a long peer label with an ellipsis so that
+    "online" still stands. Preview's glyph is the kit's mark in a
+    10-point box: the pause mark or the play mark in the accent, the play
+    mark dim with no preview, a gold ring while it resolves. Get it's job
+    word stands at the row's end in its mark's tone, and the plug-in's
+    title after Get it is dim and regular on the cursor too, where the
+    cells set it in the cursor's style. The form stands 4 points under
+    the room's band row, whether the band or the verbs line is on it, and
+    16 clear of the window's foot; where its rows do not all fit there,
+    they show round the keyboard's cursor (peer-recommendations.md
+    §1.9.2).
 
 ## Wording
 
@@ -280,7 +353,8 @@ these clauses serve.
 |---|---|
 | Long-press → bottom sheet | `[⋯]` as the fourth hover verb, `m`, and a right click; a kit modal (the torrent chooser's shape) with the header block, the badge row, and one row per action; Esc or a click outside closes |
 | The rating badge + dialog | The badge row's `★★★½☆` with clicks on the stars, `←`/`→`/`0`; the App's `rate_track(origin, filepath, rating)` writes through `client_for(reach)` and patches every copy of the track (the queue's rows, the panes' rows, the playing track); `Event::Rated { origin, filepath, rating, ok }` reverts on `!ok` when no newer rating is pending |
-| The playlist picker sheet + name dialog | A kit modal list from `ApiCmd::Playlists { reach }`; New playlist reuses `playlists.rs`'s dialog; `ApiCmd::AddToPlaylist { reach, playlist, song }` → `Event::AddedToPlaylist { playlist, ok, why }`; the playlists room refreshes on a created name |
+| The playlist picker sheet + name dialog | A kit modal list from `ApiCmd::Playlists { reach }`; New playlist turns it into its own name field and Create (the picker's `naming`), not the playlists room's dialog; `ApiCmd::AddToPlaylist { reach, playlist, song }` → `Event::AddedToPlaylist { playlist, ok, why }`; the playlists room refreshes on a created name |
+| The desktop window | The sheet and its layers drawn by egui from the views the cells draw from (`actions::view`, `keep::links_view`): `actions::egui_view` (the sheet, the lead form, the picker, Song Info) and `actions::egui_view::links` (Open elsewhere's list), from `actions::sheet_slot` in the cells' draw order (library-shell.md's translation notes) |
 | Song Info screen | A kit modal of label–value rows from the track's block, refreshed by `ApiCmd::TrackInfo { reach, filepath }` |
 | The queue row's grip and swipe | A hover `≡` on the row's first line and `[⋯]` beside it; the grip's press arms a row drag the event loop feeds (press, drag, release) — `move_row` on every crossing; the swipe's Info/Remove are the sheet's |
 | The queue header's Clear / Download all | `clear` as a dim text button beside QUEUE; Download all absent |
@@ -295,7 +369,7 @@ The `[⋯]` on a Files row, an album's row, a queue row and the playing
 card opens the sheet naming that track; the actions send the App's
 verbs; Add to playlist is absent for a peer's track and present for the
 own server's; the picker lists the playlists, New playlist adds through
-the dialog, a created name reaches the room; a star sets, the current
+its field, a created name reaches the room; a star sets, the current
 star clears, a refusal reverts, a newer rating survives an older
 refusal; Song info lists only the facts present; the grip drag moves a
 row and keeps the playing row; the keys move, remove, clear and play
@@ -393,3 +467,49 @@ while the queue has focus and stop when a browse click takes it back;
   keeps a cell from it and gives way, its length first (multi-server.md,
   clause 34 and its log of the same day); it had been written over
   `clear` in German, Polish and Russian.
+- **2026-12-09, later — The sheet, its layers and the lead form drawn by
+  egui in the window** (clauses 1–16 and 23–31; library-shell.md clauses
+  18–28, the "Library Screen in egui" canvas's TrackSheet, SheetLayers
+  and PeerRecs boards). In the desktop window the sheet, the picker, Song
+  Info, Open elsewhere's list and the lead form are egui's, over a scrim
+  that dims the whole window, on whichever screen the sheet opens, Now
+  Playing's and Admin's too (the owner's answer of 2026-12-09 to the
+  Library's modal layer plan, its Q-S3-4). It carries out the owner's
+  rulings of 2026-12-01 on the sheet: the whole window dims under it (2);
+  a press off the picker or Song Info closes it alone, back to the sheet
+  (3, 4); Remove from queue is red only under the pointer (5); the
+  close's and the stars' tooltips are words alone (7).
+  - **Clause 12 corrected, in both faces.** It said New playlist opens
+    the playlists contract's name dialog, but the picker turns into a name
+    field of its own, with a Create button beside it since 2026-09-26:
+    the clause now says so, and that Esc goes back to the list.
+  - **Fixed on the way, in both faces.** Opening the sheet closes the
+    server menu (clause 9): it stood open under the sheet, a popup of the
+    strip's while the strip lay dead. Song Info and the picker scroll
+    where they outgrow their frame (clauses 12 and 16; the owner's answer
+    to the plan's Q-S3-7): Song Info left the facts out that did not fit,
+    the path first, and the picker's names past its frame were reached by
+    the keys alone. A press off Open elsewhere's list folds it, the sheet
+    staying (discovery-page.md clause 140): before, the press worked the
+    sheet's row beside it.
+  - **Where the two faces part**: rows of 28 points; the head's words
+    kept at their place while the cover decodes, where the cells move them
+    as it lands; the stars as shapes, the one under the pointer in the
+    text colour; Remove from queue red at rest in cells; Get it's plug-in
+    dim and regular on the cursor in the window, in the cursor's style in
+    cells; the lead form held under the band's row in the window and
+    centred in cells; Song Info's path cut from its start in the window,
+    at its end in cells; the picker's hint cut to keep its keys in the
+    window, run out of the frame in cells; how many rows, names and facts
+    stand on view.
+  - **Left for the owner, drawn as the code behaves**: clause 2's empty
+    cover slot and clause 15's head (the cover, `album · year`, Track N
+    of M), which neither the code nor the boards draw; Song Info's
+    rating, read from the track's block where the badge row reads the
+    player's own copy, so the two differ after a star's press until the
+    full block lands; the picker's hint naming the row's title where the
+    head names the full block's; the key, a figure on the badge row and a
+    word in Song Info; → on Open elsewhere… with its list hanging asking
+    for the links again; Create with a blank name doing nothing, and
+    saying nothing; a press on a row leaving the keyboard's cursor where
+    it was.

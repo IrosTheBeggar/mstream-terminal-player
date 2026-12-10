@@ -497,7 +497,15 @@ not.
     hang over it. A GUI modal that dims the window (library-shell.md
     clause 18) also lays the chrome's scrim over the whole window, the
     stood-down region with it, where a room's own modal lays its scrim
-    over the room alone (clause 35). Under a
+    over the room alone (clause 35). The GUI's track sheet is no cells
+    overlay in the window (2026-12-09): egui draws it on the chrome's
+    layer (library-shell.md clause 20), so the region stays drawn under
+    its scrim, room and log alike, and hears none of the pointer while it
+    stands. The GUI's other modals (the servers', the DJ's question, Add
+    torrent's chooser) are still cells overlays: under them the region
+    stands down as before, and the scrim dims the blank room. The bar
+    card's right press opens no sheet while one of the room's own modals
+    is up, which takes every press below the strip. Under a
     room's modal the log neither lights nor shows the hand, takes no
     press, click or wheel, and a press on it hands it nothing; a drag held
     on its rows or its thumb when the modal came up goes on to its
@@ -951,3 +959,17 @@ from every locale. The rooms' own strings (`admin.*`, `usr.*`, `bak.*`,
   the bar beside it undimmed and still lit where the pointer rests
   (transport-bar.md's open question 13); a GUI modal's lies over the
   whole window.
+- **2026-12-09, later — The GUI's sheet drawn by egui over the region
+  (clause 36; library-shell.md clauses 20 and 28).** In the desktop window
+  the playing track's sheet, from the bar card's right press, is the
+  Library's egui sheet (the owner's answer of 2026-12-09 to the Library's
+  modal layer plan, its Q-S3-4). It is no overlay of the cells', so the
+  region no longer stands down under it: the room and the log stay drawn
+  under its scrim, quiet, hearing none of the pointer, where under the
+  cells' sheet the room went blank. Under the GUI's other modals, still
+  cells overlays, the region stands down as before, and the scrim dims
+  the blank room: the two differ by what draws the modal. The bar card's
+  right press opens no sheet while one of a room's own modals is up, so
+  the two scrims never lie over the room at once; that held already, the
+  room's modal taking every press below the strip, and asked for no
+  change.

@@ -1037,9 +1037,18 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
       buttons the panel's width, the first the primary; and `Recently
       played` as a select chip, its words in the accent's semibold while its
       list is down.
-    - **That list** stays the cells'. It hangs under the chip, or higher,
-      over the openers, where it would show neither all its songs nor five
-      of them above the bar, and its catcher takes every press meanwhile.
+    - **That list** is egui's too (2026-12-09; library-shell.md clause
+      27): the kit's hung list, hung from the chip on the queue's column,
+      28-point songs, the title in the text colour and the artist dim, the
+      keyboard's song in the accent's fill, the pointer's raised with the
+      hand. It hangs from the chip's foot, or higher, over the openers,
+      where it would show neither all its songs nor five of them above
+      the bar, as the cells' does. A press on a song picks it, and a press
+      anywhere off it, the chip among it, closes it. It lays no scrim: the
+      window beneath stands at rest, undimmed and dead, and no tooltip of
+      it ripens. Where it holds fewer songs than it has, the kit's thumb
+      shows where they stand; the keys and the wheel walk the cursor. The
+      First song question's own Recently played list stays the cells'.
     - **The nav's `•`** (entry point 2) is an LED in the ok green, and the
       frame rests with the Library under the DJ's layers (clause 58).
 
@@ -2587,3 +2596,19 @@ where this player differs, the build settled it so:
   either face (his answer to its Q-S3-5): the rest the 2026-11-28 entry
   gave the Library holds on every screen under them, and the tooltips
   registered beneath are dropped before they draw.
+- **2026-12-09, later — The empty queue's Recently played list drawn by
+  egui** (clause 68; library-shell.md clause 27, the "Library Screen in
+  egui" canvas's Queue board). In the desktop window the list is the
+  kit's hung list, hung from the chip the same pass drew, so the
+  2026-12-03 entry's "the cells' until the plan's third slice" is over;
+  it still rises over the openers near the bar (D19). It lays no scrim
+  (the owner's answer of 2026-12-09 to the Library's modal layer plan,
+  its Q-S3-3), and a press off it closes it, as before. Settled in the
+  build: a song is known by its place on view and in the list, so a
+  press where the wheel has moved another song since takes nothing;
+  the kit's thumb shows where the songs on view stand, and takes no
+  press; and the tooltips registered beneath are dropped while egui draws
+  it, as under a modal, where under the cells' list one can still ripen.
+  Left as it is: the list opens with its cursor where the pointer lit it,
+  and the wheel steps that cursor wherever the pointer is. The First song
+  question's own Recently played list stays the cells'.

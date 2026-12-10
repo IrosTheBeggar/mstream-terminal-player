@@ -822,7 +822,8 @@ clip.
 8. A remote play under server audio.
 
 **What does not end it:** the lead sheet opening or closing (row 6
-stays visible above the sheet at every size; S14); a tab change or
+stays visible above the sheet at every size; S14; in the desktop window
+the sheet is held under it, §1.9.2); a tab change or
 New seeds (the clip plays out, and a chain ends after it); the
 queue panel opening (the band reflows); an attribution click (the
 GUI stays drawn).
@@ -878,6 +879,20 @@ with four rows, centred on the whole frame — x 17–82 and y 9–20 at
 cells cleared to the ground, and `[X]` dim at x 79–81 on the first
 inner row. The room beneath is inert and drawn without the pointer
 (D24).
+
+*In the desktop window* (2026-12-09) the sheet is the kit's window drawn
+by egui (library-shell.md clauses 20–22), held 4 points under the band's
+row, always, whether the band or the verbs line stands on it, so it
+never moves as a clip starts or ends; its foot stays 16 points clear of
+the window's. It lies over the whole window's scrim, but the band's row
+stays bright while the band stands, and inert: no window's frame or
+shadow lies on it, and a press there closes the sheet, as a press
+anywhere off it does. Where the sheet's rows do not all fit, at the
+floor, they show round the keyboard's cursor. A track's sheet from the
+bar's card, the picker and Song Info stand held under the row the same
+way. Its head and badge row are §1.9.3's in the window's look: no cover
+and no stars, "from {peer label}", then the ok LED and `online` while
+the peer answers, a long label cut with an ellipsis so they still stand.
 
 1.9.3 **The head** has no cover: the title BOLD at x 19, inner row 1; the
 byline `Artist · Album` dim (either half may be missing); the
@@ -1399,3 +1414,21 @@ library-shell.md's (clause 7). The translation notes name the nav's gates
 and rows by their new home, `nav::shown` and `nav::lines`. The band stays
 the cells': the owner's ruling 9 of 2026-12-01 (it stays bright under a
 lead's sheet) waits for the modals' egui layer.
+
+### 2026-12-09 — The lead's sheet drawn by egui, its band bright
+
+In the desktop window the lead's sheet is egui's (§1.9.2;
+track-actions.md clauses 23–31; library-shell.md clauses 18–22), and the
+whole window dims under it, so the 2026-12-03 entry's wait is over: the
+owner's ruling 9 of 2026-12-01 holds. While a clip's band stands on its
+row, the scrim spares the row under every modal in the room that leaves
+it standing, and no window's frame or shadow lies on it. Every window of
+the modal layer in the room (the lead's sheet, a track's sheet from the
+bar's card, the picker, Song Info) stands 4 points under that row, whether
+the band or the verbs line is on it, so nothing moves as a clip starts;
+the PeerRecs board's 108 is not followed. Where a window does not fit
+under it, its rows show round the cursor, and Song Info scrolls. The
+band itself stays the cells', and no window covers it; a press on its
+row while a sheet is up is the sheet's, and closes it. Left as it is:
+in a terminal at 100×24 with key hints off the cells' lead sheet can
+cover the band's row.

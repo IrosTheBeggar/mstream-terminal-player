@@ -80,7 +80,11 @@ pointer needs to drive the view: the transport under the cover.
    desktop window the scrim lies over it whole (library-shell.md clauses
    18–19): the transport under the cover lights nothing there, and no
    tooltip of the screen's ripens. The band still lights by the App's
-   own pointer (clause 4).
+   own pointer (clause 4). In the desktop window the sheet is drawn by
+   egui over the scrim (library-shell.md clauses 18–20), as on the
+   Library. It is no overlay of the cells', so the cover beneath is not
+   drawn as the mosaic (clause 7): the picture stays, dimmed under the
+   scrim, and the sheet is painted over it.
 7. **A cover an overlay touched last frame draws as the mosaic** for that
    frame — the GUI's rule for every cover, since a picture's cells are
    skipped by the terminal writer.
@@ -228,3 +232,15 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   lights nothing now. Left as it is: the band still lights where the
   pointer rests on it beside the sheet, by the App's own pointer, which
   only a guard's cells hide (clause 4), under the scrim too.
+- **2026-12-09, later — The sheet drawn by egui here** (clause 6;
+  library-shell.md clauses 18–22). In the desktop window the playing
+  track's sheet, opened by a right press on the cover or `m`, is the egui
+  sheet of the Library, the same look on every screen (the owner's answer
+  of 2026-12-09 to the Library's modal layer plan, its Q-S3-4). It
+  registers no cells, so the cover beneath is no longer drawn as the
+  mosaic under it: the picture stays, dimmed, and the sheet is painted
+  over it. The band still lights beside it, by the App's own pointer, as
+  the entry before says; the egui sheet lays no guard's cells to hide
+  it. On the Admin screen the same sheet leaves the room's page drawn
+  under it (admin-screen.md clause 36), where here there is no page to
+  stand down.
