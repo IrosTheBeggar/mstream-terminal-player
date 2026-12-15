@@ -31,6 +31,7 @@
 //! it, never methods of a second `impl Pen`: two of one name, in two rooms'
 //! modules, would clash.
 
+use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
@@ -166,14 +167,15 @@ pub(crate) struct Controls<'a> {
     pub composition: &'a str,
 }
 
-/// What stands under the two lines.
+/// What stands under the two lines, and under those the room keeps for its
+/// strips.
 pub(crate) enum Body<'a> {
     /// No session: what every room says then (`servers::disconnected_view`).
     Disconnected(servers::Disconnected),
-    /// A folder lists.
+    /// The list is on its way, and nothing of it is on screen.
     Listing,
-    /// The folder holds nothing to show.
-    Empty,
+    /// The list holds nothing to show, and these words say so.
+    Empty(Cow<'static, str>),
     Rows(Rows<'a>),
 }
 
@@ -775,9 +777,10 @@ impl Pen<'_> {
         }
     }
 
-    /// While a folder lists, on the first row's line: the kit's searching
-    /// shape, ten unlit segments at the room's left, and "listing…" in the
-    /// accent after them, cut 8 in from the room's right (Rows.dc.html:139).
+    /// While the list is on its way, on the first row's line: the kit's
+    /// searching shape, ten unlit segments at the room's left, and
+    /// "listing…" in the accent after them, cut 8 in from the room's right
+    /// (Rows.dc.html:139).
     pub(crate) fn listing(&self) {
         let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
         if let Some(line) = self.row_line(0) {
@@ -786,11 +789,11 @@ impl Pen<'_> {
         }
     }
 
-    /// A folder with nothing to show: the empty words, dim, on the first
-    /// row's line (Rows.dc.html:153).
-    pub(crate) fn empty(&self) {
+    /// A list with nothing to show: the room's `words` for it, dim, on the
+    /// first row's line (Rows.dc.html:153).
+    pub(crate) fn empty(&self, words: &str) {
         if let Some(line) = self.row_line(0) {
-            self.words_on(line, &t!("gui.files.empty"), self.cx.pal.dim);
+            self.words_on(line, words, self.cx.pal.dim);
         }
     }
 

@@ -82,7 +82,7 @@ pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &BrowseCx) -> BrowseShown {
     match &view.body {
         Body::Rows(rows) => pen.rows(rows, view.head.as_ref().map_or("", |head| head.path)),
         Body::Listing => pen.listing(),
-        Body::Empty => pen.empty(),
+        Body::Empty(words) => pen.empty(words),
         Body::Disconnected(state) => pen.disconnected(state),
     }
     pen.out

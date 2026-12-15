@@ -491,19 +491,22 @@ fn nothing_matched(gui: &Gui) -> bool {
 /// what the cells' list reads. The slot's reading of the strips stands for
 /// the frame, so the lines the face keeps are those its rows were windowed
 /// by; the letters are found in the rows drawn, once. With no session, the
-/// room's name alone. Anywhere but inside a genre line one is the room's
+/// room's name alone and what a room says then; while a list is on its way
+/// with nothing on screen, that; with nothing to draw, the empty words; else
+/// the rows on view. Anywhere but inside a genre line one is the room's
 /// own, as the cells' is: a drill left nowhere, as a server switched while
 /// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use super::browse::egui_view::{Controls, Rows};
+    use super::browse::egui_view::{Body, Controls, Rows};
     use egui_view::{Head, Letters, ListsView, Way};
     let name = super::NAV[gui.active].label();
     let Strips { mood, letters, lines } = slot.strips;
     let here = gui.app.library_stack.here();
     let place = keep_doors::sig(|hasher| keep_doors::hash_node(here, hasher));
     if !gui.app.connected {
-        return ListsView { name, head: None, controls: None, lines, mood: None, letters: None, place, rows: None };
+        let body = Body::Disconnected(super::servers::disconnected_view(gui));
+        return ListsView { name, head: None, controls: None, lines, mood: None, letters: None, place, body };
     }
     let way = match here {
         LibraryNode::Genre(genre, _) => Way::Genre(genre),
@@ -519,17 +522,23 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         composition: if gui.modal_open() { "" } else { gui.ui.composition() },
     };
     let (skip, rows) = rows_of(&gui.app, at_root(gui));
-    let on_view = slot.window.map(|(first, visible)| Rows {
-        list: List::Library,
-        entries: rows,
-        skip,
-        first,
-        visible,
-        cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
-        playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
-        verbs: gui.app.capture.is_none(),
-        nothing_matched: nothing_matched(gui),
-    });
+    let body = match slot.window {
+        // A mood's re-ask leaves its list's rows standing until the answer
+        // lands (clause 34).
+        Some((first, visible)) => Body::Rows(Rows {
+            list: List::Library,
+            entries: rows,
+            skip,
+            first,
+            visible,
+            cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
+            playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+            verbs: gui.app.capture.is_none(),
+            nothing_matched: nothing_matched(gui),
+        }),
+        None if gui.app.library.loading => Body::Listing,
+        None => Body::Empty(empty_words(gui, mood)),
+    };
     ListsView {
         name,
         head: Some(Head { way, count: count(gui) }),
@@ -541,7 +550,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             Letters { present, first_of }
         }),
         place,
-        rows: on_view,
+        body,
     }
 }
 

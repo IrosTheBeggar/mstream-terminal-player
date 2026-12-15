@@ -178,7 +178,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
     let files = &gui.app.files;
     let body = match slot.window {
         _ if files.loading => Body::Listing,
-        None => Body::Empty,
+        None => Body::Empty(t!("gui.files.empty")),
         Some((first, visible)) => Body::Rows(Rows {
             list: List::Files,
             entries: &files.entries,

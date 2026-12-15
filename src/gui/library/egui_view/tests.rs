@@ -35,8 +35,8 @@ fn room(gui: &Gui) -> ListsView<'_> {
 /// `offered`, the mood Filters' opener, over nothing else; built by hand.
 fn root(name: &str, offered: bool, count: &str) -> ListsView<'static> {
     let head = Head { way: Way::Root { opener: offered }, count: Some(count.into()) };
-    let lines = usize::from(offered);
-    ListsView { name: name.into(), head: Some(head), controls: None, lines, mood: None, letters: None, place: 0, rows: None }
+    let (lines, body) = (usize::from(offered), Body::Empty("".into()));
+    ListsView { name: name.into(), head: Some(head), controls: None, lines, mood: None, letters: None, place: 0, body }
 }
 
 /// The opener's press.
@@ -325,7 +325,8 @@ fn line_two_is_the_filter_with_the_verbs_over_songs_alone() {
         gui.app.connected = false;
         drawn(&mut gui);
         let shot = rig.rest(&room(&gui), AWAY);
-        assert!(shot.line(TWO).is_empty() && shot.spot(&Act::BarFilter).is_none(), "{what}: none with no session: {:?}", shot.line(TWO));
+        assert!(boxes(&shot, &pal).is_empty() && !shot.has("o"), "{what}: none with no session: {:?}", shot.line(TWO));
+        assert!([Act::BarFilter, Act::BarClear, Act::BarPlay].iter().all(|act| shot.spot(act).is_none()), "{what}: nor its presses");
     }
 
     let mut gui = list_gui(GENRES_NAV, genres(&[("ambient", 4)]));
@@ -359,9 +360,12 @@ fn a_line_is_kept_for_each_strip_that_could_stand_and_the_rows_start_under_them(
         let shot = rig.rest(&room(gui), AWAY);
         let found = [FIRST, SECOND].map(|line| (moods(&shot, line), letter(&shot, line)));
         assert_eq!(found, [first, second], "{what}: the moods, then the letters, on each line");
-        let top = gui.app.library.entries.iter().find(|entry| gui.app.connected && !matches!(entry, Entry::Parent));
-        let on_top = shot.line(Rangef::new(from, from + 20.0)).first().map(|text| text.words.clone());
-        assert_eq!(on_top.as_deref(), top.map(Entry::label), "{what}: the first row under them");
+        // With no session what a room says then stands there.
+        if gui.app.connected {
+            let top = gui.app.library.entries.iter().find(|entry| !matches!(entry, Entry::Parent));
+            let on_top = shot.line(Rangef::new(from, from + 20.0)).first().map(|text| text.words.clone());
+            assert_eq!(on_top.as_deref(), top.map(Entry::label), "{what}: the first row under them");
+        }
         for (line, stood) in [(FIRST, first), (SECOND, second)] {
             if line.min < from && stood == (false, false) {
                 assert!(shot.line(line).is_empty() && shot.out.spots.iter().all(|(rect, _)| !line.contains(rect.center().y)), "{what}: blank");
@@ -869,6 +873,7 @@ fn the_hidden_way_out_leaves_each_row_its_own_entry() {
     assert_eq!((gui.app.library.state.selected(), gui.library.view.held), (Some(0), true), "the cursor on the hidden row");
     let shot = rig.rest(&room(&gui), AWAY);
     assert!(shot.out.spots.iter().all(|(_, act)| !matches!(act, Act::PaneRow(..))) && shot.outlined(ring).is_empty(), "no row, no ring");
+    assert!(row(0).contains(shot.text(&empty).rect.center().y), "the empty words on the first row");
 
     let mut gui = genres_of(vec![genre("Ambient", Some(3))]);
     gui.act(opens(1));
@@ -981,5 +986,168 @@ fn a_press_acts_on_the_row_that_was_on_screen_and_is_lost_when_the_list_changed(
         });
         let wants = if kept { vec![(at, opens(k + 1))] } else { Vec::new() };
         assert_eq!(heard.0, wants, "a mood's answer, the song in row {k} still there: {kept}");
+    }
+}
+
+// ── With no list ───────────────────────────────────────────────────────────
+
+/// A list on its way, and one with nothing in it, say so on the first line
+/// under those the room keeps for its strips, line one and line two standing
+/// over them. On its way: the searching shape at the room's left and
+/// "listing…" in the accent 10 after its ten segments, in each of the six
+/// rooms and inside a genre. How long a list will be is not known until it
+/// lands, so on Artists it stands on 80 to 100, and forty artists then start
+/// a line lower, under their letters; with mood scores a line is kept from
+/// the start, and the words stand under it. Nothing there: that the server
+/// has nothing for it, dim, in the room's own words; or, where a filter
+/// narrowed it, typing or kept, or a mood did, the empty words, with the
+/// mood's strip still up to be let go. While the genres of the other kind are
+/// on their way the switch stands, on the kind asked for. A drill left
+/// nowhere says the server has nothing. Guards "nothing here" over a list
+/// that is only on its way, and a room whose mood emptied it with no way
+/// back.
+#[test]
+fn a_list_on_its_way_and_an_empty_one_say_so_under_the_lines_kept() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let listing = t!("busy.listing").to_string();
+    let (nothing, unmatched) = (t!("gui.lib.empty").to_string(), t!("gui.files.empty").to_string());
+    // The one line the room says, on row `k`, and that the head stands.
+    let says = |rig: &mut Rig, gui: &mut Gui, what: &str, words: &str, k: usize| {
+        drawn(gui);
+        let shot = rig.rest(&room(gui), AWAY);
+        let under: Vec<Drawn> = shot.texts().into_iter().filter(|text| text.rect.center().y > row(0).min && text.ink != pal.ok).collect();
+        let [said] = &under[..] else { panic!("{what}: one line under the head: {under:?}") };
+        let waits = words == listing;
+        let (from, ink) = if waits { (LEFT + 78.0, pal.accent) } else { (LEFT, pal.dim) };
+        assert!(said.words == words && near(said.rect.min.x, from) && said.ink == ink && said.font == body(13.0), "{what}: {said:?}");
+        assert!(near(said.baseline, rig.baseline(row(k))), "{what}: on row {k}: {said:?}");
+        let segments = shot.fills(pal.unlit).into_iter().filter(|rect| near(rect.width(), 5.0) && row(k).contains(rect.center().y)).count();
+        assert_eq!(segments > 0, waits, "{what}: the searching shape");
+        assert!(!shot.line(ONE).is_empty() && !shot.line(TWO).is_empty(), "{what}: under line one and line two");
+        shot
+    };
+    for nav in LISTS {
+        let what = NAV[nav].label();
+        let mut gui = frame_gui(0);
+        gui.act(Act::Nav(nav));
+        says(&mut rig, &mut gui, &format!("{what}, on its way"), &listing, 0);
+        let nobody = match nav {
+            ARTISTS_NAV => artists(0),
+            GENRES_NAV => genres(&[]),
+            _ => songs(0),
+        };
+        land(&mut gui, nobody);
+        says(&mut rig, &mut gui, &format!("{what}, nothing in it"), &nothing, 0);
+    }
+
+    // Artists, with scores: a line kept from the start. Forty of them then.
+    let mut gui = frame_gui(0);
+    gui.app.capabilities.mood_filters = true;
+    gui.act(Act::Nav(ARTISTS_NAV));
+    says(&mut rig, &mut gui, "Artists with scores, on its way", &listing, 1);
+    let mut gui = frame_gui(0);
+    gui.act(Act::Nav(ARTISTS_NAV));
+    says(&mut rig, &mut gui, "Artists without, on its way", &listing, 0);
+    land(&mut gui, artists(40));
+    drawn(&mut gui);
+    assert_eq!(rows_from(&gui), row(1).min, "forty artists start a line lower");
+
+    // A filter, typing and kept.
+    for typing in [true, false] {
+        let mut gui = list_gui(ARTISTS_NAV, artists(3));
+        gui.app.library.apply_filter("nobody".into());
+        gui.app.filtering = typing;
+        says(&mut rig, &mut gui, &format!("a filter, typing {typing}"), &unmatched, 0);
+    }
+    // A mood: its strip stands over the words, and while the answer is out
+    // over the rows that were there.
+    let mut gui = list_gui(RATED_NAV, songs(3));
+    relaxed(&mut gui, RATED_NAV);
+    drawn(&mut gui);
+    let shot = rig.rest(&room(&gui), AWAY);
+    assert!(gui.app.library.loading && shot.has("Song 00") && !shot.has(&listing), "the old rows until the answer lands");
+    land(&mut gui, songs(0));
+    let shot = says(&mut rig, &mut gui, "a mood nothing matches", &unmatched, 1);
+    assert!(shot.has("Relaxed") && shot.spot(&Act::Mood(MoodAct::Drop)).is_some(), "its strip still up");
+
+    // Into a genre, and the genres of the other kind.
+    let mut gui = list_gui(GENRES_NAV, genres(&[("ambient", 4), ("techno", 9)]));
+    gui.act(Act::GenreSource(GenreSource::Model));
+    let shot = says(&mut rig, &mut gui, "the other kind's genres, on their way", &listing, 0);
+    assert_eq!(shot.text("Generated").ink, pal.accent, "the switch on the kind asked for");
+    let mut gui = list_gui(GENRES_NAV, genres(&[("ambient", 4), ("techno", 9)]));
+    gui.act(opens(1));
+    let shot = says(&mut rig, &mut gui, "a genre's songs, on their way", &listing, 0);
+    assert!(shot.spot(&Act::LibBack).is_some() && shot.has("ambient"), "the way back and the genre's name stand");
+
+    // The drill left nowhere.
+    let mut gui = frame_gui(0);
+    gui.active = ARTISTS_NAV;
+    gui.app.tab = Tab::Library;
+    let shot = says(&mut rig, &mut gui, "a drill left nowhere", &nothing, 0);
+    assert!(shot.has("Artists") && shot.has("0 items"), "under the room's name: {:?}", shot.line(ONE));
+}
+
+/// With no session a list room is its name, dim, over what every room says
+/// then, where Files says it: a connect out, the server that would not
+/// answer with Try again, or none saved with Add a server. There is no line
+/// two, no strip and no line kept for one, and no row, though forty artists
+/// under a mood were left in the pane; nor is there inside a genre. A press
+/// on the tall button does what it says. Guards letters and rows left to
+/// press over a server that is gone.
+#[test]
+fn with_no_session_a_list_room_says_what_files_does_whatever_list_was_left() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let (said, hint) = (Rangef::new(56.0, 76.0), Rangef::new(80.0, 100.0));
+    let forty = || {
+        let mut gui = list_gui(ARTISTS_NAV, artists(40));
+        relaxed(&mut gui, ARTISTS_NAV);
+        gui
+    };
+    let inside = || {
+        let mut gui = list_gui(GENRES_NAV, genres(&[("ambient", 4)]));
+        gui.act(opens(1));
+        land(&mut gui, songs(30));
+        gui
+    };
+    type Away = fn(&mut Gui);
+    let states: [(&str, Away, &[(Rangef, String, egui::Color32)], Option<Act>); 3] = [
+        ("a connect out", |gui| gui.app.connecting = true, &[(said, t!("busy.reaching").to_string(), pal.accent)], None),
+        ("a server that would not answer", |_| {}, &[(hint, t!("gui.srv.offline_hint").to_string(), pal.dim)], Some(Act::SrvRetry)),
+        (
+            "none saved",
+            |gui| {
+                gui.app.session.server.clear();
+                gui.app.session.server_id.clear();
+            },
+            &[(said, t!("gui.no_server").to_string(), pal.dim)],
+            Some(Act::SrvAdd),
+        ),
+    ];
+    for (what, away, lines, press) in states {
+        for (left, name, mut gui) in [("forty artists under a mood", "Artists", forty()), ("a genre's songs", "Genres", inside())] {
+            let what = format!("{what}, {left}");
+            gui.app.connected = false;
+            away(&mut gui);
+            drawn(&mut gui);
+            let view = room(&gui);
+            let shot = rig.rest(&view, AWAY);
+            assert_eq!(shot.line(ONE).iter().map(|text| (text.words.as_str(), text.ink)).collect::<Vec<_>>(), [(name, pal.dim)], "{what}: its name, dim");
+            for (line, words, ink) in lines {
+                let text = shot.text(words);
+                assert!(near(text.baseline, rig.baseline(*line)) && text.ink == *ink && near(text.rect.min.x, LEFT), "{what}: {text:?}");
+            }
+            let acts: Vec<Act> = shot.out.spots.iter().map(|(_, act)| act.clone()).collect();
+            assert_eq!(acts, press.iter().cloned().collect::<Vec<_>>(), "{what}: nothing else to press");
+            assert!(!shot.has("#") && !shot.has("Relaxed") && !shot.has("Song 00") && !shot.has("Artist 00"), "{what}: no strip, no row");
+            if let Some(act) = &press {
+                let at = shot.spot(act).expect("the tall button").center();
+                assert_eq!(rig.press(&view, at).presses, [(at, act.clone())], "{what}: its press");
+            }
+        }
     }
 }

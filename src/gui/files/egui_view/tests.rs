@@ -132,7 +132,7 @@ impl Lines {
     fn view(&self) -> FilesView<'_> {
         let head = Head { back: self.back, path: &self.path, count: self.count.clone(), door: self.door.clone() };
         let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, switch: None, composition: &self.composition };
-        FilesView { head: Some(head), controls: Some(controls), body: Body::Empty }
+        FilesView { head: Some(head), controls: Some(controls), body: Body::Empty(t!("gui.files.empty")) }
     }
 }
 
@@ -1555,7 +1555,7 @@ fn a_filter_that_leaves_only_the_way_out_says_nothing_matched_in_the_room() {
 
     listed(&mut gui, &below[1..], "zzz", false);
     let view = room(&gui);
-    assert!(matches!(view.body, Body::Empty), "at a root nothing is left");
+    assert!(matches!(view.body, Body::Empty(_)), "at a root nothing is left");
     assert!(rig.pass(&view, Vec::new()).line(row(1)).is_empty(), "and nothing stands under the first row");
 }
 

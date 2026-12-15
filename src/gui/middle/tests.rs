@@ -525,7 +525,7 @@ fn the_rooms_slot_windows_the_files_view_once_by_whole_20_pt_rows() {
     gui.app.files.set(Vec::new());
     draw(&mut gui);
     assert_eq!(slot(&gui).window, None, "nothing listed");
-    assert!(files_view(&gui).is_some_and(|room| matches!(room.body, Body::Empty)));
+    assert!(files_view(&gui).is_some_and(|room| matches!(room.body, Body::Empty(_))));
     gui.app.files.set(tracks(60));
     gui.app.connected = false;
     draw(&mut gui);

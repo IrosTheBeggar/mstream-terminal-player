@@ -7,8 +7,9 @@
 //!
 //! What every browse room draws alike is in a module of their own
 //! (src/gui/browse/egui_view.rs): the room's geometry, the pen, the count,
-//! line two, Genres' switch with it, and the rows. What is here is the list
-//! rooms' own, line one and the strips between line two and the list.
+//! line two, Genres' switch with it, the rows, and what a room says with
+//! none. What is here is the list rooms' own, line one and the strips
+//! between line two and the list.
 //!
 //! Line one is the room's name, the mood Filters' opener where the room
 //! offers them, and the count (the Lists and Artists boards); inside a
@@ -26,7 +27,7 @@ use egui::{Align2, Id, Rangef, Ui, pos2};
 use rust_i18n::t;
 
 use crate::gui::Act;
-use crate::gui::browse::egui_view::{BACK, BACK_GAP, BrowseCx, BrowseShown, Controls, FIGURES, IN, Pen, Rows, WORDS, geom};
+use crate::gui::browse::egui_view::{BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, IN, Pen, WORDS, geom};
 use crate::gui::moods::{MoodAct, StripPart};
 use crate::gui::window::studio::{self, Icon, Run, body, mono, strong};
 use crate::kit::STRIP_BUCKETS;
@@ -68,8 +69,8 @@ pub(crate) struct ListsView<'a> {
     /// What names the list on screen from pass to pass, its node's hash
     /// (`keep_doors::hash_node`): a press on a row goes by it.
     pub place: u64,
-    /// The rows on view.
-    pub rows: Option<Rows<'a>>,
+    /// What stands under them all.
+    pub body: Body<'a>,
 }
 
 /// What the letters stand for: those some row on the list starts with, and
@@ -99,8 +100,10 @@ pub(crate) enum Way<'a> {
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
 /// the ground the part was laid on (`chrome::part_ui`): line one, and while
-/// a session is up line two, the strips that stand, the moods' on the first
-/// line kept for one and the letters' on the next, and the rows on view.
+/// a session is up line two and the strips that stand, the moods' on the
+/// first line kept for one and the letters' on the next. Under them all the
+/// rows on view, or what the room says with none: a list on its way, an
+/// empty one, or no session.
 pub(crate) fn show(ui: &Ui, view: &ListsView, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, view.lines), out: BrowseShown::default() };
     match &view.head {
@@ -121,8 +124,11 @@ pub(crate) fn show(ui: &Ui, view: &ListsView, cx: &BrowseCx) -> BrowseShown {
     {
         letter_strip(&mut pen, line, letters);
     }
-    if let Some(rows) = &view.rows {
-        pen.rows(rows, view.place);
+    match &view.body {
+        Body::Rows(rows) => pen.rows(rows, view.place),
+        Body::Listing => pen.listing(),
+        Body::Empty(words) => pen.empty(words),
+        Body::Disconnected(state) => pen.disconnected(state),
     }
     pen.out
 }
