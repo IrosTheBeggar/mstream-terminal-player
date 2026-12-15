@@ -17,8 +17,8 @@ use std::hash::Hash;
 use crate::kit::{ListView, STRIP_BUCKETS, dim, scroll_list};
 use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::app::keep::MarksPage;
-use crate::tui::app::{Action, App};
-use crate::api::types::{Album, JobMark, name_key};
+use crate::tui::app::{Action, App, Entry};
+use crate::api::types::{Album, JobMark, Track, name_key};
 use crate::tui::worker::LibraryNode;
 
 use super::cover::{Pace, Slot};
@@ -178,6 +178,169 @@ impl GridShape {
             y: self.origin.1 + row as u16 * STRIDE_Y,
             width: COVER_W,
             height: CELL_H,
+        }
+    }
+}
+
+// ── What a card and a song say ──────────────────────────────────────────────
+
+/// The name and the line under it on a card, in either face: on the wall of
+/// the artist `of`, or on the Albums room's. The server's name-less bucket
+/// is the artist's loose tracks (library-rooms contract, clause 8).
+///
+/// The Albums room's cards say their year and artist. An artist's wall says
+/// the artist once, in its head (the owner's 2026-12-15 answer): a card says
+/// its year alone, and an artist only where the album is another's, by the
+/// credit its listing names, which the page it opens shows, else by the
+/// album's artist. A bucket's loose tracks have nothing to say there.
+pub(super) fn card_lines(album: &Album, of: Option<&str>) -> (String, String) {
+    let name = album.name.clone().unwrap_or_else(|| t!("gui.lib.singles").to_string());
+    let (year, artist) = match of {
+        None => (album.year, album.artist.as_deref()),
+        Some(_) if album.name.is_none() => (None, None),
+        Some(of) => {
+            let listed = album.album_artist.as_ref().and_then(|credit| credit.as_deref());
+            let artist = listed.or(album.artist.as_deref()).filter(|artist| another(artist, &name_key(Some(of))));
+            (album.year.filter(|year| *year > 0), artist)
+        }
+    };
+    let below = match (year, artist) {
+        (Some(year), Some(artist)) => format!("{year} · {artist}"),
+        (Some(year), None) => year.to_string(),
+        (None, Some(artist)) => artist.to_string(),
+        (None, None) => String::new(),
+    };
+    (name, below)
+}
+
+/// Whether `artist` names somebody, and not the one whose name's key
+/// ([`name_key`]) is `key`.
+fn another(artist: &str, key: &str) -> bool {
+    let named = name_key(Some(artist));
+    !named.is_empty() && named != key
+}
+
+/// What a song's row says on an album's page, in either face (the owner's
+/// 2026-12-15 answer): its number, its title or the file's name, and its
+/// artist only where the album's is another. The pane's own label stays
+/// "artist - title": it is what a filter reads, so a song is still found by
+/// an artist its row does not say.
+pub(super) struct SongRow<'a> {
+    pub number: Option<String>,
+    pub title: &'a str,
+    pub artist: Option<&'a str>,
+}
+
+/// How the album's page on screen says its songs: read once a frame, off
+/// every song of the album whatever a filter hides, so that typing one
+/// moves no title and renames no row.
+pub(super) struct SongWords {
+    /// The album's artist, by its name's key: the credit line one says, else
+    /// the opener's artist. Songs are measured against that name alone.
+    /// "Various Artists", and a credit that joins artists who disagree, are
+    /// no song's artist, so there every song says its own, with no look at
+    /// a comma or at the compilation flag.
+    credit: String,
+    /// The songs name two disks or more, so a number says which.
+    disks: bool,
+    /// The widest number on the page, which the numbers' column is as wide
+    /// as; None where no song has one, and on the name-less bucket's page,
+    /// whose numbers are many files' and not one album's order. There is no
+    /// column then.
+    pub widest: Option<String>,
+}
+
+/// [`SongWords`] of the album whose page is on screen.
+pub(super) fn song_words(gui: &Gui) -> SongWords {
+    let app = &gui.app;
+    let (name, opener) = match app.library_stack.here() {
+        LibraryNode::Album { name, artist, .. } => (name.as_str(), artist.as_deref()),
+        _ => ("", None),
+    };
+    // Where the card that opened the page names no artist, the one whose
+    // wall it stood on.
+    let opener = opener.or_else(|| match app.library_stack.parent() {
+        Some(LibraryNode::Artist(artist)) => Some(artist.as_str()),
+        _ => None,
+    });
+    let credit = app.album_credit_words();
+    let songs = || {
+        app.library.all().iter().filter_map(|entry| match entry {
+            Entry::Track { track, .. } => Some(track.as_ref()),
+            _ => None,
+        })
+    };
+    let mut named = songs().filter_map(|song| song.metadata.disk.filter(|disk| *disk > 0));
+    let disks = named.next().is_some_and(|first| named.any(|disk| disk != first));
+    let widest = (!name.is_empty()).then(|| songs().filter_map(|song| Place::of(song, disks)).max_by_key(Place::cells)).flatten();
+    SongWords {
+        credit: name_key(credit.as_deref().or(opener)),
+        disks,
+        widest: widest.map(|place| place.to_string()),
+    }
+}
+
+impl SongWords {
+    /// `song`'s row.
+    pub(super) fn row<'a>(&self, song: &'a Track) -> SongRow<'a> {
+        SongRow {
+            number: self.widest.as_ref().and_then(|_| Place::of(song, self.disks)).map(|place| place.to_string()),
+            title: song.title_or_file(),
+            artist: song.metadata.artist.as_deref().filter(|artist| another(artist, &self.credit)),
+        }
+    }
+
+    /// `song`'s words from (`x`, `y`) in `room` cells: its number at the
+    /// right of the column, the title two cells after it in the row's
+    /// `style`, and the artist after that, the title and the artist cut as
+    /// one. The number and the artist stand back, dim; on the keyboard's row
+    /// (`held`) they take the selection's colours, as the length does.
+    pub(super) fn put(&self, frame: &mut Frame, (x, y): (u16, u16), room: usize, song: &Track, style: Style, held: bool) {
+        let row = self.row(song);
+        let aside = if held { sel() } else { dim() };
+        let column = self.widest.as_deref().map_or(0, crate::kit::width);
+        if let Some(number) = &row.number {
+            put(frame, x + (column - crate::kit::width(number)) as u16, y, number, aside);
+        }
+        let from = if column > 0 { column + 2 } else { 0 };
+        let x = x + from as u16;
+        let words = match row.artist {
+            Some(artist) => format!("{} · {artist}", row.title),
+            None => row.title.to_string(),
+        };
+        let shown = super::bar::clip(&words, room.saturating_sub(from));
+        // Cut inside the title, the line is the title's alone.
+        let title = if shown.starts_with(row.title) { row.title } else { &*shown };
+        put(frame, x, y, title, style);
+        put(frame, x + crate::kit::width(title) as u16, y, &shown[title.len()..], aside);
+    }
+}
+
+/// Where a song stands on its album: its number, after its disk and a hyphen
+/// where that is said. 0 is neither.
+struct Place {
+    disk: Option<u32>,
+    number: u32,
+}
+
+impl Place {
+    fn of(song: &Track, disks: bool) -> Option<Place> {
+        let number = song.metadata.track.filter(|number| *number > 0)?;
+        Some(Place { disk: song.metadata.disk.filter(|disk| disks && *disk > 0), number })
+    }
+
+    /// The cells it takes: its figures and the hyphen.
+    fn cells(&self) -> u32 {
+        let figures = |n: u32| n.ilog10() + 1;
+        figures(self.number) + self.disk.map_or(0, |disk| figures(disk) + 1)
+    }
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.disk {
+            Some(disk) => write!(f, "{disk}-{}", self.number),
+            None => write!(f, "{}", self.number),
         }
     }
 }
@@ -739,17 +902,12 @@ pub(crate) fn draw_wall(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         let Gui { app, albums: albums_ui, library, ui, .. } = &mut *gui;
         let AlbumsUi { slots, wall: root_wall } = albums_ui;
         let wall: &WallState = if root { root_wall } else { &library.wall };
-        let albums: Option<&Vec<Album>> = if root {
-            app.albums.as_ref()
-        } else {
-            match app.library_stack.here() {
-                LibraryNode::Artist(artist) => {
-                    app.artist_albums.as_ref().filter(|(name, _)| name == artist).map(|(_, a)| a)
-                }
-                _ => None,
-            }
+        let Some(albums) = albums_of(app, root) else { return };
+        // The artist whose wall this is, where it is one's.
+        let of = match app.library_stack.here() {
+            LibraryNode::Artist(artist) if !root => Some(artist.as_str()),
+            _ => None,
         };
-        let Some(albums) = albums else { return };
         for (i, album) in visible.iter().filter_map(|&at| albums.get(at)).enumerate() {
             let cell = shape.cell(i);
             if cell.bottom() > content.bottom() {
@@ -772,10 +930,7 @@ pub(crate) fn draw_wall(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 None => super::bar::cover_slot(frame, cover.x, cover.y, cover.width, cover.height),
             }
 
-            // The server's name-less bucket is the artist's loose tracks
-            // (library-rooms contract, clause 8).
-            let name = album.name.clone().unwrap_or_else(|| t!("gui.lib.singles").to_string());
-            let name = name.as_str();
+            let (name, below) = card_lines(album, of);
             let name_y = cell.y + COVER_H;
             let selected = wall.held && wall.cursor == i;
             let cell_hover = ui.hovers(cell);
@@ -788,14 +943,8 @@ pub(crate) fn draw_wall(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 (false, true) => bright_bold(),
                 (false, false) => Style::default(),
             };
-            put(frame, cell.x, name_y, &super::bar::clip(name, COVER_W as usize), name_style);
+            put(frame, cell.x, name_y, &super::bar::clip(&name, COVER_W as usize), name_style);
 
-            let below = match (album.year, album.artist.as_deref()) {
-                (Some(year), Some(artist)) => format!("{year} · {artist}"),
-                (Some(year), None) => year.to_string(),
-                (None, Some(artist)) => artist.to_string(),
-                (None, None) => String::new(),
-            };
             // A copy's state takes the year line in its token, Discover's
             // tile words — the selection's colours under the hand; with
             // none the year returns.
@@ -940,7 +1089,8 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
     let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
     // The songs' copies in their lead (keep-a-copy spec §5.3).
     let marks = keep_doors::row_marks(&gui.app, &rows, false);
-    super::draw_marked_rows(
+    let words = song_words(gui);
+    super::draw_worded_rows(
         frame,
         &mut gui.ui,
         playing,
@@ -950,6 +1100,7 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
         shown,
         List::AlbumTracks,
         gui.app.capture.is_none(),
+        Some(&words),
     );
     scroll_list(
         frame,
@@ -1479,6 +1630,309 @@ mod tests {
             gui.pending
         );
         assert!(gui.app.library.entries.len() > 1, "the pane holds the album rows again");
+    }
+
+    // ── An album's songs, and a wall's cards ─────────────────────────────
+
+    use crate::api::types::{AlbumCredit, Track, TrackMetadata};
+
+    /// A song of an album, its title `title` and its artist `artist`, at
+    /// `at`: its disk and its number there.
+    fn song(title: &str, artist: &str, at: (Option<u32>, Option<u32>)) -> Track {
+        Track {
+            filepath: format!("music/{title}.mp3"),
+            metadata: TrackMetadata {
+                title: Some(title.to_string()),
+                artist: Some(artist.to_string()),
+                disk: at.0,
+                track: at.1,
+                duration: Some(8.0),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// A page named Cassini with the credit `credit`.
+    fn credited(credit: AlbumCredit) -> LibraryNode {
+        LibraryNode::Album { name: "Cassini".into(), artist: None, album_artist: credit, year: None, compilation: false }
+    }
+
+    fn by(credit: &str) -> LibraryNode {
+        credited(AlbumCredit::Known(credit.into()))
+    }
+
+    /// The Albums room inside `node`, its `songs` landed.
+    fn page_gui(node: LibraryNode, songs: Vec<Track>) -> Gui {
+        let mut gui = wall_gui(1);
+        let effects = gui.app.open_library_node(node.clone(), false);
+        gui.pend(effects);
+        let generation = gui.app.session_gen();
+        let data = LibraryData::Tracks(songs);
+        let effects = gui.app.apply_event(Event::Library { generation, node, dest: Tab::Library, data });
+        gui.pend(effects);
+        gui.pending.clear();
+        gui
+    }
+
+    /// The page's first `n` rows under `..`, from their lead to the cells
+    /// before the length.
+    fn song_rows(gui: &mut Gui, n: usize) -> Vec<String> {
+        let rows = draw(gui);
+        assert_eq!(cells(&rows[5], 17, 85).trim_end(), "  ..", "`..` where it always stood: {}", rows.join("\n"));
+        rows[6..6 + n].iter().map(|row| cells(row, 17, 85).trim_end().to_string()).collect()
+    }
+
+    /// An album's page says its artist once, in its head, and its songs by
+    /// their number and title (the owner's 2026-12-15 answer): the numbers
+    /// right-aligned in a column as wide as the widest, and a song's artist
+    /// after its title only where it is not the album's, compared as the
+    /// server compares names. Guards the artist on every row of its own
+    /// album, and a guest's song that does not say whose it is.
+    #[test]
+    fn an_albums_songs_say_their_number_and_title_and_only_another_artist() {
+        let _en = english();
+        let mut untagged = song("", "", (None, Some(11)));
+        untagged.filepath = "music/11 hidden.flac".into();
+        untagged.metadata.title = None;
+        untagged.metadata.artist = None;
+        let songs = vec![
+            song("Cassini I", "Vela", (Some(1), Some(1))),
+            song("Cassini II", "  vela ", (Some(1), Some(2))),
+            song("Cassini III", "Vela feat. Orbit", (Some(1), Some(3))),
+            song("Cassini X", "Vela", (Some(1), Some(10))),
+            untagged,
+            song("Coda", "Vela", (Some(1), None)),
+        ];
+        let mut gui = page_gui(by("Vela"), songs);
+        assert_eq!(
+            song_rows(&mut gui, 6),
+            [
+                "   1  Cassini I",
+                "   2  Cassini II",
+                "   3  Cassini III · Vela feat. Orbit",
+                "  10  Cassini X",
+                "  11  11 hidden.flac",
+                "      Coda",
+            ]
+        );
+        let all = draw(&mut gui).join("\n");
+        assert!(!all.contains("Vela - "), "no row says the artist first: {all}");
+        assert!(all.contains("0:08"), "the lengths stand at the right: {all}");
+    }
+
+    /// The comparison alone decides whether a song names its artist: none
+    /// equals "Various Artists", nor a credit that joins artists who
+    /// disagree, so there each song says its own; a credit with a comma in
+    /// it is one name, and an album of one artist flagged a compilation says
+    /// nothing. With no credit known it is the artist the card that opened
+    /// the page named, or the one whose wall it stood on. Guards a rule read
+    /// off a comma, or off the flag, instead of the names.
+    #[test]
+    fn a_song_names_its_artist_where_the_albums_is_another_whatever_the_credit_looks_like() {
+        let _en = english();
+        let said = |node: LibraryNode, artist: &str| {
+            let mut gui = page_gui(node, vec![song("One", artist, (None, Some(1)))]);
+            song_rows(&mut gui, 1).remove(0)
+        };
+        assert_eq!(said(by("Various Artists"), "Vela"), "  1  One · Vela");
+        let disagree = AlbumCredit::Disagree(vec!["ALM".into(), "Boukmanflow".into()]);
+        assert_eq!(said(credited(disagree), "ALM"), "  1  One · ALM");
+        assert_eq!(said(by("Earth, Wind & Fire"), "Earth, Wind & Fire"), "  1  One");
+        let flagged = LibraryNode::Album {
+            name: "Greatest Hits".into(),
+            artist: None,
+            album_artist: AlbumCredit::Known("Vela".into()),
+            year: None,
+            compilation: true,
+        };
+        assert_eq!(said(flagged, "Vela"), "  1  One");
+        assert_eq!(said(LibraryNode::album("Cassini", Some("Vela".into())), "Vela"), "  1  One", "the opener's artist");
+        assert_eq!(said(LibraryNode::album("Cassini", None), "Vela"), "  1  One · Vela", "nobody known to have said it");
+
+        // From an artist's wall whose cards name no artist.
+        let mut gui = artist_gui("Vela", vec![Album { name: Some("Cassini".into()), ..Default::default() }]);
+        gui.act(Act::AlbCell(0));
+        let node = gui.app.library_stack.here().clone();
+        let songs = vec![song("One", "Vela", (None, Some(1))), song("Two", "Orbit", (None, Some(2)))];
+        let data = LibraryData::Tracks(songs);
+        let _ = gui.app.apply_event(Event::Library { generation: gui.app.session_gen(), node, dest: Tab::Library, data });
+        assert_eq!(song_rows(&mut gui, 2), ["  1  One", "  2  Two · Orbit"]);
+    }
+
+    /// The Artists room on `artist`'s wall, its `albums` landed.
+    fn artist_gui(artist: &str, albums: Vec<Album>) -> Gui {
+        let mut gui = wall_gui(1);
+        gui.act(Act::Nav(super::super::ARTISTS_NAV));
+        let node = LibraryNode::Artist(artist.into());
+        let effects = gui.app.open_library_node(node.clone(), false);
+        gui.pend(effects);
+        let data = LibraryData::Albums(albums);
+        let effects = gui.app.apply_event(Event::Library { generation: gui.app.session_gen(), node, dest: Tab::Library, data });
+        gui.pend(effects);
+        gui.pending.clear();
+        gui
+    }
+
+    /// The disk stands before the number only where the album's songs name
+    /// two disks: the one disk of a single is no news, 0 is no disk and no
+    /// number, and a song that names no disk among two shows its number
+    /// alone. With no number at all there is no column, and the titles stand
+    /// where `..` does. Guards "1-1" down every ordinary album, and an empty
+    /// column under an album whose files carry no numbers.
+    #[test]
+    fn a_songs_number_says_its_disk_only_where_an_album_has_two() {
+        let _en = english();
+        let rows = |places: &[(Option<u32>, Option<u32>)]| {
+            let songs = places.iter().map(|&at| song("One", "Vela", at)).collect();
+            song_rows(&mut page_gui(by("Vela"), songs), places.len())
+        };
+        assert_eq!(rows(&[(Some(1), Some(1)), (Some(1), Some(2))]), ["  1  One", "  2  One"]);
+        assert_eq!(rows(&[(Some(0), Some(1)), (Some(1), Some(2))]), ["  1  One", "  2  One"], "0 is no disk");
+        assert_eq!(
+            rows(&[(Some(1), Some(9)), (Some(2), Some(10)), (None, Some(7)), (Some(0), Some(8)), (Some(2), Some(0))]),
+            ["   1-9  One", "  2-10  One", "     7  One", "     8  One", "        One"]
+        );
+        assert_eq!(rows(&[(None, None), (Some(1), Some(0)), (Some(2), None)]), ["  One", "  One", "  One"]);
+    }
+
+    /// An artist's loose songs are many files' numbers, not one album's
+    /// order: no column there, the title alone and another's artist after it
+    /// (DESIGN-S5 6.18). Guards a column of numbers that count nothing.
+    #[test]
+    fn the_singles_page_has_no_numbers_and_still_names_another_artist() {
+        let _en = english();
+        let songs = vec![song("Loose", "Vela", (Some(1), Some(4))), song("Guest", "Orbit", (Some(2), Some(12)))];
+        let mut gui = page_gui(LibraryNode::album("", Some("Vela".into())), songs);
+        assert_eq!(song_rows(&mut gui, 2), ["  Loose", "  Guest · Orbit"]);
+    }
+
+    /// The column, the disks and the labels are the whole album's, whatever
+    /// a filter hides: the rows it leaves stand where they stood, and a song
+    /// is still found by an artist its row no longer says. Guards a column
+    /// that closes up as the filter is typed, and a filter that lost the
+    /// artist with the words.
+    #[test]
+    fn a_filter_moves_no_number_and_still_finds_an_albums_songs_by_artist() {
+        let _en = english();
+        let songs = vec![
+            song("Dawn", "Vela", (Some(1), Some(1))),
+            song("Noon", "Orbit", (Some(1), Some(2))),
+            song("Dusk", "Vela", (Some(2), Some(10))),
+        ];
+        let mut gui = page_gui(by("Vela"), songs);
+        assert_eq!(song_rows(&mut gui, 3), ["   1-1  Dawn", "   1-2  Noon · Orbit", "  2-10  Dusk"]);
+        gui.app.library.apply_filter("dawn".into());
+        assert_eq!(song_rows(&mut gui, 1), ["   1-1  Dawn"], "its number where it stood, its disk said");
+        gui.app.library.apply_filter("vela".into());
+        assert_eq!(song_rows(&mut gui, 3), ["   1-1  Dawn", "  2-10  Dusk", ""], "both of hers, by an artist no row says");
+    }
+
+    /// The number and the artist stand back, dim, beside a title that wears
+    /// the row's look: plain at rest, bright under the pointer, in the
+    /// playing colour on the song that plays. On the keyboard's row all
+    /// three take the selection's colours, as the length does: dim on the
+    /// slab cannot be read.
+    #[test]
+    fn a_songs_number_and_artist_are_dim_and_wear_the_selection_on_the_keyboards_row() {
+        let _en = english();
+        let songs = vec![song("Dawn", "Orbit", (None, Some(1))), song("Noon", "Orbit", (None, Some(2)))];
+        let mut gui = page_gui(by("Vela"), songs);
+        // `  1  Dawn · Orbit`: the number at x19, the title at x22, the
+        // artist at x29.
+        let inks = |gui: &mut Gui, y: u16| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| super::super::render(frame, gui)).unwrap();
+            let buffer = terminal.backend().buffer();
+            assert_eq!((buffer[(19, y)].symbol(), buffer[(22, y)].symbol(), buffer[(29, y)].symbol()), ("1", "D", "O"));
+            [19, 22, 29].map(|x| {
+                let cell = &buffer[(x, y)];
+                (cell.fg, cell.bg, cell.modifier)
+            })
+        };
+        let of = |style: Style| {
+            let mut cell = ratatui::buffer::Cell::default();
+            cell.set_style(style);
+            (cell.fg, cell.bg, cell.modifier)
+        };
+        let bold = |style: Style| style.add_modifier(Modifier::BOLD);
+        assert_eq!(inks(&mut gui, 6), [of(dim()), of(Style::default()), of(dim())], "at rest");
+        gui.ui.pointer = Some(Position { x: 40, y: 6 });
+        draw(&mut gui);
+        assert_eq!(inks(&mut gui, 6), [of(dim()), of(bright_bold()), of(dim())], "under the pointer");
+        gui.ui.pointer = None;
+        gui.app.now_playing = Some(song("Dawn", "Orbit", (None, Some(1))));
+        assert_eq!(inks(&mut gui, 6), [of(dim()), of(bold(Style::default().fg(th().ok))), of(dim())], "as it plays");
+        press(&mut gui, KeyCode::Down);
+        assert_eq!(inks(&mut gui, 6), [of(sel()), of(bold(sel())), of(sel())], "under the keyboard's hand");
+    }
+
+    /// The number, the title and the artist are cut together at the room a
+    /// name has, before the length, and shorter still where the verbs come
+    /// up under the pointer. Guards an artist running under the length, and
+    /// a title giving way to the artist after it.
+    #[test]
+    fn a_long_song_is_cut_once_after_its_title_before_the_length_and_the_verbs() {
+        let _en = english();
+        let title = "The Long Way Round The Harbour At Night";
+        let mut gui = page_gui(by("Vela"), vec![song(title, "The Orbit Collective And Friends", (None, Some(1)))]);
+        let rows = draw(&mut gui);
+        // A name's 68 cells from x19: the number's three, the title's 39 and
+        // what is left of the artist.
+        assert_eq!(cells(&rows[6], 17, 94), format!("{:<73}0:08", format!("  1  {title} · The Orbit Collective A…")));
+        gui.ui.pointer = Some(Position { x: 40, y: 6 });
+        draw(&mut gui);
+        let rows = draw(&mut gui);
+        assert_eq!(cells(&rows[6], 17, 83), format!("{:<63}[▸]", format!("  1  {title} · The Orbit …")));
+        // Cut inside the title, the artist is gone whole.
+        gui.ui.pointer = None;
+        gui.queue_open = true;
+        let rows = draw(&mut gui);
+        assert_eq!(cells(&rows[6], 17, 61), format!("{:<40}0:08", "  1  The Long Way Round The Harbour …"));
+    }
+
+    /// A card on an artist's wall says the year alone, and an artist only
+    /// where the album is another's: by the credit the listing names, which
+    /// the page it opens will show, else by the album's artist. The Albums
+    /// room's wall, and the server's name-less bucket on it, keep the year
+    /// and the artist. Guards the wall's own artist under every cover, and a
+    /// compilation that passes for his.
+    #[test]
+    fn an_artists_wall_says_the_year_alone_and_another_albums_artist() {
+        let _en = english();
+        let credited = |credit: Option<&str>, artist: Option<&str>, year| Album {
+            name: Some("Cassini".into()),
+            artist: artist.map(str::to_string),
+            album_artist: credit.map(|credit| Some(credit.to_string())),
+            year,
+            ..Default::default()
+        };
+        let under = |album: &Album, of: Option<&str>| card_lines(album, of).1;
+        let vela = Some("Vela");
+        assert_eq!(under(&credited(None, Some("vela"), Some(2019)), vela), "2019", "his own, as names are compared");
+        assert_eq!(under(&credited(None, None, Some(2019)), vela), "2019", "no artist named");
+        assert_eq!(under(&credited(None, Some(" "), Some(2019)), vela), "2019", "nor a blank one");
+        assert_eq!(under(&credited(Some("Various Artists"), None, Some(2024)), vela), "2024 · Various Artists");
+        assert_eq!(under(&credited(Some("Vela"), Some("Orbit"), Some(2024)), vela), "2024", "the listing's credit first");
+        assert_eq!(under(&credited(None, Some("Orbit"), None), vela), "Orbit");
+        assert_eq!(under(&credited(None, Some("Vela"), None), vela), "");
+        let disagree = Album { album_artist: Some(None), ..credited(None, Some("Orbit"), Some(2022)) };
+        assert_eq!(under(&disagree, vela), "2022 · Orbit", "rows that disagree: the album's artist");
+        // The Albums room's wall as it was.
+        assert_eq!(under(&credited(None, Some("Vela"), Some(2019)), None), "2019 · Vela");
+        assert_eq!(under(&credited(Some("Various Artists"), None, Some(2024)), None), "2024");
+        // The artist's loose songs: nothing under their name on his wall.
+        let loose = Album { name: None, ..credited(None, Some("Vela"), Some(2019)) };
+        assert_eq!(card_lines(&loose, vela), ("Singles".to_string(), String::new()));
+
+        // Drawn: his wall's cards, and the Albums room's.
+        let albums = vec![
+            credited(None, Some("Vela"), Some(2019)),
+            credited(Some("Various Artists"), None, Some(2024)),
+            loose,
+        ];
+        let rows = draw(&mut artist_gui("Vela", albums));
+        assert_eq!(cells(&rows[11], 17, 57), format!("{:<40}", "Cassini       Cassini       Singles"));
+        assert_eq!(cells(&rows[12], 17, 57), format!("{:<40}", "2019          2024 · Vari…"));
     }
 
     #[test]

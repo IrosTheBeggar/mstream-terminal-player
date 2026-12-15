@@ -603,6 +603,13 @@ impl Pane {
         }
     }
 
+    /// The list whole, `..` and all, whatever the filter hides: what is said
+    /// of a listing rather than of the rows shown, so that a filter typed
+    /// over it changes nothing (the GUI's album page numbers its songs by it).
+    pub fn all(&self) -> &[Entry] {
+        self.unfiltered.as_deref().unwrap_or(&self.entries)
+    }
+
     /// How many rows are on screen, and how many there would be with no
     /// filter. `..` counts as neither: it is the way out, not a result.
     ///

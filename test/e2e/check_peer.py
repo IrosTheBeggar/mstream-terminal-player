@@ -233,9 +233,9 @@ else:
     need("word", header("word") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow   keep a copy                    3 items",
          "the album page's credit and its word")
     need("word", [l[17:].rstrip() for l in frame("word")[5:9]] == [
-        "  ..", "  Boukmanflow - Rooftop Cypher                                           0:12",
-        "  Boukmanflow - Late Train Verse                                         0:08",
-        "  Boukmanflow - Corner Store Loop                                        0:09"], "the page's rows, unmarked")
+        "  ..", "  1  Rooftop Cypher                                                      0:12",
+        "  2  Late Train Verse                                                    0:08",
+        "  3  Corner Store Loop                                                   0:09"], "the page's rows, unmarked")
     need("held", header("held") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow                                  3 items",
          "the word hidden while a row is held")
     # §6.3: the song window from a held row — its choices appended.
