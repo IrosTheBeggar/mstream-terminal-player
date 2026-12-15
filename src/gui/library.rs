@@ -1134,12 +1134,14 @@ mod tests {
     #[test]
     fn enter_into_a_genre_brings_a_held_cursor_into_view() {
         let _en = english();
-        // The cursor's row is among the rows drawn under the two lines.
+        // The cursor's row is among the rows drawn under the two lines, over
+        // the bar, whose card names the song that plays.
         let on_view = |gui: &mut Gui| {
             let rows = draw(gui);
             let at = gui.app.library.state.selected().expect("a cursor");
             let label = gui.app.library.entries[at].label().to_string();
-            rows[5..].iter().any(|row| row.contains(&label))
+            let bar = usize::from(gui.room_rect().bottom());
+            rows[5..bar].iter().any(|row| row.contains(&label))
         };
         let names: Vec<String> = (0..60).map(|i| format!("Genre {i:02}")).collect();
         let list: Vec<(&str, u32)> = names.iter().map(|name| (name.as_str(), 60)).collect();
