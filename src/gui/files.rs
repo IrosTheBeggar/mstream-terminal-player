@@ -160,21 +160,13 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 /// on view, the empty words; else the rows on view.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
-    use super::browse::egui_view::{Body, Controls, Rows};
+    use super::browse::egui_view::{Body, Rows};
     use egui_view::{FilesView, Head};
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
     }
-    let pane = gui.app.pane();
     let head = Head { back: has_back(gui), path: &gui.app.path, count: count(gui), door: ytdl_here::door_spot(gui) };
-    let controls = Controls {
-        filter: &pane.filter,
-        live: gui.app.filtering && gui.browse_room(),
-        verbs: pane.has_tracks(),
-        switch: None,
-        // A modal holds the keys, and what the input method composes is its.
-        composition: if gui.modal_open() { "" } else { gui.ui.composition() },
-    };
+    let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), None);
     let files = &gui.app.files;
     let body = match slot.window {
         _ if files.loading => Body::Listing,
@@ -188,6 +180,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             cursor: gui.files_view.shown(files.state.selected()),
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
+            songs: None,
             nothing_matched: nothing_matched(gui),
         }),
     };

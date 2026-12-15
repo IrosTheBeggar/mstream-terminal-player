@@ -240,7 +240,7 @@ pub(super) struct SongRow<'a> {
 /// How the album's page on screen says its songs: read once a frame, off
 /// every song of the album whatever a filter hides, so that typing one
 /// moves no title and renames no row.
-pub(super) struct SongWords {
+pub(crate) struct SongWords {
     /// The album's artist, by its name's key: the credit line one says, else
     /// the opener's artist. Songs are measured against that name alone.
     /// "Various Artists", and a credit that joins artists who disagree, are
@@ -317,7 +317,7 @@ impl SongWords {
 
 /// What line one says on an album's page, in either face, before anything
 /// on it gives way.
-pub(super) struct AlbumHead {
+pub(crate) struct AlbumHead {
     /// Where the way back goes: the artist whose wall opened the album
     /// (library-rooms contract, clause 9), else the Albums room.
     pub back: String,
@@ -859,6 +859,40 @@ pub(super) fn album_slot(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
     }
     let (len, cursor) = (pane.entries.len(), pane.state.selected());
     Some(wall(gui).tracks.window(len, cursor, fit))
+}
+
+/// What the album's page draws from where egui draws it, read off the Gui
+/// after the cells drew, with the window its slot laid out (`album_slot`):
+/// what the cells' page reads. The frame gives the page its face only while a
+/// session is up (`middle::mark`). While the album holds no song it is on its
+/// way or empty, and says which; else the pane's whole listing, `..` first
+/// and never hidden, its songs in the page's own words.
+#[cfg(feature = "window")]
+pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::AlbumFace<'a> {
+    use super::browse::egui_view::{Body, Rows};
+    let pane = &gui.app.library;
+    let body = match slot.window {
+        Some((first, visible)) => Body::Rows(Rows {
+            list: List::AlbumTracks,
+            entries: &pane.entries,
+            skip: 0,
+            first,
+            visible,
+            cursor: wall_ref(gui).tracks.shown(pane.state.selected()),
+            playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+            verbs: gui.app.capture.is_none(),
+            songs: Some(song_words(gui)),
+            nothing_matched: super::library::nothing_matched(gui),
+        }),
+        None if pane.loading => Body::Listing,
+        None => Body::Empty(t!("gui.lib.empty")),
+    };
+    egui_view::AlbumFace {
+        head: album_head(gui),
+        controls: super::browse::controls(gui, pane.has_tracks(), None),
+        place: keep_doors::sig(|hasher| keep_doors::hash_node(gui.app.library_stack.here(), hasher)),
+        body,
+    }
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────

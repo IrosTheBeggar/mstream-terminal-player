@@ -1,7 +1,8 @@
 //! A browse room's face drawn by egui in the GUI's own window: what every
 //! browse room of the Library's frame draws alike (src/gui/middle.rs). Files
 //! draws by it, with a line one of its own (src/gui/files/egui_view.rs), and
-//! so do the list rooms (src/gui/library/egui_view.rs).
+//! so do the list rooms (src/gui/library/egui_view.rs) and an album's page
+//! (src/gui/albums/egui_view.rs).
 //!
 //! The look is the canvas's (Main's CONTROLS and ROWS patterns, the
 //! RoomHead, Rows, Density, Floor and Wide boards). The room stands in the
@@ -40,11 +41,12 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
-use egui::{Align, Align2, Color32, Id, Pos2, Rangef, Response, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, FontId, Id, Pos2, Rangef, Response, Stroke, StrokeKind, Ui, pos2, vec2};
 use ratatui::layout::Rect;
 use rust_i18n::t;
 
 use crate::api::types::GenreSource;
+use crate::gui::albums::SongWords;
 use crate::gui::moods::{MoodAct, StripPart};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
@@ -134,6 +136,9 @@ const ROW_VERBS: usize = 4;
 /// The room between a genre's name and its songs' number
 /// (Lists.dc.html:171).
 const NUMBER_GAP: f32 = 5.0;
+/// The room between the column an album's numbers stand in and its titles
+/// (D-S5-20).
+const TITLE_GAP: f32 = 8.0;
 /// The small pointer between the way back and what it leads back from: its
 /// box, the room before it and the room after it (Artists.dc.html:190-197).
 const STEP_W: f32 = 7.0;
@@ -213,6 +218,9 @@ pub(crate) struct Rows<'a> {
     pub playing: Option<&'a str>,
     /// No pick is armed: a track under the pointer offers its verbs.
     pub verbs: bool,
+    /// How an album's page says its songs; None anywhere else, where a song
+    /// is its entry's label.
+    pub songs: Option<SongWords>,
     /// A filter stands or types and only `..` survives it: the empty words go
     /// on the row under it.
     pub nothing_matched: bool,
@@ -665,8 +673,10 @@ impl Pen<'_> {
             verbs: ROW_VERBS,
             gate: cx.gate,
         };
+        let widest = rows.songs.as_ref().and_then(|songs| songs.widest.as_deref());
+        let column = widest.map_or(0.0, |number| studio::width_of(ui, number, mono(FIGURES)) + TITLE_GAP);
         let keyed = |index: usize| rows.entries.get(index).map_or(0, |entry| key(&place, entry));
-        let shown = model.show(ui, cx.pal, keyed, |_, look| self.row(rows, look));
+        let shown = model.show(ui, cx.pal, keyed, |_, look| self.row(rows, look, column));
         if let Some((at, index)) = shown.pressed {
             self.out.press = Some((at, rows.open(index)));
         }
@@ -701,7 +711,13 @@ impl Pen<'_> {
     /// row's end. A genre's keeps room there for its songs' number, dim in
     /// the monospace, 5 after the name's width in the semibold however the
     /// row stands, so it never moves (D-S4-15).
-    fn row(&mut self, rows: &Rows, look: &RowLook) {
+    ///
+    /// On an album's page ([`Rows::songs`]) a song's name is its title, and
+    /// its artist after it where he is not the album's ([`Pen::titled`]). They
+    /// start `column` further in, past the numbers: each at its column's
+    /// right, dim in the monospace however the row stands. `..` starts where
+    /// names do.
+    fn row(&mut self, rows: &Rows, look: &RowLook, column: f32) {
         let Some(entry) = rows.entries.get(look.index) else { return };
         if look.sensed {
             self.out.spots.push((look.rect, rows.open(look.index)));
@@ -724,11 +740,13 @@ impl Pen<'_> {
             studio::icon(ui, lead, Icon::Folder, pal.dim);
         }
 
-        let from = rect.min.x + NAME_IN;
+        let song = rows.songs.as_ref().zip(track).map(|(songs, track)| songs.row(track));
+        let from = rect.min.x + NAME_IN + if song.is_some() { column } else { 0.0 };
         let mid = studio::caps_mid(ui, rect.y_range(), &body(WORDS));
         let time = track.and_then(|track| track.metadata.duration).map(bar::fmt_time).unwrap_or_default();
         let numbered = numbered(entry);
-        let name = studio::one_line(numbered.map_or(entry.label(), |(name, _)| name));
+        let label = song.as_ref().map(|song| song.title).or(numbered.map(|(name, _)| name));
+        let name = studio::one_line(label.unwrap_or(entry.label()));
         let end = if verbs {
             verb_slot(rect, 0).min.x - NAME_CLEAR
         } else if let Entry::Node { .. } = entry {
@@ -749,8 +767,16 @@ impl Pen<'_> {
         // room a fraction: the whole points under it keep the name 8 before
         // its length in any face, never half a point nearer.
         let room = (end - from).floor();
-        studio::text(ui, pos2(from, mid), &name, font, ink, room, Align2::LEFT_CENTER);
+        match song.as_ref().and_then(|song| song.artist) {
+            Some(artist) => self.titled(pos2(from, mid), (&name, font, ink), artist, room),
+            None => {
+                studio::text(ui, pos2(from, mid), &name, font, ink, room, Align2::LEFT_CENTER);
+            }
+        }
         let figures = studio::mid_on(ui, mid + studio::centred_baseline(ui, WORDS), FIGURES);
+        if let Some(number) = song.as_ref().and_then(|song| song.number.as_deref()) {
+            studio::text(ui, pos2(from - TITLE_GAP, figures), number, mono(FIGURES), pal.dim, column, Align2::RIGHT_CENTER);
+        }
         if verbs {
             self.row_verbs(rows, look);
         } else if let Some((_, number)) = numbered {
@@ -760,6 +786,25 @@ impl Pen<'_> {
             let at = pos2(rect.max.x - IN, figures);
             studio::text(ui, at, &time, mono(FIGURES), pal.dim, rect.width(), Align2::RIGHT_CENTER);
         }
+    }
+
+    /// A song's title from `at`, in its face and ink, and after it the artist
+    /// an album's page names beside it, " · Orbit", dim in the regular however
+    /// the row stands. It starts where the title ends in the semibold, or in
+    /// the regular where that is the wider (a script the two faces find in
+    /// different fonts), so it does not move as the row lights. Where the
+    /// title leaves it no room for its dot and a mark, the two are one line
+    /// cut at `room`, and the mark after the title says there is more.
+    fn titled(&self, at: Pos2, (title, font, ink): (&str, FontId, Color32), artist: &str, room: f32) {
+        let (ui, pal) = (self.ui, self.cx.pal);
+        let artist = format!(" · {}", studio::one_line(artist));
+        let after = studio::width_of(ui, title, strong(WORDS)).max(studio::width_of(ui, title, body(WORDS)));
+        if after + studio::width_of(ui, " · \u{2026}", body(WORDS)) > room {
+            studio::runs(ui, at, &[(title.into(), font, ink), (artist, body(WORDS), pal.dim)], room, Align2::LEFT_CENTER);
+            return;
+        }
+        studio::text(ui, at, title, font, ink, after + 1.0, Align2::LEFT_CENTER);
+        studio::text(ui, at + vec2(after, 0.0), &artist, body(WORDS), pal.dim, (room - after).floor(), Align2::LEFT_CENTER);
     }
 
     /// A track's verbs in the length's place, each in its slot ([`verb_slot`],

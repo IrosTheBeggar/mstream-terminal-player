@@ -503,7 +503,7 @@ pub(super) fn nothing_matched(gui: &Gui) -> bool {
 /// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use super::browse::egui_view::{Body, Controls, Letters, Rows};
+    use super::browse::egui_view::{Body, Letters, Rows};
     use egui_view::{Head, ListsView, Way};
     let name = super::NAV[gui.active].label();
     let Strips { mood, letters, lines } = slot.strips;
@@ -517,15 +517,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         LibraryNode::Genre(genre, _) => Way::Genre(genre),
         _ => Way::Root { opener: moods::offered_here(gui) },
     };
-    let pane = gui.app.pane();
-    let controls = Controls {
-        filter: &pane.filter,
-        live: gui.app.filtering && gui.browse_room(),
-        verbs: pane.has_tracks(),
-        switch: switch_on(gui),
-        // A modal holds the keys, and what the input method composes is its.
-        composition: if gui.modal_open() { "" } else { gui.ui.composition() },
-    };
+    let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), switch_on(gui));
     let (skip, rows) = rows_of(&gui.app, at_root(gui));
     let body = match slot.window {
         // A mood's re-ask leaves its list's rows standing until the answer
@@ -539,6 +531,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
+            songs: None,
             nothing_matched: nothing_matched(gui),
         }),
         None if gui.app.library.loading => Body::Listing,

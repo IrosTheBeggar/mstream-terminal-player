@@ -538,13 +538,33 @@ fn used(head: &Head<'_>, plan: &HeadPlan) -> u16 {
     }
 }
 
+/// A step of a line's give-way: what may still stand on it, the subject whole.
+pub(super) struct Step {
+    pub tail: bool,
+    pub count: bool,
+    pub year: bool,
+    /// The way back is its glyph alone.
+    pub short: bool,
+}
+
+/// The order a line's pieces give way in before its subject does, in cells
+/// ([`fit`]) and in the points egui draws a head in (albums/egui_view.rs):
+/// told once, so the two faces never drop a piece in another order.
+pub(super) const LADDER: [Step; 5] = [
+    Step { tail: true, count: true, year: true, short: false },
+    Step { tail: false, count: true, year: true, short: false },
+    Step { tail: false, count: false, year: true, short: false },
+    Step { tail: false, count: false, year: false, short: false },
+    Step { tail: false, count: false, year: false, short: true },
+];
+
 /// The give-way: while the line does not fit — 2 cells kept free before
 /// its count or pager — " · read-only" goes, then the count, then an album's
-/// year, then the way back shrinks to its glyph, then the subject clips to a
-/// floor of 12 cells (the credit first, then the name), then the word (or
-/// the state) goes and the subject takes the room it frees — each only as
-/// far as needed: a credit that went whole gives the way back, the year and
-/// the count back as far as they fit without it.
+/// year, then the way back shrinks to its glyph ([`LADDER`]), then the
+/// subject clips to a floor of 12 cells (the credit first, then the name),
+/// then the word (or the state) goes and the subject takes the room it frees
+/// — each only as far as needed: a credit that went whole gives the way back,
+/// the year and the count back as far as they fit without it.
 pub(super) fn fit(head: &Head<'_>) -> HeadPlan {
     let plan = fit_with(head);
     if head.credit.is_some() && plan.credit.is_none() {
@@ -557,13 +577,7 @@ pub(super) fn fit(head: &Head<'_>) -> HeadPlan {
 fn fit_with(head: &Head<'_>) -> HeadPlan {
     let credit = head.credit.map(|credit| format!("{}{credit}", credit_sep()));
     let spot = head.spot > 0;
-    for (tail, count, year, short) in [
-        (true, true, true, false),
-        (false, true, true, false),
-        (false, false, true, false),
-        (false, false, false, false),
-        (false, false, false, true),
-    ] {
+    for Step { tail, count, year, short } in LADDER {
         let plan = HeadPlan {
             tail: tail && head.tail > 0,
             count: count && head.count > 0,

@@ -23,7 +23,7 @@ use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
 use crate::gui::browse::egui_view::{BrowseCx, BrowseShown};
 use crate::gui::cover::egui_view::{Sharpener, Want};
-use crate::gui::{Act, chrome, files, library, nav, queue};
+use crate::gui::{Act, albums, chrome, files, library, nav, queue};
 
 /// The size of the banner's words.
 const WORDS: f32 = 13.0;
@@ -59,6 +59,8 @@ pub(crate) enum RoomView<'a> {
     Files(files::egui_view::FilesView<'a>),
     /// A list room's, at its list or inside a genre.
     Lists(library::egui_view::ListsView<'a>),
+    /// An album's page, opened from the Albums room's wall or an artist's.
+    Album(albums::egui_view::AlbumFace<'a>),
 }
 
 impl RoomView<'_> {
@@ -67,6 +69,7 @@ impl RoomView<'_> {
         match self {
             RoomView::Files(view) => files::egui_view::show(ui, view, cx),
             RoomView::Lists(view) => library::egui_view::show(ui, view, cx),
+            RoomView::Album(view) => albums::egui_view::show_album(ui, view, cx),
         }
     }
 }

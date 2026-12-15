@@ -445,8 +445,9 @@ pub(super) fn view(gui: &Gui) -> Option<egui_view::FrameView<'_>> {
         room: mark.face.zip(mark.room.as_ref()).and_then(|(face, slot)| match face {
             Room::Files => Some(egui_view::RoomView::Files(files::view(gui, slot))),
             Room::Lists => Some(egui_view::RoomView::Lists(library::view(gui, slot))),
-            // Their faces are still to draw: their part is ground.
-            Room::Wall | Room::Album => None,
+            Room::Album => Some(egui_view::RoomView::Album(albums::album_view(gui, slot))),
+            // Its face is still to draw: its part is ground.
+            Room::Wall => None,
         }),
         queue: mark.parts.queue.map(|_| queue::egui_view::QueueView {
             items: &gui.app.queue.items,
