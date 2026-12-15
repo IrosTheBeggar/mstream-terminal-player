@@ -1458,7 +1458,7 @@ fn every_language_lays_the_list_rooms_out_inside_their_columns() {
         let letters = hung(ARTISTS_NAV, MoodFilter::NONE, &|shot| all(shot, |act| matches!(act, Act::LibJump(_))));
         let kinds = hung(GENRES_NAV, MoodFilter::NONE, &|shot| all(shot, |act| matches!(act, Act::GenreSource(_))));
         // Where it is whole it has none.
-        let run: String = moods::strip_run(everything(), &locale).into_iter().map(|(words, _)| words).collect();
+        let run: String = moods::strip_run(everything(), locale).into_iter().map(|(words, _)| words).collect();
         let _ = hung(RATED_NAV, everything(), &|shot| Some(shot.text(&run)).filter(|run| run.cut).map(|run| run.rect.center()).into_iter().collect());
         let of_songs = |act: &Act| matches!(act, Act::BarFilter | Act::BarPlay | Act::PaneRow(_, _, RowVerb::Now | RowVerb::Next | RowVerb::Queue) | Act::More(..));
         let verbs = hung(RECENT_NAV, MoodFilter::NONE, &|shot| all(shot, of_songs));
