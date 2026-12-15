@@ -93,6 +93,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHan
 use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, Window, WindowId};
 
+#[cfg(test)]
+pub(crate) use covers::ByHand;
 use covers::{Board, CoverPost};
 use face::Face;
 use held::{Held, HeldInput};

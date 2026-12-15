@@ -3481,16 +3481,45 @@ pub(crate) fn texture(
     crisp: bool,
     make: impl FnOnce() -> Option<egui::ColorImage>,
 ) -> Option<egui::TextureHandle> {
-    let kept: Option<(u64, Option<egui::TextureHandle>)> = ctx.data(|d| d.get_temp(id));
+    let kept: Option<KeptTexture> = ctx.data(|d| d.get_temp(id));
     if let Some((was, handle)) = kept
         && was == key
     {
         return handle;
     }
-    let options = if crisp { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
-    let handle = make().map(|image| ctx.load_texture(format!("picture {id:?}"), image, options));
+    let handle = make().map(|image| ctx.load_texture(format!("picture {id:?}"), image, sampling(crisp)));
     ctx.data_mut(|d| d.insert_temp(id, (key, handle.clone())));
     handle
+}
+
+/// What [`texture`] keeps under an id: the key of what it is of, and the
+/// texture, or that there is none to make.
+type KeptTexture = (u64, Option<egui::TextureHandle>);
+
+/// How a picture is sampled: by nearest neighbour while `crisp`, else
+/// smoothed.
+pub(crate) fn sampling(crisp: bool) -> egui::TextureOptions {
+    if crisp { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR }
+}
+
+/// The texture kept under `id` while it is of `key`, for one that may be
+/// made elsewhere ([`keep_texture`]): nothing is made here.
+pub(crate) fn kept_texture(ctx: &egui::Context, id: Id, key: u64) -> Option<egui::TextureHandle> {
+    let kept: Option<KeptTexture> = ctx.data(|d| d.get_temp(id));
+    kept.filter(|(was, _)| *was == key).and_then(|(_, handle)| handle)
+}
+
+/// `handle`, made elsewhere, kept under `id` as the picture of `key`, in
+/// the place of what was there, as [`texture`] keeps one it made.
+pub(crate) fn keep_texture(ctx: &egui::Context, id: Id, key: u64, handle: &egui::TextureHandle) {
+    let kept: KeptTexture = (key, Some(handle.clone()));
+    ctx.data_mut(|d| d.insert_temp(id, kept));
+}
+
+/// What is kept under `id` let go: a slot that is drawn no more would hold
+/// its texture for good otherwise.
+pub(crate) fn let_texture_go(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| d.remove::<KeptTexture>(id));
 }
 
 /// `texture` drawn whole in `rect`: as large as fits with its shape kept,

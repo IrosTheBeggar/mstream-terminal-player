@@ -22,6 +22,7 @@ use super::Parts;
 use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
 use crate::gui::browse::egui_view::{BrowseCx, BrowseShown};
+use crate::gui::cover::egui_view::{Sharpener, Want};
 use crate::gui::{Act, chrome, files, library, nav, queue};
 
 /// The size of the banner's words.
@@ -81,6 +82,9 @@ pub(crate) struct FrameCtx<'a> {
     pub lit: bool,
     /// The time since the last key, which hides a tooltip for the dwell.
     pub since_key: Option<Duration>,
+    /// Where a wall's cards find their covers' sharper copies.
+    #[allow(dead_code)] // used from commit 12
+    pub sharper: Option<&'a dyn Sharpener>,
     pub pal: &'a Pal,
 }
 
@@ -111,6 +115,8 @@ pub(crate) struct FrameShown {
     pub recent_chip: Option<egui::Rect>,
     /// The open filter's caret foot in the room, while it is drawn.
     pub caret: Option<Pos2>,
+    /// The covers the room's slots want sharper, in the order they drew.
+    pub wants: Vec<Want>,
 }
 
 /// The frame on `ui`, the whole window: each part that stands, drawn by its

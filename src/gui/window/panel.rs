@@ -52,6 +52,7 @@ use winit::window::Window;
 
 use super::covers::Board;
 use super::input::{Button, Raw, Wheel};
+use crate::gui::cover::egui_view::{Sharpener, Want};
 
 /// The font family a panel's figures and headings are set in: the
 /// system's semibold UI face where there is one, else the regular, with
@@ -379,6 +380,18 @@ impl Panel {
             // The chrome's, which hold every face of the page's.
             let _ = definitions(&lang, true);
         });
+    }
+
+    /// Where the chrome's covers find their sharper copies. The board's own,
+    /// not behind the lock a pass holds, so its slots may ask.
+    pub(crate) fn sharpener(&self) -> &dyn Sharpener {
+        &*self.board
+    }
+
+    /// What the chrome's last pass wants sharper, its whole list, empty where
+    /// it drew no such cover (`Board::publish`).
+    pub(crate) fn publish(&self, wants: Vec<Want>) {
+        self.board.publish(wants);
     }
 
     /// A window attached, of some size: a pass would run.

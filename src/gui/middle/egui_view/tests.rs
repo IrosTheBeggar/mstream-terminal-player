@@ -69,6 +69,7 @@ impl Rig {
             queue_holes: &self.queue_holes,
             lit: self.lit,
             since_key: self.since_key,
+            sharper: None,
             pal: &pal,
         };
         let mut shown = FrameShown::default();

@@ -146,6 +146,12 @@ impl Art {
         &self.source
     }
 
+    /// The same bytes, shared, for a decode on another thread.
+    #[cfg(feature = "window")]
+    pub fn source_shared(&self) -> Arc<[u8]> {
+        self.source.clone()
+    }
+
     /// The thumbnail's pixel dimensions — the source's shape at no more
     /// than [`MAX_SIDE`] a side.
     pub fn width(&self) -> u32 {

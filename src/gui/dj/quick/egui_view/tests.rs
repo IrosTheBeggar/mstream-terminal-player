@@ -579,6 +579,7 @@ fn a_press_on_the_strip_while_it_is_up_is_its_catchers_alone() {
             back: false,
             since_key: None,
             holes: chrome::holes(gui, grid),
+            sharper: None,
         };
         let input = RawInput { screen_rect: Some(probe.cells.points), events, ..Default::default() };
         let mut out = chrome::Out::default();

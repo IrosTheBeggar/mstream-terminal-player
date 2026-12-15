@@ -67,6 +67,7 @@ use ratatui::layout::{Position, Rect};
 
 use super::actions::egui_view::{SheetCx, SheetViewOf};
 use super::bar::{self, BarLayout, BarView, Now};
+use super::cover::egui_view::{Sharpener, Want};
 use super::dj::RecentView;
 use super::dj::quick::{self, QuickView};
 use super::middle::egui_view::{FrameCtx, FrameView};
@@ -502,6 +503,8 @@ pub(super) struct Views<'a> {
     /// The time since the last key.
     pub since_key: Option<std::time::Duration>,
     pub holes: Holes,
+    /// Where a cover larger than its thumbnail finds its sharper copy.
+    pub sharper: Option<&'a dyn Sharpener>,
 }
 
 /// What a pass of the chrome gave. egui may run a pass twice; both runs are
@@ -511,8 +514,8 @@ pub(super) struct Views<'a> {
 /// held press did. The rest describes the screen and is the last run's: the
 /// items, the menu's scroll, the parts of the paint, how long until a tooltip
 /// is due, the empty queue's Recently played chip, the foot of the caret of
-/// the room's open filter and of the picker's New playlist field, and where
-/// Open elsewhere's list stood.
+/// the room's open filter and of the picker's New playlist field, where
+/// Open elsewhere's list stood, and the covers the room wants sharper.
 #[derive(Default)]
 pub(super) struct Out {
     pub presses: Vec<(egui::Pos2, Option<Act>)>,
@@ -526,6 +529,7 @@ pub(super) struct Out {
     pub caret: Option<egui::Pos2>,
     pub name_caret: Option<egui::Pos2>,
     pub links_at: Option<egui::Rect>,
+    pub wants: Vec<Want>,
 }
 
 /// The pass's body on `ui`, the whole window: the strip in row 0, the bar
@@ -550,6 +554,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
     out.caret = None;
     out.name_caret = None;
     out.links_at = None;
+    out.wants.clear();
     let presses = studio::pass_presses(ui);
     let pal = Pal::now();
     studio::style_once(ui.ctx(), &pal);
@@ -589,6 +594,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
             queue_holes: &queue_cuts,
             lit: views.lit,
             since_key: views.since_key,
+            sharper: views.sharper,
             pal: &pal,
         };
         let shown = middle::egui_view::show(ui, view, &cx);
@@ -603,6 +609,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         }
         out.recent_chip = shown.recent_chip;
         out.caret = shown.caret;
+        out.wants = shown.wants;
         framed = shown.presses;
     }
     // The scrim, a part of its own over the whole window, painted through a
@@ -697,6 +704,7 @@ fn cells_of(cells: Cells, rect: egui::Rect) -> Rect {
 }
 
 /// The views of this frame, from the Gui as it stands after the cells drew.
+/// The sharper copies are the panel's, which adds them ([`host`]).
 fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Option<(Rect, Act)>, holes: Holes) -> Views<'a> {
     let faces = gui.faces;
     let bar = gui.chrome.bar.as_ref().filter(|_| faces.bar).map(|mark| {
@@ -724,6 +732,7 @@ fn views<'a>(gui: &'a Gui, grid: Rect, now: Option<&'a Now>, live: Live, hot: Op
         live,
         since_key: gui.chrome.key_at.map(|at| at.elapsed()),
         holes,
+        sharper: None,
     }
 }
 
@@ -743,7 +752,10 @@ fn sheet_view(gui: &Gui) -> Option<SheetViewOf<'_>> {
 /// the pointer, what lights on the bar and what each part is cut round,
 /// read off the registry whether or not there is a window to draw in;
 /// then, where egui draws a part and the panel has a window, the pass,
-/// whose presses wait for the frame's duties ([`after_draw`]).
+/// whose presses wait for the frame's duties ([`after_draw`]). The covers it
+/// wants sharper are published once a pass, its last run's whole list,
+/// empty where it drew none, so what was asked for a wall that is gone is
+/// forgotten.
 pub(super) fn host(frame: &Frame, gui: &mut Gui) {
     gui.chrome.hosted = true;
     let grid = frame.area();
@@ -761,13 +773,16 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
     let now = gui.bar_now();
     let (mut pass, mut stood) = (Out::default(), None);
     let shown = {
-        let views = views(gui, grid, now.as_ref(), live, hot, holes);
+        let views = Views { sharper: Some(panel.sharpener()), ..views(gui, grid, now.as_ref(), live, hot, holes) };
         panel.show_chrome(grid, claims, &views.holes.every, &mut |ui, cells| {
             draw(ui, cells, &views, &mut pass);
             stood = Some(cells);
             (std::mem::take(&mut pass.parts), pass.wake)
         })
     };
+    if shown.is_some() {
+        panel.publish(std::mem::take(&mut pass.wants));
+    }
     gui.chrome.hand = shown.is_some_and(|shown| shown.hand);
     if let Some(cells) = stood {
         note_pass(gui, cells, pass);

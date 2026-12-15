@@ -830,6 +830,7 @@ fn chrome_pass(ctx: &egui::Context, gui: &Gui, cells: Cells, events: Vec<Event>)
         live,
         since_key: None,
         holes: chrome::holes(gui, grid),
+        sharper: None,
     };
     let input = RawInput { screen_rect: Some(cells.points), events, ..Default::default() };
     let mut out = Out::default();
