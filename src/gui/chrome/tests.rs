@@ -3651,11 +3651,12 @@ fn room_thumbs(full: &egui::FullOutput, right: f32) -> Vec<egui::Rect> {
 /// That every primitive a pass painted in the room's part lies inside it. A
 /// text by its line's box across, so that a letter's side bearing at the
 /// room's edge is its face's (DejaVu's "T" inks a point left of where it
-/// stands), and by its ink up and down, its feet.
+/// stands), and by its ink up and down, its feet. Over the nav's air, which
+/// is in a wall's paint, a card's tile alone.
 fn painted_in_its_part(stage: &Stage, gui: &Gui, full: &egui::FullOutput, what: &str) {
     use egui::emath::GuiRounding;
     let (part, ..) = laid_out(gui);
-    let room = stage.cells.rect(part);
+    let (room, columns) = (room_paint(stage, gui), stage.cells.rect(part));
     let mut drawn = 0;
     for clipped in full.shapes.iter().filter(|clipped| clipped.clip_rect == room) {
         let bounds = match &clipped.shape {
@@ -3671,6 +3672,8 @@ fn painted_in_its_part(stage: &Stage, gui: &Gui, full: &egui::FullOutput, what: 
         }
         drawn += 1;
         assert!(room.expand(0.5).contains_rect(bounds), "{what}: {bounds:?} out of the room's {room:?}: {:?}", clipped.shape);
+        let tile = matches!(clipped.shape, egui::Shape::Rect(_)) && bounds.width() > 100.0;
+        assert!(tile || bounds.min.x >= columns.min.x - 0.5, "{what}: over the nav's air: {:?}", clipped.shape);
     }
     assert!(drawn > 2, "{what}: {drawn} primitives");
 }
@@ -3744,23 +3747,100 @@ fn a_list_room_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scal
     }
 }
 
-/// Line one of Files and of a list room, and the queue's head, share row 2's
-/// band across the panel's rule, and read as one line: the room's crumb, or
-/// its name, and its count, and the head's `clear` and its count, stand on
-/// one baseline, at the window's opening size, at the floor with key hints
-/// and without, and wide, at every scale, and on cells of no whole number of
-/// points (101 by 26 over 1003 by 487 pixels at 125 %, 802 by 389 at 100 %,
-/// 1604 by 778 at 200 % and 1203 by 585 at 150 %), in the face in use. The
-/// head stood its words on the band's middle by their line box, off the
-/// room's line one, which stands by its capitals (DESIGN-S2 §6): a point and
-/// a half under it in Segoe UI, a point over it in Arial. Then by its own
-/// band's capitals, which on those cells ends on row 2's foot, 19 points
-/// under its top where line one has 20, and on most of them stood a pixel
-/// off the room's.
+/// A wall and an album's page stand where Files does, in its columns from the
+/// row over its first to the bar, at the floor with key hints and without, at
+/// the window's opening size and wide, the queue open and folded, at every
+/// scale. Under the lines a wall keeps for its strips, none on an artist's
+/// and two under a mood over sixty albums, stand as many cards as §6.7 gives
+/// the page, none of them past the bar, the last column ending 8 short of the
+/// room's right; an album's rows are as many as Files'. Every primitive lies
+/// inside the room's part, or over the column of air at a wall's left where
+/// that is a card's tile: with the first card under the pointer and the last
+/// under the cursor's ring, and with a song under the pointer. No pass is
+/// owed at rest. A tile or a ring past the part would be cut by its edge, and
+/// a card past the bar would lie under it.
+#[test]
+fn a_wall_and_an_albums_page_stand_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mooded: fn() -> Gui = || {
+        let mut gui = walls_gui(60, None);
+        relaxed(&mut gui, ALBUMS_NAV);
+        land(&mut gui, lettered(60));
+        gui
+    };
+    // The window in cells and key hints; the cards a page holds, the queue
+    // open and folded, with no line kept and with two; and an album's rows.
+    let windows = [
+        ((100, 24), true, [(3, 5), (3, 5)], 10),
+        ((100, 24), false, [(3, 5), (3, 5)], 11),
+        ((100, 30), true, [(6, 10), (3, 5)], 15),
+        ((100, 30), false, [(6, 10), (6, 10)], 16),
+        ((160, 50), false, [(28, 40), (28, 40)], 32),
+    ];
+    for ((w, h), hints, [his, all], rows) in windows {
+        for (open, ppp) in [true, false].into_iter().flat_map(|open| [1.0, 1.25, 1.5, 2.0, 3.0].map(|ppp| (open, ppp))) {
+            let stage = Stage::sized(w, h, ppp);
+            let content = crate::gui::content_rect(w, h, open, hints);
+            let bar = f32::from(bar::top(stage.cells.grid, hints)) * 16.0;
+            // The room drawn with the pointer on its row or its card `over`,
+            // what the last turn held, and its cards or its rows.
+            let shown = |mut gui: Gui, over: usize, held: Option<usize>, what: &str| -> Vec<egui::Rect> {
+                gui.config.gui.key_hints = hints;
+                gui.ui.key_hints = hints;
+                gui.queue_open = open;
+                stage.turn(&mut gui, Vec::new());
+                if let Some(cursor) = held {
+                    let wall = if gui.active == ALBUMS_NAV { &mut gui.albums.wall } else { &mut gui.library.wall };
+                    (wall.cursor, wall.held) = (cursor, true);
+                }
+                let at = on_room_row(&gui, over);
+                gui.ui.pointer = Some(stage.cells.under(at));
+                for _ in 0..2 {
+                    stage.turn(&mut gui, vec![egui::Event::PointerMoved(at)]);
+                }
+                let (out, full) = stage.shot(&gui, Vec::new(), false);
+                assert!(out.wake.is_none(), "{what}: no pass owed at rest: {:?}", out.wake);
+                assert_eq!(laid_out(&gui).0, Rect::new(content.x, 1, content.width, (bar / 16.0) as u16 - 1), "{what}: the room's part");
+                painted_in_its_part(&stage, &gui, &full, what);
+                out.spots.iter().filter(|(_, act)| !rows_in(std::slice::from_ref(act)).is_empty()).map(|(rect, _)| *rect).collect()
+            };
+            let (left, right) = (f32::from(content.x) * 8.0, f32::from(content.right()) * 8.0);
+            for (room, up, lines, (wide, folded)) in [("an artist's wall", (|| walls_gui(60, Some("Vela"))) as fn() -> Gui, 0, his), ("a wall under a mood", mooded, 2, all)] {
+                let what = format!("{room}, {w}x{h}, hints {hints}, queue {open}, at {ppp}");
+                let holds = if open { wide } else { folded };
+                let cards = shown(up(), 0, Some(holds - 1), &what);
+                assert_eq!(cards.len(), holds, "{what}: the page's cards");
+                let top = 80.0 + 20.0 * lines as f32;
+                assert_eq!((cards[0].min.x, cards[0].min.y), (left, top), "{what}: the first");
+                let last = cards[holds - 1].max;
+                let pixel = 1.0 / ppp + 0.01;
+                assert!(last.y <= bar + pixel && (last.x - (right - 8.0)).abs() <= pixel, "{what}: the last: {last:?}");
+            }
+            let what = format!("an album's page, {w}x{h}, hints {hints}, queue {open}, at {ppp}");
+            let songs = shown(album_gui(60, None), 4, None, &what);
+            let place = |k: usize| egui::Rect::from_x_y_ranges(left..=right - 10.0, 80.0 + 20.0 * k as f32..=100.0 + 20.0 * k as f32);
+            assert_eq!(songs, (0..rows).map(place).collect::<Vec<_>>(), "{what}: its rows");
+        }
+    }
+}
+
+/// Line one of Files, of a list room, of a wall and of an album's page, and
+/// the queue's head, share row 2's band across the panel's rule, and read as
+/// one line: the room's crumb, its name or the album's, and its count, and
+/// the head's `clear` and its count, stand on one baseline, at the window's
+/// opening size, at the floor with key hints and without, and wide, at every
+/// scale, and on cells of no whole number of points (101 by 26 over 1003 by
+/// 487 pixels at 125 %, 802 by 389 at 100 %, 1604 by 778 at 200 % and 1203 by
+/// 585 at 150 %), in the face in use. The head stood its words on the band's
+/// middle by their line box, off the room's line one, which stands by its
+/// capitals (DESIGN-S2 §6): a point and a half under it in Segoe UI, a point
+/// over it in Arial. Then by its own band's capitals, which on those cells
+/// ends on row 2's foot, 19 points under its top where line one has 20, and
+/// on most of them stood a pixel off the room's.
 #[test]
 fn the_rooms_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and_scale() {
     let _en = crate::setup::tests::in_locale("en");
-    let items = crate::gui::discover::plural("gui.files.items", 2);
+    let two = |key: &str| crate::gui::discover::plural(key, 2);
     let (clear, tracks) = (rust_i18n::t!("gui.queue.clear").to_string(), rust_i18n::t!("gui.queue.many", n = 3).to_string());
     let mut stages = Vec::new();
     for (w, h, hints) in [(100, 30, false), (100, 24, true), (100, 24, false), (160, 50, false)] {
@@ -3773,16 +3853,19 @@ fn the_rooms_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and
         let cells = Cells { points: egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(w / ppp, h / ppp)), ..stage.cells };
         stages.push((format!("{w}x{h} pixels at {ppp}, 101x26 cells of {:?}", cells.cell()), Stage { cells, ..stage }, false));
     }
-    let rooms = [FILES_NAV, ARTISTS_NAV];
-    for ((what, stage, hints), nav) in stages.iter().flat_map(|stage| rooms.map(|nav| (stage, nav))) {
-        // The crumb's first word, or the room's name.
-        let title = ROOMS[nav].label();
+    // A room, the crumb's first word, the room's name or the album's and its
+    // credit, and its count.
+    type Room = (fn() -> Gui, String, String);
+    let rooms: [Room; 4] = [
+        (|| frame_gui(3), ROOMS[FILES_NAV].label(), two("gui.files.items")),
+        (|| list_gui(ARTISTS_NAV, artists(2)), ROOMS[ARTISTS_NAV].label(), two("gui.files.items")),
+        (|| walls_gui(2, None), ROOMS[ALBUMS_NAV].label(), two("gui.alb.count")),
+        (|| album_gui(2, None), "A 00 \u{2014} Vela".into(), two("gui.files.items")),
+    ];
+    for ((what, stage, hints), (up, title, items)) in stages.iter().flat_map(|stage| rooms.iter().map(move |room| (stage, room))) {
         let what = format!("{title}, {what}");
-        let mut gui = frame_gui(3);
-        if nav == ARTISTS_NAV {
-            gui.act(Act::Nav(nav));
-            land(&mut gui, artists(2));
-        }
+        let mut gui = up();
+        std::mem::swap(&mut gui.app.queue, &mut frame_gui(3).app.queue);
         let hints = *hints;
         gui.config.gui.key_hints = hints;
         gui.ui.key_hints = hints;
@@ -3790,7 +3873,7 @@ fn the_rooms_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and
         stage.turn(&mut gui, Vec::new());
         let (_, full) = stage.shot(&gui, Vec::new(), false);
         let parts = gui.middle.mark.as_ref().expect("the frame's slot").parts;
-        let room = stage.cells.rect(parts.room.expect("the room's part"));
+        let room = room_paint(stage, &gui);
         let queue = stage.cells.rect(parts.queue.expect("the queue's part"));
         // Where the first text of `part`'s that `says` drew its letters'
         // baseline: a letter of its line's own, where egui drew it.
@@ -3807,7 +3890,7 @@ fn the_rooms_line_one_and_the_queue_head_stand_on_one_baseline_at_every_size_and
         };
         let one = baseline(room, &|words| words == title);
         let line = [
-            (&items, baseline(room, &|words| words == items)),
+            (items, baseline(room, &|words| words == items)),
             (&clear, baseline(queue, &|words| words == clear)),
             (&tracks, baseline(queue, &|words| words.starts_with(tracks.as_str()))),
         ];

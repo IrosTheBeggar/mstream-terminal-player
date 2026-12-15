@@ -4,7 +4,6 @@
 //! the point.
 
 use egui::{FontId, PointerButton, Pos2, Rangef, Stroke};
-use ratatui::layout::Rect;
 
 use super::*;
 use crate::api::types::{Genre, GenreList, GenreSource, GenreSources, MoodFilter, MoodLevel, MoodScale, Track, TrackMetadata};
@@ -12,7 +11,6 @@ use crate::gui::browse::egui_view::tests::*;
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{LISTS, artists, draw_at, frame_gui, genres, land, list_gui, relaxed, songs};
 use crate::gui::moods::{self, MoodAct, RoomMoods};
-use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::Pal;
 use crate::gui::{ARTISTS_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV, NAV, RATED_NAV, RECENT_NAV, RowVerb, discover, middle};
 use crate::setup::tests::{in_locale, in_own_process};
@@ -458,13 +456,6 @@ fn the_letters_jump_to_the_first_row_they_start() {
     let first = left.iter().position(|name| name.starts_with('M')).expect("an artist");
     assert_ne!(first, place("M"), "another place");
     assert_eq!(rig.press(&room(&gui), at).presses, [(at, Act::LibJump(first))], "among what is left");
-}
-
-/// Every scale and every tag set, and a level: the longest run of moods.
-fn everything() -> MoodFilter {
-    let scales = [(MoodScale::Valence, "happy"), (MoodScale::Energy, "aggressive"), (MoodScale::Voice, "instrumental")];
-    let filter = scales.into_iter().fold(MoodFilter::NONE, |filter, (scale, value)| filter.press(scale, value));
-    ["acoustic", "party", "danceable"].into_iter().fold(filter, MoodFilter::toggle_tag).with_level(MoodLevel::Loose)
 }
 
 /// Rated under `filter`, its answer landed.
@@ -1227,27 +1218,6 @@ fn many(nav: usize, n: usize) -> LibraryData {
     }
 }
 
-/// The windows a room must stand in, each with the scale it is drawn at: the
-/// opening size at five of them, the floor with key hints, and windows
-/// dragged to a size whose cells are no whole number of points.
-fn windows() -> Vec<(String, Cells, Rect)> {
-    let opening = [1.0, 1.25, 1.5, 2.0, 3.0].map(|ppp| (800.0 * ppp, 480.0 * ppp, ppp, 100, 30, false));
-    let odd = [
-        (800.0, 384.0, 1.0, 100, 24, true),
-        (1003.0, 487.0, 1.25, 101, 26, false),
-        (802.0, 389.0, 1.0, 101, 26, false),
-        (1604.0, 778.0, 2.0, 101, 26, false),
-        (1203.0, 585.0, 1.5, 101, 26, false),
-        (1001.0, 601.0, 1.25, 100, 30, false),
-        (1001.0, 577.0, 1.5, 100, 24, false),
-    ];
-    let window = |(px, py, ppp, w, h, hints): (f32, f32, f32, u16, u16, bool)| {
-        let points = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(px / ppp, py / ppp));
-        (format!("{px}x{py} pixels at {ppp}, {w}x{h} cells"), Cells { points, grid: Rect::new(0, 0, w, h), ppp }, part(w, h, hints, false, true))
-    };
-    opening.into_iter().chain(odd).map(window).collect()
-}
-
 /// The room of `gui` as the window the rig stands for lays it out: as many
 /// rows on view as its part holds, as its slot windows them there.
 fn fitted<'a>(rig: &Rig, gui: &'a Gui) -> ListsView<'a> {
@@ -1324,8 +1294,7 @@ fn every_line_of_a_list_room_keeps_its_feet_inside_at_every_scale() {
     for (_, gui, _) in &mut cases {
         drawn(gui);
     }
-    let faces = std::iter::once(("the UI face", None)).chain(noto().map(|fonts| ("Noto Sans", Some(fonts)))).collect::<Vec<_>>();
-    for ((face, fonts), (window, cells, part)) in faces.iter().flat_map(|face| windows().into_iter().map(move |window| (face, window))) {
+    for ((face, fonts), (window, cells, part)) in faces().iter().flat_map(|face| windows().into_iter().map(move |window| (face, window))) {
         let mut rig = Rig { cells, part, ..Rig::new() };
         if let Some(fonts) = fonts {
             rig.ctx.set_fonts(fonts.clone());

@@ -1482,3 +1482,355 @@ fn a_wall_says_why_it_has_no_card_to_show() {
     assert!(matches!(&shot.line(ONE)[..], [name] if name.words == "Albums" && name.ink == pal.dim && name.font == body(13.0)), "{:?}", shot.line(ONE));
     assert!(cards_of(&shot).is_empty() && shot.spot(&Act::SrvAdd).is_some(), "no server saved: the way in: {:?}", shot.out.spots);
 }
+
+// ── Every face, scale and language ─────────────────────────────────────────
+
+/// What the Albums room, or a list room's drill, has up.
+enum Up<'a> {
+    Wall(WallFace<'a>),
+    Page(AlbumFace<'a>),
+}
+
+impl Face for Up<'_> {
+    fn show(&self, ui: &Ui, cx: &BrowseCx) -> BrowseShown {
+        match self {
+            Up::Wall(wall) => wall.show(ui, cx),
+            Up::Page(page) => page.show(ui, cx),
+        }
+    }
+}
+
+/// What `gui` has up, as its frame was last drawn.
+fn up(gui: &Gui) -> Up<'_> {
+    match middle::view(gui).and_then(|frame| frame.room) {
+        Some(RoomView::Wall(view)) => Up::Wall(view),
+        Some(RoomView::Album(view)) => Up::Page(view),
+        _ => panic!("a wall or an album's page drawn by egui"),
+    }
+}
+
+/// [`up`] as the window the rig stands for lays it out, in no more room than
+/// the frame had: the cards of its page that its grid holds there, in the
+/// grid's columns, or as many rows as its part does, as its slot would.
+fn fitted<'a>(rig: &Rig, gui: &'a Gui) -> Up<'a> {
+    let mut view = up(gui);
+    match &mut view {
+        Up::Wall(wall) => {
+            let holds = grid(&geom(rig.cells, rig.part, wall.lines), rig.cells.ppp);
+            if let WallBody::Cards(cards) = &mut wall.body {
+                cards.cols = holds.cols;
+                cards.visible = &cards.visible[..cards.visible.len().min(holds.capacity())];
+            }
+        }
+        Up::Page(page) => {
+            if let Body::Rows(rows) = &mut page.body {
+                rows.visible = geom(rig.cells, rig.part, 0).fit.min(rows.entries.len() - rows.first);
+            }
+        }
+    }
+    view
+}
+
+/// `gui` on a server that filters by mood, its wall asked for again under
+/// `filter`, `albums` the answer.
+fn under_moods(mut gui: Gui, filter: MoodFilter, albums: Vec<Album>) -> Gui {
+    gui.app.capabilities.mood_filters = true;
+    let _ = moods::apply(&mut gui, ALBUMS_NAV, moods::RoomMoods { filter, ..Default::default() });
+    land(&mut gui, LibraryData::Albums(albums));
+    gui
+}
+
+/// Every line of a wall and of an album's page keeps the ink of its letters
+/// inside it in each of the [`windows`], in the UI face and in Noto Sans where
+/// the system has it: line one with the opener and the pager, an artist's and
+/// an album's with their ways back, at rest and lit; the filter; the moods'
+/// strip and the letters, J and Q among them; a card's name and the line
+/// under it, at rest, under the pointer and under the cursor; a song's
+/// number, its title and another's name after it; and what either says with
+/// nothing to show; with names full of letters that reach down: g, j, p, q,
+/// y, brackets, ogoneks and cedillas. The cards stand whole over the bar, as
+/// many as the grid counts there, and end in the room at its right. Cards
+/// placed on a fraction of a pixel stood a name's feet on the line under it,
+/// and a grid counted from the cells' own height would lay a row of them
+/// under the bar.
+#[test]
+fn every_line_of_a_wall_and_an_albums_page_keeps_its_feet_inside_at_every_scale() {
+    let _en = in_locale("en");
+    let deep = "ypsy jig (quickly), pocz\u{105}tek, can\u{e7}\u{e3}o";
+    let mood = MoodFilter::NONE.press(MoodScale::Energy, "aggressive").toggle_tag("party");
+    let names = |i: usize| format!("{}{}", char::from(b'A' + (i % 26) as u8), [deep, "g (jq)"][i % 2]);
+    let albums = || (0..60).map(|i| album(&names(i), "Quigley (jp)", 1979, None)).collect::<Vec<_>>();
+    let wall = || under_moods(wall_gui(1), mood, albums());
+    let his = || {
+        let mut albums = albums();
+        albums[1].artist = Some("Peggy (qj)".into());
+        artist_gui("Quigley (jp)", albums)
+    };
+    let held = |mut gui: Gui| {
+        let wall = if gui.active == ALBUMS_NAV { &mut gui.albums.wall } else { &mut gui.library.wall };
+        (wall.cursor, wall.held) = (1, true);
+        gui
+    };
+    let album_page = || {
+        let songs = (1..=12).map(|i| song(&names(i as usize), if i % 2 == 0 { "Quigley (jp)" } else { "Peggy (qj)" }, (Some(1 + i / 7), Some(i))));
+        page_gui(node("Gypsy (jq)", "Quigley (jp)", Some(1979)), songs.collect())
+    };
+    let on_a_song = || {
+        let mut gui = album_page();
+        gui.app.library.state.select(Some(3));
+        gui.albums.wall.tracks.held = true;
+        gui
+    };
+    let filtered = |mut gui: Gui, needle: &str| {
+        gui.app.library.apply_filter(needle.into());
+        gui
+    };
+    let waiting = |mut gui: Gui| {
+        gui.app.capabilities.mood_filters = true;
+        (gui.app.albums, gui.app.artist_albums) = (None, None);
+        gui
+    };
+    let opening = || {
+        let mut gui = wall_gui(1);
+        gui.act(Act::AlbCell(0));
+        gui
+    };
+    // What the pointer is brought to, off the room or on a control of it.
+    let on = |act: Act| move |shot: &Shot| shot.spot(&act).unwrap_or_else(|| panic!("{act:?} stands")).center();
+    type At = Box<dyn Fn(&Shot) -> Pos2>;
+    let away = || -> At { Box::new(|_| AWAY) };
+    // Made one at a time: a table of as many Guis would not stand on a test
+    // thread's stack.
+    type Case<'a> = (&'static str, &'a dyn Fn() -> Gui, At);
+    let cases: [Case; 21] = [
+        ("sixty albums", &wall, away()),
+        ("a card lit", &wall, Box::new(on(Act::AlbCell(0)))),
+        ("a card held", &|| held(wall()), away()),
+        ("the opener lit", &wall, Box::new(on(FILTERS))),
+        ("an arrow lit", &wall, Box::new(on(Act::AlbPage(1)))),
+        ("the moods' strip lit", &wall, Box::new(|shot| shot.text("Aggressive \u{b7} Party").rect.center())),
+        ("J lit", &wall, Box::new(|shot| shot.text("J").rect.center())),
+        ("Q lit", &wall, Box::new(|shot| shot.text("Q").rect.center())),
+        ("a filter kept", &|| filtered(wall(), "jig (q"), away()),
+        ("a wall on its way", &|| waiting(wall_gui(1)), away()),
+        ("a mood nothing matches", &|| under_moods(wall_gui(1), mood, Vec::new()), away()),
+        ("an artist's wall", &his, away()),
+        ("his way back lit", &|| held(his()), Box::new(on(Act::LibBack))),
+        ("an album", &album_page, away()),
+        ("its way back lit", &album_page, Box::new(on(Act::LibBack))),
+        ("a song lit", &album_page, Box::new(on(opens(1)))),
+        ("a song held", &on_a_song, away()),
+        ("a song found", &|| filtered(album_page(), "peggy"), away()),
+        ("no song found", &|| filtered(album_page(), "no such song"), away()),
+        ("an album on its way", &opening, away()),
+        ("an album with no songs", &|| page_gui(node("Gypsy (jq)", "Quigley (jp)", None), Vec::new()), away()),
+    ];
+    let cases: Vec<(&str, Gui, At)> = cases.into_iter().map(|(what, make, at)| (what, shown(make()), at)).collect();
+    for ((face, fonts), (window, cells, part)) in faces().iter().flat_map(|face| windows().into_iter().map(move |window| (face, window))) {
+        let mut rig = Rig { cells, part, ..Rig::new() };
+        if let Some(fonts) = fonts {
+            rig.ctx.set_fonts(fonts.clone());
+            rig.ruler.set_fonts(fonts.clone());
+        }
+        for (what, gui, at) in &cases {
+            let what = format!("{face}, {window}, {what}");
+            let view = fitted(&rig, gui);
+            let at = at(&rig.rest(&view, AWAY));
+            let shot = rig.rest(&view, at);
+            assert_eq!(shot.hand(), at != AWAY, "{what}: lit");
+            // While its list is on its way a wall has no line two.
+            let (lines, least) = match &view {
+                Up::Wall(wall) => (wall.lines, if wall.controls.is_some() { 4 } else { 2 }),
+                Up::Page(_) => (0, 4),
+            };
+            let stands = geom(cells, part, lines);
+            let cards: Vec<egui::Rect> = cards_of(&shot).into_iter().map(|(_, rect)| rect).collect();
+            let words = cards.iter().flat_map(|card| [(100.0, 116.0), (116.0, 132.0)].map(|(from, to)| Rangef::new(card.min.y + from, card.min.y + to)));
+            let row = |k: usize| Rangef::new(stands.rows.min.y + 20.0 * k as f32, stands.rows.min.y + 20.0 * (k + 1) as f32);
+            let rows = (0..if cards.is_empty() { stands.fit } else { 0 }).map(row);
+            let strips = stands.strips.into_iter().flatten();
+            let bands: Vec<Rangef> = [stands.line_one, stands.line_two].into_iter().chain(strips).chain(words).chain(rows).collect();
+            let texts = feet_inside(&shot, cells.ppp, &bands, &what);
+            assert!(texts >= least, "{what}: {texts} lines drawn");
+
+            let Up::Wall(WallFace { body: WallBody::Cards(page), .. }) = &view else { continue };
+            assert!(cards.len() == page.visible.len() && cards.len() >= page.cols, "{what}: {} cards in {} columns", cards.len(), page.cols);
+            let pixel = 1.0 / cells.ppp + 0.01;
+            let over_the_bar = |card: &egui::Rect| card.max.y <= cells.rect(part).max.y + pixel && card.max.x <= stands.right - 8.0 + pixel;
+            assert!(cards.iter().all(over_the_bar), "{what}: whole, in the room: {cards:?}");
+        }
+    }
+}
+
+/// In every language the words of a wall and of an album's page stand whole,
+/// or cut with an ellipsis, inside the room and the boxes they are given, at
+/// the window's opening size and wide. On line one the room's name, the
+/// opener, the pager, the way back and the counts are whole (the Albums
+/// room's count cuts itself, `cut_count`), and an artist's, an album's and a
+/// credit's names alone are cut; on line two, a kept filter. Under them the
+/// moods' strip, every mood chosen, over the letters; the cards' names and
+/// the lines under them, each within its cover's width, the name-less
+/// bucket's among them; a song's number, its title and another's name after
+/// it; and what either says with its list on its way, with none, with one a
+/// filter or a mood emptied, or no session. No words on a line run over the
+/// next, no control reaches past 8 in from the room's right, and each
+/// tooltip is whole inside the window: the letters', a cut strip's, and an
+/// album's verbs'. A language whose words outran their box would run over the
+/// next, or out of the room, whose edge would cut them with nothing to say
+/// so.
+#[test]
+fn every_language_lays_the_walls_and_album_pages_out_inside_their_columns() {
+    let Some(locale) = in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    const LONG: &str = "The Boukmanflow Collective And All Of Their Friends From The Far Side Of The Harbour";
+    let long_filter = "a filter that runs on long past the room a kept filter's chip has";
+    let filtered = |mut gui: Gui, needle: &str| {
+        gui.app.library.apply_filter(needle.into());
+        gui
+    };
+    let scored = |mut gui: Gui| {
+        gui.app.capabilities.mood_filters = true;
+        gui
+    };
+    // A wall's albums: one with no name, one with nothing but long ones.
+    let albums = |n: usize| {
+        let mut albums: Vec<Album> = (0..n).map(|i| album(&format!("{} {i}", char::from(b'A' + (i * 26 / n) as u8)), "Vela", 2019, None)).collect();
+        if let [bucket, long, ..] = &mut albums[..] {
+            bucket.name = None;
+            (long.name, long.artist) = (Some(LONG.into()), Some(LONG.into()));
+        }
+        albums
+    };
+    let last = |mut gui: Gui| {
+        let wall = if gui.active == ALBUMS_NAV { &mut gui.albums.wall } else { &mut gui.library.wall };
+        wall.page = 9_999;
+        gui
+    };
+    let wall = |n: usize| under_moods(wall_gui(1), MoodFilter::NONE, albums(n));
+    let inside = |name: &str, credit: &str, n: u32| {
+        let mut songs = numbered_songs(n);
+        for song in songs.iter_mut().take(2) {
+            (song.metadata.title, song.metadata.artist) = (Some(LONG.into()), Some(LONG.into()));
+        }
+        page_gui(node(name, credit, Some(2019)), songs)
+    };
+    let typing = || {
+        let mut gui = filtered(wall(1234), "night");
+        gui.app.filtering = true;
+        gui
+    };
+    let asked = |mut gui: Gui| {
+        (gui.app.albums, gui.app.artist_albums) = (None, None);
+        gui
+    };
+    let opening = || {
+        let mut gui = artist_gui("Vela", albums(3));
+        gui.act(Act::AlbCell(2));
+        gui
+    };
+    let away = |connecting: bool, server: &str| {
+        let mut gui = wall(30);
+        (gui.app.connected, gui.app.connecting) = (false, connecting);
+        (gui.app.session.server, gui.app.session.server_id) = (server.into(), server.into());
+        gui
+    };
+    const HOST: &str = "http://host:3000";
+    // Made one at a time: a table of as many Guis would not stand on a test
+    // thread's stack.
+    let rooms: [(&str, &dyn Fn() -> Gui); 26] = [
+        ("the albums", &|| wall(1234)),
+        ("the last page", &|| last(wall(1234))),
+        ("no moods to filter by", &|| wall_gui(1234)),
+        ("\"1\" kept", &|| filtered(wall(1234), "1")),
+        ("a long filter kept", &|| filtered(wall(1234), long_filter)),
+        ("the filter open", &typing),
+        ("every mood, over the letters", &|| under_moods(wall_gui(1), everything(), albums(1234))),
+        ("every mood, nothing left", &|| under_moods(wall_gui(1), everything(), Vec::new())),
+        ("an empty library", &|| scored(wall_gui(0))),
+        ("the albums on their way", &|| asked(scored(wall_gui(1)))),
+        ("Vela's wall", &|| scored(artist_gui("Vela", albums(1234)))),
+        ("his last page", &|| last(artist_gui("Vela", albums(1234)))),
+        ("a long name's wall", &|| artist_gui(LONG, albums(40))),
+        ("a long name's on their way", &|| asked(artist_gui(LONG, Vec::new()))),
+        ("nothing of his", &|| filtered(artist_gui("Vela", albums(40)), "no such album")),
+        ("an artist with none", &|| artist_gui("Vela", Vec::new())),
+        ("an album", &|| inside("Cassini", "Vela", 1234)),
+        ("an album of a long name", &|| inside(LONG, "Vela", 12)),
+        ("an album of a long credit", &|| inside("Cassini", LONG, 12)),
+        ("an album, \"1\" kept", &|| filtered(inside("Cassini", "Vela", 1234), "1")),
+        ("an album, a long filter kept", &|| filtered(inside("Cassini", "Vela", 12), long_filter)),
+        ("an album of his, its songs on their way", &opening),
+        ("an album with no songs", &|| page_gui(node("Cassini", "Vela", Some(2019)), Vec::new())),
+        ("a connect out", &|| away(true, HOST)),
+        ("a server that would not answer", &|| away(false, HOST)),
+        ("none saved", &|| away(false, "")),
+    ];
+
+    for (w, h) in [(100, 30), (160, 50)] {
+        let mut rig = Rig::sized(w, h, true);
+        let part = rig.cells.rect(rig.part);
+        let end = part.max.x - 8.0;
+        for (what, make) in rooms {
+            let mut gui = make();
+            (gui.chrome.forced, gui.queue_open) = (Some(FRAME), true);
+            draw_at(&mut gui, w, h);
+            let view = up(&gui);
+            let (controls, lines, listed) = match &view {
+                Up::Wall(wall) => (wall.controls.is_some(), wall.lines, false),
+                Up::Page(page) => (true, 0, matches!(page.body, Body::Rows(_))),
+            };
+            let top = geom(rig.cells, rig.part, lines).rows.min.y;
+            // The first card, or the second row.
+            let over = pos2(LEFT + 60.0, top + 30.0);
+            for (at, under) in [(AWAY, "at rest"), (over, "the pointer on it")] {
+                let what = format!("{locale}, {w}x{h}, {what}, {under}");
+                let shot = rig.rest(&view, at);
+                whole_or_cut(&shot, part, &what);
+                let cut = |line: Rangef| shot.line(line).into_iter().filter(|text| text.cut).map(|text| text.words).collect::<Vec<_>>();
+                assert!(cut(ONE).iter().all(|words| words.contains(LONG)), "{what}: a name alone gives way: {:?}", cut(ONE));
+                // Where there is no line two, what the room says may stand there.
+                assert!(!controls || cut(TWO).iter().all(|words| words == long_filter), "{what}: a kept filter alone gives way: {:?}", cut(TWO));
+                let cards = cards_of(&shot);
+                let strips = (0..lines).map(|k| Rangef::new(80.0 + 20.0 * k as f32, 100.0 + 20.0 * k as f32));
+                let rows = (0..).map(|k| Rangef::new(top + 20.0 * k as f32, top + 20.0 * (k + 1) as f32)).take_while(|line| cards.is_empty() && line.max <= part.max.y);
+                for line in [ONE, TWO].into_iter().chain(strips).chain(rows) {
+                    let on = shot.line(line);
+                    for pair in on.windows(2) {
+                        assert!(pair[1].rect.min.x >= pair[0].rect.max.x - 0.5, "{what}: {:?} over {:?}", pair[1].words, pair[0].words);
+                    }
+                    let within = if line.min >= top && listed { part.max.x - 18.0 } else { end };
+                    assert!(on.last().is_none_or(|last| last.rect.max.x <= within + 0.5), "{what}: {line:?} ends by {within}: {on:?}");
+                }
+                for (_, card) in &cards {
+                    let says: Vec<Drawn> = shot.texts().into_iter().filter(|text| card.contains(text.rect.center())).collect();
+                    assert!(!says.is_empty() && says.iter().all(|text| text.rect.min.x >= card.min.x - 0.01 && text.rect.max.x <= card.max.x + 0.01), "{what}: in {card:?}: {says:?}");
+                }
+                for (rect, act) in &shot.out.spots {
+                    assert!(part.contains_rect(*rect) && rect.max.x <= end + 0.01, "{what}: {act:?} in the room, 8 in: {rect:?}");
+                }
+            }
+        }
+
+        // Each tooltip, whole: the rest of these rooms' controls have none.
+        let what = format!("{locale}, {w}x{h}");
+        let mut hung = |mut gui: Gui, at: Pos2, find: &dyn Fn(&Shot) -> Vec<Pos2>| {
+            (gui.chrome.forced, gui.queue_open) = (Some(FRAME), true);
+            draw_at(&mut gui, w, h);
+            let shot = rig.rest(&up(&gui), at);
+            let points = find(&shot);
+            for at in &points {
+                tips_whole(&mut rig, &up(&gui), *at, &what);
+            }
+            points.len()
+        };
+        let all = |shot: &Shot, of: fn(&Act) -> bool| shot.out.spots.iter().filter(|(_, act)| of(act)).map(|(rect, _)| rect.center()).collect::<Vec<_>>();
+        let letters = hung(wall(1234), AWAY, &|shot| all(shot, |act| matches!(act, Act::AlbJump(_))));
+        // Where it is whole it has none.
+        let run: String = moods::strip_run(everything(), locale).into_iter().map(|(words, _)| words).collect();
+        let _ = hung(under_moods(wall_gui(1), everything(), albums(40)), AWAY, &|shot| {
+            Some(shot.text(&run)).filter(|run| run.cut).map(|run| run.rect.center()).into_iter().collect()
+        });
+        let of_songs = |act: &Act| matches!(act, Act::BarFilter | Act::BarPlay | Act::PaneRow(_, _, RowVerb::Now | RowVerb::Next | RowVerb::Queue) | Act::More(..));
+        let verbs = hung(inside("Cassini", "Vela", 12), on_row(2), &|shot| all(shot, of_songs));
+        assert_eq!((letters, verbs), (27, 6), "{what}: the letters', and the filter's, play's and a song's four");
+    }
+}
