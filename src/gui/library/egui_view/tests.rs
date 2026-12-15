@@ -1465,3 +1465,41 @@ fn every_language_lays_the_list_rooms_out_inside_their_columns() {
         assert_eq!((letters, kinds, verbs), (27, 3, 6), "{what}: the letters', the kinds', and the filter's, play's and a song's four");
     }
 }
+
+/// A line kept for a strip moves the rows under a pointer that stays where it
+/// is: back from a genre, whose songs keep none, to genres enough for the
+/// letters, each row stands a line lower. egui lights what its last pass laid
+/// out, so the pass that moves them owes the next at once, and raises no row
+/// the pointer is not on; the next raises the row now under it and owes
+/// nothing more. From a song's name, and from one of its verbs, whose old
+/// place raised the row below the pointer.
+/// Guards a row left at rest, or the wrong one lit, until the hand moves.
+#[test]
+fn rows_that_a_strips_line_moves_light_at_once_under_a_still_pointer() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    // The rows' alone: Genres' switch, on line two, raises the kind it is on.
+    let raised = |shot: &Shot| -> Vec<egui::Rect> { shot.fills(pal.raised).into_iter().filter(|rect| rect.min.y >= row(0).min).collect() };
+    let names: Vec<String> = (0..30).map(|i| format!("Genre {i:02}")).collect();
+    let list: Vec<(&str, u32)> = names.iter().map(|name| (name.as_str(), 3)).collect();
+    for (at, what) in [(on_row(4), "from a song's name"), (on_verb(4, 1), "from a song's verb")] {
+        let mut gui = list_gui(GENRES_NAV, genres(&list));
+        gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+        land(&mut gui, songs(30));
+        drawn(&mut gui);
+        let mut rig = Rig::new();
+        let _ = rig.rest(&room(&gui), at);
+        let shot = rig.pass(&room(&gui), Vec::new());
+        assert_eq!((raised(&shot), shot.fresh), (vec![row_box(4)], false), "{what}: the song lit");
+
+        gui.act(Act::LibBack);
+        drawn(&mut gui);
+        assert_eq!(rows_from(&gui), row(1).min, "{what}: the genres start a line lower");
+        let shot = rig.pass(&room(&gui), Vec::new());
+        assert!(shot.fresh, "{what}: the next pass is owed");
+        assert!(raised(&shot).iter().all(|rect| rect.contains(at)), "{what}: no other row lit: {:?}", raised(&shot));
+        let shot = rig.pass(&room(&gui), Vec::new());
+        assert_eq!((raised(&shot), shot.fresh), (vec![row_box(4)], false), "{what}: the genre there lit, nothing more owed");
+        assert!(shot.hand(), "{what}: with the hand");
+    }
+}

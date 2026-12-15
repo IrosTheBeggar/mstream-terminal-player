@@ -5212,7 +5212,7 @@ pub(crate) struct Gate<'a> {
     under: Option<Pos2>,
     /// A button is held down, whatever took its press.
     held: bool,
-    /// A control came up under the pointer in this pass.
+    /// A control came up, or moved, under the pointer in this pass.
     fresh: Cell<bool>,
 }
 
@@ -5239,15 +5239,20 @@ impl<'a> Gate<'a> {
         if !self.live.iter().any(|live| live.intersect(rect).is_positive()) {
             return None;
         }
-        if self.under.is_some_and(|at| within(rect, at)) && ui.ctx().read_response(id).is_none() {
+        // By the box the last pass laid it out in, not the part of it inside
+        // the clip: one whose box runs on past the clip, under the pointer
+        // there, stands still, and would be owed a pass for ever.
+        let stood_there = |at: Pos2| ui.ctx().read_response(id).is_some_and(|last| within(last.rect, at));
+        if self.under.is_some_and(|at| within(rect, at) && !stood_there(at)) {
             self.fresh.set(true);
         }
         Some(ui.interact(rect, id, Sense::click()))
     }
 
-    /// Whether a control came up under the pointer in this pass: a verb of
-    /// the row the pointer came onto, a control that was not live before.
-    /// egui lights only what its last pass laid out, so the host owes the
+    /// Whether a control came up under the pointer in this pass, or moved
+    /// there: a verb of the row the pointer came onto, a control that was not
+    /// live before, a row a line lower than it stood. egui lights only what
+    /// its last pass laid out, and where it stood then, so the host owes the
     /// next at once: else it would stay dim, its tooltip's dwell not begun,
     /// until something else drew.
     pub(crate) fn fresh(&self) -> bool {
@@ -5610,10 +5615,12 @@ impl ModelRows<'_> {
             }
             // egui hovers a verb alone, not the row under it: lit by the gate
             // alone, a row would drop its verbs in the very pass that presses
-            // one, and the press would be nobody's.
+            // one, and the press would be nobody's. Where the rows have moved
+            // since, the verb's old box lights no row the pointer is not on.
+            let here = gate.under.is_some_and(|at| within(rect, at));
             let on_verb = (0..self.verbs).any(|j| {
                 let stood = ui.ctx().read_response(verb_id(self.id, k, j));
-                gate.hot(stood.as_ref()) || gate.took(ui, stood.as_ref()).is_some()
+                (here && gate.hot(stood.as_ref())) || gate.took(ui, stood.as_ref()).is_some()
             });
             let look = RowLook {
                 rect,
@@ -9427,6 +9434,39 @@ mod frame_pieces {
             assert_eq!(fresh.get(), says, "{what}: it came up");
             let _ = rig.pass(Vec::new(), &mut run);
             assert!(!fresh.get(), "{what}: there since");
+        }
+    }
+
+    /// A gate says when a control moved under a still pointer, as when one came
+    /// up there: in the pass that moved it and no other, though the control was
+    /// laid out in the pass before, elsewhere; and never again for one whose box
+    /// runs on past its part's clip, which stands still.
+    #[test]
+    fn a_gate_says_when_a_control_moved_under_the_pointer() {
+        let mut rig = Rig::new();
+        let live = [Rect::from_min_max(Pos2::ZERO, SCREEN.to_pos2())];
+        let (top, clip, fresh) = (Cell::new(20.0), Cell::new(false), Cell::new(false));
+        let mut run = |ui: &mut Ui| {
+            if clip.get() {
+                ui.set_clip_rect(Rect::from_min_max(Pos2::ZERO, pos2(SCREEN.x, 45.0)));
+            }
+            let gate = Gate::of(ui, &live, true);
+            let _ = gate.sense(ui, Rect::from_min_size(pos2(40.0, top.get()), vec2(60.0, 20.0)), Id::new("probe-moved"));
+            fresh.set(gate.fresh());
+        };
+        let _ = rig.pass(vec![moved(pos2(55.0, 50.0))], &mut run);
+        let _ = rig.pass(Vec::new(), &mut run);
+        assert!(!fresh.get(), "over the pointer, still");
+        for clipped in [false, true] {
+            clip.set(clipped);
+            top.set(40.0);
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(fresh.get(), "it moved under the pointer, clipped {clipped}");
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(!fresh.get(), "there since, clipped {clipped}");
+            top.set(20.0);
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(!fresh.get(), "it moved away, clipped {clipped}");
         }
     }
 
