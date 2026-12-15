@@ -521,7 +521,14 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         }
         Act::AlbCell(i) => {
             wall(gui).held = false;
+            let before = gui.library_place();
             open_album(gui, *i);
+            // The filter's prompt shuts, typed against the wall left
+            // (browser-top-bar clause 24). By keys Enter is the prompt's own
+            // first.
+            if gui.library_place() != before {
+                gui.app.filtering = false;
+            }
         }
         Act::AlbJump(at) => {
             wall(gui).held = false;
@@ -1971,6 +1978,65 @@ mod tests {
         assert!(cells(&rows[6], 17, 97).starts_with("  2  Noon"), "{}", rows.join("\n"));
         gui.act(Act::PaneRow(List::AlbumTracks, 0, RowVerb::Open));
         assert!(drilled_album(&gui).is_none(), "`..` is the way back");
+    }
+
+    /// A press on a card shuts the filter's prompt, typed against the wall
+    /// it leaves, on the Albums room's wall and on an artist's alike
+    /// (browser-top-bar clause 24); so does a press on the way back out of
+    /// the album, and on its `..`. A song's press plays it and leaves the
+    /// prompt as it was, and so does a page turned or a letter pressed,
+    /// which stay on the wall. Guards an album opened with its filter's
+    /// field already taking the keys, where the next `p` is typed and not
+    /// played.
+    #[test]
+    fn a_press_on_a_card_or_back_out_of_its_album_closes_the_filter_on_every_wall() {
+        let _en = english();
+        let cassini = || Album { name: Some("Cassini".into()), artist: Some("Vela".into()), ..Default::default() };
+        let filter = |gui: &mut Gui, text: &str| {
+            press(gui, KeyCode::Char('f'));
+            for c in text.chars() {
+                press(gui, KeyCode::Char(c));
+            }
+            assert!(gui.app.filtering && gui.app.library.filter == text, "the prompt is open");
+        };
+        let shut = |gui: &mut Gui, how: &str| {
+            assert!(!gui.app.filtering, "{how}: the prompt shut");
+            assert!(gui.app.library.filter.is_empty(), "{how}: its value gone");
+        };
+        for (what, mut gui) in [("the Albums room", wall_gui(30)), ("an artist", artist_gui("Vela", vec![cassini(); 30]))] {
+            // On the wall, a page and a letter leave it.
+            filter(&mut gui, "");
+            draw(&mut gui);
+            gui.act(Act::AlbPage(1));
+            gui.act(Act::AlbJump(3));
+            assert!(gui.app.filtering, "{what}: still on the wall, the prompt with it");
+            gui.act(Act::AlbCell(0));
+            let node = gui.app.library_stack.here().clone();
+            assert!(matches!(node, LibraryNode::Album { .. }), "{what}: inside the album");
+            shut(&mut gui, &format!("{what}'s card"));
+            let songs = vec![song("One", "Vela", (None, Some(1))), song("Two", "Vela", (None, Some(2)))];
+            let land = |gui: &mut Gui| {
+                let generation = gui.app.session_gen();
+                let data = LibraryData::Tracks(songs.clone());
+                let effects = gui.app.apply_event(Event::Library { generation, node: node.clone(), dest: Tab::Library, data });
+                gui.pend(effects);
+            };
+            land(&mut gui);
+            filter(&mut gui, "two");
+            gui.act(Act::PaneRow(List::AlbumTracks, 1, RowVerb::Open));
+            assert_eq!(gui.app.queue.items.len(), 1, "{what}: the song plays");
+            assert!(gui.app.filtering && gui.app.library.filter == "two", "{what}: and the prompt stays as it was");
+            gui.act(Act::LibBack);
+            assert!(wall_up(&gui), "{what}: back on the wall");
+            shut(&mut gui, &format!("{what}'s way back"));
+            gui.act(Act::AlbCell(0));
+            assert_eq!(gui.app.library_stack.here(), &node);
+            land(&mut gui);
+            filter(&mut gui, "none of them");
+            gui.act(Act::PaneRow(List::AlbumTracks, 0, RowVerb::Open));
+            assert!(wall_up(&gui), "{what}: `..` climbs");
+            shut(&mut gui, &format!("{what}'s `..`"));
+        }
     }
 
     /// A card on an artist's wall says the year alone, and an artist only

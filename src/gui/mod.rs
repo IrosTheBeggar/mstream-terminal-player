@@ -1486,11 +1486,11 @@ impl Gui {
                         // filter's prompt, typed against the folder or the
                         // list left (browser-top-bar clause 24; Q-S2-5,
                         // Q-S4-1): by keys Enter is the prompt's own first.
-                        // A track plays and leaves it be, and so does every
-                        // row of a playlist or an album.
+                        // An album's `..` climbs too. A track plays and
+                        // leaves it be, and so does every row of a playlist.
                         let moved = match list {
                             List::Files => self.files_place() != folder,
-                            List::Library => self.library_place() != drill,
+                            List::Library | List::AlbumTracks => self.library_place() != drill,
                             _ => false,
                         };
                         if moved {

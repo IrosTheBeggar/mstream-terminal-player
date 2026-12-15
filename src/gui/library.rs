@@ -592,9 +592,9 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             gui.library.view.reveal = true;
             // And the filter's prompt shuts, typed against the list left
             // (browser-top-bar clause 24; Q-S4-1): in these rooms, an
-            // artist's wall among them. The Albums room's album page goes
-            // back by this act too, and leaves its prompt as it was.
-            if is_room(gui) && gui.library_place() != before {
+            // artist's wall among them, and out of the Albums room's album,
+            // which goes back by this act too.
+            if gui.library_place() != before {
                 gui.app.filtering = false;
             }
         }
@@ -1039,11 +1039,11 @@ mod tests {
     /// prompt (Q-S4-1, browser-top-bar clause 24), as Files' does: with the
     /// prompt open, a press on a genre, on `..`, on an artist's name and on
     /// the way back each leave it shut, its value gone and line two at
-    /// rest. A track plays and leaves it as it was, and by keys Enter is the
-    /// prompt's own first. Playlists' back and the Albums room's way out of
-    /// an album, which are no list room's, leave it open still. Guards the
-    /// next `p` or `a` typed into a prompt left open, empty, on a list it
-    /// was never typed against.
+    /// rest, the Albums room's way out of an album among them. A track plays
+    /// and leaves it as it was, and by keys Enter is the prompt's own first.
+    /// Playlists' back, whose room is still to come, leaves it open. Guards
+    /// the next `p` or `a` typed into a prompt left open, empty, on a list
+    /// it was never typed against.
     #[test]
     fn a_press_into_a_genre_or_an_artist_or_back_out_closes_the_filter() {
         let _en = english();
@@ -1124,7 +1124,7 @@ mod tests {
         type_filter(&mut gui, "a");
         gui.act(Act::LibBack);
         assert_eq!(gui.app.library_stack.here(), &node, "out of the album");
-        assert!(gui.app.filtering, "the Albums room's way back leaves the prompt as it was");
+        shut(&mut gui, "a press on the Albums room's way back");
     }
 
     /// Enter with the cursor held brings it into view (Q-S4-1, the kit's
