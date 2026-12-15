@@ -24,6 +24,9 @@ use super::{
     bright_bold, moods, put,
 };
 
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
+
 // ── State ───────────────────────────────────────────────────────────────────
 
 /// What the three rooms keep for themselves: the list's wheel offset and
@@ -481,6 +484,28 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 fn nothing_matched(gui: &Gui) -> bool {
     let pane = &gui.app.library;
     !at_root(gui) && !pane.filter.is_empty() && pane.counts().0 == 0 && !pane.entries.is_empty()
+}
+
+/// What a list room's egui face draws from, read off the Gui after the
+/// cells drew, with what the room's slot laid out (`middle::room_slot`):
+/// what the cells' list reads. The slot's reading of the strips stands for
+/// the frame, so the lines the face keeps are those its rows were windowed
+/// by. With no session, the room's name alone. Anywhere but inside a genre
+/// line one is the room's own, as the cells' is: a drill left nowhere, as a
+/// server switched while another screen stood leaves it, reads as a room
+/// with nothing in it.
+#[cfg(feature = "window")]
+pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
+    use egui_view::{Head, ListsView, Way};
+    let name = super::NAV[gui.active].label();
+    if !gui.app.connected {
+        return ListsView { name, head: None, lines: slot.strips.lines };
+    }
+    let way = match gui.app.library_stack.here() {
+        LibraryNode::Genre(genre, _) => Way::Genre(genre),
+        _ => Way::Root { opener: moods::offered_here(gui) },
+    };
+    ListsView { name, head: Some(Head { way, count: count(gui) }), lines: slot.strips.lines }
 }
 
 // ── Acting ──────────────────────────────────────────────────────────────────

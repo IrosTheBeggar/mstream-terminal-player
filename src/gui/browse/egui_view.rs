@@ -1,6 +1,7 @@
 //! A browse room's face drawn by egui in the GUI's own window: what every
 //! browse room of the Library's frame draws alike (src/gui/middle.rs). Files
-//! draws by it, with a line one of its own (src/gui/files/egui_view.rs).
+//! draws by it, with a line one of its own (src/gui/files/egui_view.rs), and
+//! so do the list rooms (src/gui/library/egui_view.rs).
 //!
 //! The look is the canvas's (Main's CONTROLS and ROWS patterns, the
 //! RoomHead, Rows, Density, Floor and Wide boards). The room stands in the
@@ -372,6 +373,13 @@ impl Pen<'_> {
     /// Where line two's words stand centred, likewise.
     pub(crate) fn two(&self) -> f32 {
         studio::caps_mid(self.ui, self.at.line_two, &body(WORDS))
+    }
+
+    /// Line one with no session: the room's `name` alone, dim, at its left.
+    pub(crate) fn alone(&self, name: &str) {
+        let (at, pal) = (self.at, self.cx.pal);
+        let room = at.right - IN - at.left;
+        studio::text(self.ui, pos2(at.left, self.one()), name, body(WORDS), pal.dim, room, Align2::LEFT_CENTER);
     }
 
     /// The count, its figures in the monospace, dim, ending 8 in from the

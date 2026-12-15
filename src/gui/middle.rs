@@ -156,7 +156,6 @@ pub(crate) struct RoomSlot {
     /// A list room's strips, and how many lines the geometry keeps for them:
     /// read once a frame, here, and the room's view goes by this reading.
     /// None stand in Files.
-    #[allow(dead_code)] // used from commit 9
     pub strips: library::Strips,
     /// The room's window on its list, `(first, visible)`, as the cells' draw
     /// windows it: while a session is up and there is a row to draw, and in
@@ -372,11 +371,10 @@ pub(super) fn view(gui: &Gui) -> Option<egui_view::FrameView<'_>> {
         nav: &mark.nav,
         bar_top: mark.parts.nav.bottom(),
         banner: mark.parts.banner.and_then(|_| capture_banner(gui)),
-        room: match (mark.face, mark.room.as_ref()) {
-            (Some(Room::Files), Some(slot)) => Some(files::view(gui, slot)),
-            // The list rooms' face is still to draw: their part is ground.
-            _ => None,
-        },
+        room: mark.face.zip(mark.room.as_ref()).map(|(face, slot)| match face {
+            Room::Files => egui_view::RoomView::Files(files::view(gui, slot)),
+            Room::Lists => egui_view::RoomView::Lists(library::view(gui, slot)),
+        }),
         queue: mark.parts.queue.map(|_| queue::egui_view::QueueView {
             items: &gui.app.queue.items,
             art: &gui.app.art,

@@ -58,6 +58,14 @@ pub(crate) fn frame_gui(songs: usize) -> Gui {
     gui
 }
 
+/// What Files' room draws from, while egui draws it.
+pub(crate) fn files_view(gui: &Gui) -> Option<files::egui_view::FilesView<'_>> {
+    match view(gui)?.room? {
+        egui_view::RoomView::Files(room) => Some(room),
+        _ => None,
+    }
+}
+
 /// The nav rows of the six list rooms.
 pub(crate) const LISTS: [usize; 6] = [ARTISTS_NAV, GENRES_NAV, RECENT_NAV, RATED_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV];
 
@@ -494,7 +502,7 @@ fn the_rooms_slot_windows_the_files_view_once_by_whole_20_pt_rows() {
     draw(&mut gui);
     assert_eq!(slot(&gui).window, Some((5, 16)), "the cursor revealed on the last row");
     assert!(!gui.files_view.reveal && gui.files_view.scroll == 5, "the reveal spent, the scroll written back");
-    let room = view(&gui).and_then(|view| view.room).expect("the room's view");
+    let room = files_view(&gui).expect("the room's view");
     let Body::Rows(rows) = room.body else { panic!("the rows") };
     assert_eq!((rows.first, rows.visible, rows.cursor), (5, 16, Some(20)), "the view's window is the slot's");
 
@@ -506,7 +514,7 @@ fn the_rooms_slot_windows_the_files_view_once_by_whole_20_pt_rows() {
     draw(&mut gui);
     assert_eq!(slot(&gui).window, None, "no window while a folder lists");
     assert!(gui.files_view.reveal, "the reveal waits");
-    assert!(view(&gui).and_then(|view| view.room).is_some_and(|room| matches!(room.body, Body::Listing)));
+    assert!(files_view(&gui).is_some_and(|room| matches!(room.body, Body::Listing)));
     gui.app.files.loading = false;
     draw(&mut gui);
     assert_eq!(slot(&gui).window, Some((25, 16)), "the listing landed, the row revealed");
@@ -517,12 +525,12 @@ fn the_rooms_slot_windows_the_files_view_once_by_whole_20_pt_rows() {
     gui.app.files.set(Vec::new());
     draw(&mut gui);
     assert_eq!(slot(&gui).window, None, "nothing listed");
-    assert!(view(&gui).and_then(|view| view.room).is_some_and(|room| matches!(room.body, Body::Empty)));
+    assert!(files_view(&gui).is_some_and(|room| matches!(room.body, Body::Empty)));
     gui.app.files.set(tracks(60));
     gui.app.connected = false;
     draw(&mut gui);
     assert_eq!(slot(&gui).window, None, "no session");
-    assert!(view(&gui).and_then(|view| view.room).is_some_and(|room| room.head.is_none() && matches!(room.body, Body::Disconnected(_))));
+    assert!(files_view(&gui).is_some_and(|room| room.head.is_none() && matches!(room.body, Body::Disconnected(_))));
     assert!(gui.files_view.reveal, "still asked");
 }
 

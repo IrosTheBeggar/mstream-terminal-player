@@ -11,11 +11,11 @@ use super::*;
 use crate::api::types::{Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::browse::egui_view::{Geom, Rows};
-use crate::gui::middle::tests::{FRAME, frame_gui};
+use crate::gui::middle::tests::{FRAME, files_view, frame_gui};
 use crate::gui::window::panel::Cells;
 use crate::gui::ytdl::{YtAct, yt};
 use crate::gui::ytdl_here::HereAct;
-use crate::gui::{Gui, List, RowVerb, middle, servers};
+use crate::gui::{Gui, List, RowVerb, servers};
 use crate::setup::tests::in_locale;
 use crate::tui::app::{Entry, Tab};
 
@@ -143,7 +143,7 @@ fn door() -> SpotWords {
 
 /// The room's view of `gui` as its frame was last drawn.
 fn room(gui: &Gui) -> FilesView<'_> {
-    middle::view(gui).and_then(|frame| frame.room).expect("Files' room drawn by egui")
+    files_view(gui).expect("Files' room drawn by egui")
 }
 
 /// Main's line one stands where the boards put it. Back's chevron in its

@@ -74,7 +74,7 @@ pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
     match &view.head {
         Some(head) => self::head(&mut pen, head),
-        None => alone(&pen),
+        None => pen.alone(&t!("gui.nav.files")),
     }
     if let Some(controls) = &view.controls {
         pen.controls(controls);
@@ -165,13 +165,6 @@ fn width(ui: &Ui, pieces: &[Piece]) -> f32 {
 fn door_width(ui: &Ui, door: &SpotWords) -> f32 {
     let tick = if door.ticked { TICK + TICK_GAP } else { 0.0 };
     tick + studio::width_of(ui, &door.words, strong(WORDS))
-}
-
-/// Line one with no session: "Files" alone, dim, at the room's left.
-fn alone(pen: &Pen) {
-    let (at, pal) = (pen.at, pen.cx.pal);
-    let room = at.right - IN - at.left;
-    studio::text(pen.ui, pos2(at.left, pen.one()), &t!("gui.nav.files"), body(WORDS), pal.dim, room, Align2::LEFT_CENTER);
 }
 
 /// Line one: back where Files has somewhere to go, the crumb after it

@@ -1,8 +1,8 @@
 //! The Library frame's egui face in the GUI's own window, hosted by the
-//! chrome (src/gui/chrome.rs): the nav, an armed pick's banner, Files' room
-//! on the session's own server (src/gui/files/egui_view.rs) and the queue
-//! panel, each in a child of the chrome's pass clipped to its cells, on the
-//! ground. Any other room between them is the cells'.
+//! chrome (src/gui/chrome.rs): the nav, an armed pick's banner, the room
+//! where it has an egui face of its own ([`RoomView`]) and the queue panel,
+//! each in a child of the chrome's pass clipped to its cells, on the ground.
+//! Any other room between them is the cells'.
 //!
 //! A control of the frame answers the pointer only on the cells that the
 //! cells' registry leaves the frame (`studio::Gate`). Each part's face
@@ -21,7 +21,8 @@ use rust_i18n::t;
 use super::Parts;
 use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
-use crate::gui::{Act, browse, chrome, files, nav, queue};
+use crate::gui::browse::egui_view::{BrowseCx, BrowseShown};
+use crate::gui::{Act, chrome, files, library, nav, queue};
 
 /// The size of the banner's words.
 const WORDS: f32 = 13.0;
@@ -41,12 +42,29 @@ pub(crate) struct FrameView<'a> {
     /// The words of an armed pick, while its banner stands: the key they end
     /// with is already cut off where key hints are off.
     pub banner: Option<String>,
-    /// What Files' room draws from, while egui draws it.
-    pub room: Option<files::egui_view::FilesView<'a>>,
+    /// What the room draws from, while egui draws it.
+    pub room: Option<RoomView<'a>>,
     /// What the queue panel draws from, while it is open.
     pub queue: Option<queue::egui_view::QueueView<'a>>,
     /// Key hints are on: a tooltip names its key.
     pub key_hints: bool,
+}
+
+/// What a room with an egui face of its own draws from, by its face.
+pub(crate) enum RoomView<'a> {
+    Files(files::egui_view::FilesView<'a>),
+    /// A list room's, at its list or inside a genre.
+    Lists(library::egui_view::ListsView<'a>),
+}
+
+impl RoomView<'_> {
+    /// The room on `ui`, the child over its part of the frame.
+    fn show(&self, ui: &Ui, cx: &BrowseCx) -> BrowseShown {
+        match self {
+            RoomView::Files(view) => files::egui_view::show(ui, view, cx),
+            RoomView::Lists(view) => library::egui_view::show(ui, view, cx),
+        }
+    }
 }
 
 /// What the frame's face is handed besides the view.
@@ -91,7 +109,7 @@ pub(crate) struct FrameShown {
     pub wake: Option<Duration>,
     /// The empty queue's Recently played chip, where it is drawn.
     pub recent_chip: Option<egui::Rect>,
-    /// The open filter's caret foot in Files' room, while it is drawn.
+    /// The open filter's caret foot in the room, while it is drawn.
     pub caret: Option<Pos2>,
 }
 
@@ -114,15 +132,9 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     if let Some(cells) = view.parts.room {
         let part = frame.part(ui, cx.cells, cells, cx.holes, "frame-room");
         if let Some(room) = &view.room {
-            let fx = browse::egui_view::BrowseCx {
-                cells: cx.cells,
-                part: cells,
-                gate: &gate,
-                key_hints: view.key_hints,
-                since_key: cx.since_key,
-                pal: cx.pal,
-            };
-            let shown = files::egui_view::show(&part, room, &fx);
+            let browse =
+                BrowseCx { cells: cx.cells, part: cells, gate: &gate, key_hints: view.key_hints, since_key: cx.since_key, pal: cx.pal };
+            let shown = room.show(&part, &browse);
             frame.shown.caret = shown.caret;
             frame.add(Told {
                 press: shown.press,
