@@ -1011,9 +1011,9 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
 
     // The way back leads the header — named for where it goes: the artist
     // when the album was reached through one (library-rooms contract,
-    // clause 9), the wall otherwise — then the album's own name, its
-    // credit beside it, the count at the right; on a connected server the
-    // key word or the album's copy state 3 cells after the name (keep-a-
+    // clause 9), the wall otherwise — then the album's own name, its credit
+    // and its year beside it, the count at the right; on a connected server
+    // the key word or the album's copy state 3 cells after those (keep-a-
     // copy spec §4.2, §5.1), the line giving way as §4.1.4 says.
     let cells = |text: &str| crate::kit::width(text) as u16;
     let back_glyph = super::back_glyph();
@@ -1033,10 +1033,16 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
     };
     let count =
         super::bar_count(gui, super::discover::plural("gui.files.items", gui.app.library.counts().1 as u64));
+    // The year its opener knew (the owner's 2026-12-15 call): the card's. A
+    // door that knows none leaves it out, as the name-less bucket has none.
+    let year = match gui.app.library_stack.here() {
+        LibraryNode::Album { year: Some(year), .. } => format!(" · {year}"),
+        _ => String::new(),
+    };
     let spot = keep_doors::page_spot(gui);
     // Planned to the count's place one cell in from the edge (browser-top-bar
     // clause 1).
-    let head = Head::album_page(content.width.saturating_sub(1), &back_full, &title, credit.as_deref(), &count, spot.cells);
+    let head =Head::album_page(content.width.saturating_sub(1), &back_full, &title, credit.as_deref(), &year, &count, spot.cells);
     // The way back already names the credit (an artist's wall opened the
     // album): the artist is said once.
     let named = match (gui.app.library_stack.parent(), credit.as_deref()) {
@@ -1058,6 +1064,10 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
     if let Some(credit) = &plan.credit {
         put(frame, x, content.y, credit, bold);
         x += cells(credit);
+    }
+    if plan.year {
+        put(frame, x, content.y, &year, dim());
+        x += head.year;
     }
     if plan.count {
         put(frame, super::right_at(content, &count), content.y, &count, dim());

@@ -403,6 +403,9 @@ pub(super) struct Head<'a> {
     /// An album's credit, drawn " — {credit}" after its name (the user's
     /// 2026-10-27 call): it gives way before the name does.
     pub credit: Option<&'a str>,
+    /// " · 2019", an album's year after its credit (the owner's 2026-12-15
+    /// call): it goes right after the count. None in any other head, 0.
+    pub year: u16,
     /// " · read-only" (step 1).
     pub tail: u16,
     /// The count (step 2): right-aligned, or riding the left run two cells
@@ -420,6 +423,7 @@ pub(super) struct Head<'a> {
 pub(super) struct HeadPlan {
     pub tail: bool,
     pub count: bool,
+    pub year: bool,
     /// The way back as its glyph alone.
     pub short: bool,
     pub subject: String,
@@ -430,15 +434,16 @@ pub(super) struct HeadPlan {
 
 impl<'a> Head<'a> {
     /// The album page's line (§4.2): `back` its way back whole ("◂ Albums",
-    /// "◂ {artist}"), the name two cells after it, its credit beside it,
-    /// the count at the right.
-    pub(super) fn album_page(width: u16, back: &str, title: &'a str, credit: Option<&'a str>, count: &str, spot: u16) -> Head<'a> {
+    /// "◂ {artist}"), the name two cells after it, its credit beside it and
+    /// its `year` after that (" · 2019", or nothing), the count at the right.
+    pub(super) fn album_page(width: u16, back: &str, title: &'a str, credit: Option<&'a str>, year: &str, count: &str, spot: u16) -> Head<'a> {
         let glyph = super::back_glyph();
         Head {
             width,
             lead: (cells(back) + 2, cells(glyph) + 2),
             subject: Subject::Title(title),
             credit,
+            year: cells(year),
             tail: 0,
             count: cells(count),
             inline: false,
@@ -457,6 +462,7 @@ impl<'a> Head<'a> {
             lead: (cells(back) + 1 + cells(way), cells(glyph) + 2),
             subject: Subject::Title(artist),
             credit: None,
+            year: 0,
             tail: 0,
             count: count.map_or(0, cells),
             inline: true,
@@ -479,6 +485,7 @@ impl<'a> Head<'a> {
             lead: if at_top { (back, back) } else { (back + cells(prefix), back) },
             subject: if at_top { Subject::Title(files) } else { Subject::Path(path) },
             credit: None,
+            year: 0,
             tail: cells(tail),
             count: count.map_or(0, cells),
             inline: false,
@@ -509,6 +516,9 @@ fn cells(text: &str) -> u16 {
 fn used(head: &Head<'_>, plan: &HeadPlan) -> u16 {
     let lead = if plan.short { head.lead.1 } else { head.lead.0 };
     let mut sum = lead + cells(&plan.subject) + plan.credit.as_deref().map_or(0, cells);
+    if plan.year {
+        sum += head.year;
+    }
     if plan.tail {
         sum += head.tail;
     }
@@ -528,12 +538,12 @@ fn used(head: &Head<'_>, plan: &HeadPlan) -> u16 {
 }
 
 /// The give-way: while the line does not fit — 2 cells kept free before
-/// its count or pager — " · read-only" goes, then the count, then the way
-/// back shrinks to its glyph, then the subject clips to a floor of 12 cells
-/// (the credit first, then the name), then the word (or the state) goes and
-/// the subject takes the room it frees — each only as far as needed: a
-/// credit that went whole gives the way back and the count back as far as
-/// they fit without it.
+/// its count or pager — " · read-only" goes, then the count, then an album's
+/// year, then the way back shrinks to its glyph, then the subject clips to a
+/// floor of 12 cells (the credit first, then the name), then the word (or
+/// the state) goes and the subject takes the room it frees — each only as
+/// far as needed: a credit that went whole gives the way back, the year and
+/// the count back as far as they fit without it.
 pub(super) fn fit(head: &Head<'_>) -> HeadPlan {
     let plan = fit_with(head);
     if head.credit.is_some() && plan.credit.is_none() {
@@ -546,10 +556,17 @@ pub(super) fn fit(head: &Head<'_>) -> HeadPlan {
 fn fit_with(head: &Head<'_>) -> HeadPlan {
     let credit = head.credit.map(|credit| format!("{}{credit}", credit_sep()));
     let spot = head.spot > 0;
-    for (tail, count, short) in [(true, true, false), (false, true, false), (false, false, false), (false, false, true)] {
+    for (tail, count, year, short) in [
+        (true, true, true, false),
+        (false, true, true, false),
+        (false, false, true, false),
+        (false, false, false, false),
+        (false, false, false, true),
+    ] {
         let plan = HeadPlan {
             tail: tail && head.tail > 0,
             count: count && head.count > 0,
+            year: year && head.year > 0,
             short,
             subject: head.subject.text().to_string(),
             credit: credit.clone(),
@@ -559,7 +576,7 @@ fn fit_with(head: &Head<'_>) -> HeadPlan {
             return plan;
         }
     }
-    let bare = HeadPlan { tail: false, count: false, short: true, subject: String::new(), credit: None, spot };
+    let bare = HeadPlan { tail: false, count: false, year: false, short: true, subject: String::new(), credit: None, spot };
     let room = |spot: bool| head.width.saturating_sub(used(head, &HeadPlan { spot, ..bare.clone() }));
     if spot && let Some((subject, credit)) = clipped(head, room(true), SUBJECT_FLOOR) {
         return HeadPlan { subject, credit, ..bare };
@@ -1153,21 +1170,22 @@ mod tests {
         album_page(&mut gui, tapes_node(AlbumCredit::Known("Boukmanflow".into())), tapes(Some("Boukmanflow")));
         let shown = draw(&mut gui);
         // M1, with the album's credit beside its name (the user's 2026-10-27
-        // call): "◂ Albums" x 17–24, the name at 27, " — Boukmanflow", the
-        // word 3 cells after, the count ending one cell in, at x 95
+        // call) and its year after that (his 2026-12-15 one): "◂ Albums"
+        // x 17–24, the name at 27, " — Boukmanflow", " · 2019", the word 3
+        // cells after, the count ending one cell in, at x 95
         // (browser-top-bar clause 1).
         assert_eq!(cells(&shown, 2, 17, 8), "◂ Albums");
-        assert_eq!(cells(&shown, 2, 27, 28), "Borrowed Tapes — Boukmanflow");
-        assert_eq!(cells(&shown, 2, 55, 14), "   keep a copy");
+        assert_eq!(cells(&shown, 2, 27, 35), "Borrowed Tapes — Boukmanflow · 2019");
+        assert_eq!(cells(&shown, 2, 62, 14), "   keep a copy");
         assert_eq!(cells(&shown, 2, 89, 7), "3 items");
-        assert!(cells(&shown, 2, 71, 18).trim().is_empty(), "{}", shown[2]);
+        assert!(cells(&shown, 2, 76, 13).trim().is_empty(), "{}", shown[2]);
         // A click on its cells is `c` with the cursor stowed; the ACCENT at
         // rest.
         let buf = buffer(&mut gui, 100, 30);
-        assert_eq!(buf[(58, 2)].fg, crate::kit::theme::th().accent);
-        assert_eq!(gui.ui.hit(Position { x: 58, y: 2 }), Some(Act::KeepWord));
-        assert_eq!(gui.ui.hit(Position { x: 68, y: 2 }), Some(Act::KeepWord));
-        assert_eq!(gui.ui.hit(Position { x: 69, y: 2 }), None);
+        assert_eq!(buf[(65, 2)].fg, crate::kit::theme::th().accent);
+        assert_eq!(gui.ui.hit(Position { x: 65, y: 2 }), Some(Act::KeepWord));
+        assert_eq!(gui.ui.hit(Position { x: 75, y: 2 }), Some(Act::KeepWord));
+        assert_eq!(gui.ui.hit(Position { x: 76, y: 2 }), None);
         gui.act(Act::KeepWord);
         assert_eq!(focus(&gui), Some(KeepFocus::Album));
         assert_eq!(gui.app.keep_view().unwrap().choice, KeepChoice::Album);
@@ -1184,13 +1202,13 @@ mod tests {
     #[test]
     fn the_album_pages_word_waits_for_a_known_credit_and_its_credit_shows_beside_the_name() {
         let _guard = english();
-        // Resolving: nothing beside the name, no word.
+        // Resolving: the year alone beside the name, no word.
         let mut gui = peer_gui();
         let old = |title: &str| Track { metadata: TrackMetadata { album_artist: None, ..song(&format!("{title}.mp3"), title, None).metadata }, ..song(&format!("{title}.mp3"), title, None) };
         album_page(&mut gui, tapes_node(AlbumCredit::Unknown), vec![old("Rooftop Cypher"), old("Late Train Verse")]);
         assert!(gui.app.album_credit_resolving(), "step 3 asked of the peer");
         let shown = draw(&mut gui);
-        assert_eq!(cells(&shown, 2, 17, 25), "◂ Albums  Borrowed Tapes ");
+        assert_eq!(cells(&shown, 2, 17, 32), "◂ Albums  Borrowed Tapes · 2019 ");
         assert!(!shown[2].contains('—') && !shown[2].contains("keep a copy"), "{}", shown[2]);
         // An opener that named an artist (one track's): nothing either while
         // the album's own credit is asked.
@@ -1213,7 +1231,7 @@ mod tests {
         let mut gui = peer_gui();
         album_page(&mut gui, tapes_node(AlbumCredit::Unknown), tapes(Some("Boukmanflow")));
         let shown = draw(&mut gui);
-        assert!(shown[2].contains("Borrowed Tapes — Boukmanflow   keep a copy"), "{}", shown[2]);
+        assert!(shown[2].contains("Borrowed Tapes — Boukmanflow · 2019   keep a copy"), "{}", shown[2]);
         // The singles bucket: no word.
         let mut gui = peer_gui();
         album_page(&mut gui, LibraryNode::album("", None), tapes(Some("Boukmanflow")));
@@ -1373,13 +1391,13 @@ mod tests {
     // ── The give-way (spec §4.1.4) ──────────────────────────────────────
 
     fn head<'a>(width: u16, subject: Subject<'a>, credit: Option<&'a str>, spot: u16) -> Head<'a> {
-        Head { width, lead: (10, 3), subject, credit, tail: 12, count: 7, inline: false, pager: 0, spot }
+        Head { width, lead: (10, 3), subject, credit, year: 0, tail: 12, count: 7, inline: false, pager: 0, spot }
     }
 
     #[test]
     fn the_line_gives_way_read_only_then_the_count_then_the_way_back_then_the_subject_then_the_word() {
         let plan = |h: &Head| super::fit(h);
-        let full = HeadPlan { tail: true, count: true, short: false, subject: "Borrowed Tapes".into(), credit: None, spot: true };
+        let full = HeadPlan { tail: true, count: true, year: false, short: false, subject: "Borrowed Tapes".into(), credit: None, spot: true };
         assert_eq!(plan(&head(80, Subject::Title("Borrowed Tapes"), None, 13)), full);
         // 10 + 14 + 12 + 3 + 13 + (7 + 2) = 61: one cell short drops read-only first.
         assert_eq!(plan(&head(60, Subject::Title("Borrowed Tapes"), None, 13)), HeadPlan { tail: false, ..full.clone() });
@@ -1405,7 +1423,7 @@ mod tests {
         assert_eq!(plan(&Head { lead: (10, 2), ..head(31, Subject::Path(path), None, 13) }).subject, "…/Borrowed T…");
         assert_eq!(plan(&Head { lead: (10, 2), ..head(30, Subject::Path(path), None, 13) }).subject, "…/Borrowed…", "no space before the mark");
         // The pager never gives way, and keeps its 2 free cells.
-        let wall = Head { width: 47, lead: (12, 3), subject: Subject::Title("Boukmanflow"), credit: None, tail: 0, count: 8, inline: true, pager: 8, spot: 13 };
+        let wall = Head { width: 47, lead: (12, 3), subject: Subject::Title("Boukmanflow"), credit: None, year: 0, tail: 0, count: 8, inline: true, pager: 8, spot: 13 };
         let p = plan(&wall);
         assert_eq!((p.count, p.short, p.spot), (false, true, true));
         assert!(super::used(&wall, &p) <= 47);
@@ -1598,8 +1616,8 @@ mod tests {
             let deep = "peerlib/Boukmanflow/Borrowed Tapes";
             for width in [47, 80] {
                 let lines = [
-                    ("album page", Head::album_page(width, &albums, "Borrowed Tapes", Some("Boukmanflow"), &items, spot), "Borrowed Tapes"),
-                    ("from the artist", Head::album_page(width, "◂ Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"), &items, spot), "Borrowed Tapes"),
+                    ("album page", Head::album_page(width, &albums, "Borrowed Tapes", Some("Boukmanflow"), " · 2019", &items, spot), "Borrowed Tapes"),
+                    ("from the artist", Head::album_page(width, "◂ Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"), " · 2019", &items, spot), "Borrowed Tapes"),
                     ("artist's wall", Head::artist_wall(width, &artists, "▸ ", "Boukmanflow", Some(&count), 8, spot), "Boukmanflow"),
                     ("Files", Head::crumb(width, true, &prefix, "peerlib/Boukmanflow", &files, &tail, Some(items.as_str()), spot), "peerlib/Boukmanflow"),
                     ("Files deeper", Head::crumb(width, true, &prefix, deep, &files, &tail, Some(items.as_str()), spot), "/Borrowed Tapes"),
@@ -1620,6 +1638,7 @@ mod tests {
                         // and Spanish's deepest path drops its count too.
                         assert!(!plan.short && plan.subject.ends_with(whole), "{at}");
                         assert!(plan.count || (what == "Files deeper" && code == "es"), "{at}");
+                        assert_eq!(plan.year, head.year > 0, "an album's year stands: {at}");
                     }
                 }
             }
@@ -1629,26 +1648,137 @@ mod tests {
     #[test]
     fn a_credit_that_goes_gives_the_way_back_and_the_count_back() {
         // RecStates ROW 2 · DEUTSCH: at 47 cells the credit does not fit
-        // even clipped, so it goes — and "◂ Alben" stands whole.
+        // even clipped, so it goes — and "◂ Alben" stands whole, with the
+        // year, all 47 cells taken.
         crate::kit::theme::pin_modern_terminal();
         let t = |key: &str| super::t!(key, locale = "de").to_string();
         let back = format!("◂ {}", t("gui.nav.albums"));
         let word = t("gui.discover.keep.keep_word");
         let items = crate::gui::discover::plural_in("gui.files.items", 3, "de");
-        let head = Head::album_page(47, &back, "Borrowed Tapes", Some("Boukmanflow"), &items, super::cells(&word));
+        let head = Head::album_page(47, &back, "Borrowed Tapes", Some("Boukmanflow"), " · 2019", &items, super::cells(&word));
         let plan = super::fit(&head);
-        assert_eq!((plan.short, plan.count, plan.credit.as_deref(), plan.spot), (false, false, None, true));
-        assert_eq!(format!("{back}  {}   {word}", plan.subject), "◂ Alben  Borrowed Tapes   Kopie behalten");
+        assert_eq!((plan.short, plan.count, plan.year, plan.credit.as_deref(), plan.spot), (false, false, true, None, true));
+        assert_eq!(format!("{back}  {} · 2019   {word}", plan.subject), "◂ Alben  Borrowed Tapes · 2019   Kopie behalten");
         // English keeps its credit at 47, the way back shrunk (step 3
-        // comes before the subject clips).
-        let head = Head::album_page(47, "◂ Albums", "Borrowed Tapes", Some("Boukmanflow"), "3 items", 11);
+        // comes before the subject clips) and the year gone before it.
+        let head = Head::album_page(47, "◂ Albums", "Borrowed Tapes", Some("Boukmanflow"), " · 2019", "3 items", 11);
         let plan = super::fit(&head);
-        assert_eq!((plan.short, plan.credit.as_deref()), (true, Some(" — Boukmanflow")));
+        assert_eq!((plan.year, plan.short, plan.credit.as_deref()), (false, true, Some(" — Boukmanflow")));
         // A compilation from the wall: " — Various Artists" goes, "◂ Albums"
         // and the name stand (46 cells).
-        let head = Head::album_page(47, "◂ Albums", "Night Market Sampler", Some("Various Artists"), "3 items", 11);
+        let head = Head::album_page(47, "◂ Albums", "Night Market Sampler", Some("Various Artists"), " · 2024", "3 items", 11);
         let plan = super::fit(&head);
-        assert_eq!((plan.short, plan.credit, plan.subject.as_str()), (false, None, "Night Market Sampler"));
+        assert_eq!((plan.year, plan.short, plan.credit, plan.subject.as_str()), (false, false, None, "Night Market Sampler"));
+    }
+
+    /// An album's year joins its page's head after the credit (the owner's
+    /// 2026-12-15 answer), and goes right after the count: at every width
+    /// from 100 cells to 30 what stands went by the one order — the count,
+    /// the year, the way back to its glyph, the credit, the name — and no
+    /// further than it had to; and a credit that went whole gives the year
+    /// and the way back back as far as they fit without it. An artist whose
+    /// wall opened the album is said once, by the way back or beside the
+    /// name. Guards a year that outlives the way back, or that a line with
+    /// room to spare lost with the credit.
+    #[test]
+    fn an_albums_year_goes_right_after_the_count_and_comes_back_once_the_credit_is_gone() {
+        crate::kit::theme::pin_modern_terminal();
+        let titles = ["Dummy", "Borrowed Tapes", "The Long Way Round The Harbour At Night"];
+        let credits = [None, Some("Vela"), Some("Boukmanflow"), Some("The Boukmanflow Collective And Friends")];
+        for (title, credit, spot, width) in titles
+            .iter()
+            .flat_map(|title| credits.iter().map(move |credit| (*title, *credit)))
+            .flat_map(|(title, credit)| [0, 11].map(move |spot| (title, credit, spot)))
+            .flat_map(|(title, credit, spot)| (30..=100).map(move |width| (title, credit, spot, width)))
+        {
+            let head = Head::album_page(width, "◂ Albums", title, credit, " · 2019", "3 items", spot);
+            let plan = super::fit(&head);
+            let at = format!("{title:?} {credit:?} spot {spot} at {width}: {plan:?}");
+            assert!(super::used(&head, &plan) <= width, "inside the line: {at}");
+            assert!((plan.year || !plan.count) && (!plan.year || !plan.short), "the year between the count and the way back: {at}");
+            let whole = credit.map(|credit| format!(" — {credit}"));
+            let cut = plan.credit.is_some() && plan.credit != whole;
+            assert!(plan.short || (!cut && plan.subject == title), "the way back goes before a word is cut: {at}");
+            // What went could not have stayed: the last step given back
+            // passes the line.
+            let more = match (plan.count, plan.year, plan.short) {
+                (true, _, _) => None,
+                (_, true, _) => Some(HeadPlan { count: true, ..plan.clone() }),
+                (_, _, false) => Some(HeadPlan { year: true, ..plan.clone() }),
+                _ => Some(HeadPlan { short: false, ..plan.clone() }),
+            };
+            assert!(more.is_none_or(|more| super::used(&head, &more) > width), "no more than it had to: {at}");
+        }
+
+        // The credit, clipped as far as it goes at 32 cells, goes whole at
+        // 31: the way back and the year stand in its room.
+        let line = |width: u16| {
+            let credit = Some("The Boukmanflow Collective");
+            super::fit(&Head::album_page(width, "◂ Albums", "Borrowed Tapes", credit, " · 2019", "3 items", 0))
+        };
+        let clipped = line(32);
+        assert_eq!((clipped.year, clipped.short, clipped.credit.as_deref()), (false, true, Some(" — The Boukman…")));
+        let gone = line(31);
+        assert_eq!((gone.year, gone.short, gone.credit), (true, false, None));
+
+        // From his wall, the way back says him, 28 cells of it: the credit
+        // stands only once it has shrunk.
+        let artist = "The Boukmanflow Collective";
+        for (width, stands) in [
+            (60, (true, true, false, None)),
+            (59, (false, true, false, None)),
+            (51, (false, true, false, None)),
+            (50, (false, false, false, None)),
+            (44, (false, false, false, None)),
+            (43, (false, false, true, Some(" — The Boukmanflow Collec…"))),
+        ] {
+            let back = format!("◂ {artist}");
+            let head = Head::album_page(width, &back, "Borrowed Tapes", Some(artist), " · 2019", "3 items", 0);
+            let plan = super::fit_album(&head, true);
+            assert_eq!((plan.count, plan.year, plan.short, plan.credit.as_deref()), stands, "at {width}: {plan:?}");
+        }
+    }
+
+    /// The album page's head reads "Cassini — Vela · 2019" in both a peer's
+    /// session and the user's own, the year dim beside the bold name and
+    /// credit. It stands while the credit is asked; after the name where the
+    /// way back says the artist; and there is none on the name-less bucket's
+    /// page, nor on one opened by a door that knows no year. Guards a year
+    /// made up, or drawn as part of the name.
+    #[test]
+    fn an_album_page_names_its_year_after_the_credit() {
+        let _guard = english();
+        let mut gui = own_gui();
+        album_page(&mut gui, tapes_node(AlbumCredit::Known("Boukmanflow".into())), tapes(Some("Boukmanflow")));
+        let buf = buffer(&mut gui, 100, 30);
+        assert!(text_of(&buf, 2).contains("◂ Albums  Borrowed Tapes — Boukmanflow · 2019  "), "{}", text_of(&buf, 2));
+        let bold = |x: u16| buf[(x, 2)].modifier.contains(ratatui::style::Modifier::BOLD);
+        let dim = crate::kit::theme::th().dim;
+        // The name from x27, the credit to x54, the year from x55.
+        assert!(bold(27) && bold(54) && buf[(54, 2)].fg != dim, "the credit is the name's");
+        assert!((55..62).all(|x| !bold(x) && buf[(x, 2)].fg == dim), "the year stands back");
+        // With the queue open, 46 cells: the count goes, the year stays.
+        gui.queue_open = true;
+        assert_eq!(room_line(&mut gui).trim_end(), "◂ Albums  Borrowed Tapes — Boukmanflow · 2019");
+
+        // An artist's wall opened it: said once, by the way back.
+        let mut gui = own_gui();
+        artist_wall(&mut gui, "Boukmanflow", bouk_wall());
+        let opened = gui.app.open_library_node(LibraryNode::album_of(&bouk_wall()[0]).unwrap(), false);
+        gui.pend(opened);
+        let (generation, node) = (gui.app.session_gen(), gui.app.library_stack.here().clone());
+        apply(&mut gui, Event::Library { generation, dest: Tab::Library, node, data: LibraryData::Tracks(tapes(Some("Boukmanflow"))) });
+        assert!(room_line(&mut gui).starts_with("◂ Boukmanflow  Borrowed Tapes · 2019  "), "{}", room_line(&mut gui));
+
+        // No year known, and the bucket.
+        for (node, line) in [
+            (LibraryNode::album("Borrowed Tapes", Some("Boukmanflow".into())), "◂ Albums  Borrowed Tapes — Boukmanflow  "),
+            (LibraryNode::album("", Some("Boukmanflow".into())), "◂ Albums  Singles — Boukmanflow  "),
+        ] {
+            let mut gui = own_gui();
+            album_page(&mut gui, node, tapes(Some("Boukmanflow")));
+            assert!(room_line(&mut gui).starts_with(line), "{}", room_line(&mut gui));
+        }
     }
 
     // ── `c` and `C` (spec §4.9; the user's 2026-10-27 decision) ─────────
@@ -1923,14 +2053,14 @@ mod tests {
         let mut gui = peer_gui();
         album_page(&mut gui, tapes_node(AlbumCredit::Known("Boukmanflow".into())), tapes(Some("Boukmanflow")));
         let shown = draw(&mut gui);
-        assert_eq!(cells(&shown, 2, 17, 80), "< Albums  Borrowed Tapes - Boukmanflow   keep a copy                    3 items ");
+        assert_eq!(cells(&shown, 2, 17, 80), "< Albums  Borrowed Tapes - Boukmanflow · 2019   keep a copy             3 items ");
         let tracks = tapes(Some("Boukmanflow"));
         let account = json!({ "scope": "album", "stopped": null, "songs": { "total": 3,
             "copied": [{ "from": tracks[0].filepath, "filepath": "copies/a.mp3" }, { "from": tracks[1].filepath, "filepath": "copies/b.mp3" }],
             "skipped": [{ "from": tracks[2].filepath, "why": "owned", "at": "music/c.mp3" }], "failed": [] } });
         land_lookups(&mut gui, &[job(50, "album:boukmanflow|borrowed tapes", Some("album"), "done", B, account)]);
         let shown = draw(&mut gui);
-        assert!(cells(&shown, 2, 17, 80).starts_with("< Albums  Borrowed Tapes - Boukmanflow   + kept"), "{}", shown[2]);
+        assert!(cells(&shown, 2, 17, 80).starts_with("< Albums  Borrowed Tapes - Boukmanflow · 2019   + kept"), "{}", shown[2]);
         let y = shown.iter().position(|r| r.contains("Rooftop Cypher")).unwrap();
         assert_eq!(cells(&shown, y, 17, 2), "+ ");
         // The artist's wall, its card's year line.
@@ -1981,13 +2111,13 @@ mod tests {
         assert_eq!(recs.len(), 4, "the album first, then its three songs");
         assert_eq!(recs[0]["album"], "Borrowed Tapes");
         let shown = draw(&mut gui);
-        assert_eq!(cells(&shown, 2, 55, 9), "   ✓ kept");
+        assert_eq!(cells(&shown, 2, 62, 9), "   ✓ kept");
         for (title, glyph) in [("Rooftop Cypher", "✓"), ("Late Train Verse", "✓"), ("Corner Store Loop", "✓")] {
             let y = shown.iter().position(|r| r.contains(title)).unwrap();
             assert_eq!(cells(&shown, y, 17, 1), glyph, "{title}: {}", shown[y]);
         }
         // The state is a button with the gate open: it opens that copy.
-        assert_eq!(gui.ui.hit(Position { x: 60, y: 2 }), Some(Act::KeepWord));
+        assert_eq!(gui.ui.hit(Position { x: 67, y: 2 }), Some(Act::KeepWord));
         // Nothing more is asked while nothing changes.
         gui.pending.clear();
         draw(&mut gui);
@@ -1996,8 +2126,8 @@ mod tests {
         // §3.2) — a press opens the window on its one plain line and Close.
         gui.app.keep.gate.plugins.as_mut().unwrap().jobs.allowed = false;
         let shown = draw(&mut gui);
-        assert_eq!(cells(&shown, 2, 55, 9), "   ✓ kept");
-        assert_eq!(gui.ui.hit(Position { x: 60, y: 2 }), Some(Act::KeepWord));
+        assert_eq!(cells(&shown, 2, 62, 9), "   ✓ kept");
+        assert_eq!(gui.ui.hit(Position { x: 67, y: 2 }), Some(Act::KeepWord));
         key(&mut gui, KeyCode::Char('c'));
         let view = gui.app.keep_view().expect("the window, on its plain line");
         assert_eq!(view.stage, crate::tui::app::keep::KeepStage::Off(crate::tui::app::keep::OffWhy::Jobs));
@@ -2014,8 +2144,8 @@ mod tests {
         draw(&mut gui);
         land_lookups(&mut gui, std::slice::from_ref(&kept));
         let shown = draw(&mut gui);
-        assert_eq!(cells(&shown, 2, 55, 9), "   ✓ kept");
-        assert_ne!(gui.ui.hit(Position { x: 60, y: 2 }), Some(Act::KeepWord));
+        assert_eq!(cells(&shown, 2, 62, 9), "   ✓ kept");
+        assert_ne!(gui.ui.hit(Position { x: 67, y: 2 }), Some(Act::KeepWord));
         let y = shown.iter().position(|r| r.contains("Rooftop Cypher")).unwrap();
         assert_eq!(cells(&shown, y, 17, 1), "✓");
         key(&mut gui, KeyCode::Char('c'));
@@ -2031,7 +2161,7 @@ mod tests {
         let live = job(51, "album:boukmanflow|borrowed tapes", Some("album"), "running", B, Value::Null);
         land_lookups(&mut gui, &[live]);
         let shown = draw(&mut gui);
-        assert_eq!(cells(&shown, 2, 55, 11), "   copying…");
+        assert_eq!(cells(&shown, 2, 62, 11), "   copying…");
         let y = shown.iter().position(|r| r.contains("Rooftop Cypher")).unwrap();
         assert_eq!(cells(&shown, y, 17, 2), "  ", "rows unmarked while the album copy runs");
         assert_eq!(gui.app.keep.watch, KeepWatch::Room, "the room's beat while a mark is live");

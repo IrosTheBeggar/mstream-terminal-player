@@ -310,6 +310,7 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 lead: (0, 0),
                 subject: keep_doors::Subject::Title(&heading),
                 credit: None,
+                year: 0,
                 tail: if gui.app.session.peer.is_some() { cells(&tail) } else { 0 },
                 count: count.as_deref().map_or(0, cells),
                 inline: false,
