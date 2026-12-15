@@ -4,26 +4,35 @@
 //! list room, and an album's page opened from either, on the session's own
 //! server. A peer's session keeps all three in cells.
 //!
-//! An album's page ([`show_album`]) is a browse room. What every one of them draws
-//! alike is in a module of their own (src/gui/browse/egui_view.rs): the
-//! room's geometry, the way back, the count, line two, the rows, and what a
-//! room says with none. What is here is its line one: the way back to the
-//! wall it was opened from, the album, its credit and its year, and the count
-//! (the AlbumTracks board). It gives way in points in the order the cells'
-//! does ([`fit`]).
+//! What every browse room draws alike is in a module of their own
+//! (src/gui/browse/egui_view.rs): the room's geometry, the way back, the
+//! opener, the count, line two, the strips, the rows, and what a room says
+//! with none. What is here is these rooms' own.
 //!
-//! The walls' face is still to draw. What stands here of it is the grid,
-//! which its keys, its presses and its room's slot go by as soon as the wall
-//! is egui's (`albums::grid`).
+//! An album's page ([`show_album`]) is a browse room with a line one of its
+//! own: the way back to the wall it was opened from, the album, its credit
+//! and its year, and the count (the AlbumTracks board). It gives way in points
+//! in the order the cells' does ([`fit`]).
+//!
+//! A wall ([`show_wall`]) has line one, line two with no verbs, for it lists
+//! no song, and on the Albums room's the strips (the Albums and Artists
+//! boards). It turns pages and never scrolls, by the pager at line one's
+//! right. Its cards are still to draw. Their grid is here already ([`grid`]),
+//! which its keys, its presses and its room's slot go by (`albums::grid`).
 
 use egui::{Align, Align2, Id, Ui, pos2};
+use rust_i18n::t;
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{AlbumHead, Grid};
+use crate::gui::Act;
 use crate::gui::browse::egui_view::{
-    BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, IN, Pen, WORDS, geom, way_back,
+    BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, IN, Letters, Pen, STEP, WORDS, geom, opener, step, strips,
+    way_back,
 };
-use crate::gui::keep_doors::{LADDER, Step};
-use crate::gui::window::studio::{self, Run, body, mono, strong};
+use crate::gui::keep_doors::{self, LADDER};
+use crate::gui::moods::StripPart;
+use crate::gui::window::studio::{self, Icon, Run, body, mono, strong};
 
 // ── The wall's grid ────────────────────────────────────────────────────────
 
@@ -51,8 +60,9 @@ pub(crate) fn grid(at: &Geom, ppp: f32) -> Grid {
 // ── Line one: what gives way ───────────────────────────────────────────────
 
 /// The room between two of line one's pieces: the way back and the album
-/// after it (AlbumTracks.dc.html, LINE ONE), and what the line keeps clear
-/// before its count, as Files' crumb does (the cells' 2 cells).
+/// after it (AlbumTracks.dc.html, LINE ONE), a wall's name and its count
+/// (Albums.dc.html, LINE ONE), and what the line keeps clear before the count
+/// at its right or the pager, as Files' crumb does (the cells' 2 cells).
 const APART: f32 = 16.0;
 /// What joins an album's name and its credit, and the least a credit is cut
 /// to before it goes (the cells' 12 cells).
@@ -104,7 +114,7 @@ fn fit_with(ui: &Ui, line: &Line, credit: Option<&str>) -> Stands {
     let wide = |words: &str| studio::width_of(ui, words, strong(WORDS));
     let title = credit.map_or_else(|| line.name.to_string(), |credit| format!("{}{CREDIT_SEP}{credit}", line.name));
     let title_w = wide(&title);
-    for Step { count, year, short, .. } in LADDER {
+    for keep_doors::Step { count, year, short, .. } in LADDER {
         let (count, year) = (count && line.count > 0.0, year && line.year > 0.0);
         let lead = if short { line.lead.1 } else { line.lead.0 };
         let used = lead + title_w + if year { line.year } else { 0.0 } + if count { line.count } else { 0.0 };
@@ -122,9 +132,37 @@ fn fit_with(ui: &Ui, line: &Line, credit: Option<&str>) -> Stands {
     Stands { short: true, title, room: left.floor(), year: false, count: false }
 }
 
+/// How far in from the room's left what follows the way back starts: `after`
+/// past the word `back`, as wide as it stands in the semibold, or where a
+/// crumb starts after Files' back once the chevron is alone.
+fn lead(ui: &Ui, back: &str, after: f32) -> (f32, f32) {
+    let short = BACK + BACK_GAP;
+    (short + studio::width_of(ui, back, strong(WORDS)) + after, short)
+}
+
+/// `line` as it `stands` from its left: the way back in the room named
+/// `room`, `back` its word, the small pointer after it where the room's line
+/// is `stepped` and the word stands, and the name in the semibold and the
+/// text colour. Where the name ends.
+fn back_and_name(pen: &mut Pen, room: &str, back: &str, stepped: bool, line: &Line, stands: &Stands) -> f32 {
+    let end = way_back(pen, Id::new(room).with("back"), back, stands.short);
+    if stepped && !stands.short {
+        step(pen, end);
+    }
+    let from = pen.at.left + if stands.short { line.lead.1 } else { line.lead.0 };
+    let at = pos2(from, pen.one());
+    studio::text(pen.ui, at, &stands.title, strong(WORDS), pen.cx.pal.text, stands.room, Align2::LEFT_CENTER).max.x
+}
+
 /// `words` as line one's aside, dim, their figures in the monospace.
 fn aside(pen: &Pen, words: &str) -> Vec<Run> {
     studio::figured(words, &[], body(WORDS), mono(FIGURES), pen.cx.pal.dim)
+}
+
+/// `runs` whole from `x`, on line one's baseline.
+fn runs_from(pen: &Pen, x: f32, runs: &[Run]) {
+    let baseline = pen.one() + studio::centred_baseline(pen.ui, WORDS);
+    studio::runs_on(pen.ui, x, baseline, runs, studio::runs_width(pen.ui, runs) + 1.0, Align::Min);
 }
 
 // ── An album's page ────────────────────────────────────────────────────────
@@ -175,27 +213,195 @@ fn page_head(pen: &mut Pen, head: &AlbumHead) {
     let year = head.year.map(|year| aside(pen, &format!(" · {year}")));
     let count = head.count.as_deref().map(|count| aside(pen, count));
     let wide = |runs: &Vec<Run>| studio::runs_width(ui, runs);
-    let short = BACK + BACK_GAP;
     let line = Line {
         room: pen.at.right - IN - pen.at.left,
-        lead: (short + studio::width_of(ui, &back, strong(WORDS)) + APART, short),
+        lead: lead(ui, &back, APART),
         name: &name,
         credit: credit.as_deref(),
         year: year.as_ref().map_or(0.0, wide),
         count: count.as_ref().map_or(0.0, |runs| wide(runs) + APART),
     };
     let stands = fit(ui, &line, head.named);
-    let end = way_back(pen, Id::new(PAGE).with("back"), &back, stands.short);
-    let from = end + if stands.short { BACK_GAP } else { APART };
-    let mid = pen.one();
-    let title = studio::text(ui, pos2(from, mid), &stands.title, strong(WORDS), pen.cx.pal.text, stands.room, Align2::LEFT_CENTER);
+    let end = back_and_name(pen, PAGE, &back, false, &line, &stands);
     if let Some(runs) = year.filter(|_| stands.year) {
-        let baseline = mid + studio::centred_baseline(ui, WORDS);
-        studio::runs_on(ui, title.max.x, baseline, &runs, line.year + 1.0, Align::Min);
+        runs_from(pen, end, &runs);
     }
     if let Some(runs) = count.filter(|_| stands.count) {
         pen.count(&runs);
     }
+}
+
+// ── A wall ─────────────────────────────────────────────────────────────────
+
+/// What the egui ids of a wall's own controls are made from: the Albums
+/// room's, and an artist's, so a press on the one's pager is never the
+/// other's.
+const WALL: &str = "library-wall";
+const ARTIST_WALL: &str = "library-artist-wall";
+/// How far in from the room's right the mood Filters' opener ends, clear of a
+/// pager of two digits a side; and the room it leaves before a wider pager,
+/// which pulls it along (Albums.dc.html, LINE ONE; the cells' 13 and 3).
+const OPENER_IN: f32 = 116.0;
+const OPENER_ROOM: f32 = 24.0;
+/// The room between a pager's arrow, its slot back's, and the page's words.
+const PAGER_GAP: f32 = 4.0;
+
+/// What a wall draws from: the model's own, none of it copied but its words.
+pub(crate) struct WallFace<'a> {
+    /// Line one while a session is up; None, and it is the Albums room's name
+    /// alone, dim: with none an artist's wall is a list room's to say.
+    pub head: Option<WallHead<'a>>,
+    /// Line two, once the wall's list has landed.
+    pub controls: Option<Controls<'a>>,
+    /// How many lines the room keeps for its strips, standing or not: what
+    /// its slot laid it out by.
+    pub lines: usize,
+    /// The standing moods in their strip's words (`moods::strip_run`), while
+    /// it stands.
+    pub mood: Option<Vec<(String, StripPart)>>,
+    /// The letters, while theirs stands.
+    pub letters: Option<Letters>,
+}
+
+/// A wall's line one.
+pub(crate) struct WallHead<'a> {
+    /// The artist whose wall it is, inside a list room; None on the Albums
+    /// room's own.
+    pub artist: Option<&'a str>,
+    /// `n albums`, or `n of m` while a filter narrows them
+    /// (`albums::wall_count`); none while the list is first on its way, when
+    /// nothing else stands on the line either.
+    pub count: Option<String>,
+    /// The mood Filters are offered here (`moods::offered_here`).
+    pub opener: bool,
+    /// The page up, from 1, and of how many, while there is a card to page.
+    pub pager: Option<(usize, usize)>,
+}
+
+/// The wall on `ui`, a child over its part of the window, clipped to it, on
+/// the ground the part was laid on (`chrome::part_ui`): line one, line two,
+/// and the strips that stand. A press on a letter turns to the page of the
+/// first album of it.
+pub(crate) fn show_wall(ui: &Ui, view: &WallFace, cx: &BrowseCx) -> BrowseShown {
+    let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, view.lines), out: BrowseShown::default() };
+    match &view.head {
+        None => pen.alone(&t!("gui.nav.albums")),
+        Some(head) => match head.artist {
+            None => root_head(&mut pen, head),
+            Some(artist) => artist_head(&mut pen, artist, head),
+        },
+    }
+    if let Some(controls) = &view.controls {
+        pen.controls(controls);
+    }
+    strips(&mut pen, WALL, view.mood.as_deref(), view.letters.as_ref(), Act::AlbJump);
+    pen.out
+}
+
+/// Line one of the Albums room's wall: its name in the semibold at the room's
+/// left, the count 16 after it, the opener at its own column and the pager at
+/// the right (clause 31). The opener stands whatever the wall holds and never
+/// moves with the count. The count, its words dim and its figures in the
+/// monospace, is cut 16 before it ([`cut_count`]), before the pager where
+/// there is none, or 8 in from the room's right with neither.
+fn root_head(pen: &mut Pen, head: &WallHead) {
+    let (ui, at) = (pen.ui, pen.at);
+    let name = t!("gui.nav.albums");
+    studio::text(ui, pos2(at.left, pen.one()), &name, strong(WORDS), pen.cx.pal.text, at.right - IN - at.left, Align2::LEFT_CENTER);
+    let pager = head.pager.map(|pages| self::pager(pen, WALL, pages));
+    let mut end = pager.map_or(at.right - IN, |left| left - APART);
+    if head.opener {
+        let edge = pager.map_or(f32::INFINITY, |left| left - OPENER_ROOM).min(at.right - OPENER_IN);
+        let x = edge - studio::width_of(ui, &t!("gui.moods.mood"), strong(WORDS));
+        opener(pen, WALL, x);
+        end = x - APART;
+    }
+    if let Some(count) = &head.count {
+        let from = at.left + studio::width_of(ui, &name, strong(WORDS)) + APART;
+        runs_from(pen, from, &cut_count(ui, aside(pen, count), end - from));
+    }
+}
+
+/// Line one of an artist's wall (clause 7): the way back to the artists, the
+/// small pointer, the artist in the semibold and the text colour, the count
+/// 16 after his name, and the pager at the right. Short of room before the
+/// pager it gives way as an album's does ([`fit`]): the count, then the way
+/// back to its chevron, its word and the pointer going together, then his
+/// name is cut. It has no opener.
+fn artist_head(pen: &mut Pen, artist: &str, head: &WallHead) {
+    let ui = pen.ui;
+    let (back, name) = (t!("gui.nav.artists"), studio::one_line(artist));
+    let pager = head.pager.map(|pages| self::pager(pen, ARTIST_WALL, pages));
+    let count = head.count.as_deref().map(|count| aside(pen, count));
+    let line = Line {
+        room: pager.map_or(pen.at.right - IN, |left| left - APART) - pen.at.left,
+        lead: lead(ui, &back, STEP),
+        name: &name,
+        credit: None,
+        year: 0.0,
+        count: count.as_ref().map_or(0.0, |runs| APART + studio::runs_width(ui, runs)),
+    };
+    let stands = fit(ui, &line, false);
+    let end = back_and_name(pen, ARTIST_WALL, &back, true, &line, &stands);
+    if let Some(runs) = count.filter(|_| stands.count) {
+        runs_from(pen, end + APART, &runs);
+    }
+}
+
+/// The pager in the room named `room`, ending 8 in from its right: the page up
+/// of how many, dim in the monospace, between back's chevron and forward's. An
+/// arrow with a page that way is in the accent, in the text colour under the
+/// pointer with the hand, and a press turns there; at an end it is dim and
+/// senses nothing. No tooltips. The words' box is as wide as the widest of
+/// them, and they end at the forward arrow's, so nothing on the line moves as
+/// a page turns into the tens, only when the number of pages does. Where it
+/// starts.
+fn pager(pen: &mut Pen, room: &str, (page, pages): (usize, usize)) -> f32 {
+    let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
+    let slot = |right: f32| egui::Rect::from_x_y_ranges(right - BACK..=right, at.line_one);
+    let forward = slot(at.right - IN);
+    let end = forward.min.x - PAGER_GAP;
+    let wide = studio::width_of(ui, &format!("{pages}/{pages}"), mono(FIGURES));
+    let back = slot(end - wide - PAGER_GAP);
+    for (slot, icon, delta, live) in [(back, Icon::Back, -1, page > 1), (forward, Icon::Forward, 1, page < pages)] {
+        let response = live.then(|| pen.control(slot, Id::new(room).with(("page", delta)), Act::AlbPage(delta))).flatten();
+        let hot = pen.cx.gate.hot(response.as_ref());
+        studio::icon_look(ui, slot, icon, if live { pal.accent } else { pal.dim }, hot, pal);
+    }
+    let figures = studio::mid_on(ui, pen.one() + studio::centred_baseline(ui, WORDS), FIGURES);
+    studio::text(ui, pos2(end, figures), &format!("{page}/{pages}"), mono(FIGURES), pal.dim, wide + 1.0, Align2::RIGHT_CENTER);
+    back.min.x
+}
+
+/// The Albums wall's count, `runs`, in `room` points: whole, or cut between
+/// its runs or inside its words, never inside a figure, which would say
+/// another number. One that does not fit whole goes whole with all after it,
+/// the ellipsis in its place ("1234 из…"). Its first figure always stands,
+/// with no ellipsis where there is no room for that either.
+fn cut_count(ui: &Ui, runs: Vec<Run>, room: f32) -> Vec<Run> {
+    let fits = |runs: &[Run]| studio::runs_width(ui, runs) <= room;
+    if fits(&runs) {
+        return runs;
+    }
+    let figure = |run: &Run| run.1 == mono(FIGURES);
+    let first = runs.iter().position(figure).unwrap_or(0);
+    // Where it may be cut: the run, and how much of it stays. A figure's end
+    // alone, and after any letter of the words.
+    let mut places: Vec<(usize, usize)> = Vec::new();
+    for (k, run) in runs.iter().enumerate().skip(first) {
+        if figure(run) {
+            places.push((k, run.0.len()));
+        } else {
+            places.extend(run.0.grapheme_indices(true).map(|(at, letter)| (k, at + letter.len())));
+        }
+    }
+    let cut_at = |&(k, end): &(usize, usize)| -> Vec<Run> {
+        let mut cut = runs[..=k].to_vec();
+        cut[k].0 = runs[k].0[..end].trim_end().to_string();
+        cut.push(("\u{2026}".into(), body(WORDS), runs[k].2));
+        cut
+    };
+    places.iter().rev().map(cut_at).find(|cut| fits(cut)).unwrap_or_else(|| runs[..=first].to_vec())
 }
 
 #[cfg(test)]

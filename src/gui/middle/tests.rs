@@ -341,7 +341,13 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
         let (part, face) = (mark.parts.room, mark.face);
         assert_eq!((part, mark.room.is_some()), (face.map(|_| ROOM), face.is_some()), "{what}: the part and the slot by the face");
         assert_eq!(blank(&rows, ROOM) && unregistered(gui, ROOM), face.is_some(), "{what}: the cells draw it, or egui does:\n{}", rows.join("\n"));
-        assert_eq!(view(gui).expect("the frame's view").wall, face == Some(Room::Wall), "{what}: a wall's paint is wider");
+        let drawn = view(gui).expect("the frame's view").room.map(|room| match room {
+            egui_view::RoomView::Files(_) => Room::Files,
+            egui_view::RoomView::Lists(_) => Room::Lists,
+            egui_view::RoomView::Wall(_) => Room::Wall,
+            egui_view::RoomView::Album(_) => Room::Album,
+        });
+        assert_eq!(drawn, face, "{what}: the view is its face's");
         face
     };
     // The same drill on a peer's session, with the room's face off, with no

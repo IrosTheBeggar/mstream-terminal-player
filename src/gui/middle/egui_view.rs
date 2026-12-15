@@ -43,9 +43,6 @@ pub(crate) struct FrameView<'a> {
     /// The words of an armed pick, while its banner stands: the key they end
     /// with is already cut off where key hints are off.
     pub banner: Option<String>,
-    /// The room egui draws is a wall of covers, whatever it has to show: its
-    /// paint takes the column of air at its left too ([`show`]).
-    pub wall: bool,
     /// What the room draws from, while egui draws it.
     pub room: Option<RoomView<'a>>,
     /// What the queue panel draws from, while it is open.
@@ -59,6 +56,9 @@ pub(crate) enum RoomView<'a> {
     Files(files::egui_view::FilesView<'a>),
     /// A list room's, at its list or inside a genre.
     Lists(library::egui_view::ListsView<'a>),
+    /// A wall's of covers, the Albums room's or an artist's inside a list
+    /// room, whatever it has to show.
+    Wall(albums::egui_view::WallFace<'a>),
     /// An album's page, opened from the Albums room's wall or an artist's.
     Album(albums::egui_view::AlbumFace<'a>),
 }
@@ -69,6 +69,7 @@ impl RoomView<'_> {
         match self {
             RoomView::Files(view) => files::egui_view::show(ui, view, cx),
             RoomView::Lists(view) => library::egui_view::show(ui, view, cx),
+            RoomView::Wall(view) => albums::egui_view::show_wall(ui, view, cx),
             RoomView::Album(view) => albums::egui_view::show_album(ui, view, cx),
         }
     }
@@ -150,7 +151,7 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
         }
     }
     if let Some(cells) = view.parts.room {
-        let air = u16::from(view.wall).min(cells.x);
+        let air = u16::from(matches!(view.room, Some(RoomView::Wall(_)))).min(cells.x);
         let painted = Rect { x: cells.x - air, width: cells.width + air, ..cells };
         let part = frame.part(ui, cx.cells, painted, cx.holes, "frame-room");
         if let Some(room) = &view.room {

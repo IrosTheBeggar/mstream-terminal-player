@@ -172,7 +172,6 @@ pub(crate) struct RoomSlot {
     pub window: Option<(usize, usize)>,
     /// A wall's page, and the grid it holds: while a session is up and the
     /// wall's list has landed.
-    #[allow(dead_code)] // used from commit 11
     pub wall: Option<albums::WallPage>,
     /// While the filter takes the keys, the cell the slot noted as its
     /// caret's and the surface's caret count once it was noted: the pass
@@ -441,13 +440,11 @@ pub(super) fn view(gui: &Gui) -> Option<egui_view::FrameView<'_>> {
         nav: &mark.nav,
         bar_top: mark.parts.nav.bottom(),
         banner: mark.parts.banner.and_then(|_| capture_banner(gui)),
-        wall: mark.face == Some(Room::Wall),
-        room: mark.face.zip(mark.room.as_ref()).and_then(|(face, slot)| match face {
-            Room::Files => Some(egui_view::RoomView::Files(files::view(gui, slot))),
-            Room::Lists => Some(egui_view::RoomView::Lists(library::view(gui, slot))),
-            Room::Album => Some(egui_view::RoomView::Album(albums::album_view(gui, slot))),
-            // Its face is still to draw: its part is ground.
-            Room::Wall => None,
+        room: mark.face.zip(mark.room.as_ref()).map(|(face, slot)| match face {
+            Room::Files => egui_view::RoomView::Files(files::view(gui, slot)),
+            Room::Lists => egui_view::RoomView::Lists(library::view(gui, slot)),
+            Room::Wall => egui_view::RoomView::Wall(albums::wall_view(gui, slot)),
+            Room::Album => egui_view::RoomView::Album(albums::album_view(gui, slot)),
         }),
         queue: mark.parts.queue.map(|_| queue::egui_view::QueueView {
             items: &gui.app.queue.items,

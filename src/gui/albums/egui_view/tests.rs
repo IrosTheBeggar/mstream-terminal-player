@@ -19,10 +19,11 @@ use crate::gui::browse::egui_view::tests::*;
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{FRAME, draw_at};
 use crate::gui::middle::{self, Room, RoomSlot};
+use crate::gui::moods::MoodAct;
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::Pal;
-use crate::gui::{ALBUMS_NAV, Act, Faces, Gui, List, RowVerb, keep_doors};
-use crate::setup::tests::in_locale;
+use crate::gui::{ALBUMS_NAV, Faces, Gui, List, RowVerb, discover};
+use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, SonicSide, Tab};
 use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
@@ -818,4 +819,290 @@ fn an_albums_page_says_why_it_has_no_song_to_show() {
     let wants = [("..".to_string(), rig.baseline(row(0))), (t!("gui.files.empty").to_string(), rig.baseline(row(1)))];
     assert!(said.len() == 2 && said.iter().zip(&wants).all(|(said, want)| said.0 == want.0 && near(said.1, want.1)), "{said:?}");
     assert!(shot.has("0 of 3") && shot.spot(&opens(0)).is_some(), "{:?}", shot.line(ONE));
+}
+
+// ── A wall ─────────────────────────────────────────────────────────────────
+
+impl Face for WallFace<'_> {
+    fn show(&self, ui: &Ui, cx: &BrowseCx) -> BrowseShown {
+        show_wall(ui, self, cx)
+    }
+}
+
+/// What the wall of `gui` draws from, as its frame was last drawn.
+fn wall_of(gui: &Gui) -> WallFace<'_> {
+    match middle::view(gui).and_then(|frame| frame.room) {
+        Some(RoomView::Wall(view)) => view,
+        _ => panic!("a wall drawn by egui"),
+    }
+}
+
+/// A wall with line one's `head` and nothing under it, built by hand.
+fn headed(head: WallHead) -> WallFace {
+    WallFace { head: Some(head), controls: None, lines: 0, mood: None, letters: None }
+}
+
+/// The room's right edge at 100 columns, the queue open and folded.
+const RIGHT: [(bool, f32); 2] = [(true, 512.0), (false, 776.0)];
+/// The Filters' opener's press.
+const FILTERS: Act = Act::Mood(MoodAct::Open { key: false });
+/// The first line kept for a strip at 100×30, and the second under it.
+const FIRST: Rangef = Rangef { min: 80.0, max: 100.0 };
+const SECOND: Rangef = Rangef { min: 100.0, max: 120.0 };
+
+/// The Albums room's line one stands where the Albums board puts it, with the
+/// queue open and folded: the name in the semibold at the room's left; the
+/// count 16 after it, dim, its figures in the monospace; the Filters' opener
+/// ending 116 in from the room's right; and the pager ending 8 in, two
+/// chevrons in 20 points each, 4 from the page's words between them, all on
+/// one baseline. An arrow with a page that way is in the accent, and lights
+/// in the text colour with the hand and no fill; a press turns that way. At
+/// an end it is dim and senses nothing. Nothing has a tooltip. The words'
+/// room is the widest page's, so nothing moves as the ninth page turns to the
+/// tenth. Guards an arrow that slides from under the hand pressing it.
+#[test]
+fn the_albums_line_one_is_its_name_its_count_the_opener_and_the_pager() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    for (open, right) in RIGHT {
+        let what = format!("queue open {open}");
+        let mut rig = Rig::sized(100, 30, open);
+        let mut gui = shown(wall_gui(142));
+        gui.app.capabilities.mood_filters = true;
+        gui.queue_open = open;
+        let pages = if open { 24 } else { 15 };
+        let mut at_page = |rig: &mut Rig, page: usize| {
+            gui.albums.wall.page = page - 1;
+            drawn(&mut gui);
+            let shot = rig.rest(&wall_of(&gui), AWAY);
+            assert!(shot.has(&format!("{page}/{pages}")), "{what}: page {page}: {:?}", shot.line(ONE));
+            shot
+        };
+        let shot = at_page(&mut rig, 2);
+        let baseline = rig.baseline(ONE);
+        let (name, count, word) = (shot.text("Albums"), shot.text("142 albums"), shot.text("mood"));
+        assert!(near(name.rect.min.x, LEFT) && name.font == strong(13.0) && name.ink == pal.text, "{what}: {name:?}");
+        assert!(near(count.rect.min.x, LEFT + rig.width("Albums", strong(13.0)) + 16.0), "{what}: 16 after the name: {count:?}");
+        assert!(count.font == mono(12.0) && count.inks == [pal.dim, pal.dim] && near(count.rect.width(), rig.count_width("142 albums")), "{what}: {count:?}");
+        let label = shot.text(&format!("2/{pages}"));
+        let forward = egui::Rect::from_x_y_ranges(right - 28.0..=right - 8.0, ONE);
+        let back_end = forward.min.x - 4.0 - rig.width(&format!("{pages}/{pages}"), mono(12.0)) - 4.0;
+        let back = egui::Rect::from_x_y_ranges(back_end - 20.0..=back_end, ONE);
+        // A pager of two digits a side is as wide as the column allows for,
+        // to a tenth of a point.
+        let ends = (right - 116.0).min(back.min.x - 24.0);
+        assert!(right - 116.0 - ends < 0.2, "{what}: {ends}");
+        let opener = egui::Rect::from_x_y_ranges(ends - rig.width("mood", strong(13.0))..=ends, ONE);
+        assert!(shot.spot(&FILTERS).is_some_and(|spot| same(spot, opener)), "{what}: the opener's box: {:?}", shot.spot(&FILTERS));
+        assert!(near(word.rect.min.x, opener.min.x) && word.font == body(13.0) && word.ink == pal.dim, "{what}: {word:?}");
+
+        assert!(near(label.rect.max.x, forward.min.x - 4.0) && label.font == mono(12.0) && label.ink == pal.dim, "{what}: {label:?}");
+        assert!(shot.line(ONE).len() == 4 && shot.line(ONE).iter().all(|text| near(text.baseline, baseline)), "{what}: {:?}", shot.line(ONE));
+        let chevron = |slot: egui::Rect, x: f32| egui::Rect::from_min_size(slot.center() + egui::vec2(x - 5.0, -3.5), egui::vec2(3.5, 7.0));
+        let arrows = [(back, 3.0, Act::AlbPage(-1)), (forward, 3.5, Act::AlbPage(1))];
+        for (slot, from, act) in arrows.clone() {
+            let mark = shot.inked_in(slot);
+            assert!(matches!(mark[..], [(rect, Some(1.5), ink)] if same(rect, chevron(slot, from)) && ink == pal.accent), "{what}, {act:?}: its chevron, live: {mark:?}");
+            assert!(shot.spot(&act).is_some_and(|spot| same(spot, slot)), "{what}, {act:?}: {:?}", shot.spot(&act));
+        }
+        let gui_at = |page: usize| {
+            let mut gui = shown(wall_gui(142));
+            gui.app.capabilities.mood_filters = true;
+            gui.queue_open = open;
+            gui.albums.wall.page = page - 1;
+            drawn(&mut gui);
+            gui
+        };
+        let gui = gui_at(2);
+        for (slot, at, act) in [(Some(back), back.center(), Act::AlbPage(-1)), (Some(forward), forward.center(), Act::AlbPage(1)), (None, opener.center(), FILTERS)] {
+            let hot = rig.rest(&wall_of(&gui), at);
+            assert!(hot.hand() && hot.fills(pal.raised).is_empty(), "{what}, {act:?}: the hand, no fill");
+            assert!(slot.is_none_or(|slot| hot.inked_in(slot).iter().all(|(.., ink)| *ink == pal.text)), "{what}, {act:?}: lit");
+            assert_eq!(hot.out.spots, shot.out.spots, "{what}, {act:?}: nothing moves");
+            rig.dwell();
+            assert!(rig.pass(&wall_of(&gui), Vec::new()).out.tip.is_none(), "{what}, {act:?}: no tooltip");
+            assert_eq!(rig.press(&wall_of(&gui), at).presses, [(at, act)], "{what}");
+        }
+        for at in [label.rect.center(), name.rect.center(), count.rect.center()] {
+            assert!(!rig.rest(&wall_of(&gui), at).hand() && rig.press(&wall_of(&gui), at).presses.is_empty(), "{what}: nobody's at {at:?}");
+        }
+
+        // The ends, and from the ninth page to the tenth.
+        for (page, dead, live) in [(1, 0, 1), (pages, 1, 0)] {
+            let gui = gui_at(page);
+            let (slot, _, act) = &arrows[dead];
+            let shot = rig.rest(&wall_of(&gui), slot.center());
+            assert!(!shot.hand() && shot.inked_in(*slot).iter().all(|(.., ink)| *ink == pal.dim), "{what}, page {page}: dim, under the pointer too");
+            assert!(shot.spot(act).is_none() && rig.press(&wall_of(&gui), slot.center()).presses.is_empty(), "{what}, page {page}: it senses nothing");
+            assert!(shot.spot(&arrows[live].2).is_some(), "{what}, page {page}: the other works");
+        }
+        assert_eq!(rig.rest(&wall_of(&gui_at(9)), AWAY).out.spots, rig.rest(&wall_of(&gui_at(10)), AWAY).out.spots, "{what}: nothing moves");
+    }
+}
+
+/// On the Albums room's wall the opener stands at its column whatever the
+/// count and the pager, until a pager of three digits a side or more pulls it
+/// to end 24 before its back arrow. The count gives way to it, 16 kept, and
+/// no figure of it is ever drawn in part, in any language, in the 376 points
+/// the open queue leaves the room or the 640 without it, for a library of
+/// five figures, whole or under a filter, and pagers to 9999/9999: cut, it
+/// ends with the ellipsis after a whole figure or inside its words. Its first
+/// figure always stands, with no ellipsis where that has no room. With no
+/// opener it runs to 16 before the pager, and with no pager either to 8 in
+/// from the room's right. Guards "120 из 12…", which says another number.
+#[test]
+fn no_figure_of_a_walls_count_is_drawn_in_part_in_any_language() {
+    let Some(locale) = in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let name = t!("gui.nav.albums").to_string();
+    let word = t!("gui.moods.mood").to_string();
+    let plain = [1, 142, 9_999, 99_999].map(|n| discover::plural("gui.alb.count", n));
+    let narrowed = [(0, 25), (120, 1_234), (1_234, 12_345), (88_888, 99_999)].map(|(shown, total)| t!("gui.bar.of", shown = shown, total = total).to_string());
+    let pagers = [None, Some((1, 1)), Some((2, 15)), Some((99, 99)), Some((206, 206)), Some((9_999, 9_999))];
+    let mut cuts = 0;
+    for (open, right) in RIGHT {
+        let mut rig = Rig::sized(100, 30, open);
+        let from = LEFT + rig.width(&name, strong(13.0)) + 16.0;
+        let word_w = rig.width(&word, strong(13.0));
+        for (count, pager, opener) in plain
+            .iter()
+            .chain(&narrowed)
+            .flat_map(|count| pagers.map(|pager| (count, pager)))
+            .flat_map(|(count, pager)| [false, true].map(|opener| (count, pager, opener)))
+        {
+            let what = format!("{locale}, queue open {open}, {count:?}, {pager:?}, the opener {opener}");
+            let shot = rig.rest(&headed(WallHead { artist: None, count: Some(count.clone()), opener, pager }), AWAY);
+            let pager_at = pager.map(|(_, pages)| right - 56.0 - rig.width(&format!("{pages}/{pages}"), mono(12.0)));
+            let edge = pager_at.map_or(f32::INFINITY, |at| at - 24.0).min(right - 116.0);
+            assert_eq!(shot.spot(&FILTERS).is_some(), opener, "{what}");
+            assert!(!opener || shot.spot(&FILTERS).is_some_and(|spot| near(spot.max.x, edge)), "{what}: its column: {:?}", shot.spot(&FILTERS));
+            let limit = if opener { edge - word_w - 16.0 } else { pager_at.map_or(right - 8.0, |at| at - 16.0) };
+
+            let drawn = shot.line(ONE).into_iter().find(|text| near(text.rect.min.x, from)).unwrap_or_else(|| panic!("{what}: the count"));
+            let figures = |words: &str| words.split_whitespace().filter(|word| word.starts_with(|c: char| c.is_ascii_digit())).map(String::from).collect::<Vec<_>>();
+            let (whole, says) = (figures(count), figures(&drawn.words.replace('\u{2026}', " ")));
+            assert!(!says.is_empty() && says[..] == whole[..says.len()], "{what}: a figure in part: {drawn:?}");
+            let fits = rig.count_width(count) <= limit - from;
+            assert_eq!(drawn.words == *count, fits, "{what}: cut only where it has to be: {drawn:?}");
+            let alone = drawn.words == whole[0];
+            assert!(fits || alone || drawn.words.ends_with('\u{2026}'), "{what}: {drawn:?}");
+            assert!(drawn.rect.max.x <= limit + 0.01 || alone, "{what}: 16 kept: {drawn:?}, to {limit}");
+            assert!(drawn.rect.max.x <= if opener { edge - word_w } else { limit }, "{what}: never over what follows: {drawn:?}");
+            assert!(!drawn.cut, "{what}: cut by the face, not by egui: {drawn:?}");
+            cuts += usize::from(!fits);
+        }
+    }
+    assert!(cuts > 0 || locale != "ru", "a count too long for its room");
+}
+
+/// Line one of an artist's wall stands where the Artists board puts it: the
+/// way back, its word "Artists"; the small pointer and the artist after it,
+/// as a genre's head has them; the count 16 after his name; and the pager,
+/// dead at both ends of a wall of one page. There is no opener though the
+/// server has mood scores. A name with a line break in it is one line. Short
+/// of room before the pager it gives way in the cells' order: the count, the
+/// way back to its chevron with the pointer, then his name is cut with an
+/// ellipsis, 16 before the pager, or 8 in from the room's right where a filter
+/// left nothing to page. Guards an artist's name drawn under the pager.
+#[test]
+fn an_artists_line_one_is_the_way_back_his_name_the_count_and_the_pager() {
+    let _en = in_locale("en");
+    crate::kit::theme::pin_modern_terminal();
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let of = |artist: &str| {
+        let mut gui = shown(artist_gui(artist, vec![album("One", artist, 2019, None); 6]));
+        gui.app.capabilities.mood_filters = true;
+        drawn(&mut gui);
+        gui
+    };
+    let gui = of("Ve\nla");
+    let shot = rig.rest(&wall_of(&gui), AWAY);
+    let back_end = AFTER_BACK + rig.width("Artists", strong(13.0));
+    let button = egui::Rect::from_x_y_ranges(LEFT..=back_end, ONE);
+    assert!(shot.spot(&Act::LibBack).is_some_and(|spot| same(spot, button)), "the way back, one button: {:?}", shot.spot(&Act::LibBack));
+    let pointer = shot.inked_in(egui::Rect::from_x_y_ranges(back_end..=back_end + 21.0, ONE));
+    assert!(matches!(pointer[..], [(rect, None, ink)] if near(rect.min.x, back_end + 9.5) && ink == pal.text), "the pointer: {pointer:?}");
+    let (name, count) = (shot.text("Vela"), shot.text("6 albums"));
+    assert!(near(name.rect.min.x, back_end + 21.0) && name.font == strong(13.0) && name.ink == pal.text, "{name:?}");
+    assert!(near(count.rect.min.x, name.rect.max.x + 16.0) && count.ink == pal.dim && near(count.baseline, rig.baseline(ONE)), "{count:?}");
+    assert!(shot.has("1/1") && shot.spot(&Act::AlbPage(1)).is_none() && shot.spot(&Act::AlbPage(-1)).is_none(), "one page: both arrows dead");
+    assert!(shot.spot(&FILTERS).is_none() && shot.line(ONE).len() == 4, "no opener: {:?}", shot.line(ONE));
+    let pager_at = 512.0 - 56.0 - rig.width("1/1", mono(12.0));
+    assert!(matches!(shot.inked_in(egui::Rect::from_x_y_ranges(pager_at..=pager_at + 20.0, ONE))[..], [(_, _, ink)] if ink == pal.dim), "dim");
+    for at in [button.center(), pos2(LEFT + 10.0, ONE.center())] {
+        assert!(near(rig.rest(&wall_of(&gui), at).text("Vela").rect.min.x, name.rect.min.x), "he stays as it lights");
+        assert_eq!(rig.press(&wall_of(&gui), at).presses, [(at, Act::LibBack)]);
+    }
+
+    let long = "The Boukmanflow Collective And All Of Their Friends From Home";
+    let mut gui = of(long);
+    let shot = rig.rest(&wall_of(&gui), AWAY);
+    let name = shot.text(long);
+    assert!(near(name.rect.min.x, AFTER_BACK) && name.cut && near(name.wrap, (pager_at - 16.0 - AFTER_BACK).floor()), "{name:?}");
+    assert!(!shot.has("Artists") && !shot.has("6 albums") && shot.has("1/1"), "the chevron alone: {:?}", shot.line(ONE));
+    gui.app.library.apply_filter("no such album".into());
+    drawn(&mut gui);
+    let shot = rig.rest(&wall_of(&gui), AWAY);
+    assert!(!shot.has("1/1") && near(shot.text(long).wrap, (END - AFTER_BACK).floor()), "no card to page: {:?}", shot.line(ONE));
+
+    let in_cells = (10..=100).rev().map(|width| {
+        let head = keep_doors::Head::artist_wall(width, "◂ Artists", "▸ ", long, Some("6 albums"), 7, 0);
+        let plan = keep_doors::fit(&head);
+        Told { count: plan.count, year: false, word: !plan.short, credit: None, name: plan.subject == long }
+    });
+    let in_points = rig.measure(|ui| {
+        let count = studio::runs_width(ui, &studio::figured("6 albums", &[], body(13.0), mono(12.0), egui::Color32::WHITE)) + 16.0;
+        let wide = studio::width_of(ui, long, strong(13.0));
+        let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count };
+        (80..=800).rev().map(|room| fit(ui, &line(room), false)).map(|stands| Told { count: stands.count, year: stands.year, word: !stands.short, credit: None, name: wide <= stands.room }).collect::<Vec<_>>()
+    });
+    let (cells, points) = (steps(in_cells), steps(in_points.into_iter()));
+    assert!(points == cells && cells.len() == 4, "the points' steps {points:?}, the cells' {cells:?}");
+}
+
+/// The Albums room's wall stands its strips on the lines kept for them: the
+/// letters on the first over 25 albums or more, and a line lower while the
+/// moods' stands on it. A press on a letter jumps to the first album of it
+/// among those shown, and the moods' clear lets them go. Once a filter leaves
+/// fewer than 25 the letters' line is blank and takes no press. An artist's
+/// wall has neither, however many albums he has. Guards a strip drawn over
+/// the first row of covers, and letters that count albums a filter hides.
+#[test]
+fn a_walls_strips_stand_on_the_lines_kept_for_them() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    let stand = |strips: usize| shown(stand_gui(Stand { size: (100, 30), queue: true, hints: false, pick: false, strips }));
+    let letters = |shot: &Shot, line: Rangef| shot.line(line).iter().map(|text| text.words.as_str()).collect::<String>();
+    const ALL: &str = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let target = |bucket: &str, line: Rangef| {
+        let pitch = (END - LEFT) / 27.0;
+        pos2(LEFT + pitch * (crate::kit::letter_bucket(bucket) as f32 + 0.5), line.center())
+    };
+
+    // Two albums of each letter, Vela's and Orbit's.
+    let two = |letter: char| [("one", "Vela"), ("two", "Orbit")].map(|(name, artist)| album(&format!("{letter} {name}"), artist, 2019, None));
+    let mut gui = shown(wall_gui(1));
+    land(&mut gui, LibraryData::Albums(('A'..='Z').flat_map(two).collect()));
+    let at = target("S", FIRST);
+    for (filter, lands) in [("", Some(36)), ("vela", Some(18)), ("s ", None)] {
+        gui.app.library.apply_filter(filter.into());
+        drawn(&mut gui);
+        let shot = rig.rest(&wall_of(&gui), AWAY);
+        let says = if lands.is_some() { ALL } else { "" };
+        assert_eq!((letters(&shot, FIRST).as_str(), letters(&shot, SECOND).as_str()), (says, ""), "{filter:?}: the letters alone, or a blank line");
+        let wants: Vec<(Pos2, Act)> = lands.map(|place| (at, Act::AlbJump(place))).into_iter().collect();
+        assert_eq!(rig.press(&wall_of(&gui), at).presses, wants, "{filter:?}: the first S of those shown");
+    }
+
+    let gui = stand(2);
+    let shot = rig.rest(&wall_of(&gui), AWAY);
+    assert_eq!((letters(&shot, FIRST).as_str(), letters(&shot, SECOND).as_str()), ("Relaxed", ALL), "the moods', and the letters' under it");
+    let (at, first) = (target("S", SECOND), wall_ref(&gui).view.strip.1[crate::kit::letter_bucket("S")]);
+    assert_eq!(rig.press(&wall_of(&gui), at).presses, [(at, Act::AlbJump(first))]);
+    let clear = shot.spot(&Act::Mood(MoodAct::Drop)).expect("the clear");
+    assert!(clear.y_range() == FIRST, "{clear:?}");
+    assert_eq!(rig.press(&wall_of(&gui), clear.center()).presses, [(clear.center(), Act::Mood(MoodAct::Drop))]);
+
+    let shot = rig.rest(&wall_of(&stand(0)), AWAY);
+    assert!(letters(&shot, FIRST).is_empty() && letters(&shot, SECOND).is_empty(), "sixty of Vela's albums, no strip");
 }

@@ -140,10 +140,12 @@ const NUMBER_GAP: f32 = 5.0;
 /// (D-S5-20).
 const TITLE_GAP: f32 = 8.0;
 /// The small pointer between the way back and what it leads back from: its
-/// box, the room before it and the room after it (Artists.dc.html:190-197).
+/// box, the room before it and the room after it (Artists.dc.html:190-197),
+/// and how much of the line the three take.
 const STEP_W: f32 = 7.0;
 const STEP_BEFORE: f32 = 8.0;
 const STEP_AFTER: f32 = 6.0;
+pub(crate) const STEP: f32 = STEP_BEFORE + STEP_W + STEP_AFTER;
 /// The mood strip's clear, and the room between the run and it
 /// (Lists.dc.html:206-214).
 const CLEAR: f32 = 20.0;
@@ -1015,6 +1017,26 @@ fn lit_word(pen: &Pen, word: &str, rect: egui::Rect, hot: bool) {
     studio::text(pen.ui, pos2(rect.min.x, pen.one()), word, font, ink, rect.width() + 1.0, Align2::LEFT_CENTER);
 }
 
+/// The strips that stand, on the lines the room keeps for them
+/// ([`Geom::strips`]): the moods' on the first (the Lists board), and the
+/// letters' on the next, or on the first while no mood stands (the Artists,
+/// Albums and Moods boards). A line whose strip does not stand is blank
+/// ground, and takes no press. A press on a letter does `jumps` to the place
+/// of the first of it.
+pub(crate) fn strips(pen: &mut Pen, room: &str, mood: Option<&[(String, StripPart)]>, letters: Option<&Letters>, jumps: impl Fn(usize) -> Act) {
+    let mut lines = pen.at.strips.into_iter().flatten();
+    if let Some(run) = mood
+        && let Some(line) = lines.next()
+    {
+        mood_strip(pen, room, line, run);
+    }
+    if let Some(letters) = letters
+        && let Some(line) = lines.next()
+    {
+        letter_strip(pen, room, line, letters, jumps);
+    }
+}
+
 /// The standing moods' strip on `line` (clause 35): `run` from the room's
 /// left, the moods and tags in the ok green, the level's word in the text
 /// colour, the separators dim, and the clear 8 after it. The run is one
@@ -1028,7 +1050,7 @@ fn lit_word(pen: &Pen, word: &str, rect: egui::Rect, hot: bool) {
 /// faces find a script in different fonts the regular may be the wider, and
 /// both go by it: measured by the semibold alone, the run at rest was cut
 /// with room beside it and nothing to say so.
-pub(crate) fn mood_strip(pen: &mut Pen, room: &str, line: Rangef, run: &[(String, StripPart)]) {
+fn mood_strip(pen: &mut Pen, room: &str, line: Rangef, run: &[(String, StripPart)]) {
     let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
     let tone = |part: &StripPart| match part {
         StripPart::Mood => pal.ok,
@@ -1067,7 +1089,7 @@ pub(crate) struct Letters {
 /// The letters on `line` (clauses 10–13), the kit's ([`studio::letters`]),
 /// from the room's left to 8 in from its right. A press does `jumps` to the
 /// place of the first of the letter it lands on.
-pub(crate) fn letter_strip(pen: &mut Pen, room: &str, line: Rangef, letters: &Letters, jumps: impl Fn(usize) -> Act) {
+fn letter_strip(pen: &mut Pen, room: &str, line: Rangef, letters: &Letters, jumps: impl Fn(usize) -> Act) {
     let strip = egui::Rect::from_x_y_ranges(pen.at.left..=pen.at.right - IN, line);
     let id = Id::new(room).with("letters");
     let shown = studio::letters(pen.ui, pen.cx.gate, id, strip, &letters.present, pen.cx.since_key, pen.cx.pal);

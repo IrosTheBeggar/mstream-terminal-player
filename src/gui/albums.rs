@@ -861,6 +861,36 @@ pub(super) fn album_slot(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
     Some(wall(gui).tracks.window(len, cursor, fit))
 }
 
+/// What the wall on screen draws from where egui draws it, read off the Gui
+/// after the cells drew, with what its slot laid out (`wall_slot`): what the
+/// cells' wall reads. The slot's reading of the strips stands for the frame,
+/// so the lines the face keeps are those its grid was worked out under. With
+/// no session up, the Albums room's name alone. While the wall's list is
+/// first on its way line one is the name, an artist's after the way back to
+/// him, and nothing else stands, no line two and no strip (library-rooms
+/// clause 38); their lines are kept as they would be.
+#[cfg(feature = "window")]
+pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::WallFace<'a> {
+    use super::browse::egui_view::Letters;
+    let Strips { mood, lines, .. } = slot.strips;
+    let page = slot.wall.as_ref();
+    let head = gui.app.connected.then(|| egui_view::WallHead {
+        artist: artist_of(&gui.app, on_root_wall(gui)),
+        count: page.map(|page| wall_count(gui, page.all)),
+        opener: page.is_some() && super::moods::offered_here(gui),
+        pager: page.filter(|page| page.total > 0).map(|page| (page.page + 1, page.pages)),
+    });
+    let run = || super::moods::strip_run(super::moods::room(gui, gui.active).filter, &rust_i18n::locale());
+    egui_view::WallFace {
+        head,
+        // Albums, which hold songs and are none: no verb plays them.
+        controls: page.map(|_| super::browse::controls(gui, false, None)),
+        lines,
+        mood: page.filter(|_| mood).map(|_| run()),
+        letters: page.and_then(|page| page.letters).map(|(present, first_of)| Letters { present, first_of }),
+    }
+}
+
 /// What the album's page draws from where egui draws it, read off the Gui
 /// after the cells drew, with the window its slot laid out (`album_slot`):
 /// what the cells' page reads. The frame gives the page its face only while a

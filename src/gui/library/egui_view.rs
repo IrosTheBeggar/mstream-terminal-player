@@ -7,29 +7,22 @@
 //!
 //! What every browse room draws alike is in a module of their own
 //! (src/gui/browse/egui_view.rs): the room's geometry, the pen, the count,
-//! the way back, the opener, line two, Genres' switch with it, the strips,
-//! the rows, and what a room says with none. What is here is the list rooms'
-//! own: line one, and which strip stands on which line between line two and
-//! the list.
+//! the way back, the opener, line two, Genres' switch with it, the strips on
+//! the lines the room keeps for them (`library::Strips`), the rows, and what
+//! a room says with none. What is here is the list rooms' own: line one.
 //!
 //! Line one is the room's name, the mood Filters' opener where the room
 //! offers them, and the count (the Lists and Artists boards); inside a
 //! genre it is the way back to the genres and the genre's name, as the
 //! Artists board's wall head stands (D-S4-6). What lights under the pointer
 //! is measured in the semibold it lights in, so nothing moves then.
-//!
-//! The strips stand on the lines the room keeps for them (`library::Strips`):
-//! the standing moods' on the first (the Lists board), the letters' on the
-//! next, or on the first while no mood stands (the Artists, Albums and Moods
-//! boards). A line whose strip does not stand is blank ground, and takes no
-//! press.
 
 use egui::{Align2, Id, Ui, pos2};
 use rust_i18n::t;
 
 use crate::gui::Act;
 use crate::gui::browse::egui_view::{
-    Body, BrowseCx, BrowseShown, Controls, FIGURES, IN, Letters, Pen, WORDS, geom, letter_strip, mood_strip, opener, step, way_back,
+    Body, BrowseCx, BrowseShown, Controls, FIGURES, IN, Letters, Pen, WORDS, geom, opener, step, strips, way_back,
 };
 use crate::gui::moods::StripPart;
 use crate::gui::window::studio::{self, body, mono, strong};
@@ -100,19 +93,9 @@ pub(crate) fn show(ui: &Ui, view: &ListsView, cx: &BrowseCx) -> BrowseShown {
     if let Some(controls) = &view.controls {
         pen.controls(controls);
     }
-    let mut lines = pen.at.strips.into_iter().flatten();
-    if let Some(run) = &view.mood
-        && let Some(line) = lines.next()
-    {
-        mood_strip(&mut pen, ROOM, line, run);
-    }
-    // A press brings the first row of the letter it lands on to the top of
-    // the view.
-    if let Some(letters) = &view.letters
-        && let Some(line) = lines.next()
-    {
-        letter_strip(&mut pen, ROOM, line, letters, Act::LibJump);
-    }
+    // A press on a letter brings the first row of the one it lands on to the
+    // top of the view.
+    strips(&mut pen, ROOM, view.mood.as_deref(), view.letters.as_ref(), Act::LibJump);
     match &view.body {
         Body::Rows(rows) => pen.rows(rows, view.place),
         Body::Listing => pen.listing(),
