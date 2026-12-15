@@ -397,15 +397,15 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
         return Some(false);
     }
 
-    let (capacity, cols) = {
-        let shape = shape(gui);
-        (shape.capacity(), shape.cols)
-    };
+    let capacity = shape(gui).capacity();
     let on_page = page_len(gui, capacity);
     // A walking key picks the cell cursor up — the first press shows it
     // where it rests, the next moves it — Enter wants it up, and Esc stows
-    // it before it climbs (the kit's list-cursor law). A page turn is its
-    // own feedback, so it turns at once.
+    // it before it climbs (the kit's list-cursor law). ↓ and ↑ go from cover
+    // to cover, over the rows' ends and held at the page's (the owner's
+    // 2026-12-15 answer): a row at a time left the covers inside one out of
+    // reach, ← and → turning the page. A page turn is its own feedback, so
+    // it turns at once.
     match key.code {
         KeyCode::Left | KeyCode::PageUp => {
             turn_page(gui, -1);
@@ -418,14 +418,14 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
         KeyCode::Down => {
             let w = wall(gui);
             if w.held && on_page > 0 {
-                w.cursor = (w.cursor + cols).min(on_page - 1);
+                w.cursor = (w.cursor + 1).min(on_page - 1);
             }
             w.held = true;
         }
         KeyCode::Up => {
             let w = wall(gui);
             if w.held {
-                w.cursor = w.cursor.saturating_sub(cols);
+                w.cursor = w.cursor.saturating_sub(1);
             }
             w.held = true;
         }
@@ -1322,7 +1322,7 @@ mod tests {
         use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         // The kit's list-cursor law on the grid: no cell lit on arrival,
         // Enter opens nothing yet, ↓ picks the cursor up where it rests,
-        // the next ↓ moves it a row, Esc stows it, a card's click stows it.
+        // the next ↓ moves it a cover, Esc stows it, a card's click stows it.
         let mut gui = wall_gui(25);
         draw(&mut gui);
         gui.pending.clear(); // the nav's own fetch and the covers are not under test
@@ -1341,7 +1341,7 @@ mod tests {
         key(&mut gui, KeyCode::Down);
         assert!(gui.albums.wall.held && gui.albums.wall.cursor == 0, "↓ lights the resting cell, unmoved");
         key(&mut gui, KeyCode::Down);
-        assert!(gui.albums.wall.cursor > 0, "the next ↓ moves a row down");
+        assert_eq!(gui.albums.wall.cursor, 1, "the next ↓ moves to the next cover");
         key(&mut gui, KeyCode::Esc);
         assert!(!gui.albums.wall.held, "Esc stows it");
         key(&mut gui, KeyCode::Down);
@@ -1349,6 +1349,56 @@ mod tests {
         assert!(!gui.albums.wall.held, "a card's click stows the cursor");
         assert!(!gui.albums.wall.tracks.held, "and the tracks open unlit");
         assert!(opened(&gui), "but the album opens: {:?}", gui.pending);
+    }
+
+    /// ↓ goes from cover to cover in reading order, onto the next row where
+    /// one ends, and ↑ back the same way; each is held at the page's ends,
+    /// on a last page that is not full too. The first of either only shows
+    /// the hand where it rests, and ← → turn the page (the owner's
+    /// 2026-12-15 answer). Guards ↑ ↓ jumping a whole row, which left every
+    /// cover between a row's first and its last out of the keyboard's reach.
+    #[test]
+    fn up_and_down_visit_every_cover_of_a_page_in_order_and_stop_at_its_ends() {
+        let mut gui = wall_gui(25);
+        draw(&mut gui);
+        let at = |gui: &Gui| (gui.albums.wall.page, gui.albums.wall.cursor, gui.albums.wall.held);
+        // Two rows of five at this size, and five covers on the third page.
+        let opens = |gui: &mut Gui, album: usize| {
+            let held = held_card(gui).and_then(|card| card.name);
+            assert_eq!(held, Some(format!("Album {album:02}")), "the hand's album");
+        };
+        press(&mut gui, KeyCode::Up);
+        assert_eq!(at(&gui), (0, 0, true), "the first ↑ only shows the hand");
+        press(&mut gui, KeyCode::Esc);
+        press(&mut gui, KeyCode::Down);
+        assert_eq!(at(&gui), (0, 0, true), "and so does the first ↓");
+        opens(&mut gui, 0);
+        for cover in 1..10 {
+            press(&mut gui, KeyCode::Down);
+            assert_eq!(at(&gui), (0, cover, true), "↓ to the next cover");
+            opens(&mut gui, cover);
+        }
+        press(&mut gui, KeyCode::Down);
+        assert_eq!(at(&gui), (0, 9, true), "↓ stops at the page's last");
+        for cover in (0..9).rev() {
+            press(&mut gui, KeyCode::Up);
+            assert_eq!(at(&gui), (0, cover, true), "↑ to the one before");
+        }
+        press(&mut gui, KeyCode::Up);
+        assert_eq!(at(&gui), (0, 0, true), "↑ stops at its first");
+
+        press(&mut gui, KeyCode::Down);
+        press(&mut gui, KeyCode::Right);
+        assert_eq!(at(&gui), (1, 0, true), "→ turns the page, the hand on its first");
+        press(&mut gui, KeyCode::PageDown);
+        opens(&mut gui, 20);
+        for _ in 0..9 {
+            press(&mut gui, KeyCode::Down);
+        }
+        assert_eq!(at(&gui), (2, 4, true), "the last page ends where its covers do");
+        opens(&mut gui, 24);
+        press(&mut gui, KeyCode::Left);
+        assert_eq!(at(&gui), (1, 0, true), "← turns it back");
     }
 
     #[test]
