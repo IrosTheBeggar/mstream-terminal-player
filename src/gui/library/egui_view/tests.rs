@@ -929,11 +929,12 @@ fn a_press_acts_on_the_row_that_was_on_screen_and_is_lost_when_the_list_changed(
     }
 
     const KINDS: [(&str, u32); 3] = [("ambient", 4), ("dub", 2), ("techno", 9)];
-    let kinds: fn() -> Gui = || list_gui(GENRES_NAV, genres(&KINDS));
-    let recent: fn() -> Gui = || list_gui(RECENT_NAV, songs(12));
+    type Up = fn() -> Gui;
     type Change = fn(&mut Gui);
+    let kinds: Up = || list_gui(GENRES_NAV, genres(&KINDS));
+    let recent: Up = || list_gui(RECENT_NAV, songs(12));
     // What changed, and the words that stand under the press then.
-    let lost: [(&str, fn() -> Gui, Change, &str); 4] = [
+    let lost: [(&str, Up, Change, &str); 4] = [
         (
             "a genre opened",
             kinds,
@@ -1115,20 +1116,22 @@ fn with_no_session_a_list_room_says_what_files_does_whatever_list_was_left() {
         gui
     };
     type Away = fn(&mut Gui);
-    let states: [(&str, Away, &[(Rangef, String, egui::Color32)], Option<Act>); 3] = [
-        ("a connect out", |gui| gui.app.connecting = true, &[(said, t!("busy.reaching").to_string(), pal.accent)], None),
-        ("a server that would not answer", |_| {}, &[(hint, t!("gui.srv.offline_hint").to_string(), pal.dim)], Some(Act::SrvRetry)),
+    // A line it says: where, its words, and their ink.
+    type Line = (Rangef, String, egui::Color32);
+    let states: [(&str, Away, Line, Option<Act>); 3] = [
+        ("a connect out", |gui| gui.app.connecting = true, (said, t!("busy.reaching").to_string(), pal.accent), None),
+        ("a server that would not answer", |_| {}, (hint, t!("gui.srv.offline_hint").to_string(), pal.dim), Some(Act::SrvRetry)),
         (
             "none saved",
             |gui| {
                 gui.app.session.server.clear();
                 gui.app.session.server_id.clear();
             },
-            &[(said, t!("gui.no_server").to_string(), pal.dim)],
+            (said, t!("gui.no_server").to_string(), pal.dim),
             Some(Act::SrvAdd),
         ),
     ];
-    for (what, away, lines, press) in states {
+    for (what, away, (line, words, ink), press) in states {
         for (left, name, mut gui) in [("forty artists under a mood", "Artists", forty()), ("a genre's songs", "Genres", inside())] {
             let what = format!("{what}, {left}");
             gui.app.connected = false;
@@ -1137,10 +1140,8 @@ fn with_no_session_a_list_room_says_what_files_does_whatever_list_was_left() {
             let view = room(&gui);
             let shot = rig.rest(&view, AWAY);
             assert_eq!(shot.line(ONE).iter().map(|text| (text.words.as_str(), text.ink)).collect::<Vec<_>>(), [(name, pal.dim)], "{what}: its name, dim");
-            for (line, words, ink) in lines {
-                let text = shot.text(words);
-                assert!(near(text.baseline, rig.baseline(*line)) && text.ink == *ink && near(text.rect.min.x, LEFT), "{what}: {text:?}");
-            }
+            let text = shot.text(&words);
+            assert!(near(text.baseline, rig.baseline(line)) && text.ink == ink && near(text.rect.min.x, LEFT), "{what}: {text:?}");
             let acts: Vec<Act> = shot.out.spots.iter().map(|(_, act)| act.clone()).collect();
             assert_eq!(acts, press.iter().cloned().collect::<Vec<_>>(), "{what}: nothing else to press");
             assert!(!shot.has("#") && !shot.has("Relaxed") && !shot.has("Song 00") && !shot.has("Artist 00"), "{what}: no strip, no row");

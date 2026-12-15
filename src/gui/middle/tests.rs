@@ -307,12 +307,12 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
     assert_eq!(room(&mut gui), Some(Rect { width: 80, ..ROOM }), "the queue folded");
     gui.queue_open = true;
 
-    for index in 0..ROOMS.len() {
+    for (index, up) in ROOMS.iter().enumerate() {
         gui.active = index;
         let own = index == FILES_NAV || LISTS.contains(&index);
-        assert_eq!(room(&mut gui), own.then_some(ROOM), "{:?}", ROOMS[index]);
+        assert_eq!(room(&mut gui), own.then_some(ROOM), "{up:?}");
         gui.app.session.peer = Some((HOST.into(), 3));
-        assert_eq!(room(&mut gui), None, "a peer's {:?}", ROOMS[index]);
+        assert_eq!(room(&mut gui), None, "a peer's {up:?}");
         gui.app.session.peer = None;
     }
     gui.active = FILES_NAV;
