@@ -627,8 +627,8 @@ impl Pen<'_> {
         }
     }
 
-    /// The rows on view, whole rows of 20 points from 48 under the room's
-    /// first row, short of the thumb's room whether it stands or not
+    /// The rows on view, whole rows of 20 points down the rows' band
+    /// ([`Geom::rows`]), short of the thumb's room whether it stands or not
     /// ([`ModelRows`]): each raised under the pointer and ringed under the
     /// keyboard's cursor, with its lead, its name and its length, and a
     /// track's verbs under the pointer. A press on a row does what Enter
@@ -798,8 +798,7 @@ impl Pen<'_> {
     }
 
     /// What the room says while no session is up, where the Rows board
-    /// puts it, a row higher than the cells (D-S2-24): "reaching…" in the
-    /// accent while a connect is out; the server that would not answer in
+    /// puts it (D-S2-24): "reaching…" in the accent while a connect is out; the server that would not answer in
     /// the gold, led by "! ", its hint dim under it, and Try again; with no
     /// server saved, the words saying so, dim, and Add a server, the way in.
     pub(crate) fn disconnected(&mut self, state: &servers::Disconnected) {

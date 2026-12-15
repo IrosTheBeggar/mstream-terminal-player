@@ -11,7 +11,8 @@
 //!   owns; and any cells overlay that touches the region (a modal, the
 //!   cells' server menu, a tooltip) stands the whole layer down.
 //! - the CHROME layer: the GUI's own top strip, transport bar and Library
-//!   frame with Files' room in it, and their popups (src/gui/chrome.rs),
+//!   frame, with the room in it where egui draws that too, and their popups
+//!   (src/gui/chrome.rs),
 //!   whose screen is the whole window, so a popup goes anywhere. Its one
 //!   pass runs at the very end of the face's draw ([`Panel::show_chrome`]),
 //!   once the cells have registered all that stands over it; it stays

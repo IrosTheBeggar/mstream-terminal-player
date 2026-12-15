@@ -63,9 +63,9 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    name with its track count right after it, dim (the webapp's `(n)`), in
    the server's order *(2026-12-15: this clause said "at the right", where
    neither the code nor the canvas put it)*. Recent: track rows exactly as
-   the drilled album's — the title (the file name when there is none), the
-   duration at the right, the playing row marked, the hover verbs — newest
-   first.
+   the drilled album's — "artist - title" (the title alone where there is no
+   artist, the file name where there is no title), the duration at the
+   right, the playing row marked, the hover verbs — newest first.
 
    *In the desktop window* egui draws these rows on the session's own
    server, 20 points tall, as it draws Files' (library-shell.md clauses 15

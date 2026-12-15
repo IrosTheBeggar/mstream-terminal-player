@@ -287,8 +287,10 @@ to every room and the list about to play stay where they are.
       draw a press goes the way of one in cells: a drag that still stands is
       dropped, the keys are handed back from the queue (clause 5), and its
       act runs. A press on the frame's bare ground does the first two alone.
-    - **What comes up under a still pointer** lights at once, with no move
-      of the hand: an item's verbs, the nav as a popup goes from over it.
+    - **What comes up under a still pointer**, or moves there, lights at
+      once, with no move of the hand: an item's verbs, the nav as a popup
+      goes from over it, a room's rows as a strip's line comes or goes over
+      them (clause 29).
     - **A right press** on those cells is the chrome's. Anywhere on an item
       it opens the item's sheet, unless a modal is up. Elsewhere it does
       nothing. It hands no keys back.
@@ -541,7 +543,7 @@ to every room and the list about to play stay where they are.
 32. **The strips**, on the lines kept for them (clause 29): the moods' on
     the first, the letters' on the next, or on the first while no mood
     stands.
-    - **The moods'** (library-rooms.md clause 35), 13 points from the
+    - **The moods'** (library-rooms.md clause 35), in 13 points, from the
       room's left: the moods and tags in the ok green, the level's word in
       the text colour, the dots between them dim. The words are one press,
       which opens the Filters, and light together in the text colour and
@@ -1077,10 +1079,12 @@ the other contracts are the chrome plan's.
      Spanish, French and Russian, and Peer recs' in Russian.
    - There the opener "Pick a random song" is cut in Portuguese and French.
      Whether the openers drop their capitals is the owner's to rule on.
-   - In the list rooms only the server's and the user's own words are cut,
-     and a long run of moods: a room's name, `mood`, the count, "Genres"
-     and the switch's words stand whole in every language at the opening
-     size (clauses 30 and 31).
+   - In the list rooms, with a session up, only the server's and the user's
+     own words are cut, and a long run of moods: a room's name, `mood`, the
+     count, "Genres" and the switch's words stand whole in every language at
+     the opening size (clauses 30 and 31). With none, the line that says no
+     server is saved is cut in the app's own words, there and in Files, and
+     so is the offline line where the server's name is long (clause 16).
 5. **The frame under the quit's gate** lights and takes presses, as the
    cells' does, and the strip with them (the chrome plan's R4). So a press
    on `clear` empties the queue there, and asks nothing.
@@ -1870,7 +1874,8 @@ the other contracts are the chrome plan's.
     - the strips' line, which the cells keep over every list, and egui only
       where a strip could stand;
     - the room's name with no session, which the cells do not draw there
-      (D-S4-18), and what it says then, a row higher than the cells';
+      (D-S4-18), and under it what it says then, a row and a half lower
+      than the cells', which start on the row where egui has the name;
     - a bracket that ends a name, which the cells dim on an artist or a
       genre as they dim a number, and egui leaves in the name;
     - the tooltip of a cut mood strip, which hangs here from words cut by
@@ -1883,6 +1888,12 @@ the other contracts are the chrome plan's.
     long run of moods in Japanese is wider in the regular than in the
     semibold it was measured by, and stood cut with room beside it and no
     tooltip. It is measured by the wider of the two now (clause 32).
+  - **What the review mended**, before the change was merged: back from a
+    genre to genres enough for the letters, the rows stand a line lower
+    under a pointer that did not move, and egui, which lights what its last
+    pass laid out, left the row there at rest, or lit the one below, until
+    something else drew. A control that moves under the pointer is owed the
+    next pass now, as one that comes up there is (clause 10).
   - **Left as they are**:
     - the cells' heading inside a genre is measured in letters, so in
       Japanese and Chinese the press on the way back ends short of its
