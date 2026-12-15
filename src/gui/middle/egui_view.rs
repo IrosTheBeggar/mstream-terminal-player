@@ -43,6 +43,9 @@ pub(crate) struct FrameView<'a> {
     /// The words of an armed pick, while its banner stands: the key they end
     /// with is already cut off where key hints are off.
     pub banner: Option<String>,
+    /// The room egui draws is a wall of covers, whatever it has to show: its
+    /// paint takes the column of air at its left too ([`show`]).
+    pub wall: bool,
     /// What the room draws from, while egui draws it.
     pub room: Option<RoomView<'a>>,
     /// What the queue panel draws from, while it is open.
@@ -122,6 +125,14 @@ pub(crate) struct FrameShown {
 /// The frame on `ui`, the whole window: each part that stands, drawn by its
 /// face in its child, on the ground, in the cells' order: the nav, the
 /// banner, an egui room, the queue.
+///
+/// The tile round a wall's card reaches 6 points past it, and the first
+/// column's cards start at the room's left. So a wall's child is a column of
+/// cells wider there, over the air the nav keeps at its right, where the nav
+/// paints nothing but its ground and its hairline stands clear. It is in
+/// every state of a wall, so the paint does not shift as its list lands. The
+/// room's geometry, its claims and its part in cells stay the content's
+/// columns.
 pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     let gate = Gate::of(ui, cx.live, cx.lit);
     let mut frame = Gathered::default();
@@ -136,7 +147,9 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
         }
     }
     if let Some(cells) = view.parts.room {
-        let part = frame.part(ui, cx.cells, cells, cx.holes, "frame-room");
+        let air = u16::from(view.wall).min(cells.x);
+        let painted = Rect { x: cells.x - air, width: cells.width + air, ..cells };
+        let part = frame.part(ui, cx.cells, painted, cx.holes, "frame-room");
         if let Some(room) = &view.room {
             let browse =
                 BrowseCx { cells: cx.cells, part: cells, gate: &gate, key_hints: view.key_hints, since_key: cx.since_key, pal: cx.pal };

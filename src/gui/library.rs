@@ -178,15 +178,16 @@ pub(super) fn window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 }
 
 /// Which strips stand between the controls and the list, whichever face
-/// draws them; none with no session up.
+/// draws them; none with no session up. The Albums room's wall reads its own
+/// (`albums::strips`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Strips {
     /// The standing moods' (clause 35), on the first line.
-    mood: bool,
+    pub mood: bool,
     /// The letters', over an alphabetical list of 25 drawn rows or more: a
     /// filter that narrows the list narrows its letters, and under 25 rows
     /// stands them down (clauses 10–12).
-    letters: bool,
+    pub letters: bool,
     /// How many lines egui's face keeps for them, standing or not, so that
     /// what comes and goes moves no row (Q-S4-2): one wherever either could
     /// stand, in a room that offers the mood Filters or over an alphabetical
@@ -206,15 +207,17 @@ pub(super) fn strips(gui: &Gui) -> Strips {
         mood,
         letters: alphabetical(gui) && drawn >= STRIP_MIN_ROWS,
         #[cfg(feature = "window")]
-        lines: strip_lines(gui, mood),
+        lines: strip_lines(mood, moods::offered_here(gui), if alphabetical(gui) { gui.app.library.counts().1 } else { 0 }),
     }
 }
 
-/// [`Strips::lines`], the moods' strip standing or not (`mood`).
+/// [`Strips::lines`] of a room that offers the mood Filters or not
+/// (`offered`), the moods' strip standing or not (`mood`), over `all` things
+/// in alphabetical order whatever a filter hides: none of any other order.
 #[cfg(feature = "window")]
-fn strip_lines(gui: &Gui, mood: bool) -> usize {
-    let lettered = alphabetical(gui) && gui.app.library.counts().1 >= STRIP_MIN_ROWS;
-    if mood && lettered { 2 } else { usize::from(lettered || moods::offered_here(gui)) }
+pub(super) fn strip_lines(mood: bool, offered: bool, all: usize) -> usize {
+    let lettered = all >= STRIP_MIN_ROWS;
+    if mood && lettered { 2 } else { usize::from(lettered || offered) }
 }
 
 /// What a list with no row says once its answer is in: that the server has

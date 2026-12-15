@@ -801,7 +801,7 @@ fn the_frame_is_live_where_the_registry_leaves_it() {
 
     let mut gui = mood_wall_gui();
     draw(&mut gui);
-    assert_eq!(live(&gui, grid()).middle, [NAV, QUEUE], "the wall of albums");
+    assert_eq!(live(&gui, grid()).middle, [NAV, ROOM, QUEUE], "the wall of albums");
     gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
     assert!(moods::is_open(&gui));
     nothing(&mut gui, "the mood Filters dropped the registries");
@@ -2082,7 +2082,7 @@ fn row_verb(j: usize, index: usize) -> Act {
 }
 
 /// Whether `act` is one that a press on a control of a room egui draws
-/// works, Files' or a list room's.
+/// works, Files', a list room's, a wall's or an album's page's.
 fn the_rooms(act: &Act) -> bool {
     matches!(
         act,
@@ -2092,31 +2092,37 @@ fn the_rooms(act: &Act) -> bool {
             | Act::BarPlay
             | Act::BarQueueAll
             | Act::BarShuffle
-            | Act::PaneRow(List::Files | List::Library, ..)
+            | Act::PaneRow(List::Files | List::Library | List::AlbumTracks, ..)
             | Act::More(Tab::Files | Tab::Library, _)
-            | Act::ScrollTo(List::Files | List::Library, _)
+            | Act::ScrollTo(List::Files | List::Library | List::AlbumTracks, _)
             | Act::Yt(_)
             | Act::Mood(_)
             | Act::LibBack
             | Act::LibJump(_)
+            | Act::AlbCell(_)
+            | Act::AlbPage(_)
+            | Act::AlbJump(_)
             | Act::GenreSource(_)
             | Act::SrvRetry
             | Act::SrvAdd
     )
 }
 
-/// The entry of the room's list `act` works on, where it works on one.
+/// The entry of the room's list `act` works on, where it works on one: a
+/// wall's card by its place on the page.
 fn entry_of(act: &Act) -> Option<usize> {
     match act {
-        Act::PaneRow(List::Files | List::Library, index, _) | Act::More(Tab::Files | Tab::Library, index) => Some(*index),
+        Act::PaneRow(List::Files | List::Library | List::AlbumTracks, index, _)
+        | Act::More(Tab::Files | Tab::Library, index)
+        | Act::AlbCell(index) => Some(*index),
         _ => None,
     }
 }
 
-/// The entries whose rows `acts` open.
+/// The entries whose rows, or cards, `acts` open.
 fn rows_in(acts: &[Act]) -> BTreeSet<usize> {
     let opens = |act: &Act| match act {
-        Act::PaneRow(List::Files | List::Library, index, RowVerb::Open) => Some(*index),
+        Act::PaneRow(List::Files | List::Library | List::AlbumTracks, index, RowVerb::Open) | Act::AlbCell(index) => Some(*index),
         _ => None,
     };
     acts.iter().filter_map(opens).collect()
@@ -2922,14 +2928,13 @@ fn hit_debug_names_the_rooms_controls() {
     assert_eq!(hit_debug(&gui, middle), Some(Some(Act::BarClear)), "its clear");
 }
 
-/// Between its list and an artist's wall the Artists room goes from egui's
-/// to the cells'. A press, or a right press, aimed at an artist's row as the
-/// frame drew the list, and heard by the pass of the frame that drew the
-/// wall in its place, works nothing: the room is no part of the frame then,
-/// and the press was the chrome's, so the album that came to stand under it
-/// is not opened. Back out of the wall the list is the frame's again, and a
-/// press on a row opens it. Guards an album opened by the hand that was
-/// still on its artist.
+/// Between its list and an artist's wall the Artists room goes from one face
+/// of the frame's to another. A press, or a right press, aimed at an artist's
+/// row as the frame drew the list, and heard by the pass of the frame that
+/// drew the wall in its place, works nothing: the album that came to stand
+/// under it is not opened, and none of the cells' is there to take it. Back
+/// out of the wall the list stands again, and a press on a row opens it.
+/// Guards an album opened by the hand that was still on its artist.
 #[test]
 fn a_press_that_spans_the_drill_into_a_wall_works_nothing() {
     let _en = crate::setup::tests::in_locale("en");
@@ -2950,7 +2955,8 @@ fn a_press_that_spans_the_drill_into_a_wall_works_nothing() {
         gui.act(Act::PaneRow(List::Library, 3, RowVerb::Open));
         land(&mut gui, albums("Crtist 02"));
         let (presses, contexts, _) = stage.turn(&mut gui, vec![button(at, of, true)]);
-        assert!(matches!(gui.ui.hit(stage.cells.under(at)), Some(Act::AlbCell(_))), "{of:?}: an album stands under it");
+        let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+        assert_eq!((mark.face, gui.ui.hit(stage.cells.under(at))), (Some(middle::Room::Wall), None), "{of:?}: the wall stands there, egui's");
         assert!(presses.iter().chain(&contexts).all(|(_, act)| act.is_none()), "{of:?}: {presses:?} {contexts:?}");
         stage.turn(&mut gui, vec![button(at, of, false)]);
         assert_eq!(gui.app.library_stack.here(), &LibraryNode::Artist("Crtist 02".into()), "{of:?}: the wall stands, no album opened");

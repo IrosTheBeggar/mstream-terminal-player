@@ -23,7 +23,13 @@ use crate::tui::worker::LibraryNode;
 
 use super::cover::{Pace, Slot};
 use super::keep_doors::{self, Head, Own, SPOT_GAP};
+#[cfg(feature = "window")]
+use super::library::Strips;
 use super::{Act, Gui, List, accent, bright_bold, keep, put, sel};
+
+/// The walls and the album's page drawn by egui in the GUI's own window.
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
 
 /// The cover's cells: 12x6 is square at the common 10x20 font.
 const COVER_W: u16 = 12;
@@ -456,6 +462,12 @@ fn opened_from(gui: &Gui) -> Option<&str> {
     }
 }
 
+/// An album's page is up, in the Albums room or a list room.
+#[cfg(feature = "window")]
+pub(super) fn page_up(gui: &Gui) -> bool {
+    (on_root_wall(gui) || super::library::root_of(gui.active).is_some()) && drilled_album(gui).is_some()
+}
+
 /// A wall is on screen: the Albums room's own, or an artist's in the
 /// Library rooms — not a drilled album's tracks.
 pub(super) fn wall_up(gui: &Gui) -> bool {
@@ -506,21 +518,42 @@ fn visible_albums(gui: &mut Gui) -> Option<&WallView> {
 /// by, so it is right between frames too; two answers would open the album a
 /// page's worth away.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Grid {
+pub(crate) struct Grid {
     pub cols: usize,
     pub rows: usize,
 }
 
 impl Grid {
-    pub(super) fn capacity(self) -> usize {
+    pub(crate) fn capacity(self) -> usize {
         self.cols * self.rows
     }
 }
 
-/// The wall's [`Grid`]: the cells', who draw every wall.
+/// The wall's [`Grid`]: the points' where egui draws it, whose rows of cards
+/// are not the cells' in every window, else the cells'.
 pub(super) fn grid(gui: &mut Gui) -> Grid {
+    #[cfg(feature = "window")]
+    if let Some(grid) = super::middle::wall_grid(gui) {
+        return grid;
+    }
     let GridShape { cols, rows, .. } = shape(gui);
     Grid { cols, rows }
+}
+
+/// A wall's strips as egui's face stands them, and the lines it keeps for
+/// them by a list room's rule (`library::Strips`): the letters stand while 25
+/// albums or more are shown, and their line is kept while as many are on the
+/// list, shown or not. An artist's wall has no strip, and keeps no line.
+#[cfg(feature = "window")]
+pub(super) fn strips(gui: &mut Gui) -> Strips {
+    if !gui.app.connected || !on_root_wall(gui) {
+        return Strips::default();
+    }
+    let mood = super::moods::strip_stands(gui);
+    let all = wall_albums(gui).map_or(0, Vec::len);
+    let shown = visible_albums(gui).map_or(0, WallView::len);
+    let lines = super::library::strip_lines(mood, super::moods::offered_here(gui), all);
+    Strips { mood, letters: shown >= STRIP_MIN_ROWS, lines }
 }
 
 /// The grid geometry the last frame drew with in cells — recomputed from
@@ -731,7 +764,8 @@ fn page_len(gui: &mut Gui, capacity: usize) -> usize {
 // ── What a frame does besides its paint ─────────────────────────────────────
 
 /// The wall's page this frame, as either face draws it.
-pub(super) struct WallPage {
+#[derive(Clone, Debug)]
+pub(crate) struct WallPage {
     pub grid: Grid,
     /// The albums on the wall's list, and those a text filter leaves: with
     /// none left there is no card, no pager and no letter.
@@ -803,6 +837,13 @@ fn claim_page(gui: &mut Gui, visible: &[usize]) {
     }
     let fetches = gui.app.claim_wall_art();
     gui.pend(fetches);
+}
+
+/// The cells' cover slots, let go while egui draws the wall, as the queue's
+/// are (`queue::let_go_slots`): egui draws its covers in none of them.
+#[cfg(feature = "window")]
+pub(super) fn let_go_slots(gui: &mut Gui) {
+    gui.albums.slots.clear();
 }
 
 /// This frame's window on the album's rows, `fit` of them at the most: the
@@ -1252,7 +1293,7 @@ mod tests {
         guard
     }
 
-    fn album(name: &str, artist: &str, year: i32, art: Option<&str>) -> Album {
+    pub(super) fn album(name: &str, artist: &str, year: i32, art: Option<&str>) -> Album {
         Album {
             name: Some(name.to_string()),
             artist: Some(artist.to_string()),
@@ -1265,7 +1306,7 @@ mod tests {
     /// A connected Gui on the Albums section with `n` albums standing —
     /// arrived at the way a user arrives: the nav click opens the drill,
     /// and the wall is the server's reply to it.
-    fn wall_gui(n: usize) -> Gui {
+    pub(super) fn wall_gui(n: usize) -> Gui {
         let mut gui = Gui::new(Config::default(), false, App::new(None, None, None));
         gui.app.connected = true;
         gui.queue_open = false;
@@ -1752,7 +1793,7 @@ mod tests {
 
     /// A song of an album, its title `title` and its artist `artist`, at
     /// `at`: its disk and its number there.
-    fn song(title: &str, artist: &str, at: (Option<u32>, Option<u32>)) -> Track {
+    pub(super) fn song(title: &str, artist: &str, at: (Option<u32>, Option<u32>)) -> Track {
         Track {
             filepath: format!("music/{title}.mp3"),
             metadata: TrackMetadata {
@@ -1776,7 +1817,7 @@ mod tests {
     }
 
     /// The Albums room inside `node`, its `songs` landed.
-    fn page_gui(node: LibraryNode, songs: Vec<Track>) -> Gui {
+    pub(super) fn page_gui(node: LibraryNode, songs: Vec<Track>) -> Gui {
         let mut gui = wall_gui(1);
         let effects = gui.app.open_library_node(node.clone(), false);
         gui.pend(effects);
@@ -1874,7 +1915,7 @@ mod tests {
     }
 
     /// The Artists room on `artist`'s wall, its `albums` landed.
-    fn artist_gui(artist: &str, albums: Vec<Album>) -> Gui {
+    pub(super) fn artist_gui(artist: &str, albums: Vec<Album>) -> Gui {
         let mut gui = wall_gui(1);
         gui.act(Act::Nav(super::super::ARTISTS_NAV));
         let node = LibraryNode::Artist(artist.into());
@@ -2584,21 +2625,21 @@ mod tests {
     /// A wall of sixty albums, and what else stands round it: what its page
     /// is laid out by.
     #[derive(Clone, Copy, Debug)]
-    struct Stand {
-        size: (u16, u16),
-        queue: bool,
-        hints: bool,
+    pub(super) struct Stand {
+        pub(super) size: (u16, u16),
+        pub(super) queue: bool,
+        pub(super) hints: bool,
         /// A pick's banner over the room.
-        pick: bool,
+        pub(super) pick: bool,
         /// How many strips: none on an artist's wall, the letters on the
         /// root wall, the moods over them.
-        strips: usize,
+        pub(super) strips: usize,
     }
 
     /// Every [`Stand`] the tests of the grid walk: the opening size, the
     /// floor, a wide one, and one whose two rows of cards just fit, so that
     /// the tips line, a banner or a second strip each cost it the second.
-    fn stands() -> Vec<Stand> {
+    pub(super) fn stands() -> Vec<Stand> {
         let mut all = Vec::new();
         for size in [(100, 30), (100, 24), (160, 50), (101, 27)] {
             for bits in 0..8 {
@@ -2610,7 +2651,7 @@ mod tests {
     }
 
     /// The Gui of `stand`, its albums `A 00` to `Z 59`, alphabetical.
-    fn stand_gui(stand: Stand) -> Gui {
+    pub(super) fn stand_gui(stand: Stand) -> Gui {
         let name = |i: usize| format!("{} {i:02}", (b'A' + (i * 26 / 60) as u8) as char);
         let names: Vec<String> = (0..60).map(name).collect();
         let mut gui = if stand.strips == 0 {
@@ -2683,42 +2724,52 @@ mod tests {
     fn a_press_the_hand_and_a_letter_reach_the_album_drawn_in_that_place() {
         let _en = english();
         crate::kit::theme::pin_modern_terminal();
-        let opened = |gui: &Gui| drilled_album(gui).map(|(name, ..)| name.to_string());
         for stand in stands() {
-            let mut gui = stand_gui(stand);
-            cards(&mut gui, stand);
-            gui.act(Act::AlbPage(1));
-            let page = cards(&mut gui, stand);
-            assert_ne!(page[0].1, "A 00", "{stand:?}: the second page");
-            for i in [0, page.len() / 2, page.len() - 1] {
-                gui.act(gui.ui.hit(page[i].0).expect("a card"));
-                assert_eq!(opened(&gui).as_ref(), Some(&page[i].1), "{stand:?}: a press on card {i}");
-                gui.act(Act::LibBack);
-                assert_eq!(cards(&mut gui, stand), page, "{stand:?}: back on its page");
-            }
-
-            // The hand, walked to the page's last card: ↓ shows it where it
-            // rests, on the last card pressed.
-            press(&mut gui, KeyCode::Down);
-            assert_eq!(held_card(&mut gui).and_then(|card| card.name).as_ref(), page.last().map(|(_, name)| name), "{stand:?}: the hand's");
-            press(&mut gui, KeyCode::Enter);
-            assert_eq!(opened(&gui).as_ref(), page.last().map(|(_, name)| name), "{stand:?}: and Enter's");
-            gui.act(Act::LibBack);
-
-            // A letter, where they stand: the first S comes on view under
-            // the hand.
-            cards(&mut gui, stand);
-            if stand.strips > 0 {
-                let first = wall_ref(&gui).view.strip.1[crate::kit::letter_bucket("S")];
-                gui.act(Act::AlbJump(first));
-                press(&mut gui, KeyCode::Down);
-                let at = wall_ref(&gui).cursor;
-                let page = cards(&mut gui, stand);
-                assert!(page[at].1.starts_with('S') && (at == 0 || !page[at - 1].1.starts_with('S')), "{stand:?}: the first S on view");
-                assert_eq!(held_card(&mut gui).and_then(|card| card.name).as_ref(), Some(&page[at].1), "{stand:?}");
-            }
-            assert_eq!(gui.app.capture.is_some(), stand.pick, "{stand:?}: laid out alike throughout");
+            every_way_in_reaches_its_card(stand_gui(stand), stand, &|gui| {
+                let cards = cards(gui, stand);
+                cards.into_iter().map(|(at, name)| (gui.ui.hit(at).expect("a card"), name)).collect()
+            });
         }
+    }
+
+    /// The claim for one `stand` and one face, whose frame `page` draws and
+    /// reads: each card's press and its album's name, in their order on the
+    /// page.
+    pub(super) fn every_way_in_reaches_its_card(mut gui: Gui, stand: Stand, page: &dyn Fn(&mut Gui) -> Vec<(Act, String)>) {
+        let opened = |gui: &Gui| drilled_album(gui).map(|(name, ..)| name.to_string());
+        page(&mut gui);
+        gui.act(Act::AlbPage(1));
+        let shown = page(&mut gui);
+        assert_ne!(shown[0].1, "A 00", "{stand:?}: the second page");
+        for i in [0, shown.len() / 2, shown.len() - 1] {
+            gui.act(shown[i].0.clone());
+            assert_eq!(opened(&gui).as_ref(), Some(&shown[i].1), "{stand:?}: a press on card {i}");
+            gui.act(Act::LibBack);
+            assert_eq!(page(&mut gui), shown, "{stand:?}: back on its page");
+        }
+
+        // The hand, walked to the page's last card: ↓ shows it where it
+        // rests, on the last card pressed.
+        let last = shown.last().map(|(_, name)| name);
+        press(&mut gui, KeyCode::Down);
+        assert_eq!(held_card(&mut gui).and_then(|card| card.name).as_ref(), last, "{stand:?}: the hand's");
+        press(&mut gui, KeyCode::Enter);
+        assert_eq!(opened(&gui).as_ref(), last, "{stand:?}: and Enter's");
+        gui.act(Act::LibBack);
+
+        // A letter, where they stand: the first S comes on view under the
+        // hand.
+        page(&mut gui);
+        if stand.strips > 0 {
+            let first = wall_ref(&gui).view.strip.1[crate::kit::letter_bucket("S")];
+            gui.act(Act::AlbJump(first));
+            press(&mut gui, KeyCode::Down);
+            let at = wall_ref(&gui).cursor;
+            let shown = page(&mut gui);
+            assert!(shown[at].1.starts_with('S') && (at == 0 || !shown[at - 1].1.starts_with('S')), "{stand:?}: the first S on view");
+            assert_eq!(held_card(&mut gui).and_then(|card| card.name).as_ref(), Some(&shown[at].1), "{stand:?}");
+        }
+        assert_eq!(gui.app.capture.is_some(), stand.pick, "{stand:?}: laid out alike throughout");
     }
 
     /// What a frame does for a wall besides its paint, whichever face paints
