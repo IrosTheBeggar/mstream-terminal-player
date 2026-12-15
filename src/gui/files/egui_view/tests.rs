@@ -938,7 +938,9 @@ impl Listed {
     fn view(&self) -> FilesView<'_> {
         let visible = self.fit.min(self.entries.len());
         let rows = Rows {
+            list: List::Files,
             entries: &self.entries,
+            skip: 0,
             first: self.first.min(self.entries.len() - visible),
             visible,
             cursor: self.cursor,

@@ -44,8 +44,9 @@ use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
     self, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
 };
-use crate::gui::{Act, List, RowVerb, bar, library, servers};
+use crate::gui::{Act, List, RowVerb, bar, keep_doors, library, servers};
 use crate::tui::app::{Entry, Tab};
+use crate::tui::worker::LibraryNode;
 
 /// How far line one reaches over the room's first row, and how far under
 /// that row's top it ends: 20 points, its words on the row (Main.dc.html:61,
@@ -123,6 +124,9 @@ const VERB_APART: f32 = 4.0;
 const VERB_END: f32 = 2.0;
 /// How many verbs a track's row hangs.
 const ROW_VERBS: usize = 4;
+/// The room between a genre's name and its songs' number
+/// (Lists.dc.html:171).
+const NUMBER_GAP: f32 = 5.0;
 /// The longest length a name keeps room for at rest whatever its own, so
 /// that names stand cut alike down the list; a track of 100 minutes or more
 /// cuts its own a little sooner (D-S2-12).
@@ -175,9 +179,15 @@ pub(crate) enum Body<'a> {
 
 /// The rows on view: the model's window over its entries.
 pub(crate) struct Rows<'a> {
+    /// Whose rows they are: what their acts name.
+    pub list: List,
+    /// The entries drawn, and how many of the list's own are passed over
+    /// before them (a root's hidden `..`): a press on one names it by its
+    /// place in the list, its place here and those before.
     pub entries: &'a [Entry],
+    pub skip: usize,
     /// The slot's window: the entry at the top of the view, and how many are
-    /// on view.
+    /// on view, by their places here, as the cursor's is.
     pub first: usize,
     pub visible: usize,
     /// The keyboard's cursor, only while it holds it (`ListView::shown`).
@@ -283,36 +293,61 @@ pub(crate) fn filter_start(at: &Geom) -> Pos2 {
     pos2(at.left + FILTER_IN, at.line_two.center())
 }
 
-/// What names `entry` of the folder at `path` from pass to pass, which a
-/// press goes by ([`ModelRows::show`]): the folder, the kind of row, and
-/// the file or the folder it stands for. `..` leads every folder below a
-/// library's root: keyed by itself, a press on it as a drill landed would
-/// climb out of the folder just opened.
-fn key(path: &str, entry: &Entry) -> u64 {
+/// What names `entry` of the list at `place` from pass to pass, which a
+/// press goes by ([`ModelRows::show`]): the place (a folder's path, the
+/// library's node), the kind of row, and the file, the folder or the node it
+/// stands for. `..` leads every list below a root: keyed by itself, a press
+/// on it as a drill landed would climb out of what it just opened. A
+/// genre's node carries its kind, so the same name in the other kind's list
+/// is another row.
+fn key(place: &impl Hash, entry: &Entry) -> u64 {
     let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
+    place.hash(&mut hasher);
     std::mem::discriminant(entry).hash(&mut hasher);
     match entry {
         Entry::Track { track, .. } => track.filepath.hash(&mut hasher),
         Entry::Dir { path, .. } => path.hash(&mut hasher),
+        Entry::Node { node, .. } => keep_doors::hash_node(node, &mut hasher),
         other => other.label().hash(&mut hasher),
     }
     hasher.finish()
 }
 
-/// Verb `j` of a track's row, in the order they stand: its icon, what a
-/// press on it does to the entry at `index`, and its tooltip worded whole
-/// with its key. Play now, add next, add to the end, and the sheet
-/// (Main.dc.html:117-129).
-fn row_verb(j: usize, index: usize) -> (Icon, Act, String) {
-    let verb = |verb| Act::PaneRow(List::Files, index, verb);
-    let (icon, act, tip) = match j {
-        0 => (Icon::Play, verb(RowVerb::Now), t!("gui.files.now_tip")),
-        1 => (Icon::AddNext, verb(RowVerb::Next), t!("gui.files.next_tip")),
-        2 => (Icon::Add, verb(RowVerb::Queue), t!("gui.files.queue_tip")),
-        _ => (Icon::More, Act::More(Tab::Files, index), t!("gui.act.more_tip")),
-    };
-    (icon, act, tip.to_string())
+/// A genre's name and its songs' number, "(9)", in its row's words; None
+/// for any other row, and for a genre the server gave no number. Told by
+/// the genre's own name, which may itself end in brackets.
+fn numbered(entry: &Entry) -> Option<(&str, &str)> {
+    let Entry::Node { label, node: LibraryNode::Genre(name, _) } = entry else { return None };
+    let number = label.strip_prefix(name.as_str())?.strip_prefix(' ')?;
+    Some((name, number))
+}
+
+impl Rows<'_> {
+    /// What a press on the row of entry `index` does, as Enter does there.
+    fn open(&self, index: usize) -> Act {
+        Act::PaneRow(self.list, self.skip + index, RowVerb::Open)
+    }
+
+    /// The sheet of the track at `index`, which a right press on its row
+    /// opens.
+    fn sheet(&self, index: usize) -> Act {
+        Act::More(self.list.tab().unwrap_or(Tab::Files), self.skip + index)
+    }
+
+    /// Verb `j` of a track's row, in the order they stand: its icon, what a
+    /// press on it does to the entry at `index`, and its tooltip worded whole
+    /// with its key. Play now, add next, add to the end, and the sheet
+    /// (Main.dc.html:117-129).
+    fn verb(&self, j: usize, index: usize) -> (Icon, Act, String) {
+        let verb = |verb| Act::PaneRow(self.list, self.skip + index, verb);
+        let (icon, act, tip) = match j {
+            0 => (Icon::Play, verb(RowVerb::Now), t!("gui.files.now_tip")),
+            1 => (Icon::AddNext, verb(RowVerb::Next), t!("gui.files.next_tip")),
+            2 => (Icon::Add, verb(RowVerb::Queue), t!("gui.files.queue_tip")),
+            _ => (Icon::More, self.sheet(index), t!("gui.act.more_tip")),
+        };
+        (icon, act, tip.to_string())
+    }
 }
 
 /// The slot of verb `j` on the row `rect`: [`VERB`] wide, the row's height,
@@ -596,14 +631,14 @@ impl Pen<'_> {
     /// keyboard's cursor, with its lead, its name and its length, and a
     /// track's verbs under the pointer. A press on a row does what Enter
     /// does there, to the entry the last pass drew in that slot, and to
-    /// nothing where the folder's listing changed since (D-S2-8); a right
-    /// press on a track's row opens its sheet. The thumb beside them while
-    /// the list overflows. Where a filter left only `..`, the empty words on
-    /// the row under it (Q-S2-3).
-    pub(crate) fn rows(&mut self, rows: &Rows, path: &str) {
+    /// nothing where the list at `place` changed since, or another stands
+    /// there (D-S2-8); a right press on a track's row opens its sheet. The
+    /// thumb beside them while the list overflows. Where a filter left only
+    /// `..`, the empty words on the row under it (Q-S2-3).
+    pub(crate) fn rows(&mut self, rows: &Rows, place: impl Hash) {
         let (ui, cx) = (self.ui, self.cx);
         let model = ModelRows {
-            id: Id::new("library-files-rows"),
+            id: Id::new("library-rows").with(rows.list as u8),
             band: self.at.rows,
             row_h: ROW_H,
             first: rows.first,
@@ -613,19 +648,19 @@ impl Pen<'_> {
             verbs: ROW_VERBS,
             gate: cx.gate,
         };
-        let keyed = |index: usize| rows.entries.get(index).map_or(0, |entry| key(path, entry));
+        let keyed = |index: usize| rows.entries.get(index).map_or(0, |entry| key(&place, entry));
         let shown = model.show(ui, cx.pal, keyed, |_, look| self.row(rows, look));
         if let Some((at, index)) = shown.pressed {
-            self.out.press = Some((at, Act::PaneRow(List::Files, index, RowVerb::Open)));
+            self.out.press = Some((at, rows.open(index)));
         }
         let track = |index: &usize| matches!(rows.entries.get(*index), Some(Entry::Track { .. }));
         if let Some((at, index)) = shown.context.filter(|(_, index)| track(index)) {
-            self.out.context = Some((at, Act::More(Tab::Files, index)));
+            self.out.context = Some((at, rows.sheet(index)));
         }
         if let Some((at, first)) = shown.thumb.jump {
-            self.out.press = Some((at, Act::ScrollTo(List::Files, first)));
+            self.out.press = Some((at, Act::ScrollTo(rows.list, first)));
         }
-        self.out.plain.extend(shown.thumb.drag.map(|first| Act::ScrollTo(List::Files, first)));
+        self.out.plain.extend(shown.thumb.drag.map(|first| Act::ScrollTo(rows.list, first)));
         if rows.nothing_matched {
             self.nothing_matched();
         }
@@ -643,10 +678,16 @@ impl Pen<'_> {
     /// cursor's, with no pick armed, offers its verbs in the length's place,
     /// the name cut 8 before them; else the name keeps room for the longest
     /// length, so that nothing moves as the pointer comes and goes.
+    ///
+    /// A step into the library (an artist, a genre) stands in a list of its
+    /// own kind, which holds no track, so its name runs to 8 short of the
+    /// row's end. A genre's keeps room there for its songs' number, dim in
+    /// the monospace, 5 after the name's width in the semibold however the
+    /// row stands, so it never moves (D-S4-15).
     fn row(&mut self, rows: &Rows, look: &RowLook) {
         let Some(entry) = rows.entries.get(look.index) else { return };
         if look.sensed {
-            self.out.spots.push((look.rect, Act::PaneRow(List::Files, look.index, RowVerb::Open)));
+            self.out.spots.push((look.rect, rows.open(look.index)));
         }
         let (ui, pal, rect) = (self.ui, self.cx.pal, look.rect);
         let track = match entry {
@@ -669,8 +710,13 @@ impl Pen<'_> {
         let from = rect.min.x + NAME_IN;
         let mid = studio::caps_mid(ui, rect.y_range(), &body(WORDS));
         let time = track.and_then(|track| track.metadata.duration).map(bar::fmt_time).unwrap_or_default();
+        let numbered = numbered(entry);
+        let name = studio::one_line(numbered.map_or(entry.label(), |(name, _)| name));
         let end = if verbs {
             verb_slot(rect, 0).min.x - NAME_CLEAR
+        } else if let Entry::Node { .. } = entry {
+            let number = numbered.map_or(0.0, |(_, number)| NUMBER_GAP + studio::width_of(ui, number, mono(FIGURES)));
+            rect.max.x - IN - number
         } else {
             let tail = studio::width_of(ui, &time, mono(FIGURES)).max(studio::width_of(ui, LONGEST, mono(FIGURES)));
             rect.max.x - IN - tail - NAME_CLEAR
@@ -686,12 +732,15 @@ impl Pen<'_> {
         // room a fraction: the whole points under it keep the name 8 before
         // its length in any face, never half a point nearer.
         let room = (end - from).floor();
-        studio::text(ui, pos2(from, mid), &studio::one_line(entry.label()), font, ink, room, Align2::LEFT_CENTER);
+        studio::text(ui, pos2(from, mid), &name, font, ink, room, Align2::LEFT_CENTER);
+        let figures = studio::mid_on(ui, mid + studio::centred_baseline(ui, WORDS), FIGURES);
         if verbs {
-            self.row_verbs(look);
+            self.row_verbs(rows, look);
+        } else if let Some((_, number)) = numbered {
+            let after = from + studio::width_of(ui, &name, strong(WORDS)).min(room) + NUMBER_GAP;
+            studio::text(ui, pos2(after, figures), number, mono(FIGURES), pal.dim, rect.width(), Align2::LEFT_CENTER);
         } else if !time.is_empty() {
-            let baseline = mid + studio::centred_baseline(ui, WORDS);
-            let at = pos2(rect.max.x - IN, studio::mid_on(ui, baseline, FIGURES));
+            let at = pos2(rect.max.x - IN, figures);
             studio::text(ui, at, &time, mono(FIGURES), pal.dim, rect.width(), Align2::RIGHT_CENTER);
         }
     }
@@ -702,11 +751,11 @@ impl Pen<'_> {
     /// one does its verb to the entry the last pass drew on the row, or to
     /// nothing where that entry left its place ([`RowLook::pressed`]); the
     /// dumps list it for the entry there now.
-    fn row_verbs(&mut self, look: &RowLook) {
+    fn row_verbs(&mut self, rows: &Rows, look: &RowLook) {
         let (ui, pal) = (self.ui, self.cx.pal);
         for j in 0..ROW_VERBS {
-            let (icon, act, tip) = row_verb(j, look.index);
-            let pressed = look.pressed.map(|index| row_verb(j, index).1);
+            let (icon, act, tip) = rows.verb(j, look.index);
+            let pressed = look.pressed.map(|index| rows.verb(j, index).1);
             let slot = verb_slot(look.rect, j);
             let response = self.control_for(slot, look.verb_id(j), act, pressed);
             let hot = self.cx.gate.hot(response.as_ref());

@@ -10,12 +10,12 @@ use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
-use crate::api::types::{DirListing, FileEntry, FileMetadata, MoodFilter, Track, TrackMetadata};
+use crate::api::types::{Album, DirListing, FileEntry, FileMetadata, MoodFilter, Track, TrackMetadata};
 use crate::config::{Config, ServerEntry};
 use crate::gui::browse::egui_view::Geom;
-use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, frame_gui, openers_gui};
+use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, artists, frame_gui, land, list_gui, openers_gui};
 use crate::gui::window::panel::Cells;
-use crate::gui::{ALBUMS_NAV, List, RowVerb, SETTINGS_NAV, SONIC_NAV, Screen, demo_now, moods, render, ytdl_here};
+use crate::gui::{ALBUMS_NAV, ARTISTS_NAV, List, RowVerb, SETTINGS_NAV, SONIC_NAV, Screen, demo_now, moods, render, ytdl_here};
 use crate::tui::app::{App, Capture, Entry, Focus, SonicSide, Tab};
 use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
 
@@ -2591,6 +2591,47 @@ fn hit_debug_names_the_rooms_controls() {
     let clear = gui.chrome.spots.iter().find(|(_, act)| *act == Act::BarClear).map(|(rect, _)| *rect).expect("its clear");
     let middle = Position { x: clear.x + clear.width / 2, y: clear.y + clear.height / 2 };
     assert_eq!(hit_debug(&gui, middle), Some(Some(Act::BarClear)), "its clear");
+}
+
+/// Between its list and an artist's wall the Artists room goes from egui's
+/// to the cells'. A press, or a right press, aimed at an artist's row as the
+/// frame drew the list, and heard by the pass of the frame that drew the
+/// wall in its place, works nothing: the room is no part of the frame then,
+/// and the press was the chrome's, so the album that came to stand under it
+/// is not opened. Back out of the wall the list is the frame's again, and a
+/// press on a row opens it. Guards an album opened by the hand that was
+/// still on its artist.
+#[test]
+fn a_press_that_spans_the_drill_into_a_wall_works_nothing() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let albums = |artist: &str| {
+        let album = |i: usize| Album { name: Some(format!("Album {i}")), artist: Some(artist.into()), ..Default::default() };
+        LibraryData::Albums((0..12).map(album).collect())
+    };
+    for of in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
+        let mut gui = list_gui(ARTISTS_NAV, artists(3));
+        stage.turn(&mut gui, Vec::new());
+        // On the artist's name, where the wall's first card stands then.
+        let at = on_room_row(&gui, 2) - egui::vec2(60.0, 0.0);
+        for _ in 0..2 {
+            stage.turn(&mut gui, vec![egui::Event::PointerMoved(at)]);
+        }
+        // Enter opened the artist as the hand came down.
+        gui.act(Act::PaneRow(List::Library, 3, RowVerb::Open));
+        land(&mut gui, albums("Crtist 02"));
+        let (presses, contexts, _) = stage.turn(&mut gui, vec![button(at, of, true)]);
+        assert!(matches!(gui.ui.hit(stage.cells.under(at)), Some(Act::AlbCell(_))), "{of:?}: an album stands under it");
+        assert!(presses.iter().chain(&contexts).all(|(_, act)| act.is_none()), "{of:?}: {presses:?} {contexts:?}");
+        stage.turn(&mut gui, vec![button(at, of, false)]);
+        assert_eq!(gui.app.library_stack.here(), &LibraryNode::Artist("Crtist 02".into()), "{of:?}: the wall stands, no album opened");
+
+        gui.act(Act::LibBack);
+        stage.turn(&mut gui, Vec::new());
+        let (presses, ..) = stage.press(&mut gui, at, egui::PointerButton::Primary);
+        assert_eq!(presses, [(at, Some(Act::PaneRow(List::Library, 3, RowVerb::Open)))], "{of:?}: the list again");
+        assert_eq!(gui.app.library_stack.here(), &LibraryNode::Artist("Crtist 02".into()), "{of:?}: its row opened");
+    }
 }
 
 /// At rest Files' room asks for no pass: the pointer on the crumb, on a

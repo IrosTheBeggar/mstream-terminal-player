@@ -3,10 +3,10 @@
 //! read off a Gui the cells drew, or one built by hand where a measure is
 //! the point.
 
-use egui::{FontId, Pos2, Stroke};
+use egui::{FontId, PointerButton, Pos2, Stroke};
 
 use super::*;
-use crate::api::types::{Genre, GenreList, GenreSource, MoodFilter, MoodLevel, MoodScale};
+use crate::api::types::{Genre, GenreList, GenreSource, MoodFilter, MoodLevel, MoodScale, Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{LISTS, artists, frame_gui, genres, land, list_gui, relaxed, songs};
@@ -14,6 +14,7 @@ use crate::gui::moods::{self, RoomMoods};
 use crate::gui::window::studio::Pal;
 use crate::gui::{ARTISTS_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, NAV, RATED_NAV, RECENT_NAV, RowVerb, discover, middle};
 use crate::setup::tests::{in_locale, in_own_process};
+use crate::tui::app::{Capture, Entry, SonicSide, Tab};
 use crate::tui::worker::LibraryData;
 
 impl Face for ListsView<'_> {
@@ -34,7 +35,8 @@ fn room(gui: &Gui) -> ListsView<'_> {
 /// `offered`, the mood Filters' opener, over nothing else; built by hand.
 fn root(name: &str, offered: bool, count: &str) -> ListsView<'static> {
     let head = Head { way: Way::Root { opener: offered }, count: Some(count.into()) };
-    ListsView { name: name.into(), head: Some(head), controls: None, lines: usize::from(offered), mood: None, letters: None }
+    let lines = usize::from(offered);
+    ListsView { name: name.into(), head: Some(head), controls: None, lines, mood: None, letters: None, place: 0, rows: None }
 }
 
 /// The opener's press.
@@ -357,6 +359,9 @@ fn a_line_is_kept_for_each_strip_that_could_stand_and_the_rows_start_under_them(
         let shot = rig.rest(&room(gui), AWAY);
         let found = [FIRST, SECOND].map(|line| (moods(&shot, line), letter(&shot, line)));
         assert_eq!(found, [first, second], "{what}: the moods, then the letters, on each line");
+        let top = gui.app.library.entries.iter().find(|entry| gui.app.connected && !matches!(entry, Entry::Parent));
+        let on_top = shot.line(Rangef::new(from, from + 20.0)).first().map(|text| text.words.clone());
+        assert_eq!(on_top.as_deref(), top.map(Entry::label), "{what}: the first row under them");
         for (line, stood) in [(FIRST, first), (SECOND, second)] {
             if line.min < from && stood == (false, false) {
                 assert!(shot.line(line).is_empty() && shot.out.spots.iter().all(|(rect, _)| !line.contains(rect.center().y)), "{what}: blank");
@@ -620,5 +625,361 @@ fn a_kept_filter_gives_way_to_the_genre_switch_in_every_language() {
             }
         }
         assert!(widths.iter().all(|width| near(*width, widths[0])), "{locale}, {w} columns: one width: {widths:?}");
+    }
+}
+
+// ── The rows ───────────────────────────────────────────────────────────────
+
+/// Row `k`'s line at 100×30 in a room that keeps no line for a strip.
+fn row(k: usize) -> Rangef {
+    let top = 80.0 + 20.0 * k as f32;
+    Rangef::new(top, top + 20.0)
+}
+
+/// Row `k`'s box, and its lead slot.
+fn row_box(k: usize) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(LEFT..=ROWS_END, row(k))
+}
+
+fn lead(k: usize) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, row(k))
+}
+
+/// A point on row `k`'s name, clear of a song's verbs, and the middle of
+/// verb `j`'s slot on it.
+fn on_row(k: usize) -> Pos2 {
+    pos2(LEFT + 60.0, row(k).center())
+}
+
+fn on_verb(k: usize, j: usize) -> Pos2 {
+    pos2(418.0 + 24.0 * j as f32, row(k).center())
+}
+
+/// What a press on the row of the pane's entry `index` does.
+fn opens(index: usize) -> Act {
+    Act::PaneRow(List::Library, index, RowVerb::Open)
+}
+
+/// A genre of `name` with its songs' number, or none given.
+fn genre(name: &str, songs: Option<u32>) -> Genre {
+    Genre { name: name.into(), track_count: songs }
+}
+
+/// Genres with `list` in it, drawn.
+fn genres_of(list: Vec<Genre>) -> Gui {
+    let mut gui = list_gui(GENRES_NAV, LibraryData::Genres(GenreList { genres: list, ..GenreList::default() }));
+    drawn(&mut gui);
+    gui
+}
+
+/// A song with its artist and title, `seconds` long.
+fn song(artist: &str, title: &str, seconds: f64) -> Track {
+    let metadata = TrackMetadata { artist: Some(artist.into()), title: Some(title.into()), duration: Some(seconds), ..Default::default() };
+    Track { filepath: format!("music/{title}.flac"), metadata }
+}
+
+const LONG: &str = "Psychedelic post-progressive chamber folk from the far side of the moon and back";
+
+/// An artist's row is its name alone, and a genre's its name and its songs'
+/// number, "(4)" in the monospace, dim, 5 after the name. No lead, no length
+/// and no verb stands on either, and a right press there is nobody's. The
+/// name starts 24 in, in the text colour; under the pointer the row is
+/// raised, and under the cursor ringed, the name in the semibold, and the
+/// number where it stood, dim still, since it stands 5 after the name's
+/// width in the semibold whatever the row's state. What is set apart is what
+/// the server counted and nothing else: an artist called "Nirvana (UK)" and
+/// a genre "Rock (live)" or "Jazz (1959)" with no number stand whole, and
+/// "Prog (70s)" with five songs keeps its brackets in its name. A name too
+/// long for the row is cut 8 short of the row's end, an artist's, or before
+/// its number, whole, a genre's. A press opens the row's own entry. Guards a
+/// bracket in a name read as a count, and a number that jumps as its row
+/// lights.
+#[test]
+fn a_drill_row_is_its_name_and_a_genres_number_after_it_that_never_moves() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let name_at = LEFT + 24.0;
+    let end = ROWS_END - 8.0;
+
+    let names = ["Nirvana (UK)", "Air (2)", LONG];
+    let mut gui = list_gui(ARTISTS_NAV, LibraryData::Artists(names.map(String::from).to_vec()));
+    drawn(&mut gui);
+    let shot = rig.rest(&room(&gui), AWAY);
+    for (k, name) in names.into_iter().enumerate() {
+        let on = shot.line(row(k));
+        let [text] = &on[..] else { panic!("{name}: one text on its row: {on:?}") };
+        assert!(text.words == name && text.font == body(13.0) && text.ink == pal.text && near(text.rect.min.x, name_at), "{text:?}");
+        assert!(near(text.baseline, rig.baseline(row(k))) && shot.inked_in(lead(k)).is_empty(), "{name}: on its row's baseline, no lead");
+    }
+    let cut = shot.text(LONG);
+    assert!(cut.cut && near(cut.wrap, (end - name_at).floor()), "an artist's to 8 short of the row's end: {cut:?}");
+
+    // The genre, its songs, its name as it is drawn and its number.
+    let table = [
+        ("Ambient", Some(4), "Ambient", Some("(4)")),
+        ("Rock (live)", None, "Rock (live)", None),
+        ("Prog (70s)", Some(5), "Prog (70s)", Some("(5)")),
+        ("Jazz (1959)", None, "Jazz (1959)", None),
+        (LONG, Some(1234), LONG, Some("(1234)")),
+    ];
+    let mut gui = genres_of(table.iter().map(|(name, songs, ..)| genre(name, *songs)).collect());
+    let numbers = |shot: &Shot| -> Vec<(String, egui::Rect, FontId, egui::Color32)> {
+        let on_row = |text: &Drawn| text.rect.center().y >= 80.0 && text.words.starts_with('(');
+        shot.texts().into_iter().filter(on_row).map(|text| (text.words, text.rect, text.font, text.ink)).collect()
+    };
+    let at_rest = rig.rest(&room(&gui), AWAY);
+    for (k, (_, _, name, number)) in table.iter().enumerate() {
+        let on = at_rest.line(row(k));
+        assert_eq!(on.iter().map(|text| text.words.as_str()).collect::<Vec<_>>(), std::iter::once(*name).chain(*number).collect::<Vec<_>>(), "row {k}");
+        assert!(near(on[0].rect.min.x, name_at) && on[0].font == body(13.0) && on[0].ink == pal.text, "{:?}", on[0]);
+        let Some(number) = number else { continue };
+        let (figures, wide) = (rig.width(number, mono(12.0)), rig.width(name, strong(13.0)));
+        let room = (end - figures - 5.0 - name_at).floor();
+        assert!(on[1].font == mono(12.0) && on[1].ink == pal.dim && near(on[1].baseline, on[0].baseline), "{name}: its number: {:?}", on[1]);
+        assert!(near(on[1].rect.min.x, name_at + wide.min(room) + 5.0), "{name}: 5 after the name in the semibold: {:?}", on[1]);
+        assert!(on[1].rect.max.x <= end + 0.01 && near(on[0].wrap, room), "{name}: cut for its number, which ends 8 in: {:?}", on[0]);
+    }
+    let stood = numbers(&at_rest);
+    assert_eq!(stood.len(), 3);
+    for (k, (_, _, name, _)) in table.iter().enumerate() {
+        let hot = rig.rest(&room(&gui), on_row(k));
+        assert_eq!(hot.fills(pal.raised), [row_box(k)], "{name}: raised");
+        assert_eq!(lit(&hot, name), (strong(13.0), pal.text, true), "{name}: lit");
+        assert_eq!(numbers(&hot), stood, "{name}: the numbers stay, dim");
+        assert!(hot.out.spots.iter().all(|(_, act)| !matches!(act, Act::More(..) | Act::PaneRow(_, _, RowVerb::Now | RowVerb::Next | RowVerb::Queue))), "{name}: no verbs");
+        assert_eq!(rig.press(&room(&gui), on_row(k)).presses, [(on_row(k), opens(k + 1))], "{name}: opens, the hidden `..` counted");
+        let _ = rig.rest(&room(&gui), on_row(k));
+        assert!(rig.pass(&room(&gui), vec![right(on_row(k), true)]).contexts.is_empty(), "{name}: no sheet");
+        let _ = rig.pass(&room(&gui), vec![right(on_row(k), false)]);
+    }
+    gui.app.library.state.select(Some(1));
+    gui.library.view.held = true;
+    drawn(&mut gui);
+    let held = rig.rest(&room(&gui), AWAY);
+    assert_eq!(held.outlined(Stroke::new(1.0, pal.accent)), [row_box(0)], "the cursor's row ringed");
+    assert!(held.text("Ambient").font == strong(13.0) && numbers(&held) == stood, "its number where it stood");
+}
+
+/// A song's row is Files' own: the playing one's triangle and name in the ok
+/// green, "artist - title" 24 in, the length at the right, and under the
+/// pointer, with no pick armed, its four verbs in the length's place, each
+/// on this list's entry; a right press opens its sheet. They stand so on
+/// Rated and inside a genre, where `..` leads, dim, and a press on it opens
+/// it. Guards a verb that plays Files' entry of the same number, and one
+/// that plays the song beside.
+#[test]
+fn a_song_wears_files_row_its_verbs_and_its_sheet_on_this_list() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let songs = || vec![song("Vela", "Cassini III", 365.0), song("Vela", "Cassini IV", 302.0), song("", "Untitled", 61.0)];
+    let rated = || list_gui(RATED_NAV, LibraryData::Tracks(songs()));
+    let inside = || {
+        let mut gui = genres_of(vec![genre("Ambient", Some(3))]);
+        gui.act(opens(1));
+        land(&mut gui, LibraryData::Tracks(songs()));
+        gui
+    };
+    // Where the first song stands on view: under `..` inside a genre. Its
+    // entry is the pane's second in both.
+    for (what, mut gui, first) in [("Rated", rated(), 0), ("a genre", inside(), 1)] {
+        gui.app.now_playing = Some(songs()[1].clone());
+        drawn(&mut gui);
+        let view = room(&gui);
+        let shot = rig.rest(&view, AWAY);
+        if first == 1 {
+            let out = shot.text("..");
+            assert!(row(0).contains(out.rect.center().y) && out.ink == pal.dim && near(out.rect.min.x, LEFT + 24.0), "{what}: {out:?}");
+            assert_eq!(rig.press(&view, on_row(0)).presses, [(on_row(0), opens(0))], "{what}: the way out");
+        } else {
+            assert!(!shot.has(".."), "{what}: the hidden `..`");
+        }
+        let (name, length) = (shot.text("Vela - Cassini III"), shot.text("6:05"));
+        assert!(name.font == body(13.0) && name.ink == pal.text && near(name.rect.min.x, LEFT + 24.0) && row(first).contains(name.rect.center().y), "{what}: {name:?}");
+        assert!(length.font == mono(12.0) && length.ink == pal.dim && near(length.rect.max.x, ROWS_END - 8.0), "{what}: {length:?}");
+        let playing = shot.text("Vela - Cassini IV");
+        assert!(playing.font == strong(13.0) && playing.ink == pal.ok, "{what}: the playing one: {playing:?}");
+        let mark = shot.inked_in(lead(first + 1));
+        assert!(matches!(mark[..], [(_, None, ink)] if ink == pal.ok), "{what}: its triangle: {mark:?}");
+        assert!(shot.has("Untitled") && shot.inked_in(lead(first)).is_empty(), "{what}: no lead on the rest");
+
+        let verbs = |index: usize| {
+            let verb = |verb| Act::PaneRow(List::Library, index, verb);
+            [verb(RowVerb::Now), verb(RowVerb::Next), verb(RowVerb::Queue), Act::More(Tab::Library, index)]
+        };
+        for (j, act) in verbs(1).into_iter().enumerate() {
+            let at = on_verb(first, j);
+            let hot = rig.rest(&view, at);
+            assert!(hot.spot(&act).is_some_and(|spot| spot.contains(at)) && !hot.has("6:05"), "{what}: verb {j} in the length's place");
+            assert_eq!(rig.press(&view, at).presses, [(at, act)], "{what}: verb {j}'s press");
+        }
+        let _ = rig.rest(&view, on_row(first));
+        let shot = rig.pass(&view, vec![right(on_row(first), true)]);
+        assert_eq!(shot.contexts, [(on_row(first), Act::More(Tab::Library, 1))], "{what}: its sheet");
+        let _ = rig.pass(&view, vec![right(on_row(first), false)]);
+
+        gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+        let shot = rig.rest(&room(&gui), on_verb(first, 2));
+        assert!(shot.has("6:05") && shot.spot(&verbs(1)[2]).is_none(), "{what}: under a pick the length stays, no verbs");
+        assert_eq!(rig.press(&room(&gui), on_verb(first, 2)).presses, [(on_verb(first, 2), opens(1))], "{what}: and a press picks the song");
+    }
+}
+
+/// At a room's list the `..` that leads the pane is hidden, and every row
+/// drawn still answers with its pane's entry, from the list's top or scrolled:
+/// the first song's is the second. The cursor rings the row of its entry,
+/// and none while it rests on the hidden one, as it does once a filter
+/// leaves nothing: then no row is drawn, and nothing breaks. Inside a genre a
+/// filter that matches nothing leaves `..` with the empty words under it,
+/// dim; one that matches, or none, says nothing. The thumb's jump counts the
+/// rows drawn. Guards a press one entry off, and a panic on the hidden row.
+#[test]
+fn the_hidden_way_out_leaves_each_row_its_own_entry() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let ring = Stroke::new(1.0, pal.accent);
+    let empty = t!("gui.files.empty").to_string();
+    let mut gui = list_gui(RECENT_NAV, songs(60));
+    for (scroll, held) in [(0, None), (0, Some(1)), (7, Some(9)), (7, Some(3)), (7, Some(0))] {
+        gui.library.view.scroll = scroll;
+        gui.library.view.held = held.is_some();
+        gui.app.library.state.select(held.or(Some(1)));
+        drawn(&mut gui);
+        let shot = rig.rest(&room(&gui), AWAY);
+        let what = format!("from {scroll}, the cursor on {held:?}");
+        assert!(row(0).contains(shot.text(&format!("Song {scroll:02}")).rect.center().y), "{what}: the first on view");
+        let acts: Vec<Act> = shot.out.spots.iter().filter(|(_, act)| matches!(act, Act::PaneRow(..))).map(|(_, act)| act.clone()).collect();
+        assert_eq!(acts, (0..16).map(|k| opens(scroll + k + 1)).collect::<Vec<_>>(), "{what}: each row's entry");
+        let rings: Vec<egui::Rect> = held.and_then(|index| index.checked_sub(1 + scroll)).map(row_box).into_iter().collect();
+        assert_eq!(shot.outlined(ring), rings, "{what}: the cursor's row");
+        assert_eq!(rig.press(&room(&gui), on_row(2)).presses, [(on_row(2), opens(scroll + 3))], "{what}: a press");
+        let _ = rig.rest(&room(&gui), AWAY);
+    }
+    gui.library.view.scroll = 0;
+    drawn(&mut gui);
+    let track = pos2(509.0, 390.0);
+    let jump = rig.press(&room(&gui), track).presses;
+    assert!(matches!(jump[..], [(at, Act::ScrollTo(List::Library, first))] if at == track && (30..=44).contains(&first)), "the thumb's jump: {jump:?}");
+
+    gui.app.library.apply_filter("nobody".into());
+    gui.library.view.pick_up();
+    drawn(&mut gui);
+    assert_eq!((gui.app.library.state.selected(), gui.library.view.held), (Some(0), true), "the cursor on the hidden row");
+    let shot = rig.rest(&room(&gui), AWAY);
+    assert!(shot.out.spots.iter().all(|(_, act)| !matches!(act, Act::PaneRow(..))) && shot.outlined(ring).is_empty(), "no row, no ring");
+
+    let mut gui = genres_of(vec![genre("Ambient", Some(3))]);
+    gui.act(opens(1));
+    land(&mut gui, songs(3));
+    for (filter, typing, says) in [("", false, false), ("zzz", true, true), ("zzz", false, true), ("song 01", false, false)] {
+        gui.app.library.apply_filter(filter.into());
+        gui.app.filtering = typing;
+        drawn(&mut gui);
+        let shot = rig.rest(&room(&gui), AWAY);
+        assert!(row(0).contains(shot.text("..").rect.center().y), "{filter:?}: the way out first");
+        let words = shot.line(row(1)).into_iter().find(|text| text.words == empty);
+        assert_eq!(words.is_some(), says, "{filter:?}, typing {typing}: the empty words under it");
+        assert!(words.is_none_or(|text| near(text.rect.min.x, LEFT) && text.ink == pal.dim && near(text.baseline, rig.baseline(row(1)))), "{filter:?}");
+    }
+}
+
+/// A press acts on the entry that was on screen as it came down: the view
+/// scrolled between the pass that drew a row and the one that hears the
+/// press on it, and the press, a song's verb and a right press are of the
+/// entry that was there. Where the list itself changed in between, the press
+/// is lost, and goes to nothing that came to stand there: a genre opened, a
+/// filter's keystroke, the genres asked by the other kind, which hold the
+/// same names, and another room of songs with the same songs in it. The
+/// answer a mood asked for is the same list with other songs: a press on one
+/// still in its place goes to it, and on one that is not, nowhere. Guards a
+/// press on a genre that plays a song, and one on Tags' Techno that opens
+/// Generated's.
+#[test]
+fn a_press_acts_on_the_row_that_was_on_screen_and_is_lost_when_the_list_changed() {
+    let _en = in_locale("en");
+    type Pass = (Vec<(Pos2, Act)>, Vec<(Pos2, Act)>);
+    // The pointer at `at` on `gui`'s room, `change`, and what the pass that
+    // draws the change makes of a press of `of` there.
+    let across = |gui: &mut Gui, at: Pos2, of: PointerButton, change: &dyn Fn(&mut Gui)| -> Pass {
+        let mut rig = Rig::new();
+        drawn(gui);
+        let _ = rig.rest(&room(gui), at);
+        change(gui);
+        drawn(gui);
+        let shot = rig.pass(&room(gui), vec![pressed_with(at, of, true)]);
+        (shot.presses, shot.contexts)
+    };
+    let (left, sheet) = (PointerButton::Primary, PointerButton::Secondary);
+    for (at, of, act) in [
+        (on_row(2), left, opens(3)),
+        (on_verb(2, 2), left, Act::PaneRow(List::Library, 3, RowVerb::Queue)),
+        (on_row(2), sheet, Act::More(Tab::Library, 3)),
+    ] {
+        let mut gui = list_gui(RECENT_NAV, songs(60));
+        let heard = across(&mut gui, at, of, &|gui| gui.library.view.scroll = 3);
+        let wants = if of == left { (vec![(at, act.clone())], Vec::new()) } else { (Vec::new(), vec![(at, act.clone())]) };
+        assert_eq!(heard, wants, "{act:?}: the entry that was there");
+    }
+
+    const KINDS: [(&str, u32); 3] = [("ambient", 4), ("dub", 2), ("techno", 9)];
+    let kinds: fn() -> Gui = || list_gui(GENRES_NAV, genres(&KINDS));
+    let recent: fn() -> Gui = || list_gui(RECENT_NAV, songs(12));
+    type Change = fn(&mut Gui);
+    // What changed, and the words that stand under the press then.
+    let lost: [(&str, fn() -> Gui, Change, &str); 4] = [
+        (
+            "a genre opened",
+            kinds,
+            |gui| {
+                gui.act(opens(2));
+                land(gui, songs(12));
+            },
+            "Song 00",
+        ),
+        ("a filter's keystroke", recent, |gui| gui.app.library.apply_filter("1".into()), "Song 10"),
+        (
+            "the other kind's genres",
+            kinds,
+            |gui| {
+                gui.act(Act::GenreSource(GenreSource::Model));
+                let list = KINDS.map(|(name, songs)| genre(name, Some(songs))).to_vec();
+                land(gui, LibraryData::Genres(GenreList { genres: list, shown: GenreSource::Model, ..GenreList::default() }));
+            },
+            "dub",
+        ),
+        (
+            "another room with the same songs",
+            recent,
+            |gui| {
+                gui.act(Act::Nav(LAST_PLAYED_NAV));
+                land(gui, songs(12));
+            },
+            "Song 01",
+        ),
+    ];
+    for (what, up, change, there) in lost {
+        for of in [left, sheet] {
+            let mut gui = up();
+            assert_eq!(across(&mut gui, on_row(1), of, &change), (Vec::new(), Vec::new()), "{what}, {of:?}: lost");
+            let shot = Rig::new().pass(&room(&gui), Vec::new());
+            assert!(shot.line(row(1)).iter().any(|text| text.words == there), "{what}: {there} stands under it: {:?}", shot.line(row(1)));
+        }
+    }
+
+    for (k, kept) in [(1, true), (2, false)] {
+        let mut gui = list_gui(RATED_NAV, songs(5));
+        gui.app.capabilities.mood_filters = true;
+        // One line kept for the moods' strip, so the rows stand a row lower.
+        let at = on_row(k + 1);
+        let heard = across(&mut gui, at, left, &|gui| {
+            relaxed(gui, RATED_NAV);
+            let LibraryData::Tracks(mut answer) = songs(5) else { return };
+            answer.remove(2);
+            land(gui, LibraryData::Tracks(answer));
+        });
+        let wants = if kept { vec![(at, opens(k + 1))] } else { Vec::new() };
+        assert_eq!(heard.0, wants, "a mood's answer, the song in row {k} still there: {kept}");
     }
 }

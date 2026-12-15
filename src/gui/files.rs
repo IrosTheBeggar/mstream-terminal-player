@@ -180,7 +180,9 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         _ if files.loading => Body::Listing,
         None => Body::Empty,
         Some((first, visible)) => Body::Rows(Rows {
+            list: List::Files,
             entries: &files.entries,
+            skip: 0,
             first,
             visible,
             cursor: gui.files_view.shown(files.state.selected()),

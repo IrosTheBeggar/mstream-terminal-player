@@ -6,9 +6,9 @@
 //! session, stay the cells'.
 //!
 //! What every browse room draws alike is in a module of their own
-//! (src/gui/browse/egui_view.rs): the room's geometry, the pen, the count
-//! and line two, Genres' switch with it. What is here is the list rooms'
-//! own, line one and the strips between line two and the list.
+//! (src/gui/browse/egui_view.rs): the room's geometry, the pen, the count,
+//! line two, Genres' switch with it, and the rows. What is here is the list
+//! rooms' own, line one and the strips between line two and the list.
 //!
 //! Line one is the room's name, the mood Filters' opener where the room
 //! offers them, and the count (the Lists and Artists boards); inside a
@@ -26,7 +26,7 @@ use egui::{Align2, Id, Rangef, Ui, pos2};
 use rust_i18n::t;
 
 use crate::gui::Act;
-use crate::gui::browse::egui_view::{BACK, BACK_GAP, BrowseCx, BrowseShown, Controls, FIGURES, IN, Pen, WORDS, geom};
+use crate::gui::browse::egui_view::{BACK, BACK_GAP, BrowseCx, BrowseShown, Controls, FIGURES, IN, Pen, Rows, WORDS, geom};
 use crate::gui::moods::{MoodAct, StripPart};
 use crate::gui::window::studio::{self, Icon, Run, body, mono, strong};
 use crate::kit::STRIP_BUCKETS;
@@ -65,6 +65,11 @@ pub(crate) struct ListsView<'a> {
     pub mood: Option<Vec<(String, StripPart)>>,
     /// The letters, while theirs stands.
     pub letters: Option<Letters>,
+    /// What names the list on screen from pass to pass, its node's hash
+    /// (`keep_doors::hash_node`): a press on a row goes by it.
+    pub place: u64,
+    /// The rows on view.
+    pub rows: Option<Rows<'a>>,
 }
 
 /// What the letters stand for: those some row on the list starts with, and
@@ -94,8 +99,8 @@ pub(crate) enum Way<'a> {
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
 /// the ground the part was laid on (`chrome::part_ui`): line one, and while
-/// a session is up line two and the strips that stand, the moods' on the
-/// first line kept for one and the letters' on the next.
+/// a session is up line two, the strips that stand, the moods' on the first
+/// line kept for one and the letters' on the next, and the rows on view.
 pub(crate) fn show(ui: &Ui, view: &ListsView, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, view.lines), out: BrowseShown::default() };
     match &view.head {
@@ -115,6 +120,9 @@ pub(crate) fn show(ui: &Ui, view: &ListsView, cx: &BrowseCx) -> BrowseShown {
         && let Some(line) = lines.next()
     {
         letter_strip(&mut pen, line, letters);
+    }
+    if let Some(rows) = &view.rows {
+        pen.rows(rows, view.place);
     }
     pen.out
 }

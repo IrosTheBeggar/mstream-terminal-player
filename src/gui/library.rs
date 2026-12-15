@@ -496,14 +496,16 @@ fn nothing_matched(gui: &Gui) -> bool {
 /// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use super::browse::egui_view::Controls;
+    use super::browse::egui_view::{Controls, Rows};
     use egui_view::{Head, Letters, ListsView, Way};
     let name = super::NAV[gui.active].label();
     let Strips { mood, letters, lines } = slot.strips;
+    let here = gui.app.library_stack.here();
+    let place = keep_doors::sig(|hasher| keep_doors::hash_node(here, hasher));
     if !gui.app.connected {
-        return ListsView { name, head: None, controls: None, lines, mood: None, letters: None };
+        return ListsView { name, head: None, controls: None, lines, mood: None, letters: None, place, rows: None };
     }
-    let way = match gui.app.library_stack.here() {
+    let way = match here {
         LibraryNode::Genre(genre, _) => Way::Genre(genre),
         _ => Way::Root { opener: moods::offered_here(gui) },
     };
@@ -516,7 +518,18 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         // A modal holds the keys, and what the input method composes is its.
         composition: if gui.modal_open() { "" } else { gui.ui.composition() },
     };
-    let (_, rows) = rows_of(&gui.app, at_root(gui));
+    let (skip, rows) = rows_of(&gui.app, at_root(gui));
+    let on_view = slot.window.map(|(first, visible)| Rows {
+        list: List::Library,
+        entries: rows,
+        skip,
+        first,
+        visible,
+        cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
+        playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+        verbs: gui.app.capture.is_none(),
+        nothing_matched: nothing_matched(gui),
+    });
     ListsView {
         name,
         head: Some(Head { way, count: count(gui) }),
@@ -527,6 +540,8 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             let (present, first_of) = letter_index(rows.iter().map(Entry::label));
             Letters { present, first_of }
         }),
+        place,
+        rows: on_view,
     }
 }
 
