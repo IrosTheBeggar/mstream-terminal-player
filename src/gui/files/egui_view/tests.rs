@@ -1683,7 +1683,6 @@ fn listing_empty_and_disconnected_say_so_where_the_boards_put_them() {
 /// next row's fill or the part's edge cut them.
 #[test]
 fn every_line_on_a_20_pt_row_keeps_its_feet_inside_at_every_scale() {
-    use egui::emath::GuiRounding;
     let _en = in_locale("en");
     let deep = "Gypsy jig (quickly), pocz\u{105}tek, can\u{e7}\u{e3}o";
     let path = "music/Pocz\u{105}tek/Gypsy jig (q)";
@@ -1736,18 +1735,7 @@ fn every_line_on_a_20_pt_row_keeps_its_feet_inside_at_every_scale() {
             }
             for (what, view, at, bands) in &cases {
                 let shot = rig.rest(view, *at);
-                let mut texts = 0;
-                for clipped in &shot.full.shapes {
-                    let Shape::Text(text) = &clipped.shape else { continue };
-                    if text.galley.text().is_empty() || !text.galley.mesh_bounds.is_positive() {
-                        continue;
-                    }
-                    texts += 1;
-                    let (says, ink) = (text.galley.text(), text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2()));
-                    let line = bands.iter().find(|band| band.contains(ink.center().y));
-                    let line = line.unwrap_or_else(|| panic!("{face} at {ppp}, {what}: {says:?} on no line: {ink:?}"));
-                    assert!(ink.min.y >= line.min - 0.01 && ink.max.y <= line.max + 0.01, "{face} at {ppp}, {what}: the ink of {says:?} {ink:?} out of {line:?}");
-                }
+                let texts = feet_inside(&shot, ppp, bands, &format!("{face} at {ppp}, {what}"));
                 assert!(texts >= 2, "{face} at {ppp}, {what}: {texts} lines drawn");
             }
         }
@@ -1819,20 +1807,6 @@ fn every_language_lays_the_files_room_out_inside_its_columns() {
         // The first of a song's verbs, and the middle of verb `j` on row `k`.
         let first_verb = row_end - 2.0 - 3.0 * 24.0 - 20.0;
         let verb = |k: usize, j: usize| pos2(first_verb + 24.0 * j as f32 + 10.0, row(k).center());
-        // A tooltip after the dwell, whole and inside the window.
-        let tipped = |rig: &mut Rig, view: &FilesView, at: Pos2, what: &str| {
-            let _ = rig.rest(view, at);
-            rig.dwell();
-            let shot = rig.pass(view, Vec::new());
-            let tip = shot.out.tip.unwrap_or_else(|| panic!("{what}: a tooltip at {at:?}"));
-            assert!(rig.cells.points.contains_rect(tip), "{what}: {tip:?} inside the window");
-            for clipped in shot.full.shapes.iter().filter(|clipped| clipped.clip_rect == tip) {
-                if let Shape::Text(text) = &clipped.shape {
-                    let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
-                    assert!(!text.galley.elided && tip.contains_rect(rect), "{what}: {:?} whole in {tip:?}", text.galley.text());
-                }
-            }
-        };
         for (what, set) in &folders {
             let view = set.view();
             let what = format!("{locale}, {w}x{h}, {what}");
@@ -1867,19 +1841,19 @@ fn every_language_lays_the_files_room_out_inside_its_columns() {
         let main = listed(cassini, Some(door()), "", false);
         let view = main.view();
         let what = format!("{locale}, {w}x{h}");
-        tipped(&mut rig, &view, pos2(LEFT + 10.0, ONE.center()), &format!("{what}: back"));
-        tipped(&mut rig, &view, pos2(LEFT + 60.0, TWO.center()), &format!("{what}: the filter"));
+        tips_whole(&mut rig, &view, pos2(LEFT + 10.0, ONE.center()), &format!("{what}: back"));
+        tips_whole(&mut rig, &view, pos2(LEFT + 60.0, TWO.center()), &format!("{what}: the filter"));
         let shot = rig.rest(&view, AWAY);
         for act in [Act::BarPlay, Act::BarQueueAll, Act::BarShuffle] {
             if let Some(spot) = shot.spot(&act) {
-                tipped(&mut rig, &view, spot.center(), &format!("{what}: {act:?}"));
+                tips_whole(&mut rig, &view, spot.center(), &format!("{what}: {act:?}"));
             }
         }
         for j in 0..4 {
-            tipped(&mut rig, &view, verb(4, j), &format!("{what}: a song's verb {j}"));
+            tips_whole(&mut rig, &view, verb(4, j), &format!("{what}: a song's verb {j}"));
         }
         let open = listed(cassini, None, "night drive", true);
-        tipped(&mut rig, &open.view(), pos2(end - 12.0, TWO.center()), &format!("{what}: the open filter's clear"));
+        tips_whole(&mut rig, &open.view(), pos2(end - 12.0, TWO.center()), &format!("{what}: the open filter's clear"));
 
         for (what, view) in &said {
             let what = format!("{locale}, {w}x{h}, {what}");

@@ -4,15 +4,17 @@
 //! the point.
 
 use egui::{FontId, PointerButton, Pos2, Stroke};
+use ratatui::layout::Rect;
 
 use super::*;
-use crate::api::types::{Genre, GenreList, GenreSource, MoodFilter, MoodLevel, MoodScale, Track, TrackMetadata};
+use crate::api::types::{Genre, GenreList, GenreSource, GenreSources, MoodFilter, MoodLevel, MoodScale, Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::middle::egui_view::RoomView;
-use crate::gui::middle::tests::{LISTS, artists, frame_gui, genres, land, list_gui, relaxed, songs};
+use crate::gui::middle::tests::{LISTS, artists, draw_at, frame_gui, genres, land, list_gui, relaxed, songs};
 use crate::gui::moods::{self, RoomMoods};
+use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::Pal;
-use crate::gui::{ARTISTS_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, NAV, RATED_NAV, RECENT_NAV, RowVerb, discover, middle};
+use crate::gui::{ARTISTS_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV, NAV, RATED_NAV, RECENT_NAV, RowVerb, discover, middle};
 use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Entry, SonicSide, Tab};
 use crate::tui::worker::LibraryData;
@@ -1150,5 +1152,272 @@ fn with_no_session_a_list_room_says_what_files_does_whatever_list_was_left() {
                 assert_eq!(rig.press(&view, at).presses, [(at, act.clone())], "{what}: its press");
             }
         }
+    }
+}
+
+// ── Every face, scale and language ─────────────────────────────────────────
+
+/// The room at nav row `nav` at its list on a server with mood scores,
+/// `data` landed under `filter`.
+fn scored(nav: usize, filter: MoodFilter, data: LibraryData) -> Gui {
+    let mut gui = frame_gui(0);
+    gui.app.capabilities.mood_filters = true;
+    gui.act(Act::Nav(nav));
+    if !filter.is_empty() {
+        let _ = moods::apply(&mut gui, nav, RoomMoods { filter, ..RoomMoods::default() });
+    }
+    land(&mut gui, data);
+    gui
+}
+
+/// `n` rows of the kind the room at nav row `nav` lists, its genres from a
+/// server that has both kinds.
+fn many(nav: usize, n: usize) -> LibraryData {
+    match nav {
+        ARTISTS_NAV => artists(n),
+        GENRES_NAV => {
+            let names: Vec<String> = (0..n).map(|i| format!("{}enre {i}", char::from(b'A' + (i % 26) as u8))).collect();
+            genres(&names.iter().map(|name| (name.as_str(), 1234)).collect::<Vec<_>>())
+        }
+        _ => songs(n),
+    }
+}
+
+/// The windows a room must stand in, each with the scale it is drawn at: the
+/// opening size at five of them, the floor with key hints, and windows
+/// dragged to a size whose cells are no whole number of points.
+fn windows() -> Vec<(String, Cells, Rect)> {
+    let opening = [1.0, 1.25, 1.5, 2.0, 3.0].map(|ppp| (800.0 * ppp, 480.0 * ppp, ppp, 100, 30, false));
+    let odd = [
+        (800.0, 384.0, 1.0, 100, 24, true),
+        (1003.0, 487.0, 1.25, 101, 26, false),
+        (802.0, 389.0, 1.0, 101, 26, false),
+        (1604.0, 778.0, 2.0, 101, 26, false),
+        (1203.0, 585.0, 1.5, 101, 26, false),
+        (1001.0, 601.0, 1.25, 100, 30, false),
+        (1001.0, 577.0, 1.5, 100, 24, false),
+    ];
+    let window = |(px, py, ppp, w, h, hints): (f32, f32, f32, u16, u16, bool)| {
+        let points = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(px / ppp, py / ppp));
+        (format!("{px}x{py} pixels at {ppp}, {w}x{h} cells"), Cells { points, grid: Rect::new(0, 0, w, h), ppp }, part(w, h, hints, false, true))
+    };
+    opening.into_iter().chain(odd).map(window).collect()
+}
+
+/// The room of `gui` as the window the rig stands for lays it out: as many
+/// rows on view as its part holds, as its slot windows them there.
+fn fitted<'a>(rig: &Rig, gui: &'a Gui) -> ListsView<'a> {
+    let mut view = room(gui);
+    if let Body::Rows(rows) = &mut view.body {
+        rows.visible = geom(rig.cells, rig.part, view.lines).fit.min(rows.entries.len() - rows.first);
+    }
+    view
+}
+
+/// Every line of a list room keeps the ink of its letters inside it in each
+/// of the [`windows`], in the UI face and in Noto Sans where the system has
+/// it: line one with the opener, at rest and lit, and inside a genre with
+/// its way back lit; the kept filter beside Genres' switch, and the
+/// switch's word under the pointer; the moods' strip and the letters, J and
+/// Q among them, at rest and lit; an artist's row and a genre's with its
+/// number, at rest, under the pointer and under the cursor; and what the
+/// room says with no row; with names full of letters that reach down: g, j,
+/// p, q, y, brackets, ogoneks and cedillas. The rows stand from the foot of
+/// the strips' lines, 20 points each, the last of them over the bar. A
+/// strip's letters set by the middle of their line box would stand their
+/// feet on the first row's fill, and on cells a fraction of a point short a
+/// row counted from the cells' own height would lie under the bar.
+#[test]
+fn every_line_of_a_list_room_keeps_its_feet_inside_at_every_scale() {
+    let _en = in_locale("en");
+    let deep = "ypsy jig (quickly), pocz\u{105}tek, can\u{e7}\u{e3}o";
+    let mood = MoodFilter::NONE.press(MoodScale::Energy, "aggressive").toggle_tag("party");
+    let names = |n: usize| (0..n).map(|i| format!("{}{deep} {i}", char::from(b'A' + (i % 26) as u8))).collect::<Vec<_>>();
+    let with_cursor = |mut gui: Gui| {
+        gui.app.library.state.select(Some(3));
+        gui.library.view.held = true;
+        gui
+    };
+    let forty = || with_cursor(scored(ARTISTS_NAV, mood, LibraryData::Artists(names(40))));
+    let kinds = || {
+        let list = names(5).into_iter().map(|name| genre(&name, Some(79))).collect();
+        let sources = Some(GenreSources { tag: 2, model: 3 });
+        let mut gui = with_cursor(scored(GENRES_NAV, MoodFilter::NONE, LibraryData::Genres(GenreList { genres: list, sources, shown: GenreSource::Tag })));
+        gui.app.library.apply_filter("jig (q".into());
+        gui
+    };
+    let inside = || {
+        let mut gui = genres_of(vec![genre(&format!("G{deep}"), Some(3))]);
+        gui.act(opens(1));
+        land(&mut gui, LibraryData::Tracks(vec![song("Q", deep, 6012.0), song("J", deep, 79.0)]));
+        gui
+    };
+    let waiting = || {
+        let mut gui = frame_gui(0);
+        gui.app.capabilities.mood_filters = true;
+        gui.act(Act::Nav(RECENT_NAV));
+        gui
+    };
+    // What the pointer is brought to, off the room or on a control of it.
+    let on = |act: Act| move |shot: &Shot| shot.spot(&act).unwrap_or_else(|| panic!("{act:?} stands")).center();
+    type At = Box<dyn Fn(&Shot) -> Pos2>;
+    let mut cases: Vec<(&str, Gui, At)> = vec![
+        ("forty artists", forty(), Box::new(|_| AWAY)),
+        ("the opener lit", forty(), Box::new(on(FILTERS))),
+        ("the moods' strip lit", forty(), Box::new(|shot| shot.text("Aggressive \u{b7} Party").rect.center())),
+        ("J lit", forty(), Box::new(on(Act::LibJump(9)))),
+        ("Q lit", forty(), Box::new(on(Act::LibJump(16)))),
+        ("an artist lit", forty(), Box::new(on(opens(2)))),
+        ("genres, a filter kept", kinds(), Box::new(|_| AWAY)),
+        ("a kind lit", kinds(), Box::new(on(Act::GenreSource(GenreSource::Model)))),
+        ("a genre lit", kinds(), Box::new(on(opens(1)))),
+        ("inside a genre", inside(), Box::new(|_| AWAY)),
+        ("the way back lit", inside(), Box::new(on(Act::LibBack))),
+        ("a song lit", inside(), Box::new(on(opens(1)))),
+        ("a list on its way", waiting(), Box::new(|_| AWAY)),
+        ("a mood nothing matches", scored(RECENT_NAV, mood, songs(0)), Box::new(|_| AWAY)),
+    ];
+    for (_, gui, _) in &mut cases {
+        drawn(gui);
+    }
+    let faces = std::iter::once(("the UI face", None)).chain(noto().map(|fonts| ("Noto Sans", Some(fonts)))).collect::<Vec<_>>();
+    for ((face, fonts), (window, cells, part)) in faces.iter().flat_map(|face| windows().into_iter().map(move |window| (face, window))) {
+        let mut rig = Rig { cells, part, ..Rig::new() };
+        if let Some(fonts) = fonts {
+            rig.ctx.set_fonts(fonts.clone());
+            rig.ruler.set_fonts(fonts.clone());
+        }
+        for (what, gui, at) in &cases {
+            let what = format!("{face}, {window}, {what}");
+            let view = fitted(&rig, gui);
+            let at = at(&rig.rest(&view, AWAY));
+            let shot = rig.rest(&view, at);
+            assert_eq!(shot.hand(), at != AWAY, "{what}: lit");
+            let stands = geom(cells, part, view.lines);
+            let row = |k: usize| Rangef::new(stands.rows.min.y + 20.0 * k as f32, stands.rows.min.y + 20.0 * (k + 1) as f32);
+            let strips = stands.strips.into_iter().flatten();
+            let bands: Vec<Rangef> = [stands.line_one, stands.line_two].into_iter().chain(strips).chain((0..stands.fit).map(row)).collect();
+            let texts = feet_inside(&shot, cells.ppp, &bands, &what);
+            assert!(texts >= 4, "{what}: {texts} lines drawn");
+            let rows: Vec<Rangef> = shot.out.spots.iter().filter(|(_, act)| matches!(act, Act::PaneRow(_, _, RowVerb::Open))).map(|(rect, _)| rect.y_range()).collect();
+            let visible = if let Body::Rows(rows) = &view.body { rows.visible } else { 0 };
+            assert_eq!(rows.len(), visible, "{what}: the rows on view");
+            assert!(rows.iter().enumerate().all(|(k, on)| near(on.min, row(k).min) && near(on.max, row(k).max)), "{what}: 20 points each: {rows:?}");
+            assert!(rows.last().is_none_or(|last| last.max <= cells.rect(part).max.y + 0.01), "{what}: over the bar: {rows:?}");
+        }
+    }
+}
+
+/// In every language a list room's words stand whole, or cut with an
+/// ellipsis, inside the room and the boxes it keeps for them, at the
+/// window's opening size and wide. On line one the room's name, the opener
+/// and the count are always whole, and inside a genre the way back and the
+/// count, the genre's name alone giving way; on line two what is cut is a
+/// kept filter. Under them the moods' strip, every mood chosen, its clear
+/// inside the room, over the letters; the rows, at rest and the pointer on
+/// one, their words 8 in from the row's end; and what the room says with a
+/// list on its way, an empty one, one a filter or a mood emptied, or no
+/// session. No words on a line run over the next, no control reaches past 8
+/// in from the room's right, and each tooltip is whole inside the window: a
+/// letter's, the switch's, a cut strip's, the verbs' and a song's. A
+/// language whose words outran their box would run over the next, or out of
+/// the room, whose edge would cut them with nothing to say so.
+#[test]
+fn every_language_lays_the_list_rooms_out_inside_their_columns() {
+    let Some(locale) = in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let long_filter = "a filter that runs on long past the room a kept filter's chip has";
+    let mut rooms: Vec<(String, Gui)> = Vec::new();
+    for nav in LISTS {
+        let what = NAV[nav].label();
+        let full = || scored(nav, MoodFilter::NONE, many(nav, 1234));
+        rooms.push((what.clone(), full()));
+        for filter in ["1", long_filter] {
+            let mut gui = full();
+            gui.app.library.apply_filter(filter.into());
+            rooms.push((format!("{what}, {filter:?} kept"), gui));
+        }
+        let mut gui = frame_gui(0);
+        gui.app.capabilities.mood_filters = true;
+        gui.act(Act::Nav(nav));
+        rooms.push((format!("{what}, on its way"), gui));
+        rooms.push((format!("{what}, nothing in it"), scored(nav, MoodFilter::NONE, many(nav, 0))));
+    }
+    let mut open = scored(GENRES_NAV, MoodFilter::NONE, many(GENRES_NAV, 1234));
+    open.app.library.apply_filter("night".into());
+    open.app.filtering = true;
+    rooms.push(("the filter open".into(), open));
+    rooms.push(("every mood, over the letters".into(), scored(ARTISTS_NAV, everything(), many(ARTISTS_NAV, 1234))));
+    rooms.push(("every mood, nothing left".into(), scored(RATED_NAV, everything(), songs(0))));
+    let entered = |name: &str| {
+        let mut gui = genres_of(vec![genre(name, Some(1234))]);
+        gui.act(opens(1));
+        gui
+    };
+    for name in ["Ambient", LONG] {
+        rooms.push((format!("inside {name}, on its way"), entered(name)));
+        let mut gui = entered(name);
+        land(&mut gui, songs(1234));
+        rooms.push((format!("inside {name}"), gui));
+    }
+    for (what, connecting, named) in [("a connect out", true, true), ("a server that would not answer", false, true), ("none saved", false, false)] {
+        let mut gui = scored(MOST_PLAYED_NAV, MoodFilter::NONE, songs(30));
+        (gui.app.connected, gui.app.connecting) = (false, connecting);
+        if !named {
+            gui.app.session.server.clear();
+            gui.app.session.server_id.clear();
+        }
+        rooms.push((what.into(), gui));
+    }
+
+    for (w, h) in [(100, 30), (160, 50)] {
+        let mut rig = Rig::sized(w, h, true);
+        let part = rig.cells.rect(rig.part);
+        let end = part.max.x - 8.0;
+        for (what, gui) in &mut rooms {
+            draw_at(gui, w, h);
+            let (view, top) = (room(gui), rows_from(gui));
+            for (at, under) in [(AWAY, "at rest"), (pos2(LEFT + 60.0, top + 50.0), "the third row under the pointer")] {
+                let what = format!("{locale}, {w}x{h}, {what}, {under}");
+                let shot = rig.rest(&view, at);
+                whole_or_cut(&shot, part, &what);
+                let cut = |line: Rangef| shot.line(line).into_iter().filter(|text| text.cut).map(|text| text.words).collect::<Vec<_>>();
+                assert!(cut(ONE).iter().all(|words| words == LONG), "{what}: a genre's name alone gives way: {:?}", cut(ONE));
+                // With no session what the room says stands across line two.
+                assert!(view.controls.is_none() || cut(TWO).iter().all(|words| words == long_filter), "{what}: a kept filter alone gives way: {:?}", cut(TWO));
+                for line in [ONE, TWO].into_iter().chain((0..).map(row).take_while(|line| line.max <= part.max.y)) {
+                    let on = shot.line(line);
+                    for pair in on.windows(2) {
+                        assert!(pair[1].rect.min.x >= pair[0].rect.max.x - 0.5, "{what}: {:?} over {:?}", pair[1].words, pair[0].words);
+                    }
+                    let within = if line.min >= top && matches!(view.body, Body::Rows(_)) { part.max.x - 18.0 } else { end };
+                    assert!(on.last().is_none_or(|last| last.rect.max.x <= within + 0.5), "{what}: {line:?} ends by {within}: {on:?}");
+                }
+                for (rect, act) in &shot.out.spots {
+                    assert!(part.contains_rect(*rect) && rect.max.x <= end + 0.01, "{what}: {act:?} in the room, 8 in: {rect:?}");
+                }
+            }
+        }
+
+        // Each tooltip, whole.
+        let what = format!("{locale}, {w}x{h}");
+        let mut hung = |nav: usize, filter: MoodFilter, find: &dyn Fn(&Shot) -> Vec<Pos2>| {
+            let mut gui = scored(nav, filter, many(nav, 1234));
+            draw_at(&mut gui, w, h);
+            let shot = rig.rest(&room(&gui), pos2(LEFT + 60.0, rows_from(&gui) + 50.0));
+            let points = find(&shot);
+            for at in &points {
+                tips_whole(&mut rig, &room(&gui), *at, &what);
+            }
+            points.len()
+        };
+        let all = |shot: &Shot, of: fn(&Act) -> bool| shot.out.spots.iter().filter(|(_, act)| of(act)).map(|(rect, _)| rect.center()).collect::<Vec<_>>();
+        let letters = hung(ARTISTS_NAV, MoodFilter::NONE, &|shot| all(shot, |act| matches!(act, Act::LibJump(_))));
+        let kinds = hung(GENRES_NAV, MoodFilter::NONE, &|shot| all(shot, |act| matches!(act, Act::GenreSource(_))));
+        // Where it is whole it has none.
+        let run: String = moods::strip_run(everything(), &locale).into_iter().map(|(words, _)| words).collect();
+        let _ = hung(RATED_NAV, everything(), &|shot| Some(shot.text(&run)).filter(|run| run.cut).map(|run| run.rect.center()).into_iter().collect());
+        let of_songs = |act: &Act| matches!(act, Act::BarFilter | Act::BarPlay | Act::PaneRow(_, _, RowVerb::Now | RowVerb::Next | RowVerb::Queue) | Act::More(..));
+        let verbs = hung(RECENT_NAV, MoodFilter::NONE, &|shot| all(shot, of_songs));
+        assert_eq!((letters, kinds, verbs), (27, 3, 6), "{what}: the letters', the kinds', and the filter's, play's and a song's four");
     }
 }

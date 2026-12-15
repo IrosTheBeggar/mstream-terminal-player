@@ -411,6 +411,42 @@ pub(crate) fn noto() -> Option<egui::FontDefinitions> {
     Some(fonts)
 }
 
+/// That every line of text a pass drew keeps the ink of its letters inside
+/// the one of `bands` it stands on, at the rig's scale: how many lines it
+/// drew.
+pub(crate) fn feet_inside(shot: &Shot, ppp: f32, bands: &[Rangef], what: &str) -> usize {
+    use egui::emath::GuiRounding;
+    let mut texts = 0;
+    for clipped in &shot.full.shapes {
+        let Shape::Text(text) = &clipped.shape else { continue };
+        if text.galley.text().is_empty() || !text.galley.mesh_bounds.is_positive() {
+            continue;
+        }
+        texts += 1;
+        let (says, ink) = (text.galley.text(), text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2()));
+        let line = bands.iter().find(|band| band.contains(ink.center().y));
+        let line = line.unwrap_or_else(|| panic!("{what}: {says:?} on no line: {ink:?}"));
+        assert!(ink.min.y >= line.min - 0.01 && ink.max.y <= line.max + 0.01, "{what}: the ink of {says:?} {ink:?} out of {line:?}");
+    }
+    texts
+}
+
+/// That the control at `at` hangs a tooltip after the dwell, whole and
+/// inside the window.
+pub(crate) fn tips_whole(rig: &mut Rig, view: &impl Face, at: Pos2, what: &str) {
+    let _ = rig.rest(view, at);
+    rig.dwell();
+    let shot = rig.pass(view, Vec::new());
+    let tip = shot.out.tip.unwrap_or_else(|| panic!("{what}: a tooltip at {at:?}"));
+    assert!(rig.cells.points.contains_rect(tip), "{what}: {tip:?} inside the window");
+    for clipped in shot.full.shapes.iter().filter(|clipped| clipped.clip_rect == tip) {
+        if let Shape::Text(text) = &clipped.shape {
+            let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+            assert!(!text.galley.elided && tip.contains_rect(rect), "{what}: {:?} whole in {tip:?}", text.galley.text());
+        }
+    }
+}
+
 /// Whether a pass's words stand inside `room`, each whole or cut with an
 /// ellipsis: what is drawn outside the tooltip, by its galley.
 pub(crate) fn whole_or_cut(shot: &Shot, room: egui::Rect, what: &str) {
