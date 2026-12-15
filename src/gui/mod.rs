@@ -1473,17 +1473,23 @@ impl Gui {
                 self.pend(effects);
             }
             Act::PaneRow(list, i, verb) => {
-                let before = self.files_place();
+                let (folder, drill) = (self.files_place(), self.library_place());
                 self.aim(list, i);
                 match verb {
                     RowVerb::Open => {
                         self.forward_capturing(Action::Activate);
                         // A drill or a climb by the pointer shuts the
-                        // filter's prompt, typed against the folder left
-                        // (browser-top-bar clause 24; Q-S2-5): by keys Enter
-                        // is the prompt's own first. A track plays and
-                        // leaves it be.
-                        if list == List::Files && self.files_place() != before {
+                        // filter's prompt, typed against the folder or the
+                        // list left (browser-top-bar clause 24; Q-S2-5,
+                        // Q-S4-1): by keys Enter is the prompt's own first.
+                        // A track plays and leaves it be, and so does every
+                        // row of a playlist or an album.
+                        let moved = match list {
+                            List::Files => self.files_place() != folder,
+                            List::Library => self.library_place() != drill,
+                            _ => false,
+                        };
+                        if moved {
                             self.app.filtering = false;
                         }
                     }
@@ -4256,6 +4262,12 @@ impl Gui {
     /// and after.
     fn files_place(&self) -> (String, usize) {
         (self.app.path.clone(), self.app.files.trail.len())
+    }
+
+    /// Where the Library's drill stands, as [`Gui::files_place`] says it of
+    /// Files: the node on screen and how deep the trail to it runs.
+    fn library_place(&self) -> (crate::tui::worker::LibraryNode, usize) {
+        (self.app.library_stack.here().clone(), self.app.library.trail.len())
     }
 
     /// Whether the active room wears the browse bar at all.

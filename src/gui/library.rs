@@ -439,9 +439,17 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         Act::LibJump(pos) => jump_list(gui, *pos),
         Act::LibBack => {
             gui.app.tab = Tab::Library;
+            let before = gui.library_place();
             gui.forward(Action::Back);
             // The parent comes back with its cursor (clause 6): in view.
             gui.library.view.reveal = true;
+            // And the filter's prompt shuts, typed against the list left
+            // (browser-top-bar clause 24; Q-S4-1): in these rooms, an
+            // artist's wall among them. The Albums room's album page goes
+            // back by this act too, and leaves its prompt as it was.
+            if is_room(gui) && gui.library_place() != before {
+                gui.app.filtering = false;
+            }
         }
         Act::GenreSource(source) => switch_source(gui, *source),
         _ => return false,
@@ -868,6 +876,98 @@ mod tests {
         type_filter(&mut gui, "zzz");
         let rows = room(&mut gui);
         assert!(rows[5].starts_with(&empty) && rows[6].trim().is_empty(), "{:?}", &rows[5..7]);
+    }
+
+    /// A press into a genre or an artist, or back out, shuts the filter's
+    /// prompt (Q-S4-1, browser-top-bar clause 24), as Files' does: with the
+    /// prompt open, a press on a genre, on `..`, on an artist's name and on
+    /// the way back each leave it shut, its value gone and line two at
+    /// rest. A track plays and leaves it as it was, and by keys Enter is the
+    /// prompt's own first. Playlists' back and the Albums room's way out of
+    /// an album, which are no list room's, leave it open still. Guards the
+    /// next `p` or `a` typed into a prompt left open, empty, on a list it
+    /// was never typed against.
+    #[test]
+    fn a_press_into_a_genre_or_an_artist_or_back_out_closes_the_filter() {
+        let _en = english();
+        let shut = |gui: &mut Gui, how: &str| {
+            assert!(!gui.app.filtering, "{how}: the prompt shut");
+            assert!(gui.app.library.filter.is_empty(), "{how}: its value gone");
+            let line_two: String = draw(gui)[3].chars().skip(17).collect();
+            assert!(line_two.starts_with("/ filter"), "{how}: line two at rest: {line_two:?}");
+        };
+        // A press on the row that reads `label`.
+        let open = |gui: &mut Gui, label: &str| {
+            let at = gui.app.library.entries.iter().position(|e| e.label() == label).unwrap();
+            gui.act(Act::PaneRow(List::Library, at, RowVerb::Open));
+        };
+
+        // Genres, by keys first: Enter keeps the filter and drills nowhere.
+        let mut gui = genres_gui();
+        type_filter(&mut gui, "tech");
+        key(&mut gui, KeyCode::Enter);
+        assert!(!gui.app.filtering && gui.app.library.filter == "tech", "Enter is the prompt's own");
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genres(_)), "and opens nothing");
+        gui.act(Act::BarClear);
+        type_filter(&mut gui, "tech");
+        open(&mut gui, "techno (9)");
+        let techno = gui.app.library_stack.here().clone();
+        assert!(matches!(techno, LibraryNode::Genre(..)), "{techno:?}");
+        shut(&mut gui, "a press on a genre");
+        land(&mut gui, techno, LibraryData::Tracks(vec![track("a.mp3", 61.0), track("b.mp3", 61.0)]));
+        type_filter(&mut gui, "a.mp");
+        open(&mut gui, "a.mp3");
+        assert_eq!(gui.app.queue.items.len(), 1, "the track plays");
+        assert!(gui.app.filtering && gui.app.library.filter == "a.mp", "and the prompt stays as it was");
+        open(&mut gui, "..");
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genres(_)), "out of the genre");
+        shut(&mut gui, "a press on `..`");
+        into_second_genre(&mut gui, &["a.mp3"]);
+        type_filter(&mut gui, "a");
+        gui.act(Act::LibBack);
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genres(_)), "out of the genre");
+        shut(&mut gui, "a press on the way back");
+
+        // Artists: into a wall, and back out of it.
+        let mut gui = artists_gui(&["Bassnectar", "Portishead"]);
+        type_filter(&mut gui, "port");
+        open(&mut gui, "Portishead");
+        let wall = LibraryNode::Artist("Portishead".into());
+        assert_eq!(gui.app.library_stack.here(), &wall);
+        // The wall has no line two until its albums land.
+        land(&mut gui, wall, LibraryData::Albums(vec![album(Some("Dummy"), "Portishead", Some(1994))]));
+        shut(&mut gui, "a press on an artist");
+        type_filter(&mut gui, "dum");
+        gui.act(Act::LibBack);
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Artists(_)), "off the wall");
+        shut(&mut gui, "a press on the wall's way back");
+
+        // Playlists, whose back is the bar's own.
+        let mut gui = session_gui();
+        gui.act(Act::Nav(super::super::PLAYLISTS_NAV));
+        let one = crate::api::types::PlaylistSummary { name: "Morning".into() };
+        land(&mut gui, LibraryNode::Playlists, LibraryData::Playlists(vec![one]));
+        gui.act(Act::PlRow(1));
+        let morning = LibraryNode::Playlist("Morning".into());
+        assert_eq!(gui.app.library_stack.here(), &morning);
+        land(&mut gui, morning, LibraryData::Tracks(vec![track("a.mp3", 61.0)]));
+        type_filter(&mut gui, "a");
+        gui.act(Act::BarBack);
+        assert_eq!(gui.app.library_stack.here(), &LibraryNode::Playlists, "out of the playlist");
+        assert!(gui.app.filtering, "Playlists' back leaves the prompt as it was");
+
+        // The Albums room, whose album page leaves by the way back of an
+        // artist's.
+        let mut gui = session_gui();
+        gui.act(Act::Nav(super::super::ALBUMS_NAV));
+        let node = gui.app.library_stack.here().clone();
+        land(&mut gui, node.clone(), LibraryData::Albums(vec![album(Some("Dummy"), "Portishead", Some(1994))]));
+        gui.act(Act::AlbCell(0));
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Album { .. }), "inside the album");
+        type_filter(&mut gui, "a");
+        gui.act(Act::LibBack);
+        assert_eq!(gui.app.library_stack.here(), &node, "out of the album");
+        assert!(gui.app.filtering, "the Albums room's way back leaves the prompt as it was");
     }
 
     #[test]
