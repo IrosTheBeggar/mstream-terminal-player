@@ -500,8 +500,8 @@ pub(super) fn nothing_matched(gui: &Gui) -> bool {
 /// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use super::browse::egui_view::{Body, Controls, Rows};
-    use egui_view::{Head, Letters, ListsView, Way};
+    use super::browse::egui_view::{Body, Controls, Letters, Rows};
+    use egui_view::{Head, ListsView, Way};
     let name = super::NAV[gui.active].label();
     let Strips { mood, letters, lines } = slot.strips;
     let here = gui.app.library_stack.here();

@@ -3,7 +3,7 @@
 //! read off a Gui the cells drew, or one built by hand where a measure is
 //! the point.
 
-use egui::{FontId, PointerButton, Pos2, Stroke};
+use egui::{FontId, PointerButton, Pos2, Rangef, Stroke};
 use ratatui::layout::Rect;
 
 use super::*;
@@ -11,7 +11,7 @@ use crate::api::types::{Genre, GenreList, GenreSource, GenreSources, MoodFilter,
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{LISTS, artists, draw_at, frame_gui, genres, land, list_gui, relaxed, songs};
-use crate::gui::moods::{self, RoomMoods};
+use crate::gui::moods::{self, MoodAct, RoomMoods};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::Pal;
 use crate::gui::{ARTISTS_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV, NAV, RATED_NAV, RECENT_NAV, RowVerb, discover, middle};

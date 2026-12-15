@@ -447,6 +447,44 @@ pub(crate) fn tips_whole(rig: &mut Rig, view: &impl Face, at: Pos2, what: &str) 
     }
 }
 
+/// Short of room a way back is its chevron alone, in back's slot: no word,
+/// its button the slot's 20 points, lit and pressed as the whole one is. And
+/// it is a control of the room's that drew it: where a drill brought another
+/// room's way back up in its place, a press aimed at the first, heard by the
+/// pass that drew the second, works nothing. Under one name for all of them
+/// it went back twice, out of the album and off the wall it was opened from.
+#[test]
+fn a_way_back_short_of_room_is_its_chevron_and_is_its_own_rooms_alone() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let pass = |rig: &mut Rig, events: Vec<Event>, room: &str, short: bool| {
+        rig.drawn_by(events, |ui, cx| {
+            let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
+            let end = way_back(&mut pen, Id::new(room), "Vela\nTrio", short);
+            assert!(near(end, pen.out.spots[0].0.max.x), "its right edge: {end}");
+            pen.out
+        })
+    };
+    let slot = egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, ONE);
+    let whole = pass(&mut rig, Vec::new(), "a wall", false);
+    assert!(whole.has("VelaTrio"), "its word, on one line: {:?}", whole.texts());
+    let both = whole.spot(&Act::LibBack).expect("the button");
+    assert!(near(both.max.x, AFTER_BACK + rig.width("VelaTrio", strong(13.0))), "the slot and the word: {both:?}");
+
+    let at = slot.center();
+    for _ in 0..2 {
+        pass(&mut rig, vec![moved(at)], "a wall", true);
+    }
+    let short = pass(&mut rig, Vec::new(), "a wall", true);
+    assert!(short.texts().is_empty(), "no word: {:?}", short.texts());
+    assert!(short.spot(&Act::LibBack).is_some_and(|rect| same(rect, slot)), "the slot alone");
+    assert!(short.hand() && matches!(short.inked_in(slot)[..], [(_, _, ink)] if ink == pal.text), "lit: {:?}", short.inked());
+    let press = vec![button(at, true), button(at, false)];
+    assert!(pass(&mut rig, press.clone(), "an album", true).presses.is_empty(), "the next room's: nobody's press");
+    assert_eq!(pass(&mut rig, press, "an album", true).presses, [(at, Act::LibBack)], "and its own once it has stood there");
+}
+
 /// Whether a pass's words stand inside `room`, each whole or cut with an
 /// ellipsis: what is drawn outside the tooltip, by its galley.
 pub(crate) fn whole_or_cut(shot: &Shot, room: egui::Rect, what: &str) {

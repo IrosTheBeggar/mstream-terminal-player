@@ -27,6 +27,10 @@
 //! the press, and only on the cells the registry leaves the frame
 //! (`studio::Gate`).
 //!
+//! Line one is each room's own. What more than one of them has on it, the way
+//! back by name and the mood Filters' opener, is here, and so are the strips
+//! that stand on the lines a room keeps: the moods' and the letters'.
+//!
 //! A room draws with the one [`Pen`]. Its own pieces are free functions over
 //! it, never methods of a second `impl Pen`: two of one name, in two rooms'
 //! modules, would clash.
@@ -41,11 +45,13 @@ use ratatui::layout::Rect;
 use rust_i18n::t;
 
 use crate::api::types::GenreSource;
+use crate::gui::moods::{MoodAct, StripPart};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
     self, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
 };
 use crate::gui::{Act, List, RowVerb, bar, keep_doors, library, servers};
+use crate::kit::STRIP_BUCKETS;
 use crate::tui::app::{Entry, Tab};
 use crate::tui::worker::LibraryNode;
 
@@ -128,6 +134,15 @@ const ROW_VERBS: usize = 4;
 /// The room between a genre's name and its songs' number
 /// (Lists.dc.html:171).
 const NUMBER_GAP: f32 = 5.0;
+/// The small pointer between the way back and what it leads back from: its
+/// box, the room before it and the room after it (Artists.dc.html:190-197).
+const STEP_W: f32 = 7.0;
+const STEP_BEFORE: f32 = 8.0;
+const STEP_AFTER: f32 = 6.0;
+/// The mood strip's clear, and the room between the run and it
+/// (Lists.dc.html:206-214).
+const CLEAR: f32 = 20.0;
+const CLEAR_GAP: f32 = 8.0;
 /// The longest length a name keeps room for at rest whatever its own, so
 /// that names stand cut alike down the list; a track of 100 minutes or more
 /// cuts its own a little sooner (D-S2-12).
@@ -895,6 +910,123 @@ impl Pen<'_> {
         self.out.tip = tip.shown.or(self.out.tip);
         self.out.wake = self.out.wake.into_iter().chain(tip.wake).min();
     }
+}
+
+// ── What some of the rooms share: the way back by name, and the strips ─────
+//
+// A room hands each of these a name of its own for its controls (`room`, or
+// an id made from it). A press is a control's by the box the last pass laid
+// it out in, so under one name a press on a room's way back or on one of
+// its letters would be the next room's, where a drill or the nav brought
+// that up under the hand.
+
+/// The way back at the room's left, one button: the kit's chevron in back's
+/// slot and `word`, where it goes, after it, both dim, and in the text
+/// colour, the word in the semibold, under the pointer. A press goes back,
+/// as `h` does. No tooltip: the word says it. `short` of room it is its
+/// chevron alone. Its right edge, which lighting it does not move.
+pub(crate) fn way_back(pen: &mut Pen, id: Id, word: &str, short: bool) -> f32 {
+    let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
+    let word = studio::one_line(word);
+    let slot = egui::Rect::from_x_y_ranges(at.left..=at.left + BACK, at.line_one);
+    let from = slot.max.x + BACK_GAP;
+    let rect = if short { slot } else { slot.with_max_x(from + studio::width_of(ui, &word, strong(WORDS))) };
+    let response = pen.control(rect, id, Act::LibBack);
+    let hot = pen.cx.gate.hot(response.as_ref());
+    studio::icon_look(ui, slot, Icon::Back, pal.dim, hot, pal);
+    if !short {
+        lit_word(pen, &word, rect.with_min_x(from), hot);
+    }
+    rect.max.x
+}
+
+/// The small solid pointer after the way back, whose right edge is at
+/// `after`, in the text colour: where what stands on the line after it
+/// starts.
+pub(crate) fn step(pen: &Pen, after: f32) -> f32 {
+    let middle = studio::led_mid(pen.ui, pen.one(), &body(WORDS), true);
+    let from = after + STEP_BEFORE;
+    studio::small_pointer(pen.ui, pos2(from + STEP_W / 2.0, middle), pen.cx.pal.text);
+    from + STEP_W + STEP_AFTER
+}
+
+/// The mood Filters' opener from `x` on line one: its word dim, in the text
+/// colour and the semibold under the pointer, with the hand and no fill. A
+/// press opens the Filters, the keyboard's hand stowed. No tooltip: the word
+/// says it (clause 31).
+pub(crate) fn opener(pen: &mut Pen, room: &str, x: f32) {
+    let word = t!("gui.moods.mood");
+    let rect = egui::Rect::from_x_y_ranges(x..=x + studio::width_of(pen.ui, &word, strong(WORDS)), pen.at.line_one);
+    let response = pen.control(rect, Id::new(room).with("mood"), Act::Mood(MoodAct::Open { key: false }));
+    lit_word(pen, &word, rect, pen.cx.gate.hot(response.as_ref()));
+}
+
+/// `word` from the left of `rect`, its box on line one, as wide as it stands
+/// in the semibold: dim, and in the text colour and the semibold while
+/// `hot`.
+fn lit_word(pen: &Pen, word: &str, rect: egui::Rect, hot: bool) {
+    let pal = pen.cx.pal;
+    let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (pal.dim, body(WORDS)) };
+    studio::text(pen.ui, pos2(rect.min.x, pen.one()), word, font, ink, rect.width() + 1.0, Align2::LEFT_CENTER);
+}
+
+/// The standing moods' strip on `line` (clause 35): `run` from the room's
+/// left, the moods and tags in the ok green, the level's word in the text
+/// colour, the separators dim, and the clear 8 after it. The run is one
+/// press, which opens the Filters, and under the pointer all of it is in the
+/// text colour and the semibold, with the hand; the clear is dim, in the
+/// text colour under the pointer, never a fill, and a press on it lets every
+/// mood go. The run's box is as wide as the run in the semibold, so the clear
+/// stands still, and so is told whether it is too long for the room: then it
+/// is cut with an ellipsis, the clear ends 8 in from the room's right, and
+/// the run's tooltip is all of it. Neither has a tooltip else. Where the two
+/// faces find a script in different fonts the regular may be the wider, and
+/// both go by it: measured by the semibold alone, the run at rest was cut
+/// with room beside it and nothing to say so.
+pub(crate) fn mood_strip(pen: &mut Pen, room: &str, line: Rangef, run: &[(String, StripPart)]) {
+    let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
+    let tone = |part: &StripPart| match part {
+        StripPart::Mood => pal.ok,
+        StripPart::Level => pal.text,
+        StripPart::Sep => pal.dim,
+    };
+    let rest: Vec<Run> = run.iter().map(|(words, part)| (words.clone(), body(WORDS), tone(part))).collect();
+    let lit: Vec<Run> = run.iter().map(|(words, _)| (words.clone(), strong(WORDS), pal.text)).collect();
+    let limit = at.right - IN - CLEAR - CLEAR_GAP - at.left;
+    let whole = studio::runs_width(ui, &lit).max(studio::runs_width(ui, &rest));
+    let cut = whole > limit;
+    let rect = egui::Rect::from_x_y_ranges(at.left..=at.left + whole.min(limit), line);
+    let response = pen.control(rect, Id::new(room).with("strip"), Act::Mood(MoodAct::Open { key: false }));
+    let hot = pen.cx.gate.hot(response.as_ref());
+    // Cut at the whole points under its room, where egui cuts.
+    let words = if cut { limit.floor() } else { whole + 1.0 };
+    let mid = studio::caps_mid(ui, line, &body(WORDS));
+    studio::runs(ui, pos2(at.left, mid), if hot { &lit } else { &rest }, words, Align2::LEFT_CENTER);
+    if let Some(response) = response.filter(|_| hot && cut) {
+        pen.tip(&response, &run.iter().map(|(words, _)| words.as_str()).collect::<String>());
+    }
+
+    let slot = egui::Rect::from_x_y_ranges(rect.max.x + CLEAR_GAP..=rect.max.x + CLEAR_GAP + CLEAR, line);
+    let response = pen.control(slot, Id::new(room).with("clear"), Act::Mood(MoodAct::Drop));
+    studio::icon_look(ui, slot, Icon::Close, pal.dim, pen.cx.gate.hot(response.as_ref()), pal);
+}
+
+/// What a room's letters stand for: those something on its list starts
+/// with, and the first such of each, by its place among what is drawn
+/// (`kit::letter_index`).
+pub(crate) struct Letters {
+    pub present: [bool; STRIP_BUCKETS],
+    pub first_of: [usize; STRIP_BUCKETS],
+}
+
+/// The letters on `line` (clauses 10–13), the kit's ([`studio::letters`]),
+/// from the room's left to 8 in from its right. A press does `jumps` to the
+/// place of the first of the letter it lands on.
+pub(crate) fn letter_strip(pen: &mut Pen, room: &str, line: Rangef, letters: &Letters, jumps: impl Fn(usize) -> Act) {
+    let strip = egui::Rect::from_x_y_ranges(pen.at.left..=pen.at.right - IN, line);
+    let id = Id::new(room).with("letters");
+    let shown = studio::letters(pen.ui, pen.cx.gate, id, strip, &letters.present, pen.cx.since_key, pen.cx.pal);
+    pen.targets(shown, |bucket| jumps(letters.first_of[bucket]));
 }
 
 #[cfg(test)]
