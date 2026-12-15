@@ -250,14 +250,6 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         return;
     }
     if wall_view(gui) {
-        // Another artist's wall starts on its own first page with the cursor
-        // stowed: the page and the cell were the last artist's.
-        if let LibraryNode::Artist(name) = gui.app.library_stack.here()
-            && gui.library.wall.of.as_deref() != Some(name.as_str())
-        {
-            let name = name.clone();
-            gui.library.wall = WallState { of: Some(name), ..WallState::default() };
-        }
         albums::draw(frame, gui, content);
         return;
     }
