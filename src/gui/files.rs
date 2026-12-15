@@ -160,7 +160,8 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 /// on view, the empty words; else the rows on view.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
-    use egui_view::{Body, Controls, FilesView, Head, Rows};
+    use super::browse::egui_view::{Body, Controls, Rows};
+    use egui_view::{FilesView, Head};
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
     }
@@ -170,15 +171,18 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         filter: &pane.filter,
         live: gui.app.filtering && gui.browse_room(),
         verbs: pane.has_tracks(),
+        switch: None,
         // A modal holds the keys, and what the input method composes is its.
         composition: if gui.modal_open() { "" } else { gui.ui.composition() },
     };
     let files = &gui.app.files;
     let body = match slot.window {
         _ if files.loading => Body::Listing,
-        None => Body::Empty,
+        None => Body::Empty(t!("gui.files.empty")),
         Some((first, visible)) => Body::Rows(Rows {
+            list: List::Files,
             entries: &files.entries,
+            skip: 0,
             first,
             visible,
             cursor: gui.files_view.shown(files.state.selected()),

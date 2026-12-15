@@ -20,6 +20,9 @@
 
 mod albums;
 mod bar;
+// What the browse rooms drawn by egui in the Library's frame share.
+#[cfg(feature = "window")]
+mod browse;
 // The top strip, the bar and their popups drawn by egui in the window, and
 // the host of the Library's frame (middle).
 #[cfg(feature = "window")]
@@ -596,9 +599,10 @@ pub(crate) struct Faces {
     pub bar: bool,
     pub quick: bool,
     pub middle: bool,
-    /// The room up has an egui face of its own inside the frame (Files on
-    /// the session's own server, src/gui/files.rs): the cells mark its slot
-    /// and draw nothing there. Never without `middle`.
+    /// The room up has an egui face of its own inside the frame where it is
+    /// one that has (Files, src/gui/files.rs, and the six list rooms at
+    /// their lists, src/gui/library.rs, on the session's own server): the
+    /// cells mark its slot and draw nothing there. Never without `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
     /// The scrim over the whole window, strip and bar included, while a
@@ -1473,17 +1477,23 @@ impl Gui {
                 self.pend(effects);
             }
             Act::PaneRow(list, i, verb) => {
-                let before = self.files_place();
+                let (folder, drill) = (self.files_place(), self.library_place());
                 self.aim(list, i);
                 match verb {
                     RowVerb::Open => {
                         self.forward_capturing(Action::Activate);
                         // A drill or a climb by the pointer shuts the
-                        // filter's prompt, typed against the folder left
-                        // (browser-top-bar clause 24; Q-S2-5): by keys Enter
-                        // is the prompt's own first. A track plays and
-                        // leaves it be.
-                        if list == List::Files && self.files_place() != before {
+                        // filter's prompt, typed against the folder or the
+                        // list left (browser-top-bar clause 24; Q-S2-5,
+                        // Q-S4-1): by keys Enter is the prompt's own first.
+                        // A track plays and leaves it be, and so does every
+                        // row of a playlist or an album.
+                        let moved = match list {
+                            List::Files => self.files_place() != folder,
+                            List::Library => self.library_place() != drill,
+                            _ => false,
+                        };
+                        if moved {
                             self.app.filtering = false;
                         }
                     }
@@ -1951,9 +1961,9 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             {
                 draw_capture_banner(frame, gui, Rect { y: content.y - 1, height: 1, ..content }, text);
             }
-            // Files on the session's own server has an egui face inside the
-            // frame. Its slot stands where its cells would draw: it windows
-            // the list as their draw does, and draws and registers nothing.
+            // A room with an egui face of its own inside the frame has its
+            // slot where its cells would draw: it windows the list as their
+            // draw does, and draws and registers nothing.
             #[cfg(feature = "window")]
             let egui_room = gui.faces.middle && middle::room_is_egui(gui);
             #[cfg(not(feature = "window"))]
@@ -4256,6 +4266,12 @@ impl Gui {
     /// and after.
     fn files_place(&self) -> (String, usize) {
         (self.app.path.clone(), self.app.files.trail.len())
+    }
+
+    /// Where the Library's drill stands, as [`Gui::files_place`] says it of
+    /// Files: the node on screen and how deep the trail to it runs.
+    fn library_place(&self) -> (crate::tui::worker::LibraryNode, usize) {
+        (self.app.library_stack.here().clone(), self.app.library.trail.len())
     }
 
     /// Whether the active room wears the browse bar at all.

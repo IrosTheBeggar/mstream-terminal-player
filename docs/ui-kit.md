@@ -444,12 +444,13 @@ brighter one under the pointer, a magnifier and a clear inside it where
 it has them, the input method's words underlined before a steady caret
 in the accent, the line windowed to the caret. `field_box` is that look
 at the pages' size with a press of its own (the admin rooms, the MP3
-tab, the setup window); Files' filter draws the look alone and is sensed
-through the Library frame's gate (docs/ux-contracts/library-shell.md,
-clause 14). So does the track sheet picker's New playlist field
-(2026-12-09, clause 24 there): the look at 14 points, its words by their
-capitals level with its Create button's beside it, taking no press of
-its own.
+tab, the setup window); the filter of Files and of the list rooms, one
+field in both (`gui::browse::egui_view`, 2026-12-15), draws the look alone
+and is sensed through the Library frame's gate
+(docs/ux-contracts/library-shell.md, clauses 14 and 31). So does the
+track sheet picker's New playlist field (2026-12-09, clause 24 there): the
+look at 14 points, its words by their capitals level with its Create
+button's beside it, taking no press of its own.
 
 **A settings room's rows: one row per setting, one sheet behind each**
 (the Auto DJ room, from the canvas "Auto DJ Panel · GUI", 2026-11-10, and
@@ -633,6 +634,31 @@ YouTube Files window's subfolders, `(•) Right here   ( ) Album …` — in
 the sheet its `Saves here` row opens, two to a row; add-from-youtube
 clause 32 and its 2026-11-09 log — wear the Radio group's ACCENT `(•)`,
 a layout's dot, not the side-by-side OK.)
+**On a line of fields and text buttons in the desktop window** one of a
+few is the Studio kit's `LowSwitch` (`window/studio.rs`, 2026-12-15): 24
+points tall, the words side by side as they are written, 12.5 points in
+the body face, in a strong-edged hairline on the panel's fill with a
+hairline between two. The one chosen is raised, with a 2-point ACCENT rule
+at its foot and its word ACCENT; the others are DIM, raised with the word
+TEXT under the pointer. No word changes its weight, so nothing in it
+moves. Its face says how much room each word has either side. The pages'
+`segmented` is its taller kin, in capitals. Genres' Tags · Generated ·
+Both wear it (docs/ux-contracts/library-shell.md clause 31), which are
+toggle words in the cells, the kind on screen OK.
+
+### Letter strip
+`#` and A to Z over an alphabetical list of 25 rows or more
+(`STRIP_MIN_ROWS`), `letter_strip` in cells: one row, a letter every other
+cell, or every cell where the room is short of that. A letter some row
+starts with is TEXT, the others DIM, BRIGHT + BOLD under the pointer. Every
+letter is live: a press goes to the first row under it, or under the
+nearest letter that has some (`snap_bucket`), and its tooltip names the
+letter it lands on. A pointer's tool: it seats the cursor without lighting
+it, and no key works it (docs/ux-contracts/library-rooms.md clauses 10–13).
+In the desktop window the Studio kit's `letters` (`window/studio.rs`,
+2026-12-15) draws it on a line of 20 points: 27 targets side by side over
+the width it is given, 12 to 20 points each, raised under the pointer with
+the letter in the semibold.
 
 ### List cursor
 **Selection is the KEYBOARD cursor, nothing more** — in every list of
@@ -666,7 +692,8 @@ row nobody can see. Nor does a drill or a climb leave a held cursor off
 screen: in Files, back by `◂`, h or Backspace brings the row it came
 through into view, and Enter into a folder the held cursor, as the
 library rooms' Back does (2026-12-08; before, both kept the old scroll,
-and Enter, `a`, `N` or `P` could act on a row out of view).
+and Enter, `a`, `N` or `P` could act on a row out of view), and as Enter
+into a genre does since 2026-12-15, which kept the genres' scroll.
 Keyboard-selected row: bg ACCENT fg ON-ACCENT; hover only brightens. The
 tips line, when it is on, names how to pick the cursor up while it is
 stowed and the row verbs only once it is up. `ListView { scroll, reveal,
@@ -676,11 +703,12 @@ viewport's reveal keeps using the real cursor, so a click's drill still
 scrolls the new listing to its top. In the desktop window the kit's
 `ModelRows` (`window/studio.rs`) draws the cursor from the same
 `ListView::shown`, over the window the model keeps; it never scrolls by
-itself (Files' rows, 2026-12-08). A face that takes its presses another
-way draws a row's look alone, `list_row_look` (2026-12-09): the
-keyboard's cursor the raised fill and the accent's ring, else the
-raised fill under the pointer — the track sheet's rows and the picker's
-names, and the kit's own list rows through it.
+itself (Files' rows, 2026-12-08, and the list rooms', 2026-12-15). A face
+that takes its presses another way draws a row's look alone,
+`list_row_look` (2026-12-09): the keyboard's cursor the raised fill and
+the accent's ring, else the raised fill under the pointer — the track
+sheet's rows and the picker's names, and the kit's own list rows through
+it.
 
 ### Table
 ratatui's `Table`: header row fg DarkGray UPPERCASE over a single `─`

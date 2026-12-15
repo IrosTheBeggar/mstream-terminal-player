@@ -50,7 +50,7 @@ use rust_i18n::t;
 use super::{PANEL_W, ROW_H, TOP, Window, empty};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{self, Gate, Icon, Pal, body, mono, strong};
-use crate::gui::{Act, List, bar, cover, dj, files};
+use crate::gui::{Act, List, bar, browse, cover, dj};
 use crate::tui::app::Queued;
 use crate::tui::art::Art;
 
@@ -404,7 +404,7 @@ impl Pen<'_> {
     /// length, and where it still would, it is left out whole (D9).
     fn head(&mut self) {
         let (ui, pal, head) = (self.ui, self.cx.pal, self.at.head);
-        let line_one = Rangef::new(head.min.y, head.min.y + files::egui_view::LINE_ONE);
+        let line_one = Rangef::new(head.min.y, head.min.y + browse::egui_view::LINE_ONE);
         let baseline = studio::caps_mid(ui, line_one, &body(ROOM_WORDS)) + studio::centred_baseline(ui, ROOM_WORDS);
         let mid = baseline - studio::centred_baseline(ui, CLEAR_SIZE);
         let title = studio::small_caps(ui, pos2(head.min.x, mid), &t!("gui.queue.title"), pal.dim, head.width(), Align2::LEFT_CENTER);

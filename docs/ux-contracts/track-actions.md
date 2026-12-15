@@ -82,13 +82,16 @@ drags it; `clear` empties the queue and ends playback.
    this surface has no tap behaviour, so the sheet's verb is the row's
    verb. Logged below.
 
-   *This surface, in the desktop window:* Files' rows (library-shell.md
-   clause 15) show a track's four verbs of entry point 1 as 20-point
-   icons in the length's place, under the pointer, each with its tooltip
-   in words, and a right press anywhere on a track's row, its verbs
-   included, opens the sheet. A verb's press acts on the track that was on
-   screen as it came down, or on nothing where the listing has changed
-   since. The other rooms' rows stay the cells'.
+   *This surface, in the desktop window:* the rows of Files and of the
+   list rooms on the session's own server — Recent, Rated, Last played,
+   Most played and a genre's songs (library-shell.md clauses 15 and 33) —
+   show a track's four verbs of entry point 1 as 20-point icons in the
+   length's place, under the pointer, each with its tooltip in words, and
+   a right press anywhere on a track's row, its verbs included, opens the
+   sheet. A verb's press acts on the track that was on screen as it came
+   down, or on nothing where the listing has changed since. An artist's
+   row and a genre's have no verb and no sheet. The other rooms' rows stay
+   the cells'.
 7. **Add to playlist is offered for a track on the user's own server
    only** — a peer's path would store what the parent cannot resolve, and
    the routes are off the allowlist. The picker (clause 12) belongs to the
@@ -549,3 +552,10 @@ while the queue has focus and stop when a browse click takes it back;
     window and the cells' frame hold different counts of facts, as in
     Peer recs, where egui's is held under the band's row; and the cover,
     which only the egui sheet asks for.
+- **2026-12-15 — The list rooms' rows drawn by egui in the window** (entry
+  point 1, clauses 5–6; library-shell.md clauses 33 and 35). A song's row
+  in Recent, Rated, the play lists and a genre is Files' own there: the
+  four verbs under the pointer, the sheet on a right press, and the same
+  tooltips, each on the room's own entry. A press is lost, never
+  misapplied, where the list changed under it: a genre opened, a letter
+  typed into the filter, another room.

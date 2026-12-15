@@ -34,6 +34,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::panel::STRONG;
 use crate::kit::theme::th;
+use crate::kit::{STRIP_BUCKETS, bucket_glyph, snap_bucket};
 
 /// The desk's corners: square, softened by a point or two.
 const RADIUS: u8 = 3;
@@ -5211,7 +5212,7 @@ pub(crate) struct Gate<'a> {
     under: Option<Pos2>,
     /// A button is held down, whatever took its press.
     held: bool,
-    /// A control came up under the pointer in this pass.
+    /// A control came up, or moved, under the pointer in this pass.
     fresh: Cell<bool>,
 }
 
@@ -5238,15 +5239,20 @@ impl<'a> Gate<'a> {
         if !self.live.iter().any(|live| live.intersect(rect).is_positive()) {
             return None;
         }
-        if self.under.is_some_and(|at| within(rect, at)) && ui.ctx().read_response(id).is_none() {
+        // By the box the last pass laid it out in, not the part of it inside
+        // the clip: one whose box runs on past the clip, under the pointer
+        // there, stands still, and would be owed a pass for ever.
+        let stood_there = |at: Pos2| ui.ctx().read_response(id).is_some_and(|last| within(last.rect, at));
+        if self.under.is_some_and(|at| within(rect, at) && !stood_there(at)) {
             self.fresh.set(true);
         }
         Some(ui.interact(rect, id, Sense::click()))
     }
 
-    /// Whether a control came up under the pointer in this pass: a verb of
-    /// the row the pointer came onto, a control that was not live before.
-    /// egui lights only what its last pass laid out, so the host owes the
+    /// Whether a control came up under the pointer in this pass, or moved
+    /// there: a verb of the row the pointer came onto, a control that was not
+    /// live before, a row a line lower than it stood. egui lights only what
+    /// its last pass laid out, and where it stood then, so the host owes the
     /// next at once: else it would stay dim, its tooltip's dwell not begun,
     /// until something else drew.
     pub(crate) fn fresh(&self) -> bool {
@@ -5609,10 +5615,12 @@ impl ModelRows<'_> {
             }
             // egui hovers a verb alone, not the row under it: lit by the gate
             // alone, a row would drop its verbs in the very pass that presses
-            // one, and the press would be nobody's.
+            // one, and the press would be nobody's. Where the rows have moved
+            // since, the verb's old box lights no row the pointer is not on.
+            let here = gate.under.is_some_and(|at| within(rect, at));
             let on_verb = (0..self.verbs).any(|j| {
                 let stood = ui.ctx().read_response(verb_id(self.id, k, j));
-                gate.hot(stood.as_ref()) || gate.took(ui, stood.as_ref()).is_some()
+                (here && gate.hot(stood.as_ref())) || gate.took(ui, stood.as_ref()).is_some()
             });
             let look = RowLook {
                 rect,
@@ -5634,6 +5642,165 @@ impl ModelRows<'_> {
         }
         ui.ctx().data_mut(|d| d.insert_temp::<Drawn>(memory, (pass, drawn)));
         shown.thumb = live_thumb(ui, self.id.with("thumb"), self.track(), self.len, self.visible, self.first, gate, pal);
+        shown
+    }
+}
+
+// ── The list rooms' pieces: a letter strip and a low switch ───────────────
+//
+// What the Library's list rooms drawn by egui need that no face before them
+// did: the letters that jump an alphabetical list, and a choice of one of a
+// few on a 24-point line, where the kit's [`segmented`] is 30 tall in
+// capitals. Both answer the pointer through a [`Gate`]. Nothing here knows
+// the Library.
+
+/// What a pass of [`letters`] or of a [`LowSwitch`] gave its face.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct TargetsShown {
+    /// This pass's press, where one of the targets took it, and what it
+    /// lands on: a letter's bucket, a segment's place.
+    pub pressed: Option<(Pos2, usize)>,
+    /// The targets sensed, each with what a press on it lands on, for the
+    /// face's dumps.
+    pub targets: Vec<(Rect, usize)>,
+    /// The tooltip of the one under the pointer.
+    pub tip: Tip,
+}
+
+/// A strip's letters, and a low switch's words.
+const LOW_SIZE: f32 = 12.5;
+/// From one letter of a strip to the next, at the least and at the most
+/// (Artists.dc.html:161; Albums.dc.html:82).
+const LETTER_LEAST: f32 = 12.0;
+const LETTER_MOST: f32 = 20.0;
+
+/// The letter strip of an alphabetical list on `strip`, the kit's `#` and A to
+/// Z (`kit::letter_strip`): 27 targets side by side from its left, as tall
+/// as it, each a 27th of its width and no less than 12 points nor more than
+/// 20. A letter some row starts with (`present`, `kit::letter_index`'s)
+/// stands in the text colour, any other dim, and a target still: it lands on
+/// the nearest one present, the one before it first (`kit::snap_bucket`).
+/// Under the pointer a letter is raised, in the text colour's semibold, with
+/// the hand, and after the dwell its tooltip names the letter it lands on.
+/// With no row at all no letter lands anywhere: each stands dim, sensed by
+/// nothing.
+pub(crate) fn letters(
+    ui: &Ui,
+    gate: &Gate,
+    id: Id,
+    strip: Rect,
+    present: &[bool; STRIP_BUCKETS],
+    since_key: Option<std::time::Duration>,
+    pal: &Pal,
+) -> TargetsShown {
+    let pitch = (strip.width() / STRIP_BUCKETS as f32).clamp(LETTER_LEAST, LETTER_MOST);
+    let left = |bucket: usize| strip.min.x + bucket as f32 * pitch;
+    let mid = caps_mid(ui, strip.y_range(), &body(LOW_SIZE));
+    let mut shown = TargetsShown::default();
+    for (bucket, &there) in present.iter().enumerate() {
+        let rect = Rect::from_x_y_ranges(left(bucket)..=left(bucket + 1), strip.y_range());
+        let lands = snap_bucket(present, bucket);
+        let sensed = lands.and_then(|lands| Some((gate.sense(ui, rect, id.with(bucket))?, lands)));
+        let hot = gate.hot(sensed.as_ref().map(|(response, _)| response));
+        if hot {
+            raised_box(ui, rect, pal);
+        }
+        let font = if hot { strong(LOW_SIZE) } else { body(LOW_SIZE) };
+        let ink = if hot || there { pal.text } else { pal.dim };
+        // In a room of two targets: a wide face's W, centred, is never cut.
+        text(ui, pos2(rect.center().x, mid), &bucket_glyph(bucket).to_string(), font, ink, 2.0 * pitch, Align2::CENTER_CENTER);
+        let Some((response, lands)) = sensed else { continue };
+        shown.targets.push((rect, lands));
+        if let Some(at) = gate.took(ui, Some(&response)) {
+            shown.pressed = Some((at, lands));
+        }
+        if hot {
+            shown.tip = tip_under(&response, &rust_i18n::t!("gui.lib.jump_tip", letter = bucket_glyph(lands)), since_key, pal);
+        }
+    }
+    shown
+}
+
+/// How tall a [`LowSwitch`] stands; how far in its segments start, inside
+/// its hairline and a point of its ground; and how wide the rule between two
+/// of them is (Lists.dc.html:159-165).
+const LOW_SWITCH_H: f32 = 24.0;
+const LOW_IN: f32 = 2.0;
+const LOW_RULE: f32 = 1.0;
+
+/// A choice of one of a few on a 24-point line, for a line of fields and text
+/// buttons: the words in the body face as they are written, each in a
+/// segment of its own, hairline rules between them and the strong edge
+/// round them all. The one chosen is marked as [`Seg::Marked`] marks it:
+/// raised, an accent rule at its foot, its word in the accent. The others
+/// are dim, raised with the word in the text colour under the pointer. Every
+/// word is set in the regular however it stands, so nothing in it ever moves.
+pub(crate) struct LowSwitch<'a> {
+    pub labels: &'a [String],
+    pub chosen: usize,
+    /// The room either side of each word, the face's to choose by the room
+    /// its line has.
+    pub pad: f32,
+    /// Every segment's tooltip, worded whole: it names no key.
+    pub tip: &'a str,
+}
+
+impl LowSwitch<'_> {
+    /// How wide it stands: its words and the room either side of each, the
+    /// rules between them, its edge and the point inside that.
+    pub(crate) fn width(&self, ui: &Ui) -> f32 {
+        let segments: f32 = self.labels.iter().map(|label| self.segment(ui, label)).sum();
+        segments + LOW_RULE * self.labels.len().saturating_sub(1) as f32 + 2.0 * LOW_IN
+    }
+
+    /// How wide the segment of `label` stands.
+    fn segment(&self, ui: &Ui, label: &str) -> f32 {
+        width_of(ui, label, body(LOW_SIZE)) + 2.0 * self.pad
+    }
+
+    /// The switch with its right end's middle at `at`. Each segment senses
+    /// through `gate`, with the hand and the tooltip, the chosen one too,
+    /// which keeps its look under the pointer; a press on any of them is
+    /// told, the chosen one's as the others'.
+    pub(crate) fn show(&self, ui: &Ui, gate: &Gate, id: Id, at: Pos2, since_key: Option<std::time::Duration>, pal: &Pal) -> TargetsShown {
+        let outer = Rect::from_min_max(pos2(at.x - self.width(ui), at.y - LOW_SWITCH_H / 2.0), pos2(at.x, at.y + LOW_SWITCH_H / 2.0));
+        let row = Rangef::new(outer.min.y + LOW_IN, outer.max.y - LOW_IN);
+        let mid = caps_mid(ui, row, &body(LOW_SIZE));
+        ui.painter().rect_filled(outer, square(), pal.panel);
+        let mut shown = TargetsShown::default();
+        let mut x = outer.min.x + LOW_IN;
+        for (place, label) in self.labels.iter().enumerate() {
+            if place > 0 {
+                ui.painter().rect_filled(Rect::from_x_y_ranges(x..=x + LOW_RULE, row), 0.0, pal.edge_strong);
+                x += LOW_RULE;
+            }
+            let rect = Rect::from_x_y_ranges(x..=x + self.segment(ui, label), row);
+            x = rect.max.x;
+            let response = gate.sense(ui, rect, id.with(place));
+            let hot = gate.hot(response.as_ref());
+            let chosen = place == self.chosen;
+            if chosen || hot {
+                raised_row(ui, rect, pal);
+            }
+            if chosen {
+                ui.painter().rect_filled(rect.with_min_y(rect.max.y - MARK_RULE), 0.0, pal.accent);
+            }
+            let ink = match (chosen, hot) {
+                (true, _) => pal.accent,
+                (false, true) => pal.text,
+                (false, false) => pal.dim,
+            };
+            text(ui, pos2(rect.center().x, mid), label, body(LOW_SIZE), ink, rect.width(), Align2::CENTER_CENTER);
+            let Some(response) = response else { continue };
+            shown.targets.push((rect, place));
+            if let Some(at) = gate.took(ui, Some(&response)) {
+                shown.pressed = Some((at, place));
+            }
+            if hot {
+                shown.tip = tip_under(&response, self.tip, since_key, pal);
+            }
+        }
+        ui.painter().rect_stroke(outer, square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
         shown
     }
 }
@@ -9270,6 +9437,39 @@ mod frame_pieces {
         }
     }
 
+    /// A gate says when a control moved under a still pointer, as when one came
+    /// up there: in the pass that moved it and no other, though the control was
+    /// laid out in the pass before, elsewhere; and never again for one whose box
+    /// runs on past its part's clip, which stands still.
+    #[test]
+    fn a_gate_says_when_a_control_moved_under_the_pointer() {
+        let mut rig = Rig::new();
+        let live = [Rect::from_min_max(Pos2::ZERO, SCREEN.to_pos2())];
+        let (top, clip, fresh) = (Cell::new(20.0), Cell::new(false), Cell::new(false));
+        let mut run = |ui: &mut Ui| {
+            if clip.get() {
+                ui.set_clip_rect(Rect::from_min_max(Pos2::ZERO, pos2(SCREEN.x, 45.0)));
+            }
+            let gate = Gate::of(ui, &live, true);
+            let _ = gate.sense(ui, Rect::from_min_size(pos2(40.0, top.get()), vec2(60.0, 20.0)), Id::new("probe-moved"));
+            fresh.set(gate.fresh());
+        };
+        let _ = rig.pass(vec![moved(pos2(55.0, 50.0))], &mut run);
+        let _ = rig.pass(Vec::new(), &mut run);
+        assert!(!fresh.get(), "over the pointer, still");
+        for clipped in [false, true] {
+            clip.set(clipped);
+            top.set(40.0);
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(fresh.get(), "it moved under the pointer, clipped {clipped}");
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(!fresh.get(), "there since, clipped {clipped}");
+            top.set(20.0);
+            let _ = rig.pass(Vec::new(), &mut run);
+            assert!(!fresh.get(), "it moved away, clipped {clipped}");
+        }
+    }
+
     /// A right press is a rect's where it came down on a live point of it,
     /// whatever control egui gave it, and once: not on a dead point of it,
     /// nor where egui runs the pass again; a primary press is none of it,
@@ -10837,6 +11037,221 @@ mod frame_pieces {
                 assert!(now.shapes == was.shapes, "{what}, hot {hot}: as it was drawn: {:?} for {:?}", now.shapes, was.shapes);
                 assert_eq!((on, hand_in(&now), hand_in(&was)), (target.get(), hot, hot), "{what}, hot {hot}: its target and its hand");
             }
+        }
+    }
+
+    /// The words of the tooltip standing in `tip`: what is painted clipped to
+    /// its box.
+    fn tip_in(out: &egui::FullOutput, tip: &Tip) -> Option<String> {
+        let tip = tip.shown?;
+        out.shapes.iter().find_map(|c| match &c.shape {
+            Shape::Text(t) if c.clip_rect == tip => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+    }
+
+    /// The rects a pass filled in `color`, in order.
+    fn filled(out: &egui::FullOutput, color: Color32) -> Vec<(Rect, CornerRadius)> {
+        let in_color = |c: &egui::epaint::ClippedShape| match &c.shape {
+            Shape::Rect(r) if r.fill == color => Some((r.rect, r.corner_radius)),
+            _ => None,
+        };
+        out.shapes.iter().filter_map(in_color).collect()
+    }
+
+    /// A letter strip's 27 targets stand side by side from its left, as tall
+    /// as it, each a 27th of it: 13.6 points in the 376-point room the queue
+    /// leaves, 20 and no more in a wide one, 12 at the least. A letter some
+    /// row starts with is in the text colour, any other dim, each about its
+    /// target's middle. Under the pointer one is raised, in the text
+    /// colour's semibold, with the hand, the others as they were. A press on
+    /// a dim letter lands on the nearest one present, the one before it
+    /// first, and after the dwell its tooltip names that one, with no key.
+    /// With no row at all, and off the live cells, a letter stands at rest
+    /// and takes nothing. Told by the letter alone, a press on Q would go
+    /// nowhere, and its tooltip would say otherwise.
+    #[test]
+    fn a_letter_strip_spans_its_line_and_a_dim_letter_lands_on_the_nearest_present() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let of = |letter: &str| crate::kit::letter_bucket(letter);
+        // The Artists board's: no artist under Q, X or Y.
+        let mut some = [true; STRIP_BUCKETS];
+        for letter in ["Q", "X", "Y"] {
+            some[of(letter)] = false;
+        }
+        let all = Rect::from_min_size(Pos2::ZERO, vec2(2000.0, SCREEN.y));
+        let (present, room, live) = (Cell::new(some), Cell::new(376.0), Cell::new(all));
+        let got = RefCell::new(TargetsShown::default());
+        // The room's line from 8 in, short of its right by 8, as a room lays
+        // the strip.
+        let mut run = |ui: &mut Ui| {
+            let live = [live.get()];
+            let gate = Gate::of(ui, &live, true);
+            let strip = Rect::from_min_size(pos2(8.0, 40.0), vec2(room.get() - 8.0, 20.0));
+            got.replace(letters(ui, &gate, Id::new("probe-letters"), strip, &present.get(), None, &pal));
+        };
+        let away = pos2(390.0, 190.0);
+        for (w, pitch) in [(1000.0, 20.0), (540.0, 532.0 / 27.0), (200.0, 12.0), (376.0, 368.0 / 27.0)] {
+            room.set(w);
+            let _ = rig.pass(vec![moved(away)], &mut run);
+            let targets = got.borrow().targets.clone();
+            assert_eq!(targets.len(), STRIP_BUCKETS, "{w} wide: every letter is a target");
+            for (k, (rect, _)) in targets.iter().enumerate() {
+                let want = Rect::from_min_size(pos2(8.0 + k as f32 * pitch, 40.0), vec2(pitch, 20.0));
+                assert!((rect.min - want.min).length() < 1e-2 && (rect.max - want.max).length() < 1e-2, "{w} wide, {k}: {rect:?} for {want:?}");
+            }
+        }
+
+        // At rest in the queue's room.
+        let rest = rig.pass(Vec::new(), &mut run);
+        let boxes: Vec<Rect> = got.borrow().targets.iter().map(|(rect, _)| *rect).collect();
+        let glyph = |bucket: usize| crate::kit::bucket_glyph(bucket).to_string();
+        for bucket in 0..STRIP_BUCKETS {
+            let (drawn, font, ink) = words_in(&rest, &glyph(bucket));
+            assert_eq!((font, ink), (body(12.5), if some[bucket] { pal.text } else { pal.dim }), "{}", glyph(bucket));
+            assert!((drawn.center().x - boxes[bucket].center().x).abs() < 0.6, "{} about its middle: {drawn:?}", glyph(bucket));
+        }
+        assert!(filled(&rest, pal.raised).is_empty() && !hand_in(&rest), "nothing raised, no hand");
+
+        // Under the pointer, then after the dwell.
+        let (q, lands) = (of("Q"), of("P"));
+        let on_q = boxes[q].center();
+        let out = rig.pass(vec![moved(on_q)], &mut run);
+        assert_eq!(filled(&out, pal.raised), [(boxes[q], CornerRadius::same(3))], "its target raised, alone");
+        let (_, font, ink) = words_in(&out, "Q");
+        assert_eq!((font, ink, hand_in(&out)), (strong(12.5), pal.text, true), "the text colour's semibold, with the hand");
+        for bucket in (0..STRIP_BUCKETS).filter(|bucket| *bucket != q) {
+            assert_eq!(words_in(&out, &glyph(bucket)), words_in(&rest, &glyph(bucket)), "{} as it was", glyph(bucket));
+        }
+        assert_eq!(got.borrow().tip.shown, None, "no tooltip before the dwell");
+        rig.time += crate::kit::TIP_DELAY.as_secs_f64();
+        let out = rig.pass(Vec::new(), &mut run);
+        assert_eq!(tip_in(&out, &got.borrow().tip).as_deref(), Some("Jump to P"), "where a press on Q lands, and no key");
+        assert_eq!(got.borrow().targets[q], (boxes[q], lands), "as the dumps are told");
+
+        // A press lands on the nearest present, the one before it first.
+        for (letter, lands) in [("Q", "P"), ("X", "W"), ("Y", "Z"), ("A", "A"), ("#", "#")] {
+            let at = boxes[of(letter)].center();
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+            assert_eq!(got.borrow().pressed, Some((at, of(lands))), "a press on {letter}");
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert_eq!(got.borrow().pressed, None, "{letter}: once, on the press");
+        }
+
+        // Off the live cells, and with no row at all.
+        let half = Rect::from_min_max(Pos2::ZERO, pos2(boxes[q].min.x, SCREEN.y));
+        for (cells, rows, left, what) in [(half, some, q, "off the live cells"), (all, [false; STRIP_BUCKETS], 0, "with no row")] {
+            live.set(cells);
+            present.set(rows);
+            let _ = rig.pass(vec![moved(on_q)], &mut run);
+            rig.time += 1.0;
+            let out = rig.pass(vec![button(on_q, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(on_q, Primary, false)], &mut run);
+            let shown = got.borrow().clone();
+            assert_eq!((shown.pressed, shown.targets.len(), shown.tip), (None, left, Tip::default()), "{what}: no press and no tooltip");
+            let (_, font, ink) = words_in(&out, "Q");
+            assert_eq!((font, ink, hand_in(&out)), (body(12.5), pal.dim, false), "{what}: at rest");
+            assert!(filled(&out, pal.raised).is_empty(), "{what}: nothing raised");
+        }
+    }
+
+    /// The low switch stands 24 points tall, ending where it is asked to: its
+    /// words in the body face, the room asked for either side of each, a
+    /// point-wide rule between two, and two points round them all, the
+    /// outer one its edge; as wide as [`LowSwitch::width`] says, at either
+    /// room. The one chosen is raised over an accent rule at its foot, its
+    /// word in the accent, under the pointer too; the others are dim, and
+    /// raised with the word in the text colour there. Nothing moves as they
+    /// light: every word keeps its face. The hand and the tooltip are on all
+    /// of them, and so is the press, the chosen one's as the cells' is. Off
+    /// the live cells it stands at rest and takes nothing. With the lit word
+    /// in the semibold, as a text button's is, the line beside it would
+    /// shift under the pointer.
+    #[test]
+    fn a_low_switch_marks_its_choice_and_moves_nothing_under_the_pointer() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let labels = ["Tags", "Generated", "Both"].map(String::from);
+        let (end, pad, dead) = (pos2(380.0, 60.0), Cell::new(10.0), Cell::new(false));
+        let all = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        // What it said of its width, and its words'.
+        let measured = Cell::new((0.0, 0.0));
+        let got = RefCell::new(TargetsShown::default());
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, if dead.get() { &[] } else { &all }, true);
+            let switch = LowSwitch { labels: &labels, chosen: 0, pad: pad.get(), tip: "Genre source" };
+            measured.set((switch.width(ui), labels.iter().map(|label| width_of(ui, label, body(12.5))).sum()));
+            got.replace(switch.show(ui, &gate, Id::new("probe-switch"), end, None, &pal));
+        };
+        let away = pos2(20.0, 190.0);
+        for room in [6.0, 10.0] {
+            pad.set(room);
+            let rest = rig.pass(vec![moved(away)], &mut run);
+            let (w, words) = measured.get();
+            assert!((w - (words + 6.0 * room + 2.0 + 4.0)).abs() < 0.01, "{room}: the words, six rooms, two rules, two points at each end: {w}");
+            let outer = Rect::from_min_max(pos2(end.x - w, 48.0), pos2(end.x, 72.0));
+            assert_eq!(filled(&rest, pal.panel), [(outer, CornerRadius::same(3))], "{room}: its ground, 24 tall");
+            let edges = rest.shapes.iter().filter_map(|c| match &c.shape {
+                Shape::Rect(r) if !r.stroke.is_empty() => Some((r.rect, r.stroke)),
+                _ => None,
+            });
+            assert_eq!(edges.collect::<Vec<_>>(), [(outer, Stroke::new(1.0, pal.edge_strong))], "{room}: the strong edge round it");
+            let shown = got.borrow().clone();
+            let boxes: Vec<Rect> = shown.targets.iter().map(|(rect, _)| *rect).collect();
+            assert_eq!(shown.targets.iter().map(|(_, place)| *place).collect::<Vec<_>>(), [0, 1, 2], "{room}: a press on each is its own");
+            assert!(boxes.iter().all(|rect| rect.y_range() == Rangef::new(50.0, 70.0)), "{room}: 20 tall: {boxes:?}");
+            assert!((boxes[0].min.x - outer.min.x - 2.0).abs() < 0.01 && (boxes[2].max.x - outer.max.x + 2.0).abs() < 0.01, "{room}: 2 in: {boxes:?}");
+            let rules: Vec<Rect> = filled(&rest, pal.edge_strong).into_iter().map(|(rect, _)| rect).collect();
+            let between = |k: usize| Rect::from_x_y_ranges(boxes[k].max.x..=boxes[k + 1].min.x, boxes[k].y_range());
+            assert!(same_box(rules[0], between(0)) && same_box(rules[1], between(1)) && rules.len() == 2, "{room}: a rule between two: {rules:?}");
+            assert!(rules.iter().all(|rule| (rule.width() - 1.0).abs() < 0.01), "{room}: a point wide: {rules:?}");
+
+            // Its marks, at rest and with the pointer on each.
+            let looks = |out: &egui::FullOutput| labels.each_ref().map(|label| words_in(out, label));
+            let at_rest = looks(&rest);
+            for (place, (drawn, font, ink)) in at_rest.iter().enumerate() {
+                assert_eq!((font, *ink), (&body(12.5), if place == 0 { pal.accent } else { pal.dim }), "{room}, {place}");
+                assert!((drawn.center().x - boxes[place].center().x).abs() < 0.6, "{room}, {place}: about its middle: {drawn:?}");
+            }
+            assert_eq!(filled(&rest, pal.raised), [(boxes[0], CornerRadius::same(2))], "{room}: the chosen one raised");
+            let foot = boxes[0].with_min_y(68.0);
+            assert_eq!(filled(&rest, pal.accent), [(foot, CornerRadius::ZERO)], "{room}: over an accent rule at its foot");
+            assert!(!hand_in(&rest), "{room}: no hand");
+            for (place, rect) in boxes.iter().enumerate() {
+                let at = rect.center();
+                let out = rig.pass(vec![moved(at)], &mut run);
+                assert!(hand_in(&out), "{room}, {place}: the hand");
+                if place == 0 {
+                    assert!(out.shapes == rest.shapes, "{room}: the chosen one keeps its look under the pointer");
+                } else {
+                    let raised: Vec<Rect> = filled(&out, pal.raised).into_iter().map(|(rect, _)| rect).collect();
+                    assert_eq!(raised, [boxes[0], *rect], "{room}, {place}: raised under the pointer");
+                    let mut want = at_rest.clone();
+                    want[place].2 = pal.text;
+                    assert_eq!(looks(&out), want, "{room}, {place}: its word in the text colour, and nothing moved");
+                }
+                rig.time += crate::kit::TIP_DELAY.as_secs_f64();
+                let out = rig.pass(Vec::new(), &mut run);
+                assert_eq!(tip_in(&out, &got.borrow().tip).as_deref(), Some("Genre source"), "{room}, {place}: its tooltip");
+                let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+                assert_eq!(got.borrow().pressed, Some((at, place)), "{room}, {place}: its press");
+                let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+                assert_eq!(got.borrow().pressed, None, "{room}, {place}: once");
+            }
+
+            // Off the live cells.
+            let _ = rig.pass(vec![moved(away)], &mut run);
+            dead.set(true);
+            let at = boxes[1].center();
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let out = rig.pass(vec![button(at, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert!(out.shapes == rest.shapes && !hand_in(&out), "{room}: off the live cells, at rest");
+            assert_eq!(*got.borrow(), TargetsShown::default(), "{room}: and it takes nothing");
+            dead.set(false);
         }
     }
 }
