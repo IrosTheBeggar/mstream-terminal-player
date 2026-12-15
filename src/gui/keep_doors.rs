@@ -435,7 +435,8 @@ pub(super) struct HeadPlan {
 impl<'a> Head<'a> {
     /// The album page's line (§4.2): `back` its way back whole ("◂ Albums",
     /// "◂ {artist}"), the name two cells after it, its credit beside it and
-    /// its `year` after that (" · 2019", or nothing), the count at the right.
+    /// its `year` after that (" · 2019", or nothing), the count at the right
+    /// (or nothing, while there is none).
     pub(super) fn album_page(width: u16, back: &str, title: &'a str, credit: Option<&'a str>, year: &str, count: &str, spot: u16) -> Head<'a> {
         let glyph = super::back_glyph();
         Head {

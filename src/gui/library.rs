@@ -268,8 +268,10 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 /// m" while a filter narrows them, and none while it loads with nothing on
 /// screen. A room opened and a genre drilled into empty the pane before the
 /// reply, and "0 items" said the list was empty (Q-S4-1). A mood's re-ask
-/// leaves the old rows standing, and their count with them (clause 34).
-fn count(gui: &Gui) -> Option<String> {
+/// leaves the old rows standing, and their count with them (clause 34). An
+/// album's page, from a wall of these rooms or the Albums room's, counts its
+/// songs by the same rule.
+pub(super) fn count(gui: &Gui) -> Option<String> {
     if gui.app.library.loading && rows_of(&gui.app, at_root(gui)).1.is_empty() {
         return None;
     }
@@ -485,11 +487,11 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     }
 }
 
-/// A filter left only the way out of a genre: `..` survives every filter,
-/// the way back and not a song, so without a word the lone row read as a
-/// list, as a folder's did (browser-top-bar clause 30). Never at a root,
-/// whose `..` is hidden: its list is empty then, and says so.
-fn nothing_matched(gui: &Gui) -> bool {
+/// A filter left only the way out of a genre, or of an album: `..` survives
+/// every filter, the way back and not a song, so without a word the lone row
+/// read as a list, as a folder's did (browser-top-bar clause 30). Never at a
+/// root, whose `..` is hidden: its list is empty then, and says so.
+pub(super) fn nothing_matched(gui: &Gui) -> bool {
     let pane = &gui.app.library;
     !at_root(gui) && !pane.filter.is_empty() && pane.counts().0 == 0 && !pane.entries.is_empty()
 }

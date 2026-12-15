@@ -1002,8 +1002,10 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
         height: content.height.saturating_sub(3),
     };
     // The rows on screen, and their marks asked before the header draws:
-    // the album's own copy state stands on it (keep-a-copy spec §5.0).
-    let window = (len > 1).then(|| {
+    // the album's own copy state stands on it (keep-a-copy spec §5.0). An
+    // album with no song draws none, `..` neither; one whose songs a filter
+    // hides keeps that row.
+    let window = (gui.app.library.counts().1 > 0).then(|| {
         let selected = gui.app.library.state.selected();
         wall(gui).tracks.window(len, selected, list.height as usize)
     });
@@ -1031,8 +1033,8 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
     } else {
         gui.app.album_credit_words().or_else(|| artist.map(str::to_string))
     };
-    let count =
-        super::bar_count(gui, super::discover::plural("gui.files.items", gui.app.library.counts().1 as u64));
+    // None while the songs are on their way, as a genre's.
+    let count = super::library::count(gui).unwrap_or_default();
     // The year its opener knew (the owner's 2026-12-15 call): the card's. A
     // door that knows none leaves it out, as the name-less bucket has none.
     let year = match gui.app.library_stack.here() {
@@ -1123,6 +1125,10 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name:
         Act::ScrollBy(List::AlbumTracks, 1),
         |first| Act::ScrollTo(List::AlbumTracks, first),
     );
+    // A filter that left only the way out says so under it, as in a genre.
+    if super::library::nothing_matched(gui) && list.height > 1 {
+        put(frame, list.x, list.y + 1, &t!("gui.files.empty"), dim());
+    }
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────────
@@ -1898,6 +1904,73 @@ mod tests {
         gui.queue_open = true;
         let rows = draw(&mut gui);
         assert_eq!(cells(&rows[6], 17, 61), format!("{:<40}0:08", "  1  The Long Way Round The Harbour …"));
+    }
+
+    /// While an album's songs are on their way its page counts nothing,
+    /// where it said the album held "0 items", with the filter open over it
+    /// as without. Landed with none it counts them, and says so on the first
+    /// row's line alone: no `..` over the words, the way back being on line
+    /// one, and a filter typed over no song blames no filter. Guards a count
+    /// that calls the album empty before its answer.
+    #[test]
+    fn an_albums_page_counts_nothing_until_its_songs_land() {
+        let _en = english();
+        let mut gui = wall_gui(1);
+        let node = by("Vela");
+        let effects = gui.app.open_library_node(node.clone(), false);
+        gui.pend(effects);
+        assert!(gui.app.library.loading);
+        let room = |gui: &mut Gui| draw(gui).iter().map(|row| cells(row, 17, 97).trim_end().to_string()).collect::<Vec<_>>();
+        let rows = room(&mut gui);
+        assert_eq!(rows[2], "◂ Albums  Cassini — Vela", "no count");
+        assert_eq!(rows[5], t!("busy.listing"));
+        press(&mut gui, KeyCode::Char('f'));
+        press(&mut gui, KeyCode::Char('x'));
+        assert_eq!(room(&mut gui)[2], "◂ Albums  Cassini — Vela", "nor with the filter open: 0 of 0 is no more true");
+        press(&mut gui, KeyCode::Esc);
+
+        let land = |gui: &mut Gui, songs: Vec<Track>| {
+            let (generation, data) = (gui.app.session_gen(), LibraryData::Tracks(songs));
+            let effects = gui.app.apply_event(Event::Library { generation, node: node.clone(), dest: Tab::Library, data });
+            gui.pend(effects);
+        };
+        land(&mut gui, Vec::new());
+        let empty = t!("gui.lib.empty");
+        for filter in ["", "x"] {
+            gui.app.library.apply_filter(filter.into());
+            let rows = room(&mut gui);
+            assert!(rows[2].ends_with(if filter.is_empty() { "0 items" } else { "0 of 0" }), "{}", rows[2]);
+            assert_eq!((rows[5].as_str(), rows[6].as_str()), (&*empty, ""), "the words alone, filter {filter:?}");
+        }
+        land(&mut gui, vec![song("One", "Vela", (None, Some(1)))]);
+        let rows = room(&mut gui);
+        assert!(rows[2].ends_with("1 item"), "landed: {}", rows[2]);
+        assert_eq!((rows[5].as_str(), rows[6].starts_with("  1  One")), ("  ..", true));
+    }
+
+    /// A filter that leaves none of an album's songs leaves its `..`, which
+    /// is drawn and works, with "(nothing here)" on the row under it, as in
+    /// a genre. Guards the page that drew no row at all then, and called a
+    /// full album empty: "Nothing here yet".
+    #[test]
+    fn a_filter_that_matches_no_song_leaves_the_way_out_and_says_nothing_is_here() {
+        let _en = english();
+        let songs = vec![song("Dawn", "Vela", (None, Some(1))), song("Noon", "Vela", (None, Some(2)))];
+        let mut gui = page_gui(by("Vela"), songs);
+        gui.app.library.apply_filter("dusk".into());
+        let rows = draw(&mut gui);
+        let all = rows.join("\n");
+        assert!(rows[2].contains("0 of 2"), "{all}");
+        assert_eq!(cells(&rows[5], 17, 97).trim_end(), "  ..", "{all}");
+        assert_eq!(cells(&rows[6], 17, 97).trim_end(), t!("gui.files.empty"), "{all}");
+        assert!(!all.contains(&*t!("gui.lib.empty")), "the album is not empty: {all}");
+        assert_eq!(gui.ui.hit(Position::new(19, 5)), Some(Act::PaneRow(List::AlbumTracks, 0, RowVerb::Open)));
+        assert_eq!(gui.ui.hit(Position::new(19, 6)), None, "the words take no press");
+        gui.app.library.apply_filter("noon".into());
+        let rows = draw(&mut gui);
+        assert!(cells(&rows[6], 17, 97).starts_with("  2  Noon"), "{}", rows.join("\n"));
+        gui.act(Act::PaneRow(List::AlbumTracks, 0, RowVerb::Open));
+        assert!(drilled_album(&gui).is_none(), "`..` is the way back");
     }
 
     /// A card on an artist's wall says the year alone, and an artist only
