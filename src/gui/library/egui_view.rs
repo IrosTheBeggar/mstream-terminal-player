@@ -210,10 +210,13 @@ fn lit_word(pen: &Pen, word: &str, rect: egui::Rect, hot: bool) {
 /// press, which opens the Filters, and under the pointer all of it is in the
 /// text colour and the semibold, with the hand; the clear is dim, in the
 /// text colour under the pointer, never a fill, and a press on it lets every
-/// mood go. The run's box is measured in the semibold, so the clear stands
-/// still, and so is whether it is too long for the room: then it is cut with
-/// an ellipsis, the clear ends 8 in from the room's right, and the run's
-/// tooltip is all of it. Neither has a tooltip else.
+/// mood go. The run's box is as wide as the run in the semibold, so the clear
+/// stands still, and so is told whether it is too long for the room: then it
+/// is cut with an ellipsis, the clear ends 8 in from the room's right, and
+/// the run's tooltip is all of it. Neither has a tooltip else. Where the two
+/// faces find a script in different fonts the regular may be the wider, and
+/// both go by it: measured by the semibold alone, the run at rest was cut
+/// with room beside it and nothing to say so.
 fn mood_strip(pen: &mut Pen, line: Rangef, run: &[(String, StripPart)]) {
     let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
     let tone = |part: &StripPart| match part {
@@ -224,7 +227,7 @@ fn mood_strip(pen: &mut Pen, line: Rangef, run: &[(String, StripPart)]) {
     let rest: Vec<Run> = run.iter().map(|(words, part)| (words.clone(), body(WORDS), tone(part))).collect();
     let lit: Vec<Run> = run.iter().map(|(words, _)| (words.clone(), strong(WORDS), pal.text)).collect();
     let limit = at.right - IN - CLEAR - CLEAR_GAP - at.left;
-    let whole = studio::runs_width(ui, &lit);
+    let whole = studio::runs_width(ui, &lit).max(studio::runs_width(ui, &rest));
     let cut = whole > limit;
     let rect = egui::Rect::from_x_y_ranges(at.left..=at.left + whole.min(limit), line);
     let response = pen.control(rect, Id::new("library-lists-strip"), Act::Mood(MoodAct::Open { key: false }));

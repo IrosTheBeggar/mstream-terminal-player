@@ -546,6 +546,50 @@ fn the_mood_strip_names_the_moods_and_its_clear_lets_them_go() {
     assert_eq!(tip.replace('\n', " "), whole, "all of it");
 }
 
+/// Where the system's regular sets the run wider than its semibold, the
+/// strip is measured by the regular: a run whole in the semibold but too
+/// long for the room in the regular is cut with its ellipsis, the clear ends
+/// 8 in from the room's right, and the run has its tooltip, all of it. So it
+/// is where the two faces find a script in different fonts, as Japanese with
+/// a Korean face alone does. Guards a strip cut short with nothing to say
+/// so.
+#[test]
+fn a_mood_strip_wider_in_the_regular_is_cut_by_it_and_says_so() {
+    let _en = in_locale("en");
+    // Egui's monospace for the words, and its narrow face for the semibold.
+    let mut fonts = egui::FontDefinitions::empty();
+    for (name, face) in [("wide", epaint_default_fonts::HACK_REGULAR), ("narrow", epaint_default_fonts::UBUNTU_LIGHT)] {
+        fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(face)));
+    }
+    let strong_words = egui::FontFamily::Name(crate::gui::window::panel::STRONG.into());
+    for (family, face) in [(egui::FontFamily::Proportional, "wide"), (egui::FontFamily::Monospace, "wide"), (strong_words, "narrow")] {
+        fonts.families.insert(family, vec![face.into()]);
+    }
+    let mut rig = Rig::new();
+    rig.ctx.set_fonts(fonts.clone());
+    rig.ruler.set_fonts(fonts);
+
+    let scales = [(MoodScale::Valence, "happy"), (MoodScale::Energy, "aggressive"), (MoodScale::Voice, "instrumental")];
+    let filter = scales.into_iter().fold(MoodFilter::NONE, |filter, (scale, value)| filter.press(scale, value)).toggle_tag("party");
+    let filter = filter.with_level(MoodLevel::Loose);
+    let whole: String = moods::strip_run(filter, "en").into_iter().map(|(words, _)| words).collect();
+    let limit = END - 28.0 - LEFT;
+    let wide = [strong(13.0), body(13.0)].map(|font| rig.width(&whole, font));
+    assert!(wide[0] < limit && wide[1] > limit, "whole in the semibold, too long in the regular: {wide:?} of {limit}");
+
+    let gui = rated_under(filter);
+    let view = room(&gui);
+    let shot = rig.rest(&view, AWAY);
+    let run = shot.text(&whole);
+    assert!(run.cut && near(run.wrap, limit.floor()), "{run:?}");
+    let clear = shot.spot(&Act::Mood(MoodAct::Drop)).expect("the clear");
+    assert!(near(clear.max.x, END), "the clear 8 in: {clear:?}");
+    let _ = rig.rest(&view, pos2(LEFT + 60.0, FIRST.center()));
+    rig.dwell();
+    let tip = rig.pass(&view, Vec::new()).tip().expect("its tooltip");
+    assert_eq!(tip.replace('\n', " "), whole, "all of it");
+}
+
 /// Genres on a server with both kinds has its switch at line two's right,
 /// ending 8 in: 24 points tall, the kind on screen marked in the accent, the
 /// others dim, a press on each asking for that kind, the one up among them,
