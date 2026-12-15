@@ -3,6 +3,13 @@
 //! bar, with the letter strip on the alphabetical lists, an artist opening
 //! as a wall of its albums (the Albums room's wall, generalized), and a
 //! genre, Recent or Rated listing tracks the drilled album's way.
+//!
+//! The GUI's window draws these rooms' lists and a genre's songs with egui
+//! on the session's own server (`egui_view`, hosted by src/gui/middle.rs);
+//! the terminal, a peer's session, and the window's wall and album page are
+//! drawn here, in cells. What both faces read (the count, the strips, the
+//! window on the list, the empty words) is told once, in functions of its
+//! own.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};

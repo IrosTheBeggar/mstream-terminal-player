@@ -1429,7 +1429,8 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
 // ── Drawing ─────────────────────────────────────────────────────────────────
 
 /// What a room says while no session is up, for either face to draw: the
-/// cells' [`draw_disconnected`] draws it, and Files' egui face in points.
+/// cells' [`draw_disconnected`] draws it, and the browse rooms' egui face in
+/// points (src/gui/browse/egui_view.rs).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Disconnected {
     /// A connect is out: "reaching…" (`busy.reaching`), in the accent.

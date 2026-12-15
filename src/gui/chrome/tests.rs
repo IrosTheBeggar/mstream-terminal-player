@@ -10,12 +10,16 @@ use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::*;
-use crate::api::types::{Album, DirListing, FileEntry, FileMetadata, MoodFilter, Track, TrackMetadata};
+use crate::api::types::{Album, DirListing, FileEntry, FileMetadata, GenreSource, MoodFilter, Track, TrackMetadata};
 use crate::config::{Config, ServerEntry};
 use crate::gui::browse::egui_view::Geom;
-use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, artists, frame_gui, land, list_gui, openers_gui};
+use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, LISTS, artists, frame_gui, genres, land, list_gui, listed, openers_gui, relaxed, songs};
+use crate::gui::moods::MoodAct;
 use crate::gui::window::panel::Cells;
-use crate::gui::{ALBUMS_NAV, ARTISTS_NAV, List, RowVerb, SETTINGS_NAV, SONIC_NAV, Screen, demo_now, moods, render, ytdl_here};
+use crate::gui::{
+    ALBUMS_NAV, ARTISTS_NAV, GENRES_NAV, LAST_PLAYED_NAV, List, NAV as ROOMS, RATED_NAV, RECENT_NAV, RowVerb, SETTINGS_NAV, SONIC_NAV, Screen,
+    demo_now, moods, render, ytdl_here,
+};
 use crate::tui::app::{App, Capture, Entry, Focus, SonicSide, Tab};
 use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
 
@@ -2031,17 +2035,17 @@ fn every_language_lays_the_frame_out_inside_its_parts_at_every_size() {
     }
 }
 
-// ── Files' room drawn by egui ───────────────────────────────────────────────
+// ── The rooms drawn by egui: Files, and the list rooms ─────────────────────
 
-/// Files in cells inside the egui frame, as a peer's Files is drawn: the
-/// oracle the room's face is held to, control for control.
+/// The room in cells inside the egui frame, as a peer's is drawn: the
+/// oracle a room's face is held to, control for control.
 const CELLS_ROOM: Faces = Faces { room: false, ..FRAME };
 
-/// Files' room as the last frame laid it out: its part, its geometry, and
-/// its window on the list.
+/// The room as the last frame laid it out: its part, its geometry, and its
+/// window on the list.
 fn laid_out(gui: &Gui) -> (Rect, Geom, Option<(usize, usize)>) {
     let mark = gui.middle.mark.as_ref().expect("the frame's slot");
-    let slot = mark.room.as_ref().expect("Files' room drawn by egui");
+    let slot = mark.room.as_ref().expect("a room drawn by egui");
     (mark.parts.room.expect("the room's part"), slot.geom, slot.window)
 }
 
@@ -2060,6 +2064,13 @@ fn on_room_verb(gui: &Gui, k: usize, j: usize) -> egui::Pos2 {
     egui::pos2(end - 10.0, at.rows.min.y + 20.0 * k as f32 + 10.0)
 }
 
+/// A point on the room's thumb, over the third row, while its list stands at
+/// the top.
+fn on_room_thumb(gui: &Gui) -> egui::Pos2 {
+    let (_, at, _) = laid_out(gui);
+    egui::pos2(at.right - 3.0, at.rows.min.y + 40.0)
+}
+
 /// What verb `j` of a song's row does to the entry at `index`.
 fn row_verb(j: usize, index: usize) -> Act {
     match j {
@@ -2070,7 +2081,8 @@ fn row_verb(j: usize, index: usize) -> Act {
     }
 }
 
-/// Whether `act` is one that a press on a control of Files' room works.
+/// Whether `act` is one that a press on a control of a room egui draws
+/// works, Files' or a list room's.
 fn the_rooms(act: &Act) -> bool {
     matches!(
         act,
@@ -2080,19 +2092,23 @@ fn the_rooms(act: &Act) -> bool {
             | Act::BarPlay
             | Act::BarQueueAll
             | Act::BarShuffle
-            | Act::PaneRow(List::Files, ..)
-            | Act::More(Tab::Files, _)
-            | Act::ScrollTo(List::Files, _)
+            | Act::PaneRow(List::Files | List::Library, ..)
+            | Act::More(Tab::Files | Tab::Library, _)
+            | Act::ScrollTo(List::Files | List::Library, _)
             | Act::Yt(_)
+            | Act::Mood(_)
+            | Act::LibBack
+            | Act::LibJump(_)
+            | Act::GenreSource(_)
             | Act::SrvRetry
             | Act::SrvAdd
     )
 }
 
-/// The entry of Files' list `act` works on, where it works on one.
+/// The entry of the room's list `act` works on, where it works on one.
 fn entry_of(act: &Act) -> Option<usize> {
     match act {
-        Act::PaneRow(List::Files, index, _) | Act::More(Tab::Files, index) => Some(*index),
+        Act::PaneRow(List::Files | List::Library, index, _) | Act::More(Tab::Files | Tab::Library, index) => Some(*index),
         _ => None,
     }
 }
@@ -2100,7 +2116,7 @@ fn entry_of(act: &Act) -> Option<usize> {
 /// The entries whose rows `acts` open.
 fn rows_in(acts: &[Act]) -> BTreeSet<usize> {
     let opens = |act: &Act| match act {
-        Act::PaneRow(List::Files, index, RowVerb::Open) => Some(*index),
+        Act::PaneRow(List::Files | List::Library, index, RowVerb::Open) => Some(*index),
         _ => None,
     };
     acts.iter().filter_map(opens).collect()
@@ -2110,6 +2126,106 @@ fn rows_in(acts: &[Act]) -> BTreeSet<usize> {
 /// `both`.
 fn by_name(acts: &[Act], both: &BTreeSet<usize>) -> BTreeSet<String> {
     acts.iter().filter(|act| entry_of(act).is_none_or(|index| both.contains(&index))).map(|act| format!("{act:?}")).collect()
+}
+
+/// The room's controls off its rows among `controls`, by name, as they are
+/// read: line by line from the top, each line from the left. The cells'
+/// scroll bar is none of them.
+fn as_read(controls: &[(Rect, Act)], room: Rect) -> Vec<String> {
+    let scrolls = |act: &Act| matches!(act, Act::ScrollBy(..) | Act::ScrollTo(..));
+    let off_the_rows = |(rect, act): &&(Rect, Act)| room.intersection(*rect) == *rect && entry_of(act).is_none() && !scrolls(act);
+    let mut read: Vec<&(Rect, Act)> = controls.iter().filter(off_the_rows).collect();
+    read.sort_by_key(|(rect, _)| (rect.y, rect.x));
+    read.into_iter().map(|(_, act)| format!("{act:?}")).collect()
+}
+
+/// Where the keyboard's cursor stands in the list of the room up, while it
+/// holds it.
+fn cursor_held(gui: &Gui) -> Option<usize> {
+    let view = if LISTS.contains(&gui.active) { &gui.library.view } else { &gui.files_view };
+    view.shown(gui.app.pane().state.selected())
+}
+
+/// The room egui draws in `state` offers the controls its cells offer there,
+/// and each does what theirs does, the pointer on the row of the pane's
+/// entry `pointer` in both. The Gui drawn by the window's loop (a turn: the
+/// frame, its pass and the duties) is held to the same Gui drawn with the
+/// room in cells.
+///
+/// - What the dumps say a press works on each of the room's controls is what
+///   the cells' registry works on theirs: those off the rows, and the rows'
+///   for the entries both draw. The cells draw every row the room does, and
+///   more; their scroll bar and the thumb are apart.
+/// - Those off the rows stand in one order in both, line by line.
+/// - A press on each of those gives its act, heard by the pass.
+/// - A right press on each row the room shows works what a right press on
+///   that row's cells works: a song's sheet, which the duties open, and
+///   nothing on a folder, an artist, a genre or `..`.
+///
+/// The queue is folded, so neither face's lines give way.
+fn same_controls(what: &str, state: &dyn Fn() -> Gui, pointer: Option<usize>) {
+    let right = egui::PointerButton::Secondary;
+    let stage = Stage::new();
+    let (mut gui, mut cells) = (state(), state());
+    for gui in [&mut gui, &mut cells] {
+        gui.queue_open = false;
+    }
+    cells.chrome.forced = Some(CELLS_ROOM);
+    stage.turn(&mut gui, Vec::new());
+    let (room, _, window) = laid_out(&gui);
+    assert!(window.is_none_or(|(first, _)| first == 0), "{what}: the list from its top: {window:?}");
+    let inside = |rect: &Rect| room.intersection(*rect) == *rect;
+    let offers = |gui: &Gui| -> Vec<Act> { gui.chrome.spots.iter().filter(|(rect, _)| inside(rect)).map(|(_, act)| act.clone()).collect() };
+    // The entry of the first row: the second where the list's `..` is hidden.
+    let top = rows_in(&offers(&gui)).first().copied().unwrap_or(0);
+    if let Some(index) = pointer {
+        let at = on_room_row(&gui, index - top);
+        gui.ui.pointer = Some(stage.cells.under(at));
+        for _ in 0..2 {
+            stage.turn(&mut gui, vec![egui::Event::PointerMoved(at)]);
+        }
+    }
+    let shown = offers(&gui);
+
+    // The same Gui with the room in cells, the pointer on the same row.
+    draw(&mut cells);
+    let opens = |act: &Act| entry_of(act) == Some(top);
+    let list = cells.ui.clicks_since(Mark::default()).iter().find(|(_, act)| opens(act)).map_or(0, |(rect, _)| rect.y);
+    let row = |index: usize| Position { x: room.x + 10, y: list + (index - top) as u16 };
+    cells.ui.pointer = pointer.map(row);
+    draw(&mut cells);
+    let scroll_bar = |act: &Act| matches!(act, Act::ScrollBy(..) | Act::ScrollTo(..));
+    let oracle: Vec<Act> = room.positions().filter_map(|at| cells.ui.hit(at)).filter(|act| !scroll_bar(act)).collect();
+
+    // The room drew a row for each entry on view, and a song's verbs where
+    // the pointer offers them: no pick, and not on the cursor's row.
+    assert_eq!(rows_in(&shown).len(), window.map_or(0, |(_, visible)| visible), "{what}: the rows on view");
+    let song = |index: usize| matches!(gui.app.pane().entries.get(index), Some(Entry::Track { .. }));
+    let offered = pointer.is_some_and(|index| song(index) && gui.app.capture.is_none() && cursor_held(&gui) != Some(index));
+    let verbs = shown.iter().filter(|act| matches!(act, Act::PaneRow(_, _, RowVerb::Now))).count();
+    assert_eq!(verbs, usize::from(offered), "{what}: a song's verbs");
+    let both: BTreeSet<usize> = rows_in(&shown).intersection(&rows_in(&oracle)).copied().collect();
+    assert_eq!(both, rows_in(&shown), "{what}: the cells draw every row the room does");
+    assert_eq!(by_name(&shown, &both), by_name(&oracle, &both), "{what}: the room's controls, then the cells'");
+    let read = as_read(&gui.chrome.spots, room);
+    assert_eq!(read, as_read(cells.ui.clicks_since(Mark::default()), room), "{what}: in one order, the room's, then the cells'");
+
+    let part = stage.cells.rect(room);
+    let controls = stage.pass(&gui, Vec::new()).spots;
+    for (rect, act) in controls.into_iter().filter(|(rect, act)| part.contains_rect(*rect) && entry_of(act).is_none()) {
+        let at = rect.center();
+        let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
+        let heard = stage.pass(&gui, vec![button(at, egui::PointerButton::Primary, true), button(at, egui::PointerButton::Primary, false)]);
+        assert_eq!(heard.presses, [(at, Some(act.clone()))], "{what}: a press on {act:?}");
+    }
+    for index in both {
+        let at = on_room_row(&gui, index - top);
+        let (_, contexts, _) = stage.press(&mut gui, at, right);
+        let sheet = cells.ui.hit_context(row(index));
+        assert_eq!(contexts, [(at, sheet.clone())], "{what}: a right press on row {index}");
+        assert_eq!(gui.actions.sheet.is_some(), sheet.is_some(), "{what}: row {index}'s sheet, opened by the duties");
+        gui.act(Act::SheetClose);
+    }
 }
 
 /// `n` more songs in the folder [`door_gui`] stands on, "Track 00.mp3" on.
@@ -2130,22 +2246,13 @@ fn more_songs(gui: &mut Gui, n: usize) {
 /// filter open, a filter kept, a folder with no songs, a pick armed with the
 /// pointer on a song, a song under the pointer, the keyboard's cursor under
 /// it, a connect out, a server that would not answer, none saved, and a list
-/// longer than the room. Each is drawn by the window's loop (a turn: the
-/// frame, its pass and the duties), and what the dumps say a press works on
-/// each of the room's controls is what the cells' registry works on theirs
-/// in the same Gui drawn with Files in cells, the pointer on the same song:
-/// the head's, and the rows' for the entries both draw (the room shows 16
-/// rows where the cells show 20; the cells' scroll bar and the thumb apart).
-/// A right press on each row the room shows works what a right press on
-/// that row's cells works: a song's sheet, which the duties open, and
-/// nothing on a folder or `..`. The queue is folded, so neither face's lines
-/// give way. Guards a control the room forgot or invented, and a view that
-/// maps the model wrong: a back, a door, a cursor or a window the cells do
-/// not draw.
+/// longer than the room ([`same_controls`]; the room shows 16 rows where the
+/// cells show 20). Guards a control the room forgot or invented, and a view
+/// that maps the model wrong: a back, a door, a cursor or a window the cells
+/// do not draw.
 #[test]
 fn the_rooms_controls_are_the_cells_controls_state_by_state() {
     let _en = crate::setup::tests::in_locale("en");
-    let right = egui::PointerButton::Secondary;
     type State = fn() -> Gui;
     // What stands, the Gui it stands in, and the entry the pointer is on.
     let states: [(&str, State, Option<usize>); 13] = [
@@ -2250,52 +2357,187 @@ fn the_rooms_controls_are_the_cells_controls_state_by_state() {
         ),
     ];
     for (what, state, pointer) in states {
-        let stage = Stage::new();
-        let (mut gui, mut cells) = (state(), state());
-        for gui in [&mut gui, &mut cells] {
-            gui.queue_open = false;
-        }
-        cells.chrome.forced = Some(CELLS_ROOM);
-        stage.turn(&mut gui, Vec::new());
-        let (room, _, window) = laid_out(&gui);
-        assert!(window.is_none_or(|(first, _)| first == 0), "{what}: the list from its top: {window:?}");
-        if let Some(index) = pointer {
-            let at = on_room_row(&gui, index);
-            gui.ui.pointer = Some(stage.cells.under(at));
-            for _ in 0..2 {
-                stage.turn(&mut gui, vec![egui::Event::PointerMoved(at)]);
-            }
-        }
-        let inside = |rect: &Rect| room.intersection(*rect) == *rect;
-        let shown: Vec<Act> = gui.chrome.spots.iter().filter(|(rect, _)| inside(rect)).map(|(_, act)| act.clone()).collect();
+        same_controls(what, &state, pointer);
+    }
+}
 
-        // The same Gui with Files in cells, the pointer on the same song's row.
-        draw(&mut cells);
-        let list = cells.room_rect().y + 3;
-        let row = |index: usize| Position { x: room.x + 10, y: list + index as u16 };
-        cells.ui.pointer = pointer.map(row);
-        draw(&mut cells);
-        let scroll_bar = |act: &Act| matches!(act, Act::ScrollBy(List::Files, _) | Act::ScrollTo(List::Files, _));
-        let oracle: Vec<Act> = room.positions().filter_map(|at| cells.ui.hit(at)).filter(|act| !scroll_bar(act)).collect();
+/// Inside the genre ambient, `n` songs in it.
+fn genre_gui(n: usize) -> Gui {
+    let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
+    gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+    land(&mut gui, songs(n));
+    gui
+}
 
-        // The room drew a row for each entry on view, and a song's verbs where
-        // the pointer offers them: no pick, and not on the cursor's row.
-        assert_eq!(rows_in(&shown).len(), window.map_or(0, |(_, visible)| visible), "{what}: the rows on view");
-        let cursor = gui.files_view.shown(gui.app.files.state.selected());
-        let offered = pointer.is_some_and(|index| gui.app.capture.is_none() && cursor != Some(index));
-        let verbs = shown.iter().filter(|act| matches!(act, Act::PaneRow(List::Files, _, RowVerb::Now))).count();
-        assert_eq!(verbs, usize::from(offered), "{what}: a song's verbs");
-        let both: BTreeSet<usize> = rows_in(&shown).intersection(&rows_in(&oracle)).copied().collect();
-        assert_eq!(both, rows_in(&shown), "{what}: the cells draw every row the room does");
-        assert_eq!(by_name(&shown, &both), by_name(&oracle, &both), "{what}: the room's controls, then the cells'");
-        for index in both {
-            let at = on_room_row(&gui, index);
-            let (_, contexts, _) = stage.press(&mut gui, at, right);
-            let sheet = cells.ui.hit_context(row(index));
-            assert_eq!(contexts, [(at, sheet.clone())], "{what}: a right press on row {index}");
-            assert_eq!(gui.actions.sheet.is_some(), sheet.is_some(), "{what}: row {index}'s sheet, opened by the duties");
-            gui.act(Act::SheetClose);
+/// Forty artists on a server with mood scores, asked for again under a mood:
+/// the opener, the moods' strip and its clear, and the letters under it.
+fn strips_gui() -> Gui {
+    let mut gui = list_gui(ARTISTS_NAV, artists(40));
+    relaxed(&mut gui, ARTISTS_NAV);
+    gui
+}
+
+/// A list room drawn by egui offers the controls the cells' room offers,
+/// state by state, and each does what the cells' does there
+/// ([`same_controls`]): each of the six at its list on a server without mood
+/// scores and with them, where Artists, Recent and Rated have the Filters'
+/// opener; forty artists with their letters, the pointer on one, and under a
+/// mood with its strip over the letters, every one of the 27 landing where
+/// the cells' does; a filter that leaves the letters something to name and
+/// one that stands them down; Genres with the filter open, where its switch
+/// goes, and kept beside it; a genre's songs, on their way and landed, one
+/// under the pointer, under the keyboard's cursor, and filtered away to the
+/// lone `..`; a pick armed; a list on its way, one a mood emptied, and one
+/// longer than the room; and with no session, whatever was left. Guards a
+/// control of these rooms that only the cells have, and a row or a letter an
+/// entry off for the `..` a root hides.
+#[test]
+fn the_list_rooms_controls_are_the_cells_controls_state_by_state() {
+    let _en = crate::setup::tests::in_locale("en");
+    for nav in LISTS {
+        for scores in [false, true] {
+            let up = || {
+                let mut gui = list_gui(nav, listed(nav));
+                gui.app.capabilities.mood_filters = scores;
+                gui
+            };
+            same_controls(&format!("{}, mood scores {scores}", ROOMS[nav].label()), &up, None);
         }
+    }
+    type State = fn() -> Gui;
+    // What stands, the Gui it stands in, and the entry the pointer is on.
+    let states: [(&str, State, Option<usize>); 20] = [
+        ("forty artists", || list_gui(ARTISTS_NAV, artists(40)), None),
+        ("forty artists, the pointer on one", || list_gui(ARTISTS_NAV, artists(40)), Some(4)),
+        ("forty artists under a mood", strips_gui, None),
+        ("forty artists under a mood, the pointer on one", strips_gui, Some(4)),
+        (
+            "a filter that leaves all forty",
+            || {
+                let mut gui = list_gui(ARTISTS_NAV, artists(40));
+                gui.app.library.apply_filter("rtist".into());
+                gui
+            },
+            None,
+        ),
+        (
+            "a filter that leaves two",
+            || {
+                let mut gui = strips_gui();
+                gui.app.library.apply_filter("artist".into());
+                gui
+            },
+            None,
+        ),
+        (
+            "Genres, the filter open",
+            || {
+                let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
+                gui.app.library.apply_filter("tech".into());
+                gui.app.filtering = true;
+                gui
+            },
+            None,
+        ),
+        (
+            "Genres, a filter kept",
+            || {
+                let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
+                gui.app.library.apply_filter("tech".into());
+                gui
+            },
+            Some(1),
+        ),
+        (
+            "a genre, its songs on their way",
+            || {
+                let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
+                gui.act(Act::PaneRow(List::Library, 2, RowVerb::Open));
+                gui
+            },
+            None,
+        ),
+        ("a genre's songs, the pointer on the way out", || genre_gui(5), Some(0)),
+        ("a genre's song under the pointer", || genre_gui(5), Some(3)),
+        (
+            "the cursor's row under the pointer",
+            || {
+                let mut gui = genre_gui(5);
+                gui.app.library.state.select(Some(3));
+                gui.library.view.pick_up();
+                gui
+            },
+            Some(3),
+        ),
+        (
+            "a filter that leaves only the way out",
+            || {
+                let mut gui = genre_gui(5);
+                gui.app.library.apply_filter("zzz".into());
+                gui
+            },
+            None,
+        ),
+        (
+            "a pick, the pointer on a song",
+            || {
+                let mut gui = list_gui(RECENT_NAV, songs(5));
+                gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+                gui
+            },
+            Some(2),
+        ),
+        (
+            "Rated under a mood, a song under the pointer",
+            || {
+                let mut gui = list_gui(RATED_NAV, songs(5));
+                relaxed(&mut gui, RATED_NAV);
+                gui
+            },
+            Some(2),
+        ),
+        (
+            "a mood nothing matches",
+            || {
+                let mut gui = list_gui(RATED_NAV, songs(5));
+                relaxed(&mut gui, RATED_NAV);
+                land(&mut gui, songs(0));
+                gui
+            },
+            None,
+        ),
+        (
+            "a list on its way",
+            || {
+                let mut gui = frame_gui(0);
+                gui.app.capabilities.mood_filters = true;
+                gui.act(Act::Nav(RECENT_NAV));
+                gui
+            },
+            None,
+        ),
+        ("a list longer than the room", || list_gui(LAST_PLAYED_NAV, songs(60)), Some(7)),
+        (
+            "a connect out, forty artists left under a mood",
+            || {
+                let mut gui = strips_gui();
+                (gui.app.connected, gui.app.connecting) = (false, true);
+                gui
+            },
+            None,
+        ),
+        (
+            "a server that would not answer, a genre left",
+            || {
+                let mut gui = genre_gui(5);
+                gui.app.connected = false;
+                gui
+            },
+            None,
+        ),
+    ];
+    for (what, state, pointer) in states {
+        same_controls(what, &state, pointer);
     }
 }
 
@@ -2454,85 +2696,172 @@ fn the_files_keys_drive_the_model_the_face_draws() {
 #[test]
 fn nothing_of_the_room_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     let _en = crate::setup::tests::in_locale("en");
-    let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
     // Files below a library's root, forty songs and more in it.
     let files = || {
         let mut gui = door_gui();
         more_songs(&mut gui, 34);
         gui
     };
-    type Up = fn(&mut Gui);
-    let states: [(&str, bool, Up); 7] = [
-        ("a song's sheet", true, |gui| {
-            gui.act(Act::More(Tab::Files, 4));
-        }),
-        ("a playlist's delete gate", false, |gui| gui.playlists.confirm = Some("Road trip".into())),
-        ("a Sonic dialog", false, |gui| gui.sonic.menu = Some(SonicSide::Start)),
-        ("the add form", false, |gui| {
-            gui.act(Act::SrvAdd);
-        }),
-        ("the DJ's question", false, |gui| gui.app.dj_chooser = Some(Default::default())),
-        ("the server menu", true, |gui| gui.servers.drop_open = true),
-        ("quick config", true, |gui| {
-            gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
-        }),
-    ];
     // Back, the filter at rest, a song's name, its add to the end, the thumb.
     let (stage, mut gui) = (Stage::new(), files());
     stage.turn(&mut gui, Vec::new());
     let (_, at, _) = laid_out(&gui);
-    let thumb = egui::pos2(at.right - 3.0, at.rows.min.y + 40.0);
     let points = [
         egui::pos2(at.left + 10.0, at.line_one.center()),
         egui::pos2(at.left + 60.0, at.line_two.center()),
         on_room_row(&gui, 4),
         on_room_verb(&gui, 4, 2),
-        thumb,
+        on_room_thumb(&gui),
     ];
-    // The pointer brought to `at`, and what the pass after it drew of the
-    // frame.
-    let see = |stage: &Stage, gui: &mut Gui, at: egui::Pos2| {
-        gui.ui.pointer = Some(stage.cells.under(at));
-        draw(gui);
-        let _ = stage.pass(gui, vec![egui::Event::PointerMoved(at)]);
-        let (_, full) = stage.shot(gui, Vec::new(), false);
-        on_the_frame(stage, gui, &full)
-    };
-    let away = egui::pos2(300.0, 470.0);
+    the_room_answers("Files", &files, &points, Some((points[2], Act::More(Tab::Files, 4))));
+    let sheet: Over = ("a song's sheet", true, |gui| {
+        gui.act(Act::More(Tab::Files, 4));
+    });
+    for over in OVER.into_iter().chain([sheet]) {
+        the_room_is_dead("Files", &files, over, &points);
+    }
+}
 
-    // With nothing up each of them answers, and so it does under the quit's
-    // gate; a right press on the song opens its sheet only with nothing up.
+/// What takes the pointer from the room up: its name, whether it is a popup
+/// of the chrome's or a window egui draws, whose catcher shows the hand, and
+/// how it comes up.
+type Over = (&'static str, bool, fn(&mut Gui));
+
+/// Those that come up over every room.
+const OVER: [Over; 6] = [
+    ("a playlist's delete gate", false, |gui| gui.playlists.confirm = Some("Road trip".into())),
+    ("a Sonic dialog", false, |gui| gui.sonic.menu = Some(SonicSide::Start)),
+    ("the add form", false, |gui| {
+        gui.act(Act::SrvAdd);
+    }),
+    ("the DJ's question", false, |gui| gui.app.dj_chooser = Some(Default::default())),
+    ("the server menu", true, |gui| gui.servers.drop_open = true),
+    ("quick config", true, |gui| {
+        gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+    }),
+];
+
+/// A point of the bar's, off the room.
+const OFF_THE_ROOM: egui::Pos2 = egui::Pos2 { x: 300.0, y: 470.0 };
+
+/// The pointer brought to `at`, and what the pass after it drew of the
+/// frame, with whether it asked for the hand.
+fn see(stage: &Stage, gui: &mut Gui, at: egui::Pos2) -> (Vec<egui::Shape>, bool) {
+    gui.ui.pointer = Some(stage.cells.under(at));
+    draw(gui);
+    let _ = stage.pass(gui, vec![egui::Event::PointerMoved(at)]);
+    let (_, full) = stage.shot(gui, Vec::new(), false);
+    on_the_frame(stage, gui, &full)
+}
+
+/// With nothing up, and under the quit's gate, which lays no catcher, each
+/// of `points` on the room `up` draws lights, shows the hand and answers a
+/// press, the room's thumb by taking hold of it. A right press on `song`, a
+/// point with the sheet it asks for, is heard in both and opens it only with
+/// nothing up.
+fn the_room_answers(room: &str, up: &dyn Fn() -> Gui, points: &[egui::Pos2], song: Option<(egui::Pos2, Act)>) {
+    let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
     for gate in [false, true] {
-        let (stage, mut gui) = (Stage::new(), files());
+        let what = format!("{room}, the gate {gate}");
+        let (stage, mut gui) = (Stage::new(), up());
         gui.device.quit_gate = gate;
-        let rest = see(&stage, &mut gui, away);
-        for at in points {
+        let rest = see(&stage, &mut gui, OFF_THE_ROOM);
+        let thumb = on_room_thumb(&gui);
+        for at in points.iter().copied() {
             let seen = see(&stage, &mut gui, at);
-            assert!(seen.1 && seen.0 != rest.0, "the gate {gate}: {at:?} lights");
+            assert!(seen.1 && seen.0 != rest.0, "{what}: {at:?} lights");
             let out = stage.pass(&gui, vec![button(at, left, true), button(at, left, false)]);
             let works = out.presses.iter().any(|(_, act)| act.as_ref().is_some_and(the_rooms));
-            assert!(works || at == thumb, "the gate {gate}: a press at {at:?}, or the thumb taken: {:?}", out.presses);
+            assert!(works || at == thumb, "{what}: a press at {at:?}, or the thumb taken: {:?}", out.presses);
         }
-        let song = points[2];
-        let (_, contexts, _) = stage.press(&mut gui, song, right);
-        assert_eq!(contexts, [(song, Some(Act::More(Tab::Files, 4)))], "the gate {gate}: a right press on the song");
-        assert_eq!(gui.actions.sheet.is_some(), !gate, "the gate {gate}: its sheet, only with nothing up");
+        let Some((at, sheet)) = song.clone() else { continue };
+        let (_, contexts, _) = stage.press(&mut gui, at, right);
+        assert_eq!(contexts, [(at, Some(sheet))], "{what}: a right press on the song");
+        assert_eq!(gui.actions.sheet.is_some(), !gate, "{what}: its sheet, only with nothing up");
     }
+}
 
-    for (what, popup, up) in states {
-        let (stage, mut gui) = (Stage::new(), files());
-        up(&mut gui);
-        let rest = see(&stage, &mut gui, away);
-        assert_eq!(live(&gui, grid()).middle, Vec::<Rect>::new(), "{what}: none of the room's cells are its own");
-        for at in points {
-            let (shapes, hand) = see(&stage, &mut gui, at);
-            assert!(shapes == rest.0, "{what}: at {at:?} the room is drawn as with the pointer elsewhere");
-            assert!(popup || !hand, "{what}: no hand at {at:?}");
-            for of in [left, right] {
-                let out = stage.pass(&gui, vec![button(at, of, true), button(at, of, false)]);
-                assert!(!out.presses.iter().any(|(_, act)| act.as_ref().is_some_and(the_rooms)), "{what}: a press at {at:?}: {:?}", out.presses);
-                assert!(out.contexts.is_empty(), "{what}: a right press at {at:?}");
-            }
+/// With `over` up the room `up` draws has none of its cells, and is drawn
+/// with the pointer on any of `points` as with it elsewhere: nothing lights,
+/// there is no hand but a catcher's, and no press and no right press works
+/// any of its controls.
+fn the_room_is_dead(room: &str, up: &dyn Fn() -> Gui, over: Over, points: &[egui::Pos2]) {
+    let (over, catches, comes_up) = over;
+    let what = format!("{room}, under {over}");
+    let (stage, mut gui) = (Stage::new(), up());
+    comes_up(&mut gui);
+    let rest = see(&stage, &mut gui, OFF_THE_ROOM);
+    assert_eq!(live(&gui, grid()).middle, Vec::<Rect>::new(), "{what}: none of the room's cells are its own");
+    for at in points.iter().copied() {
+        let (shapes, hand) = see(&stage, &mut gui, at);
+        assert!(shapes == rest.0, "{what}: at {at:?} the room is drawn as with the pointer elsewhere");
+        assert!(catches || !hand, "{what}: no hand at {at:?}");
+        for of in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
+            let out = stage.pass(&gui, vec![button(at, of, true), button(at, of, false)]);
+            assert!(!out.presses.iter().any(|(_, act)| act.as_ref().is_some_and(the_rooms)), "{what}: a press at {at:?}: {:?}", out.presses);
+            assert!(out.contexts.is_empty(), "{what}: a right press at {at:?}");
+        }
+    }
+}
+
+/// Under a modal, a popup or a window of the modal layer's the list rooms
+/// answer nothing, as Files does, and light nothing and show no hand: forty
+/// artists under a mood, with the Filters' opener, the moods' strip, its
+/// clear and a letter; Genres' switch; a genre's way back, a song and its
+/// verb; the filter, a row and the thumb. So it is under the playing song's
+/// sheet, and under the Filters themselves, a cells modal that the egui
+/// opener opened. Under the quit's gate each lights and answers, as with
+/// nothing up. Guards a mood let go, or a genre's kind changed, through a
+/// window over them.
+#[test]
+fn nothing_of_a_list_room_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
+    let _en = crate::setup::tests::in_locale("en");
+    const FILTERS: Act = Act::Mood(MoodAct::Open { key: false });
+    type Room = (&'static str, fn() -> Gui, Vec<Act>);
+    // The room, and the controls pressed there beside a row and the thumb.
+    let rooms: [Room; 3] = [
+        ("forty artists under a mood", strips_gui, vec![FILTERS, Act::Mood(MoodAct::Drop), Act::LibJump(4), Act::BarFilter]),
+        (
+            "thirty genres",
+            || {
+                let names: Vec<String> = (0..30).map(|i| format!("genre {i:02}")).collect();
+                let list: Vec<(&str, u32)> = names.iter().map(|name| (name.as_str(), 4)).collect();
+                list_gui(GENRES_NAV, genres(&list))
+            },
+            vec![Act::GenreSource(GenreSource::Model), Act::GenreSource(GenreSource::Both), Act::BarFilter],
+        ),
+        ("a genre's songs", || genre_gui(60), vec![Act::LibBack, Act::BarPlay, Act::PaneRow(List::Library, 4, RowVerb::Queue)]),
+    ];
+    for (what, up, controls) in rooms {
+        let (stage, mut gui) = (Stage::new(), up());
+        stage.turn(&mut gui, Vec::new());
+        let row = on_room_row(&gui, 4);
+        // A song's verbs stand only under the pointer.
+        gui.ui.pointer = Some(stage.cells.under(row));
+        for _ in 0..2 {
+            stage.turn(&mut gui, vec![egui::Event::PointerMoved(row)]);
+        }
+        let spots = stage.pass(&gui, Vec::new()).spots;
+        let mut points = vec![row, on_room_thumb(&gui)];
+        for control in controls {
+            // The opener and the strip's words do the same.
+            let stand = spots.iter().filter(|(_, act)| *act == control).map(|(rect, _)| rect.center()).collect::<Vec<_>>();
+            assert_eq!(stand.len(), if control == FILTERS { 2 } else { 1 }, "{what}: {control:?} stands");
+            points.extend(stand);
+        }
+        let song = matches!(gui.app.pane().entries.get(4), Some(Entry::Track { .. })).then_some((row, Act::More(Tab::Library, 4)));
+        the_room_answers(what, &up, &points, song);
+
+        let sheet: Over = ("the playing song's sheet", true, |gui| {
+            gui.app.now_playing = Some(Track { filepath: "music/s00.mp3".into(), metadata: Default::default() });
+            gui.act(Act::NowMore);
+        });
+        let filters: Over = ("the Filters", false, |gui| {
+            gui.act(FILTERS);
+        });
+        let offered = moods::offered_here(&gui).then_some(filters);
+        for over in OVER.into_iter().chain([sheet]).chain(offered) {
+            the_room_is_dead(what, &up, over, &points);
         }
     }
 }
@@ -2735,6 +3064,46 @@ fn the_window_keeps_the_terminals_files_without_the_panel_and_for_a_peer() {
     assert!(rows[2].chars().skip(17).collect::<String>().starts_with("Files"), "the cells' line one: {:?}", rows[2]);
     let song = Position { x: 20, y: 6 };
     assert_eq!((gui.ui.hit(song), gui.ui.hit_context(song)), (Some(Act::PaneRow(List::Files, 1, RowVerb::Open)), Some(Act::More(Tab::Files, 1))));
+}
+
+/// Without a panel the six list rooms, a genre's songs and forty artists
+/// under their letters are the cells' as a terminal draws them, by the same
+/// draw that a peer's session keeps inside the egui frame: no slot of the
+/// frame's and nothing the chrome claims, the room's columns letter for
+/// letter what the cells draw there with the frame in egui and the room in
+/// cells, and each press and right press there the same. With the room's
+/// face on, none of it is drawn or registered. Guards a list room the
+/// window leaves blank where no pass runs, and a cells list that lost a
+/// control to the face.
+#[test]
+fn the_window_keeps_the_terminals_list_rooms_without_the_panel() {
+    let _en = crate::setup::tests::in_locale("en");
+    type Told = (Vec<String>, Vec<(Option<Act>, Option<Act>)>);
+    // What the cells drew and registered in the room's columns, under the
+    // row a banner would take.
+    let told = |gui: &mut Gui, faces: Option<Faces>| -> Told {
+        gui.chrome.forced = faces;
+        let rows = draw(gui);
+        let room = gui.room_rect();
+        let columns = usize::from(room.x)..usize::from(room.right());
+        let words = (room.top()..room.bottom()).map(|y| rows[usize::from(y)].chars().skip(columns.start).take(columns.len()).collect()).collect();
+        (words, room.positions().map(|at| (gui.ui.hit(at), gui.ui.hit_context(at))).collect())
+    };
+    let mut rooms: Vec<(String, Gui)> = LISTS.into_iter().map(|nav| (ROOMS[nav].label(), list_gui(nav, listed(nav)))).collect();
+    rooms.push(("a genre".into(), genre_gui(5)));
+    rooms.push(("forty artists under a mood".into(), strips_gui()));
+    for (what, mut gui) in rooms {
+        let (words, presses) = told(&mut gui, None);
+        assert_eq!(faces(&gui), Faces::default(), "{what}");
+        assert!(gui.middle.mark.is_none() && gui.chrome.claims == Claims::default(), "{what}: no slot of the frame's, nothing claimed");
+        let first = gui.app.library.entries.iter().find(|entry| !matches!(entry, Entry::Parent)).expect("an entry").label().to_string();
+        assert!(words.iter().any(|line| line.contains(&first)), "{what}: its first row in cells:\n{}", words.join("\n"));
+        assert!(presses.iter().any(|(act, _)| *act == Some(Act::PaneRow(List::Library, 1, RowVerb::Open))), "{what}: and its press");
+
+        assert_eq!(told(&mut gui, Some(CELLS_ROOM)), (words, presses), "{what}: the same cells inside the egui frame");
+        let (words, presses) = told(&mut gui, Some(FRAME));
+        assert!(words.iter().all(|line| line.trim().is_empty()) && presses.iter().all(|press| *press == (None, None)), "{what}: egui's, the cells none");
+    }
 }
 
 /// Files' room stands in the cells' footprint at the floor with key hints

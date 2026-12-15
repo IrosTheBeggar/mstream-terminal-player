@@ -108,7 +108,7 @@ pub(crate) fn songs(n: usize) -> LibraryData {
 }
 
 /// What the list of the room at nav row `nav` holds, a few of them.
-fn listed(nav: usize) -> LibraryData {
+pub(crate) fn listed(nav: usize) -> LibraryData {
     match nav {
         ARTISTS_NAV => artists(3),
         GENRES_NAV => genres(&[("ambient", 4), ("techno", 9)]),

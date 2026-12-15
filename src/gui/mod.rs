@@ -599,9 +599,10 @@ pub(crate) struct Faces {
     pub bar: bool,
     pub quick: bool,
     pub middle: bool,
-    /// The room up has an egui face of its own inside the frame (Files on
-    /// the session's own server, src/gui/files.rs): the cells mark its slot
-    /// and draw nothing there. Never without `middle`.
+    /// The room up has an egui face of its own inside the frame where it is
+    /// one that has (Files, src/gui/files.rs, and the six list rooms at
+    /// their lists, src/gui/library.rs, on the session's own server): the
+    /// cells mark its slot and draw nothing there. Never without `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
     /// The scrim over the whole window, strip and bar included, while a

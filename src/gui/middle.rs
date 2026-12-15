@@ -2,10 +2,12 @@
 //! armed pick's banner on the row under the strip, and the queue panel, round
 //! the room. A room with a face of its own is a part of the frame too, drawn
 //! by egui on the session's own server: Files (src/gui/files/egui_view.rs)
-//! and, once their face is whole ([`LISTS_ON`]), the six list rooms at their
-//! lists; a peer's Files and every other room the cells draw as they always
-//! have. It is a part of the chrome's pass (src/gui/chrome.rs), and its face
-//! is `egui_view`; what is here happens in the cells' own draw.
+//! and the six list rooms, Artists to Most played, at their lists and inside
+//! a genre (src/gui/library/egui_view.rs). A peer's rooms, an artist's wall
+//! and an album's page inside a list room, and every other room the cells
+//! draw as they always have. It is a part of the chrome's pass
+//! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
+//! the cells' own draw.
 //!
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
 //! order ([`mark`]) instead of drawing the nav and the banner. Where the room
@@ -36,11 +38,6 @@ use super::{FILES_NAV, Gui, bar, browse, capture_banner, content_rect, dj, files
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
-
-/// Whether the list rooms are egui's in the running window: not until their
-/// face is whole. The tests open them by forcing the faces
-/// (`ChromeUi::forced`).
-const LISTS_ON: bool = false;
 
 /// The Recently played list's width, as the cells hang it; and how many songs
 /// it always has room for above the bar, as many as the cells show in the
@@ -167,18 +164,6 @@ pub(crate) struct RoomSlot {
     pub caret: Option<(Position, u32)>,
 }
 
-/// Whether the list rooms are egui's where the room's face is on: in the
-/// running window once their face is whole, and to a test as soon as it
-/// forces the faces.
-#[cfg_attr(not(test), allow(unused_variables))]
-fn lists_on(gui: &Gui) -> bool {
-    #[cfg(test)]
-    if gui.chrome.forced.is_some() {
-        return true;
-    }
-    LISTS_ON
-}
-
 /// The face that draws the room up, where it has one (`Faces.room`) and the
 /// session is on its own server: Files', and the list rooms' at a list or
 /// with no session. A peer's rooms, an artist's wall and an album's page
@@ -190,7 +175,7 @@ fn face_of(gui: &Gui) -> Option<Room> {
     if gui.active == FILES_NAV {
         return Some(Room::Files);
     }
-    (lists_on(gui) && library::is_list(gui)).then_some(Room::Lists)
+    library::is_list(gui).then_some(Room::Lists)
 }
 
 /// The frame's slot, where the Library begins to draw in a window `area`
