@@ -136,6 +136,53 @@ fn rows_of(app: &App, skip_parent: bool) -> (usize, &[Entry]) {
     (skip, &entries[skip..])
 }
 
+/// Where the pane's row `index` stands among the `len` rows drawn after the
+/// `skip` passed over ([`rows_of`]): nowhere for the hidden `..`, where a
+/// root's cursor rests once a filter leaves nothing else.
+fn position(index: Option<usize>, skip: usize, len: usize) -> Option<usize> {
+    index?.checked_sub(skip).filter(|&at| at < len)
+}
+
+/// This frame's window on the list, over the rows either face draws
+/// ([`rows_of`]), `fit` of them at the most: the first on view and how many.
+/// None with no row to draw or no session up, and a reveal asked then waits
+/// for the rows to come. Once a frame: a keyboard move's reveal is spent
+/// here, on the rows the face that asks shows.
+fn window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
+    let (skip, rows) = rows_of(&gui.app, at_root(gui));
+    let len = rows.len();
+    if !gui.app.connected || len == 0 {
+        return None;
+    }
+    let cursor = position(gui.app.library.state.selected(), skip, len);
+    Some(gui.library.view.window(len, cursor, fit))
+}
+
+/// Which strips stand between the controls and the list, whichever face
+/// draws them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Strips {
+    /// The standing moods' (clause 35), on the first line.
+    mood: bool,
+    /// The letters', over an alphabetical list of 25 drawn rows or more: a
+    /// filter that narrows the list narrows its letters, and under 25 rows
+    /// stands them down (clauses 10–12).
+    letters: bool,
+}
+
+fn strips(gui: &Gui) -> Strips {
+    let drawn = rows_of(&gui.app, at_root(gui)).1.len();
+    Strips { mood: moods::strip_stands(gui), letters: alphabetical(gui) && drawn >= STRIP_MIN_ROWS }
+}
+
+/// What a list with no row says once its answer is in: that the server has
+/// nothing for it; or that nothing matched, where a filter narrows it, the
+/// text's or the `mood` strip's (the bar contract's rule: the way back is
+/// one key; clause 38).
+fn empty_words(gui: &Gui, mood: bool) -> std::borrow::Cow<'static, str> {
+    if gui.app.library.filter.is_empty() && !mood { t!("gui.lib.empty") } else { t!("gui.files.empty") }
+}
+
 /// A root list's cursor never rests on the hidden `..`.
 pub(super) fn keep_off_parent(gui: &mut Gui) {
     if at_root(gui)
@@ -320,11 +367,10 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     draw_genre_switch(frame, gui, content, content.y + 1);
     // The mood strip on the row under the controls (clause 35), before any
     // wait or empty wording: the way back is always on screen.
-    let mooded = moods::strip_stands(gui);
+    let strips = strips(gui);
     moods::draw_strip(frame, gui, content, content.y + 2);
 
     let root = at_root(gui);
-    let alpha = alphabetical(gui);
     let (skip, rows) = rows_of(&gui.app, root);
     if rows.is_empty() {
         // The wait, while there are no rows to stand in for the answer — a
@@ -334,24 +380,15 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             put(frame, content.x, content.y + 3, &t!("busy.listing"), accent());
             return;
         }
-        // An empty answer, or a filter that matched nothing — the text
-        // filter or a mood's (the bar contract's rule: the way back is one
-        // key; clause 38).
-        let words = if gui.app.library.filter.is_empty() && !mooded {
-            t!("gui.lib.empty")
-        } else {
-            t!("gui.files.empty")
-        };
-        put(frame, content.x, content.y + 3, &words, dim());
+        put(frame, content.x, content.y + 3, &empty_words(gui, strips.mood), dim());
         return;
     }
 
-    // The strip on an alphabetical list of 25 or more (clauses 10–12) —
-    // under the mood strip where that stands, the list a row lower.
-    let lettered = alpha && rows.len() >= STRIP_MIN_ROWS;
-    let shift = u16::from(mooded && lettered);
+    // The letters (clauses 10–12) under the mood strip where that stands,
+    // the list a row lower.
+    let shift = u16::from(strips.mood && strips.letters);
     let body = Rect { y: content.y + shift, height: content.height.saturating_sub(shift), ..content };
-    if lettered {
+    if strips.letters {
         // The narrowed list's letters (clause 11), by drawn position.
         let (present, first_of) = letter_index(rows.iter().map(Entry::label));
         let strip = Rect { x: content.x, y: body.y + 2, width: content.width, height: 1 };
@@ -364,13 +401,10 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         width: content.width - 2,
         height: body.height.saturating_sub(3),
     };
-    let selected = gui.app.library.state.selected();
-    // Off the drawn rows when it rests on the hidden `..`.
-    let sel_pos = selected.and_then(|s| s.checked_sub(skip)).filter(|&pos| pos < rows.len());
     let len = rows.len();
-    let (first, visible) = gui.library.view.window(len, sel_pos, list.height as usize);
+    let Some((first, visible)) = window(gui, list.height as usize) else { return };
     // Lit only while the keyboard holds it (the kit's list-cursor law).
-    let lit = gui.library.view.shown(selected);
+    let lit = gui.library.view.shown(gui.app.library.state.selected());
     // A connected server's songs here — Recent's, a genre's — wear their
     // copies (the user's 2026-10-27 call).
     list_marks(gui, (skip, first, visible));
