@@ -498,7 +498,17 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
             gui.walk(List::Library, Action::PageUp);
             keep_off_parent(gui);
         }
-        KeyCode::Enter => gui.row_verb(List::Library, Action::Activate),
+        // Enter brings the cursor into view where it was held, as Files'
+        // does, so no key acts on a row nobody sees (Q-S4-1): the list it
+        // lands on is new, and its cursor on the first row. Into an artist
+        // the ask waits under the wall for the list to come back.
+        KeyCode::Enter => {
+            let held = gui.library.view.held;
+            gui.row_verb(List::Library, Action::Activate);
+            if held {
+                gui.library.view.reveal = true;
+            }
+        }
         KeyCode::Esc if gui.library.view.held => gui.library.view.stow(),
         // Back climbs a level; a root has none, and says nothing.
         KeyCode::Char('h') | KeyCode::Backspace | KeyCode::Esc => {
@@ -968,6 +978,55 @@ mod tests {
         gui.act(Act::LibBack);
         assert_eq!(gui.app.library_stack.here(), &node, "out of the album");
         assert!(gui.app.filtering, "the Albums room's way back leaves the prompt as it was");
+    }
+
+    /// Enter with the cursor held brings it into view (Q-S4-1, the kit's
+    /// list-cursor law), as Files' does: into a genre far down the list it
+    /// lands on the first song, where the list used to keep the genres' own
+    /// scroll and leave the cursor over the top of the view. On a song the
+    /// wheel took off view, Enter plays it and shows it. With the cursor
+    /// stowed Enter does nothing, and nothing scrolls. Guards a key acting
+    /// on a row nobody sees, and one that did nothing moving the list.
+    #[test]
+    fn enter_into_a_genre_brings_a_held_cursor_into_view() {
+        let _en = english();
+        // The cursor's row is among the rows drawn under the two lines.
+        let on_view = |gui: &mut Gui| {
+            let rows = draw(gui);
+            let at = gui.app.library.state.selected().expect("a cursor");
+            let label = gui.app.library.entries[at].label().to_string();
+            rows[5..].iter().any(|row| row.contains(&label))
+        };
+        let names: Vec<String> = (0..60).map(|i| format!("Genre {i:02}")).collect();
+        let list: Vec<(&str, u32)> = names.iter().map(|name| (name.as_str(), 60)).collect();
+        let mut gui = session_gui();
+        gui.act(Act::Nav(GENRES_NAV));
+        land(&mut gui, LibraryNode::Genres(GenreSource::Tag), genre_list(GenreSource::Tag, &list));
+        gui.library.view.scroll = 20;
+        draw(&mut gui);
+        key(&mut gui, KeyCode::Enter);
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genres(_)), "stowed: Enter does nothing");
+        draw(&mut gui);
+        assert_eq!(gui.library.view.scroll, 20, "and nothing scrolls");
+
+        gui.app.library.state.select(Some(51));
+        gui.library.view.pick_up();
+        assert!(on_view(&mut gui), "picked up on Genre 50, far down");
+        assert!(gui.library.view.scroll > 20, "the list scrolled to it: {}", gui.library.view.scroll);
+        key(&mut gui, KeyCode::Enter);
+        let genre = gui.app.library_stack.here().clone();
+        assert!(matches!(&genre, LibraryNode::Genre(name, _) if name == "Genre 50"), "{genre:?}");
+        let songs = (0..60).map(|i| track(&format!("song {i:02}.mp3"), 61.0)).collect();
+        land(&mut gui, genre, LibraryData::Tracks(songs));
+        assert!(gui.library.view.held, "the hand stays up");
+        assert_eq!(gui.app.library.state.selected(), Some(1), "the genre's first song");
+        assert!(on_view(&mut gui), "its cursor on view");
+
+        gui.library.view.scroll = 25;
+        assert!(!on_view(&mut gui), "the wheel took the song off view");
+        key(&mut gui, KeyCode::Enter);
+        assert_eq!(gui.app.queue.items.len(), 60, "Enter plays from it");
+        assert!(on_view(&mut gui), "and shows it");
     }
 
     #[test]
