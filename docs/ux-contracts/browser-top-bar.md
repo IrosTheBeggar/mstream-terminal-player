@@ -41,7 +41,8 @@ when they would do something*.
    x63)*. In Files a server of one library opens at that library, its
    root, so its top has no back, nor a peer's; back stands there only
    while the pane's trail still holds a folder to go back to *(2026-12-08:
-   it stood there and did nothing)*.
+   it stood there and did nothing)*. Inside a genre back is `◂ Genres`, one
+   press, and the genre's name is the title after it.
 2. **Line two carries the controls.** The **filter** affordance leads it
    on the left — always there; finding a folder or an album by name is as
    real as finding a track. The verbs sit right: **Play, Queue all and
@@ -54,8 +55,13 @@ when they would do something*.
    the filter's affordance a box 120 points wide, the open filter the
    whole line with its close inside, a kept filter a chip with its close
    inside, and the verbs led by marks, not glyphs, giving way from the
-   tail. Its tooltips are the words alone. The other browse rooms' bars
-   stay the cells' until their own faces are drawn.
+   tail. Its tooltips are the words alone. The bars of Artists, Genres,
+   Recent, Rated, Last played and Most played are drawn by egui too, at
+   their lists and inside a genre (library-shell.md clauses 30 and 31):
+   line two is Files', and line one the room's name with `mood` after it,
+   or the way back to the genres and the genre's name. The Albums room,
+   an artist's wall, an album's page, Playlists and a peer's rooms keep
+   the cells' bar until their own faces are drawn.
 3. The count reads `n items` (the wall keeps its `n albums`), in the
    locale's plural form — `1 item`, `1 album`, and ru's and pl's few and
    many; under an active filter it reads **`n of m`** — the narrowed view
@@ -64,7 +70,12 @@ when they would do something*.
    The count is never dropped for another control, but for Add from
    YouTube's door (the 2026-11-09 entry). In Files it is not there while
    a folder lists, nor `n of m`: the list is empty until the server
-   answers, and `0 items` would call the folder empty *(2026-12-08)*.
+   answers, and `0 items` would call the folder empty *(2026-12-08)*. Nor
+   is it in Artists, Genres, a genre's songs, Recent, Rated and the play
+   lists while their list loads with nothing on screen; asked again under
+   a mood they keep the old rows, and their count, until the answer lands
+   *(2026-12-15)*. An album's page and Playlists still say `0 items`
+   then.
 4. On the **albums wall** the filter narrows the grid itself: pages,
    cells, the keyboard cursor and the cover prefetch all follow the
    narrowed view, and a click on a filtered cell opens the album it
@@ -73,7 +84,10 @@ when they would do something*.
    strip's row (r4) takes the mood strip first where a mood filter
    stands (library-rooms clause 35), the letter strip under it, and the
    list or the grid one row lower — only when both stand; with one of
-   them, nothing below moves.
+   them, nothing below moves. Where egui draws a list room each strip has
+   a line of 20 points under line two, kept wherever a strip could stand,
+   so nothing below moves there either, but in that same case
+   (library-shell.md clause 29; 2026-12-15).
 
 ### The verbs
 
@@ -112,8 +126,13 @@ when they would do something*.
     Files' place moves, and a press on a track leaves it open *(added
     2026-12-08: a drill or a climb by the pointer left the prompt open
     and empty on the new listing, and the next `p`, `a` or `h` typed into
-    it)*. Whether the other browse rooms share the old way is for their
-    own bars.
+    it)*. So it is in the six list rooms, in both faces: a press on an
+    artist, a genre or a genre's `..` closes it, and one on the way back
+    out of a genre, an artist's wall or an album's page there *(added
+    2026-12-15)*. The Albums room, Playlists, and an album's card on an
+    artist's wall share the old way until their own bars; so does the
+    mood strip's clear, pressed while the field is open, whose new list
+    empties the prompt and leaves it up.
 
 ### Empty results
 
@@ -122,7 +141,7 @@ when they would do something*.
     library's root `..` survives every filter, being the way out, so in
     Files the words stand on the row under it, where the room holds two
     rows *(2026-12-08: `..` stood alone with no words, and read as a
-    list)*.
+    list)*, and inside a genre likewise *(2026-12-15)*.
 
 ## Wording
 
@@ -238,3 +257,17 @@ drawing, the keys, and the three verbs composed from public App pieces
   letters pick the cursor up on it, so type, Enter, Enter climbs out of
   the folder. In German, at the opening size in Segoe UI, the verbs give
   way with the filter at rest.
+- **2026-12-15 — The six list rooms' bars drawn by egui** (clauses 1, 2, 3,
+  5, 24 and 30; docs/ux-contracts/library-shell.md, clauses 29–31 and its
+  log of the same day). Line two is the very one Files draws. On line one
+  nothing gives way but a genre's name: the room's name, `mood` and a
+  count of five figures stand whole in every language with the queue open.
+  Genres' switch stands in the verbs' place, and a kept filter's words are
+  cut for it, which in cells run under it.
+
+  Fixed in both faces, the owner's answer of the same day (Q-S4-1): what
+  2026-12-08 fixed in Files holds in these rooms. No count while a list
+  loads with nothing on screen (clause 3); a press that drills or climbs
+  closes the prompt (clause 24); a filter that leaves only `..` in a genre
+  has the empty words under it (clause 30); and Enter brings a held cursor
+  into view where it lands (docs/ui-kit.md, List cursor).

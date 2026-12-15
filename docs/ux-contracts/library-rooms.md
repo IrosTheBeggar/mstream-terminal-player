@@ -6,7 +6,7 @@
 | **Server API** | `GET/POST /api/v1/db/artists` → `{artists: [name…]}`, the server's order (A–Z, case-insensitive) · `POST /api/v1/db/artists-albums {artist}` → `{albums: [{name, artist, year, album_art_file}]}` in the server's order — every album the artist is on, compilations and features included (V17), plus one **name-less bucket** for the artist's loose tracks · `GET/POST /api/v1/db/genres` → `{genres: [{name, track_count}]}` — since mStream #716 (2026-10-28) `{source?}` in (`tag` · `model`, absent for both) and `sources: {tag, model}` out, the genre count of each kind · `POST /api/v1/db/genre-songs {genre, source?, limit?, offset?}` → tracks (everything when unpaged; `source` keeps the songs linked from that kind) · `POST /api/v1/db/recent/added {limit}` (required) → tracks newest first (`created_at DESC`), each carrying `created-at` · `POST /api/v1/db/album-songs {album, artist}` — `album: null` is the singles bucket (the webapp sends `album: null, artist: null`). All take `ignoreVPaths`; all answer through a federated peer's parent (the webapp's `peerReq` variants). **The play lists** (2026-09-23): `POST /api/v1/db/stats/recently-played {limit}` (required; `ignoreVPaths` optional) → tracks by `last_played DESC` · `POST /api/v1/db/stats/most-played {limit}` → tracks by `play_count DESC` where `play_count > 0`; both read the signed-in user's own `user_metadata`, render like every listing, and answer `[]` for a caller with no user (a federation key, a guest). A play is what the server has counted — the webapp's play sessions (`/api/v1/stats/plays`, 6.27) or the legacy 30-second scrobble; this player reports neither yet. **Rated** (2026-10-31): `GET /api/v1/db/rated` → a bare array of the signed-in user's rated tracks, highest rating first; `POST` with `{moods}` filtered; off the federation allowlist. **The mood filters** (mStream #1092, #1099): `moods` `{valence, energy, voice, tags[], threshold?}` in the POST body of `db/albums`, `db/artists`, `db/recent/added` (beside `limit`) and `db/rated`; a filtered song list's rows carry `moodMatch` (0–1, three places, or null) and keep the list's own order. |
 | **Already in this repo** | `LibraryNode::{Artists, Artist, Genres, Genre, Recent}` and `load_library` (`src/tui/worker.rs`, `RECENT_LIMIT = 100`); `entries_from_library` (`src/tui/app/entries.rs`: an artist row is its name, an album row `album_label` "Artist — Name (year)", a genre row `genre_label` "Name (count)", a track row `display_name`); the Library pane (`App.library`) with its `Drill` stack and the pane's **trail** — Back restores the parent listing and its cursor from the trail without asking again; `open_library_node`; the TUI's Library tab, which walks all five nodes today; the GUI's album wall (`src/gui/albums.rs`: cells, pages, per-slot covers, the drilled album's track list through `draw_pane_rows`) with `App.albums` as its cache; the browse top bar (docs/ux-contracts/browser-top-bar.md); the GUI nav rows Artists · Genres · Recent, placeholders that say the browse slice is coming. |
 | **Target surface** | the GUI player — three left-nav rooms (digits 3, 4, 5) over the shared App's Library pane; the artist's albums as the wall; the TUI changes nothing. **2026-09-23**: Last played and Most played as two more rows of the LIBRARY group over the same pane — no digit (the digits end at 9), the pointer's rooms; the TUI's Library root menu gains the two nodes. **2026-10-31**: **Rated** as one more LIBRARY row after Recent, no digit, hidden for a peer; the TUI's menu gains no row |
-| **Status** | contract extracted 2026-09-21 and **implemented the same day** in the GUI (`src/gui/library.rs`, the wall generalized in `src/gui/albums.rs`, the kit's `letter_strip`); **checked on the rig the same day** (`smoke/gui/scenario_library.py`: the artists list, Boukmanflow's wall with its Singles card, an album with the artist as Back, Esc up twice, chillhop's five tracks under the verbs, Recent's hundred). **2026-09-23**: Last played and Most played added (clauses 21–24), Recent's grammar over the same pane; the rig run opens both. **2026-10-31**: the mood filters redrawn as an overlay modal, and the Rated room (clauses 30–38), implemented and pinned by tests; not yet checked on the rig |
+| **Status** | contract extracted 2026-09-21 and **implemented the same day** in the GUI (`src/gui/library.rs`, the wall generalized in `src/gui/albums.rs`, the kit's `letter_strip`); **checked on the rig the same day** (`smoke/gui/scenario_library.py`: the artists list, Boukmanflow's wall with its Singles card, an album with the artist as Back, Esc up twice, chillhop's five tracks under the verbs, Recent's hundred). **2026-09-23**: Last played and Most played added (clauses 21–24), Recent's grammar over the same pane; the rig run opens both. **2026-10-31**: the mood filters redrawn as an overlay modal, and the Rated room (clauses 30–38), implemented and pinned by tests; not yet checked on the rig. **2026-12-15**: in the desktop window egui draws the six rooms' lists and a genre's songs on the session's own server (library-shell.md clauses 29–35); an artist's wall, an album's page, the mood modal and a peer's rooms are still the cells' there |
 
 ## Intent
 
@@ -60,16 +60,26 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    list keep a clean line, Recent and a genre's tracks carry the verbs,
    the wall keeps its own.
 2. **Rows.** Artists: the name alone, in the server's order. Genres: the
-   name with its track count at the right, dim (the webapp's `(n)`), in
-   the server's order. Recent: track rows exactly as the drilled album's —
-   the title (the file name when there is none), the duration at the
-   right, the playing row marked, the hover verbs — newest first. Files'
-   rows, which share these looks in cells, are egui's in the window
-   (library-shell.md clause 15); the library rooms' stay the cells' until
-   their own faces are drawn.
+   name with its track count right after it, dim (the webapp's `(n)`), in
+   the server's order *(2026-12-15: this clause said "at the right", where
+   neither the code nor the canvas put it)*. Recent: track rows exactly as
+   the drilled album's — the title (the file name when there is none), the
+   duration at the right, the playing row marked, the hover verbs — newest
+   first.
+
+   *In the desktop window* egui draws these rows on the session's own
+   server, 20 points tall, as it draws Files' (library-shell.md clauses 15
+   and 33): a genre's number in the monospace, 5 points after its name, and
+   only a number the server counted, where the cells dim any bracket that
+   ends an artist's or a genre's name.
 3. **Counts** read `n items` in the header (the wall keeps `n albums`),
    `1 item` and `1 album` in their plural forms (clause 38); under the
-   text filter, `n of m`.
+   text filter, `n of m`. While a list is on its way with nothing on
+   screen there is none: a room opened and a genre drilled into empty the
+   pane before the answer, and `0 items` called the list empty. A list
+   asked again under a mood keeps its rows and their count until the
+   answer lands (clause 34) *(2026-12-15, in both faces)*. An album's page
+   still counts `0 items` while it loads.
 4. **Recent holds the newest 100** (the record's limit); a smaller library
    shows what it has, and the count says so. Recent asks again on every
    visit — "recent" means now, and the ask is one hundred rows.
@@ -83,7 +93,11 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    (the kit's list-cursor law): a room opens with no row lit, ↓ shows the
    cursor where the pane rests it, a click on a row stows it. Files' back,
    by key or by `◂`, brings the row it came through into view the same
-   way, and Enter into a folder a held cursor (2026-12-08).
+   way, and Enter into a folder a held cursor (2026-12-08); so does Enter
+   here, with the cursor held, where it lands: on a genre's songs, which
+   kept the genres' scroll (2026-12-15). A press on a row that drills, and
+   on the way back, closes the filter's prompt (browser-top-bar.md clause
+   24).
 
 ### The artist's albums
 
@@ -112,9 +126,15 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     initial (the record's bucket). A click on a dim letter snaps to the
     nearest present letter, so no click is dead. Under 25 rows there is
     no strip — the record's default threshold; its setting, and the
-    strip's side, are out of scope.
+    strip's side, are out of scope. In the desktop window egui draws the
+    strip of Artists and Genres on a 20-point line of its own
+    (library-shell.md clause 32).
 11. **The strip follows the filter**: a narrowed list has narrowed
-    letters, and a jump lands in the narrowed list.
+    letters, and a jump lands in the narrowed list. Narrowed under 25 rows
+    the strip goes; in the desktop window its line stays, blank, while the
+    whole list has 25 or more, so the rows do not move as a filter is
+    typed *(2026-12-15; the cells' row under the controls is there in
+    every room)*.
 12. **Not on Recent** (newest first is not an alphabet), not on an
     artist's albums (clause 7), not on a track list.
 13. **The strip is a pointer tool.** The keyboard has the filter and
@@ -187,7 +207,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     for the list again in place — no new level, so Back climbs where it did
     — and keeps the choice; the kind already up asks nothing. Drawn only
     while the server has both kinds, never over a genre's songs, and not
-    while the filter's field holds the line.
+    while the filter's field holds the line. In the desktop window it is a
+    segmented control on line two, the kind on screen marked in the accent,
+    and a kept filter's words are cut to leave it its room
+    (library-shell.md clause 31); in cells a long one runs under it.
 28. **A genre's songs follow its list**: opened from the generated list, a
     genre lists the songs the model linked to it — never one that carries
     it only in its tags — and the other way round; from Both, or from a
@@ -234,7 +257,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     line ends ` · o mood` where the whole line fits the footer. The wall's
     copy serves only the filter it was asked under — a return under
     another asks again; the session keeps only the whole Artists list, and
-    a filtered one always asks.
+    a filtered one always asks. In the desktop window the opener of
+    Artists, Recent and Rated stands 16 points after the room's name, in
+    egui (library-shell.md clause 30), and the count has room beside it
+    whole in every language.
 32. **The modal**: 66 cells wide in every locale and every room, 10 rows
     tall, 11 on Recent and Rated with their SORT row. It stands where the
     kit's modal stands over the whole frame — x17–x82, r10–r19 (r9–r19
@@ -325,7 +351,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     modal does not change it. The strip takes a free row, so nothing below
     it moves — except where an alphabetical list also has the letter strip
     (clause 10): the mood strip comes first, the letter strip a row lower,
-    and the rows or the grid a row lower with it.
+    and the rows or the grid a row lower with it. In the desktop window
+    egui draws the strip of Artists, Recent and Rated on the first of the
+    lines it keeps for strips, `[X]` a cross, and nothing below it moves
+    but in that same case (library-shell.md clauses 29 and 32).
 36. **Sort** (Recent and Rated): the list's own order — Rated by rating,
     highest first; Recent newest first — or Match. The client sorts: Match
     is a stable sort by `moodMatch`, best first, a song with none last,
@@ -377,10 +406,12 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     in the library)" or "Nothing here yet", which would call the library
     empty. The opener and the strip are drawn before any empty or loading
     words, so the way back is always on screen (the wall's first-visit
-    "loading albums…" alone comes first). The counts read their plural
-    families in every browse room — the wall and a drilled album, the
-    lists, Files and Playlists: `1 album`, `1 item`, and ru's and pl's few
-    and many forms. Under a mood filter the count is the filtered list's
+    "loading albums…" alone comes first). A text filter that leaves only
+    `..` inside a genre puts `(nothing here)` on the row under it
+    *(2026-12-15: the lone `..` read as a list)*. The counts read their
+    plural families in every browse room — the wall and a drilled album,
+    the lists, Files and Playlists: `1 album`, `1 item`, and ru's and pl's
+    few and many forms. Under a mood filter the count is the filtered list's
     own; `n of m` belongs to the text filter alone.
 
 ## Wording
@@ -476,6 +507,21 @@ halves (a four-digit album count under a pager up to four digits,
 five-digit lists), Rated fits the nav's
 twelve cells and the tips lines their 99; the counts read their plural
 forms (ru 2, 5, 21; pl 1, 2, 5; ja one form).
+
+In both faces (2026-12-15): no count while a list loads with nothing on
+screen, and a mood's re-ask keeping its own; the empty words under a lone
+`..` in a genre; a press on a row that drills, or back out, closing the
+filter, and a song's leaving it; Enter bringing a held cursor into view
+inside a genre. In the desktop window, egui's lists against the cells' as
+the oracle: the same controls in the same order in each state of the six
+rooms and of a genre, each giving the same act, the 27 letters each landing
+where the cells' does, and a right press on each row; which views are
+egui's and which the cells'; the rows on view with no line kept for a
+strip, one and two; a blank line taking no press; a press lost where the
+list changed under it; nothing lit or worked under a modal or a popup, the
+mood modal among them; and every line inside its place in the ten
+languages, at the floor with key hints and without, at the opening size and
+wide, on cells of no whole number of points and at every scale.
 
 ## Deviations log
 
@@ -650,3 +696,29 @@ forms (ru 2, 5, 21; pl 1, 2, 5; ja one form).
   row it came through into view, as clause 6's Back has done here since
   2026-09-26, and Enter into a folder brings a held cursor with it; a key
   that moved nothing scrolls nothing.
+- **2026-12-15 — The six rooms' lists drawn by egui in the window**
+  (clauses 2, 3, 6, 10, 11, 27, 31, 35 and 38; library-shell.md clauses
+  29–35, whose log of the same day has the plan's decisions and where the
+  two faces part). Their root lists and a genre's songs are egui's on the
+  session's own server; an artist's wall, an album's page, the mood modal
+  and a peer's rooms are the cells' until their own changes.
+  - **The owner's answers.** Files' four fixes of 2026-12-08 hold here too,
+    in both faces (Q-S4-1): no `0 items` while a list loads (clause 3), the
+    empty words under a genre's lone `..` (clause 38), a press that drills
+    or climbs closing the filter's prompt, and Enter bringing a held cursor
+    into view (clause 6). A line is kept for a strip wherever one could
+    stand (Q-S4-2; clauses 11 and 35). A genre's count stands right after
+    its name, and clause 2 is corrected (Q-S4-3).
+  - **In the window alone**: a genre's number is told by the genre's own
+    name, so "Nirvana (UK)", or a genre whose name ends in brackets and
+    that the server gave no count, stands whole, where the cells dim the
+    bracket; and a kept filter gives way to the genres' switch (clause 27).
+  - **Left as they are**, in cells: the heading inside a genre is measured
+    in letters, so in Japanese and Chinese the press on the way back ends
+    short of its word; and a kept filter of more than about 17 letters
+    runs under the switch at 47 cells. In both faces, a server switched
+    while another screen is up leaves the room empty, asking nothing, until
+    its nav row is pressed.
+  - **Left for the owner**, in both faces: the mood strip's clear, and a
+    press on an album's card on an artist's wall, leave the filter's prompt
+    open where it stood open (browser-top-bar.md clause 24).

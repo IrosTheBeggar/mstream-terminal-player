@@ -175,12 +175,13 @@ parent changes a peer's label only.
     note slot, in the error's gold, on the screens with a bar
     (transport-bar.md clause 18); the room's offline words stay the
     room's. The header's egui label goes on naming the chosen server, with
-    no sign that it does not answer. In Files on the session's own server
-    the room's offline words are drawn by egui (library-shell.md clause
-    16): the gold line led by `! `, as every gold line is (the owner's
-    ruling 6 of 2026-12-01), the hint dim under it, and Try again, the
-    tall primary. The `! ` leads the line in cells too, in every room that
-    says it (the log, 2026-12-08).
+    no sign that it does not answer. In Files and the six list rooms on
+    the session's own server the room's offline words are drawn by egui
+    (library-shell.md clauses 16 and 34): the gold line led by `! `, as
+    every gold line is (the owner's ruling 6 of 2026-12-01), the hint dim
+    under it, and Try again, the tall primary, under the room's name. The
+    `! ` leads the line in cells too, in every room that says it (the log,
+    2026-12-08).
 14. **Adding a server.** The record switches to a newly added Quick
     Connect server and leaves a standard add browsing where it was, unless
     it was the first server. *Settled here as "a new server becomes the
@@ -799,3 +800,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   e2e legs' "connected to" still gates. Left in English: the reason a
   row's server can't be reached (its tunnel still dialling, its tunnel
   closed, no longer a saved server), said inside the skip line's `why`.
+- **2026-12-15 — The list rooms say the offline words in egui** (clause
+  13; library-shell.md clause 34). Artists, Genres, Recent, Rated, Last
+  played and Most played say in the window what Files does there while no
+  session is up, from the one view (`servers::disconnected_view`), under
+  the room's name, which the cells do not draw then. Whatever list or
+  drill was left, an artist's wall among them, the room says this and
+  nothing else.
