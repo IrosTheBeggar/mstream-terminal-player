@@ -15,24 +15,34 @@
 //! in the order the cells' does ([`fit`]).
 //!
 //! A wall ([`show_wall`]) has line one, line two with no verbs, for it lists
-//! no song, and on the Albums room's the strips (the Albums and Artists
-//! boards). It turns pages and never scrolls, by the pager at line one's
-//! right. Its cards are still to draw. Their grid is here already ([`grid`]),
-//! which its keys, its presses and its room's slot go by (`albums::grid`).
+//! no song, on the Albums room's the strips, and a page of cards under them,
+//! each a cover and two lines of words (the Albums and Artists boards). It
+//! turns pages and never scrolls, by the pager at line one's right. How many
+//! cards a page holds is worked out in one place ([`grid`]), which its keys,
+//! its presses and its room's slot go by too (`albums::grid`); the face draws
+//! by the slot's answer. A cover wears the art's thumbnail, and where it wants
+//! more pixels than that has, the sharper copy the window makes of it
+//! (`cover::egui_view::sharp_picture`).
 
-use egui::{Align, Align2, Id, Ui, pos2};
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+use egui::{Align, Align2, Id, Rangef, Ui, pos2, vec2};
 use rust_i18n::t;
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{AlbumHead, Grid};
-use crate::gui::Act;
+use super::{AlbumHead, Grid, card_lines};
+use crate::api::types::Album;
 use crate::gui::browse::egui_view::{
     BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, IN, Letters, Pen, STEP, WORDS, geom, opener, step, strips,
     way_back,
 };
+use crate::gui::cover::egui_view::{Sharpener, keep_slots, sharp_picture};
 use crate::gui::keep_doors::{self, LADDER};
 use crate::gui::moods::StripPart;
 use crate::gui::window::studio::{self, Icon, Run, body, mono, strong};
+use crate::gui::{Act, servers};
+use crate::tui::art::Art;
 
 // ── The wall's grid ────────────────────────────────────────────────────────
 
@@ -55,6 +65,22 @@ pub(crate) fn grid(at: &Geom, ppp: f32) -> Grid {
     let pixel = 1.0 / ppp.max(f32::MIN_POSITIVE);
     let fit = |room: f32, card: f32| (((room + CARD_GAP + pixel) / (card + CARD_GAP)).floor() as usize).max(1);
     Grid { cols: fit(at.rows.width(), CARD_W), rows: fit(at.rows.height(), CARD_H) }
+}
+
+/// Card `k` of a page `cols` columns wide, in the room laid out by `at`: from
+/// the room's left across, the columns sharing what is left of it among the
+/// gutters, so that the last ends 8 in under the pager's end, and the rows
+/// [`CARD_GAP`] apart. Each starts on a whole pixel, as a picture should; a
+/// row on the one over where it falls between two, so the last stands no
+/// nearer the bar than [`grid`] reckoned it.
+fn card(at: &Geom, ppp: f32, cols: usize, k: usize) -> egui::Rect {
+    let (col, row) = ((k % cols) as f32, (k / cols) as f32);
+    let gutter = (at.right - IN - at.left - CARD_W * cols as f32) / (cols - 1).max(1) as f32;
+    let x = at.left + col * (CARD_W + gutter);
+    let y = at.rows.min.y + row * (CARD_H + CARD_GAP);
+    // A thousandth of a pixel is arithmetic's.
+    let min = pos2((x * ppp).round() / ppp, (y * ppp + 0.001).floor() / ppp);
+    egui::Rect::from_min_size(min, vec2(CARD_W, CARD_H))
 }
 
 // ── Line one: what gives way ───────────────────────────────────────────────
@@ -245,6 +271,23 @@ const OPENER_IN: f32 = 116.0;
 const OPENER_ROOM: f32 = 24.0;
 /// The room between a pager's arrow, its slot back's, and the page's words.
 const PAGER_GAP: f32 = 4.0;
+/// A card's cover, its corners, the line its name stands on and the line
+/// under that, and the size of that line's words (Albums.dc.html, A CARD).
+const COVER: f32 = 96.0;
+const COVER_RADIUS: u8 = 3;
+const NAME: Rangef = Rangef { min: 100.0, max: 116.0 };
+const BELOW: Rangef = Rangef { min: 116.0, max: 132.0 };
+const BELOW_SIZE: f32 = 12.5;
+/// How far the raised tile of a card reaches past it at either side and at
+/// its foot, and how far over it: line two's box ends that near the cards
+/// where the room keeps no line for a strip, and would hide the edge of a
+/// taller tile (the board has 6 there too).
+const TILE: f32 = 6.0;
+const TILE_OVER: f32 = 4.0;
+/// What the egui ids of the slots are made from, by their place on the page:
+/// the cards', and their covers' textures'.
+const CARD: &str = "library-wall-card";
+const CARD_COVER: &str = "library-wall-cover";
 
 /// What a wall draws from: the model's own, none of it copied but its words.
 pub(crate) struct WallFace<'a> {
@@ -261,7 +304,57 @@ pub(crate) struct WallFace<'a> {
     pub mood: Option<Vec<(String, StripPart)>>,
     /// The letters, while theirs stands.
     pub letters: Option<Letters>,
+    /// What stands under them all.
+    pub body: WallBody<'a>,
 }
+
+impl WallFace<'_> {
+    /// How many cards it draws.
+    pub(crate) fn cards(&self) -> usize {
+        match &self.body {
+            WallBody::Cards(cards) => cards.visible.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// What stands under a wall's two lines and the lines it keeps for its
+/// strips.
+pub(crate) enum WallBody<'a> {
+    /// No session: what every room says then (`servers::disconnected_view`).
+    Disconnected(servers::Disconnected),
+    /// The wall's list is first on its way.
+    Loading,
+    /// No card to show, and these words say why (`albums::no_cards`).
+    Empty(Cow<'static, str>),
+    Cards(Cards<'a>),
+}
+
+/// The cards of the page up.
+pub(crate) struct Cards<'a> {
+    /// The wall's list, and the page's albums by their places on it, as many
+    /// columns of them as the slot's grid has.
+    pub albums: &'a [Album],
+    pub visible: &'a [usize],
+    pub cols: usize,
+    /// The artist whose wall it is, if one's, whom a card does not say again
+    /// (`albums::card_lines`).
+    pub of: Option<&'a str>,
+    /// Every cover the App has asked for, by its file.
+    pub art: &'a HashMap<String, Option<Art>>,
+    /// The card the keyboard's hand is on, by its place on the page, only
+    /// while it holds it.
+    pub held: Option<usize>,
+    /// What names the list the cards are of from pass to pass: the wall's
+    /// node's hash (`keep_doors::hash_node`), and the App's count of the lists
+    /// that landed (`App::albums_rev`). The two walls share that count, and an
+    /// album's place on one list is another album's on the other.
+    pub list: (u64, u64),
+}
+
+/// What a pass drew in the cards' slots, kept for the next: the pass, the list
+/// they were of, and each slot's album by its place there.
+type Stood = (u64, (u64, u64), Vec<usize>);
 
 /// A wall's line one.
 pub(crate) struct WallHead<'a> {
@@ -278,12 +371,22 @@ pub(crate) struct WallHead<'a> {
     pub pager: Option<(usize, usize)>,
 }
 
-/// The wall on `ui`, a child over its part of the window, clipped to it, on
-/// the ground the part was laid on (`chrome::part_ui`): line one, line two,
-/// and the strips that stand. A press on a letter turns to the page of the
-/// first album of it.
-pub(crate) fn show_wall(ui: &Ui, view: &WallFace, cx: &BrowseCx) -> BrowseShown {
+/// The wall on `ui`, a child over its part of the window and the column of air
+/// at its left, clipped to them, on the ground the part was laid on
+/// (`middle::egui_view::show`): the page's cards, or what the wall says with
+/// none, its list on its way, nothing on it to show, or no session; then line
+/// one, line two, and the strips that stand. A press on a letter turns to the
+/// page of the first album of it. `sharper` is where the covers find their
+/// sharper copies. The cards are drawn first: the tile round one of the top
+/// row reaches into the line over it.
+pub(crate) fn show_wall(ui: &Ui, view: &WallFace, cx: &BrowseCx, sharper: Option<&dyn Sharpener>) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, view.lines), out: BrowseShown::default() };
+    match &view.body {
+        WallBody::Disconnected(state) => pen.disconnected(state),
+        WallBody::Loading => pen.searching(&t!("gui.alb.loading")),
+        WallBody::Empty(words) => pen.empty(words),
+        WallBody::Cards(cards) => self::cards(&mut pen, cards, sharper),
+    }
     match &view.head {
         None => pen.alone(&t!("gui.nav.albums")),
         Some(head) => match head.artist {
@@ -402,6 +505,69 @@ fn cut_count(ui: &Ui, runs: Vec<Run>, room: f32) -> Vec<Run> {
         cut
     };
     places.iter().rev().map(cut_at).find(|cut| fits(cut)).unwrap_or_else(|| runs[..=first].to_vec())
+}
+
+/// The page's cards, each in its place ([`card`]): its cover in 96 points
+/// square, the empty slot's hairline until that is decoded or where the album
+/// has none; its name under it in the text colour, and its second line dim,
+/// each on one line cut with an ellipsis at the cover's width. Under the
+/// pointer a card stands on a raised tile, its name in the semibold, with the
+/// hand; on the one the keyboard holds the tile wears the accent's ring,
+/// pointer or no pointer. The tile's foot stands on the bar's top where that
+/// is the nearer, so its ring always closes inside the room. No card has a
+/// tooltip, a verb or a right press.
+///
+/// The tile is paint: a press opens the album on the card's own box, and the
+/// one the last pass drew there, or nothing. A page turned by the wheel, a
+/// filter's keystroke, a list that landed or another wall's that came up
+/// between the two leaves another album in the slot, and the press is lost.
+/// So it is where the last pass drew no wall, for a wall comes up by a drill
+/// or another room, and the press was aimed at what stood there before.
+fn cards(pen: &mut Pen, cards: &Cards, sharper: Option<&dyn Sharpener>) {
+    let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
+    let memory = Id::new(CARD).with("stood");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let last = ui.ctx().data(|d| d.get_temp::<Stood>(memory)).filter(|(drew, list, _)| drew + 1 == pass && *list == cards.list);
+    for (k, &place) in cards.visible.iter().enumerate() {
+        let Some(album) = cards.albums.get(place) else { continue };
+        let rect = card(&at, ui.pixels_per_point(), cards.cols, k);
+        let opens = Act::AlbCell(k);
+        let pressed = last.as_ref().is_some_and(|(.., stood)| stood.get(k) == Some(&place)).then(|| opens.clone());
+        let response = pen.control_for(rect, Id::new(CARD).with(k), opens, pressed);
+        let hot = pen.cx.gate.hot(response.as_ref());
+        let held = cards.held == Some(k);
+        // The top row's starts where line two's box ends: the part of a pixel
+        // the row was moved up by is not the tile's.
+        let top = (rect.min.y - TILE_OVER).max(at.rows.min.y - TILE_OVER);
+        let foot = (rect.max.y + TILE).min(at.rows.max.y);
+        let tile = egui::Rect::from_min_max(pos2(rect.min.x - TILE, top), pos2(rect.max.x + TILE, foot));
+        if held {
+            studio::cursor_look(ui, tile, pal);
+        } else if hot {
+            studio::raised_box(ui, tile, pal);
+        }
+
+        let slot = egui::Rect::from_min_size(rect.min, vec2(COVER, COVER));
+        let art = album.album_art_file.as_deref().and_then(|file| cards.art.get(file)).and_then(Option::as_ref);
+        let (_, want) = sharp_picture(ui, Id::new(CARD_COVER).with(k), slot, art, COVER_RADIUS, sharper, pal);
+        pen.out.wants.extend(want);
+
+        let (name, below) = card_lines(album, cards.of);
+        for (line, words, size, lit, ink) in [(NAME, name, WORDS, held || hot, pal.text), (BELOW, below, BELOW_SIZE, false, pal.dim)] {
+            // By the regular however it stands, so lighting it moves nothing.
+            let mid = studio::caps_mid(ui, Rangef::new(rect.min.y + line.min, rect.min.y + line.max), &body(size));
+            let font = if lit { strong(size) } else { body(size) };
+            studio::text(ui, pos2(rect.min.x, mid), &studio::one_line(&words), font, ink, CARD_W, Align2::LEFT_CENTER);
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp::<Stood>(memory, (pass, cards.list, cards.visible.to_vec())));
+}
+
+/// A pass drew `cards` of them: the textures of the covers an earlier page
+/// drew past these are let go ([`keep_slots`]). Asked in every pass, with 0
+/// where no wall is drawn.
+pub(crate) fn keep_covers(ctx: &egui::Context, cards: usize) {
+    keep_slots(ctx, Id::new(CARD_COVER), cards);
 }
 
 #[cfg(test)]

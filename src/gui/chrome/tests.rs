@@ -2957,6 +2957,7 @@ fn a_press_that_spans_the_drill_into_a_wall_works_nothing() {
         let (presses, contexts, _) = stage.turn(&mut gui, vec![button(at, of, true)]);
         let mark = gui.middle.mark.as_ref().expect("the frame's slot");
         assert_eq!((mark.face, gui.ui.hit(stage.cells.under(at))), (Some(middle::Room::Wall), None), "{of:?}: the wall stands there, egui's");
+        assert_eq!(hit_debug(&gui, stage.cells.under(at)), Some(Some(Act::AlbCell(0))), "{of:?}: its first card under the hand");
         assert!(presses.iter().chain(&contexts).all(|(_, act)| act.is_none()), "{of:?}: {presses:?} {contexts:?}");
         stage.turn(&mut gui, vec![button(at, of, false)]);
         assert_eq!(gui.app.library_stack.here(), &LibraryNode::Artist("Crtist 02".into()), "{of:?}: the wall stands, no album opened");
@@ -2967,6 +2968,165 @@ fn a_press_that_spans_the_drill_into_a_wall_works_nothing() {
         assert_eq!(presses, [(at, Some(Act::PaneRow(List::Library, 3, RowVerb::Open)))], "{of:?}: the list again");
         assert_eq!(gui.app.library_stack.here(), &LibraryNode::Artist("Crtist 02".into()), "{of:?}: its row opened");
     }
+}
+
+/// `n` albums for a wall, "A 00" to "Z ..", in alphabetical order.
+fn lettered(n: usize) -> LibraryData {
+    let name = |i: usize| format!("{} {i:02}", char::from(b'A' + (i * 26 / n) as u8));
+    let album = |i: usize| Album { name: Some(name(i)), artist: Some("Vela".into()), album_art_file: Some(format!("{i}.jpeg")), ..Default::default() };
+    LibraryData::Albums((0..n).map(album).collect())
+}
+
+/// The Albums room's wall of `n` albums, and `artist`'s over it where one is
+/// named: the Artists room opened on him, his own `n` albums landed.
+fn walls_gui(n: usize, artist: Option<&str>) -> Gui {
+    let mut gui = frame_gui(0);
+    gui.act(Act::Nav(ALBUMS_NAV));
+    land(&mut gui, lettered(n));
+    if let Some(artist) = artist {
+        gui.act(Act::Nav(ARTISTS_NAV));
+        land(&mut gui, LibraryData::Artists(vec![artist.into()]));
+        gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+        land(&mut gui, lettered(n));
+    }
+    gui
+}
+
+/// A press on a card goes to the album of the wall it was drawn on. Aimed at
+/// an artist's wall and heard by the pass after `2` brought the Albums room
+/// up, whose wall has a card in the same place, it opens nothing: the Albums
+/// room stands from its cache, no list landed between the two, and the cards
+/// are the same number down each list. On the wall that stands, a press opens
+/// its album through the duties, and closes the open filter. Guards the
+/// Albums room's fourth album, opened by a press on an artist's fourth.
+#[test]
+fn a_press_that_spans_two_walls_works_nothing() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let left = egui::PointerButton::Primary;
+    let mut gui = walls_gui(12, Some("Vela"));
+    stage.turn(&mut gui, Vec::new());
+    assert_eq!(gui.middle.mark.as_ref().and_then(|mark| mark.face), Some(middle::Room::Wall), "his wall");
+    let card = |gui: &Gui, k: usize| {
+        let rect = gui.chrome.spots.iter().find(|(_, act)| *act == Act::AlbCell(k)).map(|(rect, _)| *rect).expect("the card");
+        stage.cells.rect(rect).center()
+    };
+    let at = card(&gui, 3);
+    for _ in 0..2 {
+        stage.turn(&mut gui, vec![egui::Event::PointerMoved(at)]);
+    }
+    let landed = gui.app.albums_rev;
+    gui.act(Act::Nav(ALBUMS_NAV));
+    let (presses, ..) = stage.turn(&mut gui, vec![button(at, left, true)]);
+    assert_eq!((gui.app.albums_rev, hit_debug(&gui, stage.cells.under(at))), (landed, Some(Some(Act::AlbCell(3)))), "the other wall's card, no list landed");
+    assert_eq!(presses, [(at, None)], "the press is nobody's");
+    stage.turn(&mut gui, vec![button(at, left, false)]);
+    assert!(matches!(gui.app.library_stack.here(), LibraryNode::Albums(_)), "no album opened");
+
+    gui.act(Act::BarFilter);
+    let (presses, ..) = stage.press(&mut gui, at, left);
+    assert_eq!(presses, [(at, Some(Act::AlbCell(3)))]);
+    let LibraryNode::Album { name, .. } = gui.app.library_stack.here() else { panic!("an album opened") };
+    assert_eq!((name.as_str(), gui.app.filtering), ("G 03", false), "the fourth, and the prompt shut");
+}
+
+/// The ring round the card the keyboard holds closes inside the wall's paint
+/// and nothing is painted over it, so all four of its sides show: the first
+/// card's of an artist's wall, whose left reaches into the nav's air and whose
+/// top stands on line two's foot, with the filter at rest and open; and the
+/// last card's of a page that ends on the bar's top, under both strips, or 4
+/// short of it, over key hints with one line kept, where its foot stands on
+/// the bar's top instead of 6 under the card. At every scale the window is
+/// drawn at. Guards a ring with its top under the filter's box, its left cut
+/// at the room's edge, or no foot.
+#[test]
+fn the_ring_round_a_held_card_closes_inside_the_walls_paint() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = studio::Pal::now();
+    let held = |mut gui: Gui, cursor: usize| {
+        draw(&mut gui);
+        let wall = if gui.active == ALBUMS_NAV { &mut gui.albums.wall } else { &mut gui.library.wall };
+        (wall.cursor, wall.held) = (cursor, true);
+        gui
+    };
+    let open = || {
+        let mut gui = walls_gui(12, Some("Vela"));
+        gui.act(Act::BarFilter);
+        gui
+    };
+    let both = || {
+        let mut gui = walls_gui(60, None);
+        relaxed(&mut gui, ALBUMS_NAV);
+        land(&mut gui, lettered(60));
+        gui
+    };
+    let hints = || {
+        let mut gui = walls_gui(60, None);
+        gui.config.gui.key_hints = true;
+        gui.ui.key_hints = true;
+        gui
+    };
+    // The wall, the card, and how far under it the ring's foot stands.
+    let walls: [(&str, Gui, usize, f32); 4] = [
+        ("an artist's first card", walls_gui(12, Some("Vela")), 0, 6.0),
+        ("the same under the open filter", open(), 0, 6.0),
+        ("the last under both strips", both(), 5, 0.0),
+        ("the last over the tips line", hints(), 5, 4.0),
+    ];
+    for (what, gui, cursor, under) in walls {
+        let mut gui = held(gui, cursor);
+        draw(&mut gui);
+        for ppp in [1.0, 1.15, 1.25, 1.5, 2.0] {
+            let what = format!("{what}, at {ppp}");
+            let stage = Stage::sized(100, 30, ppp);
+            let (out, full) = stage.shot(&gui, Vec::new(), false);
+            let card = out.spots.iter().find(|(_, act)| *act == Act::AlbCell(cursor)).map(|(rect, _)| *rect).expect("the card");
+            let ring = |shape: &egui::Shape| match shape {
+                egui::Shape::Rect(rect) if rect.stroke == egui::Stroke::new(1.0, pal.accent) && rect.rect.contains_rect(card.shrink(1.0)) && rect.rect.width() < 120.0 => Some(rect.rect),
+                _ => None,
+            };
+            let drew = full.shapes.iter().enumerate().find_map(|(k, clipped)| ring(&clipped.shape).map(|rect| (k, clipped.clip_rect, rect)));
+            let (k, clip, rect) = drew.unwrap_or_else(|| panic!("{what}: its ring"));
+            assert!(clip.expand(0.01).contains_rect(rect), "{what}: {rect:?} inside the paint {clip:?}");
+            assert!((rect.min.x - (card.min.x - 6.0)).abs() < 0.01 && (rect.max.x - (card.max.x + 6.0)).abs() < 0.01, "{what}: {rect:?} round {card:?}");
+            assert!((rect.max.y - (card.max.y + under)).abs() <= 1.0 / ppp + 0.01, "{what}: its foot {under} under the card: {rect:?} {card:?}");
+            for over in &full.shapes[k + 1..] {
+                let egui::Shape::Rect(shape) = &over.shape else { continue };
+                let painted = shape.rect.intersect(over.clip_rect).intersect(rect);
+                let hides = shape.fill != egui::Color32::TRANSPARENT && painted.width() > 0.01 && painted.height() > 0.01;
+                assert!(!hides || rect.shrink(1.0).contains_rect(painted), "{what}: {painted:?} over the ring {rect:?}");
+            }
+        }
+    }
+}
+
+/// The covers a wall drew hold their textures no longer than it is up: a page
+/// with fewer cards lets go of the rest, and another room of all of them, the
+/// next time the wall comes back making its own again. Held by their slots for
+/// the session, a wide window's page would keep its covers through every other
+/// room.
+#[test]
+fn a_walls_covers_let_their_textures_go_with_the_wall() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let mut gui = walls_gui(8, None);
+    for i in 0..8 {
+        gui.app.art.insert(format!("{i}.jpeg"), crate::tui::art::Art::from_rgb(8, 8, vec![90; 8 * 8 * 3]));
+    }
+    let textures = |gui: &mut Gui| {
+        stage.turn(gui, Vec::new());
+        stage.ctx.tex_manager().read().num_allocated()
+    };
+    gui.act(Act::Nav(FILES_NAV));
+    let before = textures(&mut gui);
+    gui.act(Act::Nav(ALBUMS_NAV));
+    assert_eq!(textures(&mut gui), before + 6, "a cover to a card");
+    gui.act(Act::AlbPage(1));
+    assert_eq!(textures(&mut gui), before + 2, "the last page's two");
+    gui.act(Act::AlbPage(-1));
+    assert_eq!(textures(&mut gui), before + 6);
+    gui.act(Act::Nav(FILES_NAV));
+    assert_eq!(textures(&mut gui), before, "none once the wall is gone");
 }
 
 /// At rest Files' room asks for no pass: the pointer on the crumb, on a

@@ -75,7 +75,7 @@ use super::servers::{self, MenuView};
 use super::strip::{self, StripView};
 use super::window::panel::{Cells, Claims, Part};
 use super::window::studio::{self, Pal};
-use super::{Act, Faces, Gui, Screen, actions, device, dj, keep, middle};
+use super::{Act, Faces, Gui, Screen, actions, albums, device, dj, keep, middle};
 use crate::kit::Mark;
 
 /// The chrome's state on the Gui: where the cells would have drawn each
@@ -612,6 +612,9 @@ pub(super) fn draw(ui: &mut egui::Ui, cells: Cells, views: &Views, out: &mut Out
         out.wants = shown.wants;
         framed = shown.presses;
     }
+    // A wall's covers keep their textures no longer than its page is up: here
+    // they are let go in a pass of any screen.
+    albums::egui_view::keep_covers(ui.ctx(), views.middle.as_ref().map_or(0, FrameView::cards));
     // The scrim, a part of its own over the whole window, painted through a
     // clip of exactly the window: the root's clip is the screen rounded to a
     // 32nd of a point, which can stand past the window by more than a part

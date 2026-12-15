@@ -93,7 +93,6 @@ pub(crate) fn picture(ui: &Ui, id: Id, slot: egui::Rect, art: Option<&Art>, radi
 /// wants, for the face's list; nothing where the thumbnail fills it, where
 /// the art kept no bytes, or with no `sharper` at all. A slot that wears its
 /// copy asks for nothing, whoever else holds the texture.
-#[allow(dead_code)] // used from commit 12
 pub(crate) fn sharp_picture(
     ui: &Ui,
     id: Id,
@@ -132,7 +131,6 @@ pub(crate) fn sharp_picture(
 /// large window's page its slots would hold their textures for the session
 /// (the cells' rule, audit #95). `count` is 0 in a pass that draws none of
 /// them.
-#[allow(dead_code)] // used from commit 12
 pub(crate) fn keep_slots(ctx: &egui::Context, id: Id, count: usize) {
     let drew: usize = ctx.data(|d| d.get_temp(id)).unwrap_or(0);
     for k in count..drew {

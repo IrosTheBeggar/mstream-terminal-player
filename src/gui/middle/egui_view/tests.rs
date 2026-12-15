@@ -63,7 +63,8 @@ impl Rig {
     fn pass(&self, events: Vec<Event>) -> Shot {
         let pal = Pal::now();
         let lines = nav::Lines { lines: Vec::new(), rule: 2..25 };
-        let wall = albums::egui_view::WallFace { head: None, controls: None, lines: 0, mood: None, letters: None };
+        let body = albums::egui_view::WallBody::Loading;
+        let wall = albums::egui_view::WallFace { head: None, controls: None, lines: 0, mood: None, letters: None, body };
         let room = self.wall.then_some(RoomView::Wall(wall));
         let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), room, queue: None, key_hints: self.key_hints };
         let cx = FrameCtx {

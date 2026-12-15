@@ -64,13 +64,24 @@ pub(crate) enum RoomView<'a> {
 }
 
 impl RoomView<'_> {
-    /// The room on `ui`, the child over its part of the frame.
-    fn show(&self, ui: &Ui, cx: &BrowseCx) -> BrowseShown {
+    /// The room on `ui`, the child over its part of the frame; a wall's
+    /// covers may find their sharper copies in `sharper`.
+    fn show(&self, ui: &Ui, cx: &BrowseCx, sharper: Option<&dyn Sharpener>) -> BrowseShown {
         match self {
             RoomView::Files(view) => files::egui_view::show(ui, view, cx),
             RoomView::Lists(view) => library::egui_view::show(ui, view, cx),
-            RoomView::Wall(view) => albums::egui_view::show_wall(ui, view, cx),
+            RoomView::Wall(view) => albums::egui_view::show_wall(ui, view, cx, sharper),
             RoomView::Album(view) => albums::egui_view::show_album(ui, view, cx),
+        }
+    }
+}
+
+impl FrameView<'_> {
+    /// How many cards the frame draws, with a cover each: none but on a wall.
+    pub(crate) fn cards(&self) -> usize {
+        match &self.room {
+            Some(RoomView::Wall(wall)) => wall.cards(),
+            _ => 0,
         }
     }
 }
@@ -90,7 +101,6 @@ pub(crate) struct FrameCtx<'a> {
     /// The time since the last key, which hides a tooltip for the dwell.
     pub since_key: Option<Duration>,
     /// Where a wall's cards find their covers' sharper copies.
-    #[allow(dead_code)] // used from commit 12
     pub sharper: Option<&'a dyn Sharpener>,
     pub pal: &'a Pal,
 }
@@ -157,8 +167,9 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
         if let Some(room) = &view.room {
             let browse =
                 BrowseCx { cells: cx.cells, part: cells, gate: &gate, key_hints: view.key_hints, since_key: cx.since_key, pal: cx.pal };
-            let shown = room.show(&part, &browse);
+            let shown = room.show(&part, &browse, cx.sharper);
             frame.shown.caret = shown.caret;
+            frame.shown.wants = shown.wants;
             frame.add(Told {
                 press: shown.press,
                 context: shown.context,

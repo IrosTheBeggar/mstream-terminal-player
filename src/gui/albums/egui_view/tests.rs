@@ -13,13 +13,14 @@ use rust_i18n::t;
 use super::super::tests::{Stand, album, artist_gui, every_way_in_reaches_its_card, page_gui, song, stand_gui, stands, wall_gui};
 use super::super::{Grid, shape, wall_albums, wall_ref};
 use super::*;
-use crate::api::types::{AlbumCredit, MoodFilter, Track};
+use crate::api::types::{AlbumCredit, MoodFilter, MoodScale, Track};
 use crate::gui::browse::egui_view::geom;
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{FRAME, draw_at};
 use crate::gui::middle::{self, Room, RoomSlot};
-use crate::gui::moods::MoodAct;
+use crate::gui::moods::{self, MoodAct};
+use crate::gui::window::ByHand;
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::Pal;
 use crate::gui::{ALBUMS_NAV, Faces, Gui, List, RowVerb, discover};
@@ -825,7 +826,7 @@ fn an_albums_page_says_why_it_has_no_song_to_show() {
 
 impl Face for WallFace<'_> {
     fn show(&self, ui: &Ui, cx: &BrowseCx) -> BrowseShown {
-        show_wall(ui, self, cx)
+        show_wall(ui, self, cx, None)
     }
 }
 
@@ -839,7 +840,7 @@ fn wall_of(gui: &Gui) -> WallFace<'_> {
 
 /// A wall with line one's `head` and nothing under it, built by hand.
 fn headed(head: WallHead) -> WallFace {
-    WallFace { head: Some(head), controls: None, lines: 0, mood: None, letters: None }
+    WallFace { head: Some(head), controls: None, lines: 0, mood: None, letters: None, body: WallBody::Empty("".into()) }
 }
 
 /// The room's right edge at 100 columns, the queue open and folded.
@@ -1105,4 +1106,379 @@ fn a_walls_strips_stand_on_the_lines_kept_for_them() {
 
     let shot = rig.rest(&wall_of(&stand(0)), AWAY);
     assert!(letters(&shot, FIRST).is_empty() && letters(&shot, SECOND).is_empty(), "sixty of Vela's albums, no strip");
+}
+
+/// A cover as a server sends one, `side` pixels square in `shade`: an art that
+/// keeps its bytes.
+fn photo(side: u32, shade: u8) -> Art {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(side, side, image::Rgb([shade; 3])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    crate::tui::art::decode(&png.into_inner()).expect("a picture")
+}
+
+/// The pictures a pass drew, each with its corners and its texture.
+fn pictures(shot: &Shot) -> Vec<(egui::Rect, egui::CornerRadius, egui::TextureId)> {
+    let shapes = shot.full.shapes.iter();
+    let picture = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+        egui::Shape::Rect(rect) if rect.fill_texture_id() != egui::TextureId::default() => Some((rect.rect, rect.corner_radius, rect.fill_texture_id())),
+        _ => None,
+    };
+    shapes.filter_map(picture).collect()
+}
+
+/// The empty covers' slots a pass drew: the hairlines 96 points square.
+fn empty_slots(shot: &Shot, pal: &Pal) -> Vec<egui::Rect> {
+    let mut slots = shot.outlined(Stroke::new(1.0, pal.edge_strong));
+    slots.retain(|rect| near(rect.width(), 96.0) && near(rect.height(), 96.0));
+    slots
+}
+
+/// The cards a pass listed, in their order on the page: each its act and its
+/// box.
+fn cards_of(shot: &Shot) -> Vec<(Act, egui::Rect)> {
+    shot.out.spots.iter().filter(|(_, act)| matches!(act, Act::AlbCell(_))).map(|(rect, act)| (act.clone(), *rect)).collect()
+}
+
+/// The tile round a card: 6 past it at its sides and its foot, 4 over it.
+fn tile(card: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(card.min - egui::vec2(6.0, 4.0), card.max + egui::vec2(6.0, 6.0))
+}
+
+/// A page's cards stand where the Albums and Wide boards put them, 96 by 132
+/// points each, from the room's left and the foot of the lines kept for the
+/// strips: across, the columns share what is left to 8 in from the room's
+/// right, under the pager's end, and down they are 16 apart. Each card is one
+/// press, its place on the page. Its cover's slot is its top 96 points, an
+/// empty one's the hairline with corners of 3; the name stands on the 16-point
+/// line 4 under it in the body's 13 and the text colour, and the year and the
+/// artist on the next, 12.5 and dim. A page that is not full draws the cards
+/// it has. At scales where a point is no whole number of pixels each card
+/// still starts on one. Guards a wall left ragged at its right, a cover
+/// smeared across two pixels, and a press that opens the card beside.
+#[test]
+fn a_page_of_cards_stands_where_the_boards_put_it() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    // The window in cells, the queue open, and the columns' left edges.
+    let walls: [((u16, u16), bool, &[f32]); 4] = [
+        ((100, 30), true, &[136.0, 272.0, 408.0]),
+        ((100, 30), false, &[136.0, 270.0, 404.0, 538.0, 672.0]),
+        ((160, 50), true, &[136.0, 261.0 + 1.0 / 3.0, 386.0 + 2.0 / 3.0, 512.0, 637.0 + 1.0 / 3.0, 762.0 + 2.0 / 3.0, 888.0]),
+        ((100, 24), true, &[136.0, 272.0, 408.0]),
+    ];
+    for ((w, h), open, lefts) in walls {
+        // At 115 % the room's own edges fall between two pixels, and the rows
+        // of cards too.
+        for (ppp, slack) in [(1.0, 0.5), (1.15, 1.5), (1.25, 0.5), (1.5, 0.5)] {
+            let what = format!("{w}×{h}, queue open {open}, at {ppp}");
+            let mut gui = wall_gui(142);
+            (gui.chrome.forced, gui.queue_open) = (Some(FRAME), open);
+            let holds = slot(&mut gui, (w, h), Room::Wall).wall.expect("the wall's page").visible.len();
+            let mut rig = Rig::sized(w, h, open);
+            rig.cells.ppp = ppp;
+            let shot = rig.rest(&wall_of(&gui), AWAY);
+            let drawn = cards_of(&shot);
+            assert_eq!((drawn.len(), holds % lefts.len()), (holds, 0), "{what}: whole rows of cards");
+            for (k, (act, rect)) in drawn.iter().enumerate() {
+                // 142 albums keep a line for their letters.
+                let top = 100.0 + 148.0 * (k / lefts.len()) as f32;
+                assert_eq!(act, &Act::AlbCell(k), "{what}");
+                let off = (rect.min - pos2(lefts[k % lefts.len()], top)).abs().max_elem();
+                assert!(off <= slack / ppp + 0.001 && near(rect.width(), 96.0) && near(rect.height(), 132.0), "{what}: card {k}: {rect:?}");
+                let pixels = rect.min.to_vec2() * ppp;
+                assert!((pixels - pixels.round()).length() < 0.01, "{what}: card {k} on a whole pixel: {pixels:?}");
+            }
+            let slots: Vec<egui::Rect> = drawn.iter().map(|(_, rect)| rect.with_max_y(rect.min.y + 96.0)).collect();
+            let empty = empty_slots(&shot, &pal);
+            assert!(empty.len() == holds && empty.iter().zip(&slots).all(|(drew, slot)| same(*drew, *slot)), "{what}: the empty covers: {empty:?}");
+
+            let (_, card) = drawn[0];
+            let (name, below) = (shot.text("Album 00"), shot.text("2000 · Artist 00"));
+            let line = |from: f32| Rangef::new(card.min.y + from, card.min.y + from + 16.0);
+            assert!(near(name.rect.min.x, card.min.x) && name.font == body(13.0) && name.ink == pal.text, "{what}: {name:?}");
+            assert!(near(below.rect.min.x, card.min.x) && below.font == body(12.5) && below.ink == pal.dim, "{what}: {below:?}");
+            assert!(line(100.0).contains(name.baseline) && line(116.0).contains(below.baseline), "{what}: each on its own line: {name:?} {below:?}");
+        }
+    }
+
+    let mut gui = shown(wall_gui(8));
+    gui.albums.wall.page = 1;
+    drawn(&mut gui);
+    let shot = Rig::new().rest(&wall_of(&gui), AWAY);
+    assert_eq!(cards_of(&shot).into_iter().map(|(act, _)| act).collect::<Vec<_>>(), [Act::AlbCell(0), Act::AlbCell(1)], "the last page's two");
+    assert!(shot.has("Album 06") && shot.has("Album 07") && !shot.has("Album 05"), "{:?}", shot.texts());
+}
+
+/// Under the pointer a card stands on the raised tile, 6 past it at its sides
+/// and its foot and 4 over it, its name in the semibold, with the hand. The
+/// keyboard's card wears the accent's ring round the same tile, only while it
+/// holds it, and keeps that look under the pointer. Its second line stays dim
+/// and no card moves. A press anywhere on a card opens it, on its cover, its
+/// words or the air under them; the tile's reach and the gutters are nobody's;
+/// there is no tooltip after the dwell, and a right press does nothing. Guards
+/// a tile that takes the press of the card beside, and a ring left behind by a
+/// hand that let go.
+#[test]
+fn a_card_stands_on_a_tile_under_the_pointer_and_wears_the_ring_under_the_keyboard() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let mut gui = shown(wall_gui(24));
+    let rest = rig.rest(&wall_of(&gui), AWAY);
+    let cards = cards_of(&rest);
+    let (card, beside) = (cards[4].1, cards[1].1);
+    let ring = Stroke::new(1.0, pal.accent);
+    assert!(rest.fills(pal.raised).is_empty() && rest.outlined(ring).is_empty(), "no tile at rest");
+    for at in [card.min + egui::vec2(40.0, 40.0), card.min + egui::vec2(40.0, 98.0), card.left_bottom() + egui::vec2(60.0, -4.0)] {
+        let hot = rig.rest(&wall_of(&gui), at);
+        assert_eq!(hot.rounded(pal.raised), [(tile(card), egui::CornerRadius::same(3))], "raised at {at:?}");
+        assert!(hot.hand() && hot.outlined(ring).is_empty(), "the hand, no ring");
+        let (name, below) = (hot.text("Album 04"), hot.text("2004 · Artist 04"));
+        assert!(name.font == strong(13.0) && name.ink == pal.text && below.font == body(12.5) && below.ink == pal.dim, "{name:?} {below:?}");
+        assert!(near(name.baseline, rest.text("Album 04").baseline) && near(name.rect.min.x, card.min.x), "its name where it stood: {name:?}");
+        assert_eq!(hot.text("Album 01").font, body(13.0), "the card over it at rest");
+        assert_eq!((cards_of(&hot), empty_slots(&hot, &pal)), (cards.clone(), empty_slots(&rest, &pal)), "nothing moves");
+        rig.dwell();
+        assert!(rig.pass(&wall_of(&gui), Vec::new()).out.tip.is_none(), "no tooltip");
+        assert_eq!(rig.press(&wall_of(&gui), at).presses, [(at, Act::AlbCell(4))], "opens at {at:?}");
+        let _ = rig.rest(&wall_of(&gui), at);
+        let shot = rig.pass(&wall_of(&gui), vec![right(at, true)]);
+        assert!(shot.contexts.is_empty() && shot.presses.is_empty(), "no right press");
+        let _ = rig.pass(&wall_of(&gui), vec![right(at, false)]);
+    }
+    for at in [card.left_center() - egui::vec2(3.0, 0.0), card.center_bottom() + egui::vec2(0.0, 3.0), card.center_top() - egui::vec2(0.0, 2.0)] {
+        assert!(!rig.rest(&wall_of(&gui), at).hand() && rig.press(&wall_of(&gui), at).presses.is_empty(), "nobody's at {at:?}");
+    }
+
+    (gui.albums.wall.cursor, gui.albums.wall.held) = (4, true);
+    drawn(&mut gui);
+    for (at, also) in [(AWAY, None), (card.center(), None), (beside.center(), Some(beside))] {
+        let held = rig.rest(&wall_of(&gui), at);
+        assert_eq!(held.outlined(ring), [tile(card)], "ringed with the pointer at {at:?}");
+        let mut tiles = held.fills(pal.raised);
+        tiles.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+        assert_eq!(tiles, also.into_iter().chain([card]).map(tile).collect::<Vec<_>>(), "its tile, and the pointer's");
+        assert!(held.text("Album 04").font == strong(13.0) && held.hand() == (at != AWAY), "its name in the semibold");
+    }
+    gui.albums.wall.held = false;
+    drawn(&mut gui);
+    assert!(rig.rest(&wall_of(&gui), AWAY).outlined(ring).is_empty(), "stowed, no ring");
+}
+
+/// A card's words stay under its cover: a name or a second line too long is
+/// cut with an ellipsis at its 96 points, at rest and in the wider semibold
+/// under the pointer, and one with a line break in it is one line. The server's
+/// name-less bucket reads "Singles". On an artist's wall a card says its year
+/// alone and another's album its artist too, and an album with nothing to say
+/// there has no second line. Names in kana, hanzi or hangul stand on the line's
+/// own baseline, and their feet inside it. Guards a title drawn into the
+/// gutter, which the next card's cover would cut mid-letter.
+#[test]
+fn a_cards_words_are_cut_at_its_covers_width() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    let mut gui = shown(wall_gui(1));
+    let long = "The Long Way Round The Harbour At Night";
+    let has = |script: &str| rig.measure(|ui| ui.ctx().fonts_mut(|fonts| fonts.has_glyphs(&body(13.0), script)));
+    let script = ["日本語の歌", "中文歌曲", "한국어노래"].into_iter().find(|script| has(script));
+    let script = format!("{} Vela", script.unwrap_or("Plain"));
+    let mut bucket = album("", "Orbit", 2001, None);
+    (bucket.name, bucket.year) = (None, None);
+    land(&mut gui, LibraryData::Albums(vec![album(long, "The Boukmanflow Collective", 2019, None), album("Dum\nmy", "Ve\nla", 2020, None), bucket, album(&script, "Vela", 2021, None)]));
+    drawn(&mut gui);
+    let cards = cards_of(&rig.rest(&wall_of(&gui), AWAY));
+    for at in [AWAY, cards[0].1.center()] {
+        let shot = rig.rest(&wall_of(&gui), at);
+        for words in [long, "2019 · The Boukmanflow Collective"] {
+            let text = shot.text(words);
+            assert!(text.cut && near(text.wrap, 96.0) && text.rect.max.x <= cards[0].1.max.x + 0.01, "at {at:?}: {text:?}");
+        }
+        whole_or_cut(&shot, egui::Rect::from_min_max(pos2(LEFT, ONE.min), pos2(512.0, 400.0)), "the wall");
+    }
+    let shot = rig.rest(&wall_of(&gui), AWAY);
+    assert!(shot.has("Dummy") && shot.has("2020 · Vela") && shot.has("Singles") && shot.has("Orbit"), "{:?}", shot.texts());
+    let line = Rangef::new(cards[3].1.min.y + 100.0, cards[3].1.min.y + 116.0);
+    let text = shot.text(&script);
+    assert!(near(text.baseline, rig.baseline(line)) && line.contains(text.inked.min.y) && line.contains(text.inked.max.y), "{text:?} on {line:?}");
+
+    // A year of 0 is none.
+    let albums = vec![album("Cassini", "Vela", 2019, None), album("Split", "Orbit", 2018, None), album("Demo", "Vela", 0, None)];
+    let gui = shown(artist_gui("Vela", albums));
+    let shot = rig.rest(&wall_of(&gui), AWAY);
+    let says = |card: egui::Rect| {
+        let on = |text: &Drawn| card.contains(text.rect.center());
+        shot.texts().into_iter().filter(on).map(|text| text.words).collect::<Vec<_>>().join(" / ")
+    };
+    let said: Vec<String> = cards_of(&shot).into_iter().map(|(_, card)| says(card)).collect();
+    assert_eq!(said, ["Cassini / 2019", "Split / 2018 · Orbit", "Demo"]);
+}
+
+/// A card's cover is its album's picture as soon as the App has decoded it,
+/// whole in its slot with corners of 3, the others' slots empty still. At
+/// 100 % the thumbnail fills the slot and nothing more is asked. At 150 % each
+/// cover asks for the sharper copy of its slot's 144 pixels, in the page's
+/// order, and wears it once it is made, asking nothing then though it stays
+/// on the list, or the copy would not be kept. Guards a wall blurrier than the
+/// cells' in a window at 150 %, and one that has its covers made again at
+/// every pass.
+#[test]
+fn a_cover_fills_its_slot_and_is_made_sharper_where_the_thumbnail_is_not_enough() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut gui = shown(wall_gui(6));
+    for (file, shade) in [("aa00.jpeg", 60), ("aa02.jpeg", 120)] {
+        gui.app.art.insert(file.into(), Some(photo(256, shade)));
+    }
+    gui.app.art.insert("aa03.jpeg".into(), None);
+    drawn(&mut gui);
+    let view = wall_of(&gui);
+    let corners = egui::CornerRadius::same(3);
+    for (ppp, wants) in [(1.0, 0), (1.5, 2)] {
+        let mut rig = Rig::new();
+        rig.cells.ppp = ppp;
+        let made = ByHand::default();
+        let mut pass = || {
+            let mut shot = rig.drawn_by(Vec::new(), |ui, cx| show_wall(ui, &view, cx, Some(&made)));
+            let asked: Vec<bool> = shot.out.wants.iter().map(|want| want.source.is_some()).collect();
+            made.publish(std::mem::take(&mut shot.out.wants));
+            (shot, asked)
+        };
+        let (shot, asked) = pass();
+        let slots: Vec<egui::Rect> = [0, 2].map(|k| cards_of(&shot)[k].1.with_max_y(cards_of(&shot)[k].1.min.y + 96.0)).to_vec();
+        let drew = pictures(&shot);
+        assert!(drew.len() == 2 && drew.iter().zip(&slots).all(|((rect, round, _), slot)| same(*rect, *slot) && *round == corners), "at {ppp}: {drew:?}");
+        assert_eq!((empty_slots(&shot, &pal).len(), asked), (4, vec![true; wants]), "at {ppp}: the rest empty");
+        let sizes: Vec<(u32, u32)> = std::iter::from_fn(|| made.make_one()).map(|key| key.size).collect();
+        assert_eq!(sizes, vec![(144, 144); wants], "at {ppp}");
+        let (shot, asked) = pass();
+        let worn = pictures(&shot);
+        assert_eq!(asked, vec![false; wants], "at {ppp}: on the list, with nothing asked");
+        assert!(worn.iter().zip(&drew).all(|(now, was)| (now.2 != was.2) == (wants > 0)), "at {ppp}: the copies worn: {worn:?}, then {drew:?}");
+        assert_eq!(pictures(&pass().0), worn, "at {ppp}: and kept");
+    }
+}
+
+/// A press opens the album the last pass drew in the slot it came down on, or
+/// nothing. It opens it where that album still stands in its slot: under a
+/// filter that hides none before it, or with the queue folded, which widens
+/// the page. It is lost where another does, a page turned by the wheel, a
+/// filter's keystroke; where the list itself is another's, the same albums
+/// landed again among them, or another artist's; and where the last pass drew
+/// no wall, its list landing as the hand came down. Guards an album opened by
+/// a press aimed at the one before it, and by one aimed at nothing.
+#[test]
+fn a_press_opens_the_album_that_was_on_screen_or_nothing() {
+    let _en = in_locale("en");
+    // The pointer on card `k` of `gui`'s wall, `change`, and what the pass
+    // that draws the change makes of a press there.
+    let across = |mut gui: Gui, k: usize, change: &dyn Fn(&mut Gui)| {
+        let mut rig = Rig::new();
+        let probe = Rig::new().rest(&wall_of(&shown(wall_gui(24))), AWAY);
+        let at = cards_of(&probe)[k].1.center();
+        let _ = rig.rest(&wall_of(&gui), at);
+        change(&mut gui);
+        drawn(&mut gui);
+        if !gui.queue_open {
+            rig.part = part(100, 30, false, false, false);
+        }
+        let shot = rig.pass(&wall_of(&gui), vec![button(at, true)]);
+        assert!(cards_of(&shot).iter().any(|(_, rect)| rect.contains(at)), "a card stands there");
+        shot.presses.into_iter().map(|(_, act)| act).collect::<Vec<_>>()
+    };
+    let wall = || shown(wall_gui(24));
+    let vela = || shown(artist_gui("Vela", vec![album("One", "Vela", 2019, None); 24]));
+    let again = |gui: &mut Gui| {
+        let albums = gui.app.albums.clone().expect("the wall's list");
+        land(gui, LibraryData::Albums(albums));
+    };
+    assert_eq!(across(wall(), 1, &|_| ()), [Act::AlbCell(1)], "the wall stands still");
+    assert_eq!(across(wall(), 1, &|gui| gui.app.library.apply_filter("album 0".into())), [Act::AlbCell(1)], "ten left, the second still second");
+    // Folded, the queue widens the wall to five columns: the first card
+    // stands where it did.
+    assert_eq!(across(wall(), 0, &|gui| gui.queue_open = false), [Act::AlbCell(0)], "a wider page");
+    let turned = |gui: &mut Gui| {
+        gui.act(Act::AlbPage(1));
+    };
+    assert_eq!(across(wall(), 1, &turned), [], "a page turned");
+    assert_eq!(across(wall(), 1, &|gui| gui.app.library.apply_filter("album 1".into())), [], "a filter's keystroke");
+    assert_eq!(across(wall(), 1, &again), [], "the list landed again");
+    let other = |gui: &mut Gui| {
+        gui.act(Act::LibBack);
+        let effects = gui.app.open_library_node(LibraryNode::Artist("Orbit".into()), false);
+        gui.pend(effects);
+        land(gui, LibraryData::Albums(vec![album("Two", "Orbit", 2019, None); 24]));
+    };
+    assert_eq!(across(vela(), 1, &other), [], "another artist's wall");
+    let mut asked = wall_gui(1);
+    asked.app.albums = None;
+    let landed = |gui: &mut Gui| land(gui, LibraryData::Albums(vec![album("One", "Vela", 2019, None); 24]));
+    assert_eq!(across(shown(asked), 1, &landed), [], "no card there as the hand came down");
+}
+
+/// A wall with no card says why. While its list is first on its way line one
+/// is its name, the Albums room's in the semibold or the artist's after his
+/// way back, and nothing else: no count, no opener, no pager, no line two and
+/// no strip, with "loading albums…" in the searching shape under the line kept
+/// for the moods'. An empty library says so, dim; a filter or a mood that left
+/// nothing says "(nothing here)" instead, the count, the filter, the opener
+/// and the moods' strip standing over it to let it go, the pager gone; and so
+/// the artists' walls say. With no session the Albums room is its name, dim,
+/// over what every room says then. Guards "0 albums" over a wall still on its
+/// way, and a mood with no way back out of it.
+#[test]
+fn a_wall_says_why_it_has_no_card_to_show() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let mut says = |gui: Gui, what: &str, line: Rangef, words: &str, ink: egui::Color32| -> Shot {
+        let gui = shown(gui);
+        let shot = rig.rest(&wall_of(&gui), AWAY);
+        let said = shot.text(words);
+        let from = if ink == pal.accent { LEFT + 78.0 } else { LEFT };
+        assert!(said.ink == ink && near(said.rect.min.x, from) && near(said.baseline, rig.baseline(line)), "{what}: {said:?} on {line:?}");
+        assert!(cards_of(&shot).is_empty() && shot.texts().iter().all(|text| text.rect.center().y < line.max), "{what}: nothing under it");
+        assert!(shot.spot(&Act::AlbPage(1)).is_none() && !shot.has("1/1"), "{what}: no pager");
+        shot
+    };
+    let scored = |mut gui: Gui| {
+        gui.app.capabilities.mood_filters = true;
+        gui
+    };
+    let loading = t!("gui.alb.loading").to_string();
+    let (empty, nothing) = (t!("gui.alb.empty").to_string(), t!("gui.files.empty").to_string());
+
+    let mut gui = wall_gui(1);
+    gui.app.albums = None;
+    let shot = says(scored(gui), "the Albums room's, on its way", SECOND, &loading, pal.accent);
+    assert!(matches!(&shot.line(ONE)[..], [name] if name.words == "Albums" && name.font == strong(13.0)), "its name alone: {:?}", shot.line(ONE));
+    assert!(shot.out.spots.is_empty(), "nothing to press: {:?}", shot.out.spots);
+    let mut gui = artist_gui("Vela", Vec::new());
+    gui.app.artist_albums = None;
+    let shot = says(scored(gui), "an artist's, on its way", FIRST, &loading, pal.accent);
+    let line: Vec<String> = shot.line(ONE).into_iter().map(|text| text.words).collect();
+    assert_eq!((line, shot.out.spots.len()), (vec!["Artists".to_string(), "Vela".into()], 1), "his way back and his name");
+
+    let shot = says(wall_gui(0), "an empty library", FIRST, &empty, pal.dim);
+    assert!(shot.has("0 albums") && shot.spot(&Act::BarFilter).is_some(), "{:?}", shot.line(ONE));
+    says(artist_gui("Vela", Vec::new()), "an artist with none", FIRST, &empty, pal.dim);
+    for make in [|| wall_gui(3), || artist_gui("Vela", vec![album("One", "Vela", 2019, None); 3])] {
+        let mut gui = make();
+        gui.app.library.apply_filter("no such album".into());
+        let shot = says(gui, "a filter", FIRST, &nothing, pal.dim);
+        assert!(shot.has("0 of 3") && shot.spot(&Act::BarClear).is_some(), "{:?}", shot.line(ONE));
+    }
+    let mut gui = scored(wall_gui(3));
+    let filter = MoodFilter::NONE.press(MoodScale::Energy, "relaxed");
+    let _ = moods::apply(&mut gui, ALBUMS_NAV, moods::RoomMoods { filter, ..Default::default() });
+    land(&mut gui, LibraryData::Albums(Vec::new()));
+    let shot = says(gui, "a mood", SECOND, &nothing, pal.dim);
+    assert!(shot.has("0 albums") && shot.has("Relaxed") && shot.spot(&Act::Mood(MoodAct::Drop)).is_some(), "the strip to let it go");
+    assert!(shot.spot(&FILTERS).is_some(), "and the opener");
+
+    let mut gui = scored(wall_gui(3));
+    gui.app.connected = false;
+    let gui = shown(gui);
+    let shot = rig.rest(&wall_of(&gui), AWAY);
+    assert!(matches!(&shot.line(ONE)[..], [name] if name.words == "Albums" && name.ink == pal.dim && name.font == body(13.0)), "{:?}", shot.line(ONE));
+    assert!(cards_of(&shot).is_empty() && shot.spot(&Act::SrvAdd).is_some(), "no server saved: the way in: {:?}", shot.out.spots);
 }

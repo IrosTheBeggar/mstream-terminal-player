@@ -864,23 +864,42 @@ pub(super) fn album_slot(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 /// What the wall on screen draws from where egui draws it, read off the Gui
 /// after the cells drew, with what its slot laid out (`wall_slot`): what the
 /// cells' wall reads. The slot's reading of the strips stands for the frame,
-/// so the lines the face keeps are those its grid was worked out under. With
-/// no session up, the Albums room's name alone. While the wall's list is
+/// so the lines the face keeps are those its grid was worked out under; the
+/// page's cards and their columns are the slot's too. With no session up, the
+/// Albums room's name and what a room says then. While the wall's list is
 /// first on its way line one is the name, an artist's after the way back to
-/// him, and nothing else stands, no line two and no strip (library-rooms
-/// clause 38); their lines are kept as they would be.
+/// him, and nothing else stands over the words that say so, no line two and
+/// no strip (library-rooms clause 38); their lines are kept as they would be.
+/// With no card to show, the words for that.
 #[cfg(feature = "window")]
-pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::WallFace<'a> {
+pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> egui_view::WallFace<'a> {
     use super::browse::egui_view::Letters;
+    use egui_view::{Cards, WallBody};
     let Strips { mood, lines, .. } = slot.strips;
     let page = slot.wall.as_ref();
+    let artist = artist_of(&gui.app, on_root_wall(gui));
     let head = gui.app.connected.then(|| egui_view::WallHead {
-        artist: artist_of(&gui.app, on_root_wall(gui)),
+        artist,
         count: page.map(|page| wall_count(gui, page.all)),
         opener: page.is_some() && super::moods::offered_here(gui),
         pager: page.filter(|page| page.total > 0).map(|page| (page.page + 1, page.pages)),
     });
     let run = || super::moods::strip_run(super::moods::room(gui, gui.active).filter, &rust_i18n::locale());
+    let state = wall_ref(gui);
+    let body = match page.zip(wall_albums(gui)) {
+        _ if !gui.app.connected => WallBody::Disconnected(super::servers::disconnected_view(gui)),
+        None => WallBody::Loading,
+        Some((page, _)) if page.total == 0 => WallBody::Empty(no_cards(page.all, mood)),
+        Some((page, albums)) => WallBody::Cards(Cards {
+            albums,
+            visible: &page.visible,
+            cols: page.grid.cols,
+            of: artist,
+            art: &gui.app.art,
+            held: state.held.then_some(state.cursor),
+            list: (keep_doors::sig(|hasher| keep_doors::hash_node(gui.app.library_stack.here(), hasher)), gui.app.albums_rev),
+        }),
+    };
     egui_view::WallFace {
         head,
         // Albums, which hold songs and are none: no verb plays them.
@@ -888,6 +907,7 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egu
         lines,
         mood: page.filter(|_| mood).map(|_| run()),
         letters: page.and_then(|page| page.letters).map(|(present, first_of)| Letters { present, first_of }),
+        body,
     }
 }
 

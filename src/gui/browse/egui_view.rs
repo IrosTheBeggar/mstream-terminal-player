@@ -47,6 +47,7 @@ use rust_i18n::t;
 
 use crate::api::types::GenreSource;
 use crate::gui::albums::SongWords;
+use crate::gui::cover::egui_view::Want;
 use crate::gui::moods::{MoodAct, StripPart};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
@@ -263,6 +264,8 @@ pub(crate) struct BrowseShown {
     /// The open filter's caret foot, while it is drawn: where the input
     /// method floats its words.
     pub caret: Option<Pos2>,
+    /// The covers a wall's cards want sharper, in the order they drew.
+    pub wants: Vec<Want>,
 }
 
 /// Where the room's pieces stand, in points: its edges are the cells', its
@@ -839,15 +842,20 @@ impl Pen<'_> {
         }
     }
 
-    /// While the list is on its way, on the first row's line: the kit's
-    /// searching shape, ten unlit segments at the room's left, and
-    /// "listing…" in the accent after them, cut 8 in from the room's right
-    /// (Rows.dc.html:139).
+    /// While a list is on its way: "listing…" ([`Pen::searching`]).
     pub(crate) fn listing(&self) {
+        self.searching(&t!("busy.listing"));
+    }
+
+    /// While what the room shows is on its way, on the first row's line: the
+    /// kit's searching shape, ten unlit segments at the room's left, and
+    /// `words` in the accent after them, cut 8 in from the room's right
+    /// (Rows.dc.html:139).
+    pub(crate) fn searching(&self, words: &str) {
         let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
         if let Some(line) = self.row_line(0) {
             let mid = studio::caps_mid(ui, line, &body(WORDS));
-            studio::searching_at(ui, pos2(at.left, mid), &t!("busy.listing"), at.right - IN - at.left, pal);
+            studio::searching_at(ui, pos2(at.left, mid), words, at.right - IN - at.left, pal);
         }
     }
 
