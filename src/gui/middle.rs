@@ -1,12 +1,12 @@
 //! The Library's frame drawn by egui in the GUI's window: the nav column, an
 //! armed pick's banner on the row under the strip, and the queue panel, round
 //! the room. A room with a face of its own is a part of the frame too, drawn
-//! by egui on the session's own server: Files (src/gui/files/egui_view.rs),
+//! by egui on the session's own server: Files (src/gui/files/egui_view.rs);
 //! the six list rooms, Artists to Most played, at their lists and inside a
-//! genre (src/gui/library/egui_view.rs), and, once their faces are whole
-//! ([`WALLS_ON`]), the Albums room's wall, an artist's and an album's page
-//! (src/gui/albums/egui_view.rs). A peer's rooms and every other room the
-//! cells draw as they always have. It is a part of the chrome's pass
+//! genre (src/gui/library/egui_view.rs); and the walls of covers, the Albums
+//! room's and an artist's inside a list room, with the album's page opened
+//! from either (src/gui/albums/egui_view.rs). A peer's rooms and every other
+//! room the cells draw as they always have. It is a part of the chrome's pass
 //! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
 //! the cells' own draw.
 //!
@@ -39,11 +39,6 @@ use super::{ALBUMS_NAV, FILES_NAV, Gui, albums, bar, browse, capture_banner, con
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
-
-/// Whether the walls and the album's page are egui's in the running window:
-/// not until their faces are whole. The tests open them by forcing the faces
-/// (`ChromeUi::forced`).
-const WALLS_ON: bool = false;
 
 /// The Recently played list's width, as the cells hang it; and how many songs
 /// it always has room for above the bar, as many as the cells show in the
@@ -179,18 +174,6 @@ pub(crate) struct RoomSlot {
     pub caret: Option<(Position, u32)>,
 }
 
-/// Whether the walls and the album's page are egui's where the room's face
-/// is on: in the running window once their faces are whole, and to a test as
-/// soon as it forces the faces.
-#[cfg_attr(not(test), allow(unused_variables))]
-fn walls_on(gui: &Gui) -> bool {
-    #[cfg(test)]
-    if gui.chrome.forced.is_some() {
-        return true;
-    }
-    WALLS_ON
-}
-
 /// The face that draws the room up, where it has one (`Faces.room`) and the
 /// session is on its own server: Files'; the list rooms' at a list; a wall's
 /// or an album's page's, in the Albums room or on a list room's drill. With
@@ -206,9 +189,6 @@ fn face_of(gui: &Gui) -> Option<Room> {
     }
     if library::is_list(gui) {
         return Some(Room::Lists);
-    }
-    if !walls_on(gui) {
-        return None;
     }
     if gui.app.connected && albums::page_up(gui) {
         return Some(Room::Album);

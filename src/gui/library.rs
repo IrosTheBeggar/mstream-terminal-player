@@ -5,11 +5,11 @@
 //! genre, Recent or Rated listing tracks the drilled album's way.
 //!
 //! The GUI's window draws these rooms' lists and a genre's songs with egui
-//! on the session's own server (`egui_view`, hosted by src/gui/middle.rs);
-//! the terminal, a peer's session, and the window's wall and album page are
-//! drawn here, in cells. What both faces read (the count, the strips, the
-//! window on the list, the empty words) is told once, in functions of its
-//! own.
+//! on the session's own server (`egui_view`, hosted by src/gui/middle.rs),
+//! and their walls and albums' pages by the Albums room's faces
+//! (src/gui/albums/egui_view.rs); the terminal and a peer's session are drawn
+//! here, in cells. What both faces read (the count, the strips, the window on
+//! the list, the empty words) is told once, in functions of its own.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};

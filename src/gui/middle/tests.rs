@@ -429,26 +429,6 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
     }
 }
 
-/// The walls and the album's page stay the cells' in the running window until
-/// their faces are whole: with no test asking for them ([`ChromeUi::forced`])
-/// the room's face has none to give there, while Files and the list rooms
-/// keep theirs. Guards a blank wall in a player built between the commits
-/// that draw it.
-///
-/// [`ChromeUi::forced`]: crate::gui::chrome::ChromeUi
-#[test]
-fn the_walls_are_the_cells_until_their_faces_are_whole() {
-    let mut gui = frame_gui(0);
-    let mut face = |nav: usize| {
-        gui.act(Act::Nav(nav));
-        // As the window's own panel would leave them.
-        (gui.faces, gui.chrome.forced) = (FRAME, None);
-        face_of(&gui)
-    };
-    assert_eq!((face(ALBUMS_NAV), WALLS_ON), (None, false));
-    assert_eq!((face(FILES_NAV), face(ARTISTS_NAV)), (Some(Room::Files), Some(Room::Lists)));
-}
-
 /// Where egui draws Files, the cells draw nothing in the room's columns and
 /// register nothing there, no press, right press or scroll bar, though its
 /// list overflows; the room neither opened nor closed in cells, so nothing of
