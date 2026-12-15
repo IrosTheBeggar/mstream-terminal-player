@@ -12,7 +12,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::*;
 use crate::api::types::{DirListing, FileEntry, FileMetadata, MoodFilter, Track, TrackMetadata};
 use crate::config::{Config, ServerEntry};
-use crate::gui::files::egui_view::Geom;
+use crate::gui::browse::egui_view::Geom;
 use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, frame_gui, openers_gui};
 use crate::gui::window::panel::Cells;
 use crate::gui::{ALBUMS_NAV, List, RowVerb, SETTINGS_NAV, SONIC_NAV, Screen, demo_now, moods, render, ytdl_here};

@@ -31,7 +31,7 @@
 use ratatui::layout::{Position, Rect};
 
 use super::window::panel::Cells;
-use super::{FILES_NAV, Gui, bar, capture_banner, content_rect, dj, files, nav, queue};
+use super::{FILES_NAV, Gui, bar, browse, capture_banner, content_rect, dj, files, nav, queue};
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
@@ -135,7 +135,7 @@ pub(crate) struct RoomSlot {
     /// Where the window's cells stood in points as the slot ran
     /// (`Panel::cells`), and the room's geometry on them.
     pub cells: Cells,
-    pub geom: files::egui_view::Geom,
+    pub geom: browse::egui_view::Geom,
     /// Files' window on its list, `(first, visible)`: while a session is up
     /// and its folder listed something, as the cells' draw windows it.
     pub window: Option<(usize, usize)>,
@@ -205,7 +205,7 @@ pub(super) fn room_slot(gui: &mut Gui) {
     let Some(part) = gui.middle.mark.as_ref().and_then(|mark| mark.parts.room) else { return };
     let grid = Rect { x: 0, y: 0, width: gui.last_width, height: gui.last_height };
     let cells = gui.panel.as_ref().and_then(|panel| panel.cells(grid)).unwrap_or_else(|| Cells::opening(grid));
-    let geom = files::egui_view::geom(cells, part);
+    let geom = browse::egui_view::geom(cells, part);
     let pane = &gui.app.files;
     let window = if gui.app.connected && !pane.loading && !pane.entries.is_empty() {
         Some(gui.files_view.window(pane.entries.len(), pane.state.selected(), geom.fit))
@@ -214,7 +214,7 @@ pub(super) fn room_slot(gui: &mut Gui) {
     };
     let mut slot = RoomSlot { cells, geom, window, caret: None };
     if gui.app.connected && gui.app.filtering && gui.browse_room() {
-        let at = gui.middle.caret.unwrap_or_else(|| slot.cells.under(files::egui_view::filter_start(&slot.geom)));
+        let at = gui.middle.caret.unwrap_or_else(|| slot.cells.under(browse::egui_view::filter_start(&slot.geom)));
         gui.ui.note_caret(at);
         slot.caret = Some((at, gui.ui.caret_seq()));
     } else {

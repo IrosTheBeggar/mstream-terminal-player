@@ -160,7 +160,8 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 /// on view, the empty words; else the rows on view.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
-    use egui_view::{Body, Controls, FilesView, Head, Rows};
+    use super::browse::egui_view::{Body, Controls, Rows};
+    use egui_view::{FilesView, Head};
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
     }

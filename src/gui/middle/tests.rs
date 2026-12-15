@@ -10,7 +10,7 @@ use ratatui::layout::Position;
 use super::*;
 use crate::api::types::{JourneyStop, Track, TrackMetadata};
 use crate::config::ServerEntry;
-use crate::gui::files::egui_view::Body;
+use crate::gui::browse::egui_view::Body;
 use crate::gui::queue::tests::{gui_with, queued};
 use crate::gui::window::panel::Claims;
 use crate::gui::{Act, Faces, List, RowVerb, SETTINGS_NAV, SONIC_NAV, SettingsRoom, chrome, render};

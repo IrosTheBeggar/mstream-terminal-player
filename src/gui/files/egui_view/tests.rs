@@ -7,17 +7,22 @@
 //! machine.
 
 use egui::epaint::Shape;
-use egui::{CursorIcon, Event, FontId, FullOutput, Modifiers, PointerButton, RawInput, ViewportId};
+use egui::{Align, CursorIcon, Event, FontId, FullOutput, Modifiers, PointerButton, Pos2, Rangef, RawInput, Stroke, ViewportId};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
 
 use super::*;
 use crate::api::types::{Track, TrackMetadata};
+use crate::gui::browse::egui_view::{Geom, Rows};
 use crate::gui::middle::tests::{FRAME, frame_gui};
+use crate::gui::window::panel::Cells;
+use crate::gui::window::studio::Gate;
 use crate::gui::ytdl::{YtAct, yt};
 use crate::gui::ytdl_here::HereAct;
-use crate::gui::{Gui, bar, chrome, content_rect, middle, render};
+use crate::gui::{Gui, List, RowVerb, bar, chrome, content_rect, middle, render, servers};
 use crate::setup::tests::in_locale;
+use crate::tui::app::{Entry, Tab};
 
 /// The room's part of a window `w` by `h` cells, as the frame's slot gives
 /// it: the content's columns from the row over the room's first (the
@@ -173,7 +178,7 @@ type Inked = (egui::Rect, Option<f32>, Color32);
 /// right presses and the plain acts its runs gave between them, as the host
 /// adds them up, and whether a control came up under the pointer.
 struct Shot {
-    out: FilesShown,
+    out: BrowseShown,
     presses: Vec<(Pos2, Act)>,
     contexts: Vec<(Pos2, Act)>,
     plain: Vec<Act>,
@@ -357,7 +362,7 @@ impl Rig {
     /// whose right edge stands at `ends`: where each stood.
     fn verbs_beside(&mut self, ends: f32) -> Vec<(egui::Rect, Act)> {
         let shot = self.drawn_by(Vec::new(), |room, cx| {
-            let mut pen = Pen { ui: room, cx, at: geom(cx.cells, cx.part), out: FilesShown::default() };
+            let mut pen = Pen { ui: room, cx, at: geom(cx.cells, cx.part), out: BrowseShown::default() };
             pen.verbs(ends);
             pen.out
         });
@@ -365,7 +370,7 @@ impl Rig {
     }
 
     /// The next pass, hearing `events`, the room drawn by `draw`.
-    fn drawn_by(&mut self, events: Vec<Event>, draw: impl Fn(&Ui, &FilesCx) -> FilesShown) -> Shot {
+    fn drawn_by(&mut self, events: Vec<Event>, draw: impl Fn(&Ui, &BrowseCx) -> BrowseShown) -> Shot {
         self.time += 0.1;
         let (cells, part, lit, key_hints) = (self.cells, self.part, self.lit, self.key_hints);
         let rect = cells.rect(part);
@@ -380,7 +385,7 @@ impl Rig {
             room.set_clip_rect(rect.intersect(ui.clip_rect()));
             let _ = studio::begin(&room);
             let gate = Gate::of(&room, &live, lit);
-            let cx = FilesCx { cells, part, gate: &gate, key_hints, since_key: None, pal: &pal };
+            let cx = BrowseCx { cells, part, gate: &gate, key_hints, since_key: None, pal: &pal };
             let out = draw(&room, &cx);
             presses.extend(out.press.clone());
             contexts.extend(out.context.clone());

@@ -20,6 +20,9 @@
 
 mod albums;
 mod bar;
+// What the browse rooms drawn by egui in the Library's frame share.
+#[cfg(feature = "window")]
+mod browse;
 // The top strip, the bar and their popups drawn by egui in the window, and
 // the host of the Library's frame (middle).
 #[cfg(feature = "window")]

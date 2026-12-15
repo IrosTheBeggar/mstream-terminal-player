@@ -21,7 +21,7 @@ use rust_i18n::t;
 use super::Parts;
 use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
-use crate::gui::{Act, chrome, files, nav, queue};
+use crate::gui::{Act, browse, chrome, files, nav, queue};
 
 /// The size of the banner's words.
 const WORDS: f32 = 13.0;
@@ -114,7 +114,7 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     if let Some(cells) = view.parts.room {
         let part = frame.part(ui, cx.cells, cells, cx.holes, "frame-room");
         if let Some(room) = &view.room {
-            let fx = files::egui_view::FilesCx {
+            let fx = browse::egui_view::BrowseCx {
                 cells: cx.cells,
                 part: cells,
                 gate: &gate,
