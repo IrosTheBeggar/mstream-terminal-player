@@ -756,3 +756,6 @@ impl Pen<'_> {
         self.out.wake = self.out.wake.into_iter().chain(tip.wake).min();
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;
