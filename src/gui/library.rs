@@ -108,6 +108,15 @@ fn wall_view(gui: &Gui) -> bool {
     matches!(gui.app.library_stack.here(), LibraryNode::Artist(_) | LibraryNode::Album { .. })
 }
 
+/// Whether the room up is one of the six and shows a list, its own or a
+/// genre's songs, or with no session what a room says then, wherever the
+/// drill was left: what egui's face draws of these rooms on the session's
+/// own server (`middle::mark`).
+#[cfg(feature = "window")]
+pub(super) fn is_list(gui: &Gui) -> bool {
+    is_room(gui) && (!gui.app.connected || !wall_view(gui))
+}
+
 /// Whether the view on screen is a root list, whose `..` row leads nowhere.
 fn at_root(gui: &Gui) -> bool {
     matches!(
@@ -148,7 +157,7 @@ fn position(index: Option<usize>, skip: usize, len: usize) -> Option<usize> {
 /// None with no row to draw or no session up, and a reveal asked then waits
 /// for the rows to come. Once a frame: a keyboard move's reveal is spent
 /// here, on the rows the face that asks shows.
-fn window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
+pub(super) fn window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
     let (skip, rows) = rows_of(&gui.app, at_root(gui));
     let len = rows.len();
     if !gui.app.connected || len == 0 {
@@ -159,20 +168,43 @@ fn window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 }
 
 /// Which strips stand between the controls and the list, whichever face
-/// draws them.
+/// draws them; none with no session up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Strips {
+pub(crate) struct Strips {
     /// The standing moods' (clause 35), on the first line.
     mood: bool,
     /// The letters', over an alphabetical list of 25 drawn rows or more: a
     /// filter that narrows the list narrows its letters, and under 25 rows
     /// stands them down (clauses 10–12).
     letters: bool,
+    /// How many lines egui's face keeps for them, standing or not, so that
+    /// what comes and goes moves no row (Q-S4-2): one wherever either could
+    /// stand, in a room that offers the mood Filters or over an alphabetical
+    /// list of 25 unfiltered rows or more; two while the moods' stands over
+    /// such a list, the one time a mood does move the rows; none elsewhere.
+    #[cfg(feature = "window")]
+    pub lines: usize,
 }
 
-fn strips(gui: &Gui) -> Strips {
+pub(super) fn strips(gui: &Gui) -> Strips {
+    if !gui.app.connected {
+        return Strips::default();
+    }
+    let mood = moods::strip_stands(gui);
     let drawn = rows_of(&gui.app, at_root(gui)).1.len();
-    Strips { mood: moods::strip_stands(gui), letters: alphabetical(gui) && drawn >= STRIP_MIN_ROWS }
+    Strips {
+        mood,
+        letters: alphabetical(gui) && drawn >= STRIP_MIN_ROWS,
+        #[cfg(feature = "window")]
+        lines: strip_lines(gui, mood),
+    }
+}
+
+/// [`Strips::lines`], the moods' strip standing or not (`mood`).
+#[cfg(feature = "window")]
+fn strip_lines(gui: &Gui, mood: bool) -> usize {
+    let lettered = alphabetical(gui) && gui.app.library.counts().1 >= STRIP_MIN_ROWS;
+    if mood && lettered { 2 } else { usize::from(lettered || moods::offered_here(gui)) }
 }
 
 /// What a list with no row says once its answer is in: that the server has

@@ -56,8 +56,11 @@ pub(crate) const LINE_ONE: f32 = ONE_OVER + ONE_UNDER;
 const TWO_DOWN: f32 = 20.0;
 const TWO_H: f32 = 24.0;
 /// Where the rows begin under the first row's top (Main.dc.html:94, "from
-/// y 80"), and how tall each is (ruling 1).
+/// y 80"), or the first line a room keeps for a strip, the rows under it;
+/// how tall such a line is (Albums.dc.html:81, "y 80-100"); and each row
+/// (ruling 1).
 const ROWS_DOWN: f32 = 48.0;
+const STRIP_H: f32 = 20.0;
 const ROW_H: f32 = 20.0;
 
 /// Every word of the room, and the figures of its count (Main.dc.html:70,
@@ -221,27 +224,36 @@ pub(crate) struct Geom {
     pub top: f32,
     pub line_one: Rangef,
     pub line_two: Rangef,
-    /// The rows' band, from 48 under the top to the bar's, the room's left
-    /// to its right, and how many whole rows of 20 points it holds.
+    /// The lines the room keeps for its strips, 20 tall each from 48 under
+    /// the top, whether one stands on them or not: none, the first, or both.
+    pub strips: [Option<Rangef>; 2],
+    /// The rows' band, from 48 under the top, or from the foot of the strips'
+    /// lines, to the bar's, the room's left to its right; and how many whole
+    /// rows of 20 points it holds.
     pub rows: egui::Rect,
     pub fit: usize,
 }
 
 /// The room's [`Geom`] for its `part` of the frame (its columns, from the row
-/// over its first to the bar) on `cells`: the slot's, which windows the list
-/// by its `fit`, and the pass's, so the two agree to the pixel. Its edges
-/// stand on the cells' whole pixels, and its rows never reach past the bar,
-/// whatever size the cells are.
-pub(crate) fn geom(cells: Cells, part: Rect) -> Geom {
+/// over its first to the bar) on `cells`, with `strips` lines kept for its
+/// strips, two at the most: the slot's, which windows the list by its `fit`,
+/// and the pass's, so the two agree to the pixel. Its edges stand on the
+/// cells' whole pixels, and its rows never reach past the bar, whatever size
+/// the cells are.
+pub(crate) fn geom(cells: Cells, part: Rect, strips: usize) -> Geom {
     let room = cells.rect(part);
     let top = cells.rect(Rect { y: part.y + 1, height: 1, ..part }).min.y;
-    let rows = egui::Rect::from_min_max(pos2(room.min.x, (top + ROWS_DOWN).min(room.max.y)), room.max);
+    let strip = |k: usize| Rangef::new(top + ROWS_DOWN + STRIP_H * k as f32, top + ROWS_DOWN + STRIP_H * (k + 1) as f32);
+    let strips = [0, 1].map(|k| (k < strips).then(|| strip(k)));
+    let under = strips.iter().flatten().last().map_or(top + ROWS_DOWN, |line| line.max);
+    let rows = egui::Rect::from_min_max(pos2(room.min.x, under.min(room.max.y)), room.max);
     Geom {
         left: room.min.x,
         right: room.max.x,
         top,
         line_one: Rangef::new(top - ONE_OVER, top + ONE_UNDER),
         line_two: Rangef::new(top + TWO_DOWN, top + TWO_DOWN + TWO_H),
+        strips,
         rows,
         fit: ModelRows::fit(rows, ROW_H),
     }

@@ -71,7 +71,7 @@ pub(crate) struct Head<'a> {
 /// while a session is up, and under them the rows on view, or what the room
 /// says with none: a folder listing, an empty one, or no session.
 pub(crate) fn show(ui: &Ui, view: &FilesView, cx: &BrowseCx) -> BrowseShown {
-    let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part), out: BrowseShown::default() };
+    let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
     match &view.head {
         Some(head) => self::head(&mut pen, head),
         None => alone(&pen),

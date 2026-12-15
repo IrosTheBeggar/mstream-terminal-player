@@ -1,16 +1,17 @@
 //! The Library's frame drawn by egui in the GUI's window: the nav column, an
 //! armed pick's banner on the row under the strip, and the queue panel, round
-//! the room. Files on the session's own server is a part of the frame too,
-//! drawn by egui (src/gui/files/egui_view.rs); a peer's Files and every other
-//! room the cells draw as they always have. It is a part of the chrome's pass
-//! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
-//! the cells' own draw.
+//! the room. A room with a face of its own is a part of the frame too, drawn
+//! by egui on the session's own server: Files (src/gui/files/egui_view.rs)
+//! and, once their face is whole ([`LISTS_ON`]), the six list rooms at their
+//! lists; a peer's Files and every other room the cells draw as they always
+//! have. It is a part of the chrome's pass (src/gui/chrome.rs), and its face
+//! is `egui_view`; what is here happens in the cells' own draw.
 //!
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
-//! order ([`mark`]) instead of drawing the nav and the banner. Where Files is
-//! egui's, the room's slot stands where the cells would draw it
-//! ([`room_slot`]): it windows Files' list and notes the open filter's caret
-//! as their draw would, and draws and registers nothing. At the queue's place
+//! order ([`mark`]) instead of drawing the nav and the banner. Where the room
+//! is egui's, its slot stands where the cells would draw it ([`room_slot`]):
+//! it windows the room's list and notes the open filter's caret as their
+//! draw would, and draws and registers nothing. At the queue's place
 //! in that order, after the room's, the panel still takes its step for this
 //! frame and marks a slot of its own ([`queue_slot`]), and is not drawn.
 //! What the cells register after a part's slot lies over that part, as it
@@ -31,10 +32,15 @@
 use ratatui::layout::{Position, Rect};
 
 use super::window::panel::Cells;
-use super::{FILES_NAV, Gui, bar, browse, capture_banner, content_rect, dj, files, nav, queue};
+use super::{FILES_NAV, Gui, bar, browse, capture_banner, content_rect, dj, files, library, nav, queue};
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
+
+/// Whether the list rooms are egui's in the running window: not until their
+/// face is whole. The tests open them by forcing the faces
+/// (`ChromeUi::forced`).
+const LISTS_ON: bool = false;
 
 /// The Recently played list's width, as the cells hang it; and how many songs
 /// it always has room for above the bar, as many as the cells show in the
@@ -83,10 +89,22 @@ pub(super) struct MiddleMark {
     pub queue_from: Option<Mark>,
     pub parts: Parts,
     pub nav: nav::Lines,
-    /// What the room's slot laid out, while the room is egui's.
+    /// The face that draws the room, while `parts.room` stands, and what the
+    /// room's slot laid out for it.
+    pub face: Option<Room>,
     pub room: Option<RoomSlot>,
     /// The queue panel's window, while the queue has items.
     pub queue: Option<queue::Window>,
+}
+
+/// The faces a room inside the frame may have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Room {
+    /// Files.
+    Files,
+    /// The list rooms' (src/gui/library.rs): Artists, Genres, Recent, Rated,
+    /// Last played and Most played, each at its list, and a genre's songs.
+    Lists,
 }
 
 /// Where the frame's parts stand, in cells.
@@ -99,8 +117,7 @@ pub(crate) struct Parts {
     pub banner: Option<Rect>,
     /// The room's columns, from the row over its first, where its line one
     /// reaches, to the bar, while the room up has an egui face of its own
-    /// (`Faces.room` and Files on the session's own server); None while the
-    /// cells draw it.
+    /// ([`face_of`]); None while the cells draw it.
     pub room: Option<Rect>,
     /// The queue panel: the columns from its rule on, from row 1 to the bar,
     /// while the queue is open.
@@ -136,13 +153,45 @@ pub(crate) struct RoomSlot {
     /// (`Panel::cells`), and the room's geometry on them.
     pub cells: Cells,
     pub geom: browse::egui_view::Geom,
-    /// Files' window on its list, `(first, visible)`: while a session is up
-    /// and its folder listed something, as the cells' draw windows it.
+    /// A list room's strips, and how many lines the geometry keeps for them:
+    /// read once a frame, here, and the room's view goes by this reading.
+    /// None stand in Files.
+    #[allow(dead_code)] // used from commit 9
+    pub strips: library::Strips,
+    /// The room's window on its list, `(first, visible)`, as the cells' draw
+    /// windows it: while a session is up and there is a row to draw, and in
+    /// Files no folder lists.
     pub window: Option<(usize, usize)>,
     /// While the filter takes the keys, the cell the slot noted as its
     /// caret's and the surface's caret count once it was noted: the pass
     /// may refine the cell only where nothing has touched the caret since.
     pub caret: Option<(Position, u32)>,
+}
+
+/// Whether the list rooms are egui's where the room's face is on: in the
+/// running window once their face is whole, and to a test as soon as it
+/// forces the faces.
+#[cfg_attr(not(test), allow(unused_variables))]
+fn lists_on(gui: &Gui) -> bool {
+    #[cfg(test)]
+    if gui.chrome.forced.is_some() {
+        return true;
+    }
+    LISTS_ON
+}
+
+/// The face that draws the room up, where it has one (`Faces.room`) and the
+/// session is on its own server: Files', and the list rooms' at a list or
+/// with no session. A peer's rooms, an artist's wall and an album's page
+/// inside a list room, and every other room are the cells'.
+fn face_of(gui: &Gui) -> Option<Room> {
+    if !gui.faces.room || gui.app.session.peer.is_some() {
+        return None;
+    }
+    if gui.active == FILES_NAV {
+        return Some(Room::Files);
+    }
+    (lists_on(gui) && library::is_list(gui)).then_some(Room::Lists)
 }
 
 /// The frame's slot, where the Library begins to draw in a window `area`
@@ -156,15 +205,14 @@ pub(super) fn mark(gui: &mut Gui, area: Rect, banner: bool) {
     // The air between the room and the queue's rule is the room's: a word of
     // it may run on as far as that.
     let rule = area.width.saturating_sub(queue::PANEL_W + 2);
-    // Files on the session's own server has a face of its own; a peer's is
-    // the cells' still. Its line one stands on the row over the room's first,
-    // the banner's under a pick.
-    let own_files = gui.faces.room && gui.active == FILES_NAV && gui.app.session.peer.is_none();
+    // A room's line one stands on the row over the room's first, the
+    // banner's under a pick.
+    let face = face_of(gui);
     let top = 1 + u16::from(banner);
     let parts = Parts {
         nav: from_row_1(0, content.x, height),
         banner: banner.then(|| from_row_1(content.x, content.width, 1)),
-        room: own_files.then(|| Rect { x: content.x, y: top, width: content.width, height: height + 1 - top }),
+        room: face.map(|_| Rect { x: content.x, y: top, width: content.width, height: height + 1 - top }),
         queue: gui.queue_open.then(|| from_row_1(rule, area.width - rule, height)),
     };
     gui.middle.mark = Some(MiddleMark {
@@ -175,6 +223,7 @@ pub(super) fn mark(gui: &mut Gui, area: Rect, banner: bool) {
         queue_from: None,
         parts,
         nav: nav::lines(gui, area),
+        face,
         room: None,
         queue: None,
     });
@@ -185,13 +234,15 @@ pub(super) fn room_is_egui(gui: &Gui) -> bool {
     gui.middle.mark.as_ref().is_some_and(|mark| mark.parts.room.is_some())
 }
 
-/// The room's slot, where the cells would draw Files and draw nothing: where
-/// the window's cells stand in points and the room's geometry on them, and
-/// Files' window on its list, by the cells' rule (a session up, its folder
-/// listed, something in it) in the whole rows of 20 points the face draws.
-/// Once a frame, here: a keyboard move's or a click's reveal is spent on the
-/// rows the face shows, and waits while a folder lists. No panel stands in
-/// the tests, whose cells are the window's opening size's at every scale.
+/// The room's slot, where the cells would draw the room and draw nothing:
+/// where the window's cells stand in points and the room's geometry on them,
+/// with the lines a list room keeps for its strips; and the room's window on
+/// its list, by the cells' rule (a session up and something to draw, and in
+/// Files its folder listed; a list room's rows stand while a mood asks for
+/// them again) in the whole rows of 20 points the face draws. Once a frame,
+/// here: a keyboard move's or a click's reveal is spent on the rows the face
+/// shows, and waits while there are none. No panel stands in the tests,
+/// whose cells are the window's opening size's at every scale.
 ///
 /// While the filter takes the keys the slot also notes its caret, here in
 /// the cells' order, where their field would: in the cell the last pass drew
@@ -202,17 +253,19 @@ pub(super) fn room_is_egui(gui: &Gui) -> bool {
 /// asks the surface's blink: the face's caret is steady, and no frame is
 /// owed for it.
 pub(super) fn room_slot(gui: &mut Gui) {
-    let Some(part) = gui.middle.mark.as_ref().and_then(|mark| mark.parts.room) else { return };
+    let Some((part, face)) = gui.middle.mark.as_ref().and_then(|mark| mark.parts.room.zip(mark.face)) else { return };
     let grid = Rect { x: 0, y: 0, width: gui.last_width, height: gui.last_height };
     let cells = gui.panel.as_ref().and_then(|panel| panel.cells(grid)).unwrap_or_else(|| Cells::opening(grid));
-    let geom = browse::egui_view::geom(cells, part);
-    let pane = &gui.app.files;
-    let window = if gui.app.connected && !pane.loading && !pane.entries.is_empty() {
-        Some(gui.files_view.window(pane.entries.len(), pane.state.selected(), geom.fit))
-    } else {
-        None
+    let strips = match face {
+        Room::Files => library::Strips::default(),
+        Room::Lists => library::strips(gui),
     };
-    let mut slot = RoomSlot { cells, geom, window, caret: None };
+    let geom = browse::egui_view::geom(cells, part, strips.lines);
+    let window = match face {
+        Room::Files => files_window(gui, geom.fit),
+        Room::Lists => library::window(gui, geom.fit),
+    };
+    let mut slot = RoomSlot { cells, geom, strips, window, caret: None };
     if gui.app.connected && gui.app.filtering && gui.browse_room() {
         let at = gui.middle.caret.unwrap_or_else(|| slot.cells.under(browse::egui_view::filter_start(&slot.geom)));
         gui.ui.note_caret(at);
@@ -223,6 +276,16 @@ pub(super) fn room_slot(gui: &mut Gui) {
     if let Some(mark) = gui.middle.mark.as_mut() {
         mark.room = Some(slot);
     }
+}
+
+/// This frame's window on Files' list, in `fit` rows: while a session is up,
+/// its folder is listed and something is in it.
+fn files_window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
+    let pane = &gui.app.files;
+    if !gui.app.connected || pane.loading || pane.entries.is_empty() {
+        return None;
+    }
+    Some(gui.files_view.window(pane.entries.len(), pane.state.selected(), fit))
 }
 
 /// The pass drew the open filter's caret with its foot in `cell`: noted
@@ -309,7 +372,11 @@ pub(super) fn view(gui: &Gui) -> Option<egui_view::FrameView<'_>> {
         nav: &mark.nav,
         bar_top: mark.parts.nav.bottom(),
         banner: mark.parts.banner.and_then(|_| capture_banner(gui)),
-        room: mark.parts.room.and(mark.room.as_ref()).map(|slot| files::view(gui, slot)),
+        room: match (mark.face, mark.room.as_ref()) {
+            (Some(Room::Files), Some(slot)) => Some(files::view(gui, slot)),
+            // The list rooms' face is still to draw: their part is ground.
+            _ => None,
+        },
         queue: mark.parts.queue.map(|_| queue::egui_view::QueueView {
             items: &gui.app.queue.items,
             art: &gui.app.art,

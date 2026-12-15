@@ -8,20 +8,25 @@ use ratatui::backend::TestBackend;
 use ratatui::layout::Position;
 
 use super::*;
-use crate::api::types::{JourneyStop, Track, TrackMetadata};
+use crate::api::types::{Album, Genre, GenreList, GenreSource, GenreSources, JourneyStop, MoodFilter, MoodScale, Track, TrackMetadata};
 use crate::config::ServerEntry;
 use crate::gui::browse::egui_view::Body;
+use crate::gui::moods::{self, RoomMoods};
 use crate::gui::queue::tests::{gui_with, queued};
 use crate::gui::window::panel::Claims;
-use crate::gui::{Act, Faces, List, RowVerb, SETTINGS_NAV, SONIC_NAV, SettingsRoom, chrome, render};
+use crate::gui::{
+    ARTISTS_NAV, Act, Faces, GENRES_NAV, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV, NAV as ROOMS, RATED_NAV, RECENT_NAV, RowVerb, SETTINGS_NAV,
+    SONIC_NAV, SettingsRoom, chrome, render,
+};
 use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
-use crate::tui::worker::ApiCmd;
+use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
 /// Every part of the chrome egui's, the Library's frame among them, the
-/// room inside it where it has a face of its own (Files on its own server),
-/// the scrim under a modal that dims the window, and the modal layer: the
-/// track sheet and its layers, and the empty queue's Recently played list.
+/// room inside it where it has a face of its own (Files, and the list rooms
+/// at their lists, on the session's own server), the scrim under a modal
+/// that dims the window, and the modal layer: the track sheet and its
+/// layers, and the empty queue's Recently played list.
 pub(crate) const FRAME: Faces =
     Faces { strip: true, bar: true, quick: true, middle: true, room: true, scrim: true, layers: true };
 
@@ -51,6 +56,64 @@ pub(crate) fn frame_gui(songs: usize) -> Gui {
     ]);
     gui.chrome.forced = Some(FRAME);
     gui
+}
+
+/// The nav rows of the six list rooms.
+pub(crate) const LISTS: [usize; 6] = [ARTISTS_NAV, GENRES_NAV, RECENT_NAV, RATED_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV];
+
+/// [`frame_gui`] with no song queued and the list room at nav row `nav` up,
+/// `data` landed in it.
+pub(crate) fn list_gui(nav: usize, data: LibraryData) -> Gui {
+    let mut gui = frame_gui(0);
+    gui.act(Act::Nav(nav));
+    land(&mut gui, data);
+    gui
+}
+
+/// `data` landed in the list on screen, as the answer to its ask.
+pub(crate) fn land(gui: &mut Gui, data: LibraryData) {
+    let node = gui.app.library_stack.here().clone();
+    let effects = gui.app.apply_event(Event::Library { generation: gui.app.session_gen(), node, dest: Tab::Library, data });
+    gui.pend(effects);
+}
+
+/// `n` artists, "Artist 00", "Brtist 01" and on, round the alphabet.
+pub(crate) fn artists(n: usize) -> LibraryData {
+    LibraryData::Artists((0..n).map(|i| format!("{}rtist {i:02}", char::from(b'A' + (i % 26) as u8))).collect())
+}
+
+/// Genres by their tags, each with its songs' number, from a server that
+/// has both kinds.
+pub(crate) fn genres(list: &[(&str, u32)]) -> LibraryData {
+    let genre = |(name, songs): &(&str, u32)| Genre { name: (*name).into(), track_count: Some(*songs) };
+    let sources = Some(GenreSources { tag: 2, model: 3 });
+    LibraryData::Genres(GenreList { genres: list.iter().map(genre).collect(), sources, shown: GenreSource::Tag })
+}
+
+/// `n` songs, "Song 00" on, each 4:12.
+pub(crate) fn songs(n: usize) -> LibraryData {
+    let one = |i: usize| {
+        let metadata = TrackMetadata { title: Some(format!("Song {i:02}")), duration: Some(252.0), ..Default::default() };
+        Track { filepath: format!("music/s{i:02}.mp3"), metadata }
+    };
+    LibraryData::Tracks((0..n).map(one).collect())
+}
+
+/// What the list of the room at nav row `nav` holds, a few of them.
+fn listed(nav: usize) -> LibraryData {
+    match nav {
+        ARTISTS_NAV => artists(3),
+        GENRES_NAV => genres(&[("ambient", 4), ("techno", 9)]),
+        _ => songs(3),
+    }
+}
+
+/// The room at nav row `nav` asked under a mood, its old rows standing until
+/// the answer lands: its strip is up.
+pub(crate) fn relaxed(gui: &mut Gui, nav: usize) {
+    gui.app.capabilities.mood_filters = true;
+    let filter = MoodFilter::NONE.press(MoodScale::Energy, "relaxed");
+    let _ = moods::apply(gui, nav, RoomMoods { filter, ..RoomMoods::default() });
 }
 
 /// The same with no song queued and the DJ armed, which offers its openers
@@ -215,10 +278,11 @@ fn a_cells_room_inside_the_frame_is_drawn_and_claimed_as_before() {
 /// Files on the session's own server is a part of the frame where its room
 /// has an egui face: the room's columns from the row under the strip, where
 /// its line one reaches, to the bar; from the banner's row down under a pick,
-/// and wider with the queue folded. A peer's Files, every other room, and
-/// Files with the room's face off are none: the cells draw them. Claimed for
-/// a peer, egui would blank the read-only crumb and the copy marks it cannot
-/// draw yet.
+/// and wider with the queue folded. So are the six list rooms there, whatever
+/// their drill stands on but a wall or an album. A peer's Files and a peer's
+/// lists, every other room, and Files with the room's face off are none: the
+/// cells draw them. Claimed for a peer, egui would blank the read-only crumb
+/// and the copy marks it cannot draw yet.
 #[test]
 fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
     let _en = in_locale("en");
@@ -235,17 +299,89 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
     assert_eq!(room(&mut gui), Some(Rect { width: 80, ..ROOM }), "the queue folded");
     gui.queue_open = true;
 
-    gui.app.session.peer = Some((HOST.into(), 3));
-    assert_eq!(room(&mut gui), None, "a peer's Files");
-    gui.app.session.peer = None;
-    for index in (0..crate::gui::NAV.len()).filter(|index| *index != crate::gui::FILES_NAV) {
+    for index in 0..ROOMS.len() {
         gui.active = index;
-        assert_eq!(room(&mut gui), None, "{:?}", crate::gui::NAV[index]);
+        let own = index == FILES_NAV || LISTS.contains(&index);
+        assert_eq!(room(&mut gui), own.then_some(ROOM), "{:?}", ROOMS[index]);
+        gui.app.session.peer = Some((HOST.into(), 3));
+        assert_eq!(room(&mut gui), None, "a peer's {:?}", ROOMS[index]);
+        gui.app.session.peer = None;
     }
-    gui.active = crate::gui::FILES_NAV;
+    gui.active = FILES_NAV;
     assert_eq!(room(&mut gui), Some(ROOM));
     gui.chrome.forced = Some(Faces { room: false, ..FRAME });
     assert_eq!(room(&mut gui), None, "the room's face off");
+}
+
+/// The six list rooms on the session's own server are a part of the frame
+/// at their lists, in Files' columns, while a list loads as once it has
+/// landed, and the cells draw and register nothing there; so are a genre's
+/// songs. An artist's wall and an album's page inside these rooms are the
+/// cells', and back out of them the list is the frame's again. With no
+/// session a room says what every room says then, so one whose drill was
+/// left on a wall is the frame's too, and so is one left nowhere, as a
+/// server switched while another screen stood leaves it. A peer's lists, and
+/// any with the room's face off, are the cells'. Claimed for a wall, egui
+/// would blank the cards it cannot draw.
+#[test]
+fn the_list_rooms_are_a_part_of_the_frame_at_their_lists_and_their_walls_are_the_cells() {
+    let _en = in_locale("en");
+    let is_egui = |gui: &mut Gui, what: &str| -> bool {
+        let rows = draw(gui);
+        let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+        let (part, face) = (mark.parts.room, mark.face);
+        assert_eq!((part, mark.room.is_some()), (face.map(|_| ROOM), face.is_some()), "{what}: the part and the slot by the face");
+        assert_eq!(blank(&rows, ROOM) && unregistered(gui, ROOM), face.is_some(), "{what}: the cells draw it, or egui does:\n{}", rows.join("\n"));
+        assert!(face.is_none_or(|face| face == Room::Lists), "{what}: by the list rooms' face");
+        face.is_some()
+    };
+    for nav in LISTS {
+        let what = ROOMS[nav].label();
+        let mut gui = frame_gui(0);
+        gui.act(Act::Nav(nav));
+        assert!(gui.app.library.loading && is_egui(&mut gui, &what), "{what}: while its list loads");
+        land(&mut gui, listed(nav));
+        assert!(is_egui(&mut gui, &what), "{what}: its list landed");
+        gui.app.session.peer = Some((HOST.into(), 3));
+        assert!(!is_egui(&mut gui, &what), "{what}: a peer's");
+        gui.app.session.peer = None;
+        gui.chrome.forced = Some(Faces { room: false, ..FRAME });
+        assert!(!is_egui(&mut gui, &what), "{what}: with the room's face off");
+    }
+
+    // Into a genre, its songs on their way and landed, and out.
+    let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
+    gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+    assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genre(..)), "inside a genre");
+    assert!(is_egui(&mut gui, "a genre"), "a genre's songs, on their way");
+    land(&mut gui, songs(3));
+    assert!(is_egui(&mut gui, "a genre"), "and landed");
+    gui.act(Act::LibBack);
+    assert!(is_egui(&mut gui, "the genres again"));
+
+    // Into an artist's wall, an album of it, and out.
+    let mut gui = list_gui(ARTISTS_NAV, listed(ARTISTS_NAV));
+    gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+    assert!(matches!(gui.app.library_stack.here(), LibraryNode::Artist(_)), "on an artist's wall");
+    assert!(!is_egui(&mut gui, "a wall"), "the wall, its albums on their way");
+    land(&mut gui, LibraryData::Albums(vec![Album { name: Some("Dummy".into()), artist: Some("Artist 00".into()), ..Default::default() }]));
+    assert!(!is_egui(&mut gui, "a wall"), "and landed");
+    gui.app.connected = false;
+    assert!(is_egui(&mut gui, "no session"), "no session, the drill left on the wall");
+    gui.app.connected = true;
+    gui.act(Act::AlbCell(0));
+    land(&mut gui, songs(3));
+    assert!(matches!(gui.app.library_stack.here(), LibraryNode::Album { .. }), "inside the album");
+    assert!(!is_egui(&mut gui, "an album"), "the album's page");
+    gui.act(Act::LibBack);
+    gui.act(Act::LibBack);
+    assert!(is_egui(&mut gui, "the artists again"));
+
+    // The drill left nowhere.
+    let mut gui = frame_gui(0);
+    gui.active = ARTISTS_NAV;
+    assert_eq!(gui.app.library_stack.here(), &LibraryNode::Root);
+    assert!(is_egui(&mut gui, "the drill nowhere"));
 }
 
 /// Where egui draws Files, the cells draw nothing in the room's columns and
@@ -388,6 +524,100 @@ fn the_rooms_slot_windows_the_files_view_once_by_whole_20_pt_rows() {
     assert_eq!(slot(&gui).window, None, "no session");
     assert!(view(&gui).and_then(|view| view.room).is_some_and(|room| room.head.is_none() && matches!(room.body, Body::Disconnected(_))));
     assert!(gui.files_view.reveal, "still asked");
+}
+
+/// A list room's slot windows its list where the cells' draw would, once a
+/// frame, by the whole rows of 20 points its strips' lines leave: 16 of them
+/// with no line kept, as in Files, 15 with one and 14 with two at 800×480;
+/// 11, 10 and 9 at the floor, one fewer with key hints; 32, 31 and 30 at
+/// 1280×800. A line is kept wherever a strip could stand (Q-S4-2): over 25
+/// artists or more, and over a song list whose room offers the mood Filters,
+/// chosen or not; two only while a mood stands over such a list of artists,
+/// whose letters then stand under it. Last played keeps none. A filter that
+/// narrows the artists under 25 stands their letters down and keeps their
+/// line. The cursor, whose place counts the hidden `..`, is revealed on the
+/// rows drawn, and a root filtered to nothing under a held cursor, which
+/// rests on the hidden row then, has no window. A genre's songs still on
+/// their way have none, and a reveal asked waits for them; rows a mood asks
+/// for again keep theirs; with no session there is no window, no line and no
+/// strip, whatever list was left. Windowed twice, or by the cells' rows, a
+/// reveal would be spent on rows nobody sees.
+#[test]
+fn a_list_rooms_slot_windows_its_list_by_the_rows_its_strip_lines_leave() {
+    let _en = in_locale("en");
+    let slot = |gui: &Gui| gui.middle.mark.as_ref().and_then(|mark| mark.room.clone()).expect("the room's slot");
+    type Up = fn() -> Gui;
+    let moodless: Up = || list_gui(LAST_PLAYED_NAV, songs(60));
+    let offered: Up = || {
+        let mut gui = list_gui(RATED_NAV, songs(60));
+        gui.app.capabilities.mood_filters = true;
+        gui
+    };
+    let lettered: Up = || list_gui(ARTISTS_NAV, artists(60));
+    let both: Up = || {
+        let mut gui = list_gui(ARTISTS_NAV, artists(60));
+        relaxed(&mut gui, ARTISTS_NAV);
+        gui
+    };
+    let rooms = [("Last played", moodless, 0), ("Rated, its moods offered", offered, 1), ("sixty artists", lettered, 1), ("sixty artists under a mood", both, 2)];
+    // The window in cells and key hints: the rows that fit with no line.
+    for ((w, h, hints), fit) in [((100, 30, false), 16), ((100, 24, false), 11), ((100, 24, true), 10), ((160, 50, false), 32)] {
+        for (what, up, lines) in rooms {
+            let what = format!("{what} at {w}×{h}, hints {hints}");
+            let mut gui = up();
+            gui.config.gui.key_hints = hints;
+            gui.ui.key_hints = hints;
+            draw_at(&mut gui, w, h);
+            let slot = slot(&gui);
+            assert_eq!((slot.strips.lines, slot.geom.strips.iter().flatten().count()), (lines, lines), "{what}: the lines kept");
+            assert_eq!((slot.geom.fit, slot.window), (fit - lines, Some((0, fit - lines))), "{what}: the rows on view");
+            assert_eq!(slot.geom.rows.min.y, slot.geom.top + 48.0 + 20.0 * lines as f32, "{what}: the rows from the foot of the lines");
+        }
+    }
+
+    // The letters stand down under 25 rows, and their line stays.
+    let mut gui = lettered();
+    gui.app.library.apply_filter("artist".into());
+    draw(&mut gui);
+    assert!(gui.app.library.entries.len() < 25, "narrowed");
+    assert_eq!(slot(&gui).strips.lines, 1, "the line kept");
+
+    // The keyboard's cursor on the 21st artist, the pane's row after the
+    // hidden `..`: the view ends on it, by the face's 15 rows.
+    let mut gui = lettered();
+    gui.app.library.state.select(Some(21));
+    gui.library.view.pick_up();
+    draw(&mut gui);
+    assert_eq!(slot(&gui).window, Some((6, 15)), "the cursor revealed on the last row");
+    assert!(!gui.library.view.reveal && gui.library.view.scroll == 6, "the reveal spent, the scroll written back");
+    gui.app.library.apply_filter("nobody".into());
+    gui.library.view.pick_up();
+    draw(&mut gui);
+    assert_eq!(gui.app.library.state.selected(), Some(0), "the cursor on the hidden row");
+    assert_eq!(slot(&gui).window, None, "a root filtered to nothing");
+
+    // Into a genre with the cursor held: the reveal waits for its songs.
+    let mut gui = list_gui(GENRES_NAV, genres(&[("ambient", 4), ("techno", 60)]));
+    gui.act(Act::PaneRow(List::Library, 2, RowVerb::Open));
+    gui.library.view.reveal = true;
+    draw(&mut gui);
+    assert_eq!((slot(&gui).window, gui.library.view.reveal), (None, true), "its songs on their way");
+    land(&mut gui, songs(60));
+    draw(&mut gui);
+    assert_eq!((slot(&gui).window, gui.library.view.reveal), (Some((0, 16)), false), "its songs landed");
+
+    // Asked again under a mood the old rows stand, windowed.
+    let mut gui = both();
+    draw(&mut gui);
+    assert!(gui.app.library.loading && slot(&gui).window.is_some(), "the old rows windowed until the answer lands");
+
+    // No session, sixty artists left in the pane.
+    gui.app.connected = false;
+    gui.library.view.reveal = true;
+    draw(&mut gui);
+    let left = slot(&gui);
+    assert_eq!((left.strips, left.window, left.geom.fit), (library::Strips::default(), None, 16), "no session: no line, no window");
+    assert!(gui.library.view.reveal, "still asked");
 }
 
 /// While Files' open filter is egui's, its caret is noted for the input

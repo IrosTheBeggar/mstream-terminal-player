@@ -63,10 +63,10 @@ fn the_rooms_geometry_stands_on_the_cells_and_its_rows_stop_over_the_bar() {
     ];
     for ((w, h, hints, banner, open), (left, right, top, bar, fit)) in table {
         let what = format!("{w}×{h}, hints {hints}, banner {banner}, queue {open}");
-        let at = geom(Cells::opening(Rect::new(0, 0, w, h)), part(w, h, hints, banner, open));
+        let at = geom(Cells::opening(Rect::new(0, 0, w, h)), part(w, h, hints, banner, open), 0);
         let rows = egui::Rect::from_min_max(pos2(left, top + 48.0), pos2(right, bar));
         let lines = (Rangef::new(top - 4.0, top + 16.0), Rangef::new(top + 20.0, top + 44.0));
-        assert_eq!(at, Geom { left, right, top, line_one: lines.0, line_two: lines.1, rows, fit }, "{what}");
+        assert_eq!(at, Geom { left, right, top, line_one: lines.0, line_two: lines.1, strips: [None, None], rows, fit }, "{what}");
     }
 
     // A window of no whole number of points a cell, at the scales it may
@@ -77,7 +77,7 @@ fn the_rooms_geometry_stands_on_the_cells_and_its_rows_stop_over_the_bar() {
         let what = format!("{w}×{h} pixels at {ppp}, {:?} a cell", cells.cell());
         assert!(cells.cell().y < 15.0 && cells.cell().x < 8.0, "{what}");
         let part = part(101, 26, false, false, true);
-        let at = geom(cells, part);
+        let at = geom(cells, part, 0);
         let bar = cells.rect(Rect { y: part.bottom(), height: 1, ..part }).min.y;
         for edge in [at.left, at.right, at.top, bar] {
             assert!((edge * ppp - (edge * ppp).round()).abs() < 0.01, "{what}: {edge} is on no whole pixel");
@@ -362,7 +362,7 @@ impl Rig {
     /// whose right edge stands at `ends`: where each stood.
     fn verbs_beside(&mut self, ends: f32) -> Vec<(egui::Rect, Act)> {
         let shot = self.drawn_by(Vec::new(), |room, cx| {
-            let mut pen = Pen { ui: room, cx, at: geom(cx.cells, cx.part), out: BrowseShown::default() };
+            let mut pen = Pen { ui: room, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
             pen.verbs(ends);
             pen.out
         });

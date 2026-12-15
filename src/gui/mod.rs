@@ -1960,9 +1960,9 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             {
                 draw_capture_banner(frame, gui, Rect { y: content.y - 1, height: 1, ..content }, text);
             }
-            // Files on the session's own server has an egui face inside the
-            // frame. Its slot stands where its cells would draw: it windows
-            // the list as their draw does, and draws and registers nothing.
+            // A room with an egui face of its own inside the frame has its
+            // slot where its cells would draw: it windows the list as their
+            // draw does, and draws and registers nothing.
             #[cfg(feature = "window")]
             let egui_room = gui.faces.middle && middle::room_is_egui(gui);
             #[cfg(not(feature = "window"))]
