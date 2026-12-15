@@ -131,7 +131,7 @@ impl Lines {
     /// words stand on the first row's line, clear of both.
     fn view(&self) -> FilesView<'_> {
         let head = Head { back: self.back, path: &self.path, count: self.count.clone(), door: self.door.clone() };
-        let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, composition: &self.composition };
+        let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, switch: None, composition: &self.composition };
         FilesView { head: Some(head), controls: Some(controls), body: Body::Empty }
     }
 }

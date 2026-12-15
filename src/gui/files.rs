@@ -171,6 +171,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         filter: &pane.filter,
         live: gui.app.filtering && gui.browse_room(),
         verbs: pane.has_tracks(),
+        switch: None,
         // A modal holds the keys, and what the input method composes is its.
         composition: if gui.modal_open() { "" } else { gui.ui.composition() },
     };

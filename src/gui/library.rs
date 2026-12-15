@@ -379,7 +379,7 @@ fn draw_genre_switch(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
     }
 }
 
-fn source_label(source: GenreSource) -> std::borrow::Cow<'static, str> {
+pub(super) fn source_label(source: GenreSource) -> std::borrow::Cow<'static, str> {
     match source {
         GenreSource::Tag => t!("gui.lib.genre_tags"),
         GenreSource::Model => t!("gui.lib.genre_generated"),
@@ -490,22 +490,44 @@ fn nothing_matched(gui: &Gui) -> bool {
 /// cells drew, with what the room's slot laid out (`middle::room_slot`):
 /// what the cells' list reads. The slot's reading of the strips stands for
 /// the frame, so the lines the face keeps are those its rows were windowed
-/// by. With no session, the room's name alone. Anywhere but inside a genre
-/// line one is the room's own, as the cells' is: a drill left nowhere, as a
-/// server switched while another screen stood leaves it, reads as a room
-/// with nothing in it.
+/// by; the letters are found in the rows drawn, once. With no session, the
+/// room's name alone. Anywhere but inside a genre line one is the room's
+/// own, as the cells' is: a drill left nowhere, as a server switched while
+/// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use egui_view::{Head, ListsView, Way};
+    use super::browse::egui_view::Controls;
+    use egui_view::{Head, Letters, ListsView, Way};
     let name = super::NAV[gui.active].label();
+    let Strips { mood, letters, lines } = slot.strips;
     if !gui.app.connected {
-        return ListsView { name, head: None, lines: slot.strips.lines };
+        return ListsView { name, head: None, controls: None, lines, mood: None, letters: None };
     }
     let way = match gui.app.library_stack.here() {
         LibraryNode::Genre(genre, _) => Way::Genre(genre),
         _ => Way::Root { opener: moods::offered_here(gui) },
     };
-    ListsView { name, head: Some(Head { way, count: count(gui) }), lines: slot.strips.lines }
+    let pane = gui.app.pane();
+    let controls = Controls {
+        filter: &pane.filter,
+        live: gui.app.filtering && gui.browse_room(),
+        verbs: pane.has_tracks(),
+        switch: switch_on(gui),
+        // A modal holds the keys, and what the input method composes is its.
+        composition: if gui.modal_open() { "" } else { gui.ui.composition() },
+    };
+    let (_, rows) = rows_of(&gui.app, at_root(gui));
+    ListsView {
+        name,
+        head: Some(Head { way, count: count(gui) }),
+        controls: Some(controls),
+        lines,
+        mood: mood.then(|| moods::strip_run(moods::room(gui, gui.active).filter, &rust_i18n::locale())),
+        letters: letters.then(|| {
+            let (present, first_of) = letter_index(rows.iter().map(Entry::label));
+            Letters { present, first_of }
+        }),
+    }
 }
 
 // ── Acting ──────────────────────────────────────────────────────────────────

@@ -12,11 +12,13 @@
 //!
 //! Line two is the filter (a field at rest, the whole line while it takes
 //! the keys, a chip once kept) and the whole-list verbs, which give way in
-//! points, from the tail, as the cells' do. What lights under the pointer is
-//! measured in the semibold it lights in, so nothing moves then. Under the
-//! two lines stand the rows on view, or what the room says with none, where
-//! the Rows board puts it: a folder listing, an empty one, or no session
-//! (what every room says then, `servers::disconnected_view`).
+//! points, from the tail, as the cells' do; over a list of genres Genres'
+//! switch stands in their place, and the chip gives way to it. What lights
+//! under the pointer is measured in the semibold it lights in, so nothing
+//! moves then. Under the two lines a room may keep lines of its own for a
+//! strip; then stand the rows on view, or what the room says with none,
+//! where the Rows board puts it: a folder listing, an empty one, or no
+//! session (what every room says then, `servers::disconnected_view`).
 //!
 //! The model's list is the only scroll. The room's slot in the cells' draw
 //! order windows the list once a frame by the rows this geometry holds
@@ -37,9 +39,12 @@ use egui::{Align, Align2, Color32, Id, Pos2, Rangef, Response, Stroke, StrokeKin
 use ratatui::layout::Rect;
 use rust_i18n::t;
 
+use crate::api::types::GenreSource;
 use crate::gui::window::panel::Cells;
-use crate::gui::window::studio::{self, FieldStyle, Gate, Icon, Input, Mark, ModelRows, Pal, RowLook, Run, body, mono, strong};
-use crate::gui::{Act, List, RowVerb, bar, servers};
+use crate::gui::window::studio::{
+    self, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
+};
+use crate::gui::{Act, List, RowVerb, bar, library, servers};
 use crate::tui::app::{Entry, Tab};
 
 /// How far line one reaches over the room's first row, and how far under
@@ -96,6 +101,13 @@ const CHIP_PAD: f32 = 4.0;
 const VERB_PAD: f32 = 6.0;
 const VERB_GAP: f32 = 4.0;
 const VERBS_ROOM: f32 = 16.0;
+/// Genres' switch: the room either side of each of its words
+/// (Lists.dc.html:159), the less they have where the filter at rest would
+/// come too near it, and the least room it leaves the filter before it, as
+/// the verbs do.
+const SWITCH_PAD: f32 = 10.0;
+const SWITCH_TIGHT: f32 = 6.0;
+const SWITCH_ROOM: f32 = 16.0;
 
 /// A row's lead slot, and how far in from the row's left its name starts
 /// (Main.dc.html:106, 114).
@@ -133,7 +145,7 @@ const FILTER_IN: f32 = 27.0;
 const AT_REST: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: 0.0, caps: true };
 const OPEN: FieldStyle = FieldStyle { size: WORDS, pad: 9.0, glass: Some((GLASS, FILTER_IN)), end: CLOSE_IN + CLOSE, caps: true };
 
-/// The browse bar's line two, Files' for now.
+/// The browse bar's line two.
 pub(crate) struct Controls<'a> {
     /// What the filter holds.
     pub filter: &'a str,
@@ -141,6 +153,10 @@ pub(crate) struct Controls<'a> {
     pub live: bool,
     /// The list holds playable rows: play, queue all and shuffle stand.
     pub verbs: bool,
+    /// The kind Genres' switch stands on, where its list offers the choice
+    /// (`library::switch_on`). It stands where the verbs would, which a list
+    /// of genres never has.
+    pub switch: Option<GenreSource>,
     /// What the input method composes, before the caret; nothing under a
     /// modal, which holds the keys.
     pub composition: &'a str,
@@ -356,6 +372,15 @@ impl Verb {
     }
 }
 
+/// Genres' switch as line two has room for it: its kinds' words, the kind
+/// it stands on, the room either side of each word, and where it starts.
+struct Kinds {
+    words: [String; 3],
+    on: usize,
+    pad: f32,
+    left: f32,
+}
+
 /// The pass as the room's pieces draw it, and what it gave.
 pub(crate) struct Pen<'a> {
     pub(crate) ui: &'a Ui,
@@ -390,17 +415,53 @@ impl Pen<'_> {
         studio::runs_on(ui, self.at.right - IN, baseline, runs, studio::runs_width(ui, runs) + 1.0, Align::Max);
     }
 
-    /// Line two: the filter, and while the list holds tracks and the filter
-    /// does not take the keys, the whole-list verbs.
+    /// Line two: the filter; and while it does not take the keys, the
+    /// whole-list verbs over a list that holds tracks, and Genres' switch
+    /// over one that offers the choice.
     pub(crate) fn controls(&mut self, controls: &Controls) {
         if controls.live {
             self.open_field(controls);
             return;
         }
-        let ends = if controls.filter.is_empty() { self.rest_field() } else { self.chip(controls.filter) };
+        let kinds = controls.switch.map(|on| self.kinds(on));
+        let ends = if controls.filter.is_empty() {
+            self.rest_field()
+        } else {
+            self.chip(controls.filter, kinds.as_ref().map(|kinds| kinds.left))
+        };
         if controls.verbs {
             self.verbs(ends);
         }
+        if let Some(kinds) = &kinds {
+            self.switch(kinds);
+        }
+    }
+
+    /// Genres' switch on the kind `on`, measured to end 8 in from the room's
+    /// right. Its words have 10 points either side, or 6 where that would
+    /// bring it within 16 points of the filter at rest, which cannot be cut.
+    /// Decided by the filter at rest alone, it is one width beside a kept
+    /// one too, which gives way to it ([`Pen::chip`]).
+    fn kinds(&self, on: GenreSource) -> Kinds {
+        let words = GenreSource::ALL.map(|kind| library::source_label(kind).to_string());
+        let on = GenreSource::ALL.iter().position(|kind| *kind == on).unwrap_or(0);
+        let left = |pad: f32| self.at.right - IN - LowSwitch { labels: &words, chosen: on, pad, tip: "" }.width(self.ui);
+        let roomy = left(SWITCH_PAD) >= self.at.left + FIELD_W + SWITCH_ROOM;
+        let pad = if roomy { SWITCH_PAD } else { SWITCH_TIGHT };
+        let left = left(pad);
+        Kinds { words, on, pad, left }
+    }
+
+    /// Genres' switch, the kit's low one ([`LowSwitch`]), on line two. A
+    /// press on a kind asks for that list, on the one up too, which asks
+    /// nothing again. One tooltip for the three, which names no key: the
+    /// switch has none.
+    fn switch(&mut self, kinds: &Kinds) {
+        let tip = t!("gui.lib.genre_source_tip");
+        let switch = LowSwitch { labels: &kinds.words, chosen: kinds.on, pad: kinds.pad, tip: &tip };
+        let end = pos2(self.at.right - IN, self.at.line_two.center());
+        let shown = switch.show(self.ui, self.cx.gate, Id::new("library-bar-switch"), end, self.cx.since_key, self.cx.pal);
+        self.targets(shown, |place| Act::GenreSource(GenreSource::ALL[place]));
     }
 
     /// The filter at rest: a field 120 points wide at the room's left, its
@@ -438,17 +499,22 @@ impl Pen<'_> {
 
     /// A filter kept (Enter): a box as wide as its words, the strong edge,
     /// the magnifier and the words in the accent's semibold, the words cut
-    /// at 192 points (D-S2-19), the clear inside its right end. A press on
-    /// the magnifier or the words opens the filter on them again, and the
-    /// pointer there lights both in the text colour (D-S2-29); no tooltip.
-    /// Its right edge.
-    fn chip(&mut self, filter: &str) -> f32 {
+    /// at 192 points (D-S2-19), and before that where the box would come
+    /// within 16 points of Genres' switch, which starts at `switch`; the
+    /// clear inside its right end. A press on the magnifier or the words
+    /// opens the filter on them again, and the pointer there lights both in
+    /// the text colour (D-S2-29); no tooltip. Its right edge.
+    fn chip(&mut self, filter: &str, switch: Option<f32>) -> f32 {
         let (ui, at, pal) = (self.ui, self.at, self.cx.pal);
         let (left, line) = (at.left, at.line_two);
         let words = studio::one_line(filter);
         let font = strong(WORDS);
-        let words_end = left + CHIP_WORDS_IN + studio::cut_width(ui, &words, font.clone(), CHIP_WORDS);
-        let rect = egui::Rect::from_x_y_ranges(left..=words_end + CHIP_PAD + CLOSE + CLOSE_IN, line);
+        // At the whole points under its room, where egui cuts.
+        let after = CHIP_PAD + CLOSE + CLOSE_IN;
+        let before = switch.map(|switch| (switch - SWITCH_ROOM - after - left - CHIP_WORDS_IN).floor());
+        let room = before.map_or(CHIP_WORDS, |room| room.min(CHIP_WORDS));
+        let words_end = left + CHIP_WORDS_IN + studio::cut_width(ui, &words, font.clone(), room);
+        let rect = egui::Rect::from_x_y_ranges(left..=words_end + after, line);
         ui.painter().rect_filled(rect, studio::square(), pal.ground);
         ui.painter().rect_stroke(rect, studio::square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
         // The board's button: the magnifier, the words and the room after
@@ -457,7 +523,7 @@ impl Pen<'_> {
         let response = self.control(target, Id::new("library-bar-chip"), Act::BarFilter);
         let ink = if self.cx.gate.hot(response.as_ref()) { pal.text } else { pal.accent };
         studio::icon(ui, pos2(left + CHIP_GLASS + GLASS / 2.0, line.center()), Icon::Glass, ink);
-        studio::text(ui, pos2(left + CHIP_WORDS_IN, self.two()), &words, font, ink, CHIP_WORDS, Align2::LEFT_CENTER);
+        studio::text(ui, pos2(left + CHIP_WORDS_IN, self.two()), &words, font, ink, room, Align2::LEFT_CENTER);
         self.clear(rect.max.x - CLOSE_IN);
         rect.max.x
     }
@@ -756,10 +822,25 @@ impl Pen<'_> {
         Some(response)
     }
 
+    /// What a piece of the kit's with several targets gave (the letters, a
+    /// low switch): its press and its targets, each with the act `acts`
+    /// makes of what it lands on, and its tooltip.
+    pub(crate) fn targets(&mut self, shown: TargetsShown, acts: impl Fn(usize) -> Act) {
+        if let Some((at, lands)) = shown.pressed {
+            self.out.press = Some((at, acts(lands)));
+        }
+        self.out.spots.extend(shown.targets.into_iter().map(|(rect, lands)| (rect, acts(lands))));
+        self.tipped(shown.tip);
+    }
+
     /// The tooltip of the lit control `response`: its words alone, and
     /// " — key" after them while key hints are on (D-S2-22).
     pub(crate) fn tip(&mut self, response: &Response, words: &str) {
-        let tip = studio::tip_keyed(self.ui, response, words, self.cx.key_hints, self.cx.since_key, self.cx.pal);
+        self.tipped(studio::tip_keyed(self.ui, response, words, self.cx.key_hints, self.cx.since_key, self.cx.pal));
+    }
+
+    /// The room shows `tip`, or waits for it.
+    fn tipped(&mut self, tip: Tip) {
         self.out.tip = tip.shown.or(self.out.tip);
         self.out.wake = self.out.wake.into_iter().chain(tip.wake).min();
     }

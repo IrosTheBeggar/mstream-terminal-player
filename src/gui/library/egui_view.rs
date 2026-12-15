@@ -6,22 +6,30 @@
 //! session, stay the cells'.
 //!
 //! What every browse room draws alike is in a module of their own
-//! (src/gui/browse/egui_view.rs): the room's geometry, the pen, the count.
-//! What is here is the list rooms' own, line one.
+//! (src/gui/browse/egui_view.rs): the room's geometry, the pen, the count
+//! and line two, Genres' switch with it. What is here is the list rooms'
+//! own, line one and the strips between line two and the list.
 //!
 //! Line one is the room's name, the mood Filters' opener where the room
 //! offers them, and the count (the Lists and Artists boards); inside a
 //! genre it is the way back to the genres and the genre's name, as the
 //! Artists board's wall head stands (D-S4-6). What lights under the pointer
 //! is measured in the semibold it lights in, so nothing moves then.
+//!
+//! The strips stand on the lines the room keeps for them (`library::Strips`):
+//! the standing moods' on the first (the Lists board), the letters' on the
+//! next, or on the first while no mood stands (the Artists, Albums and Moods
+//! boards). A line whose strip does not stand is blank ground, and takes no
+//! press.
 
-use egui::{Align2, Id, Ui, pos2};
+use egui::{Align2, Id, Rangef, Ui, pos2};
 use rust_i18n::t;
 
 use crate::gui::Act;
-use crate::gui::browse::egui_view::{BACK, BACK_GAP, BrowseCx, BrowseShown, FIGURES, IN, Pen, WORDS, geom};
-use crate::gui::moods::MoodAct;
-use crate::gui::window::studio::{self, Icon, body, mono, strong};
+use crate::gui::browse::egui_view::{BACK, BACK_GAP, BrowseCx, BrowseShown, Controls, FIGURES, IN, Pen, WORDS, geom};
+use crate::gui::moods::{MoodAct, StripPart};
+use crate::gui::window::studio::{self, Icon, Run, body, mono, strong};
+use crate::kit::STRIP_BUCKETS;
 
 /// The opener after the room's name (the cells' 2 cells;
 /// Lists.dc.html:177).
@@ -33,6 +41,10 @@ const STEP_BEFORE: f32 = 8.0;
 const STEP_AFTER: f32 = 6.0;
 /// The room a genre's name keeps before the count, as Files' crumb does.
 const COUNT_ROOM: f32 = 16.0;
+/// The mood strip's clear, and the room between the run and it
+/// (Lists.dc.html:206-214).
+const CLEAR: f32 = 20.0;
+const CLEAR_GAP: f32 = 8.0;
 
 /// What the room's face draws from: the model's own, none of it copied but
 /// its words.
@@ -43,9 +55,24 @@ pub(crate) struct ListsView<'a> {
     /// Line one while a session is up; None, and it is the room's name
     /// alone, dim.
     pub head: Option<Head<'a>>,
+    /// Line two, while a session is up.
+    pub controls: Option<Controls<'a>>,
     /// How many lines the room keeps for its strips, standing or not: what
     /// its slot laid it out by.
     pub lines: usize,
+    /// The standing moods in their strip's words (`moods::strip_run`), while
+    /// it stands.
+    pub mood: Option<Vec<(String, StripPart)>>,
+    /// The letters, while theirs stands.
+    pub letters: Option<Letters>,
+}
+
+/// What the letters stand for: those some row on the list starts with, and
+/// the first such row of each, by its place among the rows drawn
+/// (`kit::letter_index`).
+pub(crate) struct Letters {
+    pub present: [bool; STRIP_BUCKETS],
+    pub first_of: [usize; STRIP_BUCKETS],
 }
 
 /// Line one: where the drill stands, and the count.
@@ -66,12 +93,28 @@ pub(crate) enum Way<'a> {
 }
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
-/// the ground the part was laid on (`chrome::part_ui`): line one.
+/// the ground the part was laid on (`chrome::part_ui`): line one, and while
+/// a session is up line two and the strips that stand, the moods' on the
+/// first line kept for one and the letters' on the next.
 pub(crate) fn show(ui: &Ui, view: &ListsView, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, view.lines), out: BrowseShown::default() };
     match &view.head {
         Some(head) => self::head(&mut pen, &view.name, head),
         None => pen.alone(&view.name),
+    }
+    if let Some(controls) = &view.controls {
+        pen.controls(controls);
+    }
+    let mut lines = pen.at.strips.into_iter().flatten();
+    if let Some(run) = &view.mood
+        && let Some(line) = lines.next()
+    {
+        mood_strip(&mut pen, line, run);
+    }
+    if let Some(letters) = &view.letters
+        && let Some(line) = lines.next()
+    {
+        letter_strip(&mut pen, line, letters);
     }
     pen.out
 }
@@ -145,6 +188,54 @@ fn lit_word(pen: &Pen, word: &str, rect: egui::Rect, hot: bool) {
     let pal = pen.cx.pal;
     let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (pal.dim, body(WORDS)) };
     studio::text(pen.ui, pos2(rect.min.x, pen.one()), word, font, ink, rect.width() + 1.0, Align2::LEFT_CENTER);
+}
+
+/// The standing moods' strip on `line` (clause 35): `run` from the room's
+/// left, the moods and tags in the ok green, the level's word in the text
+/// colour, the separators dim, and the clear 8 after it. The run is one
+/// press, which opens the Filters, and under the pointer all of it is in the
+/// text colour and the semibold, with the hand; the clear is dim, in the
+/// text colour under the pointer, never a fill, and a press on it lets every
+/// mood go. The run's box is measured in the semibold, so the clear stands
+/// still, and so is whether it is too long for the room: then it is cut with
+/// an ellipsis, the clear ends 8 in from the room's right, and the run's
+/// tooltip is all of it. Neither has a tooltip else.
+fn mood_strip(pen: &mut Pen, line: Rangef, run: &[(String, StripPart)]) {
+    let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
+    let tone = |part: &StripPart| match part {
+        StripPart::Mood => pal.ok,
+        StripPart::Level => pal.text,
+        StripPart::Sep => pal.dim,
+    };
+    let rest: Vec<Run> = run.iter().map(|(words, part)| (words.clone(), body(WORDS), tone(part))).collect();
+    let lit: Vec<Run> = run.iter().map(|(words, _)| (words.clone(), strong(WORDS), pal.text)).collect();
+    let limit = at.right - IN - CLEAR - CLEAR_GAP - at.left;
+    let whole = studio::runs_width(ui, &lit);
+    let cut = whole > limit;
+    let rect = egui::Rect::from_x_y_ranges(at.left..=at.left + whole.min(limit), line);
+    let response = pen.control(rect, Id::new("library-lists-strip"), Act::Mood(MoodAct::Open { key: false }));
+    let hot = pen.cx.gate.hot(response.as_ref());
+    // Cut at the whole points under its room, where egui cuts.
+    let room = if cut { limit.floor() } else { whole + 1.0 };
+    let mid = studio::caps_mid(ui, line, &body(WORDS));
+    studio::runs(ui, pos2(at.left, mid), if hot { &lit } else { &rest }, room, Align2::LEFT_CENTER);
+    if let Some(response) = response.filter(|_| hot && cut) {
+        pen.tip(&response, &run.iter().map(|(words, _)| words.as_str()).collect::<String>());
+    }
+
+    let slot = egui::Rect::from_x_y_ranges(rect.max.x + CLEAR_GAP..=rect.max.x + CLEAR_GAP + CLEAR, line);
+    let response = pen.control(slot, Id::new("library-lists-clear"), Act::Mood(MoodAct::Drop));
+    studio::icon_look(ui, slot, Icon::Close, pal.dim, pen.cx.gate.hot(response.as_ref()), pal);
+}
+
+/// The letters on `line` (clauses 10–13), the kit's ([`studio::letters`]),
+/// from the room's left to 8 in from its right. A press brings the first row
+/// of the letter it lands on to the top of the view.
+fn letter_strip(pen: &mut Pen, line: Rangef, letters: &Letters) {
+    let strip = egui::Rect::from_x_y_ranges(pen.at.left..=pen.at.right - IN, line);
+    let id = Id::new("library-lists-letters");
+    let shown = studio::letters(pen.ui, pen.cx.gate, id, strip, &letters.present, pen.cx.since_key, pen.cx.pal);
+    pen.targets(shown, |bucket| Act::LibJump(letters.first_of[bucket]));
 }
 
 #[cfg(test)]

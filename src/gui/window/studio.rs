@@ -5648,7 +5648,6 @@ impl ModelRows<'_> {
 // the Library.
 
 /// What a pass of [`letters`] or of a [`LowSwitch`] gave its face.
-#[allow(dead_code)] // used from commit 10
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TargetsShown {
     /// This pass's press, where one of the targets took it, and what it
@@ -5678,7 +5677,6 @@ const LETTER_MOST: f32 = 20.0;
 /// the hand, and after the dwell its tooltip names the letter it lands on.
 /// With no row at all no letter lands anywhere: each stands dim, sensed by
 /// nothing.
-#[allow(dead_code)] // used from commit 10
 pub(crate) fn letters(
     ui: &Ui,
     gate: &Gate,
@@ -5730,7 +5728,6 @@ const LOW_RULE: f32 = 1.0;
 /// raised, an accent rule at its foot, its word in the accent. The others
 /// are dim, raised with the word in the text colour under the pointer. Every
 /// word is set in the regular however it stands, so nothing in it ever moves.
-#[allow(dead_code)] // used from commit 10
 pub(crate) struct LowSwitch<'a> {
     pub labels: &'a [String],
     pub chosen: usize,
@@ -5741,7 +5738,6 @@ pub(crate) struct LowSwitch<'a> {
     pub tip: &'a str,
 }
 
-#[allow(dead_code)] // used from commit 10
 impl LowSwitch<'_> {
     /// How wide it stands: its words and the room either side of each, the
     /// rules between them, its edge and the point inside that.
