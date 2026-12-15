@@ -402,6 +402,19 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         Act::ScrollBy(List::Library, 1),
         |first| Act::ScrollTo(List::Library, first),
     );
+    // A filter that left only the way out says so under it (Q-S4-1).
+    if nothing_matched(gui) && list.height > 1 {
+        put(frame, list.x, list.y + 1, &t!("gui.files.empty"), dim());
+    }
+}
+
+/// A filter left only the way out of a genre: `..` survives every filter,
+/// the way back and not a song, so without a word the lone row read as a
+/// list, as a folder's did (browser-top-bar clause 30). Never at a root,
+/// whose `..` is hidden: its list is empty then, and says so.
+fn nothing_matched(gui: &Gui) -> bool {
+    let pane = &gui.app.library;
+    !at_root(gui) && !pane.filter.is_empty() && pane.counts().0 == 0 && !pane.entries.is_empty()
 }
 
 // ── Acting ──────────────────────────────────────────────────────────────────
@@ -787,6 +800,74 @@ mod tests {
         gui.pending.clear();
         land(&mut gui, LibraryNode::Genres(GenreSource::Tag), genre_list(GenreSource::Tag, &[("ambient", 4), ("techno", 9)]));
         gui
+    }
+
+    /// `gui`, a Genres list on screen, inside its second genre, whose songs
+    /// are `names`.
+    fn into_second_genre(gui: &mut Gui, names: &[&str]) {
+        gui.act(Act::PaneRow(List::Library, 2, RowVerb::Open));
+        let node = gui.app.library_stack.here().clone();
+        assert!(matches!(node, LibraryNode::Genre(..)), "{node:?}");
+        land(gui, node, LibraryData::Tracks(names.iter().map(|name| track(name, 61.0)).collect()));
+    }
+
+    /// The filter opened, and `text` typed into it.
+    fn type_filter(gui: &mut Gui, text: &str) {
+        gui.act(Act::BarFilter);
+        for c in text.chars() {
+            key(gui, KeyCode::Char(c));
+        }
+        assert!(gui.app.filtering && gui.app.library.filter == text, "the prompt open on {text:?}");
+    }
+
+    /// A filter that leaves only the way out of a genre says nothing matched
+    /// (Q-S4-1, browser-top-bar clause 30): `..` survives every filter, so
+    /// one that matches none of the songs leaves it alone on the first row,
+    /// and the empty words stand dim on the row under it, with "0 of 3" on
+    /// line one, while typing and once the filter stands. A genre with no
+    /// song and no filter says nothing, as a folder does; a root, whose `..`
+    /// is hidden, says the words on its first row, as before. Guards a lone
+    /// `..` read as a list.
+    #[test]
+    fn a_filter_that_leaves_only_the_way_out_of_a_genre_says_nothing_matched() {
+        let _en = english();
+        let empty = rust_i18n::t!("gui.files.empty").to_string();
+        // The room's rows in its own columns: line one is row 2, the list's
+        // first row 5.
+        let room = |gui: &mut Gui| -> Vec<String> {
+            draw(gui).iter().map(|row| row.chars().skip(17).collect()).collect()
+        };
+        let alone = |gui: &mut Gui, how: &str| {
+            let rows = room(gui);
+            assert!(rows[2].contains("0 of 3"), "{how}: line one counts none: {:?}", rows[2]);
+            assert_eq!(rows[5].trim(), "..", "{how}: the way out on the first row");
+            assert!(rows[6].starts_with(&empty), "{how}: the empty words under it: {:?}", rows[6]);
+            assert_eq!(draw_buffer(gui)[(17, 6)].fg, crate::kit::theme::th().dim, "{how}: dim");
+        };
+        let mut gui = genres_gui();
+        into_second_genre(&mut gui, &["a.mp3", "b.mp3", "c.mp3"]);
+        type_filter(&mut gui, "zzz");
+        alone(&mut gui, "typing");
+        key(&mut gui, KeyCode::Enter);
+        assert!(!gui.app.filtering && gui.app.library.filter == "zzz", "the filter stands");
+        alone(&mut gui, "standing");
+        // Narrowed to a song, the words go.
+        gui.act(Act::BarClear);
+        type_filter(&mut gui, "b.mp");
+        let rows = room(&mut gui);
+        assert!(rows[6].contains("b.mp3") && !rows.iter().any(|row| row.starts_with(&empty)), "{:?}", rows[6]);
+
+        // No song and no filter: the way out alone.
+        let mut gui = genres_gui();
+        into_second_genre(&mut gui, &[]);
+        let rows = room(&mut gui);
+        assert!(rows[5].trim() == ".." && rows[6].trim().is_empty(), "{:?}", &rows[5..7]);
+
+        // A root hides its `..`: the words on its first row, nothing under.
+        let mut gui = genres_gui();
+        type_filter(&mut gui, "zzz");
+        let rows = room(&mut gui);
+        assert!(rows[5].starts_with(&empty) && rows[6].trim().is_empty(), "{:?}", &rows[5..7]);
     }
 
     #[test]
