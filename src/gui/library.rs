@@ -175,9 +175,22 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     draw_list(frame, gui, content);
 }
 
-/// The room's header and its count: the room's name at a root; the way
-/// back and the genre's name inside one.
-fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect, count: &str) {
+/// A list's count on line one (browser-top-bar clause 3): its rows, or "n of
+/// m" while a filter narrows them, and none while it loads with nothing on
+/// screen. A room opened and a genre drilled into empty the pane before the
+/// reply, and "0 items" said the list was empty (Q-S4-1). A mood's re-ask
+/// leaves the old rows standing, and their count with them (clause 34).
+fn count(gui: &Gui) -> Option<String> {
+    if gui.app.library.loading && rows_of(&gui.app, at_root(gui)).1.is_empty() {
+        return None;
+    }
+    Some(super::bar_count(gui, super::discover::plural("gui.files.items", gui.app.library.counts().1 as u64)))
+}
+
+/// The room's header and its [`count`], where there is one: the room's name
+/// at a root; the way back and the genre's name inside one.
+fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect) {
+    let count = count(gui);
     let node = gui.app.library_stack.here().clone();
     let count_x = match node {
         LibraryNode::Genre(genre, _) => {
@@ -209,7 +222,7 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect, count: &str) {
                 subject: keep_doors::Subject::Title(&heading),
                 credit: None,
                 tail: if gui.app.session.peer.is_some() { cells(&tail) } else { 0 },
-                count: cells(count),
+                count: count.as_deref().map_or(0, cells),
                 inline: false,
                 pager: 0,
                 spot: 0,
@@ -223,7 +236,9 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect, count: &str) {
             content.x + cells(&shown) + 2
         }
     };
-    put(frame, super::right_at(content, count).max(count_x), content.y, count, dim());
+    if let Some(count) = count {
+        put(frame, super::right_at(content, &count).max(count_x), content.y, &count, dim());
+    }
 }
 
 /// A track list's marks on a connected server — Recent's, a genre's —
@@ -291,8 +306,7 @@ fn source_label(source: GenreSource) -> std::borrow::Cow<'static, str> {
 }
 
 fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
-    let count = super::bar_count(gui, super::discover::plural("gui.files.items", gui.app.library.counts().1 as u64));
-    draw_heading(frame, gui, content, &count);
+    draw_heading(frame, gui, content);
     // The mood opener two cells after the room's name, a fixed column the
     // count never moves (clause 31), wherever the room offers the filters —
     // whatever the controls line holds.
@@ -667,6 +681,89 @@ mod tests {
         assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genres(_)), "Back climbs to the genres");
         let all = draw(&mut gui).join("\n");
         assert!(all.contains("Ambient (4)"), "the parent comes back from the trail: {all}");
+    }
+
+    /// Line one of the room, in its own columns.
+    fn line_one(gui: &mut Gui) -> String {
+        let rows = draw(gui);
+        let c = gui.room_rect();
+        rows[usize::from(c.y)].chars().skip(usize::from(c.x)).take(usize::from(c.width)).collect()
+    }
+
+    /// While a list loads with nothing on screen, line one counts nothing
+    /// (Q-S4-1, browser-top-bar clause 3): a room opened or a genre drilled
+    /// into empties the pane before its reply, and "0 items" said the list
+    /// was empty. Each of the six rooms, a genre's songs and a peer's list
+    /// draw no count until the answer lands, nor "0 of 0" with the filter
+    /// opened meanwhile; then the count is back. A mood's re-ask leaves its
+    /// list's rows on screen, and their count with them. Guards a list read
+    /// as empty while its rows are on the way.
+    #[test]
+    fn while_a_list_loads_with_nothing_on_screen_line_one_counts_nothing() {
+        let _en = english();
+        let songs = || LibraryData::Tracks(vec![track("a.mp3", 61.0), track("b.mp3", 125.0)]);
+        let names = || LibraryData::Artists(vec!["ALM".into(), "Color Out".into()]);
+        let genres = || genre_list(GenreSource::Tag, &[("Ambient", 4), ("Techno", 9)]);
+        let silent = |gui: &mut Gui, case: &str| {
+            assert!(gui.app.library.loading, "{case}: the list loads");
+            let line = line_one(gui);
+            assert!(!line.contains("item") && !line.contains('0'), "{case}: no count: {line:?}");
+            gui.act(Act::BarFilter);
+            let line = line_one(gui);
+            assert!(!line.contains(" of "), "{case}: nor n of m with the filter open: {line:?}");
+            gui.act(Act::BarClear);
+        };
+        let counted = |gui: &mut Gui, case: &str| {
+            let line = line_one(gui);
+            assert!(line.trim_end().ends_with("2 items"), "{case}: the list landed, the count is back: {line:?}");
+        };
+
+        for (nav, data) in [
+            (ARTISTS_NAV, names()),
+            (GENRES_NAV, genres()),
+            (RECENT_NAV, songs()),
+            (RATED_NAV, songs()),
+            (LAST_PLAYED_NAV, songs()),
+            (MOST_PLAYED_NAV, songs()),
+        ] {
+            let case = super::super::NAV[nav].label().to_string();
+            let mut gui = session_gui();
+            gui.act(Act::Nav(nav));
+            silent(&mut gui, &case);
+            let node = gui.app.library_stack.here().clone();
+            land(&mut gui, node, data);
+            counted(&mut gui, &case);
+        }
+
+        // Into a genre: the way back and its name, and no count until its
+        // songs land.
+        let mut gui = genres_gui();
+        gui.act(Act::PaneRow(List::Library, 2, RowVerb::Open));
+        silent(&mut gui, "a genre");
+        assert!(line_one(&mut gui).starts_with("\u{25c2} Genres \u{25b8} techno"), "its way back and its name stand");
+        let node = gui.app.library_stack.here().clone();
+        land(&mut gui, node, songs());
+        counted(&mut gui, "a genre");
+
+        // A peer's list, whose line one is laid out by the copies' rule.
+        let mut gui = session_gui();
+        gui.app.session.peer = Some(("http://host:3000".into(), 3));
+        gui.act(Act::Nav(ARTISTS_NAV));
+        silent(&mut gui, "a peer's");
+        assert!(line_one(&mut gui).starts_with("Artists \u{b7} read-only"), "its name and the words stand");
+        let node = gui.app.library_stack.here().clone();
+        land(&mut gui, node, names());
+        counted(&mut gui, "a peer's");
+
+        // A mood's re-ask: the old rows stand until the answer lands, and
+        // their count with them.
+        let mut gui = mood_room(RATED_NAV, LibraryData::Tracks(rated_songs()));
+        let relaxed = MoodFilter::NONE.press(MoodScale::Energy, "relaxed");
+        let set = super::super::moods::RoomMoods { filter: relaxed, sort: MoodSort::Own };
+        let _ = super::super::moods::apply(&mut gui, RATED_NAV, set);
+        assert!(gui.app.library.loading, "asked again");
+        let line = line_one(&mut gui);
+        assert!(line.trim_end().ends_with("3 items"), "the old rows and their count: {line:?}");
     }
 
     /// The cell `needle` starts at on `row`.
