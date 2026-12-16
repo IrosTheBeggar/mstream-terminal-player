@@ -616,10 +616,12 @@ to every room and the list about to play stay where they are.
 36. **The Albums room's wall, an artist's wall inside a list room, and an
     album's page opened from either, on the session's own server** are drawn
     by egui in the window, inside the frame and a part of it as Files is
-    (clause 12). A peer's stay the cells', and so do the albums Search,
-    Discover and Playlists open in their own rooms. Between a list, a wall
-    and an album's page the room goes from one face to the next as the
-    drill moves, and a press aimed at what stood there before does nothing.
+    (clause 12). A peer's stay the cells', and so do the albums Search
+    opens in its own room; one opened from Discover opens in the Albums
+    room (discovery-page.md clause 61), so its page is this one. Between a
+    list, a wall and an album's page the room goes from one face to the
+    next as the drill moves, and a press aimed at what stood there before
+    does nothing.
     - **Where.** Files' columns and bands: line one T−4 to T+16, line two
       T+20 to T+44. On a wall the lines kept for the strips, 20 points each
       from T+48, then the cards to the bar. An album's page keeps no line:
@@ -633,18 +635,20 @@ to every room and the list about to play stay where they are.
       long it is, so only the moods' line is kept, and the cards can start
       a line under where the wait stood.
     - **A page of cards** is as many whole columns and rows of cards as
-      stand there, a card 96 points wide and 132 tall with 16 at the least
-      between two: across, 3 at 800 points with the queue open and 5 with
-      it folded, 7 and 10 at 1280; down, 2 at 800×480, 1 at 800×384 and 4
-      at 1280×800. Key hints, a pick's banner and the strips' lines each
+      stand there, a card 96 points wide and 132 tall, with 16 at the least
+      between two columns and 8 between two rows: across, 3 at 800 points
+      with the queue open and 5 with it folded, 7 and 10 at 1280; down, 2
+      at 800×480, 1 at 800×384, 4 at 1280×800 and 6 in a window maximized
+      at 1920×1080. Key hints, a pick's banner and the strips' lines each
       take their own from the height, and at 800×480 two lines kept under
       either of the first two, or one or two under both, leave one row: 3
-      cards with the queue open, 5 with it folded. At 1280×800 two lines
-      under both leave three rows of the four. A row that a window's
+      cards with the queue open, 5 with it folded. A row that a window's
       rounding leaves less than a pixel short is a row.
     - **The columns** start at the room's left and share what is left over,
       so that the last ends 8 points in, under the pager's end. The rows
-      are 16 apart. Each card starts on a whole pixel.
+      are 16 apart, and where that would leave out a row that fits with 8
+      between them they close up as far as it needs, the last ending on
+      the bar's top. Each card starts on a whole pixel.
 37. **A card**: the album's cover in 96 points square, its corners rounded
     by 3, a hairline square in the strong edge until there is a picture or
     where the album has none; its name on the 16 points that start 4 under
@@ -660,8 +664,9 @@ to every room and the list about to play stay where they are.
       the accent's ring, the name in the semibold, pointer or no pointer.
     - **The tile** reaches 6 points past the card at its sides and its
       foot, and 4 over it, where line two ends; its foot stands on the
-      bar's top where that is the nearer. So its ring always closes inside
-      the room. Under the first column it lies over the air at the nav's
+      bar's top where that is the nearer, and where the rows have closed up
+      it stops at the tile under it. So its ring always closes inside the
+      room. Under the first column it lies over the air at the nav's
       right, which is a wall's paint to that end; the nav's hairline stands
       clear of it. Nothing else of a wall is drawn there. The tile is
       paint: a press is the card's own box's.
@@ -1095,15 +1100,15 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   album's page (clauses 36–43), what each does its own contracts'. A
   peer's Files, lists, walls and album pages are still the cells', with
   their read-only line one and their keep marks, and so are the albums
-  that Search, Discover and Playlists open in rooms of their own.
+  that Search opens in its own room.
 - **The Library's other modals, sheets and hung lists**: the track sheet,
   its layers and the empty queue's Recently played list are egui's
   (clauses 20–27); the others stay cells on the scrim until their rooms'
   own changes, the DJ's First song question with its own Recently played
   list among them. Over a room egui draws they cut the room, which the
   scrim dims round them (clause 18): Add from YouTube's window over Files,
-  the Filters over Artists, Recent and Rated, the servers' add form that
-  Add a server opens.
+  the Filters over the Albums wall, Artists, Recent and Rated, the servers'
+  add form that Add a server opens.
 - **The page layer** (Stats, the MP3 Player, Admin, the setup wizard):
   nothing of it changes.
 
@@ -2110,6 +2115,14 @@ the other contracts are the chrome plan's.
       clauses 155 and 156). The page shows no cover.
     - A name cut under its cover has no tooltip (Q-S5-4), as the Albums
       board has none.
+  - **His two answers on the built walls**, the same day.
+    - A card on the Albums wall says its artist by the credit the listing
+      names (Q-S5-5; library-rooms.md clause 7), in both faces. The card
+      read a field no mStream sends.
+    - The rows of cards close up to 8 apart where that fits one more
+      (Q-S5-6; clause 36). Built 16 apart as the boards draw them, a page
+      held a row fewer than the cells' in many windows, 5 for 6 in one
+      maximized at 1920×1080 with 112 points of air over the bar.
     - Told to him before the plan began, his answers on Files and the list
       rooms hold here too: no count while an album's songs load; the words
       under the lone `..` a filter leaves; and a card's press, an album's
@@ -2152,11 +2165,13 @@ the other contracts are the chrome plan's.
       ends in the semibold, a few points further at rest, so it does not
       move as the row lights.
   - **Where the two faces part**:
-    - how many cards a page holds where the strips, key hints and a pick's
-      banner crowd it (clause 36): at 800×480 the cells keep two rows where
-      egui has room for one, under key hints or a banner with both strips
-      and under the two with one or both; at 1280×800 four where egui has
-      three, under all of them;
+    - how many cards a page holds (clause 36). A card and the least room
+      under it take 140 points here and 144 in cells, and a strip's line
+      takes 20 points here that the cells have free. So in some windows
+      egui's page is a row shorter, at 800×480 one row for the cells' two
+      under key hints or a banner with both strips and under the two with
+      one or both, and at 1280×720 three for four under one strip or two;
+      and in a few with no strip it is a row longer;
     - the strips' lines, which the cells keep over every wall, and egui
       only where a strip could stand;
     - the rows of an album's page, 20 points tall, and its thumb, which
@@ -2171,8 +2186,8 @@ the other contracts are the chrome plan's.
     Arial with the CJK bolds beside it; and Arial for the semibold too, as
     a Mac has one face for both), and all passed in each.
   - **Left as they are**, in both faces:
-    - an album opened from a tile of Discover's names no year, for the tile
-      knows none (discovery-page.md clause 156);
+    - an album opened from a tile of Discover's names no year, for its page
+      is asked for by the name alone (discovery-page.md clause 156);
     - an artist's loose songs, the Singles card, show no numbers on their
       page, being many files' and not one album's;
     - a card has no verbs and no right press, so playing an album whole

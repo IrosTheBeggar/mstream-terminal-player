@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Design of record** | `mstream_music` @ `a27da385` (2026-09-21) — `lib/singletons/api.dart` (`getArtists`, `getArtistAlbums`, `getRecentlyAdded`: how each answer becomes rows, which lists are pushed *alphabetical*, the `SINGLES` bucket), `lib/singletons/browser_list.dart` (the list stack and its alphabetical cache), `lib/screens/browser.dart` (a list that is all albums becomes the grid; the strip's gutter; the row builders), `lib/widgets/letter_strip.dart` (the `#` + A–Z index, `showsFor` and its threshold, `scrubbableCount`, snapping to the nearest present letter), `lib/widgets/album_grid.dart` (cards, columns by width), `lib/objects/display_item.dart` (`getText`: the title, else the file name; `getSubText`: the artist). **Genres**: the mobile app does not browse them (its genres call feeds Auto DJ only), so the record for that room is the webapp — mStream @ `ccf78c82`, `webapp/alpha/m.js` (`renderGenre` "name (count)", `getAllGenres`, `getGenreSongsList`, `getRecentlyAdded` with its 100). **Last played · Most played** (2026-09-23): the webapp again — `webapp/index.html` (the side-nav entries "Recently Played" / "Most Played", `local-only`), `webapp/alpha/m.js` (`getRecentlyPlayed` / `getMostPlayed`: a "Get last [100] songs" box, then the rows as files — the title, else the file name, the artist under it — through the same `createMusicFileHtml` as Recently Added). The mobile app has neither list. |
-| **Server API** | `GET/POST /api/v1/db/artists` → `{artists: [name…]}`, the server's order (A–Z, case-insensitive) · `POST /api/v1/db/artists-albums {artist}` → `{albums: [{name, artist, year, album_art_file}]}` in the server's order — every album the artist is on, compilations and features included (V17), plus one **name-less bucket** for the artist's loose tracks · `GET/POST /api/v1/db/genres` → `{genres: [{name, track_count}]}` — since mStream #716 (2026-10-28) `{source?}` in (`tag` · `model`, absent for both) and `sources: {tag, model}` out, the genre count of each kind · `POST /api/v1/db/genre-songs {genre, source?, limit?, offset?}` → tracks (everything when unpaged; `source` keeps the songs linked from that kind) · `POST /api/v1/db/recent/added {limit}` (required) → tracks newest first (`created_at DESC`), each carrying `created-at` · `POST /api/v1/db/album-songs {album, artist}` — `album: null` is the singles bucket (the webapp sends `album: null, artist: null`). All take `ignoreVPaths`; all answer through a federated peer's parent (the webapp's `peerReq` variants). **The play lists** (2026-09-23): `POST /api/v1/db/stats/recently-played {limit}` (required; `ignoreVPaths` optional) → tracks by `last_played DESC` · `POST /api/v1/db/stats/most-played {limit}` → tracks by `play_count DESC` where `play_count > 0`; both read the signed-in user's own `user_metadata`, render like every listing, and answer `[]` for a caller with no user (a federation key, a guest). A play is what the server has counted — the webapp's play sessions (`/api/v1/stats/plays`, 6.27) or the legacy 30-second scrobble; this player reports neither yet. **Rated** (2026-10-31): `GET /api/v1/db/rated` → a bare array of the signed-in user's rated tracks, highest rating first; `POST` with `{moods}` filtered; off the federation allowlist. **The mood filters** (mStream #1092, #1099): `moods` `{valence, energy, voice, tags[], threshold?}` in the POST body of `db/albums`, `db/artists`, `db/recent/added` (beside `limit`) and `db/rated`; a filtered song list's rows carry `moodMatch` (0–1, three places, or null) and keep the list's own order. |
+| **Server API** | `GET/POST /api/v1/db/artists` → `{artists: [name…]}`, the server's order (A–Z, case-insensitive) · `POST /api/v1/db/artists-albums {artist}` → `{albums: [{name, year, album_art_file}]}` (since 6.28 with `album_artist`, null where the rows disagree, `artists` and `compilation`; no version sends an `artist`) in the server's order — every album the artist is on, compilations and features included (V17), plus one **name-less bucket** for the artist's loose tracks · `GET/POST /api/v1/db/genres` → `{genres: [{name, track_count}]}` — since mStream #716 (2026-10-28) `{source?}` in (`tag` · `model`, absent for both) and `sources: {tag, model}` out, the genre count of each kind · `POST /api/v1/db/genre-songs {genre, source?, limit?, offset?}` → tracks (everything when unpaged; `source` keeps the songs linked from that kind) · `POST /api/v1/db/recent/added {limit}` (required) → tracks newest first (`created_at DESC`), each carrying `created-at` · `POST /api/v1/db/album-songs {album, artist}` — `album: null` is the singles bucket (the webapp sends `album: null, artist: null`). All take `ignoreVPaths`; all answer through a federated peer's parent (the webapp's `peerReq` variants). **The play lists** (2026-09-23): `POST /api/v1/db/stats/recently-played {limit}` (required; `ignoreVPaths` optional) → tracks by `last_played DESC` · `POST /api/v1/db/stats/most-played {limit}` → tracks by `play_count DESC` where `play_count > 0`; both read the signed-in user's own `user_metadata`, render like every listing, and answer `[]` for a caller with no user (a federation key, a guest). A play is what the server has counted — the webapp's play sessions (`/api/v1/stats/plays`, 6.27) or the legacy 30-second scrobble; this player reports neither yet. **Rated** (2026-10-31): `GET /api/v1/db/rated` → a bare array of the signed-in user's rated tracks, highest rating first; `POST` with `{moods}` filtered; off the federation allowlist. **The mood filters** (mStream #1092, #1099): `moods` `{valence, energy, voice, tags[], threshold?}` in the POST body of `db/albums`, `db/artists`, `db/recent/added` (beside `limit`) and `db/rated`; a filtered song list's rows carry `moodMatch` (0–1, three places, or null) and keep the list's own order. |
 | **Already in this repo** | `LibraryNode::{Artists, Artist, Genres, Genre, Recent}` and `load_library` (`src/tui/worker.rs`, `RECENT_LIMIT = 100`); `entries_from_library` (`src/tui/app/entries.rs`: an artist row is its name, an album row `album_label` "Artist — Name (year)", a genre row `genre_label` "Name (count)", a track row `display_name`); the Library pane (`App.library`) with its `Drill` stack and the pane's **trail** — Back restores the parent listing and its cursor from the trail without asking again; `open_library_node`; the TUI's Library tab, which walks all five nodes today; the GUI's album wall (`src/gui/albums.rs`: cells, pages, per-slot covers, the drilled album's track list through `draw_pane_rows`) with `App.albums` as its cache; the browse top bar (docs/ux-contracts/browser-top-bar.md); the GUI nav rows Artists · Genres · Recent, placeholders that say the browse slice is coming. |
 | **Target surface** | the GUI player — three left-nav rooms (digits 3, 4, 5) over the shared App's Library pane; the artist's albums as the wall; the TUI changes nothing. **2026-09-23**: Last played and Most played as two more rows of the LIBRARY group over the same pane — no digit (the digits end at 9), the pointer's rooms; the TUI's Library root menu gains the two nodes. **2026-10-31**: **Rated** as one more LIBRARY row after Recent, no digit, hidden for a peer; the TUI's menu gains no row |
 | **Status** | contract extracted 2026-09-21 and **implemented the same day** in the GUI (`src/gui/library.rs`, the wall generalized in `src/gui/albums.rs`, the kit's `letter_strip`); **checked on the rig the same day** (`smoke/gui/scenario_library.py`: the artists list, Boukmanflow's wall with its Singles card, an album with the artist as Back, Esc up twice, chillhop's five tracks under the verbs, Recent's hundred). **2026-09-23**: Last played and Most played added (clauses 21–24), Recent's grammar over the same pane; the rig run opens both. **2026-10-31**: the mood filters redrawn as an overlay modal, and the Rated room (clauses 30–38), implemented and pinned by tests; not yet checked on the rig. **2026-12-15**: in the desktop window egui draws the six rooms' lists and a genre's songs on the session's own server (library-shell.md clauses 29–35); the same day the Albums wall, an artist's wall and an album's page followed (its clauses 36–43), and a wall's ↑ ↓, a card's and a song's words and the album's year changed in both faces (clauses 2, 7, 8 and 16); the mood modal and a peer's rooms are still the cells' there |
@@ -125,11 +125,14 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    The order is the server's, not alphabetical, so no strip (the record
    pushes an artist's albums without the alphabetical flag).
    - **A card** is the cover, the album's name under it and a line under
-     that, dim: on the Albums wall the year and the artist, `2019 · Vela`;
-     on an artist's wall the year alone, for line one names him, and the
+     that, dim: on the Albums wall the year and the artist the listing
+     credits, `2019 · Vela`, the artists its rows credit where they
+     disagree, and the year alone from a server older than the credits; on
+     an artist's wall the year alone, for line one names him, and the
      artist beside it only where the album is another's, by the credit the
-     listing names, else by the album's artist *(2026-12-15, the owner's
-     answer)*.
+     listing names *(2026-12-15, the owner's answers)*. The filter finds an
+     album by that artist too, on a wall and in the terminal's Library tab,
+     whose rows do not say him.
    - **The keys of a wall**, in both rooms and both faces: ↓ the next card
      and ↑ the one before, over the rows' ends and held at the page's
      *(2026-12-15, the owner's answer: they went a row at a time, and left
@@ -142,9 +145,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    In the desktop window egui draws the walls on the session's own server
    (library-shell.md clauses 36–39 and 43): covers of 96 points, spread so
    that the last column ends under the pager, as many as stand whole over
-   the bar. The keys and the presses go by that page. Where the strips, key
-   hints and a pick's banner crowd it, it can hold a row of cards fewer
-   than the cells'.
+   the bar, their rows closing up where that fits one more. The keys and
+   the presses go by that page. In some windows it holds a row of cards
+   fewer than the cells', most often with a second strip up, and in a few
+   with no strip one more.
 8. **The singles bucket**: the server's name-less album — the artist's
    loose tracks — is one card labelled **Singles**, no year, its art the
    server's pick; opening it asks album-songs with no album name and the
@@ -812,13 +816,25 @@ nothing asked; and the same sizes, scales and languages.
   - **The year joins the album's head** (Q-S5-3; clause 9;
     discovery-page.md clauses 155 and 156). It is the one its card knew.
   - **A name cut under its cover has no tooltip** (Q-S5-4).
+  - **A card on the Albums wall says its artist** (Q-S5-5; clause 7), in
+    both faces. It always meant to, but read him from `artist`, a field no
+    mStream sends, so against a real server every card said its year alone
+    and two albums called "Greatest Hits" could be told apart by that
+    only. It reads the credit the listing names, and the filter finds an
+    album by it.
+  - **The Singles card opens its own artist's songs** (clause 8), in both
+    faces and the terminal's Library tab. The ask carried the artist only
+    where the listing named one in `artist`, which no mStream does, so the
+    page held the loose songs of every artist in the library, and Play and
+    Queue all took them. It names the artist the listing was asked for now.
   - **What his answers on Files and the lists said of these too**, told to
     him first: no `0 items` while an album's songs load (clause 3); the
     words for an album with no songs and for one a filter emptied (clause
     38); and a card's press, an album's `..` and the way back closing the
     filter's prompt, the Albums room's among them (clause 6).
   - **Left as they are**: an album opened from a Discover tile names no
-    year, for the tile knows none, and one put there would go with the ask
-    and change the songs it brings; the name-less bucket shows no numbers
+    year, for its page is asked for by the name alone, and a year put there
+    would go with the ask and could change the songs it brings; the
+    name-less bucket shows no numbers
     and no year (clause 8); a card has no verbs and no right press; and the
     mood strip's clear leaves an open filter's prompt open.

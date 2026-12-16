@@ -3494,9 +3494,8 @@ fn the_window_keeps_the_terminals_list_rooms_without_the_panel() {
 }
 
 /// So the walls and the album's page: sixty albums under a mood with their
-/// letters, an artist's, and an album opened from each, the cards' covers in
-/// their slots. Guards a wall that stays blank under
-/// `MSTREAM_WINDOW_CELLS=1`.
+/// letters, an artist's, and an album opened from each. Guards a wall that
+/// stays blank under `MSTREAM_WINDOW_CELLS=1`.
 #[test]
 fn the_window_keeps_the_terminals_walls_and_album_pages_without_the_panel() {
     let _en = crate::setup::tests::in_locale("en");
