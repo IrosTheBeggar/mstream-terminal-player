@@ -2166,12 +2166,12 @@ the other contracts are the chrome plan's.
       move as the row lights.
   - **Where the two faces part**:
     - how many cards a page holds (clause 36). A card and the least room
-      under it take 140 points here and 144 in cells, and a strip's line
-      takes 20 points here that the cells have free. So in some windows
-      egui's page is a row shorter, at 800×480 one row for the cells' two
-      under key hints or a banner with both strips and under the two with
-      one or both, and at 1280×720 three for four under one strip or two;
-      and in a few with no strip it is a row longer;
+      under it take 140 points here and 144 in cells; the first strip's line
+      takes 20 points here that the cells have free, and the second takes 20
+      for a row of theirs. So in some windows egui's page is a row shorter,
+      at 800×480 one row for the cells' two under key hints or a banner with
+      both strips and under the two with one or both, and at 1280×720 three
+      for four under one strip; and in a few it is a row longer;
     - the strips' lines, which the cells keep over every wall, and egui
       only where a strip could stand;
     - the rows of an album's page, 20 points tall, and its thumb, which
@@ -2187,7 +2187,7 @@ the other contracts are the chrome plan's.
     a Mac has one face for both), and all passed in each.
   - **Left as they are**, in both faces:
     - an album opened from a tile of Discover's names no year, for its page
-      is asked for by the name alone (discovery-page.md clause 156);
+      is asked for without one (discovery-page.md clause 156);
     - an artist's loose songs, the Singles card, show no numbers on their
       page, being many files' and not one album's;
     - a card has no verbs and no right press, so playing an album whole

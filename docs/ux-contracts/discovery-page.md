@@ -2254,8 +2254,8 @@ screen names a choice, a place, a state or an action needed right there**
      the one the opener knew, as a wall's card does: " · 2019" after the
      credit, or after the name while that resolves or goes unsaid, dim
      where the two are bold. The name-less bucket has none, and nor has an
-     album opened from a Discover tile, whose page is asked for by its name
-     alone; a year of 0 is none. Your own server's album page in the
+     album opened from a Discover tile, whose page is asked for without
+     one; a year of 0 is none. Your own server's album page in the
      desktop window is egui's and says the same (library-shell.md clause
      40).
 157. **`c` in the browse rooms acts on the held item, else on the
@@ -4669,9 +4669,8 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   the owner's answer. It goes right after the count and comes back with it
   where a credit went whole. On a connected server it moves the key word,
   or the copy's state, right by its cells, 7 for " · 2019". An album opened
-  from a tile here names none: its page is asked for by the name alone, and
-  a year given to the page would go with that ask and could change which
-  songs come. The songs under
+  from a tile here names none: its page is asked for without one, since a
+  year would go with that ask and could change which songs come. The songs under
   it read by their number and title, an artist only where he is another
   (library-rooms.md clause 2), and the desktop window draws your own
   server's album page with egui.

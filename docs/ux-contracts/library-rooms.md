@@ -130,9 +130,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
      disagree, and the year alone from a server older than the credits; on
      an artist's wall the year alone, for line one names him, and the
      artist beside it only where the album is another's, by the credit the
-     listing names *(2026-12-15, the owner's answers)*. The filter finds an
-     album by that artist too, on a wall and in the terminal's Library tab,
-     whose rows do not say him.
+     listing names *(2026-12-15, the owner's answers)*. On the Albums wall,
+     and on the terminal's Albums list, whose rows do not say him, the
+     filter finds an album by that artist too. On an artist's own it goes by
+     the name and the year alone, for his name would find them all.
    - **The keys of a wall**, in both rooms and both faces: ↓ the next card
      and ↑ the one before, over the rows' ends and held at the page's
      *(2026-12-15, the owner's answer: they went a row at a time, and left
@@ -148,7 +149,7 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    the bar, their rows closing up where that fits one more. The keys and
    the presses go by that page. In some windows it holds a row of cards
    fewer than the cells', most often with a second strip up, and in a few
-   with no strip one more.
+   one more.
 8. **The singles bucket**: the server's name-less album — the artist's
    loose tracks — is one card labelled **Singles**, no year, its art the
    server's pick; opening it asks album-songs with no album name and the
@@ -820,8 +821,8 @@ nothing asked; and the same sizes, scales and languages.
     both faces. It always meant to, but read him from `artist`, a field no
     mStream sends, so against a real server every card said its year alone
     and two albums called "Greatest Hits" could be told apart by that
-    only. It reads the credit the listing names, and the filter finds an
-    album by it.
+    only. It reads the credit the listing names, and that wall's filter
+    finds an album by it.
   - **The Singles card opens its own artist's songs** (clause 8), in both
     faces and the terminal's Library tab. The ask carried the artist only
     where the listing named one in `artist`, which no mStream does, so the
@@ -833,8 +834,8 @@ nothing asked; and the same sizes, scales and languages.
     38); and a card's press, an album's `..` and the way back closing the
     filter's prompt, the Albums room's among them (clause 6).
   - **Left as they are**: an album opened from a Discover tile names no
-    year, for its page is asked for by the name alone, and a year put there
-    would go with the ask and could change the songs it brings; the
+    year, for its page is asked for without one, since a year would go with
+    the ask and could change the songs it brings; the
     name-less bucket shows no numbers
     and no year (clause 8); a card has no verbs and no right press; and the
     mood strip's clear leaves an open filter's prompt open.
