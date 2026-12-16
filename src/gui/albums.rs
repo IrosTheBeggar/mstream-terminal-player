@@ -102,15 +102,20 @@ pub(crate) struct WallView {
 }
 
 impl WallView {
-    fn build(albums: &[Album], key: (u64, usize, String)) -> WallView {
+    fn build(albums: &[Album], key: (u64, usize, String), root: bool) -> WallView {
         let needle = key.2.as_str();
         // The same match the pane's rows use (the bar contract's clause 13:
-        // what you see is what the wall shows).
+        // what you see is what the wall shows): by the album's artist too on
+        // the Albums room's (`Pane::by_credit`).
+        let matches = |album: &Album| {
+            let label = entries::album_label(album);
+            if root { entries::album_matches(&label, &album.credit(), needle) } else { label.to_lowercase().contains(needle) }
+        };
         let shown: Option<Vec<usize>> = (!needle.is_empty()).then(|| {
             albums
                 .iter()
                 .enumerate()
-                .filter(|(_, album)| entries::album_matches(&entries::album_label(album), &album.credit(), needle))
+                .filter(|(_, album)| matches(album))
                 .map(|(i, _)| i)
                 .collect()
         });
@@ -504,7 +509,7 @@ fn page_count(albums: usize, capacity: usize) -> usize {
 }
 
 /// The wall's view of the album list: every index — or, while the pane's
-/// filter stands, the indices whose label matches it, the same match the
+/// filter stands, the indices of those that answer to it, the same match the
 /// pane's own rows use (the bar contract's clause 13: what you see is
 /// what the wall shows). Cached on the wall and rebuilt only when the list
 /// or the needle moved (see [`WallView`]); `None` while there is no list.
@@ -516,7 +521,7 @@ fn visible_albums(gui: &mut Gui) -> Option<&WallView> {
     let wall = if root { &mut albums_ui.wall } else { &mut library.wall };
     let key = (app.albums_rev, albums.len(), needle);
     if wall.view.key.as_ref() != Some(&key) {
-        wall.view = WallView::build(albums, key);
+        wall.view = WallView::build(albums, key, root);
     }
     Some(&wall.view)
 }
@@ -2336,10 +2341,17 @@ mod tests {
         let labels: Vec<&str> = gui.app.library.entries.iter().map(Entry::label).collect();
         assert_eq!(labels, ["..", "Cassini (2019)", "Split (2011)", "Mix (2003)", "Old (1999)", "Undated (0)"]);
 
-        gui.app.library.apply_filter("VELA".into());
+        let typed = |gui: &mut Gui, text: &str| {
+            press(gui, KeyCode::Char('f'));
+            for c in text.chars() {
+                press(gui, KeyCode::Char(c));
+            }
+        };
+        typed(&mut gui, "VELA");
         let rows = draw(&mut gui).join("\n");
         assert!(rows.contains("2 of 5") && rows.contains("Cassini") && rows.contains("Split") && !rows.contains("Mix"), "{rows}");
-        gui.app.library.apply_filter("orbit".into());
+        press(&mut gui, KeyCode::Esc);
+        typed(&mut gui, "orbit");
         let rows = draw(&mut gui).join("\n");
         assert!(rows.contains("2 of 5") && !rows.contains("Cassini") && rows.contains("Mix"), "{rows}");
         // The second card on that page is the third on the list, and Back
@@ -2349,6 +2361,20 @@ mod tests {
         gui.pending.clear();
         gui.act(Act::LibBack);
         assert!(gui.pending.is_empty() && wall_albums(&gui).is_some_and(|albums| albums.len() == 5), "{:?}", gui.pending);
+
+        // On his own wall his name finds the album called by it, and no other
+        // for being his: every card there would answer.
+        let his: Vec<Album> = serde_json::from_value(serde_json::json!([
+            { "name": "Vela", "year": 2015, "album_artist": "Vela", "artists": ["Vela"] },
+            { "name": "Cassini", "year": 2019, "album_artist": "Vela", "artists": ["Vela"] },
+            { "name": "Split", "year": 2011, "album_artist": null, "artists": ["Orbit", "Vela"] },
+        ]))
+        .expect("an artist's listing");
+        let mut gui = artist_gui("Vela", his);
+        draw(&mut gui);
+        typed(&mut gui, "vela");
+        let rows = draw(&mut gui).join("\n");
+        assert!(rows.contains("1 of 3") && rows.contains("2015") && !rows.contains("Cassini") && !rows.contains("Split"), "{rows}");
     }
 
     #[test]

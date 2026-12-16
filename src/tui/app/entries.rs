@@ -50,10 +50,11 @@ pub(crate) fn album_label(album: &Album) -> String {
     }
 }
 
-/// Whether an album's row, or its card on a wall, answers to `needle`
-/// (lowercase): by its label, or by the credit its listing names, which a
-/// card says and a row does not (the owner's 2026-12-15 answer). One rule
-/// for both, since a wall counts and opens its albums by the pane's rows.
+/// Whether an album of the library's whole list answers to `needle`
+/// (lowercase), as the pane's row or the Albums wall's card: by its label, or
+/// by the credit its listing names, which the card says and the row does not
+/// (the owner's 2026-12-15 answer). One rule for both, since the wall counts
+/// and opens its albums by the pane's rows.
 pub(crate) fn album_matches(label: &str, credit: &crate::api::types::AlbumCredit, needle: &str) -> bool {
     label.to_lowercase().contains(needle) || credit.words().is_some_and(|words| words.to_lowercase().contains(needle))
 }

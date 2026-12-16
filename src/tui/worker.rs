@@ -2691,8 +2691,9 @@ pub(crate) async fn load_library(
         LibraryNode::Artist(artist) => {
             let mut albums = client.artist_albums_async(artist).await?;
             // The name-less bucket is this artist's loose songs, and no
-            // mStream says whose on it: opened by its empty name alone it is
-            // every artist's (library-rooms contract, clause 8).
+            // mStream names him in its `artist`, one from before 6.28
+            // nowhere: opened by its empty name alone it is every artist's
+            // (library-rooms contract, clause 8).
             for loose in albums.iter_mut().filter(|a| a.name.as_deref().is_none_or(|n| n.trim().is_empty())) {
                 loose.artist.get_or_insert_with(|| artist.clone());
             }
