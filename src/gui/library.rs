@@ -1516,10 +1516,12 @@ mod tests {
         // Opening the bucket asks for the artist's name-less album.
         gui.act(Act::PaneRow(List::Library, 2, RowVerb::Open));
         assert!(asked(&gui, &LibraryNode::Artist("Portishead".into())), "the artist opens again: {:?}", gui.pending);
-        land(&mut gui, LibraryNode::Artist("Portishead".into()), LibraryData::Albums(vec![album(None, "Portishead", None)]));
+        land(&mut gui, LibraryNode::Artist("Portishead".into()), LibraryData::Albums(vec![album(None, "Portishead", Some(1994))]));
         draw(&mut gui);
         gui.pending.clear();
         gui.act(Act::AlbCell(0));
+        // Nor with the card's year, were one ever listed: these are songs of
+        // no album, and the server would hold each to it.
         assert!(
             asked(&gui, &LibraryNode::album("", Some("Portishead".into()))),
             "the bucket asks with no album name: {:?} / here {:?}",

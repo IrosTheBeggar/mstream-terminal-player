@@ -42,7 +42,9 @@ pub(super) fn library_root_entries(peer: bool) -> Vec<Entry> {
 pub(crate) fn album_label(album: &Album) -> String {
     let name = album.name.as_deref().unwrap_or("(untitled album)");
     let year = album.year.map(|y| format!(" ({y})")).unwrap_or_default();
-    match album.artist.as_deref() {
+    // The name-less bucket's artist is the loader's word for whose it is,
+    // not the listing's (worker::load_library), so its row does not say it.
+    match album.artist.as_deref().filter(|_| album.name.as_deref().is_some_and(|n| !n.trim().is_empty())) {
         Some(artist) if !artist.is_empty() => format!("{artist} — {name}{year}"),
         _ => format!("{name}{year}"),
     }
