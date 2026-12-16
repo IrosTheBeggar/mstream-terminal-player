@@ -146,14 +146,20 @@ pub(crate) fn keep_slots(ctx: &egui::Context, id: Id, count: usize) {
 /// slot, or there are no bytes to make one from. The thumbnail is fitted into
 /// the slot first and the longest sides compared: held to its shorter one,
 /// every cover that is not square would be decoded at 125 % for nothing.
+///
+/// A rect keeps its edges, so one slot's side comes out a hair over or under
+/// another's of the same points by where it stands. A hundredth of a pixel
+/// off takes that away before it is compared or rounded up: every card of a
+/// wall asks for one size, and a cover that moves to another card finds the
+/// copy it wore.
 fn sharp_size(art: &Art, slot: egui::Rect, ppp: f32) -> Option<(u32, u32)> {
     let (w, h) = (art.width() as f32, art.height() as f32);
-    let scale = (slot.width() / w).min(slot.height() / h) * ppp;
-    if art.source().is_empty() || scale <= SHARPER {
+    let (across, down) = (slot.width() * ppp - 0.01, slot.height() * ppp - 0.01);
+    if art.source().is_empty() || (across / w).min(down / h) <= SHARPER {
         return None;
     }
-    let px = |points: f32| (points * ppp).ceil().max(1.0) as u32;
-    Some((px(slot.width()), px(slot.height())))
+    let px = |side: f32| side.ceil().max(1.0) as u32;
+    Some((px(across), px(down)))
 }
 
 /// How many times `art`'s thumbnail is halved to be drawn in `slot`; never
@@ -392,6 +398,23 @@ mod tests {
         }
         let sizes: Vec<_> = wall.pass(&[Some(&square), Some(&oblong), Some(&bare)]).iter().map(|(_, size, _)| *size).collect();
         assert_eq!(sizes, [[144, 144], [144, 72], [128, 128]]);
+    }
+
+    /// Every card of a wall asks for one size, wherever on the window its
+    /// slot starts: its right edge less its left is a hair over 96 points
+    /// from some pixels, and rounded up that was a copy a pixel wider, made
+    /// anew for a cover a filter had only moved. At 140 % the thumbnail is
+    /// the very most it is drawn at, and no card asks.
+    #[test]
+    fn a_slot_asks_for_one_size_from_every_pixel_it_can_start_on() {
+        let art = photo(256, 256, 90);
+        for (ppp, side) in [(1.4, None), (1.5, Some(144)), (1.75, Some(168)), (2.0, Some(192)), (2.25, Some(216)), (2.5, Some(240)), (3.0, Some(288))] {
+            for pixel in 0..3840 {
+                let at = pixel as f32 / ppp;
+                let slot = egui::Rect::from_min_size(pos2(at, at), vec2(96.0, 96.0));
+                assert_eq!(sharp_size(&art, slot, ppp), side.map(|side| (side, side)), "at {ppp}, from pixel {pixel}");
+            }
+        }
     }
 
     /// The bar fetches the original of the album whose song starts, and the
