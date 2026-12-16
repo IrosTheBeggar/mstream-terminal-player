@@ -3679,3 +3679,16 @@ setting no locale, prints in English.
   those modals; it stays open for the open menu and the quit's gate,
   which lay no scrim. On this tab the window's last row, whose hint is
   always drawn, stays bright under the scrim.
+- **2026-12-16 — A press as a card's serial comes reaches the card.** A
+  card the OS lists before its serial is re-keyed when the serial comes,
+  and its jobs' answers followed it, but a command sent under the old key
+  did not: Sync pressed in that moment, or Set up or Apply put off while
+  the card was still being read, was dropped without a word. A command
+  follows the card as the answers do. And a job whose card's serial came
+  between its look at the readers and its opening the card ended "the
+  volume can't be opened"; a card that had no serial is looked at once
+  more. (A test of the re-keying failed on a busy CI runner, where a Sync
+  and the serial fell together.) Not yet so for a second card listed with
+  no serial in the same reader, or the same one put back: it stays
+  "reading" until it is taken out, an older fault with a change of its own
+  to come.
