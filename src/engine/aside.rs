@@ -988,39 +988,51 @@ mod tests {
         }
     }
 
+    /// A clip gone on over `first` in the last moment before the seam into
+    /// `second`, so that main's soft pause is still ramping down when the
+    /// seam crosses: the ramp is 150 ms and no more than 120 are left. None
+    /// where this thread was held past that moment, as a loaded runner holds
+    /// it: the scene is to be set again.
+    fn on_the_ramp_at_the_seam(first: &str, second: &str) -> Option<(Arc<Engine>, super::super::output::stage::Stage)> {
+        let (engine, stage) = staged("Speakers");
+        engine.set_pause_fade(true);
+        appended_behind(&engine, first, second);
+        engine.play_aside(1, &clip(3), AsideThen::Restore).unwrap();
+        unticked_until(&engine, |s| s.sink.len() < 2 || s.duration - s.feed.position() < 0.12);
+        engine.advance_tick();
+        let mut s = engine.state.lock().unwrap();
+        if s.pausing.is_none() || s.current_file != first {
+            drop(s);
+            engine.stop();
+            return None;
+        }
+        // The landing's net goes by the clock, and would end the pause before
+        // this thread looked again, were it held for half a second. Out of
+        // the way, the pause lands when the ramp does and by nothing else.
+        s.pausing = Some(Instant::now() + Duration::from_secs(60));
+        drop(s);
+        Some((engine, stage))
+    }
+
     #[test]
     fn a_seam_that_crosses_under_the_soft_pause_still_gives_main_back() {
-        // The clip opens a moment before the seam, and the seam crosses
-        // while main's soft pause is still ramping down.
-        let (engine, _stage) = staged("Speakers");
-        engine.set_pause_fade(true);
         let (first, second) = (track("ramp-a", 3), track("ramp-b", 20));
-        appended_behind(&engine, &first, &second);
-        engine.play_aside(1, &clip(2), AsideThen::Restore).unwrap();
-        unticked_until(&engine, |s| {
-            assert!(s.sink.len() >= 2, "the seam crossed before the clip could open");
-            s.duration - s.feed.position() < 0.06
-        });
-        engine.advance_tick();
+        let scene = (0..5).find_map(|_| on_the_ramp_at_the_seam(&first, &second));
+        let (engine, _stage) = scene.expect("the clip goes on before the seam, in one of five goes");
         assert_eq!(phase(&engine), Some(AsidePhase::Playing), "the clip went on");
-        {
-            let s = engine.state.lock().unwrap();
-            assert!(s.pausing.is_some() && s.current_file == first, "first ramps into a pause");
-        }
         tick_until(&engine, |e, _| e.state.lock().unwrap().current_file == second);
         {
             let s = engine.state.lock().unwrap();
-            assert!(s.pausing.is_some(), "the seam crossed under the ramp");
+            assert!(s.pausing.is_some() && !s.sink.is_paused(), "the seam crossed under the ramp");
         }
-        tick_for(&engine, Duration::from_millis(80));
+        // `second` rides the ramp down, and the pause lands at its foot: at
+        // full under the clip it would not land before the clip ran out.
+        tick_until(&engine, |e, _| e.state.lock().unwrap().sink.is_paused());
         {
             let s = engine.state.lock().unwrap();
-            assert!(
-                s.sink.is_paused() || s.fade.position() < 1.0,
-                "second rides the ramp down, not full under the clip: {:.2}",
-                s.fade.position()
-            );
+            assert!(s.fade.position() <= 0.0 && s.current_file == second, "silent: {:.2}", s.fade.position());
         }
+        assert_eq!(phase(&engine), Some(AsidePhase::Playing), "under the clip");
         let mut ends = Vec::new();
         assert_eq!(until_ended(&engine, &mut ends), ended(1, AsideEnd::RanOut));
         let back = engine.status();
