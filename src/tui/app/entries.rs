@@ -50,6 +50,14 @@ pub(crate) fn album_label(album: &Album) -> String {
     }
 }
 
+/// Whether an album's row, or its card on a wall, answers to `needle`
+/// (lowercase): by its label, or by the credit its listing names, which a
+/// card says and a row does not (the owner's 2026-12-15 answer). One rule
+/// for both, since a wall counts and opens its albums by the pane's rows.
+pub(crate) fn album_matches(label: &str, credit: &crate::api::types::AlbumCredit, needle: &str) -> bool {
+    label.to_lowercase().contains(needle) || credit.words().is_some_and(|words| words.to_lowercase().contains(needle))
+}
+
 pub(super) fn genre_label(genre: &Genre) -> String {
     match genre.track_count {
         Some(count) => format!("{} ({count})", genre.name),

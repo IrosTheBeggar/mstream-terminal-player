@@ -24,7 +24,7 @@ use std::hash::Hash;
 use crate::kit::{ListView, STRIP_BUCKETS, STRIP_MIN_ROWS, dim, scroll_list};
 use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::app::keep::MarksPage;
-use crate::tui::app::{Action, App, Entry};
+use crate::tui::app::{Action, App, Entry, entries};
 use crate::api::types::{Album, JobMark, Track, name_key};
 use crate::tui::worker::LibraryNode;
 
@@ -110,9 +110,7 @@ impl WallView {
             albums
                 .iter()
                 .enumerate()
-                .filter(|(_, album)| {
-                    crate::tui::app::entries::album_label(album).to_lowercase().contains(needle)
-                })
+                .filter(|(_, album)| entries::album_matches(&entries::album_label(album), &album.credit(), needle))
                 .map(|(i, _)| i)
                 .collect()
         });
@@ -201,26 +199,30 @@ impl GridShape {
 /// the artist `of`, or on the Albums room's. The server's name-less bucket
 /// is the artist's loose tracks (library-rooms contract, clause 8).
 ///
-/// The Albums room's cards say their year and artist. An artist's wall says
-/// the artist once, in its head (the owner's 2026-12-15 answer): a card says
-/// its year alone, and an artist only where the album is another's, by the
-/// credit its listing names, which the page it opens shows, else by the
-/// album's artist. A bucket's loose tracks have nothing to say there.
+/// The Albums room's cards say their year and artist (the owner's 2026-12-15
+/// answer): the credit the listing names, as the page a card opens says it,
+/// the artists its rows credit where they disagree, else the album's artist,
+/// which no mStream sends. An artist's wall says the artist once, in its head
+/// (the owner's answer too): a card says its year alone, and an artist only
+/// where the album is another's, by the credit its listing names, else by the
+/// album's artist. A bucket's loose tracks have nothing to say there. A year
+/// of 0 is none, as on the page.
 pub(super) fn card_lines(album: &Album, of: Option<&str>) -> (String, String) {
     let name = album.name.clone().unwrap_or_else(|| t!("gui.lib.singles").to_string());
+    let year = album.year.filter(|year| *year > 0);
     let (year, artist) = match of {
-        None => (album.year, album.artist.as_deref()),
+        None => (year, album.credit().words().or_else(|| album.artist.clone().filter(|artist| !artist.trim().is_empty()))),
         Some(_) if album.name.is_none() => (None, None),
         Some(of) => {
             let listed = album.album_artist.as_ref().and_then(|credit| credit.as_deref());
             let artist = listed.or(album.artist.as_deref()).filter(|artist| another(artist, &name_key(Some(of))));
-            (album.year.filter(|year| *year > 0), artist)
+            (year, artist.map(str::to_string))
         }
     };
     let below = match (year, artist) {
         (Some(year), Some(artist)) => format!("{year} · {artist}"),
         (Some(year), None) => year.to_string(),
-        (None, Some(artist)) => artist.to_string(),
+        (None, Some(artist)) => artist,
         (None, None) => String::new(),
     };
     (name, below)
@@ -2264,10 +2266,9 @@ mod tests {
 
     /// A card on an artist's wall says the year alone, and an artist only
     /// where the album is another's: by the credit the listing names, which
-    /// the page it opens will show, else by the album's artist. The Albums
-    /// room's wall, and the server's name-less bucket on it, keep the year
-    /// and the artist. Guards the wall's own artist under every cover, and a
-    /// compilation that passes for his.
+    /// the page it opens will show, else by the album's artist; and nothing
+    /// under his loose songs. Guards the wall's own artist under every cover,
+    /// and a compilation that passes for his.
     #[test]
     fn an_artists_wall_says_the_year_alone_and_another_albums_artist() {
         let _en = english();
@@ -2289,14 +2290,11 @@ mod tests {
         assert_eq!(under(&credited(None, Some("Vela"), None), vela), "");
         let disagree = Album { album_artist: Some(None), ..credited(None, Some("Orbit"), Some(2022)) };
         assert_eq!(under(&disagree, vela), "2022 · Orbit", "rows that disagree: the album's artist");
-        // The Albums room's wall as it was.
-        assert_eq!(under(&credited(None, Some("Vela"), Some(2019)), None), "2019 · Vela");
-        assert_eq!(under(&credited(Some("Various Artists"), None, Some(2024)), None), "2024");
         // The artist's loose songs: nothing under their name on his wall.
         let loose = Album { name: None, ..credited(None, Some("Vela"), Some(2019)) };
         assert_eq!(card_lines(&loose, vela), ("Singles".to_string(), String::new()));
 
-        // Drawn: his wall's cards, and the Albums room's.
+        // Drawn, on his wall.
         let albums = vec![
             credited(None, Some("Vela"), Some(2019)),
             credited(Some("Various Artists"), None, Some(2024)),
@@ -2305,6 +2303,52 @@ mod tests {
         let rows = draw(&mut artist_gui("Vela", albums));
         assert_eq!(cells(&rows[11], 17, 57), format!("{:<40}", "Cassini       Cassini       Singles"));
         assert_eq!(cells(&rows[12], 17, 57), format!("{:<40}", "2019          2024 · Vari…"));
+    }
+
+    /// On the Albums room's wall a card says its year and the artist the
+    /// listing credits, the artists its rows credit where they disagree, and
+    /// the year alone from a server that names nobody. The filter finds an
+    /// album by that artist in the wall and in the pane's rows alike, so the
+    /// count, the card opened and the way back are one list's; and a row of
+    /// the terminal's Library tab keeps its words. Guards the listing read by
+    /// `artist`, a field no mStream sends, which left every card its year
+    /// alone.
+    #[test]
+    fn the_albums_wall_says_the_artist_its_listing_credits_and_is_filtered_by_him() {
+        let _en = english();
+        let listing = serde_json::json!([
+            { "name": "Cassini", "year": 2019, "album_artist": "Vela", "artists": ["Vela"] },
+            { "name": "Split", "year": 2011, "album_artist": null, "artists": ["Orbit", "Vela"] },
+            { "name": "Mix", "year": 2003, "album_artist": "Orbit", "artists": ["Orbit"], "compilation": true },
+            { "name": "Old", "year": 1999, "album_art_file": null },
+            { "name": "Undated", "year": 0, "album_artist": "Nadir", "artists": ["Nadir"] },
+        ]);
+        let albums: Vec<Album> = serde_json::from_value(listing).expect("the wall's listing");
+        let below: Vec<String> = albums.iter().map(|album| card_lines(album, None).1).collect();
+        assert_eq!(below, ["2019 · Vela", "2011 · Orbit, Vela", "2003 · Orbit", "1999", "Nadir"]);
+
+        let mut gui = wall_gui(1);
+        let node = gui.app.library_stack.here().clone();
+        let effects = gui.app.apply_event(Event::Library { generation: gui.app.session_gen(), node, dest: Tab::Library, data: LibraryData::Albums(albums) });
+        gui.pend(effects);
+        let rows = draw(&mut gui).join("\n");
+        assert!(rows.contains("2019 · Vela") && rows.contains("2011 · Orbi…"), "{rows}");
+        let labels: Vec<&str> = gui.app.library.entries.iter().map(Entry::label).collect();
+        assert_eq!(labels, ["..", "Cassini (2019)", "Split (2011)", "Mix (2003)", "Old (1999)", "Undated (0)"]);
+
+        gui.app.library.apply_filter("VELA".into());
+        let rows = draw(&mut gui).join("\n");
+        assert!(rows.contains("2 of 5") && rows.contains("Cassini") && rows.contains("Split") && !rows.contains("Mix"), "{rows}");
+        gui.app.library.apply_filter("orbit".into());
+        let rows = draw(&mut gui).join("\n");
+        assert!(rows.contains("2 of 5") && !rows.contains("Cassini") && rows.contains("Mix"), "{rows}");
+        // The second card on that page is the third on the list, and Back
+        // finds the list without asking for it again.
+        gui.act(Act::AlbCell(1));
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Album { name, .. } if name == "Mix"), "{:?}", gui.app.library_stack.here());
+        gui.pending.clear();
+        gui.act(Act::LibBack);
+        assert!(gui.pending.is_empty() && wall_albums(&gui).is_some_and(|albums| albums.len() == 5), "{:?}", gui.pending);
     }
 
     #[test]

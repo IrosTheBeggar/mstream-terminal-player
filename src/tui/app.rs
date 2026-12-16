@@ -424,7 +424,11 @@ impl Entry {
     /// of the directory, not a result in it, and filtering yourself into a
     /// listing with no way back is a trap.
     fn matches(&self, needle: &str) -> bool {
-        matches!(self, Entry::Parent) || self.label().to_lowercase().contains(needle)
+        match self {
+            Entry::Parent => true,
+            Entry::Node { label, node: LibraryNode::Album { album_artist, .. } } => entries::album_matches(label, album_artist, needle),
+            _ => self.label().to_lowercase().contains(needle),
+        }
     }
 }
 
