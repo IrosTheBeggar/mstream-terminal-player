@@ -902,7 +902,7 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
         Some((page, albums)) => WallBody::Cards(Cards {
             albums,
             visible: &page.visible,
-            cols: page.grid.cols,
+            grid: page.grid,
             of: artist,
             art: &gui.app.art,
             held: state.held.then_some(state.cursor),

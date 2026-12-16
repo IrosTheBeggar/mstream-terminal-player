@@ -50,9 +50,14 @@ use crate::tui::art::Art;
 /// 4 points of air and two lines of 16 (Albums.dc.html, THE GRID).
 const CARD_W: f32 = 96.0;
 const CARD_H: f32 = 132.0;
-/// The room between two cards, down the page, and the least of it across,
-/// where the gutters share what the columns leave.
+/// The room between two cards: the least of it across, where the gutters
+/// share what the columns leave, and the most of it down.
 const CARD_GAP: f32 = 16.0;
+/// The least room between two rows, which close up that far where it fits one
+/// more (the owner's 2026-12-15 answer). Always 16 apart, a page held a row
+/// of cards fewer than the cells' in many windows, a maximized one at 1080p
+/// among them, under most of a row of air.
+const CLOSE_GAP: f32 = 8.0;
 
 /// How many cards a page of the wall holds in the room laid out by `at`, at
 /// `ppp` pixels a point: as many whole columns and rows of cards as stand in
@@ -63,21 +68,32 @@ const CARD_GAP: f32 = 16.0;
 /// short, where the page would lose half its cards.
 pub(crate) fn grid(at: &Geom, ppp: f32) -> Grid {
     let pixel = 1.0 / ppp.max(f32::MIN_POSITIVE);
-    let fit = |room: f32, card: f32| (((room + CARD_GAP + pixel) / (card + CARD_GAP)).floor() as usize).max(1);
-    Grid { cols: fit(at.rows.width(), CARD_W), rows: fit(at.rows.height(), CARD_H) }
+    let fit = |room: f32, card: f32, gap: f32| (((room + gap + pixel) / (card + gap)).floor() as usize).max(1);
+    Grid { cols: fit(at.rows.width(), CARD_W, CARD_GAP), rows: fit(at.rows.height(), CARD_H, CLOSE_GAP) }
 }
 
-/// Card `k` of a page `cols` columns wide, in the room laid out by `at`: from
-/// the room's left across, the columns sharing what is left of it among the
+/// The room between two rows of a page of `rows`, in the room laid out by
+/// `at`: [`CARD_GAP`] where they all stand that far apart, else what the cards
+/// leave shared out, so that the last row ends on the bar's top.
+fn row_gap(at: &Geom, rows: usize) -> f32 {
+    if rows < 2 {
+        return CARD_GAP;
+    }
+    ((at.rows.height() - CARD_H * rows as f32) / (rows - 1) as f32).min(CARD_GAP)
+}
+
+/// Card `k` of a page of `grid`, in the room laid out by `at`: from the
+/// room's left across, the columns sharing what is left of it among the
 /// gutters, so that the last ends 8 in under the pager's end, and the rows
-/// [`CARD_GAP`] apart. Each starts on a whole pixel, as a picture should; a
+/// [`row_gap`] apart. Each starts on a whole pixel, as a picture should; a
 /// row on the one over where it falls between two, so the last stands no
 /// nearer the bar than [`grid`] reckoned it.
-fn card(at: &Geom, ppp: f32, cols: usize, k: usize) -> egui::Rect {
+fn card(at: &Geom, ppp: f32, grid: Grid, k: usize) -> egui::Rect {
+    let Grid { cols, rows } = grid;
     let (col, row) = ((k % cols) as f32, (k / cols) as f32);
     let gutter = (at.right - IN - at.left - CARD_W * cols as f32) / (cols - 1).max(1) as f32;
     let x = at.left + col * (CARD_W + gutter);
-    let y = at.rows.min.y + row * (CARD_H + CARD_GAP);
+    let y = at.rows.min.y + row * (CARD_H + row_gap(at, rows));
     // A thousandth of a pixel is arithmetic's.
     let min = pos2((x * ppp).round() / ppp, (y * ppp + 0.001).floor() / ppp);
     egui::Rect::from_min_size(min, vec2(CARD_W, CARD_H))
@@ -284,6 +300,18 @@ const BELOW_SIZE: f32 = 12.5;
 /// taller tile (the board has 6 there too).
 const TILE: f32 = 6.0;
 const TILE_OVER: f32 = 4.0;
+
+/// The raised tile of the card at `rect` on a page of `rows`. Its foot stands
+/// on the bar's top where that is the nearer, so its ring always closes
+/// inside the room, and where the rows have closed up it stops at the tile of
+/// the card under it, which would hide the foot of the ring.
+fn tile(at: &Geom, rect: egui::Rect, rows: usize) -> egui::Rect {
+    // The top row's starts where line two's box ends: the part of a pixel
+    // the row was moved up by is not the tile's.
+    let top = (rect.min.y - TILE_OVER).max(at.rows.min.y - TILE_OVER);
+    let foot = (rect.max.y + TILE.min(row_gap(at, rows) - TILE_OVER)).min(at.rows.max.y);
+    egui::Rect::from_min_max(pos2(rect.min.x - TILE, top), pos2(rect.max.x + TILE, foot))
+}
 /// What the egui ids of the slots are made from, by their place on the page:
 /// the cards', and their covers' textures'.
 const CARD: &str = "library-wall-card";
@@ -332,11 +360,11 @@ pub(crate) enum WallBody<'a> {
 
 /// The cards of the page up.
 pub(crate) struct Cards<'a> {
-    /// The wall's list, and the page's albums by their places on it, as many
-    /// columns of them as the slot's grid has.
+    /// The wall's list, and the page's albums by their places on it, laid out
+    /// by the slot's grid, whose rows a page that is not full leaves empty.
     pub albums: &'a [Album],
     pub visible: &'a [usize],
-    pub cols: usize,
+    pub grid: Grid,
     /// The artist whose wall it is, if one's, whom a card does not say again
     /// (`albums::card_lines`).
     pub of: Option<&'a str>,
@@ -513,9 +541,7 @@ fn cut_count(ui: &Ui, runs: Vec<Run>, room: f32) -> Vec<Run> {
 /// each on one line cut with an ellipsis at the cover's width. Under the
 /// pointer a card stands on a raised tile, its name in the semibold, with the
 /// hand; on the one the keyboard holds the tile wears the accent's ring,
-/// pointer or no pointer. The tile's foot stands on the bar's top where that
-/// is the nearer, so its ring always closes inside the room. No card has a
-/// tooltip, a verb or a right press.
+/// pointer or no pointer. No card has a tooltip, a verb or a right press.
 ///
 /// The tile is paint: a press opens the album on the card's own box, and the
 /// one the last pass drew there, or nothing. A page turned by the wheel, a
@@ -530,17 +556,13 @@ fn cards(pen: &mut Pen, cards: &Cards, sharper: Option<&dyn Sharpener>) {
     let last = ui.ctx().data(|d| d.get_temp::<Stood>(memory)).filter(|(drew, list, _)| drew + 1 == pass && *list == cards.list);
     for (k, &place) in cards.visible.iter().enumerate() {
         let Some(album) = cards.albums.get(place) else { continue };
-        let rect = card(&at, ui.pixels_per_point(), cards.cols, k);
+        let rect = card(&at, ui.pixels_per_point(), cards.grid, k);
         let opens = Act::AlbCell(k);
         let pressed = last.as_ref().is_some_and(|(.., stood)| stood.get(k) == Some(&place)).then(|| opens.clone());
         let response = pen.control_for(rect, Id::new(CARD).with(k), opens, pressed);
         let hot = pen.cx.gate.hot(response.as_ref());
         let held = cards.held == Some(k);
-        // The top row's starts where line two's box ends: the part of a pixel
-        // the row was moved up by is not the tile's.
-        let top = (rect.min.y - TILE_OVER).max(at.rows.min.y - TILE_OVER);
-        let foot = (rect.max.y + TILE).min(at.rows.max.y);
-        let tile = egui::Rect::from_min_max(pos2(rect.min.x - TILE, top), pos2(rect.max.x + TILE, foot));
+        let tile = tile(&at, rect, cards.grid.rows);
         if held {
             studio::cursor_look(ui, tile, pal);
         } else if hot {

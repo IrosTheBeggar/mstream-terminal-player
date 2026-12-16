@@ -73,8 +73,9 @@ fn covers_asked(gui: &Gui) -> Vec<String> {
 /// for a strip, one or two. Where the tips line, a pick's banner and the
 /// strips' lines leave less than a row of cards, the page is a row shorter:
 /// at the opening size with two lines under either of the first two, and
-/// with one or two under both; at 1280×800 with two under both. Guards a
-/// card drawn over the bar, and a page that turns by more than it shows.
+/// with one or two under both. At 1280×800 under all of them the rows close
+/// up instead, and the four stay. Guards a card drawn over the bar, and a
+/// page that turns by more than it shows.
 #[test]
 fn a_page_holds_as_many_cards_as_stand_whole_over_the_bar() {
     let _en = in_locale("en");
@@ -95,7 +96,7 @@ fn a_page_holds_as_many_cards_as_stand_whole_over_the_bar() {
         ((160, 50), false, false, WIDE),
         ((160, 50), true, false, WIDE),
         ((160, 50), false, true, WIDE),
-        ((160, 50), true, true, [(28, 40), (28, 40), (21, 30)]),
+        ((160, 50), true, true, WIDE),
     ];
     for (size, hints, pick, cards) in pages {
         for (strips, (open, folded)) in cards.into_iter().enumerate() {
@@ -177,12 +178,59 @@ fn a_rounding_short_of_a_row_is_a_row_at_every_scale() {
             let at = geom(cells, part(cells.grid.width, cells.grid.height, hints, false, open), lines);
             let Grid { cols, rows } = grid(&at, cells.ppp);
             let what = format!("{cells:?}, queue {open}, hints {hints}, {lines} lines: {cols} by {rows} in {:?}", at.rows);
-            let tall = |rows: usize| rows as f32 * (CARD_H + CARD_GAP) - CARD_GAP;
+            let tall = |rows: usize| rows as f32 * (CARD_H + CLOSE_GAP) - CLOSE_GAP;
             let wide = |cols: usize| cols as f32 * (CARD_W + CARD_GAP) - CARD_GAP;
             let pixel = 1.0 / cells.ppp + 0.01;
             assert!(rows == 1 || tall(rows) <= at.rows.height() + pixel, "{what}: the last row over the bar");
             assert!(cols == 1 || wide(cols) <= at.rows.width() + pixel, "{what}: the last column in the room");
             assert!(tall(rows + 1) > at.rows.height() && wide(cols + 1) > at.rows.width(), "{what}: no more would fit");
+        }
+    }
+}
+
+/// The rows of cards stand 16 apart where they fit so, and close up, to 8 at
+/// the nearest, where that fits one more: then they share the room and the
+/// last ends on the bar's top (the owner's 2026-12-15 answer). So a window
+/// maximized at 1080p, or on a 3240×2160 screen at 200 %, holds six rows with
+/// the letters over them, and 900×600 three, as many as the cells; a second
+/// strip still costs each a row. Wherever they stand, the tile of a card and
+/// that of the one under it keep off each other. Guards most of a row of air
+/// over the bar, a row drawn over it, and a ring whose foot is under the next
+/// card's tile.
+#[test]
+fn a_walls_rows_close_up_where_that_fits_one_more() {
+    let window = |px: f32, py: f32, ppp: f32| {
+        let points = egui::vec2(px / ppp, py / ppp);
+        let grid = Rect::new(0, 0, (points.x / 8.0) as u16, (points.y / 16.0) as u16);
+        Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, points), grid, ppp }
+    };
+    // The rows with no line kept for a strip, one and two, and whether they
+    // closed up to stand there.
+    let walls = [
+        (window(800.0, 480.0, 1.0), [(2, false), (2, false), (2, false)]),
+        (window(1920.0, 1017.0, 1.0), [(6, true), (6, true), (5, false)]),
+        (window(3240.0, 2034.0, 2.0), [(6, true), (6, true), (5, false)]),
+        (window(1920.0, 1017.0, 1.5), [(3, false), (3, false), (3, false)]),
+        (window(900.0, 600.0, 1.0), [(3, false), (3, true), (2, false)]),
+        (window(1280.0, 720.0, 1.0), [(4, true), (3, false), (3, false)]),
+    ];
+    for (cells, pages) in walls {
+        for (lines, (rows, closed)) in pages.into_iter().enumerate() {
+            let at = geom(cells, part(cells.grid.width, cells.grid.height, false, false, true), lines);
+            let what = format!("{:?} at {}, {lines} lines: {:?}", cells.points.size(), cells.ppp, at.rows);
+            let holds = grid(&at, cells.ppp);
+            assert_eq!(holds.rows, rows, "{what}");
+            let gap = row_gap(&at, rows);
+            assert!(if closed { (8.0..16.0).contains(&gap) } else { near(gap, 16.0) }, "{what}: {gap} apart");
+            let pixel = 1.0 / cells.ppp + 0.001;
+            let column: Vec<egui::Rect> = (0..rows).map(|row| card(&at, cells.ppp, holds, row * holds.cols)).collect();
+            for pair in column.windows(2) {
+                assert!((pair[1].min.y - pair[0].max.y - gap).abs() <= pixel, "{what}: {pair:?}");
+                assert!(super::tile(&at, pair[0], rows).max.y <= super::tile(&at, pair[1], rows).min.y + pixel, "{what}: one tile over the next");
+            }
+            let foot = column[rows - 1].max.y;
+            assert!(foot <= at.rows.max.y + 0.001, "{what}: the last row over the bar");
+            assert!(!closed || foot >= at.rows.max.y - pixel, "{what}: and on its top where they closed up: {foot}");
         }
     }
 }
@@ -1518,7 +1566,7 @@ fn fitted<'a>(rig: &Rig, gui: &'a Gui) -> Up<'a> {
         Up::Wall(wall) => {
             let holds = grid(&geom(rig.cells, rig.part, wall.lines), rig.cells.ppp);
             if let WallBody::Cards(cards) = &mut wall.body {
-                cards.cols = holds.cols;
+                cards.grid = holds;
                 cards.visible = &cards.visible[..cards.visible.len().min(holds.capacity())];
             }
         }
@@ -1654,7 +1702,7 @@ fn every_line_of_a_wall_and_an_albums_page_keeps_its_feet_inside_at_every_scale(
             assert!(texts >= least, "{what}: {texts} lines drawn");
 
             let Up::Wall(WallFace { body: WallBody::Cards(page), .. }) = &view else { continue };
-            assert!(cards.len() == page.visible.len() && cards.len() >= page.cols, "{what}: {} cards in {} columns", cards.len(), page.cols);
+            assert!(cards.len() == page.visible.len() && cards.len() >= page.grid.cols, "{what}: {} cards in {:?}", cards.len(), page.grid);
             let pixel = 1.0 / cells.ppp + 0.01;
             let over_the_bar = |card: &egui::Rect| card.max.y <= cells.rect(part).max.y + pixel && card.max.x <= stands.right - 8.0 + pixel;
             assert!(cards.iter().all(over_the_bar), "{what}: whole, in the room: {cards:?}");
