@@ -42,7 +42,11 @@ when they would do something*.
    root, so its top has no back, nor a peer's; back stands there only
    while the pane's trail still holds a folder to go back to *(2026-12-08:
    it stood there and did nothing)*. Inside a genre back is `◂ Genres`, one
-   press, and the genre's name is the title after it.
+   press, and the genre's name is the title after it. On an artist's wall
+   it is `◂ Artists`, and on an album's page `◂ Albums`, or the artist whose
+   wall opened the album; the title after it is the album's name, its
+   credit and its year (discovery-page clause 156). Short of room the line
+   gives way in the order of clause 155 there.
 2. **Line two carries the controls.** The **filter** affordance leads it
    on the left — always there; finding a folder or an album by name is as
    real as finding a track. The verbs sit right: **Play, Queue all and
@@ -59,35 +63,43 @@ when they would do something*.
    Recent, Rated, Last played and Most played are drawn by egui too, at
    their lists and inside a genre (library-shell.md clauses 30 and 31):
    line two is Files', and line one the room's name with `mood` after it,
-   or the way back to the genres and the genre's name. The Albums room,
-   an artist's wall, an album's page, Playlists and a peer's rooms keep
-   the cells' bar until their own faces are drawn.
+   or the way back to the genres and the genre's name. So are the Albums
+   room's, an artist's wall's and an album's page's *(2026-12-15)*
+   (library-shell.md clauses 38–40): line two is Files' again, a wall's
+   with no verbs, and line one has the wall's pager, its arrows chevrons,
+   or the album with its credit and its year. Playlists and a peer's rooms
+   keep the cells' bar until their own faces are drawn.
 3. The count reads `n items` (the wall keeps its `n albums`), in the
    locale's plural form — `1 item`, `1 album`, and ru's and pl's few and
    many; under an active filter it reads **`n of m`** — the narrowed view
    never impersonates the whole. Under a mood filter the count is the
    filtered list's own total: `n of m` belongs to the text filter alone.
    The count is never dropped for another control, but for Add from
-   YouTube's door (the 2026-11-09 entry). In Files it is not there while
-   a folder lists, nor `n of m`: the list is empty until the server
+   YouTube's door (the 2026-11-09 entry). On an album's page and an
+   artist's wall it goes before any part of the title does, an album's
+   year among them (discovery-page clause 155). In Files it is not there
+   while a folder lists, nor `n of m`: the list is empty until the server
    answers, and `0 items` would call the folder empty *(2026-12-08)*. Nor
    is it in Artists, Genres, a genre's songs, Recent, Rated and the play
    lists while their list loads with nothing on screen; asked again under
    a mood they keep the old rows, and their count, until the answer lands
-   *(2026-12-15)*. An album's page and Playlists still say `0 items`
-   then.
-4. On the **albums wall** the filter narrows the grid itself: pages,
-   cells, the keyboard cursor and the cover prefetch all follow the
-   narrowed view, and a click on a filtered cell opens the album it
-   shows, never what lived at that index unfiltered.
+   *(2026-12-15)*. Nor is it on an album's page while its songs load *(the
+   same day)*. Playlists still say `0 items` then.
+4. On the **albums wall**, and an artist's, the filter narrows the grid
+   itself: pages, cells, the keyboard cursor and the cover prefetch all
+   follow the narrowed view, and a click on a filtered cell opens the album
+   it shows, never what lived at that index unfiltered. In the desktop
+   window a click heard after a letter changed the view under it opens the
+   album it was aimed at, where that still stands in its place, and else
+   nothing (library-shell.md clause 43).
 5. **The row under the controls is shared** (2026-10-31): the letter
    strip's row (r4) takes the mood strip first where a mood filter
    stands (library-rooms clause 35), the letter strip under it, and the
    list or the grid one row lower — only when both stand; with one of
-   them, nothing below moves. Where egui draws a list room each strip has
-   a line of 20 points under line two, kept wherever a strip could stand,
-   so nothing below moves there either, but in that same case
-   (library-shell.md clause 29; 2026-12-15).
+   them, nothing below moves. Where egui draws a list room or the Albums
+   wall each strip has a line of 20 points under line two, kept wherever a
+   strip could stand, so nothing below moves there either, but in that
+   same case (library-shell.md clauses 29 and 36; 2026-12-15).
 
 ### The verbs
 
@@ -129,10 +141,11 @@ when they would do something*.
     it)*. So it is in the six list rooms, in both faces: a press on an
     artist, a genre or a genre's `..` closes it, and one on the way back
     out of a genre, an artist's wall or an album's page there *(added
-    2026-12-15)*. The Albums room, Playlists, and an album's card on an
-    artist's wall share the old way until their own bars; so does the
-    mood strip's clear, pressed while the field is open, whose new list
-    empties the prompt and leaves it up.
+    2026-12-15)*. And so it is on every wall and album's page, the Albums
+    room's among them: a card, an album's `..` and the way back close it,
+    and a song leaves it open *(the same day)*. Playlists keep the old way
+    until their own bar; so does the mood strip's clear, pressed while the
+    field is open, whose new list empties the prompt and leaves it up.
 
 ### Empty results
 
@@ -141,7 +154,9 @@ when they would do something*.
     library's root `..` survives every filter, being the way out, so in
     Files the words stand on the row under it, where the room holds two
     rows *(2026-12-08: `..` stood alone with no words, and read as a
-    list)*, and inside a genre likewise *(2026-12-15)*.
+    list)*, and inside a genre and an album likewise *(2026-12-15; an
+    album's page drew no row then, and called the album empty)*. A wall
+    with no album left says them under its controls, with no pager.
 
 ## Wording
 
@@ -271,3 +286,19 @@ drawing, the keys, and the three verbs composed from public App pieces
   closes the prompt (clause 24); a filter that leaves only `..` in a genre
   has the empty words under it (clause 30); and Enter brings a held cursor
   into view where it lands (docs/ui-kit.md, List cursor).
+- **2026-12-15 — The walls' bars and the album's page's drawn by egui**
+  (clauses 1–5, 24 and 30; docs/ux-contracts/library-shell.md, clauses
+  38–40 and its log of the same day). Line two is Files'. On the Albums
+  room's line one the count gives way to `mood` and to the pager, 16 points
+  kept, and is cut between its figures or inside its words: cut inside
+  one, "1234 из 12345" would read as another number. The pager's words
+  have the room of the widest page, so its arrows stand still as the tens
+  go by. An artist's line and an album's give way in the cells' order, by
+  one ladder for both faces.
+
+  Fixed in both faces, the owner's answers carried to these rooms: no
+  count while an album's songs load (clause 3); a card's press, an album's
+  `..` and the way back close the prompt, in the Albums room too (clause
+  24); and a filter that leaves only `..` in an album keeps that row and
+  says "(nothing here)" under it, where the page drew neither and said
+  "Nothing here yet" (clause 30).

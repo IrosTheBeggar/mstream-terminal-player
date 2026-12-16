@@ -2189,7 +2189,7 @@ screen names a choice, a place, a state or an action needed right there**
      stands on the header line of a connected server's page about one
      thing — an **album page**, an **artist's wall**, a **Files folder
      below the library's top** — 3 cells after the line's left run (the
-     album's name and credit, the wall's count, the crumb), the count or
+     album's name, credit and year, the wall's count, the crumb), the count or
      the pager where it was. In the ACCENT, its key unnamed (the user's
      2026-10-28 call), BRIGHT BOLD under the pointer, no
      tooltip; a click is `c` with the cursor stowed. **Drawn only where
@@ -2221,13 +2221,16 @@ screen names a choice, a place, a state or an action needed right there**
 155. **The header line gives way** (every header line on a connected
      server) to keep 2 cells free before its right-aligned count or
      pager, each step only as far as needed: " · read-only"; the count;
-     the way back shrinks to its glyph ("◂ Albums" → "◂", the wall's
+     an album page's year *(2026-12-15)*; the way back shrinks to its
+     glyph ("◂ Albums" → "◂", the wall's
      "◂ Artists ▸ " → "◂ ", the Files crumb's "Files ▸ " goes); the
      subject clips to a 12-cell floor (a title from its tail, a path by
      whole leading segments, the open folder's name whole while it fits);
      last the word or the state. A credit that went whole gives the way
-     back and the count back as far as they fit without it (German at 47
-     cells: "◂ Alben  Borrowed Tapes   c Kopie behalten"). **The line is
+     back, the year and the count back as far as they fit without it
+     (German at 47 cells: "◂ Alben  Borrowed Tapes   c Kopie behalten").
+     An album page and an artist's wall of your own server's, which have
+     no word, give way in this order too, in either face. **The line is
      planned with the spot's cells whenever the page has a spot this
      visit, drawn or not**: a held row, a modal or the dropdown hides the
      word, its cells blank, and nothing else on the line moves. It
@@ -2236,8 +2239,9 @@ screen names a choice, a place, a state or an action needed right there**
      give way the same way, so none runs under the queue panel. At 47
      cells (the queue open) every locale keeps its titles whole and the
      word drawn.
-156. **The album page names its credit** (the user's 2026-10-27 call):
-     "{album} — {credit}" on its header line, the credit the resolver's
+156. **The album page names its credit** (the user's 2026-10-27 call)
+     **and its year** (the owner's, 2026-12-15): "{album} — {credit} ·
+     {year}" on its header line, the credit the resolver's
      (the opener's — a card's `album_artist`, the Discover tile's, a
      Search album hit's — else the songs' agreeing `album-artist`, else
      one artists-albums ask on the connected server, 8 s), or the
@@ -2246,7 +2250,13 @@ screen names a choice, a place, a state or an action needed right there**
      the word keeps its place. Opened from an artist's wall, the way
      back already names the artist, so the credit is drawn only once the
      way back has shrunk to "◂" — never said twice. The legacy console
-     joins them with " - " (no em dash in its code page).
+     joins them with " - " (no em dash in its code page). **The year** is
+     the one the opener knew, as a wall's card does: " · 2019" after the
+     credit, or after the name while that resolves or goes unsaid, dim
+     where the two are bold. The name-less bucket has none, and nor has an
+     album opened from a Discover tile, which knows none; a year of 0 is
+     none. Your own server's album page in the desktop window is egui's
+     and says the same (library-shell.md clause 40).
 157. **`c` in the browse rooms acts on the held item, else on the
      page's subject, else on nothing; the hovered row never counts**
      (Discover's own `c`, held else hovered, stands): an album page's
@@ -4653,3 +4663,13 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     moved. It is known by its place, its number and its label now, and
     Try again by its place; a press on a place whose line changed since
     still takes nothing (clause 140).
+- **2026-12-15 — The album page says its year** (clauses 153, 155 and 156;
+  library-rooms.md, that day's entry), on every server and in both faces,
+  the owner's answer. It goes right after the count and comes back with it
+  where a credit went whole. On a connected server it moves the key word,
+  or the copy's state, right by its cells, 7 for " · 2019". An album opened
+  from a tile here names none: the tile has no year, and one given to the
+  page would go with its ask and change which songs come. The songs under
+  it read by their number and title, an artist only where he is another
+  (library-rooms.md clause 2), and the desktop window draws your own
+  server's album page with egui.

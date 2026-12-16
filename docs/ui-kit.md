@@ -144,16 +144,17 @@ border, pointing at the target) · `█▀▄` half-blocks (QR only).
   as glyphs (`studio::Icon`, `window/studio.rs`): among them the cross,
   the plus, the three dots and the grip, and since 2026-12-08 Files'
   back chevron, play's triangle, add next's double chevron, queue all's
-  plus, a folder's outline and the filter's magnifier. `small_pointer` is
-  a crumb's step, and `mark_sized` draws the transport's marks at any
-  size, their strokes scaled with them. A face that lacks a symbol never
-  shows a box for one. **The rating's stars** (`star_row`, 2026-12-09)
-  are shapes too, 11 points from one's middle to the next, the bar
-  card's pitch, which the card reads from the kit: lit whole or by half
-  in the GOLD with a GOLD outline, the rest a DIM outline; the star under
-  the pointer keeps its share of fill and turns to the text colour, fill
-  and outline, so a star is never drawn set before its press
-  (docs/ux-contracts/library-shell.md clause 21).
+  plus, a folder's outline and the filter's magnifier, and since
+  2026-12-15 a pager's forward chevron, back's mirror (`Icon::Forward`).
+  `small_pointer` is a crumb's step, and `mark_sized` draws the
+  transport's marks at any size, their strokes scaled with them. A face
+  that lacks a symbol never shows a box for one. **The rating's stars**
+  (`star_row`, 2026-12-09) are shapes too, 11 points from one's middle to
+  the next, the bar card's pitch, which the card reads from the kit: lit
+  whole or by half in the GOLD with a GOLD outline, the rest a DIM
+  outline; the star under the pointer keeps its share of fill and turns to
+  the text colour, fill and outline, so a star is never drawn set before
+  its press (docs/ux-contracts/library-shell.md clause 21).
 - Glyphs live in code, never in the locale strings: a string that carries
   one bypasses the console gate (`legacy_conhost`) and draws as a question
   mark on bare conhost. The GUI's `forward_glyph`, `check_glyphs`,
@@ -660,6 +661,29 @@ In the desktop window the Studio kit's `letters` (`window/studio.rs`,
 the width it is given, 12 to 20 points each, raised under the pointer with
 the letter in the semibold.
 
+### Pager
+`◂ 3/15 ▸` (`< >` on the legacy console) ending line one of a page that
+turns and never scrolls: the album walls. The page and the pages are DIM.
+An arrow with a page that way is ACCENT, BRIGHT + BOLD under the pointer;
+at an end it is DIM and takes nothing. It is not drawn with nothing to
+page. No tooltip. In the desktop window (2026-12-15) the arrows are the
+back and the forward chevron in slots of 20 points, TEXT under the pointer,
+and the words have the room of the widest page, so an arrow never slides
+from under the hand pressing it as the ninth page turns to the tenth.
+
+### Card
+An album on a wall: its cover, its name, and a line under that, DIM. In
+cells the cover is 12 by 6 and the cards stand 2 columns and a row apart,
+the name BRIGHT + BOLD under the pointer. In the desktop window
+(2026-12-15) the cover is 96 points square with corners of 3, a hairline in
+the strong edge until there is a picture, the name 13 points on the 16
+under it and the other line 12.5 on the next, both cut with an ellipsis at
+the cover's width; the columns share the room's width. Under the pointer
+the card stands on a raised tile that reaches past it, its name in the
+semibold. The tile is paint: the card's own box takes the press. One press
+opens the album; a card has no verb, no right press and no tooltip
+(docs/ux-contracts/library-shell.md clause 37).
+
 ### List cursor
 **Selection is the KEYBOARD cursor, nothing more** — in every list of
 rows: the folders table, the file browser and the library rooms, the
@@ -709,6 +733,17 @@ that takes its presses another way draws a row's look alone,
 the accent's ring, else the raised fill under the pointer — the track
 sheet's rows and the picker's names, and the kit's own list rows through
 it.
+
+**On a grid** (the album walls) the cursor is a card. ↓ goes to the next
+card and ↑ to the one before, over the rows' ends and held at the page's,
+so every card is in reach (2026-12-15, the owner's ruling: they went a row
+at a time, and left the cards inside a row out of it). ← → and PageUp
+PageDown turn the page, the cursor up on its first card: a page turn is its
+own feedback, so a stowed cursor's first one turns too. In cells the card's
+name and the line under it wear the selection's colours; in the desktop
+window the card's raised tile wears the accent's ring, under the pointer
+too. How many cards a page holds is one answer for the keys, the presses
+and the draw (`albums::grid`).
 
 ### Table
 ratatui's `Table`: header row fg DarkGray UPPERCASE over a single `─`
