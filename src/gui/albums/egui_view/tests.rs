@@ -144,10 +144,12 @@ fn the_grid_is_the_points_where_egui_draws_the_wall_and_the_cells_elsewhere() {
     assert_eq!(super::super::grid(&mut gui), Grid { cols: 3, rows: 2 }, "before any frame, the cells'");
 }
 
-/// The room under both strips at 800×480 is exactly two rows of cards tall,
-/// and its edges round to whole pixels: it holds both rows at every scale,
-/// in the columns of the opening size. Counted without the pixel, a window
-/// at 115 or 130 % lost half its cards. In windows whose cells are no whole
+/// The room under both strips at 800×480 is two rows of cards 16 apart, and
+/// its edges round to whole pixels: it holds both rows at every scale, in the
+/// columns of the opening size. Where the two fit only closed up and the room
+/// is a pixel short of them, at 800×452 under one strip and in the like at
+/// 125 and 150 %, they stand all the same: counted without the pixel such a
+/// window lost half its cards. In windows whose cells are no whole
 /// number of points the page is as many rows as stand over the bar, the last
 /// card losing a pixel of the air at its foot at the most, and no row that
 /// would fit is left out.
@@ -163,6 +165,12 @@ fn a_rounding_short_of_a_row_is_a_row_at_every_scale() {
             let at = geom(cells, part(100, 30, false, false, open), 2);
             assert_eq!(grid(&at, ppp), Grid { cols, rows: 2 }, "at {ppp}, queue {open}: {:?}", at.rows);
         }
+    }
+    for cells in [window(800.0, 452.0, 1.0, 100, 28), window(1000.0, 565.0, 1.25, 100, 28), window(1200.0, 678.0, 1.5, 100, 28)] {
+        let at = geom(cells, part(100, 28, false, false, true), 1);
+        let short = 2.0 * CARD_H + CLOSE_GAP - at.rows.height();
+        assert!(short > 0.1 && short <= 1.0 / cells.ppp + 0.01, "{cells:?}: {short} short");
+        assert_eq!(grid(&at, cells.ppp).rows, 2, "{cells:?}: a pixel short of two rows is two");
     }
     let odd = [
         window(1003.0, 487.0, 1.25, 101, 26),
@@ -224,9 +232,11 @@ fn a_walls_rows_close_up_where_that_fits_one_more() {
             assert!(if closed { (8.0..16.0).contains(&gap) } else { near(gap, 16.0) }, "{what}: {gap} apart");
             let pixel = 1.0 / cells.ppp + 0.001;
             let column: Vec<egui::Rect> = (0..rows).map(|row| card(&at, cells.ppp, holds, row * holds.cols)).collect();
-            for pair in column.windows(2) {
+            let tile = |row: usize| super::tile(&at, cells.ppp, holds, row * holds.cols);
+            for (row, pair) in column.windows(2).enumerate() {
                 assert!((pair[1].min.y - pair[0].max.y - gap).abs() <= pixel, "{what}: {pair:?}");
-                assert!(super::tile(&at, pair[0], rows).max.y <= super::tile(&at, pair[1], rows).min.y + pixel, "{what}: one tile over the next");
+                // Not by a pixel: the ring is no wider at 100 %.
+                assert!(tile(row).max.y <= tile(row + 1).min.y, "{what}: one tile over the next");
             }
             let foot = column[rows - 1].max.y;
             assert!(foot <= at.rows.max.y + 0.001, "{what}: the last row over the bar");

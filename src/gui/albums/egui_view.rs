@@ -63,9 +63,9 @@ const CLOSE_GAP: f32 = 8.0;
 /// `ppp` pixels a point: as many whole columns and rows of cards as stand in
 /// the band under line two and the lines kept for the strips, one of each at
 /// the least, where a card may run on past the bar. A pixel short of a row
-/// is a row: the band's edges round to whole pixels, and at 130 % the two
-/// rows that exactly fit under both strips at 800×480 stand a part of a pixel
-/// short, where the page would lose half its cards.
+/// is a row: the band's edges round to whole pixels, and at 800×452 the two
+/// rows that just fit under one strip stand a pixel short, where the page
+/// would lose half its cards.
 pub(crate) fn grid(at: &Geom, ppp: f32) -> Grid {
     let pixel = 1.0 / ppp.max(f32::MIN_POSITIVE);
     let fit = |room: f32, card: f32, gap: f32| (((room + gap + pixel) / (card + gap)).floor() as usize).max(1);
@@ -301,15 +301,18 @@ const BELOW_SIZE: f32 = 12.5;
 const TILE: f32 = 6.0;
 const TILE_OVER: f32 = 4.0;
 
-/// The raised tile of the card at `rect` on a page of `rows`. Its foot stands
-/// on the bar's top where that is the nearer, so its ring always closes
-/// inside the room, and where the rows have closed up it stops at the tile of
-/// the card under it, which would hide the foot of the ring.
-fn tile(at: &Geom, rect: egui::Rect, rows: usize) -> egui::Rect {
+/// The raised tile of card `k` ([`card`]). Its foot stands on the bar's top
+/// where that is the nearer, so its ring always closes inside the room, and
+/// where the rows have closed up it stops at the tile of the card under it,
+/// as that is drawn, which would hide the foot of the ring.
+fn tile(at: &Geom, ppp: f32, grid: Grid, k: usize) -> egui::Rect {
+    let rect = card(at, ppp, grid, k);
     // The top row's starts where line two's box ends: the part of a pixel
     // the row was moved up by is not the tile's.
     let top = (rect.min.y - TILE_OVER).max(at.rows.min.y - TILE_OVER);
-    let foot = (rect.max.y + TILE.min(row_gap(at, rows) - TILE_OVER)).min(at.rows.max.y);
+    let under = k / grid.cols + 1 < grid.rows;
+    let end = if under { card(at, ppp, grid, k + grid.cols).min.y - TILE_OVER } else { at.rows.max.y };
+    let foot = (rect.max.y + TILE).min(end);
     egui::Rect::from_min_max(pos2(rect.min.x - TILE, top), pos2(rect.max.x + TILE, foot))
 }
 /// What the egui ids of the slots are made from, by their place on the page:
@@ -562,7 +565,7 @@ fn cards(pen: &mut Pen, cards: &Cards, sharper: Option<&dyn Sharpener>) {
         let response = pen.control_for(rect, Id::new(CARD).with(k), opens, pressed);
         let hot = pen.cx.gate.hot(response.as_ref());
         let held = cards.held == Some(k);
-        let tile = tile(&at, rect, cards.grid.rows);
+        let tile = tile(&at, ui.pixels_per_point(), cards.grid, k);
         if held {
             studio::cursor_look(ui, tile, pal);
         } else if hot {
