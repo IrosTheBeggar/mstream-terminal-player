@@ -1196,6 +1196,8 @@ pub(crate) mod stage {
         pauseless: AtomicBool,
         /// How many times it has been asked to pause.
         pauses_asked: AtomicU32,
+        /// How many frames it has asked the bus for.
+        frames_asked: AtomicU64,
         closed: AtomicBool,
         pulse: Arc<Pulse>,
     }
@@ -1273,6 +1275,16 @@ pub(crate) mod stage {
                 .streams
                 .last()
                 .map_or(0, |(_, flags)| flags.pauses_asked.load(Ordering::Acquire))
+        }
+
+        /// How many frames the newest stream has asked the bus for: the
+        /// device's own count of the sound it has played, which a busy
+        /// machine slows with everything else, where a clock runs on.
+        pub(crate) fn frames_asked(&self) -> u64 {
+            self.plot()
+                .streams
+                .last()
+                .map_or(0, |(_, flags)| flags.frames_asked.load(Ordering::Acquire))
         }
 
         /// Closing a stream takes this long from here on.
@@ -1381,6 +1393,7 @@ pub(crate) mod stage {
                 stalls: AtomicBool::new(stalling),
                 pauseless: AtomicBool::new(pauseless),
                 pauses_asked: AtomicU32::new(0),
+                frames_asked: AtomicU64::new(0),
                 closed: AtomicBool::new(false),
                 pulse: pulse.clone(),
             });
@@ -1430,6 +1443,7 @@ pub(crate) mod stage {
                         && !theirs.mute.load(Ordering::Acquire);
                     if asks {
                         theirs.pulse.beat(|| bus.fill(id, shape, &mut buffer));
+                        theirs.frames_asked.fetch_add(frames as u64, Ordering::AcqRel);
                         if theirs.stalls.load(Ordering::Acquire) {
                             theirs.mute.store(true, Ordering::Release);
                         }

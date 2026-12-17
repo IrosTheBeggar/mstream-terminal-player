@@ -23,6 +23,18 @@
 //! back out of its converter and given a new one ([`Voice::reshape`]), so a
 //! move never leaves a track resampled twice.
 //!
+//! Nor does a voice keep one shape of its own. A Player plays what is
+//! appended to it one sound after the other, which is how a track crosses
+//! into the next with no gap, and each has the rate and channels of its own
+//! file. rodio's converter is told where a shape ends by the sound it
+//! converts, and the engine's sounds say theirs never does — true of each,
+//! and not of the sink they queue in. A converter set up for a 44.1 kHz
+//! track went on to play the 48 kHz one appended behind it as 44.1 kHz,
+//! eight percent slow and flat, and the other way round fast (mStream#1193).
+//! So the bus finds the ends itself ([`Span`]): it asks the sink for its
+//! shape after every sample, and where the answer changes the converter
+//! plays out what it holds and the sound that has begun gets one of its own.
+//!
 //! The device side only ever *tries* the voices' lock: a stream that has
 //! just been replaced may still be inside its last pull — parked there, if
 //! a download stalled under it — and the one taking over plays silence
@@ -30,10 +42,9 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
-use std::time::Duration;
 
+use rodio::conversions::{ChannelCountConverter, SampleRateConverter};
 use rodio::cpal::{FromSample, Sample as DeviceSample};
-use rodio::source::{SeekError, UniformSourceIterator};
 use rodio::{ChannelCount, Player, Sample, SampleRate, Source};
 
 /// A device stream's shape — channels and frames a second — which is what
@@ -80,90 +91,139 @@ impl Voices {
     }
 }
 
+/// A span of a voice's sound, converted to a stream's shape: its rate, then
+/// its channels, the order rodio's own `UniformSourceIterator` takes them in.
+type Converted = ChannelCountConverter<SampleRateConverter<Span>>;
+
+fn convert(span: Span, to: Format) -> Converted {
+    let (channels, rate) = span.shape;
+    let resampled = SampleRateConverter::new(span, rate, to.1, channels);
+    ChannelCountConverter::new(resampled, channels, to.0)
+}
+
 /// One sound on the bus, in the shape of the stream that is playing it.
 struct Voice {
-    sound: UniformSourceIterator<Lent>,
-    /// Where the source lands when its converter is dropped — see [`Lent`].
-    back: Arc<Mutex<Option<Sound>>>,
+    /// The span in hand, converted. Out of its place only while
+    /// [`Voice::next`] is moving from one span to the next.
+    sound: Option<Converted>,
+    /// The shape it is converted to: the stream's.
+    format: Format,
 }
 
 impl Voice {
     fn new(source: Sound, format: Format) -> Voice {
-        let back = Arc::new(Mutex::new(None));
-        let lent = Lent { source: Some(source), back: back.clone() };
-        Voice { sound: UniformSourceIterator::new(lent, format.0, format.1), back }
+        Voice { sound: Some(convert(Span::new(source), format)), format }
     }
 
-    /// The same sound for a stream of another shape. rodio's converter
-    /// keeps what it wraps and has no way to give it up, so the source
-    /// comes back through the converter's drop. What the old converter had
+    /// The same sound for a stream of another shape: out of its converter
+    /// and into a new one, from where it stands. What the old converter had
     /// read ahead goes with it: a frame or two of a resampled track, some
     /// tens of microseconds.
     fn reshape(self, format: Format) -> Option<Voice> {
-        let Voice { sound, back } = self;
-        drop(sound);
-        let source = back.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()?;
-        Some(Voice::new(source, format))
+        let mut span = self.sound?.into_inner().into_inner();
+        // The old converter was playing out the last of a span: that goes
+        // with it too, and the new one starts on the span that has begun.
+        if span.over && !span.begin_next() {
+            return None;
+        }
+        Some(Voice { sound: Some(convert(span, format)), format })
     }
-}
 
-/// A source on loan to a converter: it plays through like any other, and
-/// when the converter is dropped it puts itself back where the voice can
-/// find it, rather than end with the converter.
-struct Lent {
-    source: Option<Sound>,
-    back: Arc<Mutex<Option<Sound>>>,
-}
-
-impl Drop for Lent {
-    fn drop(&mut self) {
-        if let Some(source) = self.source.take() {
-            *self.back.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(source);
+    /// The next sample, in the stream's shape. `None` when the sound is
+    /// over: a Player that was dropped, a sound that ended.
+    #[inline]
+    fn next(&mut self) -> Option<Sample> {
+        loop {
+            if let Some(sample) = self.sound.as_mut()?.next() {
+                return Some(sample);
+            }
+            // The converter has played out all it held, so its span is over.
+            // The one that has begun gets a converter for its own shape, and
+            // sounds from this very sample on.
+            let mut span = self.sound.take()?.into_inner().into_inner();
+            if !span.begin_next() {
+                return None;
+            }
+            self.sound = Some(convert(span, self.format));
         }
     }
 }
 
-impl Iterator for Lent {
+/// A voice's sound, a span at a time. A span is a run of samples in one
+/// shape, and it ends where the sink moves on to a sound of another.
+///
+/// The sink says what shape it is in, and it is asked after every sample
+/// taken from it. A Player moves on to its next sound inside the call that
+/// returns that sound's first sample, so an answer that has changed means
+/// the sample in hand is the new sound's. It is kept back, the span ends
+/// before it, and the next span begins with it: no sample of either sound
+/// is converted as the other. Sounds of one shape make one span, and the
+/// converter runs across where they meet as if nothing were there.
+///
+/// It rests on the sink answering for the sound it last took a sample from,
+/// until it takes one from the next. rodio's queue answers for the *next*
+/// sound a sample early when the one playing says it is exhausted (an empty
+/// span, `Source::current_span_len`), and nothing the engine queues says
+/// that once it has sounded — [`super::feed::Fed`] never does, nor does the
+/// silence a queue plays when it has run out. A sound that did would have
+/// its last sample taken for the first of the sound behind it.
+struct Span {
+    source: Sound,
+    /// The shape of the span in hand.
+    shape: Format,
+    /// The span in hand has ended and the next has not been begun. Nothing
+    /// comes out meanwhile, however often it is asked for — and rodio's
+    /// rate converter asks again and again while it plays out its last
+    /// frames.
+    over: bool,
+    /// The sample the next span begins with, and that span's shape.
+    next: Option<(Sample, Format)>,
+}
+
+fn shape_of(source: &Sound) -> Format {
+    (source.channels(), source.sample_rate())
+}
+
+impl Span {
+    fn new(source: Sound) -> Span {
+        let shape = shape_of(&source);
+        Span { source, shape, over: false, next: None }
+    }
+
+    /// Begin the span after the one that ended. False when there is none:
+    /// the sink itself has run out.
+    fn begin_next(&mut self) -> bool {
+        let Some((_, shape)) = self.next else {
+            return false;
+        };
+        self.shape = shape;
+        self.over = false;
+        true
+    }
+}
+
+impl Iterator for Span {
     type Item = Sample;
 
     #[inline]
     fn next(&mut self) -> Option<Sample> {
-        self.source.as_mut()?.next()
-    }
-
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.source.as_ref().map_or((0, Some(0)), |source| source.size_hint())
-    }
-}
-
-impl Source for Lent {
-    #[inline]
-    fn current_span_len(&self) -> Option<usize> {
-        self.source.as_ref().map_or(Some(0), |source| source.current_span_len())
-    }
-
-    #[inline]
-    fn channels(&self) -> ChannelCount {
-        self.source.as_ref().map_or(ChannelCount::MIN, |source| source.channels())
-    }
-
-    #[inline]
-    fn sample_rate(&self) -> SampleRate {
-        self.source.as_ref().map_or(SampleRate::MIN, |source| source.sample_rate())
-    }
-
-    #[inline]
-    fn total_duration(&self) -> Option<Duration> {
-        self.source.as_ref().and_then(|source| source.total_duration())
-    }
-
-    #[inline]
-    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        match self.source.as_mut() {
-            Some(source) => source.try_seek(pos),
-            None => Ok(()),
+        if self.over {
+            return None;
         }
+        if let Some((sample, _)) = self.next.take() {
+            return Some(sample);
+        }
+        let Some(sample) = self.source.next() else {
+            self.over = true;
+            return None;
+        };
+        let shape = shape_of(&self.source);
+        if shape == self.shape {
+            return Some(sample);
+        }
+        self.next = Some((sample, shape));
+        self.over = true;
+        None
     }
 }
 
@@ -236,7 +296,7 @@ impl Bus {
             }
             for slot in frame {
                 let mut sum = 0.0;
-                voices.live.retain_mut(|voice| match voice.sound.next() {
+                voices.live.retain_mut(|voice| match voice.next() {
                     Some(sample) => {
                         sum += sample;
                         true
@@ -260,7 +320,9 @@ impl Bus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rodio::source::SeekError;
     use std::num::NonZero;
+    use std::time::Duration;
 
     fn shape(channels: u16, rate: u32) -> Format {
         (NonZero::new(channels).unwrap(), NonZero::new(rate).unwrap())
@@ -279,6 +341,12 @@ mod tests {
     impl Count {
         fn new(channels: u16, rate: u32, frames: u32) -> Count {
             Count { frame: 1, channel: 0, channels, rate, frames }
+        }
+
+        /// As many frames, counted from `first`: a second sound that can be
+        /// told from the first by its samples.
+        fn from(first: u32, channels: u16, rate: u32, frames: u32) -> Count {
+            Count { frame: first, channel: 0, channels, rate, frames: first + frames - 1 }
         }
     }
 
@@ -442,5 +510,136 @@ mod tests {
         let _ = pull(&bus, 1, stereo, 2_000);
         let _ = pull(&bus, 1, stereo, 2_000);
         assert_eq!(bus.voices(), 0, "a dropped player leaves the bus");
+    }
+
+    // ── Sounds of different shapes in one sink (mStream#1193) ───────────
+
+    #[test]
+    fn a_sound_appended_behind_one_of_another_rate_is_converted_from_its_own() {
+        // A 48 kHz track, and a 24 kHz one appended behind it to cross
+        // without a gap, on 48 kHz speakers. The first passes through. Each
+        // frame of the second is two of the stream's, from its first frame
+        // on: it used to pass through as well, converted as the track
+        // before it, at twice its speed.
+        let bus = Bus::new();
+        let stereo = shape(2, 48_000);
+        bus.give_to(1);
+        let player = bus.connect();
+        player.append(Count::new(2, 48_000, 3));
+        player.append(Count::from(101, 2, 24_000, 3));
+        let heard = pull(&bus, 1, stereo, 8);
+        assert_heard(&heard[..6], &[1.0, 1.1, 2.0, 2.1, 3.0, 3.1], "the first, as it is");
+        assert_heard(
+            &heard[6..],
+            &[101.0, 101.1, 101.5, 101.6, 102.0, 102.1, 102.5, 102.6, 103.0, 103.1],
+            "the second from the frame after, at its own rate",
+        );
+        assert_eq!(bus.voices(), 1, "one voice all along");
+    }
+
+    #[test]
+    fn a_sound_appended_behind_one_of_another_channel_count_keeps_its_channels() {
+        // A mono track behind a stereo one: read as the stereo it followed,
+        // its samples went out two to a frame, left and right, at twice its
+        // speed.
+        let bus = Bus::new();
+        bus.give_to(1);
+        let player = bus.connect();
+        player.append(Count::new(2, 48_000, 2));
+        player.append(Count::from(101, 1, 48_000, 3));
+        let heard = pull(&bus, 1, shape(2, 48_000), 5);
+        assert_heard(
+            &heard,
+            &[1.0, 1.1, 2.0, 2.1, 101.0, 101.0, 102.0, 102.0, 103.0, 103.0],
+            "stereo, then each mono sample on both sides",
+        );
+    }
+
+    #[test]
+    fn sounds_of_one_shape_cross_inside_one_converter() {
+        // Two 24 kHz tracks on 48 kHz speakers. The converter is not made
+        // again where they meet: it carries on from the last frame of the
+        // first to the first of the second, the frame halfway between them
+        // included, as it would across any two frames of one track.
+        let bus = Bus::new();
+        bus.give_to(1);
+        let player = bus.connect();
+        player.append(Count::new(2, 24_000, 2));
+        player.append(Count::from(101, 2, 24_000, 2));
+        let heard = pull(&bus, 1, shape(2, 48_000), 7);
+        assert_heard(
+            &heard,
+            &[
+                1.0, 1.1, 1.5, 1.6, 2.0, 2.1, 51.5, 51.6, 101.0, 101.1, 101.5, 101.6, 102.0,
+                102.1,
+            ],
+            "one run of frames, resampled as one",
+        );
+    }
+
+    #[test]
+    fn a_sound_appended_to_a_player_already_on_the_bus_starts_whole_and_on_a_frame() {
+        // The stream found the player before its first sound was appended,
+        // and has been playing its silence — which has a shape of its own,
+        // mono at 48 kHz. The sound that arrives is converted as itself,
+        // from its first sample, left side first.
+        let bus = Bus::new();
+        let stereo = shape(2, 44_100);
+        bus.give_to(1);
+        let player = bus.connect();
+        assert!(pull(&bus, 1, stereo, 8).iter().all(|sample| *sample == 0.0));
+
+        player.append(Count::new(2, 44_100, 5));
+        let heard = pull(&bus, 1, stereo, 1_000);
+        let first = heard.iter().position(|sample| *sample != 0.0).expect("the sound came");
+        assert_eq!(first % 2, 0, "it starts on a frame");
+        assert_heard(
+            &heard[first..first + 10],
+            &[1.0, 1.1, 2.0, 2.1, 3.0, 3.1, 4.0, 4.1, 5.0, 5.1],
+            "every frame of it, as it is",
+        );
+    }
+
+    #[test]
+    fn a_stream_of_another_shape_arriving_at_a_seam_loses_nothing_of_the_sound_that_began() {
+        // The device changes while one sound is giving way to another of a
+        // different rate — before the seam, at it, while the first sound's
+        // converter is still playing out its last frames, and after. Each
+        // time, the second sound is heard from its first frame, left side
+        // first, in order to its last.
+        for before in 0..=14 {
+            let bus = Bus::new();
+            bus.give_to(1);
+            let player = bus.connect();
+            player.append(Count::new(2, 24_000, 4));
+            player.append(Count::from(101, 2, 48_000, 6));
+            let mut heard = pull(&bus, 1, shape(2, 48_000), before);
+            bus.give_to(2);
+            heard.extend(pull(&bus, 2, shape(2, 96_000), 60));
+
+            let frames: Vec<(f32, f32)> =
+                heard.chunks(2).map(|frame| (frame[0], frame[1])).collect();
+            let begins = frames
+                .iter()
+                .position(|(left, _)| *left >= 100.0)
+                .unwrap_or_else(|| panic!("the second never came ({before} frames in): {heard:?}"));
+            let ends = frames
+                .iter()
+                .position(|(left, _)| (*left - 106.0).abs() < 1e-3)
+                .unwrap_or_else(|| panic!("nor its last frame ({before} frames in): {heard:?}"));
+            assert!(
+                (frames[begins].0 - 101.0).abs() < 1e-3,
+                "it begins with its first frame ({before} frames in): {heard:?}"
+            );
+            for pair in frames[begins..=ends].windows(2) {
+                assert!(pair[1].0 > pair[0].0, "in order ({before} frames in): {heard:?}");
+            }
+            for (left, right) in &frames[begins..=ends] {
+                assert!(
+                    (right - left - 0.1).abs() < 1e-3,
+                    "left side first ({before} frames in): {heard:?}"
+                );
+            }
+        }
     }
 }
