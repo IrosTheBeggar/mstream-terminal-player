@@ -64,11 +64,12 @@ dj:
   fail_network: "无法连接服务器"
   fail_no_match: "没有曲目符合筛选"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "无法保存评分"
   added_to: "已添加到 %{name}"
   add_failed_why: "无法添加到播放列表 — %{why}"
+  searching_for: "正在搜索“%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:

@@ -64,11 +64,12 @@ dj:
   fail_network: "não foi possível alcançar o servidor"
   fail_no_match: "nada correspondeu aos filtros"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "Não foi possível salvar a avaliação"
   added_to: "Adicionado a %{name}"
   add_failed_why: "Não foi possível adicionar à playlist — %{why}"
+  searching_for: "buscando “%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:

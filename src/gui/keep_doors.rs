@@ -860,7 +860,9 @@ mod tests {
 
     use super::super::{ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, FILES_NAV, Gui, RECENT_NAV, SEARCH_NAV, render};
     use super::{Head, HeadPlan, Subject};
-    use crate::api::types::{Album, AlbumCredit, JobLookup, MoodFilter, Ping, PluginJob, PluginJobList, Track, TrackMetadata};
+    use crate::api::types::{
+        Album, AlbumCredit, JobLookup, MoodFilter, Ping, PluginJob, PluginJobList, SearchResults, SearchTrack, Track, TrackMetadata,
+    };
     use crate::config::Config;
     use crate::tui::app::keep::{KeepChoice, KeepFocus, KeepWatch};
     use crate::tui::app::{App, Effect, Entry, Focus, KnownServer, Origin, Queued, Session, Tab};
@@ -2256,16 +2258,38 @@ mod tests {
         assert_eq!(cells(&shown, y, 17, 1), "✓");
         // Search's song hits.
         let mut gui = peer_gui();
-        gui.active = SEARCH_NAV;
-        gui.app.tab = Tab::Search;
-        gui.app.query = "late".into();
-        gui.app.search_hits = Some(Box::default());
-        gui.app.search.set(vec![Entry::Track { label: "Boukmanflow - Late Train Verse".into(), track: Box::new(tracks[1].clone()) }]);
+        gui.act(Act::Nav(SEARCH_NAV));
+        for c in "late".chars() {
+            key(&mut gui, KeyCode::Char(c));
+        }
+        key(&mut gui, KeyCode::Enter);
+        let hit = SearchTrack {
+            name: "Boukmanflow - Late Train Verse".into(),
+            filepath: tracks[1].filepath.clone(),
+            metadata: tracks[1].metadata.clone(),
+            ..Default::default()
+        };
+        let results = Box::new(SearchResults { title: vec![hit], ..Default::default() });
+        let generation = gui.app.session_gen();
+        apply(&mut gui, Event::SearchResults { query: "late".into(), results, generation });
+        key(&mut gui, KeyCode::Enter);
         draw(&mut gui);
         land_lookups(&mut gui, std::slice::from_ref(&kept));
         let shown = draw(&mut gui);
-        let y = shown.iter().position(|r| r.contains("Late Train Verse") && !r.contains('╭')).unwrap();
+        let y = shown.iter().position(|r| r.contains("Late Train Verse")).unwrap();
         assert_eq!(cells(&shown, y, 17, 1), "✓", "{}", shown.join("\n"));
+        // The next search typed over them: they are still "late"'s hits, and
+        // their marks are not looked up again for a word in the making.
+        key(&mut gui, KeyCode::Char('/'));
+        key(&mut gui, KeyCode::Char('r'));
+        for _ in 0..2 {
+            let shown = draw(&mut gui);
+            assert!(shown.iter().any(|r| r.contains("later")), "the box says what is typed");
+            assert_eq!(cells(&shown, y, 17, 1), "✓", "{}", shown.join("\n"));
+        }
+        key(&mut gui, KeyCode::Esc);
+        draw(&mut gui);
+        assert!(!gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::JobsLookup { .. }))), "asked once");
         // The user's own server: no lookups, no marks.
         let mut gui = own_gui();
         files_at(&mut gui, "music", vec![file_row(&tracks[1])]);

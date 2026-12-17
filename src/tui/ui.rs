@@ -5714,6 +5714,42 @@ mod tests {
         assert!(draw(&mut app).contains("0 matches"));
     }
 
+    /// What this player says while the next search is out: its words, with a
+    /// spinner where the last one's rows and count stood, and still so after
+    /// another pane's error, which puts out every other wait.
+    #[test]
+    fn the_next_search_shows_its_own_wait_and_none_of_the_last_ones_rows() {
+        let mut app = connected_app();
+        let search = |app: &mut App, words: &str| {
+            app.handle_action(Action::SelectTab(2));
+            while !app.query.is_empty() {
+                app.handle_action(Action::Backspace);
+            }
+            for c in words.chars() {
+                app.handle_action(Action::Input(c));
+            }
+            app.handle_action(Action::Submit);
+        };
+        search(&mut app, "moon");
+        let results = crate::api::types::SearchResults {
+            artists: vec![crate::api::types::SearchGroup { name: "Moon Hooch".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        app.apply_event(Event::SearchResults { generation: app.session_gen(), query: "moon".into(), results: Box::new(results) });
+        let text = draw(&mut app);
+        assert!(text.contains("Search: moon — 1 match") && text.contains("Artists"), "{text}");
+
+        search(&mut app, "light");
+        for error in [false, true] {
+            if error {
+                app.apply_event(Event::Error("server said no".into()));
+            }
+            let text = draw(&mut app);
+            assert!(text.contains("Search: light ") && text.contains("loading…"), "{error}: {text}");
+            assert!(!text.contains("1 match") && !text.contains("Artists"), "{error}: {text}");
+        }
+    }
+
     #[test]
     fn the_search_menu_says_what_matched_and_how_many() {
         use crate::api::types::{SearchGroup, SearchResults, SearchTrack};

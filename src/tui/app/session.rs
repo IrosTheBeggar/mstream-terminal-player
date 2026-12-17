@@ -387,11 +387,18 @@ impl App {
         self.session_gen = self.session_gen.wrapping_add(1);
         self.announced = None;
         self.search_hits = None;
+        self.search_summary = None;
         self.query.clear();
+        // Shut, too: left open, the keys of whatever the next server brings
+        // up went into it unseen.
+        self.editing_query = false;
         // The box is empty, so no search is wanted: the marker that guards
         // stale results goes with it.
         self.search_submitted = None;
+        self.search_out = false;
         self.search.set(Vec::new());
+        self.search.trail.clear();
+        self.search_stack = super::nav::Drill::new(super::SearchNode::Root);
         self.files.set(Vec::new());
         self.files.loading = true;
         // The album wall was the old server's too, and so were the

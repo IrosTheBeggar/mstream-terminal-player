@@ -5653,6 +5653,298 @@ fn search_replies_that_pass_each_other_cannot_swap_the_results() {
     assert_eq!(app.search_summary.as_deref(), Some("0 matches"), "the current one lands");
 }
 
+// ── One search's rows, count and words ──────────────────────────────────────
+
+/// `words` typed into Search's box in place of what stood there.
+fn typed_search(app: &mut App, words: &str) {
+    app.handle_action(Action::StartSearch);
+    while !app.query.is_empty() {
+        app.handle_action(Action::Backspace);
+    }
+    for c in words.chars() {
+        app.handle_action(Action::Input(c));
+    }
+}
+
+/// `words` searched from the box: what the App asks.
+fn searched(app: &mut App, words: &str) -> Vec<Effect> {
+    typed_search(app, words);
+    app.handle_action(Action::Submit)
+}
+
+/// `words`' answer lands: an artist, and the titles named.
+fn land_search(app: &mut App, words: &str, titles: &[&str]) {
+    use crate::api::types::{SearchGroup, SearchTrack};
+    let hit = |title: &&str| SearchTrack {
+        name: format!("Vela - {title}"),
+        filepath: format!("lib/{title}.mp3"),
+        metadata: TrackMetadata { title: Some(title.to_string()), artist: Some("Vela".into()), ..Default::default() },
+        ..Default::default()
+    };
+    let results = SearchResults {
+        artists: vec![SearchGroup { name: "Vela".into(), ..Default::default() }],
+        title: titles.iter().map(hit).collect(),
+        ..Default::default()
+    };
+    app.apply_event(Event::SearchResults { generation: app.session_gen(), query: words.into(), results: Box::new(results) });
+}
+
+/// `words`' search comes to nothing.
+fn fail_search(app: &mut App, words: &str) {
+    app.apply_event(Event::SearchFailed { query: words.into(), generation: app.session_gen(), why: "could not reach server".into() });
+}
+
+/// The open class: the second row of the menu `land_search` makes.
+fn open_titles(app: &mut App) {
+    app.handle_action(Action::Down);
+    app.handle_action(Action::Activate);
+    assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles));
+}
+
+/// The ask a search makes.
+fn search_ask(app: &App, words: &str) -> Vec<Effect> {
+    vec![Effect::Api(ApiCmd::Search { query: words.into(), generation: app.session_gen() })]
+}
+
+/// A search took the place of the last one in the box at once, and in the
+/// list only when its reply landed: the old rows and the old count stood
+/// under the new words, and Back, whose way out had gone with the stack, did
+/// nothing to them. A slow server left that for seconds, and a failed search
+/// for good.
+#[test]
+fn a_search_empties_the_last_ones_rows_count_and_hits_as_it_is_asked() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck", "Moon Bridge"]);
+    open_titles(&mut app);
+    assert_eq!(labels(&app), vec!["..", "Vela - Moonstruck", "Vela - Moon Bridge"]);
+
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    assert!(app.search.entries.is_empty(), "the last search's rows: {:?}", labels(&app));
+    assert_eq!((app.search_summary.as_deref(), app.search_hits.is_some()), (None, false), "its count and its hits");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    // Nothing to go back to: it answers nothing the box says.
+    assert!(app.handle_action(Action::Back).is_empty());
+    assert!(app.search.entries.is_empty() && app.search.loading && app.search_node() == &SearchNode::Root);
+
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+    assert_eq!((labels(&app), app.search_summary.as_deref()), (vec!["Artists", "Titles"], Some("2 matches")));
+    open_titles(&mut app);
+    app.handle_action(Action::Back);
+    assert_eq!(labels(&app), vec!["Artists", "Titles"], "and out of a class by Back");
+}
+
+/// Enter pressed again on a slow server asked the same words again, and the
+/// second answer, landing after the first had been opened, put the user back
+/// at the menu out of the class he was reading.
+#[test]
+fn the_same_words_are_asked_once_while_they_are_out_and_land_once() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    assert!(searched(&mut app, " moon ").is_empty(), "already out");
+    assert_eq!((app.search_phase(), app.editing_query, app.query.as_str()), (SearchPhase::Out, false, "moon"));
+    // Words asked between two asks of the same ones: two answers to them.
+    searched(&mut app, "light");
+    assert_eq!(searched(&mut app, "moon"), search_ask(&app, "moon"));
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    open_titles(&mut app);
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles), "the open class stands");
+    assert_eq!(app.search.trail.len(), 1, "and the way out of it");
+    // Landed, the same words are a new search: the library may have changed.
+    assert_eq!(searched(&mut app, "moon"), search_ask(&app, "moon"));
+}
+
+/// A failed search was an error like any other: its wait went out only
+/// because every pane's did, the last search's rows stood under its words,
+/// and nothing could tell a shell that it had failed.
+#[test]
+fn a_search_that_fails_says_why_keeps_its_words_and_gives_way_to_the_next() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    searched(&mut app, "light");
+    // Files is waiting too, on an ask of its own.
+    app.files.loading = true;
+    fail_search(&mut app, "light");
+    assert!(app.search.entries.is_empty() && app.search_hits.is_none(), "moon's hits are not light's");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+    assert!(app.files.loading, "another pane's wait is its own");
+    let said = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+    assert_eq!(said, Some(("could not reach server", MessageKind::Error)));
+    assert_eq!((app.query.as_str(), app.searched()), ("light", Some("light")));
+    // Enter on the same words asks them again.
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+}
+
+/// Replies pass each other, failures too. One of a search no longer waited
+/// for says nothing: not of other words, not of another server, and not once
+/// the same words have landed.
+#[test]
+fn a_failure_of_a_search_no_longer_wanted_is_dropped() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    let left = app.session_gen();
+    searched(&mut app, "light");
+    let note = app.message.as_ref().map(|m| m.text.clone());
+    fail_search(&mut app, "moon");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "light is still out");
+    assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is still light's");
+    land_search(&mut app, "light", &["Light Years"]);
+    fail_search(&mut app, "light");
+    assert_eq!((app.search_phase(), app.message.is_none()), (SearchPhase::Landed, true), "a second ask's failure, its first landed");
+
+    app.shed_server_state();
+    searched(&mut app, "light");
+    app.apply_event(Event::SearchFailed { query: "light".into(), generation: left, why: "gone".into() });
+    assert_eq!(app.search_phase(), SearchPhase::Out, "the old server's failure is not the new one's");
+}
+
+/// What is left of B1 (moon, light, moon, and the first moon fails): it says
+/// Failed until the one still out lands, and then the rows are there.
+#[test]
+fn a_search_called_failed_by_an_older_ask_of_the_same_words_still_lands() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    searched(&mut app, "light");
+    searched(&mut app, "moon");
+    fail_search(&mut app, "moon");
+    assert_eq!(app.search_phase(), SearchPhase::Failed);
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+}
+
+/// Any pane's error puts out every pane's wait. With the list emptied as a
+/// search is asked, that left the classic player saying "type a query and
+/// press Enter" over a search still on its way.
+#[test]
+fn another_panes_error_leaves_a_search_out_and_its_spinner_turning() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    app.library.loading = true;
+    app.apply_event(Event::Error("the library did not answer".into()));
+    assert!(!app.library.loading);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+    // Landed, the pane's wait is a drill's, and an error ends it as ever.
+    app.handle_action(Action::Activate);
+    app.handle_action(Action::Activate);
+    assert!(app.search.loading, "an artist on his way");
+    app.apply_event(Event::Error("the artist did not answer".into()));
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+}
+
+/// A 401 is the session's, and names no ask: whatever was out is over with
+/// it. A search left out for good would say "searching" until another one.
+#[test]
+fn a_session_gone_bad_ends_a_search_that_was_out_and_leaves_one_that_landed() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    app.apply_event(Event::Unauthorized);
+    assert_eq!((app.search_phase(), app.search.loading, app.searched()), (SearchPhase::Failed, false, Some("moon")));
+    // Its own answer, were it only another ask's 401: still the one wanted.
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    app.apply_event(Event::Unauthorized);
+    assert_eq!((app.search_phase(), app.search_hits.is_some()), (SearchPhase::Landed, true));
+}
+
+/// Esc ended the typing and kept the text, so "light", never searched, stood
+/// over moon's rows and moon's count.
+#[test]
+fn esc_puts_back_the_words_last_searched_and_keeps_what_was_typed_where_nothing_was() {
+    let mut app = connected_app();
+    typed_search(&mut app, "light");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "light", SearchPhase::Never));
+    searched(&mut app, "moon");
+    typed_search(&mut app, "light");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str()), (false, "moon"), "while it is out");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    typed_search(&mut app, "light");
+    assert_eq!((app.query.as_str(), app.searched()), ("light", Some("moon")), "the rows are still moon's");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str()), (false, "moon"), "and once it landed");
+    assert_eq!((labels(&app), app.search_phase()), (vec!["Artists", "Titles"], SearchPhase::Landed));
+}
+
+/// Enter on a blank box is an Esc: it asked nothing before either, but left
+/// the box blank over the last search's rows.
+#[test]
+fn a_blank_enter_asks_nothing_and_puts_the_words_searched_back() {
+    let mut app = connected_app();
+    assert!(searched(&mut app, "   ").is_empty());
+    assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "", SearchPhase::Never), "spaces are no words");
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    for blank in ["", "  "] {
+        assert!(searched(&mut app, blank).is_empty());
+        assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "moon", SearchPhase::Landed), "{blank:?}");
+        assert_eq!(labels(&app), vec!["Artists", "Titles"], "{blank:?}");
+    }
+}
+
+/// The server refuses a query of more than 512 UTF-16 units whole, and a
+/// paste brings up to 4096 characters. The box says what was asked: its
+/// spaces stayed, and so did the words never sent.
+#[test]
+fn a_query_is_asked_trimmed_and_cut_to_what_a_server_takes() {
+    let mut app = connected_app();
+    assert_eq!(searched(&mut app, "  moon river  "), search_ask(&app, "moon river"));
+    assert_eq!(app.query, "moon river");
+    // A character of two units that would end on the 513th goes whole.
+    let long = format!("{}\u{1F319}\u{1F319}", "a".repeat(511));
+    assert_eq!(searched(&mut app, &long), search_ask(&app, &"a".repeat(511)));
+    assert_eq!(app.query.encode_utf16().count(), 511);
+    let fits = format!("{}\u{1F319}", "a".repeat(510));
+    assert_eq!(searched(&mut app, &fits), search_ask(&app, &fits), "512 exactly is taken");
+    // Units, not bytes: these are three bytes and one unit each.
+    let kana = "\u{3042}".repeat(512);
+    assert_eq!(searched(&mut app, &kana), search_ask(&app, &kana));
+    // Cut at a space, it is trimmed again, and is what the reply answers.
+    let spaced = format!("{} {}", "b".repeat(511), "c".repeat(20));
+    assert_eq!(searched(&mut app, &spaced), search_ask(&app, &"b".repeat(511)));
+    land_search(&mut app, &"b".repeat(511), &["Long"]);
+    assert_eq!(app.search_phase(), SearchPhase::Landed);
+}
+
+/// A server let go kept "2 matches" under an empty box, the place in its
+/// hits and an open box, with the next server's keys going into it unseen.
+#[test]
+fn a_session_let_go_takes_searchs_count_its_place_and_an_open_box() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    open_titles(&mut app);
+    typed_search(&mut app, "light");
+    app.shed_server_state();
+    assert_eq!((app.search_summary.as_deref(), app.search_hits.is_some()), (None, false));
+    assert_eq!((app.search_node(), app.search.trail.len()), (&SearchNode::Root, 0), "the place in its hits");
+    assert_eq!((app.editing_query, app.query.as_str(), app.searched()), (false, "", None), "the box, shut and empty");
+    assert_eq!(app.search_phase(), SearchPhase::Never);
+    assert!(app.handle_action(Action::Back).is_empty() && app.search.entries.is_empty(), "nothing of it to walk");
+    // And one that was out is not waited for.
+    searched(&mut app, "moon");
+    app.shed_server_state();
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Never, false));
+}
+
+/// The note while a search is out was English in every language, with the
+/// words in a programmer's quotes: a backslash showed twice.
+#[test]
+fn the_note_while_a_search_is_out_quotes_the_words_as_they_are() {
+    let _en = english();
+    let mut app = connected_app();
+    searched(&mut app, r#"AC\DC "live""#);
+    assert_eq!(app.message.as_ref().unwrap().text, r#"searching for “AC\DC "live"”…"#);
+    land_search(&mut app, r#"AC\DC "live""#, &["Live"]);
+    assert!(app.message.is_none(), "and goes when it lands");
+}
+
 #[test]
 fn a_path_reply_for_a_length_since_changed_keeps_waiting() {
     let mut app = connected_app();

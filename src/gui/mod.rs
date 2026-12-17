@@ -5002,6 +5002,25 @@ mod tests {
         assert!(gui.ui.caret_next_flip().is_none());
     }
 
+    /// Enter on a blank box asks nothing, so it hands no list to the arrows:
+    /// it lit a row of the last search, as if that had just been asked.
+    /// Enter on words picks the cursor up for the hits to come.
+    #[test]
+    fn a_blank_enter_in_search_lights_no_row_and_one_that_asked_does() {
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        let mut gui = searched_gui();
+        assert!(gui.search_view.held, "the search asked: its hits came with the cursor up");
+        press(&mut gui, KeyCode::Esc);
+        assert!(!gui.search_view.held);
+        press(&mut gui, KeyCode::Char('/'));
+        for _ in "moon".chars() {
+            press(&mut gui, KeyCode::Backspace);
+        }
+        press(&mut gui, KeyCode::Enter);
+        assert!(!gui.app.editing_query && !gui.search_view.held, "nothing was asked");
+        assert_eq!(gui.app.query, "moon", "and the box names the rows under it");
+    }
+
     #[test]
     fn chips_filter_the_menu_and_clicks_still_land_on_the_pane() {
         let mut gui = searched_gui();

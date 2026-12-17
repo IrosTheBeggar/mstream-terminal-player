@@ -64,11 +64,12 @@ dj:
   fail_network: "サーバーに到達できませんでした"
   fail_no_match: "フィルターに合う曲がありませんでした"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "評価を保存できませんでした"
   added_to: "%{name} に追加しました"
   add_failed_why: "プレイリストに追加できませんでした — %{why}"
+  searching_for: "「%{query}」を検索中…"
 
 # The shared App's playback notes (both shells show them).
 play:

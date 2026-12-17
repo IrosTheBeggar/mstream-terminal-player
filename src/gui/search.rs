@@ -13,7 +13,7 @@ use rust_i18n::t;
 
 use crate::kit::theme::th;
 use crate::kit::{dim, scroll_list};
-use crate::tui::app::{Action, App, Entry, SEARCH_CLASSES, SearchClass, SearchNode};
+use crate::tui::app::{Action, App, Entry, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase};
 
 use super::{
     Act, Gui, List, SEARCH_NAV, bar, bright_bold, draw_marked_rows, keep_doors, put, sel, servers, text_field,
@@ -63,9 +63,12 @@ pub(super) fn box_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     match key.code {
         KeyCode::Enter => {
             // The query typed is the list walked (the kit's list-cursor
-            // law): the hits arrive with the cursor up on the first.
+            // law): the hits arrive with the cursor up on the first. A
+            // blank one asked for none.
             gui.forward(Action::Submit);
-            gui.search_view.pick_up();
+            if gui.app.search_phase() == SearchPhase::Out {
+                gui.search_view.pick_up();
+            }
         }
         KeyCode::Esc => gui.forward(Action::Cancel),
         KeyCode::Backspace => gui.forward(Action::Backspace),
@@ -211,11 +214,11 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let (first, visible) = gui.search_view.window(visible_rows.len(), sel_pos, list.height as usize);
     let shown = gui.search_view.shown(selected);
     // A connected server's song hits wear their songs' copies (the user's
-    // 2026-10-27 call): asked for the hits on screen, by the query they
-    // answer — never while it is being typed.
+    // 2026-10-27 call): asked for the hits on screen, by the words they
+    // answer, the box open or not.
     let total = visible_rows.len();
     let indices: Vec<usize> = visible_rows[first..first + visible].iter().map(|(i, _)| *i).collect();
-    if gui.app.session.peer.is_some() && !gui.app.editing_query {
+    if gui.app.session.peer.is_some() {
         // The block of hits that holds those on screen.
         let near: Vec<usize> = visible_rows[keep_doors::near(first, visible, total)].iter().map(|(i, _)| *i).collect();
         marks(gui, &near);
@@ -250,12 +253,14 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 
 /// Search's marks on a connected server, asked of the App's holder (the
 /// user's 2026-10-27 call): the song hits on screen or near — the pane's
-/// rows at `indices` — by the query on the card.
+/// rows at `indices` — by the words searched, which are theirs whatever is
+/// being typed on the card. By the card's text, each letter was another page:
+/// every ✓ went, and was looked up again when the typing ended.
 fn marks(gui: &mut Gui, indices: &[usize]) {
     fn rows_of<'a>(app: &'a App, indices: &[usize]) -> Vec<(usize, &'a Entry)> {
         indices.iter().filter_map(|&i| app.search.entries.get(i).map(|e| (i, e))).collect()
     }
-    let query = gui.app.query.clone();
+    let Some(query) = gui.app.searched().map(str::to_string) else { return };
     let rows_sig = keep_doors::sig(|h| {
         use std::hash::Hash;
         query.hash(h);

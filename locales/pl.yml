@@ -64,11 +64,12 @@ dj:
   fail_network: "nie udało się połączyć z serwerem"
   fail_no_match: "nic nie pasowało do filtrów"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "Nie udało się zapisać oceny"
   added_to: "Dodano do %{name}"
   add_failed_why: "Nie udało się dodać do playlisty – %{why}"
+  searching_for: "szukanie „%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:
