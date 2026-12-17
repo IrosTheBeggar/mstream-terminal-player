@@ -467,6 +467,11 @@ impl Iterator for Fed {
 }
 
 impl Source for Fed {
+    /// No span of its own: it is one format from its first sample to its
+    /// last ([`Fed::spawn`] pins it), and says nothing of where that is —
+    /// not an empty span at the end, either. The bus goes by that to find
+    /// where a sink moves on to the sound queued behind this one
+    /// (`Span`, in [`super::bus`]).
     fn current_span_len(&self) -> Option<usize> {
         None
     }
@@ -990,6 +995,24 @@ mod tests {
         let stereo = NonZero::new(2).unwrap();
         let feed = Arc::new(Feed::new(stereo, NonZero::new(RATE).unwrap(), None));
         (Fed::pulling(feed, blocks, spare, None), hand_over)
+    }
+
+    #[test]
+    fn its_span_is_never_said_to_be_empty_not_even_at_its_end() {
+        // rodio's queue takes an empty span for a sound that is over, and
+        // from then on answers for the sound behind it. The bus asks the
+        // queue which sound a sample came from by what it answers after
+        // each one (`Span`, in the bus), so a Fed that said so with its
+        // last sample handed over would have that sample taken for the
+        // next track's first.
+        let (mut fed, hand_over) = by_hand();
+        assert_eq!(fed.current_span_len(), None, "before it has sounded");
+        hand_over.send(Block::Sound { order: 0, at: Some(0), samples: vec![0.5, -0.5] }).unwrap();
+        hand_over.send(Block::End { order: 0 }).unwrap();
+        assert_eq!((fed.next(), fed.next()), (Some(0.5), Some(-0.5)));
+        assert_eq!(fed.current_span_len(), None, "with its last sample handed over");
+        assert_eq!(fed.next(), None);
+        assert_eq!(fed.current_span_len(), None, "and once it has ended");
     }
 
     #[test]
