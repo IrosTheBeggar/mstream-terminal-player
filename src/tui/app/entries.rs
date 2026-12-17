@@ -66,8 +66,6 @@ pub(super) fn genre_label(genre: &Genre) -> String {
     }
 }
 
-/// Rows for a loaded library view. Every one of these sits below the mode
-/// menu, so they all get a ".." to climb back out.
 /// How many hits each class holds, in menu order.
 pub(crate) fn search_counts(results: &crate::api::types::SearchResults) -> [usize; 5] {
     [
@@ -153,6 +151,8 @@ impl App {
     }
 }
 
+/// Rows for a loaded library view. Every one of these sits below the mode
+/// menu, so they all get a ".." to climb back out.
 pub(super) fn entries_from_library(data: LibraryData) -> Vec<Entry> {
     let mut entries = vec![Entry::Parent];
     match data {
