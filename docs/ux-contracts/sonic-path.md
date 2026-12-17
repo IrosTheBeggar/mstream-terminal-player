@@ -78,7 +78,10 @@ that clears it and reopens the methods.
 12. A landed pick fills the card and returns to this feature's screen;
     cancelling (Esc) disarms and also returns there — the record re-pushes
     its screen on cancel exactly as on capture. *(Corrected at
-    implementation: the extraction misread this as "stays put".)*
+    implementation: the extraction misread this as "stays put".)* While a
+    filter or a search is being typed Esc ends that first, and the next Esc
+    the pick; the banner's `[X]` ends both *(2026-12-17; search-room.md
+    clause 7)*.
 13. Re-entering the feature through navigation **disarms any stale
     capture** — a leftover armed pick must not swallow a later browse tap.
 

@@ -2230,7 +2230,9 @@ screen names a choice, a place, a state or an action needed right there**
      back, the year and the count back as far as they fit without it
      (German at 47 cells: "◂ Alben  Borrowed Tapes   c Kopie behalten").
      An album page and an artist's wall of your own server's, which have
-     no word, give way in this order too, in either face. **The line is
+     no word, give way in this order too, in either face; and so does
+     Search's place line, on any server (search-room.md clause 19;
+     2026-12-17). **The line is
      planned with the spot's cells whenever the page has a spot this
      visit, drawn or not**: a held row, a modal or the dropdown hides the
      word, its cells blank, and nothing else on the line moves. It
@@ -2257,7 +2259,10 @@ screen names a choice, a place, a state or an action needed right there**
      album opened from a Discover tile, whose page is asked for without
      one; a year of 0 is none. Your own server's album page in the
      desktop window is egui's and says the same (library-shell.md clause
-     40).
+     40). An album opened in Search is named in the same words on that
+     room's place line (search-room.md clause 16; 2026-12-17), by what the
+     hit or the listing said: nothing is asked for its credit, and it has no
+     word (clause 153).
 157. **`c` in the browse rooms acts on the held item, else on the
      page's subject, else on nothing; the hovered row never counts**
      (Discover's own `c`, held else hovered, stands): an album page's
@@ -4440,7 +4445,9 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
      a batch, one batch out at a time, the answers kept for the page,
      only a row whose live copy ended asked again, the rows copied out of
      the App only when the rows on screen change, Search not asked while
-     its query is typed (clauses 161–162). None was left unmarked.
+     its query is typed (clauses 161–162) *(2026-12-17: asked by the words
+     its hits answer, whatever is being typed; the last entry)*. None was
+     left unmarked.
   3. **Q5 — choices append, Discover too**: Every album by joins a song
      window only once the server's albums of the artist name one of
      theirs, never for Various Artists, and it counts theirs — in the
@@ -4674,3 +4681,10 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   it read by their number and title, an artist only where he is another
   (library-rooms.md clause 2), and the desktop window draws your own
   server's album page with egui.
+- **2026-12-17 — Search's marks go by the words searched** (clauses 155,
+  156, 161 and 162; search-room.md clause 28). A connected server's hits
+  were marked by the text in the box, so while the next search was typed
+  over them nothing was asked, every mark went, and all were looked up again
+  when the typing ended. They are asked for by the words the hits answer,
+  the box open or not, and stand. Search's line under its chips names an
+  album opened there as its page does, and gives way in clause 155's order.

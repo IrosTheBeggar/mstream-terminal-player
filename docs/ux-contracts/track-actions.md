@@ -83,15 +83,18 @@ drags it; `clear` empties the queue and ends playback.
    verb. Logged below.
 
    *This surface, in the desktop window:* the rows of Files, of the list
-   rooms and of an album's page on the session's own server — Recent,
-   Rated, Last played, Most played, a genre's songs and an album's opened
-   from a wall (library-shell.md clauses 15, 33 and 41) — show a track's
+   rooms, of an album's page and of Search on the session's own server —
+   Recent, Rated, Last played, Most played, a genre's songs, an album's
+   opened from a wall (library-shell.md clauses 15, 33 and 41), and a
+   search's titles, files and lyrics hits and the songs of an album opened
+   from one (search-room.md clauses 24 and 35) — show a track's
    four verbs of entry point 1 as 20-point icons in the length's place,
    under the pointer, each with its tooltip in words, and a right press
    anywhere on a track's row, its verbs included, opens the sheet. A
    verb's press acts on the track that was on screen as it came down, or
    on nothing where the listing has changed since. An artist's row, a
-   genre's and an album's card have no verb and no sheet. The other rooms'
+   genre's, an album's card, and a class's and an album's row in Search
+   have no verb and no sheet. The other rooms'
    rows stay the cells'.
 7. **Add to playlist is offered for a track on the user's own server
    only** — a peer's path would store what the parent cannot resolve, and
@@ -135,8 +138,9 @@ drags it; `clear` empties the queue and ends playback.
     step a whole star down or up from the current, `0` clears. Half stars
     are displayed, never set (the record's half-star input is an opt-in
     long-press; its setting is out of scope).
-11. **Optimistic, with a revert**: the row, the queue's copy of the track
-    and the sheet change at once; the write goes to the track's own
+11. **Optimistic, with a revert**: the row, the queue's copy of the track,
+    the search's hits of it *(2026-12-17: a class opened again showed the
+    old rating)* and the sheet change at once; the write goes to the track's own
     server (multi-server clause 31); a refusal puts the previous value
     back and says "Could not save rating" — unless a newer change has
     since gone out, in which case the newer one stands (the record's
@@ -567,3 +571,9 @@ while the queue has focus and stop when a browse click takes it back;
   another artist's name after it are cut as one, before the verbs as before
   the length. A card on a wall has none of it: no verb and no right press,
   as in cells.
+- **2026-12-17 — Search's rows drawn by egui in the window** (entry point
+  1, clauses 5–6 and 11; search-room.md clauses 24–26, 35 and 37), on the
+  session's own server: a song hit has Files' verbs, sheet and tooltips. In
+  both faces a right press on one, or a press on a verb of it, ends what is
+  being typed in the box; and a rating set anywhere stands on the song in
+  every class of the search it was found in.

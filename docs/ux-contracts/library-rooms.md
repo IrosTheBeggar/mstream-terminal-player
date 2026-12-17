@@ -27,8 +27,10 @@ play.
    Each opens its root list; with no session up, the room shows the
    servers room's offline text like every browse room does.
 2. **Search**: an artist hit drills into that artist's albums inside the
-   Search room (`SearchNode::Library(Artist)`, already shared) — the
-   Search room's own contract, named here because the drill is the same.
+   Search room (`SearchNode::Library(Artist)`, already shared) — its own
+   contract, search-room.md (clause 22), named here because the drill is
+   the same. There his albums are a list and not a wall (clause 7 here),
+   and an album's songs read as clause 2 has them.
 3. The TUI's Library tab reaches every node through the shared App —
    unchanged.
 4. *Later, not here*: "go to artist" / "go to album" from a track's
@@ -62,7 +64,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
 2. **Rows.** Artists: the name alone, in the server's order. Genres: the
    name with its track count right after it, dim (the webapp's `(n)`), in
    the server's order *(2026-12-15: this clause said "at the right", where
-   neither the code nor the canvas put it)*. Recent: track rows —
+   neither the code nor the canvas put it)*, and after a name in wide
+   letters too, a name too long giving way before its count *(2026-12-17:
+   in cells the count stood over the end of a Japanese name)*. Recent:
+   track rows —
    "artist - title" (the title alone where there is no artist, the file
    name where there is no title), the duration at the right, the playing
    row marked, the hover verbs — newest first.
@@ -839,3 +844,15 @@ nothing asked; and the same sizes, scales and languages.
     name-less bucket shows no numbers
     and no year (clause 8); a card has no verbs and no right press; and the
     mood strip's clear leaves an open filter's prompt open.
+- **2026-12-17 — A genre's count after a wide name, and Search's drill**
+  (clause 2, entry point 2).
+  - In cells a genre's count was placed by the letters of its name and not
+    by their cells, so in Japanese, Chinese and Korean it stood over the end
+    of the name, "ロッ(12)" for "ロック (12)". It stands after the name now,
+    which is cut in cells too where it is too long. egui's rows were right.
+  - The Search room has its contract, search-room.md. An album opened there
+    reads by its songs' numbers and titles as clause 2 has it, where each
+    row said its artist and no number; an artist opened there lists his
+    albums by name and year, another's name said where it is another's
+    (clause 7's words, on rows and not cards), and his loose songs are
+    Singles (clause 8), where they read "(untitled album)".
