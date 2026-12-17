@@ -326,6 +326,10 @@ impl Page {
         let Some(transfer) = self.transfer.clone() else { return };
         let (notes, logs, keys, syncing) = {
             let mut fold = transfer.fold.borrow_mut();
+            // A card put in under a key another had starts its log anew.
+            for key in fold.put_in.drain(..) {
+                self.log.retain(|l| l.port.as_ref() != Some(&key));
+            }
             let notes: Vec<Note> = fold.notes.drain(..).collect();
             let logs: Vec<(String, LogItem)> = fold.logs.drain(..).collect();
             let keys: Vec<String> = fold.cards.iter().map(|c| c.key.clone()).collect();
@@ -397,7 +401,8 @@ impl Page {
 
     /// A card given its key with the serial (the worker's
     /// [`Event::Rekeyed`](worker::Event::Rekeyed)): the view, the row, the
-    /// sheet and the gate follow it, the serial it has now theirs.
+    /// sheet and the gate follow it, the serial it has now theirs, and the
+    /// log's lines of it.
     fn follow_keys(&mut self, fold: &Fold) {
         let now = |key: &mut String| *key = fold.key_now(key);
         let serial = |key: &str| fold.cards.iter().find(|c| c.key == key).map(Opened::of);
@@ -412,6 +417,11 @@ impl Page {
         if let Some(sheet) = self.card.sheet.as_mut() {
             now(&mut sheet.key);
             sheet.card.follow(serial(&sheet.key));
+        }
+        for (from, to) in &fold.rekeyed {
+            for line in self.log.iter_mut().filter(|l| l.port.as_ref() == Some(from)) {
+                line.port = Some(to.clone());
+            }
         }
     }
 

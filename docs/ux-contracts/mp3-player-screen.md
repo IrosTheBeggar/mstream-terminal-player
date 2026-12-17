@@ -1707,6 +1707,13 @@ comes from the cache, or a download, beside them.
       failure, and 3 when paused or stopped. Exit 3 means "run it again
       later; it goes on from the last save".
     - Ctrl+C stops at the next save (clause 57).
+    - **A yes is for the card its plan was of.** Once the player has seen
+      that card leave its reader while the question waits, the command
+      sends nothing, to another there by then or to that card put back. It
+      says "the card was taken out: put it back and run it again", and
+      exits 3 from `sync`, 1 from `setup` and `plays`. Those two end the
+      same way when the card leaves before their job has ended, and never
+      say it is done.
     - **The gates are flags that name what they allow** (the user's pick
       of 2026-10-19, card 07 §7, choice 7):
       - `--allow-removals N`, with N the plan's exact count
@@ -3688,7 +3695,17 @@ setting no locale, prints in English.
   between its look at the readers and its opening the card ended "the
   volume can't be opened"; a card that had no serial is looked at once
   more. (A test of the re-keying failed on a busy CI runner, where a Sync
-  and the serial fell together.) Not yet so for a second card listed with
-  no serial in the same reader, or the same one put back: it stays
-  "reading" until it is taken out, an older fault with a change of its own
-  to come.
+  and the serial fell together.) The next card listed in that reader
+  before its serial, or the same one put back, has the old key for its
+  own: it is read, asked and synced as any card is, where it stayed
+  "reading" until it was taken out. What was begun on the first card, or
+  put off on it, stays the first's: pulled during its sync, it keeps its
+  tab and what was read off it (clause 53), and the second has a tab of
+  its own, which stays in view with its sheet or its gate open. The first
+  card's log in Details goes with it to its new key, and the second's
+  starts with none of it. The command line follows its card to the new key
+  too. It says every line of a run whose card's serial came while the
+  question waited, where it lost the files skipped and the run's notes.
+  And once it has seen that card leave its reader it sends the yes to no
+  other (clause 65): with the card swapped for another while the question
+  waited, neither listed with a serial, the yes synced the other.

@@ -13,7 +13,7 @@ use super::*;
 use crate::device::board::{CardRef, CardRoot};
 use crate::device::card::cards::{Cards as Known, Seen};
 use crate::device::card::engine::Guard;
-use crate::device::card::volume::{Fs, Table};
+use crate::device::card::volume::{Fs, Serial, Table};
 use crate::device::card::worker::{self, CardView, Fold, In, Link, Next, fixtures as cards};
 use crate::kit::dim;
 
@@ -1370,6 +1370,138 @@ fn a_sheet_and_a_gate_go_with_the_card_they_were_opened_for() {
     fold.borrow_mut().apply(worker::Event::Gone { key: card.key.clone() });
     page.pump_cards(Instant::now());
     assert!(page.card.sheet.is_none(), "no sheet left open for a card that is gone");
+}
+
+/// Car as the OS lists it before its serial, with more removals planned than
+/// a sync makes unasked, then with it; and Gym, another card in that reader
+/// listed before its serial too.
+fn before_and_after_its_serial() -> [CardView; 3] {
+    let many: Vec<String> = (0..60).map(|i| format!("Velvet Static/Harbour Songs/{i:03} - Track.flac")).collect();
+    let with_serial = cards::with(cards::ready("E:", now()), |c| {
+        if let Next::Plan(plan) = &mut c.next {
+            plan.removals = many;
+        }
+    });
+    let car = cards::with(with_serial.clone(), |c| {
+        c.found.volume.serial = None;
+        c.key = worker::key_of(&c.found);
+    });
+    let gym = cards::with(car.clone(), |c| {
+        let facts = cards::facts(c);
+        facts.root = Some((0x0BAD_CAFE_0000_0001, 3, 1));
+        facts.state.as_mut().expect("set up").label = "Gym".into();
+    });
+    [car, with_serial, gym]
+}
+
+/// What the worker tells, folded, and the page's look at it.
+fn told(page: &mut Page, fold: &Rc<RefCell<Fold>>, events: Vec<worker::Event>) {
+    for event in events {
+        fold.borrow_mut().apply(event);
+    }
+    page.pump_cards(Instant::now());
+}
+
+/// A card's tab, its sheet and its gate follow it to the key its serial
+/// brings. The old key is then the next card's that is listed in that
+/// reader before its own: its tab stays in view, and its sheet and its gate
+/// open. They went after the card before it at each look at the fold, to a
+/// key no longer on the row.
+#[test]
+fn what_is_open_follows_its_card_to_its_new_key_and_never_the_next_card_there() {
+    let _en = english();
+    let [car, with_serial, gym] = before_and_after_its_serial();
+    for code in [KeyCode::Char('o'), KeyCode::Enter] {
+        let (mut page, _ends, _inbox, fold) = with_cards(|_| {}, vec![car.clone()]);
+        let open = |page: &Page| {
+            let sheet = page.card.sheet.as_ref().map(|s| s.key.clone());
+            (page.card_open.clone(), sheet.or(page.card.gate.as_ref().map(|g| g.key.clone())))
+        };
+        let on = |key: &str| (Some(key.to_string()), Some(key.to_string()));
+        press(&mut page, code);
+        assert_eq!(open(&page), on(&car.key));
+        let rekeyed = worker::Event::Rekeyed { from: car.key.clone(), to: with_serial.key.clone() };
+        told(&mut page, &fold, vec![rekeyed, worker::Event::Card(Box::new(with_serial.clone()))]);
+        assert_eq!(open(&page), on(&with_serial.key), "its card's still");
+
+        told(&mut page, &fold, vec![worker::Event::Gone { key: with_serial.key.clone() }]);
+        assert_eq!(open(&page), (None, None), "gone with its card");
+        told(&mut page, &fold, vec![worker::Event::Card(Box::new(gym.clone()))]);
+        press(&mut page, code);
+        assert_eq!(open(&page), on(&gym.key));
+        told(&mut page, &fold, Vec::new());
+        assert_eq!(open(&page), on(&gym.key), "the next card's own");
+    }
+}
+
+/// A line of the log told of the card at `key`, in the worker's own words.
+fn line(key: &str, words: &str) -> worker::Event {
+    worker::Event::Log { key: key.into(), item: worker::LogItem::Said(words.into()) }
+}
+
+/// Details' log of the card at `key`, its words.
+fn log_of(page: &Page, key: &str) -> Vec<String> {
+    page.log_for(key).iter().map(|l| l.text.clone()).collect()
+}
+
+/// Details' log is its card's own: the lines told before its serial came go
+/// with it to its new key, the page having taken them by then or not, and
+/// the next card listed under the old key has none of them. The busy line's
+/// word of its read, waiting for the page, is its own still too.
+#[test]
+fn a_cards_log_goes_with_it_to_its_new_key() {
+    let _en = english();
+    let [car, with_serial, gym] = before_and_after_its_serial();
+    let (mut page, _ends, _inbox, fold) = with_cards(|_| {}, vec![car.clone()]);
+    told(&mut page, &fold, vec![line(&car.key, "taken by the page")]);
+    let events = vec![
+        line(&car.key, "not yet taken"),
+        worker::Event::Note(worker::Note::Read { key: car.key.clone() }),
+        worker::Event::Rekeyed { from: car.key.clone(), to: with_serial.key.clone() },
+        worker::Event::Card(Box::new(with_serial.clone())),
+        line(&with_serial.key, "after"),
+    ];
+    told(&mut page, &fold, events);
+    assert_eq!(log_of(&page, &with_serial.key), ["taken by the page", "not yet taken", "after"]);
+    let said = page.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
+    assert!(said.contains("Car music") && said.contains("12 new"), "{said}");
+
+    told(&mut page, &fold, vec![worker::Event::Gone { key: with_serial.key.clone() }]);
+    told(&mut page, &fold, vec![worker::Event::Card(Box::new(gym.clone())), line(&gym.key, "Gym's")]);
+    assert_eq!(page.card_open.as_ref(), Some(&gym.key));
+    assert_eq!(log_of(&page, &gym.key), ["Gym's"]);
+}
+
+/// Nor has it those of a card that left before its serial came, whose key
+/// stayed the reader's path: not while it has that path for a key itself,
+/// nor with its serial. The lines may be the page's by then or wait for one,
+/// and the card's leaving may be told apart or in one with the next one's
+/// coming.
+#[test]
+fn a_cards_log_has_no_line_of_the_one_before_it_in_its_reader() {
+    let _en = english();
+    let [car, _, gym] = before_and_after_its_serial();
+    let gyms = cards::with(gym.clone(), |c| c.found.volume.serial = Some(Serial::Fat(0x0BAD_F00D)));
+    let gyms = cards::with(gyms, |c| c.key = worker::key_of(&c.found));
+    let cars = line(&car.key, "Car's");
+    let gone = worker::Event::Gone { key: car.key.clone() };
+    let (gym_in, gyms_line) = (worker::Event::Card(Box::new(gym.clone())), line(&gym.key, "Gym's"));
+    // What the page hears at each of its looks.
+    let looks = [
+        ("each by itself", vec![vec![cars.clone()], vec![gone.clone()], vec![gym_in.clone()], vec![gyms_line.clone()]]),
+        ("one look at the readers", vec![vec![cars.clone()], vec![gone.clone(), gym_in.clone(), gyms_line.clone()]]),
+        ("the page up after", vec![vec![cars, gone, gym_in, gyms_line]]),
+    ];
+    for (what, looks) in looks {
+        let (mut page, _ends, _inbox, fold) = with_cards(|_| {}, vec![car.clone()]);
+        for events in looks {
+            told(&mut page, &fold, events);
+        }
+        assert_eq!(log_of(&page, &gym.key), ["Gym's"], "{what}");
+        let rekeyed = worker::Event::Rekeyed { from: gym.key.clone(), to: gyms.key.clone() };
+        told(&mut page, &fold, vec![rekeyed, worker::Event::Card(Box::new(gyms.clone()))]);
+        assert_eq!(log_of(&page, &gyms.key), ["Gym's"], "{what}");
+    }
 }
 
 /// The Budget row says the limit saved on this computer for the card's

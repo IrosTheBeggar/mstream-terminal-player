@@ -20,7 +20,12 @@ use crate::device::card::volume::{Bus, Clock, Disk, Fs, Serial, Table, Volume};
 /// The volumes of the test: host folders, each a FAT card at a serial.
 #[derive(Default)]
 pub(crate) struct Shelf {
-    cards: Mutex<Vec<(Found, u32)>>,
+    /// Each card as the OS lists it, its serial, and the folder that is the
+    /// card: the one at its path, but for a card put in another's reader
+    /// ([`Shelf::put_from`]).
+    cards: Mutex<Vec<(Found, u32, PathBuf)>>,
+    /// The looks at the volumes so far ([`Shelf::looked_at`]).
+    looks: std::sync::atomic::AtomicUsize,
     pub(crate) ejected: Mutex<Vec<String>>,
     /// Opening a card breaks the thread that asks (a fault of the worker's).
     breaks: AtomicBool,
@@ -38,26 +43,47 @@ pub(crate) struct Shelf {
 
 impl Shelf {
     pub(crate) fn put(&self, found: Found, serial: u32) {
-        self.cards.lock().unwrap().push((found, serial));
+        let folder = found.volume.path.clone();
+        self.put_from(found, serial, folder);
     }
 
-    fn take(&self, key: &str) {
-        self.cards.lock().unwrap().retain(|(f, _)| key_of(f) != key);
+    /// A card listed at another's path, its files in `folder`: the next one
+    /// in that reader.
+    pub(crate) fn put_from(&self, found: Found, serial: u32, folder: PathBuf) {
+        self.cards.lock().unwrap().push((found, serial, folder));
+    }
+
+    pub(crate) fn take(&self, key: &str) {
+        self.cards.lock().unwrap().retain(|(f, ..)| key_of(f) != key);
     }
 
     /// The card at `key` as the OS lists it now (its free space, say), in
     /// one step: never seen gone between.
-    fn relist(&self, key: &str, change: impl FnOnce(&mut Found)) {
+    pub(crate) fn relist(&self, key: &str, change: impl FnOnce(&mut Found)) {
         let mut cards = self.cards.lock().unwrap();
-        if let Some((found, _)) = cards.iter_mut().find(|(f, _)| key_of(f) == key) {
+        if let Some((found, ..)) = cards.iter_mut().find(|(f, ..)| key_of(f) == key) {
             change(found);
+        }
+    }
+
+    /// Waits until a worker with no job under way has made of the shelf
+    /// what it makes of it as it is now, and told it: the first look at the
+    /// volumes from here on is its look at the readers, and by the second
+    /// (its next, or that of a job the first began) the first is through.
+    pub(crate) fn looked_at(&self) {
+        let (from, t0) = (self.looks.load(Ordering::SeqCst), Instant::now());
+        while self.looks.load(Ordering::SeqCst) < from + 2 {
+            assert!(t0.elapsed() < Duration::from_secs(30), "waited for two looks at the volumes");
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 }
 
 impl Volumes for Shelf {
     fn find(&self) -> io::Result<Vec<Found>> {
-        Ok(self.cards.lock().unwrap().iter().map(|(f, _)| f.clone()).collect())
+        let cards = self.cards.lock().unwrap();
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        Ok(cards.iter().map(|(f, ..)| f.clone()).collect())
     }
 
     fn open(&self, found: &Found) -> Option<Box<dyn CardWrite>> {
@@ -66,14 +92,15 @@ impl Volumes for Shelf {
         if refused.is_ok() {
             return None;
         }
-        self.opened.fetch_add(1, Ordering::SeqCst);
         if let Some(serial) = self.comes.lock().unwrap().take() {
             self.relist(&key_of(found), |f| f.volume.serial = Some(serial));
         }
         let cards = self.cards.lock().unwrap();
-        let (_, serial) = cards.iter().find(|(f, _)| key_of(f) == key_of(found))?;
-        let card = || Box::new(FatSim::new(&found.volume.path, *serial)) as Box<dyn CardWrite>;
-        found.accepted().then(card)
+        let (_, serial, folder) = cards.iter().find(|(f, ..)| key_of(f) == key_of(found))?;
+        let card = || Box::new(FatSim::new(folder, *serial)) as Box<dyn CardWrite>;
+        let card = found.accepted().then(card)?;
+        self.opened.fetch_add(1, Ordering::SeqCst);
+        Some(card)
     }
 
     fn eject(&self, found: &Found) -> Result<(), String> {
@@ -268,7 +295,7 @@ fn second_card(rig: &mut Rig, name: &str) -> (String, Scratch) {
 }
 
 /// A set-up card named Gym (another id) in the folder `root`, at `serial`.
-fn gym_at(root: &std::path::Path, serial: u32) {
+pub(crate) fn gym_at(root: &std::path::Path, serial: u32) {
     let second = FatSim::new(root, serial);
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test/fixtures");
     let golden = fixtures.join("card/golden/device.txt");
@@ -285,11 +312,8 @@ fn handle_until(worker: &mut Worker, inbox: &Receiver<In>, what: &str, done: imp
     let t0 = Instant::now();
     while !done(worker) {
         assert!(t0.elapsed() < Duration::from_secs(30), "waited for {what}");
-        match inbox.recv_timeout(Duration::from_millis(20)) {
-            Ok(In::Cmd(cmd)) => worker.cmd(cmd),
-            Ok(In::Job(key, job)) => worker.done(&key, job),
-            Ok(In::RunEvent(key, event)) => worker.progress(&key, event),
-            Err(_) => {}
+        if let Ok(message) = inbox.recv_timeout(Duration::from_millis(20)) {
+            worker.hear(message);
         }
     }
 }
@@ -503,18 +527,7 @@ fn the_waveforms_counts_are_told_every_so_often_and_their_phase_at_once() {
     let key = key_of(&found);
     let mut view = CardView::new(found);
     view.run = Some(Run { phase: Phase::Index, ..Run::default() });
-    worker.slots.push(Slot {
-        view,
-        look_again: false,
-        reopen: false,
-        unopened: 0,
-        synced_with: None,
-        told: None,
-        retry: None,
-        tries: 0,
-        copies: Vec::new(),
-        deferred: Vec::new(),
-    });
+    worker.slots.push(Slot::new(view));
     for done in 0..=1000 {
         worker.progress(&key, RunEvent::Waves { done, of: 1000 });
     }
@@ -922,29 +935,47 @@ fn running_at(scratch: &Scratch, phase: Phase) -> (Worker, Arc<Shelf>, String, A
     let _sim = card(scratch);
     let found = volume_at(&scratch.0.join("card"), Fs::Fat32, SERIAL);
     let key = key_of(&found);
+    let (worker, _inbox, shelf, stop) = running_as_listed(found, phase);
+    (worker, shelf, key, stop)
+}
+
+/// [`running_at`] for a set-up card as the OS lists it, with the worker's
+/// inbox: its jobs' answers.
+fn running_as_listed(
+    found: Found,
+    phase: Phase,
+) -> (Worker, Receiver<In>, Arc<Shelf>, Arc<AtomicBool>) {
     let shelf = Arc::new(Shelf::default());
     shelf.put(found.clone(), SERIAL);
-    let (me, _inbox) = channel();
+    let (me, inbox) = channel();
     let (out, _events) = channel();
     let setup = Setup { volumes: shelf.clone(), home: Arc::new(Here::default()), every: EVERY };
     let mut worker = Worker::new(setup, me, out);
     let mut view = CardView::new(found);
     view.run = Some(Run { phase, ..Run::default() });
-    worker.slots.push(Slot {
-        view,
-        look_again: false,
-        reopen: false,
-        unopened: 0,
-        synced_with: None,
-        told: None,
-        retry: None,
-        tries: 0,
-        copies: Vec::new(),
-        deferred: Vec::new(),
-    });
+    worker.slots.push(Slot::new(view));
     let stop = Arc::new(AtomicBool::new(false));
-    worker.running = Some(Running { key: key.clone(), stop: stop.clone() });
-    (worker, shelf, key, stop)
+    worker.running = Some(Running { key: worker.slots[0].key.clone(), stop: stop.clone() });
+    (worker, inbox, shelf, stop)
+}
+
+/// What a run whose card was pulled comes back with.
+fn pulled_run() -> JobDone {
+    let synced = sync::Synced {
+        summary: None,
+        end: sync::End::Halted(sync::Halt::Card(Stop::Pulled)),
+        notes: Vec::new(),
+        plays: None,
+        peers: Vec::new(),
+        resume_at: None,
+    };
+    JobDone::Synced(Box::new(Finished {
+        synced: Some(synced),
+        why: None,
+        by_library: Vec::new(),
+        removal_libs: Vec::new(),
+        stopped: false,
+    }))
 }
 
 /// A run's next write may be half an hour off while it asks for its waveforms,
@@ -1006,20 +1037,10 @@ fn a_card_taken_out_in_its_sync_keeps_its_tab_marked_out() {
     let mut worker = Worker::new(setup, me, out);
     let mut view = CardView::new(found);
     view.run = Some(Run { phase: Phase::Copying, files: 4812, done_files: 1204, ..Run::default() });
-    let slot = Slot {
-        view,
-        look_again: false,
-        reopen: false,
-        unopened: 0,
-        synced_with: None,
-        told: None,
-        retry: None,
-        tries: 0,
-        copies: Vec::new(),
-        deferred: Vec::new(),
-    };
+    let slot = Slot::new(view);
     worker.slots.push(slot);
-    worker.running = Some(Running { key: key.clone(), stop: Arc::new(AtomicBool::new(false)) });
+    let stop = Arc::new(AtomicBool::new(false));
+    worker.running = Some(Running { key: worker.slots[0].key.clone(), stop });
     shelf.take(&key);
     worker.watch();
     assert!(worker.slots[0].view.out, "kept, marked out");
@@ -1065,18 +1086,7 @@ fn a_sync_takes_the_server_its_settings_chose_and_leaves_out_the_peers_left_out(
     let mut view = CardView::new(found);
     view.read = Read::Read(Box::new(facts));
     view.gate = Some(vec![Gate::Proxy { peer: 4 }, Gate::Proxy { peer: 5 }]);
-    worker.slots.push(Slot {
-        view,
-        look_again: false,
-        reopen: false,
-        unopened: 0,
-        synced_with: None,
-        told: None,
-        retry: None,
-        tries: 0,
-        copies: Vec::new(),
-        deferred: Vec::new(),
-    });
+    worker.slots.push(Slot::new(view));
     assert_eq!(worker.answers_for(&key, Allow::default()), Allow::default());
     // The proxy gate's no: kept on this computer, that gate put away.
     worker.cmd(Cmd::LeaveOut { key: key.clone(), peer: 4 });
@@ -1464,19 +1474,9 @@ fn another_card_in_the_reader_of_one_taken_out_mid_sync_is_its_own_subject() {
     let mut worker = Worker::new(setup, me, out);
     let mut view = CardView::new(found_x);
     view.run = Some(Run { phase: Phase::Copying, files: 9, done_files: 4, ..Run::default() });
-    worker.slots.push(Slot {
-        view,
-        look_again: false,
-        reopen: false,
-        unopened: 0,
-        synced_with: None,
-        told: None,
-        retry: None,
-        tries: 0,
-        copies: Vec::new(),
-        deferred: Vec::new(),
-    });
-    worker.running = Some(Running { key: x.clone(), stop: Arc::new(AtomicBool::new(false)) });
+    worker.slots.push(Slot::new(view));
+    let stop = Arc::new(AtomicBool::new(false));
+    worker.running = Some(Running { key: worker.slots[0].key.clone(), stop });
 
     // Taken out mid-sync, then Gym put in that reader.
     shelf.take(&x);
@@ -1512,22 +1512,7 @@ fn another_card_in_the_reader_of_one_taken_out_mid_sync_is_its_own_subject() {
     for cmd in asks(&want) {
         worker.cmd(cmd);
     }
-    let pulled = sync::Synced {
-        summary: None,
-        end: sync::End::Halted(sync::Halt::Card(Stop::Pulled)),
-        notes: Vec::new(),
-        plays: None,
-        peers: Vec::new(),
-        resume_at: None,
-    };
-    let finished = Finished {
-        synced: Some(pulled),
-        why: None,
-        by_library: Vec::new(),
-        removal_libs: Vec::new(),
-        stopped: false,
-    };
-    worker.done(&x, JobDone::Synced(Box::new(finished)));
+    worker.done(&x, pulled_run());
     for cmd in asks(&want) {
         worker.cmd(cmd);
     }
@@ -1827,6 +1812,225 @@ fn a_sync_whose_cards_serial_comes_as_it_opens_it_runs() {
     let ended = &rig.card(&with_serial).ended;
     assert!(matches!(ended, Some(Ended::Done { .. })), "{ended:?}");
     assert!(rig.shelf.comes.lock().unwrap().is_none(), "the serial came at the opening");
+}
+
+/// The OS lists the serial of the card at `path_key`: the key the card has
+/// once the worker has given it the one with it.
+fn serial_comes(rig: &mut Rig, path_key: &str, serial: &Option<Serial>) -> String {
+    rig.shelf.relist(path_key, |f| f.volume.serial = serial.clone());
+    let with_serial = format!("{path_key}#{}", serial.as_ref().expect("a serial"));
+    rig.until("its key with the serial", |f| f.cards.iter().any(|c| c.key == with_serial));
+    with_serial
+}
+
+/// The card at `key` is `name`'s, read, its server asked, and at rest.
+fn read_as(f: &Fold, key: &str, name: &str) -> bool {
+    let its = |c: &CardView| c.name().as_deref() == Some(name) && planned(c).is_some();
+    f.cards.iter().any(|c| c.key == key && its(c) && c.busy.is_none())
+}
+
+/// Syncs the card at `key`, its server held by the test: the run has its
+/// card open, and is under way until the server is let go.
+fn sync_held(rig: &mut Rig, key: &str) {
+    let (shelf, before) = (rig.shelf.clone(), rig.shelf.opened.load(Ordering::SeqCst));
+    rig.send(Cmd::Sync { key: key.to_string(), allow: Box::default() });
+    rig.until("the sync under way", |f| {
+        let opened = shelf.opened.load(Ordering::SeqCst) > before;
+        opened && f.cards.iter().any(|c| c.key == key && c.syncing())
+    });
+}
+
+/// Gym, another card (its serial, its id), put in the reader Car was in and
+/// listed there before its serial: its key is the one Car had at first. Its
+/// serial, and its folder's scratch (kept while it lives).
+fn gym_put_in(shelf: &Shelf, cars: &Scratch) -> (Option<Serial>, Scratch) {
+    let other = Scratch::new("worker-rekey-gym");
+    let folder = other.0.join("card");
+    gym_at(&folder, SERIAL + 1);
+    let mut found = volume_at(&cars.0.join("card"), Fs::Fat32, SERIAL + 1);
+    let serial = found.volume.serial.take();
+    shelf.put_from(found, SERIAL + 1, folder);
+    (serial, other)
+}
+
+/// A reader's path is the key of whichever card is listed there with no
+/// serial: one whose serial came has given it up. Put back and listed
+/// before its serial again, or listed once more without it, it is read and
+/// synced by its path, and given its key with the serial when that comes.
+/// What its look answered followed the first key to a card that was gone:
+/// it stayed "reading" until it was taken out, and a Sync waited for ever.
+#[test]
+fn a_card_listed_before_its_serial_a_second_time_is_read_again() {
+    let scratch = Scratch::new("worker-rekey-back");
+    let (mut rig, path_key, serial, _fake) = unserialled(&scratch);
+    let with_serial = serial_comes(&mut rig, &path_key, &serial);
+    let mut back = rig.card(&with_serial).found.clone();
+    rig.shelf.take(&with_serial);
+    rig.until("taken out", |f| f.cards.is_empty());
+    back.volume.serial = None;
+    rig.shelf.put(back, SERIAL);
+    rig.until("put back, and read by its path", |f| read_as(f, &path_key, "Car"));
+    assert_eq!(rig.fold.key_now(&path_key), path_key, "its own key, while it has no serial");
+    rig.send(Cmd::Sync { key: path_key.clone(), allow: Box::default() });
+    rig.until("synced by its path", |f| {
+        f.cards.iter().any(|c| c.key == path_key && matches!(c.ended, Some(Ended::Done { .. })))
+    });
+
+    // The listing loses the serial, the card in its reader all along.
+    let with_serial = serial_comes(&mut rig, &path_key, &serial);
+    rig.shelf.relist(&with_serial, |f| f.volume.serial = None);
+    rig.until("read by its path once more", |f| read_as(f, &path_key, "Car"));
+    serial_comes(&mut rig, &path_key, &serial);
+    assert_eq!(rig.fold.cards.len(), 1, "one card, never two tabs");
+}
+
+/// Another card in that reader, listed before its serial as the one before
+/// it was, is its own: read by its path, then given the key with its own
+/// serial; and a press sent as that comes reaches it, never the card taken
+/// out.
+#[test]
+fn another_card_listed_where_one_got_its_serial_late_is_its_own() {
+    let scratch = Scratch::new("worker-rekey-next");
+    let (mut rig, path_key, serial, _fake) = unserialled(&scratch);
+    let car = serial_comes(&mut rig, &path_key, &serial);
+    rig.shelf.take(&car);
+    rig.until("Car taken out", |f| f.cards.is_empty());
+    let (serial, _other) = gym_put_in(&rig.shelf, &scratch);
+    rig.until("Gym read", |f| read_as(f, &path_key, "Gym"));
+    let gym = serial_comes(&mut rig, &path_key, &serial);
+    assert_eq!(rig.fold.key_now(&path_key), gym, "what held the path's key is Gym's now");
+    rig.send(Cmd::Sync { key: path_key, allow: Box::default() });
+    rig.until("Gym's sync done", |f| {
+        f.cards.iter().any(|c| c.key == gym && matches!(c.ended, Some(Ended::Done { .. })))
+    });
+    assert_eq!(rig.fold.cards.len(), 1);
+}
+
+/// Clause 53 for cards listed before their serials: one pulled during its
+/// sync keeps its tab, marked out, with what was read off it, and the next
+/// in that reader has a tab of its own. The second's facts landed on the
+/// first's tab, and the second stayed "reading".
+#[test]
+fn a_card_put_in_where_one_was_pulled_mid_sync_is_read_as_its_own() {
+    let scratch = Scratch::new("worker-rekey-pulled");
+    let (mut rig, path_key, serial, fake) = unserialled(&scratch);
+    rig.until("at rest", |f| read_as(f, &path_key, "Car"));
+    // The server answers nothing while its library is held here.
+    let held = fake.lock().unwrap();
+    sync_held(&mut rig, &path_key);
+    let car = serial_comes(&mut rig, &path_key, &serial);
+    rig.shelf.take(&car);
+    rig.until("Car marked out", |f| f.cards.iter().any(|c| c.key == car && c.out));
+    let (_serial, _other) = gym_put_in(&rig.shelf, &scratch);
+    let gyms = path_key.clone();
+    let read = |f: &Fold| f.cards.iter().find(|c| c.key == gyms).is_some_and(|c| c.facts().is_some());
+    rig.until("Gym read", read);
+    assert_eq!(rig.card(&path_key).name().as_deref(), Some("Gym"));
+    drop(held);
+    rig.until("Car's run ended, and Gym's server asked", |f| {
+        // Nothing of Car's run is ever told of Gym.
+        let gym = f.cards.iter().find(|c| c.key == path_key).expect("Gym's tab");
+        assert!(gym.run.is_none() && gym.ended.is_none() && !gym.out, "{gym:#?}");
+        read_as(f, &path_key, "Gym") && f.cards.iter().any(|c| c.key == car && c.run.is_none())
+    });
+    let car = rig.card(&car);
+    assert!(car.out && matches!(car.ended, Some(Ended::Out { .. })), "{:?}", car.ended);
+    assert_eq!(car.name().as_deref(), Some("Car"), "what was read off it");
+}
+
+/// What a job read of a card is never the next card's at its key, neither
+/// having a serial: Car pulled while it was read, the OS may take its time
+/// to fail that read. It came after Gym's own and left Gym "can't be read"
+/// until it was looked at again. What a job did, here Car's settings
+/// written, has the card there read once more: it may be Car put back.
+#[test]
+fn what_was_read_of_a_card_taken_out_is_not_the_next_cards() {
+    let scratch = Scratch::new("worker-rekey-late");
+    drop(card(&scratch));
+    let mut found = volume_at(&scratch.0.join("card"), Fs::Fat32, SERIAL);
+    found.volume.serial = None;
+    let path_key = key_of(&found);
+    let (mut worker, inbox, shelf, _stop) = running_as_listed(found, Phase::Copying);
+    (worker.running, worker.slots[0].view.run) = (None, None);
+    let cars = worker.slots[0].key.clone();
+    shelf.take(&path_key);
+    worker.watch();
+    assert!(worker.slots.is_empty(), "Car taken out");
+    let (_serial, _other) = gym_put_in(&shelf, &scratch);
+    worker.watch();
+    let read = |w: &Worker| view_of(w, &path_key).is_some_and(|v| v.facts().is_some() && v.busy.is_none());
+    handle_until(&mut worker, &inbox, "Gym read", read);
+    let (failed, refused) = (Err("the card was pulled".into()), Next::Refused("Car's".into()));
+    for late in [JobDone::Read(failed), JobDone::Unopened, JobDone::Looked(refused)] {
+        worker.hear(In::Job(cars.clone(), late));
+        let gym = view_of(&worker, &path_key).expect("Gym's tab");
+        assert_eq!((gym.name().as_deref(), gym.busy), (Some("Gym"), None), "{:?}", gym.read);
+        assert_eq!((gym.next, worker.slots[0].reopen), (Next::Unasked, false));
+    }
+    worker.hear(In::Job(cars, JobDone::Applied(Ok(true))));
+    assert_eq!(view_of(&worker, &path_key).unwrap().busy, Some(Job::Look));
+}
+
+/// A command that waits for its card's sync is that card's, whatever key it
+/// came under. An Eject asked of Car before its serial came goes to Car as
+/// the sync ends; and with Car pulled by then, and Gym in that reader under
+/// the key Car had, it ejects nothing.
+#[test]
+fn a_command_put_off_is_its_cards_though_another_has_the_key_it_came_under() {
+    for pulled in [false, true] {
+        let scratch = Scratch::new("worker-rekey-put-off");
+        drop(card(&scratch));
+        let mut found = volume_at(&scratch.0.join("card"), Fs::Fat32, SERIAL);
+        let car = key_of(&found);
+        let serial = found.volume.serial.take();
+        let path_key = key_of(&found);
+        let (mut worker, inbox, shelf, _stop) = running_as_listed(found, Phase::Copying);
+        worker.cmd(Cmd::Eject { key: path_key.clone() });
+        assert!(view_of(&worker, &path_key).is_some_and(|v| v.busy.is_none()), "put off");
+        shelf.relist(&path_key, |f| f.volume.serial = serial.clone());
+        worker.watch();
+        assert!(view_of(&worker, &car).is_some_and(|v| v.syncing()), "its key with the serial");
+        if !pulled {
+            worker.done(&car, pulled_run());
+            assert_eq!(view_of(&worker, &car).unwrap().busy, Some(Job::Eject), "Car's, its sync over");
+            continue;
+        }
+        shelf.take(&car);
+        worker.watch();
+        let (_serial, _other) = gym_put_in(&shelf, &scratch);
+        worker.watch();
+        handle_until(&mut worker, &inbox, "Gym read", |w| {
+            view_of(w, &path_key).is_some_and(|v| v.facts().is_some() && v.busy.is_none())
+        });
+        worker.done(&car, pulled_run());
+        assert_eq!(view_of(&worker, &path_key).unwrap().busy, None, "nothing asked of Gym");
+        assert!(view_of(&worker, &car).is_some_and(|v| v.out && v.busy.is_none()), "Car is out");
+    }
+}
+
+/// A card given up during its sync and put back waits for that run, which
+/// may still hold it, and is read once it ends: under the key the card has
+/// by then, whether its serial came meanwhile or not.
+#[test]
+fn a_card_given_up_and_put_back_is_read_once_its_old_run_ends() {
+    for late in [false, true] {
+        let scratch = Scratch::new("worker-given-up");
+        let (mut rig, path_key, serial, fake) = unserialled(&scratch);
+        let key = if late { path_key.clone() } else { serial_comes(&mut rig, &path_key, &serial) };
+        rig.until("at rest", |f| read_as(f, &key, "Car"));
+        let held = fake.lock().unwrap();
+        sync_held(&mut rig, &key);
+        let back = rig.card(&key).found.clone();
+        rig.shelf.take(&key);
+        rig.until("marked out", |f| f.cards.iter().any(|c| c.key == key && c.out));
+        rig.send(Cmd::GiveUp { key: key.clone() });
+        rig.until("given up", |f| f.cards.is_empty());
+        rig.shelf.put(back, SERIAL);
+        rig.until("listed again", |f| f.cards.iter().any(|c| c.key == key && c.read == Read::Reading));
+        let key = if late { serial_comes(&mut rig, &path_key, &serial) } else { key };
+        drop(held);
+        rig.until("read, the old run over", |f| read_as(f, &key, "Car"));
+    }
 }
 
 /// A slot keyed by its path alone is re-keyed only while the card with
