@@ -2002,13 +2002,55 @@ fn client_for(reach: &crate::tui::app::Reach) -> Option<Arc<Client>> {
 /// the same as any other answer about somewhere the user no longer is.
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_read(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) {
-    thread::Builder::new()
-        .name("mstream-api-read".into())
-        .spawn(move || {
-            let event = answer(client.as_deref(), cmd);
-            let _ = events.send(event);
-        })
-        .ok();
+    thread::Builder::new().name("mstream-api-read".into()).spawn(read_job(client, events, cmd)).ok();
+}
+
+/// What a read's thread does. A search's job let go before it has answered,
+/// the thread refused or unwound, answers as failed ([`OwedSearch`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_job(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) -> impl FnOnce() + Send + 'static {
+    let owed = match &cmd {
+        ApiCmd::Search { query, generation } => {
+            Some(OwedSearch { events: events.clone(), query: query.clone(), generation: *generation, answered: false })
+        }
+        _ => None,
+    };
+    move || {
+        let event = answer(client.as_deref(), cmd);
+        if let Some(owed) = owed {
+            owed.answered();
+        }
+        let _ = events.send(event);
+    }
+}
+
+/// The answer a search is owed. The App waits for it however long it takes,
+/// and while it does, asking for the same words again asks nothing: a search
+/// whose answer was lost would be waited for until other words were typed.
+#[cfg(not(target_arch = "wasm32"))]
+struct OwedSearch {
+    events: Sender<Event>,
+    query: String,
+    generation: u64,
+    answered: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OwedSearch {
+    fn answered(mut self) {
+        self.answered = true;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for OwedSearch {
+    fn drop(&mut self) {
+        if !self.answered {
+            let why = "the search was lost before it was answered".to_string();
+            let lost = Event::SearchFailed { query: std::mem::take(&mut self.query), generation: self.generation, why };
+            let _ = self.events.send(lost);
+        }
+    }
 }
 
 /// How many small covers one server is asked for at once. The wall claims
@@ -4966,6 +5008,43 @@ mod tests {
         let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 4);
         assert!(matches!(shaped, Event::SearchFailed { generation: 4, .. }), "{shaped:?}");
         assert!(matches!(search_event(Event::Unauthorized, "moon".into(), 4), Event::Unauthorized));
+    }
+
+    /// A search whose thread never runs, or dies on the way, fails like any
+    /// other: the job goes unrun, and that alone answers for it. Nothing did,
+    /// so the room said "searching…" for good, and Enter on the same words,
+    /// which are out already, asked nothing. One that answers does so once,
+    /// and a read that is no search owes nothing.
+    #[test]
+    fn a_search_whose_thread_is_lost_fails_and_can_be_asked_again() {
+        use crate::tui::app::{Action, App, Effect, SearchPhase};
+        let mut app = App::new(Some("http://host:3000".into()), Some("tok".into()), None);
+        app.connected = true;
+        let ask = |app: &mut App| {
+            app.handle_action(Action::StartSearch);
+            if app.query.is_empty() {
+                for c in "moon".chars() {
+                    app.handle_action(Action::Input(c));
+                }
+            }
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.handle_action(Action::Submit)) else { panic!("one ask") };
+            cmd
+        };
+        let (events, heard) = std::sync::mpsc::channel();
+        let cmd = ask(&mut app);
+        // What a spawn refused does with its closure, and a panic with the
+        // one it unwinds.
+        drop(read_job(None, events.clone(), cmd));
+        let lost = heard.try_recv().expect("an answer, though no thread ran");
+        assert!(matches!(&lost, Event::SearchFailed { query, .. } if query == "moon"), "{lost:?}");
+        app.apply_event(lost);
+        assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+        let again = ask(&mut app);
+        read_job(None, events.clone(), again)();
+        assert!(matches!(heard.try_recv(), Ok(Event::SearchFailed { why, .. }) if why == "not connected to a server"));
+        assert!(heard.try_recv().is_err(), "once");
+        drop(read_job(None, events, ApiCmd::Browse("music".into())));
+        assert!(heard.try_recv().is_err(), "a folder's is not a search's");
     }
 
     #[test]
