@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{Event as TermEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::*;
 use crate::api::types::{Album, DirListing, FileEntry, FileMetadata, GenreSource, MoodFilter, Track, TrackMetadata};
@@ -15,13 +15,14 @@ use crate::config::{Config, ServerEntry};
 use crate::gui::browse::egui_view::Geom;
 use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, LISTS, artists, frame_gui, genres, land, list_gui, listed, openers_gui, relaxed, songs};
 use crate::gui::moods::MoodAct;
+use crate::gui::search::tests as searches;
 use crate::gui::window::panel::Cells;
 use crate::gui::{
     ALBUMS_NAV, ARTISTS_NAV, FILES_NAV, GENRES_NAV, LAST_PLAYED_NAV, List, NAV as ROOMS, RATED_NAV, RECENT_NAV, RowVerb, SEARCH_NAV, SETTINGS_NAV,
     SONIC_NAV, Screen, demo_now, moods, render, ytdl_here,
 };
-use crate::tui::app::{App, Capture, Entry, Focus, SonicSide, Tab};
-use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
+use crate::tui::app::{App, Capture, Effect, Entry, Focus, SearchPhase, SonicSide, Tab};
+use crate::tui::worker::{ApiCmd, Event as News, LibraryData, LibraryNode};
 
 /// Every part but the Library's frame and its room, whose own tests take
 /// them all (`middle::tests::FRAME`), and the scrim and the modal layer,
@@ -2057,7 +2058,7 @@ fn every_language_lays_the_frame_out_inside_its_parts_at_every_size() {
     }
 }
 
-// ── The rooms drawn by egui: Files, the list rooms, the walls and albums ───
+// ── The rooms drawn by egui: Files, the lists, the walls, albums, Search ───
 
 /// The room in cells inside the egui frame, as a peer's is drawn: the
 /// oracle a room's face is held to, control for control.
@@ -2129,7 +2130,7 @@ fn row_verb(j: usize, index: usize) -> Act {
 }
 
 /// Whether `act` is one that a press on a control of a room egui draws
-/// works, Files', a list room's, a wall's or an album's page's.
+/// works, Files', a list room's, a wall's, an album's page's or Search's.
 fn the_rooms(act: &Act) -> bool {
     matches!(
         act,
@@ -2139,9 +2140,12 @@ fn the_rooms(act: &Act) -> bool {
             | Act::BarPlay
             | Act::BarQueueAll
             | Act::BarShuffle
-            | Act::PaneRow(List::Files | List::Library | List::AlbumTracks, ..)
-            | Act::More(Tab::Files | Tab::Library, _)
-            | Act::ScrollTo(List::Files | List::Library | List::AlbumTracks, _)
+            | Act::PaneRow(List::Files | List::Library | List::AlbumTracks | List::Search, ..)
+            | Act::More(Tab::Files | Tab::Library | Tab::Search, _)
+            | Act::ScrollTo(List::Files | List::Library | List::AlbumTracks | List::Search, _)
+            | Act::EditQuery
+            | Act::Chip(_)
+            | Act::SearchBack
             | Act::Yt(_)
             | Act::Mood(_)
             | Act::LibBack
@@ -2159,8 +2163,8 @@ fn the_rooms(act: &Act) -> bool {
 /// wall's card by its place on the page.
 fn entry_of(act: &Act) -> Option<usize> {
     match act {
-        Act::PaneRow(List::Files | List::Library | List::AlbumTracks, index, _)
-        | Act::More(Tab::Files | Tab::Library, index)
+        Act::PaneRow(List::Files | List::Library | List::AlbumTracks | List::Search, index, _)
+        | Act::More(Tab::Files | Tab::Library | Tab::Search, index)
         | Act::AlbCell(index) => Some(*index),
         _ => None,
     }
@@ -2169,7 +2173,7 @@ fn entry_of(act: &Act) -> Option<usize> {
 /// The entries whose rows, or cards, `acts` open.
 fn rows_in(acts: &[Act]) -> BTreeSet<usize> {
     let opens = |act: &Act| match act {
-        Act::PaneRow(List::Files | List::Library | List::AlbumTracks, index, RowVerb::Open) | Act::AlbCell(index) => Some(*index),
+        Act::PaneRow(List::Files | List::Library | List::AlbumTracks | List::Search, index, RowVerb::Open) | Act::AlbCell(index) => Some(*index),
         _ => None,
     };
     acts.iter().filter_map(opens).collect()
@@ -2237,10 +2241,12 @@ fn same_controls(what: &str, state: &dyn Fn() -> Gui, pointer: Option<usize>) {
     assert!(window.is_none_or(|(first, _)| first == 0), "{what}: the list from its top: {window:?}");
     let inside = |rect: &Rect| room.intersection(*rect) == *rect;
     let offers = |gui: &Gui| -> Vec<Act> { gui.chrome.spots.iter().filter(|(rect, _)| inside(rect)).map(|(_, act)| act.clone()).collect() };
-    // The entry of the first row: the second where the list's `..` is hidden.
-    let top = rows_in(&offers(&gui)).first().copied().unwrap_or(0);
+    // The row an entry stands on: not its place in the pane where the list's
+    // `..` is hidden, nor where a class of Search's switched off is.
+    let listed: Vec<usize> = rows_in(&offers(&gui)).into_iter().collect();
+    let row_of = |index: usize| listed.iter().position(|entry| *entry == index).expect("a row on view");
     if let Some(index) = pointer {
-        let at = on_room_row(&gui, index - top);
+        let at = on_room_row(&gui, row_of(index));
         gui.ui.pointer = Some(stage.cells.under(at));
         for _ in 0..2 {
             stage.turn(&mut gui, vec![egui::Event::PointerMoved(at)]);
@@ -2280,7 +2286,7 @@ fn same_controls(what: &str, state: &dyn Fn() -> Gui, pointer: Option<usize>) {
     let controls = stage.pass(&gui, Vec::new()).spots;
     let off_the_rows = controls.iter().filter(|(rect, act)| part.contains_rect(*rect) && entry_of(act).is_none());
     let rows_own = controls.iter().filter(|(_, act)| !rows_in(std::slice::from_ref(act)).is_empty());
-    let on_its_row = |act: &Act| on_room_row(&gui, entry_of(act).expect("a row's") - top);
+    let on_its_row = |act: &Act| on_room_row(&gui, row_of(entry_of(act).expect("a row's")));
     let presses = off_the_rows.map(|(rect, act)| (rect.center(), act)).chain(rows_own.map(|(_, act)| (on_its_row(act), act)));
     for (at, act) in presses {
         let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(at)]);
@@ -2288,7 +2294,7 @@ fn same_controls(what: &str, state: &dyn Fn() -> Gui, pointer: Option<usize>) {
         assert_eq!(heard.presses, [(at, Some(act.clone()))], "{what}: a press on {act:?}");
     }
     for index in both {
-        let at = on_room_row(&gui, index - top);
+        let at = on_room_row(&gui, row_of(index));
         let (_, contexts, _) = stage.press(&mut gui, at, right);
         let sheet = cells.ui.hit_context(row(index));
         assert_eq!(contexts, [(at, sheet.clone())], "{what}: a right press on row {index}");
@@ -2755,6 +2761,537 @@ fn the_walls_and_album_pages_controls_are_the_cells_controls_state_by_state() {
     }
 }
 
+/// "moon" searched on the session's own server, so many hits of each class
+/// landed in the menu's order, both of the room's hands down, the frame and
+/// its room egui's.
+fn search_gui(counts: [usize; 5]) -> Gui {
+    let mut gui = searches::landed(counts);
+    searches::key(&mut gui, KeyCode::Esc);
+    gui.chrome.forced = Some(FRAME);
+    gui
+}
+
+/// [`search_gui`] inside the class at the menu's row `class`, or inside what
+/// `then` opens from there.
+fn search_drill(class: usize, then: fn(&mut Gui)) -> Gui {
+    let mut gui = search_gui([2, 3, 30, 2, 2]);
+    searches::open(&mut gui, class);
+    then(&mut gui);
+    gui
+}
+
+/// The first artist of the hits opened, his three albums landed.
+fn his_albums(gui: &mut Gui) {
+    searches::open(gui, 1);
+    let rows = [("Cassini", 2019), ("Huygens", 2021), ("Titan", 2022)].map(|(name, year)| searches::album_row(name, &["Artist 00"], Some(year)));
+    searches::land_drill(gui, searches::albums_of(serde_json::json!(rows)));
+}
+
+/// The album on the first row under `..` opened, its four songs landed.
+fn its_songs(gui: &mut Gui) {
+    searches::open(gui, 1);
+    let rows: Vec<_> = (1..=4).map(|i| searches::song_row(&format!("Song {i}"), "Vela", None, Some(i))).collect();
+    searches::land_drill(gui, searches::songs_of(rows.into()));
+}
+
+/// Search drawn by egui offers the controls the cells' offers, state by state,
+/// and each does what the cells' does there ([`same_controls`]): before any
+/// search, the box open and shut; one out, one that failed and one that found
+/// nothing; the class menu, with one of its classes under the pointer, under
+/// the keyboard's cursor, and with classes switched off at its top, in its
+/// middle and altogether; the chips' hand up; the next search being typed over
+/// the last one's rows; a pick armed, its banner over the room; inside each
+/// class, the pointer on a hit, on the way out and on the cursor's own, and a
+/// class longer than the room; an artist on his way, come, come with nothing
+/// and not come, an album of his and one out of the hits; and with no session,
+/// whatever was left. Guards a chip, a way back or a box that only the cells
+/// have, and a class that opens the one hidden over it.
+#[test]
+fn searchs_controls_are_the_cells_controls_state_by_state() {
+    let _en = crate::setup::tests::in_locale("en");
+    let menu = || search_gui([2, 3, 30, 2, 2]);
+    let off = |classes: &[usize]| {
+        let mut gui = menu();
+        for class in classes {
+            gui.act(Act::Chip(*class));
+        }
+        gui
+    };
+    let asked_nothing = || {
+        let mut gui = searches::stage();
+        gui.chrome.forced = Some(FRAME);
+        gui.act(Act::Nav(SEARCH_NAV));
+        gui
+    };
+    let typing = |mut gui: Gui, words: &str| {
+        searches::type_search(&mut gui, words);
+        gui
+    };
+    let out = || {
+        let mut gui = typing(menu(), "light");
+        searches::key(&mut gui, KeyCode::Enter);
+        gui
+    };
+    let failed = || {
+        let mut gui = out();
+        let generation = gui.app.session_gen();
+        gui.app.apply_event(News::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+        gui
+    };
+    let pressed = |mut gui: Gui, keys: &[KeyCode]| {
+        for code in keys {
+            searches::key(&mut gui, *code);
+        }
+        gui
+    };
+    let picking = |mut gui: Gui| {
+        gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+        gui
+    };
+    let away = |mut gui: Gui, connecting: bool| {
+        (gui.app.connected, gui.app.connecting) = (false, connecting);
+        gui
+    };
+    let none_saved = || {
+        let mut gui = away(menu(), false);
+        gui.app.session.server.clear();
+        gui.app.session.server_id.clear();
+        gui
+    };
+    let nobody = |gui: &mut Gui| {
+        searches::open(gui, 1);
+        searches::land_drill(gui, searches::albums_of(serde_json::json!([])));
+    };
+    let lost = |gui: &mut Gui| {
+        searches::open(gui, 1);
+        gui.app.apply_event(News::Error("server error 500".into()));
+    };
+    // What stands, the Gui it stands in, and the pane's entry the pointer is
+    // on.
+    type State<'a> = (&'static str, &'a dyn Fn() -> Gui, Option<usize>);
+    let states: [State; 35] = [
+        ("nothing asked, the box open", &asked_nothing, None),
+        ("nothing asked, the box shut", &|| pressed(asked_nothing(), &[KeyCode::Esc]), None),
+        ("a search out", &out, None),
+        ("a search that failed", &failed, None),
+        ("a search that found nothing", &|| search_gui([0; 5]), None),
+        ("the menu", &menu, Some(1)),
+        ("the cursor's class under the pointer", &|| pressed(menu(), &[KeyCode::Down, KeyCode::Down]), Some(1)),
+        ("a class off in the middle, the pointer under it", &|| off(&[1]), Some(2)),
+        ("the first class off", &|| off(&[0]), Some(1)),
+        ("two off, the cursor on the last", &|| pressed(off(&[1, 3]), &[KeyCode::Down, KeyCode::PageDown]), Some(4)),
+        ("every class off", &|| off(&[0, 1, 2, 3, 4]), None),
+        ("the chips' hand up", &|| pressed(off(&[1]), &[KeyCode::Right]), None),
+        ("the next search typed over the menu", &|| typing(menu(), "light"), Some(2)),
+        ("a pick over the menu", &|| picking(menu()), Some(2)),
+        ("a pick over the open box", &|| picking(typing(menu(), "li")), None),
+        ("thirty titles, the pointer on one", &|| search_drill(2, |_| {}), Some(7)),
+        ("thirty titles, on the way out", &|| search_drill(2, |_| {}), Some(0)),
+        ("the cursor's title under the pointer", &|| pressed(search_drill(2, |_| {}), &[KeyCode::Down, KeyCode::Down, KeyCode::Down]), Some(2)),
+        ("a pick, the pointer on a title", &|| picking(search_drill(2, |_| {})), Some(2)),
+        ("the next search typed over titles", &|| typing(search_drill(2, |_| {}), "light"), Some(3)),
+        ("the files", &|| search_drill(3, |_| {}), Some(1)),
+        ("the lyrics", &|| search_drill(4, |_| {}), Some(2)),
+        ("the artists", &|| search_drill(0, |_| {}), Some(1)),
+        ("an artist on his way", &|| search_drill(0, |gui| searches::open(gui, 1)), None),
+        ("his albums", &|| search_drill(0, his_albums), Some(2)),
+        ("an artist with none", &|| search_drill(0, nobody), None),
+        ("an artist who did not come", &|| search_drill(0, lost), None),
+        ("an album of his, its songs on their way", &|| search_drill(0, |gui| { his_albums(gui); searches::open(gui, 1) }), None),
+        ("its songs", &|| search_drill(0, |gui| { his_albums(gui); its_songs(gui) }), Some(2)),
+        ("an album out of the hits", &|| search_drill(1, its_songs), Some(4)),
+        ("a connect out, a class left", &|| away(search_drill(2, |_| {}), true), None),
+        ("a server that would not answer, an album left", &|| away(search_drill(1, its_songs), false), None),
+        ("the same, the box left open", &|| away(typing(menu(), "light"), false), None),
+        ("the same, the hand left on a chip", &|| away(pressed(menu(), &[KeyCode::Right]), false), None),
+        ("no server saved", &none_saved, None),
+    ];
+    for (what, state, pointer) in states {
+        same_controls(what, state, pointer);
+    }
+}
+
+/// One of the two players [`searchs_keys_and_presses_do_in_egui_what_they_do_in_cells`]
+/// walks side by side: its Gui, the passes over its window, and the loop its
+/// input goes through.
+struct Player {
+    stage: Stage,
+    gui: Gui,
+    ctx: crate::gui::Ctx,
+}
+
+/// What the room says of itself, its letters and figures alone: the faces set
+/// the marks between them each in its own way. A line for the box, the chips,
+/// the place line, each row by its entry, and what stands under the last row
+/// while there is room for it.
+#[derive(Debug, PartialEq)]
+struct Says {
+    bands: [String; 3],
+    rows: BTreeMap<usize, String>,
+    under: Option<String>,
+}
+
+impl Player {
+    fn new(faces: Faces) -> Player {
+        let mut gui = searches::stage();
+        gui.chrome.forced = Some(faces);
+        let ctx = crate::gui::tests::quiet_ctx(&gui);
+        let mut player = Player { stage: Stage::new(), gui, ctx };
+        player.point(OFF_THE_ROOM);
+        player.gui.pending.clear();
+        player
+    }
+
+    /// An input, as the window's loop hears it.
+    fn hears(&mut self, event: TermEvent) {
+        let flow = crate::gui::input(&mut self.gui, &mut self.ctx, event);
+        assert!(matches!(flow, crate::gui::Flow::Continue), "nothing of the walk quits");
+    }
+
+    fn mouse(&mut self, kind: MouseEventKind, at: egui::Pos2) {
+        let Position { x: column, y: row } = self.stage.cells.under(at);
+        self.hears(TermEvent::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }));
+    }
+
+    /// The pointer brought to `at`, and what it raises there.
+    fn point(&mut self, at: egui::Pos2) {
+        self.mouse(MouseEventKind::Moved, at);
+        for _ in 0..2 {
+            self.stage.turn(&mut self.gui, vec![egui::Event::PointerMoved(at)]);
+        }
+    }
+
+    /// The controls egui drew and those the cells registered, in points.
+    fn controls(&self) -> Vec<(egui::Rect, Act)> {
+        let cells = self.gui.ui.clicks_since(Mark::default()).iter().map(|(rect, act)| (self.stage.cells.rect(*rect), act.clone()));
+        self.stage.pass(&self.gui, Vec::new()).spots.into_iter().chain(cells).collect()
+    }
+
+    /// The room's among them, but for what scrolls it.
+    fn rooms(&self) -> Vec<(egui::Rect, Act)> {
+        let room = self.stage.cells.rect(ROOM).expand(0.01);
+        let its = |(rect, act): &(egui::Rect, Act)| room.contains_rect(*rect) && the_rooms(act) && !matches!(act, Act::ScrollTo(..));
+        self.controls().into_iter().filter(its).collect()
+    }
+
+    /// A press of `of` on the control that does `act`, on whichever face has
+    /// it: the chrome's where it claims the cell, else the cells'. A right
+    /// press is on the row `act` opens.
+    fn press(&mut self, act: &Act, of: MouseButton, what: &str) {
+        let middle = |player: &Player, act: &Act| {
+            let stands = player.controls().into_iter().rev().find(|(_, does)| does == act);
+            stands.unwrap_or_else(|| panic!("{what}: {act:?} stands: {:?}", player.controls())).0.center()
+        };
+        // A song's verbs stand only while the pointer is on its row.
+        if let Some(index) = entry_of(act) {
+            let name = middle(self, &Act::PaneRow(List::Search, index, RowVerb::Open));
+            self.point(name);
+        }
+        let at = middle(self, act);
+        self.point(at);
+        if self.gui.chrome.claims.holds(self.stage.cells.under(at)) {
+            let of = if of == MouseButton::Left { egui::PointerButton::Primary } else { egui::PointerButton::Secondary };
+            self.stage.press(&mut self.gui, at, of);
+        } else {
+            self.mouse(MouseEventKind::Down(of), at);
+            self.mouse(MouseEventKind::Up(of), at);
+        }
+    }
+
+    /// What the room says, the pointer off it.
+    fn says(&mut self) -> Says {
+        let rows = draw(&mut self.gui);
+        let controls = self.rooms();
+        let opens = |(rect, act): &(egui::Rect, Act)| rows_in(std::slice::from_ref(act)).first().map(|index| (*index, *rect));
+        let listed: BTreeMap<usize, egui::Rect> = controls.iter().filter_map(opens).collect();
+        let letters = |words: &str| words.chars().filter(|c| c.is_alphanumeric() || *c == '+').collect::<String>();
+        let foot = listed.values().map(|rect| rect.max.y).fold(f32::MIN, f32::max);
+        if self.gui.chrome.forced == Some(CELLS_ROOM) {
+            let top = self.gui.room_rect().y;
+            let line = |y: u16| {
+                let row = rows[usize::from(y)].chars().skip(usize::from(ROOM.x)).take(usize::from(ROOM.width));
+                letters(&row.collect::<String>())
+            };
+            // The list's last row stands two over the bar (`search::draw`).
+            let under = if listed.is_empty() { top + 6 } else { (foot / 16.0) as u16 };
+            return Says {
+                bands: [1, 3, 4].map(|down| line(top + down)),
+                rows: listed.iter().map(|(index, rect)| (*index, line((rect.min.y / 16.0) as u16))).collect(),
+                under: (under + 2 < ROOM.bottom()).then(|| line(under)),
+            };
+        }
+        let (_, at, _) = laid_out(&self.gui);
+        let (_, full) = self.stage.shot(&self.gui, Vec::new(), false);
+        let room = room_paint(&self.stage, &self.gui);
+        let line = |from: f32, to: f32| {
+            let mut on: Vec<(f32, String)> = Vec::new();
+            // The words being typed are clipped to their field.
+            for clipped in full.shapes.iter().filter(|clipped| room.contains_rect(clipped.clip_rect)) {
+                if let egui::Shape::Text(text) = &clipped.shape
+                    && (from..to).contains(&(text.pos.y + text.galley.size().y / 2.0))
+                {
+                    on.push((text.pos.x, letters(text.galley.text())));
+                }
+            }
+            on.sort_by(|a, b| a.0.total_cmp(&b.0));
+            on.into_iter().map(|(_, words)| words).collect::<String>()
+        };
+        let under = if listed.is_empty() { at.rows.min.y } else { foot };
+        Says {
+            bands: [(0.0, 34.0), (42.0, 62.0), (64.0, 84.0)].map(|(from, to)| line(at.top + from, at.top + to)),
+            rows: listed.iter().map(|(index, rect)| (*index, line(rect.min.y, rect.max.y))).collect(),
+            under: (listed.len() < at.fit).then(|| line(under, under + 20.0)),
+        }
+    }
+}
+
+/// An answer of the worker's, folded in as the loop folds it: what the servers
+/// make of it first, then the App, then the room a session that came opens.
+fn heard(gui: &mut Gui, event: News) {
+    crate::gui::servers::observe(gui, &event);
+    let connected = matches!(event, News::Connected { .. });
+    let effects = gui.app.apply_event(event);
+    gui.pend(effects);
+    if connected {
+        gui.reopen_room();
+    }
+}
+
+/// The session that comes up on the server `id`.
+fn session_on(id: &str) -> News {
+    let ping = Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
+    News::Connected { server: id.into(), id: id.into(), username: None, token: None, ping }
+}
+
+/// What Search's keys and presses move, as both faces read the model: the
+/// room up, whose keys they are, the box, where the search and its drill
+/// stand, the two hands, the classes shown, an armed pick, the queue and what
+/// plays, the windows up and what the status line says.
+fn search_model(gui: &Gui) -> String {
+    let app = &gui.app;
+    let keys = (gui.active, app.tab, app.focus, app.connected, &app.capture);
+    let search = (app.search_phase(), &app.query, app.editing_query, app.searched());
+    let drill = (app.search_node(), app.search.trail.len(), app.search.entries.len(), app.search.loading, app.search.state.selected());
+    let hands = (gui.search_view.held, gui.chip, gui.chip_held, gui.classes_on);
+    let songs: Vec<&str> = app.queue.items.iter().map(|item| item.track.filepath.as_str()).collect();
+    let up = (app.queue.current, gui.actions.sheet.is_some(), gui.modal_open());
+    format!("{keys:?}\n{search:?}\n{drill:?}\n{hands:?}\n{songs:?} {up:?}\n{:?} {:?}", app.message, gui.note)
+}
+
+/// What the walk does at a step.
+enum Do {
+    Key(KeyCode),
+    Type(&'static str),
+    Press(Act),
+    /// A right press on the row of the pane's entry.
+    Context(usize),
+    /// The wheel over the rows, a step down.
+    Wheel,
+    /// Something happens by itself: an answer lands, a pick is armed.
+    Comes(fn(&mut Gui)),
+}
+
+/// One script of keys, presses and answers walks two players side by side,
+/// Search in egui in one and in cells in the other, through every state the
+/// room has: before a search, one typed, out, failed, landed and found empty;
+/// each hand, with classes switched off under them; into a class, an artist
+/// and an album and out again by every way back; a song played, queued and its
+/// sheet opened by key and by press; the box open over each; a pick let go and
+/// one answered; the quit's gate; and the session lost, got back on the same
+/// server and got on another. After each step what the script says came of it
+/// did, and the two stand alike: the model, what was asked of the server, what
+/// can be pressed, in which order it reads, and what the room says ([`Says`]).
+/// Where the two show a row more or less of a long list, the rows both show
+/// are held to each other. Guards a key or a press that does one thing in the
+/// window and another in a terminal, and a word only one of them says.
+#[test]
+fn searchs_keys_and_presses_do_in_egui_what_they_do_in_cells() {
+    use KeyCode::{Backspace, Char, Down, Enter, Esc, Left, PageDown, PageUp, Right, Up};
+    let _en = crate::setup::tests::in_locale("en");
+    let row = |index: usize, verb: RowVerb| Do::Press(Act::PaneRow(List::Search, index, verb));
+    let open = |index: usize| row(index, RowVerb::Open);
+    fn at(gui: &Gui) -> Option<usize> {
+        gui.app.search.state.selected()
+    }
+    fn asked(gui: &Gui) -> usize {
+        gui.pending.iter().filter(|effect| matches!(effect, Effect::Api(ApiCmd::Search { .. } | ApiCmd::Library { .. }))).count()
+    }
+    fn phase(gui: &Gui) -> SearchPhase {
+        gui.app.search_phase()
+    }
+    fn queued(gui: &Gui) -> usize {
+        gui.app.queue.items.len()
+    }
+    fn depth(gui: &Gui) -> usize {
+        gui.app.search.trail.len()
+    }
+    fn fails(gui: &mut Gui) {
+        let (query, generation) = (gui.app.searched().unwrap_or_default().to_string(), gui.app.session_gen());
+        heard(gui, News::SearchFailed { query, generation, why: "could not reach server".into() });
+    }
+    fn lands(gui: &mut Gui) {
+        searches::land(gui, "moon", searches::hits([2, 3, 30, 1, 2]));
+    }
+    fn pick(gui: &mut Gui) {
+        gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+    }
+    const ELSEWHERE: &str = "http://elsewhere.invalid:3000";
+    type Check = fn(&Gui) -> bool;
+    let script: Vec<(&str, Do, Check)> = vec![
+        ("/ opens the box", Do::Key(Char('/')), |g| g.active == SEARCH_NAV && g.app.editing_query),
+        ("q and a digit are letters in it", Do::Type("moq7"), |g| g.app.query == "moq7"),
+        ("Backspace", Do::Key(Backspace), |g| g.app.query == "moq"),
+        ("and again", Do::Key(Backspace), |g| g.app.query == "mo"),
+        ("Esc shuts it, nothing asked", Do::Key(Esc), |g| !g.app.editing_query && phase(g) == SearchPhase::Never),
+        ("the field's press opens it", Do::Press(Act::EditQuery), |g| g.app.editing_query),
+        ("the words go on", Do::Type("on"), |g| g.app.query == "moon"),
+        ("Enter asks", Do::Key(Enter), |g| phase(g) == SearchPhase::Out && asked(g) == 1 && !g.app.editing_query),
+        ("no row to walk yet", Do::Key(Down), |g| at(g).is_none()),
+        ("Files meanwhile", Do::Press(Act::Nav(FILES_NAV)), |g| g.active == FILES_NAV),
+        ("back, the box shut over a search out", Do::Press(Act::Nav(SEARCH_NAV)), |g| g.active == SEARCH_NAV && !g.app.editing_query),
+        ("it fails", Do::Comes(fails), |g| phase(g) == SearchPhase::Failed),
+        ("the box again", Do::Key(Char('/')), |g| g.app.editing_query && g.app.query == "moon"),
+        ("the same words are asked again", Do::Key(Enter), |g| phase(g) == SearchPhase::Out && asked(g) == 1),
+        ("the box over a search out", Do::Key(Char('/')), |g| g.app.editing_query),
+        ("its own words ask nothing more", Do::Key(Enter), |g| phase(g) == SearchPhase::Out && asked(g) == 0 && !g.app.editing_query),
+        ("they land", Do::Comes(lands), |g| phase(g) == SearchPhase::Landed && g.search_view.held),
+        ("down to Albums", Do::Key(Down), |g| at(g) == Some(1)),
+        ("right brings the chips' hand up", Do::Key(Right), |g| g.chip_held && g.chip == 0),
+        ("and moves it", Do::Key(Right), |g| g.chip == 1),
+        ("t hides the class under the cursor", Do::Key(Char('t')), |g| !g.classes_on[1] && at(g) == Some(2)),
+        ("up steps over it", Do::Key(Up), |g| at(g) == Some(0)),
+        ("and down", Do::Key(Down), |g| at(g) == Some(2)),
+        ("left", Do::Key(Left), |g| g.chip == 0),
+        ("a chip's press flips its own and stows the hand", Do::Press(Act::Chip(4)), |g| !g.classes_on[4] && !g.chip_held && g.chip == 4),
+        ("PgDn to the last row shown", Do::Key(PageDown), |g| at(g) == Some(3)),
+        ("PgUp to the first", Do::Key(PageUp), |g| at(g) == Some(0)),
+        ("Lyrics back", Do::Press(Act::Chip(4)), |g| g.classes_on[4]),
+        ("Esc stows the cursor", Do::Key(Esc), |g| !g.search_view.held),
+        ("Enter works no row then", Do::Key(Enter), |g| depth(g) == 0 && asked(g) == 0),
+        ("a class has no sheet", Do::Context(2), |g| g.actions.sheet.is_none() && depth(g) == 0),
+        ("a press opens Titles, under the class hidden", open(2), |g| depth(g) == 1 && g.app.search.entries.len() == 31),
+        ("the wheel scrolls them", Do::Wheel, |g| g.search_view.scroll > 0 && at(g) == Some(1)),
+        ("add to the end", row(5, RowVerb::Queue), |g| queued(g) == 1),
+        ("add next", row(6, RowVerb::Next), |g| queued(g) == 2),
+        ("play now", row(5, RowVerb::Now), |g| queued(g) == 3 && g.app.queue.current.is_some()),
+        ("down picks the cursor up", Do::Key(Down), |g| g.search_view.held && at(g) == Some(5)),
+        ("PgDn moves ten", Do::Key(PageDown), |g| at(g) == Some(15)),
+        ("a adds it", Do::Key(Char('a')), |g| queued(g) == 4),
+        ("N adds it next", Do::Key(Char('N')), |g| queued(g) == 5),
+        ("P plays it", Do::Key(Char('P')), |g| queued(g) == 6),
+        ("Enter plays the class from it", Do::Key(Enter), |g| queued(g) == 30),
+        ("a song's own sheet", Do::Press(Act::More(Tab::Search, 14)), |g| g.actions.sheet.is_some()),
+        ("Esc closes it", Do::Key(Esc), |g| g.actions.sheet.is_none()),
+        ("so does a right press open it", Do::Context(13), |g| g.actions.sheet.is_some()),
+        ("and its close", Do::Press(Act::SheetClose), |g| g.actions.sheet.is_none()),
+        ("the box over the titles", Do::Key(Char('/')), |g| g.app.editing_query && !g.search_view.held),
+        ("typed in", Do::Type("s"), |g| g.app.query == "moons"),
+        ("a chip leaves it open", Do::Press(Act::Chip(0)), |g| g.app.editing_query && !g.classes_on[0]),
+        ("the wheel too", Do::Wheel, |g| g.app.editing_query),
+        ("a song's press ends it and plays", open(16), |g| !g.app.editing_query && g.app.query == "moon" && queued(g) == 30),
+        ("typed again", Do::Key(Char('/')), |g| g.app.editing_query),
+        ("a search landed may be asked again, its rows gone at once", Do::Key(Enter), |g| phase(g) == SearchPhase::Out && asked(g) == 1 && g.app.search.entries.is_empty()),
+        ("and lands", Do::Comes(lands), |g| phase(g) == SearchPhase::Landed && at(g) == Some(2)),
+        ("Titles again", Do::Key(Enter), |g| depth(g) == 1),
+        ("the box over the way back", Do::Key(Char('/')), |g| g.app.editing_query),
+        ("whose press is one step and shuts it", Do::Press(Act::SearchBack), |g| !g.app.editing_query && depth(g) == 0),
+        ("Artists back", Do::Press(Act::Chip(0)), |g| g.classes_on[0]),
+        ("and opened", open(0), |g| depth(g) == 1),
+        ("down picks up the first", Do::Key(Down), |g| g.search_view.held && at(g) == Some(1)),
+        ("Enter opens him", Do::Key(Enter), |g| depth(g) == 2 && asked(g) == 1),
+        ("h out while he is on his way", Do::Key(Char('h')), |g| depth(g) == 1 && at(g) == Some(1)),
+        ("a press opens him again", open(1), |g| depth(g) == 2 && g.app.search.loading),
+        ("he does not come", Do::Comes(|g| heard(g, News::Error("server error 500".into()))), |g| g.app.search.entries.is_empty() && !g.app.search.loading),
+        ("the way back stands", Do::Press(Act::SearchBack), |g| depth(g) == 1),
+        ("his albums come", Do::Comes(his_albums), |g| depth(g) == 2 && g.app.search.entries.len() == 4),
+        ("one of them opened", open(2), |g| depth(g) == 3 && asked(g) == 1),
+        ("Backspace out of it", Do::Key(Backspace), |g| depth(g) == 2),
+        ("its songs come", Do::Comes(its_songs), |g| depth(g) == 3 && g.app.search.entries.len() == 5),
+        ("one played", open(3), |g| queued(g) == 4 && g.app.queue.current == Some(2)),
+        ("the way out's row", open(0), |g| depth(g) == 2),
+        ("and the class's", open(0), |g| depth(g) == 1),
+        ("and the menu", Do::Key(Backspace), |g| depth(g) == 0),
+        ("every class off", Do::Comes(|g| g.classes_on = [false; 5]), |g| at(g).is_none()),
+        ("no row for Enter", Do::Key(Enter), |g| depth(g) == 0),
+        ("Titles on", Do::Press(Act::Chip(2)), |g| at(g) == Some(2)),
+        ("a pick armed", Do::Comes(pick), |g| g.app.capture.is_some()),
+        ("Titles under its banner", open(2), |g| depth(g) == 1 && g.app.capture.is_some()),
+        ("the banner's close lets it go home", Do::Press(Act::CaptureCancel), |g| g.app.capture.is_none() && g.active == SONIC_NAV),
+        ("Search as it was left", Do::Press(Act::Nav(SEARCH_NAV)), |g| g.active == SEARCH_NAV && depth(g) == 1),
+        ("another pick", Do::Comes(pick), |g| g.app.capture.is_some()),
+        ("a song answers it", open(4), |g| g.app.capture.is_none() && g.active == SONIC_NAV && queued(g) == 4),
+        ("back to Search", Do::Press(Act::Nav(SEARCH_NAV)), |g| g.active == SEARCH_NAV),
+        ("the quit's gate", Do::Comes(|g| g.device.quit_gate = true), |g| g.modal_open()),
+        ("a press under it works", Do::Press(Act::Chip(1)), |g| g.classes_on[1]),
+        ("and on the way back", Do::Press(Act::SearchBack), |g| depth(g) == 0),
+        ("put away", Do::Comes(|g| g.device.quit_gate = false), |g| !g.modal_open()),
+        ("typing", Do::Key(Char('/')), |g| g.app.editing_query),
+        ("light", Do::Type("light"), |g| g.app.query == "moonlight"),
+        ("the session lost", Do::Comes(|g| heard(g, News::Unauthorized)), |g| !g.app.connected && g.modal_open()),
+        ("its form put away", Do::Comes(|g| { g.act(Act::FormCancel); }), |g| !g.modal_open()),
+        ("Files with none", Do::Press(Act::Nav(FILES_NAV)), |g| g.active == FILES_NAV && !g.app.editing_query && g.app.query == "moon"),
+        ("no box without a session", Do::Key(Char('/')), |g| g.active == SEARCH_NAV && !g.app.editing_query),
+        ("the same server again", Do::Comes(|g| heard(g, session_on(&g.app.session.server_id.clone()))), |g| g.app.connected && !g.app.editing_query),
+        ("its rows stand", open(1), |g| depth(g) == 1 && g.app.search.entries.len() == 4),
+        ("another server", Do::Comes(|g| heard(g, session_on(ELSEWHERE))), |g| g.app.editing_query && g.app.query.is_empty() && depth(g) == 0),
+        ("searched", Do::Type("none"), |g| g.app.query == "none"),
+        ("asked", Do::Key(Enter), |g| phase(g) == SearchPhase::Out),
+        ("it has nothing", Do::Comes(|g| searches::land(g, "none", searches::hits([0; 5]))), |g| phase(g) == SearchPhase::Landed && at(g).is_none()),
+    ];
+
+    let (mut egui, mut cells) = (Player::new(FRAME), Player::new(CELLS_ROOM));
+    for (step, act, came) in script {
+        for player in [&mut egui, &mut cells] {
+            player.gui.pending.clear();
+            match &act {
+                Do::Key(code) => player.hears(TermEvent::Key(KeyEvent::new(*code, KeyModifiers::NONE))),
+                Do::Type(words) => words.chars().for_each(|c| player.hears(TermEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)))),
+                Do::Press(act) => player.press(act, MouseButton::Left, step),
+                Do::Context(index) => player.press(&Act::PaneRow(List::Search, *index, RowVerb::Open), MouseButton::Right, step),
+                Do::Wheel => player.mouse(MouseEventKind::ScrollDown, egui::pos2(300.0, 200.0)),
+                Do::Comes(comes) => comes(&mut player.gui),
+            }
+            player.point(OFF_THE_ROOM);
+            assert!(came(&player.gui), "{step}:\n{}\n{:?}", search_model(&player.gui), player.gui.pending);
+        }
+        they_stand_alike(step, &mut egui, &mut cells);
+    }
+}
+
+/// That after `step` the two players of the walk stand alike, Search in egui
+/// in the one and in cells in the other: the model, what was asked of the
+/// server, and while Search is up with no window over it, what can be pressed,
+/// in which order it reads, and what the room says.
+fn they_stand_alike(step: &str, egui: &mut Player, cells: &mut Player) {
+    assert_eq!(search_model(&egui.gui), search_model(&cells.gui), "{step}: the model, in egui, then in cells");
+    assert_eq!(format!("{:?}", egui.gui.pending), format!("{:?}", cells.gui.pending), "{step}: what was asked, in egui, then in cells");
+    if egui.gui.active != SEARCH_NAV || egui.gui.modal_but_the_gate() {
+        return;
+    }
+    let acts = |player: &Player| player.rooms().into_iter().map(|(_, act)| act).collect::<Vec<_>>();
+    let (shown, oracle) = (acts(egui), acts(cells));
+    let both: BTreeSet<usize> = rows_in(&shown).intersection(&rows_in(&oracle)).copied().collect();
+    assert_eq!(both.is_empty(), rows_in(&shown).is_empty(), "{step}: rows both show: {shown:?}\n{oracle:?}");
+    assert_eq!(by_name(&shown, &both), by_name(&oracle, &both), "{step}: what can be pressed, in egui, then in cells");
+    let read = |player: &Player| {
+        let mut off_the_rows: Vec<_> = player.rooms().into_iter().filter(|(_, act)| entry_of(act).is_none()).collect();
+        off_the_rows.sort_by(|(a, _), (b, _)| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).expect("a place"));
+        off_the_rows.into_iter().map(|(_, act)| act).collect::<Vec<_>>()
+    };
+    assert_eq!(read(egui), read(cells), "{step}: in one order");
+    // With no session egui's room has its name over what both say, and the
+    // quit's gate lies over the words.
+    if egui.gui.app.connected && !egui.gui.modal_open() {
+        let (mut says, mut oracle) = (egui.says(), cells.says());
+        let room = says.under.is_some() && oracle.under.is_some();
+        for said in [&mut says, &mut oracle] {
+            said.rows.retain(|index, _| both.contains(index));
+            said.under = said.under.take().filter(|_| room);
+        }
+        assert_eq!(says, oracle, "{step}: what the room says, in egui, then in cells");
+    }
+}
+
 /// What Files' keys move, as both faces read the model: where Files stands,
 /// its cursor and whether the keyboard holds it, the filter, the queue's
 /// songs in any order (a shuffle is a shuffle) and whether one plays, and
@@ -3078,10 +3615,48 @@ fn nothing_of_a_wall_or_an_album_lights_shows_the_hand_or_acts_under_a_modal_or_
     }
 }
 
+/// So does Search: a class of thirty songs with the field, a chip that is off,
+/// the way back, a song, its verb and the thumb. With the box open over the
+/// menu, whose field asks for no hand and is lit already, nothing changes
+/// under the pointer and no press reaches the field, a chip or a class through
+/// a window; and a modal has the keys, so no caret is noted in the field.
+/// Guards a class switched off, or the box opened, through a window over the
+/// room, and an input method left on under one.
+#[test]
+fn nothing_of_search_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
+    let _en = crate::setup::tests::in_locale("en");
+    let titles = || {
+        let mut gui = search_drill(2, |_| {});
+        gui.act(Act::Chip(3));
+        gui
+    };
+    the_library_room_yields(("thirty titles", titles, vec![Act::EditQuery, Act::Chip(3), Act::SearchBack, Act::PaneRow(List::Search, 4, RowVerb::Queue)]));
+
+    let typing = || {
+        let mut gui = search_gui([2, 3, 30, 2, 2]);
+        searches::type_search(&mut gui, "light");
+        gui
+    };
+    let (stage, mut gui) = (Stage::new(), typing());
+    stage.turn(&mut gui, Vec::new());
+    let chip = stage.pass(&gui, Vec::new()).spots.into_iter().find(|(_, act)| *act == Act::Chip(1)).expect("a chip").0.center();
+    let (_, at, _) = laid_out(&gui);
+    let points = [egui::pos2(at.left + 60.0, at.top + 17.0), chip, on_room_row(&gui, 2)];
+    for over in OVER {
+        the_room_is_dead("the open box", &typing, over, &points);
+        let mut gui = typing();
+        over.2(&mut gui);
+        stage.turn(&mut gui, Vec::new());
+        assert!(gui.app.editing_query, "the box open under {}", over.0);
+        assert!(!gui.modal_open() || gui.ui.caret_at() != Some(stage.cells.under(egui::pos2(at.left + 30.0, at.top + 17.0))), "under {}", over.0);
+    }
+}
+
 const FILTERS: Act = Act::Mood(MoodAct::Open { key: false });
 
-/// A room of the Library's drill, how it comes up, and the controls pressed
-/// there beside its fourth row or card, and the thumb where it lists rows.
+/// A room of the Library's drill, or Search, how it comes up, and the controls
+/// pressed there beside its fourth row or card, and the thumb where it lists
+/// rows.
 type UnderTest = (&'static str, fn() -> Gui, Vec<Act>);
 
 /// The room lights and answers with nothing over it and under the quit's
@@ -3106,7 +3681,7 @@ fn the_library_room_yields((what, up, controls): UnderTest) {
         assert_eq!(stand.len(), if control == FILTERS { 2 } else { 1 }, "{what}: {control:?} stands");
         points.extend(stand);
     }
-    let song = matches!(gui.app.pane().entries.get(4), Some(Entry::Track { .. })).then_some((row, Act::More(Tab::Library, 4)));
+    let song = matches!(gui.app.pane().entries.get(4), Some(Entry::Track { .. })).then_some((row, Act::More(gui.app.tab, 4)));
     the_room_answers(what, &up, &points, song);
 
     let sheet: Over = ("the playing song's sheet", true, |gui| {
@@ -3176,6 +3751,40 @@ fn hit_debug_names_the_rooms_controls() {
     let clear = gui.chrome.spots.iter().find(|(_, act)| *act == Act::BarClear).map(|(rect, _)| *rect).expect("its clear");
     let middle = Position { x: clear.x + clear.width / 2, y: clear.y + clear.height / 2 };
     assert_eq!(hit_debug(&gui, middle), Some(Some(Act::BarClear)), "its clear");
+}
+
+/// The script's dumps name Search's controls as they name the other rooms':
+/// the field at rest and open, each chip by its class, the way back inside a
+/// drill and nothing on its line at the menu, and a row by the entry it
+/// stands for, the class under a hidden one its own. Guards a tour that reads
+/// a press on the field as one on nothing.
+#[test]
+fn hit_debug_names_searchs_controls() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let mut gui = search_gui([2, 3, 30, 2, 2]);
+    gui.act(Act::Chip(1));
+    let named = |gui: &mut Gui, down: f32| {
+        stage.turn(gui, Vec::new());
+        let (_, at, _) = laid_out(gui);
+        // In a cell of the piece's own: of two that share one, a dump reads
+        // the lower.
+        hit_debug(gui, stage.cells.under(egui::pos2(at.left + 12.0, at.top + down)))
+    };
+    let opens = |index: usize| Some(Some(Act::PaneRow(List::Search, index, RowVerb::Open)));
+    assert_eq!(named(&mut gui, 17.0), Some(Some(Act::EditQuery)), "the field");
+    assert_eq!(named(&mut gui, 52.0), Some(Some(Act::Chip(0))), "the first chip");
+    assert_eq!(named(&mut gui, 74.0), Some(None), "the count at the menu");
+    assert_eq!(named(&mut gui, 90.0), opens(0), "the first class");
+    assert_eq!(named(&mut gui, 118.0), opens(2), "and the one after the hidden");
+    let chip = gui.chrome.spots.iter().find(|(_, act)| *act == Act::Chip(4)).map(|(rect, _)| *rect).expect("the last chip");
+    let middle = Position { x: chip.x + chip.width / 2, y: chip.y + chip.height / 2 };
+    assert_eq!(hit_debug(&gui, middle), Some(Some(Act::Chip(4))), "the last chip");
+
+    searches::open(&mut gui, 2);
+    assert_eq!(named(&mut gui, 74.0), Some(Some(Act::SearchBack)), "the way back");
+    searches::type_search(&mut gui, "light");
+    assert_eq!(named(&mut gui, 17.0), Some(Some(Act::EditQuery)), "the open field");
 }
 
 /// Between its list and an artist's wall the Artists room goes from one face
@@ -3534,6 +4143,77 @@ fn the_window_keeps_the_terminals_walls_and_album_pages_without_the_panel() {
     for (what, gui, first, opens) in rooms {
         the_terminals_without_the_panel(what, gui, first, &opens);
     }
+}
+
+/// So Search: the class menu, the box open over it, a class and an album
+/// opened from an artist, and a search that found nothing, whose press is the
+/// box's. Guards a Search that stays blank under `MSTREAM_WINDOW_CELLS=1`.
+#[test]
+fn the_window_keeps_the_terminals_search_without_the_panel() {
+    let _en = crate::setup::tests::in_locale("en");
+    let typing = || {
+        let mut gui = search_gui([2, 3, 30, 2, 2]);
+        searches::type_search(&mut gui, "light");
+        gui
+    };
+    let album = || {
+        search_drill(0, |gui| {
+            his_albums(gui);
+            its_songs(gui);
+        })
+    };
+    let opens = |index: usize| Act::PaneRow(List::Search, index, RowVerb::Open);
+    // Made one at a time: a table of as many Guis would not stand on a test
+    // thread's stack.
+    type Room<'a> = (&'static str, &'a dyn Fn() -> Gui, &'static str, Act);
+    let rooms: [Room; 5] = [
+        ("the menu", &|| search_gui([2, 3, 30, 2, 2]), "Artists", opens(0)),
+        ("the box open", &typing, "light", opens(2)),
+        ("thirty titles", &|| search_drill(2, |_| {}), "Vela - Song 00", opens(1)),
+        ("an album of an artist's", &album, "Song 1", opens(1)),
+        ("nothing found", &|| search_gui([0; 5]), "No matches found.", Act::EditQuery),
+    ];
+    for (what, up, first, opens) in rooms {
+        the_terminals_without_the_panel(what, up(), first, &opens);
+    }
+}
+
+/// With every face of the window's on, a peer's Search is the cells' still,
+/// inside the egui frame: no room part, no slot and no view of it, its card,
+/// chips, place line and rows drawn and registered by the cells, the chrome
+/// claiming the nav and the queue alone, and none of egui's controls over
+/// them. Its open box is the kit's, with the caret that blinks. The keys and
+/// the presses are the walk's, whose cells these are. Guards a peer's Search
+/// left blank, or drawn without the copy marks egui has no way to draw yet.
+#[test]
+fn a_peers_search_stays_the_cells_inside_the_window() {
+    let _en = crate::setup::tests::in_locale("en");
+    let peers = |mut gui: Gui| {
+        gui.app.session.peer = Some(("http://host:3000".into(), 3));
+        gui
+    };
+    let (stage, mut gui) = (Stage::new(), peers(search_drill(2, |_| {})));
+    let rows = draw(&mut gui);
+    let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+    assert_eq!((mark.parts.room, mark.face, mark.room.is_none()), (None, None, true), "no room part, no face, no slot");
+    assert!(middle::view(&gui).is_some_and(|view| view.room.is_none()), "nor a room's view");
+    assert_eq!(gui.chrome.claims.context, [NAV, QUEUE], "the frame's parts alone");
+    let room = gui.room_rect();
+    let says = |y: u16| rows[usize::from(room.y + y)].chars().skip(usize::from(room.x)).take(usize::from(room.width)).collect::<String>();
+    assert!(says(1).contains("moon") && says(3).starts_with("Artists  Albums"), "{:?} {:?}", says(1), says(3));
+    assert!(says(4).contains("Titles") && says(7).contains("Vela - Song 00"), "{:?} {:?}", says(4), says(7));
+    let hit = |x: u16, y: u16| gui.ui.hit(Position { x: room.x + x, y: room.y + y });
+    assert_eq!((hit(4, 1), hit(1, 3), hit(1, 4)), (Some(Act::EditQuery), Some(Act::Chip(0)), Some(Act::SearchBack)));
+    assert_eq!(hit(4, 7), Some(Act::PaneRow(List::Search, 1, RowVerb::Open)));
+    let spots = stage.pass(&gui, Vec::new()).spots;
+    let over = |(rect, _): &&(egui::Rect, Act)| stage.cells.rect(room).intersects(*rect);
+    assert_eq!(spots.iter().filter(over).count(), 0, "none of egui's over them: {spots:?}");
+
+    let mut gui = peers(search_gui([2, 3, 30, 2, 2]));
+    searches::type_search(&mut gui, "light");
+    draw(&mut gui);
+    assert!(gui.ui.caret_at().is_some() && gui.ui.caret_next_flip().is_some(), "the kit's field");
+    assert_eq!(stage.pass(&gui, Vec::new()).caret, None, "and no egui field");
 }
 
 /// `gui`'s room without a panel: the cells', its `first` row or card and the
@@ -6114,7 +6794,6 @@ fn the_sheets_keys_drive_the_model_the_face_draws() {
 /// a second look off the Library, or a sheet over a page modal, fails here.
 #[test]
 fn the_sheet_opens_over_now_playing_and_admin_under_the_scrim() {
-    use ratatui::crossterm::event::{Event as TermEvent, MouseButton, MouseEvent, MouseEventKind};
     use crate::admin::RoomId;
     use crate::gui::admin::{AdmAct, Hall};
     let _en = crate::setup::tests::in_locale("en");

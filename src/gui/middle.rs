@@ -5,11 +5,11 @@
 //! the six list rooms, Artists to Most played, at their lists and inside a
 //! genre (src/gui/library/egui_view.rs); the walls of covers, the Albums
 //! room's and an artist's inside a list room, with the album's page opened
-//! from either (src/gui/albums/egui_view.rs); and, once its face is whole
-//! ([`SEARCH_ON`]), Search (src/gui/search/egui_view.rs). A peer's rooms and
-//! every other room the cells draw as they always have. It is a part of the
-//! chrome's pass (src/gui/chrome.rs), and its face is `egui_view`; what is
-//! here happens in the cells' own draw.
+//! from either (src/gui/albums/egui_view.rs); and Search, wherever its own
+//! drill stands (src/gui/search/egui_view.rs). A peer's rooms and every other
+//! room the cells draw as they always have. It is a part of the chrome's pass
+//! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
+//! the cells' own draw.
 //!
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
 //! order ([`mark`]) instead of drawing the nav and the banner. Where the room
@@ -40,10 +40,6 @@ use super::{ALBUMS_NAV, FILES_NAV, Gui, SEARCH_NAV, albums, bar, browse, capture
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
-
-/// Whether Search is egui's in the running window: not until its face is
-/// whole. The tests open it by forcing the faces (`ChromeUi::forced`).
-const SEARCH_ON: bool = false;
 
 /// The Recently played list's width, as the cells hang it; and how many songs
 /// it always has room for above the bar, as many as the cells show in the
@@ -187,18 +183,6 @@ pub(crate) struct RoomSlot {
     pub caret: Option<(Position, u32)>,
 }
 
-/// Whether Search is egui's where the room's face is on: in the running
-/// window once its face is whole, and to a test as soon as it forces the
-/// faces.
-#[cfg_attr(not(test), allow(unused_variables))]
-fn search_on(gui: &Gui) -> bool {
-    #[cfg(test)]
-    if gui.chrome.forced.is_some() {
-        return true;
-    }
-    SEARCH_ON
-}
-
 /// The face that draws the room up, where it has one (`Faces.room`) and the
 /// session is on its own server: Files'; Search's, wherever its drill stands;
 /// the list rooms' at a list; a wall's or an album's page's, in the Albums
@@ -214,7 +198,7 @@ fn face_of(gui: &Gui) -> Option<Room> {
         return Some(Room::Files);
     }
     if gui.active == SEARCH_NAV {
-        return search_on(gui).then_some(Room::Search);
+        return Some(Room::Search);
     }
     if library::is_list(gui) {
         return Some(Room::Lists);

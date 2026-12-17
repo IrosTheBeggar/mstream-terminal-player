@@ -797,4 +797,4 @@ fn marks(gui: &mut Gui, indices: &[usize]) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

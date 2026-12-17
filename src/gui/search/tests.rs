@@ -36,7 +36,7 @@ const FILTERED: [usize; 9] = [
 ];
 
 /// A connected session on a server that offers every room.
-pub(super) fn stage() -> Gui {
+pub(crate) fn stage() -> Gui {
     let mut gui = peer_recs::kit::peer_gui();
     gui.app.session.server = HOST.into();
     gui.app.session.server_id = HOST.into();
@@ -52,7 +52,7 @@ pub(super) fn stage() -> Gui {
     gui
 }
 
-pub(super) fn key(gui: &mut Gui, code: KeyCode) {
+pub(crate) fn key(gui: &mut Gui, code: KeyCode) {
     assert!(!handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE)), "{code:?} quit");
 }
 
@@ -74,7 +74,7 @@ fn line(buffer: &Buffer, y: u16) -> String {
 
 /// Hits in the server's own shape: so many of each class, in the menu's
 /// order.
-pub(super) fn hits(counts: [usize; 5]) -> Value {
+pub(crate) fn hits(counts: [usize; 5]) -> Value {
     let [artists, albums, title, files, lyrics] = counts;
     let song = |class: &str, i: usize| {
         json!({
@@ -93,7 +93,7 @@ pub(super) fn hits(counts: [usize; 5]) -> Value {
 }
 
 /// `words`' answer lands.
-pub(super) fn land(gui: &mut Gui, words: &str, hits: Value) {
+pub(crate) fn land(gui: &mut Gui, words: &str, hits: Value) {
     let results = Box::new(serde_json::from_value(hits).expect("the server's shape"));
     let generation = gui.app.session_gen();
     let effects = gui.app.apply_event(Event::SearchResults { query: words.into(), results, generation });
@@ -101,7 +101,7 @@ pub(super) fn land(gui: &mut Gui, words: &str, hits: Value) {
 }
 
 /// `/`, and `words` in place of what the box held.
-pub(super) fn type_search(gui: &mut Gui, words: &str) {
+pub(crate) fn type_search(gui: &mut Gui, words: &str) {
     key(gui, KeyCode::Char('/'));
     assert!(gui.app.editing_query && gui.active == SEARCH_NAV, "the box is open");
     while !gui.app.query.is_empty() {
@@ -112,7 +112,7 @@ pub(super) fn type_search(gui: &mut Gui, words: &str) {
 
 /// "moon" searched, its hits landed: the class menu, its cursor held as the
 /// Enter that asked leaves it.
-pub(super) fn landed(counts: [usize; 5]) -> Gui {
+pub(crate) fn landed(counts: [usize; 5]) -> Gui {
     let mut gui = stage();
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
@@ -1267,12 +1267,12 @@ fn ink(gui: &mut Gui, y: u16) -> ratatui::style::Color {
     buffer[(room.x, room.y + y)].fg
 }
 
-pub(super) fn open(gui: &mut Gui, index: usize) {
+pub(crate) fn open(gui: &mut Gui, index: usize) {
     gui.act(Act::PaneRow(List::Search, index, RowVerb::Open));
 }
 
 /// The artist or the album being opened answers with `data`.
-pub(super) fn land_drill(gui: &mut Gui, data: LibraryData) {
+pub(crate) fn land_drill(gui: &mut Gui, data: LibraryData) {
     let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("nothing was opened") };
     let generation = gui.app.session_gen();
     gui.app.apply_event(Event::Library { generation, dest: Tab::Search, node, data });
@@ -1281,7 +1281,7 @@ pub(super) fn land_drill(gui: &mut Gui, data: LibraryData) {
 /// One row of an artist's albums, as the server sends it: `artists` the main
 /// credits of every row the card stands for, its credit null where they
 /// disagree.
-pub(super) fn album_row(name: &str, artists: &[&str], year: Option<i32>) -> Value {
+pub(crate) fn album_row(name: &str, artists: &[&str], year: Option<i32>) -> Value {
     let credit = if let [only] = artists { Some(only) } else { None };
     json!({
         "name": name, "album_art_file": null, "year": year, "album_artist": credit, "artists": artists, "compilation": false,
@@ -1289,7 +1289,7 @@ pub(super) fn album_row(name: &str, artists: &[&str], year: Option<i32>) -> Valu
     })
 }
 
-pub(super) fn albums_of(rows: Value) -> LibraryData {
+pub(crate) fn albums_of(rows: Value) -> LibraryData {
     LibraryData::Albums(serde_json::from_value(rows).expect("the server's shape"))
 }
 
@@ -1305,14 +1305,14 @@ fn loose_songs_of(artist: &str) -> crate::api::types::Album {
 }
 
 /// One song of an album, as the server sends it.
-fn song_row(title: &str, artist: &str, disk: Option<u32>, track: Option<u32>) -> Value {
+pub(crate) fn song_row(title: &str, artist: &str, disk: Option<u32>, track: Option<u32>) -> Value {
     json!({
         "filepath": format!("music/{artist}/{title}.mp3"),
         "metadata": { "artist": artist, "album": "Cassini", "title": title, "disk": disk, "track": track, "duration": 200.0 }
     })
 }
 
-fn songs_of(rows: Value) -> LibraryData {
+pub(crate) fn songs_of(rows: Value) -> LibraryData {
     LibraryData::Tracks(serde_json::from_value(rows).expect("the server's shape"))
 }
 

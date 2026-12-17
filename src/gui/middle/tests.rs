@@ -23,10 +23,10 @@ use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
 use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
 /// Every part of the chrome egui's, the Library's frame among them, the
-/// room inside it where it has a face of its own (Files, the list rooms, and
-/// the walls and the album's page, on the session's own server), the scrim
-/// under a modal that dims the window, and the modal layer: the track sheet
-/// and its layers, and the empty queue's Recently played list.
+/// room inside it where it has a face of its own (Files, the list rooms, the
+/// walls and the album's page, and Search, on the session's own server), the
+/// scrim under a modal that dims the window, and the modal layer: the track
+/// sheet and its layers, and the empty queue's Recently played list.
 pub(crate) const FRAME: Faces =
     Faces { strip: true, bar: true, quick: true, middle: true, room: true, scrim: true, layers: true };
 
@@ -431,23 +431,24 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
     }
 }
 
-/// Search stays the cells' in the running window until its face is whole:
-/// with no test asking for it ([`ChromeUi::forced`]) the room's face has none
-/// to give there, while Files and the Albums room keep theirs. Guards a blank
-/// Search in a player built between the commits that draw it.
+/// In the running window Search is egui's, with no test asking for it
+/// ([`ChromeUi::forced`]): on the session's own server as soon as the window's
+/// panel stands, with a session and without one. A peer's is the cells'.
+/// Guards a room every test sees in egui and nobody else does.
 ///
 /// [`ChromeUi::forced`]: crate::gui::chrome::ChromeUi
 #[test]
-fn search_is_the_cells_until_its_face_is_whole() {
+fn search_is_egui_in_the_window_and_a_peers_is_the_cells() {
     let mut gui = frame_gui(0);
-    let mut face = |nav: usize| {
-        gui.act(Act::Nav(nav));
-        // As the window's own panel would leave them.
-        (gui.faces, gui.chrome.forced) = (FRAME, None);
-        face_of(&gui)
-    };
-    assert_eq!((face(SEARCH_NAV), SEARCH_ON), (None, false));
-    assert_eq!((face(FILES_NAV), face(ALBUMS_NAV)), (Some(Room::Files), Some(Room::Wall)));
+    gui.act(Act::Nav(SEARCH_NAV));
+    // As the window's own panel leaves them.
+    (gui.faces, gui.chrome.forced) = (FRAME, None);
+    assert_eq!(face_of(&gui), Some(Room::Search));
+    gui.app.connected = false;
+    assert_eq!(face_of(&gui), Some(Room::Search), "no session");
+    gui.app.connected = true;
+    gui.app.session.peer = Some((HOST.into(), 3));
+    assert_eq!(face_of(&gui), None, "a peer's");
 }
 
 /// Where egui draws Files, the cells draw nothing in the room's columns and
