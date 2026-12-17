@@ -175,9 +175,10 @@ parent changes a peer's label only.
     note slot, in the error's gold, on the screens with a bar
     (transport-bar.md clause 18); the room's offline words stay the
     room's. The header's egui label goes on naming the chosen server, with
-    no sign that it does not answer. In Files, the six list rooms and the
-    Albums room on the session's own server the room's offline words are
-    drawn by egui (library-shell.md clauses 16, 34 and 42): the gold line
+    no sign that it does not answer. In Files, the six list rooms, the
+    Albums room and Search on the session's own server the room's offline
+    words are drawn by egui (library-shell.md clauses 16, 34 and 42,
+    search-room.md clause 36): the gold line
     led by `! `, as every gold line is (the owner's ruling 6 of
     2026-12-01), the hint dim under it, and Try again, the tall primary,
     under the room's name. The `! ` leads the line in cells too, in every
@@ -810,3 +811,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
 - **2026-12-15 — So does the Albums room** (clause 13; library-shell.md
   clause 42), whether its wall or an album was left there, under "Albums"
   alone.
+- **2026-12-17 — And Search** (clause 13; search-room.md clauses 12 and
+  36), under its name alone, with no box and no chips, whatever search was
+  left. In both faces a switch now takes the whole of the last server's
+  search (clause 11): its count had stayed on the new server's page, and a
+  box left open took the keys of whatever came up. A session that comes up
+  with Search on screen and nothing searched opens the box.

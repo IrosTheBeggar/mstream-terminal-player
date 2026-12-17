@@ -472,6 +472,26 @@ impl<'a> Head<'a> {
         }
     }
 
+    /// Search's place line: `back` its way back whole ("◂ Albums"), `way`
+    /// "▸ " and what was opened one cell after, then as the album page's line
+    /// an album's credit, its `year` and the count at the right, each nothing
+    /// where there is none.
+    pub(super) fn search_place(width: u16, back: &str, way: &str, title: &'a str, credit: Option<&'a str>, year: &str, count: &str) -> Head<'a> {
+        let glyph = super::back_glyph();
+        Head {
+            width,
+            lead: (cells(back) + 1 + cells(way), cells(glyph) + 2),
+            subject: Subject::Title(title),
+            credit,
+            year: cells(year),
+            tail: 0,
+            count: cells(count),
+            inline: false,
+            pager: 0,
+            spot: 0,
+        }
+    }
+
     /// A connected server's Files crumb (§4.5): back ◂ and a space where
     /// `back` has somewhere to go (not at a one-library server's top), then
     /// `prefix` ("Files ▸ ") and the path — at `/` the room's name alone —
@@ -548,7 +568,7 @@ pub(super) struct Step {
 }
 
 /// The order a line's pieces give way in before its subject does, in cells
-/// ([`fit`]) and in the points egui draws a head in (albums/egui_view.rs):
+/// ([`fit`]) and in the points egui draws a head in (browse/egui_view.rs):
 /// told once, so the two faces never drop a piece in another order.
 pub(super) const LADDER: [Step; 5] = [
     Step { tail: true, count: true, year: true, short: false },
@@ -832,9 +852,9 @@ fn keep_segment(line: &str, words: &str) -> String {
 /// works on the held thing; and — `C` opening Copies in every browse room
 /// (Q1) — "C copies" while a copy moves or one failed, where the line has
 /// the cells, as the Discover room names it. Never over a line that is
-/// taking text.
+/// taking text, which Search's box does in its own room alone.
 pub(super) fn room_tips(gui: &mut Gui, line: &str) -> String {
-    if gui.app.filtering || gui.app.editing_query {
+    if gui.app.filtering || super::search::box_open(gui) {
         return line.to_string();
     }
     let mut line = if held_keeps(gui) { with_keep(line) } else { line.to_string() };
@@ -858,9 +878,11 @@ mod tests {
     use ratatui::layout::Position;
     use serde_json::{Value, json};
 
-    use super::super::{ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, FILES_NAV, Gui, RECENT_NAV, SEARCH_NAV, render};
+    use super::super::{ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, FILES_NAV, Gui, RECENT_NAV, SEARCH_NAV, Screen, render};
     use super::{Head, HeadPlan, Subject};
-    use crate::api::types::{Album, AlbumCredit, JobLookup, MoodFilter, Ping, PluginJob, PluginJobList, Track, TrackMetadata};
+    use crate::api::types::{
+        Album, AlbumCredit, JobLookup, MoodFilter, Ping, PluginJob, PluginJobList, SearchResults, SearchTrack, Track, TrackMetadata,
+    };
     use crate::config::Config;
     use crate::tui::app::keep::{KeepChoice, KeepFocus, KeepWatch};
     use crate::tui::app::{App, Effect, Entry, Focus, KnownServer, Origin, Queued, Session, Tab};
@@ -2256,16 +2278,38 @@ mod tests {
         assert_eq!(cells(&shown, y, 17, 1), "✓");
         // Search's song hits.
         let mut gui = peer_gui();
-        gui.active = SEARCH_NAV;
-        gui.app.tab = Tab::Search;
-        gui.app.query = "late".into();
-        gui.app.search_hits = Some(Box::default());
-        gui.app.search.set(vec![Entry::Track { label: "Boukmanflow - Late Train Verse".into(), track: Box::new(tracks[1].clone()) }]);
+        gui.act(Act::Nav(SEARCH_NAV));
+        for c in "late".chars() {
+            key(&mut gui, KeyCode::Char(c));
+        }
+        key(&mut gui, KeyCode::Enter);
+        let hit = SearchTrack {
+            name: "Boukmanflow - Late Train Verse".into(),
+            filepath: tracks[1].filepath.clone(),
+            metadata: tracks[1].metadata.clone(),
+            ..Default::default()
+        };
+        let results = Box::new(SearchResults { title: vec![hit], ..Default::default() });
+        let generation = gui.app.session_gen();
+        apply(&mut gui, Event::SearchResults { query: "late".into(), results, generation });
+        key(&mut gui, KeyCode::Enter);
         draw(&mut gui);
         land_lookups(&mut gui, std::slice::from_ref(&kept));
         let shown = draw(&mut gui);
-        let y = shown.iter().position(|r| r.contains("Late Train Verse") && !r.contains('╭')).unwrap();
+        let y = shown.iter().position(|r| r.contains("Late Train Verse")).unwrap();
         assert_eq!(cells(&shown, y, 17, 1), "✓", "{}", shown.join("\n"));
+        // The next search typed over them: they are still "late"'s hits, and
+        // their marks are not looked up again for a word in the making.
+        key(&mut gui, KeyCode::Char('/'));
+        key(&mut gui, KeyCode::Char('r'));
+        for _ in 0..2 {
+            let shown = draw(&mut gui);
+            assert!(shown.iter().any(|r| r.contains("later")), "the box says what is typed");
+            assert_eq!(cells(&shown, y, 17, 1), "✓", "{}", shown.join("\n"));
+        }
+        key(&mut gui, KeyCode::Esc);
+        draw(&mut gui);
+        assert!(!gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::JobsLookup { .. }))), "asked once");
         // The user's own server: no lookups, no marks.
         let mut gui = own_gui();
         files_at(&mut gui, "music", vec![file_row(&tracks[1])]);
@@ -2348,6 +2392,54 @@ mod tests {
                 assert!(crate::kit::width(&with) <= 99, "{code} {line}: {with}");
                 assert!(with.contains(&words), "{code} {line}: {with}");
             }
+        }
+    }
+
+    /// Search's box holds the line of its own room alone. The Seeds sheet's
+    /// Add song and "Let me choose" on Now Playing bring Files up by no nav
+    /// row, so the box is open until the next key is sent on. The pick has
+    /// the line while it stands, and the server coming back after a dropped
+    /// connection lets it go: Files' line left its keep keys out from there.
+    #[test]
+    fn a_search_box_left_open_takes_nothing_from_another_rooms_line() {
+        let _guard = english();
+        type Door = fn(&mut Gui);
+        let line = |by: Door, box_open: bool| {
+            let mut gui = peer_gui();
+            gui.config.gui.key_hints = true;
+            gui.act(Act::Nav(SEARCH_NAV));
+            assert!(gui.app.editing_query);
+            if !box_open {
+                key(&mut gui, KeyCode::Esc);
+            }
+            by(&mut gui);
+            assert!(gui.app.capture.is_some());
+            let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
+            apply(&mut gui, Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) });
+            gui.reopen_room();
+            assert_eq!((gui.active, gui.app.capture), (FILES_NAV, None));
+            answer_gate(&mut gui, &[]);
+            let asked = gui.app.copies_open();
+            gui.pend(asked);
+            land_jobs(&mut gui, &[job(81, "folder:peerlib/boukmanflow/borrowed tapes", Some("folder"), "running", B, Value::Null)]);
+            draw(&mut gui)[29].clone()
+        };
+        let doors: [(&str, Door); 2] = [
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(super::super::dj::QuickAct::Press(super::super::dj::quick::QStop::Seeds)));
+                key(gui, KeyCode::Down);
+                key(gui, KeyCode::Down);
+                key(gui, KeyCode::Char(' '));
+            }),
+            ("Now Playing", |gui| {
+                gui.act(Act::Screen(Screen::NowPlaying));
+                gui.act(Act::DjPick);
+            }),
+        ];
+        for (what, by) in doors {
+            let shut = line(by, false);
+            assert!(shut.contains("C copies"), "{what}: {shut}");
+            assert_eq!(line(by, true), shut, "{what}");
         }
     }
 

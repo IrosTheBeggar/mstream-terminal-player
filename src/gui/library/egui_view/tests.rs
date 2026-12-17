@@ -547,18 +547,8 @@ fn the_mood_strip_names_the_moods_and_its_clear_lets_them_go() {
 #[test]
 fn a_mood_strip_wider_in_the_regular_is_cut_by_it_and_says_so() {
     let _en = in_locale("en");
-    // Egui's monospace for the words, and its narrow face for the semibold.
-    let mut fonts = egui::FontDefinitions::empty();
-    for (name, face) in [("wide", epaint_default_fonts::HACK_REGULAR), ("narrow", epaint_default_fonts::UBUNTU_LIGHT)] {
-        fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(face)));
-    }
-    let strong_words = egui::FontFamily::Name(crate::gui::window::panel::STRONG.into());
-    for (family, face) in [(egui::FontFamily::Proportional, "wide"), (egui::FontFamily::Monospace, "wide"), (strong_words, "narrow")] {
-        fonts.families.insert(family, vec![face.into()]);
-    }
     let mut rig = Rig::new();
-    rig.ctx.set_fonts(fonts.clone());
-    rig.ruler.set_fonts(fonts);
+    rig.set_in(wider_at_rest());
 
     let scales = [(MoodScale::Valence, "happy"), (MoodScale::Energy, "aggressive"), (MoodScale::Voice, "instrumental")];
     let filter = scales.into_iter().fold(MoodFilter::NONE, |filter, (scale, value)| filter.press(scale, value)).toggle_tag("party");

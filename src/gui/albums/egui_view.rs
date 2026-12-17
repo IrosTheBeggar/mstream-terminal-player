@@ -5,14 +5,16 @@
 //! server. A peer's session keeps all three in cells.
 //!
 //! What every browse room draws alike is in a module of their own
-//! (src/gui/browse/egui_view.rs): the room's geometry, the way back, the
-//! opener, the count, line two, the strips, the rows, and what a room says
-//! with none. What is here is these rooms' own.
+//! (src/gui/browse/egui_view.rs): the room's geometry, the way back, how a
+//! line with an album on it gives way, the opener, the count, line two, the
+//! strips, the rows, and what a room says with none. What is here is these
+//! rooms' own.
 //!
-//! An album's page ([`show_album`]) is a browse room with a line one of its
-//! own: the way back to the wall it was opened from, the album, its credit
-//! and its year, and the count (the AlbumTracks board). It gives way in points
-//! in the order the cells' does ([`fit`]).
+//! An album's page ([`show_album`]) is a browse room whose line one is the way
+//! back to the wall it was opened from, the album, its credit and its year,
+//! and the count (the AlbumTracks board). It is drawn by the shared module
+//! ([`album_line`]), for a room that says an album alike on another line, and
+//! gives way in points in the order the cells' does ([`fit`]).
 //!
 //! A wall ([`show_wall`]) has line one, line two with no verbs, for it lists
 //! no song, on the Albums room's the strips, and a page of cards under them,
@@ -27,18 +29,17 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use egui::{Align, Align2, Id, Rangef, Ui, pos2, vec2};
+use egui::{Align2, Id, Rangef, Ui, pos2, vec2};
 use rust_i18n::t;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{AlbumHead, Grid, card_lines};
 use crate::api::types::Album;
 use crate::gui::browse::egui_view::{
-    BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, IN, Letters, Pen, STEP, WORDS, geom, opener, step, strips,
-    way_back,
+    APART, BACK, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, IN, Letters, Line, Pen, STEP, WORDS, WayBack, album_line, aside,
+    back_and_name, fit, geom, lead, opener, runs_from, strips,
 };
 use crate::gui::cover::egui_view::{Sharpener, keep_slots, sharp_picture};
-use crate::gui::keep_doors::{self, LADDER};
 use crate::gui::moods::StripPart;
 use crate::gui::window::studio::{self, Icon, Run, body, mono, strong};
 use crate::gui::{Act, servers};
@@ -99,114 +100,6 @@ fn card(at: &Geom, ppp: f32, grid: Grid, k: usize) -> egui::Rect {
     egui::Rect::from_min_size(min, vec2(CARD_W, CARD_H))
 }
 
-// ── Line one: what gives way ───────────────────────────────────────────────
-
-/// The room between two of line one's pieces: the way back and the album
-/// after it (AlbumTracks.dc.html, LINE ONE), a wall's name and its count
-/// (Albums.dc.html, LINE ONE), and what the line keeps clear before the count
-/// at its right or the pager, as Files' crumb does (the cells' 2 cells).
-const APART: f32 = 16.0;
-/// What joins an album's name and its credit, and the least a credit is cut
-/// to before it goes (the cells' 12 cells).
-const CREDIT_SEP: &str = " \u{2014} ";
-const CREDIT_FLOOR: f32 = 96.0;
-
-/// A line one measured in points, each piece as wide as it is drawn: what
-/// `keep_doors::Head` is in cells.
-struct Line<'a> {
-    /// From the room's left to where the line ends.
-    room: f32,
-    /// Where the name starts: after the way back whole, and after its chevron
-    /// alone.
-    lead: (f32, f32),
-    name: &'a str,
-    credit: Option<&'a str>,
-    /// The year, and the count with the room it keeps before it; 0 for none.
-    year: f32,
-    count: f32,
-}
-
-/// How a [`Line`] stands once it fits.
-#[derive(Clone, Debug, PartialEq)]
-struct Stands {
-    /// The way back is its chevron alone.
-    short: bool,
-    /// The name, the credit after it while it stands, and the room they are
-    /// drawn in, which cuts them where it is the less.
-    title: String,
-    room: f32,
-    year: bool,
-    count: bool,
-}
-
-/// `line` with what does not fit gone, as the cells' line gives way
-/// (`keep_doors::fit_album`), by the one order the two faces share
-/// ([`LADDER`]): the count, the year, then the way back to its chevron. Then
-/// the credit is cut, to [`CREDIT_FLOOR`] at the least, and goes; and last the
-/// name is cut. A credit that went whole gives the way back, the year and the
-/// count back as far as they fit without it. One that the way back names
-/// (`named`) is said only once the word has gone.
-fn fit(ui: &Ui, line: &Line, named: bool) -> Stands {
-    let bare = named.then(|| fit_with(ui, line, None)).filter(|bare| !bare.short);
-    bare.unwrap_or_else(|| fit_with(ui, line, line.credit))
-}
-
-/// [`fit`] with `credit` after the name, or none.
-fn fit_with(ui: &Ui, line: &Line, credit: Option<&str>) -> Stands {
-    let wide = |words: &str| studio::width_of(ui, words, strong(WORDS));
-    let title = credit.map_or_else(|| line.name.to_string(), |credit| format!("{}{CREDIT_SEP}{credit}", line.name));
-    let title_w = wide(&title);
-    for keep_doors::Step { count, year, short, .. } in LADDER {
-        let (count, year) = (count && line.count > 0.0, year && line.year > 0.0);
-        let lead = if short { line.lead.1 } else { line.lead.0 };
-        let used = lead + title_w + if year { line.year } else { 0.0 } + if count { line.count } else { 0.0 };
-        if used <= line.room {
-            return Stands { short, title, room: title_w + 1.0, year, count };
-        }
-    }
-    let left = line.room - line.lead.1;
-    if let Some(credit) = credit
-        && wide(line.name) + wide(CREDIT_SEP) + wide(credit).min(CREDIT_FLOOR) > left
-    {
-        return fit_with(ui, line, None);
-    }
-    // Cut at the whole points under its room, where egui cuts.
-    Stands { short: true, title, room: left.floor(), year: false, count: false }
-}
-
-/// How far in from the room's left what follows the way back starts: `after`
-/// past the word `back`, as wide as it stands in the semibold, or where a
-/// crumb starts after Files' back once the chevron is alone.
-fn lead(ui: &Ui, back: &str, after: f32) -> (f32, f32) {
-    let short = BACK + BACK_GAP;
-    (short + studio::width_of(ui, back, strong(WORDS)) + after, short)
-}
-
-/// `line` as it `stands` from its left: the way back in the room named
-/// `room`, `back` its word, the small pointer after it where the room's line
-/// is `stepped` and the word stands, and the name in the semibold and the
-/// text colour. Where the name ends.
-fn back_and_name(pen: &mut Pen, room: &str, back: &str, stepped: bool, line: &Line, stands: &Stands) -> f32 {
-    let end = way_back(pen, Id::new(room).with("back"), back, stands.short);
-    if stepped && !stands.short {
-        step(pen, end);
-    }
-    let from = pen.at.left + if stands.short { line.lead.1 } else { line.lead.0 };
-    let at = pos2(from, pen.one());
-    studio::text(pen.ui, at, &stands.title, strong(WORDS), pen.cx.pal.text, stands.room, Align2::LEFT_CENTER).max.x
-}
-
-/// `words` as line one's aside, dim, their figures in the monospace.
-fn aside(pen: &Pen, words: &str) -> Vec<Run> {
-    studio::figured(words, &[], body(WORDS), mono(FIGURES), pen.cx.pal.dim)
-}
-
-/// `runs` whole from `x`, on line one's baseline.
-fn runs_from(pen: &Pen, x: f32, runs: &[Run]) {
-    let baseline = pen.one() + studio::centred_baseline(pen.ui, WORDS);
-    studio::runs_on(pen.ui, x, baseline, runs, studio::runs_width(pen.ui, runs) + 1.0, Align::Min);
-}
-
 // ── An album's page ────────────────────────────────────────────────────────
 
 /// What the egui ids of the page's own controls are made from.
@@ -225,13 +118,14 @@ pub(crate) struct AlbumFace<'a> {
 }
 
 /// The page on `ui`, a child over its part of the window, clipped to it, on
-/// the ground the part was laid on (`chrome::part_ui`): line one, line two,
-/// and the album's rows, or what the page says with none, its songs on their
-/// way or an album that holds no song. No strip can stand over it, and it
-/// keeps no line for one.
+/// the ground the part was laid on (`chrome::part_ui`): line one
+/// ([`album_line`]), line two, and the album's rows, or what the page says
+/// with none, its songs on their way or an album that holds no song. No strip
+/// can stand over it, and it keeps no line for one.
 pub(crate) fn show_album(ui: &Ui, view: &AlbumFace, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
-    page_head(&mut pen, &view.head);
+    let way = way_out(&pen, PAGE, &view.head.back, false);
+    album_line(&mut pen, &way, &view.head);
     pen.controls(&view.controls);
     match &view.body {
         Body::Rows(rows) => pen.rows(rows, view.place),
@@ -242,35 +136,10 @@ pub(crate) fn show_album(ui: &Ui, view: &AlbumFace, cx: &BrowseCx) -> BrowseShow
     pen.out
 }
 
-/// Line one: the way back, named for where it goes; the album 16 after it, in
-/// the semibold and the text colour, its credit after a dash in the same; its
-/// year after a dot, dim, its figures in the monospace; and the count at the
-/// room's right. Short of room it gives way ([`fit`]), and shrunk to its
-/// chevron the way back leaves the album 24 in, as Files' back leaves its
-/// crumb. The way back is the one control on it.
-fn page_head(pen: &mut Pen, head: &AlbumHead) {
-    let ui = pen.ui;
-    let (back, name) = (studio::one_line(&head.back), studio::one_line(&head.title));
-    let credit = head.credit.as_deref().map(studio::one_line);
-    let year = head.year.map(|year| aside(pen, &format!(" · {year}")));
-    let count = head.count.as_deref().map(|count| aside(pen, count));
-    let wide = |runs: &Vec<Run>| studio::runs_width(ui, runs);
-    let line = Line {
-        room: pen.at.right - IN - pen.at.left,
-        lead: lead(ui, &back, APART),
-        name: &name,
-        credit: credit.as_deref(),
-        year: year.as_ref().map_or(0.0, wide),
-        count: count.as_ref().map_or(0.0, |runs| wide(runs) + APART),
-    };
-    let stands = fit(ui, &line, head.named);
-    let end = back_and_name(pen, PAGE, &back, false, &line, &stands);
-    if let Some(runs) = year.filter(|_| stands.year) {
-        runs_from(pen, end, &runs);
-    }
-    if let Some(runs) = count.filter(|_| stands.count) {
-        pen.count(&runs);
-    }
+/// The way back on line one of the room named `room`, to `word`: out of an
+/// album, or off an artist's wall.
+fn way_out<'a>(pen: &Pen, room: &str, word: &'a str, stepped: bool) -> WayBack<'a> {
+    WayBack { on: pen.at.line_one, id: Id::new(room).with("back"), act: Act::LibBack, word, stepped }
 }
 
 // ── A wall ─────────────────────────────────────────────────────────────────
@@ -452,7 +321,7 @@ fn root_head(pen: &mut Pen, head: &WallHead) {
     }
     if let Some(count) = &head.count {
         let from = at.left + studio::width_of(ui, &name, strong(WORDS)) + APART;
-        runs_from(pen, from, &cut_count(ui, aside(pen, count), end - from));
+        runs_from(pen, at.line_one, from, &cut_count(ui, aside(pen, count), end - from));
     }
 }
 
@@ -476,9 +345,10 @@ fn artist_head(pen: &mut Pen, artist: &str, head: &WallHead) {
         count: count.as_ref().map_or(0.0, |runs| APART + studio::runs_width(ui, runs)),
     };
     let stands = fit(ui, &line, false);
-    let end = back_and_name(pen, ARTIST_WALL, &back, true, &line, &stands);
+    let way = way_out(pen, ARTIST_WALL, &back, true);
+    let end = back_and_name(pen, &way, &line, &stands);
     if let Some(runs) = count.filter(|_| stands.count) {
-        runs_from(pen, end + APART, &runs);
+        runs_from(pen, way.on, end + APART, &runs);
     }
 }
 

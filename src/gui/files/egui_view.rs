@@ -191,13 +191,13 @@ fn head(pen: &mut Pen, head: &Head) {
                 draw_door(pen, door, word);
             }
             if let Some(runs) = count.filter(|_| stands) {
-                pen.count(&runs);
+                pen.count(at.line_one, &runs);
             }
         }
         One::Plain { crumb } => {
             draw_crumb(pen, &path, x0, crumb);
             if let Some(runs) = count {
-                pen.count(&runs);
+                pen.count(at.line_one, &runs);
             }
         }
     }

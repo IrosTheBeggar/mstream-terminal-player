@@ -22,8 +22,9 @@ browse rooms' shared header — the normal list (Files), album detail (the
 drilled album), the open playlist, and the open filter — with the albums
 WALL added as this surface's own context (the record has no grid). The
 home "search the whole server" field (with its category picker) stays the
-Search room's. One law travels with the bar everywhere: *verbs appear only
-when they would do something*.
+Search room's (search-room.md), which has no bar of this kind: no filter
+and no whole-list verbs. One law travels with the bar everywhere: *verbs
+appear only when they would do something*.
 
 ## Behavior contract
 
@@ -174,7 +175,8 @@ English reference:
 
 - **Download all**: this player has no downloads subsystem.
 - **The home whole-server search + category picker**: the Search room's
-  contract when its top bar is revisited.
+  contract, search-room.md *(written 2026-12-17)*. The picker is its class
+  chips.
 
 ## Translation notes (terminal GUI)
 
@@ -302,3 +304,21 @@ drawing, the keys, and the three verbs composed from public App pieces
   24); and a filter that leaves only `..` in an album keeps that row and
   says "(nothing here)" under it, where the page drew neither and said
   "Nothing here yet" (clause 30).
+- **2026-12-17 — What the Search room's faults had in common with the
+  filter's** (clauses 22–24; docs/ux-contracts/search-room.md and its log),
+  mended in both faces.
+  - **The tips line is the filter's while it takes the keys**, in every room
+    with a bar, whatever the queue panel holds and whatever pick is armed:
+    "type to narrow · Enter keeps it · Esc clears · ↑ ↓ still move". It named
+    the queue's keys, `C` clear among them, over a field that took `C` as a
+    letter. Over a wall of albums it leaves its last part out, for there the
+    arrows move no card.
+  - **`/` leaves a room as the nav does** (clause 24): a filter kept by
+    Enter is let go, where it stood on in the room behind. While the filter
+    is being typed `/` is a letter of it.
+  - **A pick let go over an open filter takes that room's filter with it**,
+    as Esc in it does. One armed by "Let me choose" took Files' instead, and
+    left the room narrowed with no prompt to say so.
+  - **No caret under quick config or the empty queue's Recently played
+    list** (auto-dj.md clauses 58 and 68): the open filter kept its caret,
+    and the window its input method, under a popover that has every key.

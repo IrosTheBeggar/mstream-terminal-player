@@ -503,7 +503,7 @@ pub(super) fn nothing_matched(gui: &Gui) -> bool {
 /// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use super::browse::egui_view::{Body, Letters, Rows};
+    use super::browse::egui_view::{Body, Letters, Places, Rows};
     use egui_view::{Head, ListsView, Way};
     let name = super::NAV[gui.active].label();
     let Strips { mood, letters, lines } = slot.strips;
@@ -525,13 +525,13 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         Some((first, visible)) => Body::Rows(Rows {
             list: List::Library,
             entries: rows,
-            skip,
+            places: Places::After(skip),
             first,
             visible,
             cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
-            songs: None,
+            words: None,
             nothing_matched: nothing_matched(gui),
         }),
         None if gui.app.library.loading => Body::Listing,
@@ -667,7 +667,6 @@ pub(crate) fn tips(gui: &Gui) -> std::borrow::Cow<'static, str> {
     match gui.app.library_stack.here() {
         LibraryNode::Artist(_) => t!("gui.tips.albums"),
         LibraryNode::Album { .. } => albums::tracks_tips(gui),
-        _ if gui.app.filtering => t!("gui.tips.filter"),
         // Stowed, how to pick the cursor up and what works without a row
         // (the kit's list-cursor law).
         _ if gui.library.view.held => t!("gui.tips.files"),
@@ -847,6 +846,39 @@ mod tests {
         assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genres(_)), "Back climbs to the genres");
         let all = draw(&mut gui).join("\n");
         assert!(all.contains("Ambient (4)"), "the parent comes back from the trail: {all}");
+    }
+
+    /// A genre whose name is written in wide glyphs has its count after the
+    /// name, dim, and not over it, and a name too long for the row gives way
+    /// before its count. Read cell by cell as a terminal shows them, where a
+    /// glyph two cells wide hides the cell after it. Guards the count of
+    /// "ロック" drawn three cells in, over its second glyph.
+    #[test]
+    fn a_wide_genres_count_stands_after_its_name() {
+        let _en = english();
+        let long = "昭和歌謡".repeat(12);
+        let mut gui = session_gui();
+        gui.act(Act::Nav(GENRES_NAV));
+        let named = genre_list(GenreSource::Tag, &[("Ambient", 4), ("ロック", 12), ("J-ポップ", 7), (&long, 345)]);
+        land(&mut gui, LibraryNode::Genres(GenreSource::Tag), named);
+        let rows = draw(&mut gui);
+        let room = gui.room_rect();
+        let said = |index: usize| {
+            let opens = Some(Act::PaneRow(List::Library, index, RowVerb::Open));
+            let y = (room.y..room.bottom()).find(|y| gui.ui.hit(Position { x: room.x + 4, y: *y }) == opens).expect("its row");
+            let (line, mut words) = (rows[usize::from(y)].chars().collect::<Vec<_>>(), String::new());
+            let mut x = usize::from(room.x) + 2;
+            while x < usize::from(room.right()) - 2 {
+                words.push(line[x]);
+                x += crate::kit::width(&line[x].to_string()).max(1);
+            }
+            words.trim_end().to_string()
+        };
+        assert_eq!([said(1), said(2), said(3)], ["Ambient (4)", "ロック (12)", "J-ポップ (7)"]);
+        let cut = said(4);
+        let name = cut.strip_suffix(" (345)").unwrap_or_else(|| panic!("its count after it: {cut}"));
+        assert!(name.starts_with("昭和歌謡昭和") && crate::kit::width(name) < crate::kit::width(&long), "{cut}");
+        assert!(crate::kit::width(&cut) <= usize::from(room.width) - 12, "short of the row's right: {cut}");
     }
 
     /// Line one of the room, in its own columns.

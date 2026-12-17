@@ -1046,7 +1046,8 @@ fn recent_slot(gui: &mut Gui) {
 }
 
 /// The empty queue's Recently played list (clause 16): under its opener,
-/// the panel's width.
+/// the panel's width. Every key is its own, so a field beneath has its caret
+/// no more.
 fn draw_recent_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if gui.dj.recent.is_none() {
         return;
@@ -1067,6 +1068,7 @@ fn draw_recent_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         width: anchor.width.min(area.width.saturating_sub(anchor.x)),
         height: h,
     };
+    gui.ui.modal_over();
     draw_songs(frame, gui, rect, &songs, cursor);
 }
 
@@ -1219,7 +1221,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         && key.code == KeyCode::Esc
         && gui.screen != Screen::Device
     {
-        gui.forward(Action::Cancel);
+        gui.cancel();
         return Some(false);
     }
     if !in_room(gui) {

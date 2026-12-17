@@ -51,6 +51,7 @@ mod opener;
 pub(crate) mod peer_recs;
 mod playlists;
 mod queue;
+mod search;
 mod servers;
 mod server_log;
 mod sonic;
@@ -83,18 +84,20 @@ use rust_i18n::t;
 
 use crate::config::{self, Config};
 use crate::kit::{
-    GroundGuard, ListView, POINTER_RESET, Surface, dim, input_display_composing, scroll_list,
-    set_pointer_shape,
+    GroundGuard, ListView, POINTER_RESET, Surface, dim, input_display_composing, set_pointer_shape,
 };
 use crate::kit::pace::{Expecting, REDRAW_ANYWAY};
 use crate::kit::theme::{self, legacy_conhost, th};
-use crate::tui::app::{
-    Action, App, Effect, Entry, MessageKind, SEARCH_CLASSES, SearchClass, SearchNode, Tab,
-};
+use crate::tui::app::{Action, App, Effect, Entry, MessageKind, Tab};
+// What the shell's tests ask of the Search room.
+#[cfg(test)]
+use crate::tui::app::{SEARCH_CLASSES, SearchClass, SearchNode};
 use crate::tui::worker::{AudioCmd, Event};
 use crate::tui::{self, worker};
 
 use bar::{BarView, Now};
+#[cfg(test)]
+use search::class_label;
 // The strip's geometry, which the shell's tests measure.
 #[cfg(test)]
 use strip::{TOP_KEYS, top_rects, top_strip_end};
@@ -142,6 +145,10 @@ pub(crate) enum Act {
     Chip(usize),
     /// The query card: start (or resume) editing the search text.
     EditQuery,
+    /// The way back on Search's place line: one step out of a class, an
+    /// artist or an album, as `h` goes. Its own, since the other rooms' ways
+    /// back (`LibBack`, `BarBack`) go by their own tabs' drills.
+    SearchBack,
     /// A screen: the Library, Stats, Admin or the MP3 Player from their
     /// top-bar tabs, Now Playing from `0` — it has no tab.
     Screen(Screen),
@@ -540,21 +547,6 @@ const TORRENT_NAV: usize = 14;
 const YOUTUBE_NAV: usize = 15;
 const PEER_RECS_NAV: usize = 16;
 
-/// A class's slot in [`SEARCH_CLASSES`] — the chip order.
-fn class_idx(class: SearchClass) -> usize {
-    SEARCH_CLASSES.iter().position(|c| *c == class).unwrap_or(0)
-}
-
-fn class_label(class: SearchClass) -> String {
-    match class {
-        SearchClass::Artists => t!("gui.class.artists").to_string(),
-        SearchClass::Albums => t!("gui.class.albums").to_string(),
-        SearchClass::Titles => t!("gui.class.titles").to_string(),
-        SearchClass::Files => t!("gui.class.files").to_string(),
-        SearchClass::Lyrics => t!("gui.class.lyrics").to_string(),
-    }
-}
-
 // ── Settings rows ───────────────────────────────────────────────────────────
 
 /// The Settings room's rows, by index: the crossfade group — the same
@@ -601,9 +593,9 @@ pub(crate) struct Faces {
     pub middle: bool,
     /// The room up has an egui face of its own inside the frame where it is
     /// one that has (on the session's own server: Files, src/gui/files.rs,
-    /// the six list rooms, src/gui/library.rs, and the walls and the album's
-    /// page, src/gui/albums.rs): the cells mark its slot and draw nothing
-    /// there. Never without `middle`.
+    /// the six list rooms, src/gui/library.rs, the walls and the album's
+    /// page, src/gui/albums.rs, and Search, src/gui/search.rs): the cells mark
+    /// its slot and draw nothing there. Never without `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
     /// The scrim over the whole window, strip and bar included, while a
@@ -645,10 +637,13 @@ pub(crate) struct Gui {
     /// keyboard move reveals, the wheel scrolls freely).
     files_view: ListView,
     search_view: ListView,
-    /// The chip cursor among the five class chips, and which classes the
-    /// menu shows — the search params. The server answers every class in
-    /// one reply, so the choice is instant and free to change.
+    /// The chips' hand among the five class chips, where it is and whether it
+    /// is up (the kit's list-cursor law, the chips' own: ← → and `t` bring it
+    /// up, Esc and a press stow it), and which classes the menu shows — the
+    /// search params. The server answers every class in one reply, so the
+    /// choice is instant and free to change.
     chip: usize,
+    chip_held: bool,
     classes_on: [bool; 5],
     /// The queue panel's viewport, and the playing track last seen — the
     /// panel reveals the playing row only when the TRACK changes (a row
@@ -789,6 +784,7 @@ impl Gui {
             files_view: ListView::default(),
             search_view: ListView::default(),
             chip: 0,
+            chip_held: false,
             classes_on: [true; 5],
             queue_view: ListView::default(),
             last_playing: None,
@@ -845,7 +841,16 @@ impl Gui {
         dj::follow(self);
     }
 
+    /// Hand `action` to the App. Search's box takes keys only while Search is
+    /// the room up, and the App asks an open one before anything else. `Nav`
+    /// ends the typing as it leaves; the ways to another room that are no nav
+    /// row (a pick's way home, the Seeds sheet's Add song, the App leaving
+    /// its full-screen view) have it ended here, before the first action the
+    /// box would have taken unseen.
     fn forward(&mut self, action: Action) {
+        if self.active != SEARCH_NAV {
+            search::end_edit(self);
+        }
         let effects = self.app.handle_action(action);
         self.pend(effects);
         self.sync_screen();
@@ -878,20 +883,67 @@ impl Gui {
         // landing lets it go (peer-recs build plan D32).
         let room_pick = peer_recs::picking(&self.app);
         self.forward(action);
-        if self.app.capture.is_none() {
-            match armed {
-                Some(crate::tui::app::Capture::Sonic(_)) => {
-                    self.active = SONIC_NAV;
-                    self.app.tab = Tab::SonicPath;
-                }
-                Some(crate::tui::app::Capture::TasteSeed) if room_pick => peer_recs::returned(self),
-                Some(crate::tui::app::Capture::TasteSeed) => discover::returned(self),
-                // Add song's pick: back to the Seeds sheet over the Auto DJ
-                // room (auto-dj clause 65).
-                Some(crate::tui::app::Capture::Seeds(list)) => dj::seeds_returned(self, list),
-                _ => {}
-            }
+        if self.app.capture.is_none()
+            && let Some(armed) = armed
+        {
+            self.pick_home(armed, room_pick);
         }
+    }
+
+    /// Where a pick that is gone, answered or let go, leads: home to the room
+    /// that asked, whatever screen it was on. Never while it still stands.
+    /// `room_pick` tells the Peer recs room's seed pick from Discover's,
+    /// read before the pick went.
+    fn pick_home(&mut self, pick: crate::tui::app::Capture, room_pick: bool) {
+        use crate::tui::app::Capture;
+        match pick {
+            Capture::Sonic(_) => {
+                // Home to the Library by the screens' own door, so the screen
+                // the pick was let go on goes with it: the MP3 Player tab's
+                // page (mp3-player-screen clause 8), the Stats page, the
+                // Admin room and its log — and the App's full-screen flag
+                // follows.
+                self.act(Act::Screen(Screen::Library));
+                self.active = SONIC_NAV;
+                self.app.tab = Tab::SonicPath;
+            }
+            Capture::TasteSeed if room_pick => peer_recs::returned(self),
+            Capture::TasteSeed => discover::returned(self),
+            // Add song's: the Seeds sheet over the Auto DJ room (auto-dj
+            // clause 65).
+            Capture::Seeds(list) => dj::seeds_returned(self, list),
+            // The DJ's first song was asked from no room of its own.
+            Capture::DjSeed | Capture::Discover => {}
+        }
+    }
+
+    /// Let an armed pick go outright, whatever is being typed over it: an
+    /// open prompt (Search's box, a filter, the full-screen view's word
+    /// field) takes a Cancel each, and the pick the last. True once none
+    /// stands. Never a Cancel with no pick to let go: that is the App's help
+    /// screen, which this shell draws nowhere and the next real Cancel would
+    /// be spent on. The bound is for a prompt no Cancel closes; the App has
+    /// none.
+    fn let_pick_go(&mut self) -> bool {
+        for _ in 0..8 {
+            if self.app.capture.is_none() {
+                break;
+            }
+            self.cancel();
+        }
+        self.app.capture.is_none()
+    }
+
+    /// One Cancel with a pick armed. A filter being typed is the room's that
+    /// is up, whatever pane the App is on: "Let me choose" puts it on Files
+    /// and leaves the room where it was, and Files' filter was emptied for a
+    /// room that stayed narrowed. By `active`, which the room keeps under
+    /// another screen.
+    fn cancel(&mut self) {
+        if self.app.filtering {
+            self.app.tab = self.browse_tab();
+        }
+        self.forward(Action::Cancel);
     }
 
     /// Settings changes persist as they happen — a GUI that loses a choice
@@ -1033,6 +1085,9 @@ impl Gui {
         if device::writing(self) && matches!(act, Act::Screen(_) | Act::Nav(_) | Act::CaptureCancel) {
             return false;
         }
+        if search::acts_on_the_list(&act) {
+            search::end_edit(self);
+        }
         if actions::act(self, &act) {
             return false;
         }
@@ -1063,6 +1118,9 @@ impl Gui {
         if playlists::act(self, &act) {
             return false;
         }
+        if search::act(self, &act) {
+            return false;
+        }
         if torrent::act(self, &act) {
             return false;
         }
@@ -1074,46 +1132,16 @@ impl Gui {
         }
         match act {
             Act::CaptureCancel => {
-                // The banner's [X] is Esc: a sonic pick let go goes home to
-                // the room that asked (sonic-path contract, clause 12).
-                let sonic = matches!(self.app.capture, Some(crate::tui::app::Capture::Sonic(_)));
-                let taste = self.app.capture == Some(crate::tui::app::Capture::TasteSeed);
-                // Whose seed pick it is, read before the Cancel lets it go.
-                let room_pick = peer_recs::picking(&self.app);
-                let seeds = match self.app.capture {
-                    Some(crate::tui::app::Capture::Seeds(list)) => Some(list),
-                    _ => None,
-                };
-                self.forward(Action::Cancel);
-                // Add song's pick (auto-dj clause 65) is let go outright: a
-                // filter or a Search query being typed takes the first
-                // Cancel and the pick still stands, so it goes once more —
-                // and home to the Seeds sheet only once it is gone.
-                if let Some(list) = seeds {
-                    if self.app.capture.is_some() {
-                        self.forward(Action::Cancel);
-                    }
-                    if self.app.capture.is_none() {
-                        dj::seeds_returned(self, list);
-                    }
-                }
-                if sonic {
-                    // Home to the Library by the screens' own door, so the
-                    // screen the [X] was pressed on goes with it: the MP3
-                    // Player tab's page (mp3-player-screen clause 8), the
-                    // Stats page, the Admin room and its log — and the App's
-                    // full-screen flag follows.
-                    self.act(Act::Screen(Screen::Library));
-                    self.active = SONIC_NAV;
-                    self.app.tab = Tab::SonicPath;
-                }
-                // The Discover room's pick goes home the same way
-                // (discovery-page clause 14), and the Peer recs room's to
-                // the Peer recs room (peer-recs build plan D32).
-                if taste && room_pick {
-                    peer_recs::returned(self);
-                } else if taste {
-                    discover::returned(self);
+                // The banner's [X] lets any pick go in one press, the prompt
+                // open over it too, and home to the room that asked
+                // (sonic-path contract, clause 12; discovery-page clause 14;
+                // peer-recs build plan D32; auto-dj clause 65) only once it
+                // is gone. Whose it is is read before it goes.
+                let (pick, room_pick) = (self.app.capture, peer_recs::picking(&self.app));
+                if self.let_pick_go()
+                    && let Some(pick) = pick
+                {
+                    self.pick_home(pick, room_pick);
                 }
             }
             Act::Screen(screen) => {
@@ -1158,6 +1186,12 @@ impl Gui {
                     device::open(self);
                 } else if screen != Screen::Device {
                     device::close(self);
+                }
+                // Back on Search it is arrived at as by its nav row: a
+                // session changed under another screen, or a search that
+                // failed there, opened no box behind it.
+                if screen == Screen::Library && was != Screen::Library && self.active == SEARCH_NAV && self.app.connected {
+                    search::arrive(self);
                 }
             }
             Act::VizWindow => vizwin::toggle(self),
@@ -1210,8 +1244,10 @@ impl Gui {
                 }
                 // A filter describes the list it was typed against —
                 // leaving the room closes the prompt and lets the value
-                // go (browser-top-bar clause 24, the nav half).
+                // go (browser-top-bar clause 24, the nav half). A search
+                // being typed ends with its room too.
                 if i != self.active {
+                    search::end_edit(self);
                     self.app.filtering = false;
                     self.app.files.clear_filter();
                     self.app.library.clear_filter();
@@ -1219,7 +1255,7 @@ impl Gui {
                     // list-cursor law); the Library rooms' `open` and the
                     // Auto DJ room's stow their own.
                     self.files_view.stow();
-                    self.search_view.stow();
+                    search::stow_hands(self);
                     self.playlists.list.stow();
                     self.playlists.tracks.stow();
                     self.albums.wall.stow();
@@ -1279,13 +1315,10 @@ impl Gui {
                 // the rows fit it (auto-dj contract, clause 50). Re-entering
                 // it lets an Add song pick left standing go, and opens the
                 // room without the sheet (clause 65, the sonic room's clause
-                // 13): a Search query edit may take the first Cancel.
+                // 13).
                 if i == DJ_NAV {
-                    for _ in 0..2 {
-                        if !matches!(self.app.capture, Some(crate::tui::app::Capture::Seeds(_))) {
-                            break;
-                        }
-                        self.forward(Action::Cancel);
+                    if matches!(self.app.capture, Some(crate::tui::app::Capture::Seeds(_))) {
+                        self.let_pick_go();
                     }
                     self.dj.seeds_back = None;
                     dj::open_room(self);
@@ -1322,14 +1355,8 @@ impl Gui {
                         self.app.tab = Tab::Library;
                     }
                 }
-                // A fresh visit to Search opens straight into the query box;
-                // coming back to results leaves them standing.
                 if i == SEARCH_NAV && self.app.connected {
-                    if self.app.search_hits.is_none() {
-                        self.forward(Action::StartSearch);
-                    } else {
-                        self.app.tab = Tab::Search;
-                    }
+                    search::arrive(self);
                 }
                 // The sonic room keeps the App's tab honest for the shared
                 // machinery (capture answers check the pane in focus) — and
@@ -1519,15 +1546,6 @@ impl Gui {
             Act::QueueRemove(i) => {
                 let effects = self.app.remove_queue_row(i);
                 self.pend(effects);
-            }
-            Act::Chip(i) => {
-                self.chip = i;
-                self.classes_on[i] = !self.classes_on[i];
-            }
-            Act::EditQuery => {
-                if self.app.connected {
-                    self.forward(Action::StartSearch);
-                }
             }
             // Activation is the TUI's Enter: toggles flip, the blend steps
             // up, radios choose.
@@ -1831,8 +1849,12 @@ fn clip_lead(text: &str, max: usize) -> String {
         kept += w;
         cut = i;
     }
-    let mark = if legacy_conhost() { '»' } else { '…' };
-    format!("{mark}{}", &text[cut..])
+    format!("{}{}", cut_mark(), &text[cut..])
+}
+
+/// The mark where a line was cut at its head.
+fn cut_mark() -> char {
+    if legacy_conhost() { '»' } else { '…' }
 }
 
 /// One frame. Public to the crate so render tests can drive it.
@@ -1986,7 +2008,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
                     | NavId::Rated
                     | NavId::LastPlayed
                     | NavId::MostPlayed => library::draw(frame, gui, content),
-                    NavId::Search => draw_search(frame, gui, content),
+                    NavId::Search => search::draw(frame, gui, content),
                     NavId::Settings => draw_settings(frame, gui, content),
                     NavId::Sonic => sonic::draw(frame, gui, content),
                     NavId::Playlists => playlists::draw(frame, gui, content),
@@ -2079,6 +2101,8 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
         std::borrow::Cow::from(device::quit_tips())
     } else if gui.screen == Screen::Device && (device::writing(gui) || !gui.modal_open()) {
         std::borrow::Cow::from(device::tips(gui))
+    } else if let Some(tip) = field_tips(gui) {
+        tip
     } else if let Some(tip) = actions::tips(gui) {
         std::borrow::Cow::from(tip)
     } else if let Some(tip) = dj::tips(gui) {
@@ -2126,9 +2150,10 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     } else {
         let room = match gui.active {
             SETTINGS_NAV if gui.cursor.is_some() => t!("gui.tips.rows"),
-            FILES_NAV if gui.app.filtering => t!("gui.tips.filter"),
             // Stowed, the line says how to pick the cursor up and names
-            // only what works without a row (the kit's list-cursor law).
+            // only what works without a row (the kit's list-cursor law). With
+            // no session no room shows a row, and its keys rest.
+            FILES_NAV | SEARCH_NAV if !gui.app.connected => t!("gui.tips.base"),
             FILES_NAV if gui.files_view.held => t!("gui.tips.files"),
             FILES_NAV => t!("gui.tips.files_stowed"),
             // A room that offers the mood Filters names `o` where the line
@@ -2148,7 +2173,6 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
                     moods::tips_tail(gui, t!("gui.tips.albums"), usize::from(area.width.saturating_sub(1)))
                 }
             }
-            SEARCH_NAV if gui.app.editing_query => t!("gui.tips.search_edit"),
             SEARCH_NAV if gui.search_view.held => t!("gui.tips.search"),
             SEARCH_NAV => t!("gui.tips.search_stowed"),
             SONIC_NAV => std::borrow::Cow::from(sonic::tips(gui)),
@@ -2342,6 +2366,30 @@ fn draw_card_cover(
     } else {
         // One cover: a frame's whole budget, never starved.
         slot.draw_paced(frame, rect, cover, &cover::Pace::frame());
+    }
+}
+
+/// The tips of the field that takes the keys: Search's box, or a browse
+/// room's filter. They outrank the queue panel's and an armed pick's, as the
+/// field's keys do: with either named, the line offered `C` to clear a queue
+/// no `C` would reach. `None` where no field has the keys, or a modal does.
+///
+/// The filter's last part, that the arrows still move, is a list's: while a
+/// wall of albums is narrowed they move no card.
+fn field_tips(gui: &Gui) -> Option<std::borrow::Cow<'static, str>> {
+    if gui.screen != Screen::Library || !gui.app.connected || gui.modal_open() || keep_doors::window_open(gui) {
+        return None;
+    }
+    if search::box_open(gui) {
+        return Some(t!("gui.tips.search_edit"));
+    }
+    if !gui.app.filtering || !gui.browse_room() {
+        return None;
+    }
+    let line = t!("gui.tips.filter");
+    match line.rsplit_once(" · ") {
+        Some((field, _)) if gui.room_list().is_none() => Some(field.to_string().into()),
+        _ => Some(line),
     }
 }
 
@@ -2560,11 +2608,35 @@ fn draw_marked_rows(
     pane: List,
     queue_plus: bool,
 ) {
-    draw_worded_rows(frame, ui, playing, rows, marks, list, selected, pane, queue_plus, None);
+    draw_worded_rows(frame, ui, playing, rows, marks, list, selected, pane, queue_plus, Words::Label);
 }
 
-/// [`draw_marked_rows`] whose songs read as `album` says them, on an album's
-/// page; by their labels everywhere else.
+/// What a list's rows say.
+#[derive(Clone, Copy)]
+enum Words<'a> {
+    /// Their labels.
+    Label,
+    /// The songs of an album, as its page says them; any other row its label.
+    Album(&'a albums::SongWords),
+    /// What Search says of each, by the row's place among the rows drawn.
+    Said(&'a [search::RowSaid<'a>]),
+}
+
+/// `name` from (`x`, `y`) in its `style`, and after it " · " and `aside` in
+/// the style of what stands `back`, the two cut as one line in `room` cells.
+/// Cut inside the name, the line is the name's alone.
+fn put_named(frame: &mut Frame, (x, y): (u16, u16), room: usize, (name, style): (&str, Style), (aside, back): (Option<&str>, Style)) {
+    let words = match aside {
+        Some(aside) => format!("{name} · {aside}"),
+        None => name.to_string(),
+    };
+    let shown = bar::clip(&words, room);
+    let name = if shown.starts_with(name) { name } else { &*shown };
+    put(frame, x, y, name, style);
+    put(frame, x + crate::kit::width(name) as u16, y, &shown[name.len()..], back);
+}
+
+/// [`draw_marked_rows`] whose rows say what `words` has for them.
 #[allow(clippy::too_many_arguments)]
 fn draw_worded_rows(
     frame: &mut Frame,
@@ -2576,7 +2648,7 @@ fn draw_worded_rows(
     selected: Option<usize>,
     pane: List,
     queue_plus: bool,
-    album: Option<&albums::SongWords>,
+    words: Words,
 ) {
     let tab = pane.tab().unwrap_or(Tab::Files);
     let row_act = |i: usize| Act::PaneRow(pane, i, RowVerb::Open);
@@ -2593,6 +2665,12 @@ fn draw_worded_rows(
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
         let name_width = list.width as usize - 10;
+        // What the verbs under the pointer leave of it.
+        let beside_verbs = name_width.saturating_sub(12);
+        let said = match words {
+            Words::Said(said) => said.get(row),
+            _ => None,
+        };
         match entry {
             Entry::Track { label, track } => {
                 let is_playing = playing == Some(track.filepath.as_str());
@@ -2608,9 +2686,13 @@ fn draw_worded_rows(
                 } else if let Some(mark) = marks.get(row).copied().flatten() {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
-                let words = |frame: &mut Frame, room: usize| match album {
-                    Some(album) => album.put(frame, (list.x + 2, y), room, track, style, is_sel),
-                    None => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                let put_words = |frame: &mut Frame, verbs: bool| {
+                    let room = if verbs { beside_verbs } else { name_width };
+                    match (words, said) {
+                        (Words::Album(album), _) => album.put(frame, (list.x + 2, y), (room, verbs), track, style, is_sel),
+                        (_, Some(said)) => said.put(frame, (list.x + 2, y), verbs, (name_width, beside_verbs), style, is_sel),
+                        _ => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                    }
                 };
                 // A right click opens the row's sheet (track-actions
                 // contract, entry point 1).
@@ -2625,7 +2707,7 @@ fn draw_worded_rows(
                         ("[+]", queue_act(*index), t!("gui.files.queue_tip")),
                         (if legacy_conhost() { "[.]" } else { "[⋯]" }, more_act(*index), t!("gui.act.more_tip")),
                     ];
-                    words(frame, name_width.saturating_sub(12));
+                    put_words(frame, true);
                     ui.click(rect, row_act(*index));
                     let mut x = rect.right() - 3;
                     for (glyph, act, tip) in verbs.into_iter().rev() {
@@ -2638,7 +2720,7 @@ fn draw_worded_rows(
                         x = x.saturating_sub(4);
                     }
                 } else {
-                    words(frame, name_width);
+                    put_words(frame, false);
                     let time = track.metadata.duration.map(bar::fmt_time).unwrap_or_default();
                     let tstyle = if is_sel { sel() } else { dim() };
                     put(frame, rect.right() - 1 - time.chars().count() as u16, y, &time, tstyle);
@@ -2652,31 +2734,37 @@ fn draw_worded_rows(
                     (false, false) if matches!(other, Entry::Parent) => dim(),
                     (false, false) => Style::default(),
                 };
-                // A drill row's trailing count or year — "Ambient (12)",
-                // "Dummy (1994)" — reads dim (library-rooms contract, clause 2).
-                let label = other.label();
-                let (main, suffix) = match (matches!(other, Entry::Node { .. }), label.rfind(" (")) {
-                    (true, Some(at)) if label.ends_with(')') => (&label[..at], &label[at..]),
-                    _ => (label, ""),
-                };
-                let shown = bar::clip(main, name_width.saturating_sub(suffix.chars().count()));
-                put(frame, list.x + 2, y, &shown, style);
+                if let Some(said) = said {
+                    said.put(frame, (list.x + 2, y), false, (name_width, beside_verbs), style, is_sel);
+                } else {
+                    // A drill row's trailing count or year — "Ambient (12)",
+                    // "Dummy (1994)" — reads dim (library-rooms contract, clause 2).
+                    let label = other.label();
+                    let (main, suffix) = match (matches!(other, Entry::Node { .. }), label.rfind(" (")) {
+                        (true, Some(at)) if label.ends_with(')') => (&label[..at], &label[at..]),
+                        _ => (label, ""),
+                    };
+                    // In cells, not characters: a Japanese name's glyphs take
+                    // two each, and its count stood over the end of it.
+                    let shown = bar::clip(main, name_width.saturating_sub(crate::kit::width(suffix)));
+                    put(frame, list.x + 2, y, &shown, style);
+                    if !suffix.is_empty() {
+                        let sstyle = if is_sel { sel() } else { dim() };
+                        put(frame, list.x + 2 + crate::kit::width(&shown) as u16, y, suffix, sstyle);
+                    }
+                }
                 if let (Entry::Dir { .. }, Some(mark)) = (other, marks.get(row).copied().flatten()) {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
-                if !suffix.is_empty() {
-                    let sstyle = if is_sel { sel() } else { dim() };
-                    put(frame, list.x + 2 + shown.chars().count() as u16, y, suffix, sstyle);
-                }
                 // Drill rows carry a dim right-hand column — a hit count,
                 // a closeness — the kit table's detail spot.
-                let detail = match other {
+                let detail = said.and_then(|said| said.detail.as_deref()).or(match other {
                     Entry::Search { detail, .. }
                     | Entry::Discover { detail, .. }
                     | Entry::Setting { detail, .. }
                     | Entry::Sonic { detail, .. } => Some(detail.as_str()),
                     _ => None,
-                };
+                });
                 if let Some(detail) = detail.filter(|d| !d.is_empty()) {
                     let shown = bar::clip(detail, 14);
                     let dstyle = if is_sel { sel() } else { dim() };
@@ -2686,164 +2774,6 @@ fn draw_worded_rows(
             }
         }
     }
-}
-
-/// Search: the query card, the five class chips (the search params — the
-/// server answers every class at once, so the choice is instant), and the
-/// App's Search pane beneath: the class menu with hit counts, then
-/// whatever a drill opened — artists into albums into tracks, all through
-/// the shared state machine.
-fn draw_search(frame: &mut Frame, gui: &mut Gui, content: Rect) {
-    if !gui.app.connected {
-        servers::draw_disconnected(frame, gui, content, 0);
-        return;
-    }
-
-    // The query card: a kit input — accent border and caret while it takes
-    // keys, dim at rest, one click to wake it.
-    let editing = gui.app.editing_query;
-    let card = Rect { x: content.x, y: content.y, width: content.width, height: 3 };
-    let card_hover = gui.ui.hovers(card);
-    let border = if editing {
-        Style::default().fg(th().accent)
-    } else if card_hover {
-        Style::default().fg(th().bright)
-    } else {
-        dim()
-    };
-    let block = ratatui::widgets::Block::default()
-        .borders(ratatui::widgets::Borders::ALL)
-        .border_type(ratatui::widgets::BorderType::Rounded)
-        .border_style(border);
-    let inner = block.inner(card);
-    frame.render_widget(block, card);
-    let field = inner.width.saturating_sub(2) as usize;
-    if editing {
-        let cursor = gui.app.query.chars().count();
-        text_field(frame, &mut gui.ui, inner.x + 1, inner.y, &gui.app.query, cursor, field as u16, Style::default());
-    } else if gui.app.query.is_empty() {
-        put(frame, inner.x + 1, inner.y, &t!("gui.search.placeholder"), dim());
-    } else {
-        put(frame, inner.x + 1, inner.y, &bar::clip(&gui.app.query, field), Style::default());
-    }
-    gui.ui.click(card, Act::EditQuery);
-    gui.ui.tip_keyed(card, t!("gui.search.edit_tip").to_string());
-
-    // The class chips: toggle words wearing their state (the bar's toggle
-    // grammar), the chip cursor as the one selection bg.
-    let mut x = content.x;
-    let chips_y = content.y + 3;
-    for (i, class) in SEARCH_CLASSES.iter().enumerate() {
-        let label = class_label(*class);
-        let rect = Rect { x, y: chips_y, width: label.chars().count() as u16, height: 1 };
-        let hover = gui.ui.hovers(rect);
-        let style = if gui.chip == i && gui.cursor.is_none() && !editing {
-            sel().add_modifier(Modifier::BOLD)
-        } else if hover {
-            bright_bold()
-        } else if gui.classes_on[i] {
-            Style::default().fg(th().ok).add_modifier(Modifier::BOLD)
-        } else {
-            dim()
-        };
-        put(frame, x, chips_y, &label, style);
-        gui.ui.click(rect, Act::Chip(i));
-        x += rect.width + 2;
-    }
-
-    // The summary (the App's own words) — or the busy line while the
-    // reply is out.
-    if let Some(summary) = gui.app.search_summary.clone() {
-        put(frame, content.x, chips_y + 1, &bar::clip(&summary, content.width as usize), dim());
-    }
-
-    if gui.app.search_hits.is_none() {
-        return;
-    }
-
-    // The pane, class-filtered at the MENU level only: a chip turned off
-    // hides its class row; inside a drill every row shows. Rows pair with
-    // their pane index, so clicks land on the right entry either way.
-    let entries = &gui.app.search.entries;
-    let at_menu = entries.iter().all(|e| matches!(e, Entry::Search { .. }));
-    let visible_rows: Vec<(usize, &Entry)> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| match e {
-            Entry::Search { node: SearchNode::Class(c), .. } if at_menu => {
-                gui.classes_on[class_idx(*c)]
-            }
-            _ => true,
-        })
-        .collect();
-
-    let list = Rect {
-        x: content.x,
-        y: chips_y + 3,
-        width: content.width - 2,
-        height: content.height.saturating_sub(6 + 2),
-    };
-    if visible_rows.is_empty() {
-        put(frame, list.x, list.y, &t!("gui.files.empty"), dim());
-        return;
-    }
-    let selected = gui.app.search.state.selected();
-    let sel_pos = selected.and_then(|sel| visible_rows.iter().position(|(i, _)| *i == sel));
-    let (first, visible) = gui.search_view.window(visible_rows.len(), sel_pos, list.height as usize);
-    let shown = gui.search_view.shown(selected);
-    // A connected server's song hits wear their songs' copies (the user's
-    // 2026-10-27 call): asked for the hits on screen, by the query they
-    // answer — never while it is being typed.
-    let total = visible_rows.len();
-    let indices: Vec<usize> = visible_rows[first..first + visible].iter().map(|(i, _)| *i).collect();
-    if gui.app.session.peer.is_some() && !gui.app.editing_query {
-        // The block of hits that holds those on screen.
-        let near: Vec<usize> = visible_rows[keep_doors::near(first, visible, total)].iter().map(|(i, _)| *i).collect();
-        search_marks(gui, &near);
-    }
-    let entries = &gui.app.search.entries;
-    let rows: Vec<(usize, &Entry)> = indices.iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
-    let marks = keep_doors::row_marks(&gui.app, &rows, false);
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
-    draw_marked_rows(
-        frame,
-        &mut gui.ui,
-        playing,
-        &rows,
-        &marks,
-        list,
-        shown,
-        List::Search,
-        gui.app.capture.is_none(),
-    );
-    scroll_list(
-        frame,
-        &mut gui.ui,
-        Rect { x: content.right() - 1, y: list.y, width: 1, height: list.height },
-        total,
-        visible,
-        first,
-        Act::ScrollBy(List::Search, -1),
-        Act::ScrollBy(List::Search, 1),
-        |first| Act::ScrollTo(List::Search, first),
-    );
-}
-
-/// Search's marks on a connected server, asked of the App's holder (the
-/// user's 2026-10-27 call): the song hits on screen or near — the pane's
-/// rows at `indices` — by the query on the card.
-fn search_marks(gui: &mut Gui, indices: &[usize]) {
-    fn rows_of<'a>(app: &'a App, indices: &[usize]) -> Vec<(usize, &'a Entry)> {
-        indices.iter().filter_map(|&i| app.search.entries.get(i).map(|e| (i, e))).collect()
-    }
-    let query = gui.app.query.clone();
-    let rows_sig = keep_doors::sig(|h| {
-        use std::hash::Hash;
-        query.hash(h);
-        keep_doors::hash_rows(&rows_of(&gui.app, indices), h);
-    });
-    let page = crate::tui::app::keep::MarksPage::Search(query);
-    keep_doors::ask(gui, page, keep_doors::Own::None, rows_sig, |app| keep_doors::list_rows(&rows_of(app, indices), false));
 }
 
 fn draw_settings(frame: &mut Frame, gui: &mut Gui, content: Rect) {
@@ -3042,12 +2972,17 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if gui.screen == Screen::Device {
         return device::handle_key(gui, key);
     }
-    let browse = gui.browse_room()
-        && gui.app.connected
+    let free = gui.app.connected
         && !actions::modal_open(gui)
         && !dj::modal_open(gui)
         && !sonic::modal_open(gui)
         && !playlists::modal_open(gui);
+    // Search's box while it is taking text: ahead of the queue panel, whose
+    // `C` clears the queue, and of an armed pick's Esc. One Esc, one layer.
+    if free && let Some(quit) = search::box_key(gui, key) {
+        return quit;
+    }
+    let browse = gui.browse_room() && free;
     // The bar's filter owns the keyboard while it is taking text (the
     // App's prompt claims the editing keys; the arrows fall through so
     // the narrowed list can be walked mid-thought). This gate outranks
@@ -3118,46 +3053,21 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     let bar_modal = gui.screen == Screen::Library
         && ((gui.active == DISCOVER_NAV && discover::taste_bar::modal_open(&gui.discover.bar))
             || peer_recs::modal_open(gui));
-    // An armed pick is the loudest thing on screen after the filter: Esc
+    // An armed pick is the loudest thing on screen after the fields: Esc
     // stops picking before it stows a cursor or climbs a level, and goes
     // home to the room that asked — the App's own Cancel contract,
-    // followed on this surface too.
+    // followed on this surface too (sonic-path clause 12, discovery-page
+    // clause 14, peer-recs build plan D32, auto-dj clause 65). Once it is
+    // gone: a Cancel some other prompt took ended that prompt, and the pick
+    // still stands (one Esc, one layer).
     if key.code == KeyCode::Esc
         && !bar_modal
-        && matches!(gui.app.capture, Some(crate::tui::app::Capture::Sonic(_)))
+        && let Some(pick) = gui.app.capture
     {
-        gui.forward(Action::Cancel);
-        gui.active = SONIC_NAV;
-        gui.app.tab = Tab::SonicPath;
-        return false;
-    }
-    // The Discover room's pick likewise goes home (discovery-page clause
-    // 14).
-    if key.code == KeyCode::Esc
-        && !bar_modal
-        && gui.app.capture == Some(crate::tui::app::Capture::TasteSeed)
-    {
-        // The Peer recs room's pick goes home to it (peer-recs build plan
-        // D32), read before the Cancel lets it go.
         let room_pick = peer_recs::picking(&gui.app);
         gui.forward(Action::Cancel);
-        if room_pick {
-            peer_recs::returned(gui);
-        } else {
-            discover::returned(gui);
-        }
-        return false;
-    }
-    // Auto DJ's seed pick goes home to the Seeds sheet (auto-dj clause 65)
-    // — once it is gone: a Cancel a Search query edit took only ended that
-    // edit, and the pick still stands (one Esc, one layer).
-    if key.code == KeyCode::Esc
-        && !bar_modal
-        && let Some(crate::tui::app::Capture::Seeds(list)) = gui.app.capture
-    {
-        gui.forward(Action::Cancel);
         if gui.app.capture.is_none() {
-            dj::seeds_returned(gui, list);
+            gui.pick_home(pick, room_pick);
         }
         return false;
     }
@@ -3183,29 +3093,16 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         return quit;
     }
     let settings = gui.active == SETTINGS_NAV;
-    let files = gui.active == FILES_NAV;
-    let search = gui.active == SEARCH_NAV;
-    // The query box owns the keyboard while it is taking text — q, the
-    // digits and the transport letters are all just letters here.
-    if search && gui.app.editing_query {
-        match key.code {
-            KeyCode::Enter => {
-                // The query typed is the list walked (the kit's list-cursor
-                // law): the hits arrive with the cursor up on the first.
-                gui.forward(Action::Submit);
-                gui.search_view.pick_up();
-            }
-            KeyCode::Esc => gui.forward(Action::Cancel),
-            KeyCode::Backspace => gui.forward(Action::Backspace),
-            KeyCode::Char(c) => gui.forward(Action::Input(c)),
-            _ => {}
-        }
-        return false;
-    }
+    // With no session Files shows no row for a key to work (the list rooms'
+    // rule): the rows kept for the same server's return are out of sight.
+    let files = gui.active == FILES_NAV && gui.app.connected;
     // Keep a copy's `c` in the browse rooms — the held row or card, else
     // the page's own subject (keep-a-copy spec §4.9) — and `C`, the Copies
     // list (the user's 2026-10-27 decision).
     if let Some(quit) = keep_doors::room_key(gui, key) {
+        return quit;
+    }
+    if let Some(quit) = search::handle_key(gui, key) {
         return quit;
     }
     match key.code {
@@ -3238,8 +3135,12 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         // `/` is the search key everywhere, the TUI's own habit: land on
         // Search with the query box open.
         KeyCode::Char('/') => {
-            gui.active = SEARCH_NAV;
-            gui.cursor = None;
+            // By the nav's own door, so the room left is left whole. With
+            // Search up already the box alone: the door would clear a note
+            // about the search.
+            if gui.active != SEARCH_NAV {
+                gui.act(Act::Nav(SEARCH_NAV));
+            }
             return gui.act(Act::EditQuery);
         }
         KeyCode::Down if settings => {
@@ -3281,25 +3182,6 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         // Add from YouTube's door: `y`, under every word its spot shows and
         // where the word gave way — no letter on screen (TermFiles F1).
         KeyCode::Char('y') if files && ytdl_here::door_live(gui) => ytdl_here::open(gui),
-        // Search browsing: the same pane keys as Files, plus the chip
-        // cursor on ←/→ and `t` to flip the class under it.
-        KeyCode::Down if search => gui.walk(List::Search, Action::Down),
-        KeyCode::Up if search => gui.walk(List::Search, Action::Up),
-        KeyCode::Enter if search => gui.row_verb(List::Search, Action::Activate),
-        KeyCode::Char('h') | KeyCode::Backspace if search => {
-            gui.seat(List::Search);
-            gui.forward(Action::Back);
-        }
-        KeyCode::Char('a') if search => gui.row_verb(List::Search, Action::AddToQueue),
-        KeyCode::Char('N') if search => gui.row_verb(List::Search, Action::AddNext),
-        KeyCode::Char('P') if search => gui.row_verb(List::Search, Action::PlayNow),
-        KeyCode::Esc if search && gui.search_view.held => gui.search_view.stow(),
-        KeyCode::Left if search => gui.chip = gui.chip.saturating_sub(1),
-        KeyCode::Right if search => gui.chip = (gui.chip + 1).min(SEARCH_CLASSES.len() - 1),
-        KeyCode::Char('t') if search => {
-            let chip = gui.chip;
-            return gui.act(Act::Chip(chip));
-        }
         KeyCode::Esc => gui.cursor = None,
         KeyCode::Left => {
             if let Some(row) = gui.cursor.filter(|_| settings) {
@@ -4217,6 +4099,8 @@ impl Gui {
         } else if self.active == PLAYLISTS_NAV {
             let effects = self.app.open_library_node(crate::tui::worker::LibraryNode::Playlists, true);
             self.pend(effects);
+        } else if self.active == SEARCH_NAV {
+            search::arrive(self);
         }
     }
 
@@ -5133,8 +5017,8 @@ mod tests {
             title: vec![SearchTrack {
                 name: "Moonstruck".into(),
                 filepath: "m/a.mp3".into(),
-                album_art_file: None,
                 metadata: TrackMetadata { duration: Some(224.0), ..TrackMetadata::default() },
+                ..Default::default()
             }],
             files: Vec::new(),
             lyrics: Vec::new(),
@@ -5206,6 +5090,25 @@ mod tests {
         let gone = draw(&mut gui);
         assert!(!gone.iter().any(|r| r.contains('▏')));
         assert!(gui.ui.caret_next_flip().is_none());
+    }
+
+    /// Enter on a blank box asks nothing, so it hands no list to the arrows:
+    /// it lit a row of the last search, as if that had just been asked.
+    /// Enter on words picks the cursor up for the hits to come.
+    #[test]
+    fn a_blank_enter_in_search_lights_no_row_and_one_that_asked_does() {
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        let mut gui = searched_gui();
+        assert!(gui.search_view.held, "the search asked: its hits came with the cursor up");
+        press(&mut gui, KeyCode::Esc);
+        assert!(!gui.search_view.held);
+        press(&mut gui, KeyCode::Char('/'));
+        for _ in "moon".chars() {
+            press(&mut gui, KeyCode::Backspace);
+        }
+        press(&mut gui, KeyCode::Enter);
+        assert!(!gui.app.editing_query && !gui.search_view.held, "nothing was asked");
+        assert_eq!(gui.app.query, "moon", "and the box names the rows under it");
     }
 
     #[test]
@@ -6458,6 +6361,43 @@ mod tests {
         gui.act(Act::ToggleQueue);
         assert!(!gui.queue_open);
         assert_eq!(gui.app.focus, crate::tui::app::Focus::Browser, "the fold hands the keys back");
+    }
+
+    /// With no session Files shows no row, so no key of it works one, the
+    /// cursor held or stowed, and the tips name none: the list rooms' rule.
+    /// Enter replaced the queue with songs nobody saw. The same server back,
+    /// the keys work the rows that were kept.
+    #[test]
+    fn with_no_session_no_key_works_a_files_row_nobody_sees() {
+        let _en = crate::setup::tests::in_locale("en");
+        for held in [false, true] {
+            let mut gui = long_files_gui();
+            let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+            if held {
+                press(&mut gui, KeyCode::Down);
+                press(&mut gui, KeyCode::Down);
+            }
+            gui.app.connected = false;
+            gui.config.gui.key_hints = true;
+            gui.ui.key_hints = true;
+            let stands = |gui: &Gui| {
+                let view = &gui.files_view;
+                (gui.files_place(), gui.app.files.state.selected(), view.held, view.reveal, gui.app.queue.items.len())
+            };
+            let before = stands(&gui);
+            let chars = ['h', 'a', 'N', 'P', 'm', 'c'].map(KeyCode::Char);
+            let walks = [KeyCode::Down, KeyCode::Up, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Enter, KeyCode::Backspace];
+            for code in walks.into_iter().chain(chars) {
+                assert!(!press(&mut gui, code));
+                assert_eq!(stands(&gui), before, "held {held}: {code:?}");
+                assert!(gui.pending.is_empty() && !gui.modal_open(), "held {held}: {code:?} asks and opens nothing");
+            }
+            let tips = draw(&mut gui).last().expect("the tips line").trim().to_string();
+            assert_eq!(tips, t!("gui.tips.base"), "held {held}");
+            gui.app.connected = true;
+            press(&mut gui, KeyCode::Down);
+            assert!(gui.files_view.held, "held {held}: the same server back");
+        }
     }
 
     #[test]

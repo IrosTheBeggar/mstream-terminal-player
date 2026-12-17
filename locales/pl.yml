@@ -64,11 +64,12 @@ dj:
   fail_network: "nie udało się połączyć z serwerem"
   fail_no_match: "nic nie pasowało do filtrów"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "Nie udało się zapisać oceny"
   added_to: "Dodano do %{name}"
   add_failed_why: "Nie udało się dodać do playlisty – %{why}"
+  searching_for: "szukanie „%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:
@@ -1395,6 +1396,13 @@ gui:
   search:
     placeholder: "(pisz, aby szukać)"
     edit_tip: "Edytuj wyszukiwanie — /"
+    matches_one: "%{count} wynik"
+    matches_few: "%{count} wyniki"
+    matches_many: "%{count} wyników"
+    matches_other: "%{count} wyników"
+    searching: "szukanie…"
+    failed: "Nie udało się wykonać wyszukiwania"
+    none: "Nie znaleziono wyników."
   nothing_playing: "(nic nie gra)"
   shuffle_word: "losowo"
   repeat_word: "powtórz"
@@ -2433,7 +2441,7 @@ gui:
     smoothing_tip: "Wyżej jest spokojniej i wolniej za rytmem."
     no_knobs: "Ten shader nie udostępnia żadnych pokręteł."
   tips:
-    search_edit: "pisz · Enter szukaj · Esc gotowe"
+    search_edit: "pisz · Enter szukaj · Esc anuluj"
     search: "↑ ↓ ruch · Enter otwórz · h wstecz · ← → klasa · t przełącz · / edytuj · a do kolejki · q wyjdź"
     files: "↑ ↓ ruch · Enter otwórz · h wstecz · a kolejka · Tab kolejka · Space pauza · f filtr · q wyjdź"
     rows: "↑ ↓ wiersze · ← → zmień · Enter przełącz · Esc gotowe · 1-8 sekcje · q wyjdź"

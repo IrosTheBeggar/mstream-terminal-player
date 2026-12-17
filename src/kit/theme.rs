@@ -219,7 +219,7 @@ fn tier() -> Tier {
     )
 }
 
-fn palette(tier: Tier) -> Theme {
+pub(crate) fn palette(tier: Tier) -> Theme {
     match tier {
         // The canvas hexes, verbatim.
         Tier::Truecolor => Theme {

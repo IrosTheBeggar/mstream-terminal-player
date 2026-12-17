@@ -369,6 +369,8 @@ async fn handle(session: &Rc<RefCell<Option<Session>>>, cmd: ApiCmd) -> Option<E
         }
 
         ApiCmd::Search { query, generation } => {
+            // Over the whole of `with_session`, whose "not connected" is a
+            // search's failure as much as a server's refusal is.
             with_session(session, async |s| {
                 s.client.search_async(&query).await.map(|r| Event::SearchResults {
                     query: query.clone(),
@@ -377,6 +379,7 @@ async fn handle(session: &Rc<RefCell<Option<Session>>>, cmd: ApiCmd) -> Option<E
                 })
             })
             .await
+            .map(|answered| worker::search_event(answered, query, generation))
         }
 
         // One server, the page's own: a row's reach is that server anyway.

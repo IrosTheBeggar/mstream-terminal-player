@@ -64,11 +64,12 @@ dj:
   fail_network: "não foi possível alcançar o servidor"
   fail_no_match: "nada correspondeu aos filtros"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "Não foi possível salvar a avaliação"
   added_to: "Adicionado a %{name}"
   add_failed_why: "Não foi possível adicionar à playlist — %{why}"
+  searching_for: "buscando “%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:
@@ -1395,6 +1396,13 @@ gui:
   search:
     placeholder: "(digite para buscar)"
     edit_tip: "Editar a busca — /"
+    matches_one: "%{count} resultado"
+    matches_few: "%{count} resultados"
+    matches_many: "%{count} resultados"
+    matches_other: "%{count} resultados"
+    searching: "buscando…"
+    failed: "Não foi possível concluir a busca"
+    none: "Nenhum resultado encontrado."
   nothing_playing: "(nada tocando)"
   shuffle_word: "aleatório"
   repeat_word: "repetir"
@@ -2433,7 +2441,7 @@ gui:
     smoothing_tip: "Mais alto é mais calmo, e segue a batida mais devagar."
     no_knobs: "Este shader não expõe nenhum controle."
   tips:
-    search_edit: "digite · Enter buscar · Esc pronto"
+    search_edit: "digite · Enter buscar · Esc cancelar"
     search: "↑ ↓ mover · Enter abrir · h voltar · ← → classe · t alternar · / editar · a para a fila · q sair"
     files: "↑ ↓ mover · Enter abrir · h voltar · a na fila · Tab fila · Espaço pausa · f filtrar · q sair"
     rows: "↑ ↓ linhas · ← → ajustar · Enter alternar · Esc pronto · 1-8 seções · q sair"

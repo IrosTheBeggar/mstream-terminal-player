@@ -1461,9 +1461,16 @@ pub struct SearchGroup {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct SearchTrack {
+    /// "Artist - Title" or the title alone, and a Files hit's whole path. An
+    /// untagged song found by its lyrics has neither, and is sent as null.
+    #[serde(deserialize_with = "null_default")]
     pub name: String,
     pub filepath: String,
     pub album_art_file: Option<String>,
+    /// The words of a lyrics hit's song around the match, an ellipsis where
+    /// they were cut (mStream since 2026-06). Null where the server matched
+    /// by substring, and no other hit has one. A line break may stand in it.
+    pub snippet: Option<String>,
     /// Documented nullable — the track row can vanish between match and
     /// enrichment.
     #[serde(deserialize_with = "null_default")]
@@ -2577,6 +2584,39 @@ mod tests {
         assert_eq!(r.files[0].metadata.duration, Some(60.029));
         assert_eq!(r.files[0].metadata.musical_key.as_deref(), Some("A minor"));
         assert!(!r.is_empty());
+    }
+
+    /// A song found by its lyrics may have no name at all (no artist and no
+    /// title: an untagged file with an .lrc beside it), and the server sends
+    /// it null. Read as a string that had to be there, the one hit failed the
+    /// whole reply, every class of it. A lyrics hit brings the line that
+    /// matched too, which was thrown away; null where the server has none.
+    #[test]
+    fn a_lyrics_hit_with_no_name_loses_no_search_and_the_line_that_matched_is_read() {
+        let lite = |title: &str, artist: &str| {
+            format!(
+                r#"{{"title":{title},"artist":{artist},"artist-display":null,"artists":[],"album":null,
+                "album-artist":null,"album-art":null,"year":null,"track":null,"disk":null,"duration":201.4,
+                "rating":null,"bpm":null,"musical-key":null,"genres":[],"has-lyrics":true,
+                "has-synced-lyrics":false,"replaygain-track":null}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"artists":[{{"name":"Moon Hooch","album_art_file":null,"filepath":false}}],"albums":[],
+            "title":[{{"name":"Vela - Moonstruck","album_art_file":null,"filepath":"lib/a.mp3","metadata":{}}}],
+            "files":[],
+            "lyrics":[{{"name":null,"album_art_file":null,"filepath":"lib/untagged.mp3",
+                "snippet":"…and the moon\nstood over us…","metadata":{}}},
+              {{"name":"Vela - Tide","album_art_file":null,"filepath":"lib/b.mp3","snippet":null,"metadata":{}}}]}}"#,
+            lite("\"Moonstruck\"", "\"Vela\""),
+            lite("null", "null"),
+            lite("\"Tide\"", "\"Vela\""),
+        );
+        let r: SearchResults = serde_json::from_str(&json).expect("one hit with no name fails no reply");
+        assert_eq!((r.artists.len(), r.title.len(), r.lyrics.len()), (1, 1, 2));
+        assert_eq!((r.lyrics[0].name.as_str(), r.lyrics[0].filepath.as_str()), ("", "lib/untagged.mp3"));
+        assert_eq!(r.lyrics[0].snippet.as_deref(), Some("…and the moon\nstood over us…"));
+        assert_eq!((r.lyrics[1].snippet.as_deref(), r.title[0].snippet.as_deref()), (None, None));
     }
 
     #[test]

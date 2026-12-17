@@ -23,7 +23,7 @@ use rust_i18n::t;
 
 use crate::gui::Act;
 use crate::gui::browse::egui_view::{
-    Body, BrowseCx, BrowseShown, Controls, FIGURES, IN, Letters, Pen, WORDS, geom, opener, step, strips, way_back,
+    Body, BrowseCx, BrowseShown, Controls, FIGURES, IN, Letters, Pen, WORDS, WayBack, geom, opener, step, strips, way_back,
 };
 use crate::gui::moods::StripPart;
 use crate::gui::window::studio::{self, body, mono, strong};
@@ -125,8 +125,10 @@ fn head(pen: &mut Pen, name: &str, head: &Head) {
             }
         }
         Way::Genre(genre) => {
-            let back = way_back(pen, Id::new(ROOM).with("back"), &t!("gui.nav.genres"), false);
-            let from = step(pen, back);
+            let genres = t!("gui.nav.genres");
+            let way = WayBack { on: at.line_one, id: Id::new(ROOM).with("back"), act: Act::LibBack, word: &genres, stepped: true };
+            let back = way_back(pen, &way, false);
+            let from = step(pen, way.on, back);
             let end = count.as_deref().map_or(end, |runs| end - studio::runs_width(ui, runs) - COUNT_ROOM);
             // At the whole points under its room, where egui cuts.
             let room = (end - from).floor();
@@ -134,7 +136,7 @@ fn head(pen: &mut Pen, name: &str, head: &Head) {
         }
     }
     if let Some(runs) = count {
-        pen.count(&runs);
+        pen.count(at.line_one, &runs);
     }
 }
 

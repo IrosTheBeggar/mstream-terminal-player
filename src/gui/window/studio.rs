@@ -5840,6 +5840,146 @@ impl LowSwitch<'_> {
     }
 }
 
+// ── Toggle chips: some of a few, each on or off by itself ─────────────────
+//
+// What Search's classes need, where [`LowSwitch`] is a choice of one. It
+// answers the pointer through a [`Gate`]. Nothing here knows the Library.
+
+/// How tall a chip stands, and how wide its lamp, the kit's [`led`], is
+/// (Search.dc.html:69).
+const TOGGLE_H: f32 = 20.0;
+const TOGGLE_LAMP: f32 = 6.0;
+/// The size of the chips' words; where the row is short of room, the step
+/// they shrink by, and the least they shrink to before they are cut.
+const TOGGLE_SIZE: f32 = 12.5;
+const TOGGLE_STEP: f32 = 0.5;
+const TOGGLE_LEAST: f32 = 11.0;
+
+/// The air of a row of chips: inside each at either end, between its lamp and
+/// its words, and between two of them.
+#[derive(Clone, Copy)]
+struct ChipAir {
+    pad: f32,
+    gap: f32,
+    apart: f32,
+}
+
+/// The board's air, and the less the chips have where the row is short of
+/// room.
+const CHIPS_AIRY: ChipAir = ChipAir { pad: 7.0, gap: 6.0, apart: 6.0 };
+const CHIPS_CLOSE: ChipAir = ChipAir { pad: 4.0, gap: 4.0, apart: 4.0 };
+
+/// How a row of chips stands in its room ([`ToggleChips::laid`]).
+struct ChipsLaid {
+    air: ChipAir,
+    size: f32,
+    /// How wide each chip's words stand, and whether the row cuts them there.
+    words: Vec<f32>,
+    cut: bool,
+}
+
+impl ChipsLaid {
+    /// How wide a chip stands round words `words` wide.
+    fn chip(&self, words: f32) -> f32 {
+        self.air.pad + TOGGLE_LAMP + self.air.gap + words + self.air.pad
+    }
+
+    /// How wide the row stands.
+    fn width(&self) -> f32 {
+        let chips: f32 = self.words.iter().map(|words| self.chip(*words)).sum();
+        chips + self.air.apart * self.words.len().saturating_sub(1) as f32
+    }
+}
+
+/// A row of chips on one 20-point line, each a toggle of its own: a lamp and
+/// its words, as they are written, in the body face. On, the lamp and the
+/// words are in the ok green, under the pointer too, so that the press that
+/// puts it out shows; off, the lamp is unlit and the words dim, in the text
+/// colour under the pointer. No frame and no fill but the keyboard's look
+/// round the one its hand is on, which keeps its own state through it. The
+/// words keep one face and weight however a chip stands, so nothing in the
+/// row ever moves.
+pub(crate) struct ToggleChips<'a> {
+    pub labels: &'a [String],
+    /// Which of them are on, one for each label.
+    pub on: &'a [bool],
+    /// The one the keyboard's hand is on, only while it is up.
+    pub held: Option<usize>,
+    /// The room the row has, from its left.
+    pub room: f32,
+}
+
+impl ToggleChips<'_> {
+    /// The row in its room: with the board's air; in a room too narrow for
+    /// that closer together, then in smaller words too, half a point at a
+    /// time down to [`TOGGLE_LEAST`]. Where that is still too wide the lamps
+    /// and the air stay, and the words share what those leave in proportion
+    /// to their widths, each cut at whole points, where egui cuts.
+    fn laid(&self, ui: &Ui) -> ChipsLaid {
+        let laid = |air: ChipAir, size: f32| {
+            let words = self.labels.iter().map(|label| width_of(ui, label, body(size))).collect();
+            ChipsLaid { air, size, words, cut: false }
+        };
+        let fits = |laid: &ChipsLaid| laid.width() <= self.room;
+        let mut row = laid(CHIPS_AIRY, TOGGLE_SIZE);
+        if fits(&row) {
+            return row;
+        }
+        row = laid(CHIPS_CLOSE, TOGGLE_SIZE);
+        while !fits(&row) && row.size > TOGGLE_LEAST {
+            row = laid(CHIPS_CLOSE, row.size - TOGGLE_STEP);
+        }
+        if !fits(&row) {
+            let words: f32 = row.words.iter().sum();
+            let share = (self.room - (row.width() - words)).max(0.0) / words.max(1.0);
+            row.words.iter_mut().for_each(|words| *words = (*words * share).floor());
+            row.cut = true;
+        }
+        row
+    }
+
+    /// The row from `at`, the middle of its left end. Each chip senses
+    /// through `gate` over the whole of its box, with the hand; a press on one
+    /// is told, and the face flips it. No tooltips: the words say it.
+    pub(crate) fn show(&self, ui: &Ui, gate: &Gate, id: Id, at: Pos2, pal: &Pal) -> TargetsShown {
+        let laid = self.laid(ui);
+        let line = Rangef::new(at.y - TOGGLE_H / 2.0, at.y + TOGGLE_H / 2.0);
+        let font = body(laid.size);
+        let mid = caps_mid(ui, line, &font);
+        let lamp_mid = led_mid(ui, mid, &font, false);
+        let mut shown = TargetsShown::default();
+        let mut x = at.x;
+        for (place, (label, &words)) in self.labels.iter().zip(&laid.words).enumerate() {
+            let rect = Rect::from_x_y_ranges(x..=x + laid.chip(words), line);
+            x = rect.max.x + laid.air.apart;
+            let (on, held) = (self.on.get(place) == Some(&true), self.held == Some(place));
+            let response = gate.sense(ui, rect, id.with(place));
+            let hot = gate.hot(response.as_ref());
+            if held {
+                cursor_look(ui, rect, pal);
+            }
+            let (lamp, ink) = match (on, hot) {
+                (true, _) => (pal.ok, pal.ok),
+                // On the raised fill the unlit lamp would hardly show.
+                (false, _) if held => (pal.edge_strong, if hot { pal.text } else { pal.dim }),
+                (false, true) => (pal.unlit, pal.text),
+                (false, false) => (pal.unlit, pal.dim),
+            };
+            let from = rect.min.x + laid.air.pad;
+            led(ui, pos2(from + TOGGLE_LAMP / 2.0, lamp_mid), lamp);
+            // Whole, the words have a point to spare.
+            let room = if laid.cut { words } else { words + 1.0 };
+            text(ui, pos2(from + TOGGLE_LAMP + laid.air.gap, mid), label, font.clone(), ink, room, Align2::LEFT_CENTER);
+            let Some(response) = response else { continue };
+            shown.targets.push((rect, place));
+            if let Some(at) = gate.took(ui, Some(&response)) {
+                shown.pressed = Some((at, place));
+            }
+        }
+        shown
+    }
+}
+
 // ── A modal's window on the chrome ────────────────────────────────────────
 //
 // The window the Library's modals drawn by egui stand in on the chrome's
@@ -11288,6 +11428,251 @@ mod frame_pieces {
             assert!(out.shapes == rest.shapes && !hand_in(&out), "{room}: off the live cells, at rest");
             assert_eq!(*got.borrow(), TargetsShown::default(), "{room}: and it takes nothing");
             dead.set(false);
+        }
+    }
+
+    /// Every text a pass drew: its words, its box, its face, its ink, and the
+    /// width it was cut at where it was cut.
+    fn lines(out: &egui::FullOutput) -> Vec<(String, Rect, FontId, Color32, Option<f32>)> {
+        let line = |c: &egui::epaint::ClippedShape| match &c.shape {
+            Shape::Text(t) => {
+                let (job, rect) = (&t.galley.job, Rect::from_min_size(t.pos, t.galley.size()));
+                let format = &job.sections[0].format;
+                Some((t.galley.text().to_string(), rect, format.font_id.clone(), format.color, t.galley.elided.then_some(job.wrap.max_width)))
+            }
+            _ => None,
+        };
+        out.shapes.iter().filter_map(line).collect()
+    }
+
+    /// A row of chips stands 20 points tall from where it is asked to, 6 apart,
+    /// each a lamp 7 in on the middle of the words' small letters, its words 6
+    /// after that in the body face, and 7 after them. On, the two are in the
+    /// ok green; off, unlit and dim. The keyboard's hand puts its raised fill
+    /// and its ring round a chip and changes nothing else of it but the unlit
+    /// lamp, which is a shade that shows on that fill. Under the pointer, with
+    /// the hand, an off chip's words are in the text colour and an on one's
+    /// stay green, the ring stays, no other fill comes and nothing moves; and
+    /// there is no tooltip. A press on a chip is told once, whatever its
+    /// state, and none off the live cells. Guards a hand that hides whether
+    /// its class is on, and a press on a lit chip that shows nothing.
+    #[test]
+    fn a_row_of_toggle_chips_shows_each_ones_state_under_the_hand_and_the_pointer_too() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let labels = ["Artists", "Albums", "Files", "Lyrics"].map(String::from);
+        let on = [true, true, false, false];
+        let all = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        let (held, dead) = (Cell::new(None), Cell::new(false));
+        let got = RefCell::new(TargetsShown::default());
+        let measured = RefCell::new((Vec::new(), 0.0, 0.0));
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, if dead.get() { &[] } else { &all }, true);
+            let font = body(12.5);
+            let mid = caps_mid(ui, Rangef::new(50.0, 70.0), &font);
+            measured.replace((labels.iter().map(|label| width_of(ui, label, font.clone())).collect(), led_mid(ui, mid, &font, false), mid));
+            let chips = ToggleChips { labels: &labels, on: &on, held: held.get(), room: 2000.0 };
+            got.replace(chips.show(ui, &gate, Id::new("probe-chips"), pos2(8.0, 60.0), &pal));
+        };
+        let away = pos2(390.0, 190.0);
+        let ring = |out: &egui::FullOutput| {
+            let edge = |c: &egui::epaint::ClippedShape| match &c.shape {
+                Shape::Rect(r) if !r.stroke.is_empty() => Some((r.rect, r.stroke)),
+                _ => None,
+            };
+            out.shapes.iter().filter_map(edge).collect::<Vec<_>>()
+        };
+        for hand in [None, Some(0), Some(3)] {
+            held.set(hand);
+            let rest = rig.pass(vec![moved(away)], &mut run);
+            let (words, lamp_mid, mid) = measured.borrow().clone();
+            let shown = got.borrow().clone();
+            assert_eq!(shown.targets.iter().map(|(_, place)| *place).collect::<Vec<_>>(), [0, 1, 2, 3], "a press on each is its own");
+            let boxes: Vec<Rect> = shown.targets.iter().map(|(rect, _)| *rect).collect();
+            let lamps: Vec<(Rect, Color32)> = [pal.ok, pal.unlit, pal.edge_strong]
+                .into_iter()
+                .flat_map(|ink| filled(&rest, ink).into_iter().map(move |(rect, corners)| (rect, corners, ink)))
+                .map(|(rect, corners, ink)| {
+                    assert_eq!((rect.size(), corners), (vec2(6.0, 6.0), CornerRadius::same(1)), "the desk's lamp");
+                    (rect, ink)
+                })
+                .collect();
+            let at_rest = lines(&rest);
+            let mut x = 8.0;
+            for place in 0..4 {
+                let what = format!("the hand on {hand:?}, chip {place}");
+                let want = Rect::from_min_size(pos2(x, 50.0), vec2(7.0 + 6.0 + 6.0 + words[place] + 7.0, 20.0));
+                assert!(same_box(boxes[place], want), "{what}: {:?} for {want:?}", boxes[place]);
+                let lamp = Rect::from_center_size(pos2(x + 10.0, lamp_mid), vec2(6.0, 6.0));
+                let lit = if on[place] {
+                    pal.ok
+                } else if hand == Some(place) {
+                    pal.edge_strong
+                } else {
+                    pal.unlit
+                };
+                assert!(lamps.iter().any(|(rect, ink)| same_box(*rect, lamp) && *ink == lit), "{what}: its lamp: {lamps:?}");
+                let (says, rect, font, ink, cut) = &at_rest[place];
+                assert_eq!((says, font, *ink, cut), (&labels[place], &body(12.5), if on[place] { pal.ok } else { pal.dim }, &None), "{what}");
+                assert!((rect.min.x - x - 19.0).abs() < 0.01 && (rect.center().y - mid).abs() < 0.6, "{what}: its words 6 after the lamp: {rect:?}");
+                x = want.max.x + 6.0;
+            }
+            let hands: Vec<Rect> = hand.map(|place| boxes[place]).into_iter().collect();
+            assert_eq!((lamps.len(), hand_in(&rest)), (4, false), "a lamp each, and no hand");
+            assert_eq!(filled(&rest, pal.raised), hands.iter().map(|rect| (*rect, CornerRadius::same(3))).collect::<Vec<_>>(), "the hand's fill alone");
+            let rings: Vec<(Rect, Stroke)> = hands.iter().map(|rect| (*rect, Stroke::new(1.0, pal.accent))).collect();
+            assert_eq!(ring(&rest), rings, "and its ring");
+
+            for place in 0..4 {
+                let what = format!("the hand on {hand:?}, the pointer on chip {place}");
+                let at = boxes[place].center();
+                let out = rig.pass(vec![moved(at)], &mut run);
+                let mut want = at_rest.clone();
+                want[place].3 = if on[place] { pal.ok } else { pal.text };
+                assert_eq!(lines(&out), want, "{what}: its words' ink, and nothing moved");
+                let fills = |out: &egui::FullOutput| [pal.ok, pal.unlit, pal.edge_strong, pal.raised].map(|ink| filled(out, ink));
+                assert_eq!((fills(&out), ring(&out), hand_in(&out)), (fills(&rest), ring(&rest), true), "{what}: the lamps, the fill and the ring as they were");
+                rig.time += crate::kit::TIP_DELAY.as_secs_f64();
+                let out = rig.pass(Vec::new(), &mut run);
+                assert_eq!((got.borrow().tip, lines(&out).len()), (Tip::default(), 4), "{what}: no tooltip");
+                let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+                assert_eq!(got.borrow().pressed, Some((at, place)), "{what}: its press");
+                let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+                assert_eq!(got.borrow().pressed, None, "{what}: once");
+            }
+            // The gap between two chips is neither's.
+            let gap = pos2(boxes[0].max.x + 3.0, 60.0);
+            let _ = rig.pass(vec![moved(gap)], &mut run);
+            let out = rig.pass(vec![button(gap, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(gap, Primary, false)], &mut run);
+            assert!(got.borrow().pressed.is_none() && out.shapes == rest.shapes, "a press between two chips");
+
+            let _ = rig.pass(vec![moved(away)], &mut run);
+            dead.set(true);
+            let at = boxes[2].center();
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let out = rig.pass(vec![button(at, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert!(out.shapes == rest.shapes && !hand_in(&out), "off the live cells, at rest");
+            assert_eq!(*got.borrow(), TargetsShown::default(), "and it takes nothing");
+            dead.set(false);
+        }
+    }
+
+    /// As its room narrows a row of chips stands closer together first, 4
+    /// points where there were 7 and 6; then its words are smaller, half a
+    /// point at a time, down to 11; and only then are they cut, all of them,
+    /// sharing what the lamps and the air leave in proportion to their
+    /// widths. It is as roomy as it can be in every one of those rooms, ends
+    /// inside it, and is one line of as many lamps whatever it gives up.
+    /// Guards a row in Russian or Japanese that runs into the queue, and one
+    /// long word cut to nothing beside short ones left whole.
+    #[test]
+    fn a_row_of_toggle_chips_closes_up_then_shrinks_and_only_then_cuts_its_words() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let labels = ["Artists", "Albums", "Filenames", "Songs"].map(String::from);
+        let all = [Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 200.0))];
+        let room = Cell::new(2000.0);
+        let got = RefCell::new(TargetsShown::default());
+        let widths = RefCell::new(Vec::new());
+        // The sizes the words may have, and their widths in each.
+        let sizes = [12.5, 12.0, 11.5, 11.0];
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &all, true);
+            widths.replace(sizes.map(|size| labels.iter().map(|label| width_of(ui, label, body(size))).collect::<Vec<f32>>()).to_vec());
+            let chips = ToggleChips { labels: &labels, on: &[true, false, true, false], held: None, room: room.get() };
+            got.replace(chips.show(ui, &gate, Id::new("probe-chips"), pos2(8.0, 60.0), &pal));
+        };
+        let _ = rig.pass(Vec::new(), &mut run);
+        let at_size = widths.borrow().clone();
+        let words = |k: usize| at_size[k].iter().sum::<f32>();
+        // Each step: how wide the row stands in it, its size, its air.
+        let airy = words(0) + 4.0 * 26.0 + 3.0 * 6.0;
+        let close = |k: usize| words(k) + 4.0 * 18.0 + 3.0 * 4.0;
+        let steps = [(airy, 0, 7.0, 6.0), (close(0), 0, 4.0, 4.0), (close(1), 1, 4.0, 4.0), (close(2), 2, 4.0, 4.0), (close(3), 3, 4.0, 4.0)];
+        assert!(steps.windows(2).all(|pair| pair[0].0 > pair[1].0 + 1.0), "each step is the narrower: {steps:?}");
+        for (k, (wide, size, pad, gap)) in steps.into_iter().enumerate() {
+            // The most room and the least it stands in as it does here.
+            let most = if k == 0 { 2000.0 } else { steps[k - 1].0 - 0.1 };
+            for given in [most, wide + 0.01] {
+                room.set(given);
+                let out = rig.pass(Vec::new(), &mut run);
+                let (drawn, boxes) = (lines(&out), got.borrow().targets.clone());
+                let mut x = 8.0;
+                for (place, (says, rect, font, _, cut)) in drawn.iter().enumerate() {
+                    let what = format!("step {k} in {given}: {says}");
+                    assert_eq!((font, cut), (&body(sizes[size]), &None), "{what}: whole");
+                    let want = Rect::from_min_size(pos2(x, 50.0), vec2(pad + 6.0 + gap + at_size[size][place] + pad, 20.0));
+                    assert!(same_box(boxes[place].0, want) && (rect.min.x - x - pad - 6.0 - gap).abs() < 0.01, "{what}: {boxes:?}");
+                    x = want.max.x + gap;
+                }
+                assert!((x - gap - 8.0 - wide).abs() < 0.01 && wide <= given, "step {k} in {given}: {x}");
+            }
+        }
+
+        // Too narrow for any: cut, as far as a few letters each.
+        for given in [close(3) - 0.1, close(3) - 12.0, close(3) - 0.3 * words(3)] {
+            room.set(given);
+            let out = rig.pass(Vec::new(), &mut run);
+            let (drawn, boxes) = (lines(&out), got.borrow().targets.clone());
+            let left = given - 4.0 * 18.0 - 3.0 * 4.0;
+            for (place, (says, rect, font, _, cut)) in drawn.iter().enumerate() {
+                let what = format!("cut in {given}: {says}");
+                let share = (at_size[3][place] / words(3) * left).floor();
+                let chip = boxes[place].0;
+                assert_eq!((says, font), (&labels[place], &body(11.0)), "{what}");
+                // egui leaves a word whole that is under a point too wide.
+                assert!(cut.map_or(at_size[3][place] < share + 1.0, |at| at == share), "{what}: at its share, {share}: {cut:?}");
+                assert!((chip.width() - 18.0 - share).abs() < 0.01 && (rect.min.x - chip.min.x - 14.0).abs() < 0.01, "{what}: the lamp and the air as they were: {chip:?}");
+                assert!(rect.max.x < chip.max.x - 3.0, "{what}: inside its chip: {rect:?} {chip:?}");
+            }
+            let lamps = filled(&out, pal.ok).len() + filled(&out, pal.unlit).len();
+            assert_eq!((lamps, drawn.len()), (4, 4), "in {given}: every chip and its lamp");
+            assert!(boxes.windows(2).all(|pair| (pair[1].0.min.x - pair[0].0.max.x - 4.0).abs() < 0.01), "in {given}: 4 apart: {boxes:?}");
+            assert!(boxes[3].0.max.x - 8.0 <= given + 0.01, "in {given}: the row ends in it: {boxes:?}");
+        }
+    }
+
+    /// Search's five classes stand whole on one line in the 368 points the
+    /// open queue leaves the room at the opening size, in every language and
+    /// every scale, in this system's UI face and in Noto Sans, whatever size
+    /// that sets them at. Guards a class cut in the window most people open,
+    /// in a language whose words for the five are longer than English's.
+    #[test]
+    fn searchs_classes_stand_whole_on_one_line_in_every_language() {
+        let langs = ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        let Some(lang) = crate::setup::tests::in_own_process(&langs) else { return };
+        let pal = Pal::now();
+        use rust_i18n::t;
+        let labels = [t!("gui.class.artists"), t!("gui.class.albums"), t!("gui.class.titles"), t!("gui.class.files"), t!("gui.class.lyrics")].map(String::from);
+        let all = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        for (face, fonts) in crate::gui::browse::egui_view::tests::faces() {
+            for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
+                let what = format!("{lang} in {face} at {scale}");
+                let mut rig = Rig::new();
+                if let Some(fonts) = &fonts {
+                    rig.ctx.set_fonts(fonts.clone());
+                }
+                rig.ctx.set_zoom_factor(scale);
+                let mut shown = TargetsShown::default();
+                let mut run = |ui: &mut Ui| {
+                    let gate = Gate::of(ui, &all, true);
+                    let chips = ToggleChips { labels: &labels, on: &[true; 5], held: None, room: 368.0 };
+                    shown = chips.show(ui, &gate, Id::new("probe-chips"), pos2(8.0, 60.0), &pal);
+                };
+                let _ = rig.pass(Vec::new(), &mut run);
+                let out = rig.pass(Vec::new(), &mut run);
+                assert_eq!(out.pixels_per_point, scale, "{what}");
+                let drawn = lines(&out);
+                assert_eq!(drawn.iter().map(|line| line.0.clone()).collect::<Vec<_>>(), labels, "{what}");
+                for ((says, rect, _, _, cut), (chip, _)) in drawn.iter().zip(&shown.targets) {
+                    assert!(cut.is_none() && chip.y_range() == Rangef::new(50.0, 70.0), "{what}: {says} whole, on the line");
+                    assert!(rect.max.x <= chip.max.x - 4.0 + 0.01, "{what}: {says} inside its chip: {rect:?} {chip:?}");
+                }
+                assert!(shown.targets.windows(2).all(|pair| pair[1].0.min.x - pair[0].0.max.x >= 4.0 - 0.01), "{what}: apart: {:?}", shown.targets);
+                assert!(shown.targets[4].0.max.x <= 376.0, "{what}: in its 368 points: {:?}", shown.targets);
+            }
         }
     }
 }

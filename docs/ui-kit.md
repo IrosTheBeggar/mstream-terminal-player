@@ -65,7 +65,9 @@ Rules:
 - Emphasis is `Modifier::BOLD`, and only BOLD. Dim text is fg DarkGray,
   not `Modifier::DIM` (uneven terminal support).
 - Selection bg is ACCENT with ON-ACCENT fg. **Hover never uses the
-  selection bg — hover brightens** (DIM→BRIGHT, ACCENT→BRIGHT).
+  selection bg — hover brightens** (DIM→BRIGHT, ACCENT→BRIGHT). (One logged
+  exception: the hand on a toggle chip is a slab in the chip's own state,
+  OK or DIM — Toggle chips, below.)
 - **In the desktop window DANGER is the pointer's alone** (2026-12-09,
   the owner's ruling 5 of 2026-12-01): the Studio kit's `danger_ink`
   gives a word or a mark that destroys its red only under the pointer,
@@ -419,13 +421,15 @@ room's single-key actions keep working around it. (A logged exception:
 Add from YouTube's room and Files window open with their link field
 holding the keys — a paste is the way in — and give them back once a song
 is found or on Esc; add-from-youtube clauses 11 and 31 and its 2026-11-03
-log. Its sheets are the model for a text input in a modal: the bordered
-card, ACCENT with the caret while it has the keys, its label DIM over
-it — clauses 16 and 53. Add torrent's link box is the same card but
-keeps the rule: the room opens with the hand stowed, and a paste is
-taken whole wherever the hand is — add-torrent clause 6; its Metadata
-and Destination sheets and its typed picker wear the card too, clause
-16.)
+log. Another: Search's box opens by itself where a search is the next thing
+to do, nothing searched on the session yet or the last search failed;
+search-room clause 1, 2026-12-17. Add from YouTube's sheets are the model
+for a text input in a modal: the bordered card, ACCENT with the caret while
+it has the keys, its label DIM over it — clauses 16 and 53. Add torrent's
+link box is the same card but keeps the rule: the room opens with the hand
+stowed, and a paste is taken whole wherever the hand is — add-torrent clause
+6; its Metadata and Destination sheets and its typed picker wear the card
+too, clause 16.)
 **The caret blinks in the GUI player** (2026-09-23): the `Surface` keeps a
 blink clock — `caret_touch()` on every key and click, `caret()` answers
 the phase as a field draws (half a second on, half off, `CARET_BLINK`,
@@ -451,7 +455,10 @@ and is sensed through the Library frame's gate
 (docs/ux-contracts/library-shell.md, clauses 14 and 31). So does the
 track sheet picker's New playlist field (2026-12-09, clause 24 there): the
 look at 14 points, its words by their capitals level with its Create
-button's beside it, taking no press of its own.
+button's beside it, taking no press of its own. And so does Search's box
+(2026-12-17, docs/ux-contracts/search-room.md clause 32): the admin rooms'
+search field, 34 points tall with a 14-point magnifier, its words at 14
+points by their capitals, sensed whole through the same gate, with no clear.
 
 **A settings room's rows: one row per setting, one sheet behind each**
 (the Auto DJ room, from the canvas "Auto DJ Panel · GUI", 2026-11-10, and
@@ -647,6 +654,34 @@ moves. Its face says how much room each word has either side. The pages'
 Both wear it (docs/ux-contracts/library-shell.md clause 31), which are
 toggle words in the cells, the kind on screen OK.
 
+### Toggle chips
+Some of a few, each on or off by itself, where a radio group or the
+`LowSwitch` is a choice of one: Search's five classes
+(docs/ux-contracts/search-room.md clauses 13, 14, 30 and 33). A press
+flips the one it is on. They have a hand of their own, by the list-cursor
+law: no chip wears it until ←, → or `t` brings it up, ← → move it, and `t`
+flips the chip under it.
+In cells they are toggle words on one row, two cells apart, one where the
+row is short: on is OK + BOLD, under the pointer too, so that the press
+that puts it out shows; off is DIM, BRIGHT + BOLD under the pointer. **The
+held one's slab is in the chip's own state** (2026-12-17, a logged
+exception to the selection's colour): bg OK while it is on, bg DIM while it
+is off, its word ON-ACCENT + BOLD. On the one accent slab on and off looked
+alike, and the hand hid the very thing its key changes. On 16 colours the
+off slab's word is not BOLD, for some terminals draw bold black as the dark
+grey it would stand on.
+In the desktop window they are the Studio kit's `ToggleChips`
+(`window/studio.rs`, 2026-12-17): 20 points tall, a 6-point lamp 7 points
+in, the word 6 after it as it is written, at 12.5 points in the body face,
+7 after that, and 6 between two. On, the lamp and the word are OK; off, the
+lamp is unlit and the word DIM, TEXT under the pointer; no frame, no fill
+and no tooltip. The hand is the kit's cursor look, the raised fill and the
+accent's ring, the lamp and the word keeping their state inside it, an
+unlit lamp drawn a shade that shows on that fill. No word changes its face
+or its weight, so nothing moves. Short of room the air closes to 4 points
+all through, then the words shrink by half a point at a time to 11, and
+only then are they cut, all of them, each to its share.
+
 ### Letter strip
 `#` and A to Z over an alphabetical list of 25 rows or more
 (`STRIP_MIN_ROWS`), `letter_strip` in cells: one row, a letter every other
@@ -702,9 +737,9 @@ playing row — and a list with none (the Settings rows, the sonic setup)
 picks up at the top on ↓ and at the bottom on ↑; the Auto DJ room picks
 up on Start / Stop on ↓ (Preview is the row above it) and on its last
 row on ↑. Typing
-into the bar's filter or the search box picks the cursor up too — the
-narrowing IS walking the list — so type, Enter, Enter opens the first
-match. **Esc stows it**, before Esc means anything else in the room
+into the bar's filter picks the cursor up too, and so does the Enter that
+asks a search — the narrowing IS walking the list — so type, Enter, Enter
+opens the first match. **Esc stows it**, before Esc means anything else in the room
 (Back, handing the queue's keys back); a row click stows it; a room
 opens with it stowed. (Logged exceptions, add-from-youtube: its room
 opens with the link field holding the keys — the 2026-11-03 log — and
@@ -712,12 +747,20 @@ Files' cursor is seated lit and held on the row an add made or the song
 Show in folder went to, clauses 34 and 42.) **The row verbs want the
 cursor up**: Enter, `a`, `N`, `P`, `d`, `<` `>`, `e`, `x` do nothing while
 it is stowed (`m` falls to the playing track), so no key ever acts on a
-row nobody can see. Nor does a drill or a climb leave a held cursor off
+row that is not lit. Nor does a drill or a climb leave a held cursor off
 screen: in Files, back by `◂`, h or Backspace brings the row it came
 through into view, and Enter into a folder the held cursor, as the
 library rooms' Back does (2026-12-08; before, both kept the old scroll,
 and Enter, `a`, `N` or `P` could act on a row out of view), and as Enter
-into a genre does since 2026-12-15, which kept the genres' scroll.
+into a genre does since 2026-12-15, which kept the genres' scroll, and
+Search's Enter and way back since 2026-12-17. Nor does the cursor rest on a
+row a room hides: in Search a class switched off hands it to the next that
+shows, and the walking keys, PageUp and PageDown among them now, go by the
+rows on screen (docs/ux-contracts/search-room.md clause 15). Opening
+Search's box stows the cursor, for the box takes its keys: nothing is lit
+that no key works. The wheel and the thumb move the list and not the
+cursor, so they can take a held row out of view, and the row verbs act on it
+there still; the next walking key moves the cursor and brings it into view.
 Keyboard-selected row: bg ACCENT fg ON-ACCENT; hover only brightens. The
 tips line, when it is on, names how to pick the cursor up while it is
 stowed and the row verbs only once it is up. `ListView { scroll, reveal,
@@ -727,7 +770,8 @@ viewport's reveal keeps using the real cursor, so a click's drill still
 scrolls the new listing to its top. In the desktop window the kit's
 `ModelRows` (`window/studio.rs`) draws the cursor from the same
 `ListView::shown`, over the window the model keeps; it never scrolls by
-itself (Files' rows, 2026-12-08, and the list rooms', 2026-12-15). A face
+itself (Files' rows, 2026-12-08, the list rooms', 2026-12-15, and
+Search's, 2026-12-17). A face
 that takes its presses another way draws a row's look alone,
 `list_row_look` (2026-12-09): the keyboard's cursor the raised fill and
 the accent's ring, else the raised fill under the pointer — the track

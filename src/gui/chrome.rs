@@ -2,7 +2,7 @@
 //! its tooltips and the server menu), the transport bar, quick config, the
 //! Library's frame (the nav, an armed pick's banner and the queue panel
 //! round the room, and the room too where it is Files, a list room, a wall
-//! of covers or an album's page on the session's own server;
+//! of covers, an album's page or Search on the session's own server;
 //! src/gui/middle.rs), the scrim under a modal that dims the window, and the
 //! modal layer (the track sheet and its layers on every screen,
 //! src/gui/actions/egui_view.rs, and the empty queue's Recently played list,
@@ -170,10 +170,11 @@ impl ChromeUi {
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
 /// covers its tooltips and the server menu, the Library's frame a room that
-/// has a face of its own (Files, the six list rooms, and the walls and the
-/// album's page, on the session's own server); the scrim lies under a modal
-/// that dims the window; the modal layer is the track sheet and its layers
-/// and the empty queue's Recently played list. A test may force any of them.
+/// has a face of its own (Files, the six list rooms, the walls and the
+/// album's page, and Search, on the session's own server); the scrim lies
+/// under a modal that dims the window; the modal layer is the track sheet and
+/// its layers and the empty queue's Recently played list. A test may force any
+/// of them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {
@@ -199,9 +200,13 @@ pub(super) fn menu_mark(gui: &mut Gui) {
     gui.chrome.menu = gui.servers.drop_open.then(|| gui.ui.mark());
 }
 
-/// Quick config's slot among the DJ's layers.
+/// Quick config's slot among the DJ's layers. While it is up it has the keys,
+/// so the caret of a field beneath is nobody's, as under the cells' popover.
 pub(super) fn quick_mark(gui: &mut Gui) {
     gui.chrome.quick = gui.dj.quick.is_some().then(|| gui.ui.mark());
+    if gui.chrome.quick.is_some() {
+        gui.ui.modal_over();
+    }
 }
 
 /// Where the modal layers begin in the cells' draw order: after the screen,
@@ -218,9 +223,11 @@ pub(super) fn sheet_mark(gui: &mut Gui) {
 }
 
 /// The empty queue's Recently played list's slot among the DJ's layers,
-/// where egui draws it instead.
+/// where egui draws it instead. It stands, and has the keys, so the caret of a
+/// field beneath is nobody's.
 pub(super) fn recent_mark(gui: &mut Gui) {
     gui.chrome.recent = Some(gui.ui.mark());
+    gui.ui.modal_over();
 }
 
 /// What of the grid a primary press is the chrome's, by part.
@@ -797,10 +804,10 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
 /// already waits for the frame's duties, not set: a pass run outside the
 /// loop's frame (the script's dump draws the face into a test terminal)
 /// leaves its press for the next frame's duties. The rest describes the
-/// screen and replaces the last pass's. The cell of the open filter's caret
-/// goes to the room, and that of the New playlist field's to the sheet,
-/// each of which notes it only where nothing drawn after its slot touched
-/// the caret (`middle::caret_after_pass`,
+/// screen and replaces the last pass's. The cell of the caret in the room's
+/// open field, a filter's or Search's box's, goes to the room, and that of the
+/// New playlist field's to the sheet, each of which notes it only where
+/// nothing drawn after its slot touched the caret (`middle::caret_after_pass`,
 /// `actions::caret_after_pass`): at most one of them, the sheet's slot
 /// laying itself over the room's note. Where egui draws the modal layer,
 /// where Open elsewhere's list stood goes to the wheel, or that it stood

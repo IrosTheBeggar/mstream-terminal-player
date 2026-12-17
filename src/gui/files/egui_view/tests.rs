@@ -10,7 +10,7 @@ use ratatui::layout::Rect;
 use super::*;
 use crate::api::types::{Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
-use crate::gui::browse::egui_view::{Geom, Rows};
+use crate::gui::browse::egui_view::{Geom, Places, Rows};
 use crate::gui::middle::tests::{FRAME, files_view, frame_gui};
 use crate::gui::window::panel::Cells;
 use crate::gui::ytdl::{YtAct, yt};
@@ -940,13 +940,13 @@ impl Listed {
         let rows = Rows {
             list: List::Files,
             entries: &self.entries,
-            skip: 0,
+            places: Places::After(0),
             first: self.first.min(self.entries.len() - visible),
             visible,
             cursor: self.cursor,
             playing: self.playing.as_deref(),
             verbs: self.verbs,
-            songs: None,
+            words: None,
             nothing_matched: self.nothing_matched,
         };
         FilesView { body: Body::Rows(rows), ..self.lines.view() }
