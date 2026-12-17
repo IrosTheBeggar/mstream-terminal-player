@@ -11536,7 +11536,7 @@ mod frame_pieces {
                 assert_eq!((fills(&out), ring(&out), hand_in(&out)), (fills(&rest), ring(&rest), true), "{what}: the lamps, the fill and the ring as they were");
                 rig.time += crate::kit::TIP_DELAY.as_secs_f64();
                 let out = rig.pass(Vec::new(), &mut run);
-                assert_eq!((got.borrow().tip.clone(), lines(&out).len()), (Tip::default(), 4), "{what}: no tooltip");
+                assert_eq!((got.borrow().tip, lines(&out).len()), (Tip::default(), 4), "{what}: no tooltip");
                 let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
                 assert_eq!(got.borrow().pressed, Some((at, place)), "{what}: its press");
                 let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
