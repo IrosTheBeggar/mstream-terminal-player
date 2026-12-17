@@ -2361,14 +2361,23 @@ fn draw_card_cover(
 /// room's filter. They outrank the queue panel's and an armed pick's, as the
 /// field's keys do: with either named, the line offered `C` to clear a queue
 /// no `C` would reach. `None` where no field has the keys, or a modal does.
+///
+/// The filter's last part, that the arrows still move, is a list's: while a
+/// wall of albums is narrowed they move no card.
 fn field_tips(gui: &Gui) -> Option<std::borrow::Cow<'static, str>> {
     if gui.screen != Screen::Library || !gui.app.connected || gui.modal_open() || keep_doors::window_open(gui) {
         return None;
     }
     if search::box_open(gui) {
-        Some(t!("gui.tips.search_edit"))
-    } else {
-        (gui.app.filtering && gui.browse_room()).then(|| t!("gui.tips.filter"))
+        return Some(t!("gui.tips.search_edit"));
+    }
+    if !gui.app.filtering || !gui.browse_room() {
+        return None;
+    }
+    let line = t!("gui.tips.filter");
+    match line.rsplit_once(" · ") {
+        Some((field, _)) if gui.room_list().is_none() => Some(field.to_string().into()),
+        _ => Some(line),
     }
 }
 

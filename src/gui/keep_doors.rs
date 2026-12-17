@@ -852,9 +852,9 @@ fn keep_segment(line: &str, words: &str) -> String {
 /// works on the held thing; and — `C` opening Copies in every browse room
 /// (Q1) — "C copies" while a copy moves or one failed, where the line has
 /// the cells, as the Discover room names it. Never over a line that is
-/// taking text.
+/// taking text, which Search's box does in its own room alone.
 pub(super) fn room_tips(gui: &mut Gui, line: &str) -> String {
-    if gui.app.filtering || gui.app.editing_query {
+    if gui.app.filtering || super::search::box_open(gui) {
         return line.to_string();
     }
     let mut line = if held_keeps(gui) { with_keep(line) } else { line.to_string() };
@@ -878,7 +878,7 @@ mod tests {
     use ratatui::layout::Position;
     use serde_json::{Value, json};
 
-    use super::super::{ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, FILES_NAV, Gui, RECENT_NAV, SEARCH_NAV, render};
+    use super::super::{ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, FILES_NAV, Gui, RECENT_NAV, SEARCH_NAV, Screen, render};
     use super::{Head, HeadPlan, Subject};
     use crate::api::types::{
         Album, AlbumCredit, JobLookup, MoodFilter, Ping, PluginJob, PluginJobList, SearchResults, SearchTrack, Track, TrackMetadata,
@@ -2392,6 +2392,53 @@ mod tests {
                 assert!(crate::kit::width(&with) <= 99, "{code} {line}: {with}");
                 assert!(with.contains(&words), "{code} {line}: {with}");
             }
+        }
+    }
+
+    /// Search's box holds the line of its own room alone. The Seeds sheet's
+    /// Add song and "Let me choose" on Now Playing bring Files up by no nav
+    /// row, so the box is open until the next key is sent on. The pick has
+    /// the line while it stands, and the server coming back after a dropped
+    /// connection lets it go: Files' line left its keep keys out from there.
+    #[test]
+    fn a_search_box_left_open_takes_nothing_from_another_rooms_line() {
+        let _guard = english();
+        let line = |by: fn(&mut Gui), box_open: bool| {
+            let mut gui = peer_gui();
+            gui.config.gui.key_hints = true;
+            gui.act(Act::Nav(SEARCH_NAV));
+            assert!(gui.app.editing_query);
+            if !box_open {
+                key(&mut gui, KeyCode::Esc);
+            }
+            by(&mut gui);
+            assert!(gui.app.capture.is_some());
+            let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
+            apply(&mut gui, Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) });
+            gui.reopen_room();
+            assert_eq!((gui.active, gui.app.capture), (FILES_NAV, None));
+            answer_gate(&mut gui, &[]);
+            let asked = gui.app.copies_open();
+            gui.pend(asked);
+            land_jobs(&mut gui, &[job(81, "folder:peerlib/boukmanflow/borrowed tapes", Some("folder"), "running", B, Value::Null)]);
+            draw(&mut gui)[29].clone()
+        };
+        let doors: [(&str, fn(&mut Gui)); 2] = [
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(super::super::dj::QuickAct::Press(super::super::dj::quick::QStop::Seeds)));
+                key(gui, KeyCode::Down);
+                key(gui, KeyCode::Down);
+                key(gui, KeyCode::Char(' '));
+            }),
+            ("Now Playing", |gui| {
+                gui.act(Act::Screen(Screen::NowPlaying));
+                gui.act(Act::DjPick);
+            }),
+        ];
+        for (what, by) in doors {
+            let shut = line(by, false);
+            assert!(shut.contains("C copies"), "{what}: {shut}");
+            assert_eq!(line(by, true), shut, "{what}");
         }
     }
 

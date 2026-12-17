@@ -744,10 +744,19 @@ fn the_cards_tooltip_keeps_away_while_the_box_takes_the_keys() {
 /// and every room's filter, with the queue panel holding the focus, and under
 /// a pick's banner. It named the queue's keys, `C` clear among them, over a
 /// box that took `C` as a letter, and Esc for the pick over an Esc that ended
-/// the typing.
+/// the typing. Over a wall of albums, whose cards no arrow moves while its
+/// filter is typed, it does not say that they do: `↑ ↓ still move` is the
+/// lists' part of the line, in every language its last.
 #[test]
 fn the_tips_line_answers_for_the_field_that_takes_the_keys() {
     let _en = in_locale("en");
+    for locale in LOCALES {
+        let line = t!("gui.tips.filter", locale = locale);
+        let (rest, last) = line.rsplit_once(" · ").expect("parts");
+        assert!(last.starts_with("\u{2191} \u{2193} ") && !rest.contains('\u{2191}'), "{locale}: {line}");
+    }
+    let whole = t!("gui.tips.filter").to_string();
+    let wall = "type to narrow · Enter keeps it · Esc clears".to_string();
     let tips = |gui: &mut Gui| line(&buffer(gui), 29).trim().to_string();
     let hints = |gui: &mut Gui| {
         gui.config.gui.key_hints = true;
@@ -773,11 +782,26 @@ fn the_tips_line_answers_for_the_field_that_takes_the_keys() {
                 if queue {
                     gui.app.focus = Focus::Queue;
                 }
-                assert_eq!(tips(&mut gui), t!("gui.tips.filter"), "{what}: {}'s filter", NAV[room].label());
+                let words = if room == ALBUMS_NAV { wall.as_str() } else { &whole };
+                assert_eq!(tips(&mut gui), words, "{what}: {}'s filter", NAV[room].label());
                 key(&mut gui, KeyCode::Esc);
                 gui.app.focus = Focus::Browser;
             }
         }
+    }
+    // An artist's wall, and the page of an album on it, whose songs the
+    // arrows do walk.
+    let mut gui = stage();
+    hints(&mut gui);
+    gui.act(Act::Nav(ARTISTS_NAV));
+    let album =
+        LibraryNode::Album { name: "Cassini".into(), artist: Some("Vela".into()), album_artist: Default::default(), year: None, compilation: false };
+    for (node, words) in [(LibraryNode::Artist("Vela".into()), &wall), (album, &whole)] {
+        let effects = gui.app.open_library_node(node, true);
+        gui.pend(effects);
+        key(&mut gui, KeyCode::Char('f'));
+        assert_eq!(&tips(&mut gui), words, "{:?}", gui.app.library_node());
+        key(&mut gui, KeyCode::Esc);
     }
     // Shut, the panel's own keys are named again.
     let mut gui = stage();
