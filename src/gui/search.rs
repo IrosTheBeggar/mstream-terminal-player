@@ -321,7 +321,13 @@ fn terms(query: &str) -> Vec<Vec<String>> {
     query.split_whitespace().filter(|typed| !typed.starts_with('-')).map(term).filter(|term| !term.is_empty()).collect()
 }
 
-/// The first word of `line` that one of `terms` begins. An apostrophe joins
+/// What stands inside a word to a reader where the index parts it: the
+/// apostrophe, and the accents and the turned quote typed for one; Catalan's
+/// dot ("col·lecció"); and three marks of no width, the two that keep letters
+/// apart or together, as Persian writes, and the soft hyphen.
+const JOINS: [&str; 9] = ["'", "\u{2019}", "\u{2018}", "`", "\u{b4}", "\u{b7}", "\u{200c}", "\u{200d}", "\u{ad}"];
+
+/// The first word of `line` that one of `terms` begins. One of [`JOINS`] joins
 /// what the index parts, "l'été" being one word to a reader: the word starts
 /// and ends where that one does.
 fn hit(line: &str, terms: &[Vec<String>]) -> Option<Hit> {
@@ -332,7 +338,7 @@ fn hit(line: &str, terms: &[Vec<String>]) -> Option<Hit> {
         here[..whole.len()] == *whole && here[whole.len()].starts_with(last)
     };
     let (at, len) = (0..words.len()).find_map(|at| Some((at, terms.iter().find(|term| begins(term, at))?.len())))?;
-    let joined = |at: usize| at > 0 && matches!(&line[words[at - 1].end..words[at].start], "'" | "\u{2019}");
+    let joined = |at: usize| at > 0 && JOINS.contains(&&line[words[at - 1].end..words[at].start]);
     let starts = |at: usize| (0..=at).rev().find(|at| !joined(*at)).unwrap_or(at);
     let first = starts(at);
     let last = (at + len..words.len()).take_while(|at| joined(*at)).last().unwrap_or(at + len - 1);

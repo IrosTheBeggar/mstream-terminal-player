@@ -859,10 +859,10 @@ fn name_and_line(line: &[Drawn]) -> (&Drawn, Option<(&Drawn, &str)>) {
 /// has the room for it behind its ellipsis: at the window's opening size, at
 /// the floor and wide, after a short name and a long one, the match at the
 /// line's start, in its middle and at its end, accented, in Korean's wide
-/// letters, by the start of a word and by either of two. It starts on a word,
-/// the one before the match or the match, one ellipsis before it, and starts
-/// there under the pointer too, whose verbs cover its end. Guards the line of
-/// "lighthouse" that ended two words short of it.
+/// letters, by the start of a word, by either of two and after a "don`t". It
+/// starts on a word, the one before the match or the match, one ellipsis
+/// before it, and starts there under the pointer too, whose verbs cover its
+/// end. Guards the line of "lighthouse" that ended two words short of it.
 #[test]
 fn a_lyrics_line_shows_the_word_that_matched_in_every_window() {
     let _en = in_locale("en");
@@ -879,6 +879,7 @@ fn a_lyrics_line_shows_the_word_that_matched_in_every_window() {
             "\u{b4f1}\u{b300}", "\u{bc24}\u{bc14}\u{b2e4} \u{c704}\u{c5d0} \u{c624}\u{b298}\u{b3c4} \u{d63c}\u{c790} \u{c11c} \u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{bcf4}\u{c558}\u{b124}",
             "\u{b4f1}\u{b300}\u{b97c}", "\u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c}",
         ),
+        ("leave", "I told you once and I told you twice so don`t leave me here tonight", "leave", "don`t leave"),
         ("sun", KEEP, "", ""),
     ];
     for (w, h) in [(100, 30), (100, 24), (160, 50)] {

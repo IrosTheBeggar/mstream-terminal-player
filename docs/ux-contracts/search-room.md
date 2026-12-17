@@ -240,8 +240,11 @@ was, asking the server nothing.
       on from there. That word is the first in the line that one of the words
       searched begins, compared as the server's index does: without case or
       accents, quotes and hyphens being no letters of a word, and a word
-      searched with `-` before it left out. Where the line has none of them,
-      or the row no room for a letter of it, it is cut at its end alone. An
+      searched with `-` before it left out. The line never starts inside a
+      word: an apostrophe is part of the word it stands in, and so are an
+      accent or a turned quote typed for one, Catalan's dot, and the marks of
+      no width between two letters. Where the line has none of the words, or
+      the row no room for a letter of it, it is cut at its end alone. An
       ellipsis of the server's at the line's start gives way to the row's.
 
     Either is cut at its head once, to the room the row's verbs leave, and so

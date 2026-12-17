@@ -2302,6 +2302,61 @@ fn a_lyrics_line_shows_the_word_that_matched() {
     }
 }
 
+/// What a lyrics hit's row says of `line` in the 47 cells of the window's
+/// opening size, after the song's name `name`, `words` having been searched:
+/// at rest, or under the pointer (`hover`).
+fn line_said(words: &str, name: &str, line: &str, hover: bool) -> String {
+    let y = 1 + FIRST + 1;
+    let (room, buffer) = room_alone(&mut lyrics(words, name, &[line]), 47, hover.then_some(Position { x: 7, y }));
+    let ends = room.right() - if hover { 22 } else { 10 };
+    let row = words_in(&buffer, room.x + 2..ends, y);
+    row.strip_prefix(&format!("{name} \u{b7} ")).unwrap_or(&row).to_string()
+}
+
+/// A lyrics hit's line never starts inside a word, whatever stands between
+/// its letters that the index takes for none: the accents and the turned
+/// quote typed for an apostrophe, Catalan's dot, the mark of no width Persian
+/// writes between two letters, and a soft hyphen. Guards the line that read
+/// "…t leave me" after "don`t", only ' and ’ being known for one.
+#[test]
+fn a_lyrics_line_starts_on_no_letters_out_of_a_word() {
+    let _en = in_locale("en");
+    let mut rows = vec![
+        (
+            "meva", "Encara em queda tota la il\u{b7}lusi\u{f3} meva".to_string(),
+            "\u{2026}il\u{b7}lusi\u{f3} meva".to_string(), "\u{2026}il\u{b7}lusi\u{f3} meva".to_string(),
+        ),
+        (
+            "\u{6a9}\u{647}",
+            "\u{645}\u{646} \u{627}\u{632} \u{627}\u{6cc}\u{646} \u{634}\u{628} \u{62a}\u{627}\u{631}\u{6cc}\u{6a9} \u{648} \u{633}\u{631}\u{62f} \u{647}\u{646}\u{648}\u{632} \
+             \u{646}\u{645}\u{6cc}\u{200c}\u{62f}\u{627}\u{646}\u{645} \u{6a9}\u{647} \u{62a}\u{648} \u{6a9}\u{62c}\u{627}\u{6cc}\u{6cc}".to_string(),
+            "\u{2026}\u{646}\u{645}\u{6cc}\u{200c}\u{62f}\u{627}\u{646}\u{645} \u{6a9}\u{647} \u{62a}\u{648} \u{6a9}\u{62c}\u{627}\u{6cc}\u{6cc}".to_string(),
+            "\u{2026}\u{646}\u{645}\u{6cc}\u{200c}\u{62f}\u{627}\u{646}\u{645} \u{6a9}\u{647} \u{62a}\u{648}\u{2026}".to_string(),
+        ),
+        (
+            // Which no cell is spent on: the buffer drops it.
+            "leave", "I told you once so don\u{ad}t leave me here tonight".to_string(),
+            "\u{2026}dont leave me here tonight".to_string(), "\u{2026}dont leave me\u{2026}".to_string(),
+        ),
+    ];
+    for mark in ['\'', '\u{2019}', '`', '\u{b4}', '\u{2018}'] {
+        rows.push((
+            "leave", format!("I told you once so don{mark}t leave me here tonight"),
+            format!("\u{2026}don{mark}t leave me here tonig\u{2026}"), format!("\u{2026}don{mark}t leave m\u{2026}"),
+        ));
+    }
+    let mut wrong = Vec::new();
+    for (words, line, rest, lit) in &rows {
+        for (hover, wants) in [(false, rest), (true, lit)] {
+            let said = line_said(words, "Vigil", line, hover);
+            if said != *wants {
+                wrong.push(format!("{said:?} for {wants:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A name of `n` letters and spaces, told from any other length's.
 pub(super) fn grown(n: usize) -> String {
     let words = "Harbour Lamps And The Long Way Round Them All At Night";
