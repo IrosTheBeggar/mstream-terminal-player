@@ -148,7 +148,7 @@ was, asking the server nothing.
     every class off there is none, and the first to come back takes it. ↑ ↓
     and the page keys step over what is hidden. Enter, and a step back by
     key or by press, bring the cursor's row into view, so that no key acts
-    on a row nobody sees.
+    on a row nobody sees, while a session is up (the log, Left as they are).
 
 ### The place line
 
@@ -518,5 +518,9 @@ search ("Filenames", "20 matches") are English too, and its own.
       first is taken for the third's until that one lands;
     - a session lost while the box was open leaves it open for the same
       server's return, unless the room is left first;
+    - with no session the rows kept for the same server's return are not
+      drawn, and the room's keys work them still, as Files' do: ↓ and Enter
+      open a class, or play a song, that nobody sees. The list rooms' keys
+      rest then;
     - an album from a server older than 6.31 comes with no credit, so each
       of its songs names its artist.
