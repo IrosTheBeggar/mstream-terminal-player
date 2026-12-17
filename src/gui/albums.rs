@@ -235,7 +235,7 @@ pub(super) fn card_lines(album: &Album, of: Option<&str>) -> (String, String) {
 
 /// Whether `artist` names somebody, and not the one whose name's key
 /// ([`name_key`]) is `key`.
-fn another(artist: &str, key: &str) -> bool {
+pub(super) fn another(artist: &str, key: &str) -> bool {
     let named = name_key(Some(artist));
     !named.is_empty() && named != key
 }
@@ -251,9 +251,9 @@ pub(super) struct SongRow<'a> {
     pub artist: Option<&'a str>,
 }
 
-/// How the album's page on screen says its songs: read once a frame, off
-/// every song of the album whatever a filter hides, so that typing one
-/// moves no title and renames no row.
+/// How the album on screen says its songs, on its own page and opened from
+/// Search: read once a frame, off every song of the album whatever a filter
+/// hides, so that typing one moves no title and renames no row.
 pub(crate) struct SongWords {
     /// The album's artist, by its name's key: the credit line one says, else
     /// the opener's artist. Songs are measured against that name alone.
@@ -272,28 +272,35 @@ pub(crate) struct SongWords {
 
 /// [`SongWords`] of the album whose page is on screen.
 pub(super) fn song_words(gui: &Gui) -> SongWords {
-    let (name, artist, _) = drilled_album(gui).unwrap_or_default();
-    // Where the card that opened the page names no artist, the one whose
-    // wall it stood on.
-    let opener = artist.or_else(|| opened_from(gui));
-    let credit = gui.app.album_credit_words();
-    let songs = || {
-        gui.app.library.all().iter().filter_map(|entry| match entry {
-            Entry::Track { track, .. } => Some(track.as_ref()),
-            _ => None,
-        })
-    };
-    let mut named = songs().filter_map(|song| song.metadata.disk.filter(|disk| *disk > 0));
-    let disks = named.next().is_some_and(|first| named.any(|disk| disk != first));
-    let widest = (!name.is_empty()).then(|| songs().filter_map(|song| Place::of(song, disks)).max_by_key(Place::cells)).flatten();
-    SongWords {
-        credit: name_key(credit.as_deref().or(opener)),
-        disks,
-        widest: widest.map(|place| place.to_string()),
-    }
+    SongWords::of(gui.app.library_stack.here(), opened_from(gui), gui.app.library.all())
 }
 
 impl SongWords {
+    /// The words of the album `node`, opened from the artist `from`'s albums
+    /// where it was, over its whole listing.
+    pub(super) fn of(node: &LibraryNode, from: Option<&str>, listing: &[Entry]) -> SongWords {
+        let (name, artist, credit) = match node {
+            LibraryNode::Album { name, artist, album_artist, .. } => (name.as_str(), artist.as_deref(), album_artist.words()),
+            _ => ("", None, None),
+        };
+        let songs = || {
+            listing.iter().filter_map(|entry| match entry {
+                Entry::Track { track, .. } => Some(track.as_ref()),
+                _ => None,
+            })
+        };
+        let mut named = songs().filter_map(|song| song.metadata.disk.filter(|disk| *disk > 0));
+        let disks = named.next().is_some_and(|first| named.any(|disk| disk != first));
+        let widest = (!name.is_empty()).then(|| songs().filter_map(|song| Place::of(song, disks)).max_by_key(Place::cells)).flatten();
+        SongWords {
+            // Where the card that opened the page names no artist, the one
+            // whose albums it stood among.
+            credit: name_key(credit.as_deref().or(artist).or(from)),
+            disks,
+            widest: widest.map(|place| place.to_string()),
+        }
+    }
+
     /// `song`'s row.
     pub(super) fn row<'a>(&self, song: &'a Track) -> SongRow<'a> {
         SongRow {
@@ -316,16 +323,7 @@ impl SongWords {
             put(frame, x + (column - crate::kit::width(number)) as u16, y, number, aside);
         }
         let from = if column > 0 { column + 2 } else { 0 };
-        let x = x + from as u16;
-        let words = match row.artist {
-            Some(artist) => format!("{} · {artist}", row.title),
-            None => row.title.to_string(),
-        };
-        let shown = super::bar::clip(&words, room.saturating_sub(from));
-        // Cut inside the title, the line is the title's alone.
-        let title = if shown.starts_with(row.title) { row.title } else { &*shown };
-        put(frame, x, y, title, style);
-        put(frame, x + crate::kit::width(title) as u16, y, &shown[title.len()..], aside);
+        super::put_named(frame, (x + from as u16, y), room.saturating_sub(from), (row.title, style), (row.artist, aside));
     }
 }
 
@@ -1351,7 +1349,7 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         shown,
         List::AlbumTracks,
         gui.app.capture.is_none(),
-        Some(&words),
+        super::Words::Album(&words),
     );
     scroll_list(
         frame,

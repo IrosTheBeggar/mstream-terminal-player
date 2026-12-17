@@ -5,7 +5,8 @@
 //! takes text, [`handle_key`] while it does not) are here; the pieces the
 //! browse rooms share with it (the marked rows, the text field, the row verbs)
 //! are the shell's. What the room says is told once for both its faces: where
-//! it stands ([`place_line`]), and what a list with no row is ([`no_rows`]).
+//! it stands ([`place_line`]), each row ([`row_words`]), and what a list with
+//! no row is ([`no_rows`]).
 
 use std::borrow::Cow;
 
@@ -22,10 +23,10 @@ use crate::tui::app::entries::search_counts;
 use crate::tui::app::{Action, App, Entry, PAGE_STEP, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, Tab};
 use crate::tui::worker::LibraryNode;
 
-use super::albums::AlbumHead;
+use super::albums::{AlbumHead, SongWords, another};
 use super::{
-    Act, Gui, List, SEARCH_NAV, accent, back_glyph, bar, bright_bold, discover, draw_marked_rows, forward_glyph, keep_doors, put,
-    right_at, servers, text_field,
+    Act, Gui, List, SEARCH_NAV, Words, accent, back_glyph, bar, bright_bold, clip_lead, discover, draw_worded_rows, forward_glyph,
+    keep_doors, put, put_named, right_at, sel, servers, text_field,
 };
 
 /// A class's slot in [`SEARCH_CLASSES`] — the chip order.
@@ -142,6 +143,11 @@ impl Found {
         Found { hits: counts.iter().sum(), more: counts.contains(&SEARCH_CAP) }
     }
 
+    /// "20", or "30+" where there may be more.
+    fn figure(self) -> String {
+        format!("{}{}", self.hits, if self.more { "+" } else { "" })
+    }
+
     /// In the words of the `stem` family: "20 matches", "30+ items". With a
     /// plus the many's form, the count being no number the rule could take.
     fn words(self, stem: &str) -> String {
@@ -149,7 +155,7 @@ impl Found {
             return discover::plural(stem, self.hits as u64);
         }
         let many = format!("{stem}_many");
-        t!(many.as_str(), count = format!("{}+", self.hits)).to_string()
+        t!(many.as_str(), count = self.figure()).to_string()
     }
 }
 
@@ -190,10 +196,7 @@ pub(super) fn place_line(gui: &Gui) -> Option<PlaceLine> {
         }
         _ => (None, None),
     };
-    let artist = match from {
-        Some(SearchNode::Library(LibraryNode::Artist(artist))) => Some(artist.as_str()),
-        _ => None,
-    };
+    let artist = artist_of(from);
     Some(PlaceLine::Inside(AlbumHead {
         back: name(from.unwrap_or(&SearchNode::Root)),
         title: name(here),
@@ -213,6 +216,123 @@ fn node_name(node: &LibraryNode) -> String {
         _ => String::new(),
     }
 }
+
+/// What a row of the list says, in either face (the owner's 2026-12-16
+/// answer): what it is, and after it, standing back, what tells it from the
+/// next or why it matched.
+pub(crate) struct RowSaid<'a> {
+    pub name: Cow<'a, str>,
+    pub aside: Option<Aside>,
+    /// What stands at the row's right: a class's count. None where a row has
+    /// nothing there, or a song's length, which is the face's own.
+    pub detail: Option<String>,
+}
+
+/// What stands after a row's name.
+pub(crate) enum Aside {
+    /// An album's artist and year, or the line of a song that matched: cut at
+    /// its end.
+    Words(String),
+    /// The folder of a file. It is cut at its head, so the part that tells
+    /// stays in view, as every path of the GUI's is.
+    Folder(String),
+}
+
+/// The words of the rows on view.
+pub(crate) enum RowWords<'a> {
+    /// An album's songs, as its own page says them; its `..` by its label.
+    Songs(SongWords),
+    /// Any other list's rows, one for one.
+    Said(Vec<RowSaid<'a>>),
+}
+
+/// The words of `rows`, the rows on view by their places in the pane.
+pub(super) fn row_words<'a>(app: &App, rows: &[(usize, &'a Entry)]) -> RowWords<'a> {
+    let here = app.search_node();
+    if let SearchNode::Library(album @ LibraryNode::Album { .. }) = here {
+        return RowWords::Songs(SongWords::of(album, artist_of(app.search_stack.parent()), app.search.all()));
+    }
+    let results = app.search_hits.as_deref();
+    let of = artist_of(Some(here)).map(|artist| name_key(Some(artist)));
+    let said = |(at, entry): &(usize, &'a Entry)| {
+        let label = |aside: Option<Aside>| RowSaid { name: entry.label().into(), aside, detail: None };
+        match (*entry, here) {
+            (Entry::Search { node: SearchNode::Class(class), .. }, _) => RowSaid {
+                name: class_label(*class).into(),
+                aside: None,
+                detail: results.map(|results| Found::class(results, *class).figure()),
+            },
+            (Entry::Node { node: node @ LibraryNode::Album { .. }, .. }, _) => {
+                RowSaid { name: node_name(node).into(), aside: whose(node, of.as_deref()).map(Aside::Words), detail: None }
+            }
+            // It matched by its path, so the file is what it is called by.
+            (Entry::Track { track, .. }, SearchNode::Class(SearchClass::Files)) => {
+                let folder = track.filepath.rsplit_once('/').map(|(folder, _)| folder).filter(|folder| !folder.is_empty());
+                RowSaid { name: track.file_name().into(), aside: folder.map(|folder| Aside::Folder(folder.to_string())), detail: None }
+            }
+            (Entry::Track { track, .. }, SearchNode::Class(SearchClass::Lyrics)) => {
+                // The class's hits stand in their own order under its `..`.
+                let hit = results.zip(at.checked_sub(1)).and_then(|(results, at)| results.lyrics.get(at));
+                let line = hit.filter(|hit| hit.filepath == track.filepath).and_then(|hit| hit.snippet.as_deref());
+                // On one line: the server leaves the song's line breaks in.
+                let line = line.map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
+                label(line.filter(|line| !line.is_empty()).map(Aside::Words))
+            }
+            _ => label(None),
+        }
+    };
+    RowWords::Said(rows.iter().map(said).collect())
+}
+
+/// Whose the album `node` is and its year, "Vela · 2019", or the one that is
+/// known; under an artist, `of` his name's key, whose it is only where it is
+/// another's (the owner's 2026-12-15 answer). An album its rows credit to
+/// different artists is nobody's to name on a row, and an artist's loose songs
+/// are no album.
+fn whose(node: &LibraryNode, of: Option<&str>) -> Option<String> {
+    let LibraryNode::Album { name, artist, album_artist, year, .. } = node else { return None };
+    if name.trim().is_empty() {
+        return None;
+    }
+    let artist = album_artist.known().or(artist.as_deref()).filter(|artist| another(artist, of.unwrap_or_default()));
+    let parts: Vec<String> = artist.map(str::to_string).into_iter().chain(year.map(|year| year.to_string())).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// The artist whose albums `node` lists.
+fn artist_of(node: Option<&SearchNode>) -> Option<&str> {
+    match node {
+        Some(SearchNode::Library(LibraryNode::Artist(artist))) => Some(artist),
+        _ => None,
+    }
+}
+
+impl RowSaid<'_> {
+    /// The row's words from `at` in `room` cells, the name in the row's
+    /// `style` and what follows it dim, or on the keyboard's row (`held`) in
+    /// the selection's colours. `whole` is the room the row has at rest and
+    /// `beside` what its verbs leave of that under the pointer.
+    ///
+    /// A folder is cut once, to the room beside the verbs, so it does not move
+    /// as the pointer comes. Where the name leaves it less than
+    /// [`FOLDER_FLOOR`] there it has the row's, and the verbs cover its end:
+    /// cut to so little it said nothing, pointer or no pointer.
+    pub(super) fn put(&self, frame: &mut Frame, at: (u16, u16), room: usize, (whole, beside): (usize, usize), style: Style, held: bool) {
+        let aside = self.aside.as_ref().map(|aside| match aside {
+            Aside::Words(words) => Cow::Borrowed(words.as_str()),
+            Aside::Folder(folder) => {
+                let after = |room: usize| room.saturating_sub(width(&self.name) + 3);
+                let left = if width(folder) <= after(beside) || after(beside) >= FOLDER_FLOOR { after(beside) } else { after(whole) };
+                Cow::Owned(clip_lead(folder, left))
+            }
+        });
+        put_named(frame, at, room, (&self.name, style), (aside.as_deref(), if held { sel() } else { dim() }));
+    }
+}
+
+/// The least a folder is cut to beside its row's verbs, as a head's credit is
+/// (`keep_doors`).
+const FOLDER_FLOOR: usize = 12;
 
 /// What the list says with no row to show: which of the many empty lists it
 /// is.
@@ -510,7 +630,8 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         visible_rows[first..first + visible].iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
     let marks = keep_doors::row_marks(&gui.app, &rows, false);
     let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
-    draw_marked_rows(
+    let words = row_words(&gui.app, &rows);
+    draw_worded_rows(
         frame,
         &mut gui.ui,
         playing,
@@ -520,6 +641,10 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         lit,
         List::Search,
         gui.app.capture.is_none(),
+        match &words {
+            RowWords::Songs(songs) => Words::Album(songs),
+            RowWords::Said(said) => Words::Said(said),
+        },
     );
     scroll_list(
         frame,

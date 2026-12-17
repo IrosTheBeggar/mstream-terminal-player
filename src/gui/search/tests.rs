@@ -1,8 +1,8 @@
 //! The Search room's shell, headless: who holds the keys while a search is
 //! typed, what ends the typing, what each way out of the room leaves behind,
 //! and the two hands the room has, the rows' and the chips'. Then what it
-//! says, as its cells draw it: the place line, the counts and the words of a
-//! list with no row.
+//! says, as its cells draw it: the place line, the counts, the words of a
+//! list with no row and those of each row.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -1430,7 +1430,7 @@ impl Place {
             tries.into_iter().find_map(|(lead, year, count)| {
                 let left = format!("{lead}{name}{year}");
                 let used = width(&left) + if count.is_empty() { 0 } else { 2 + width(count) };
-                (used <= room).then(|| (left, false, !count.is_empty()))
+                (used <= room).then_some((left, false, !count.is_empty()))
             })
         };
         let bare = || steps(&self.name).unwrap_or_else(|| (format!("{short}{}", self.name), true, false));
@@ -1547,12 +1547,7 @@ fn the_place_line_gives_way_in_order_at_every_width_in_every_language() {
         let mut last = usize::MAX;
         for width in (24..=100u16).rev() {
             let what = format!("{locale}: {} in {width} cells", place.what);
-            let room = ratatui::layout::Rect { x: 3, y: 1, width, height: 24 };
-            let mut terminal = Terminal::new(TestBackend::new(width + 8, 26)).unwrap();
-            gui.ui.begin_frame();
-            gui.ui.pointer = None;
-            terminal.draw(|frame| super::draw(frame, &mut gui, room)).unwrap();
-            let buffer = terminal.backend().buffer().clone();
+            let (room, buffer) = room_alone(&mut gui, width, None);
             let y = room.y + PLACE;
             let blank = |xs: std::ops::Range<u16>| xs.clone().all(|x| buffer[(x, y)].symbol() == " ");
             assert!(blank(0..room.x) && blank(room.right() - 1..width + 8), "{what}: inside the room");
@@ -1689,6 +1684,300 @@ fn the_searchs_count_takes_its_languages_plural() {
         open(&mut gui, 0);
         let said = row(&mut gui, PLACE);
         assert!(said.starts_with(&format!("\u{25c2} {want} \u{25b8} ")), "{locale}: {n}: {said}");
+    }
+}
+
+// ── What a row says ─────────────────────────────────────────────────────────
+
+/// The room drawn by itself, `width` cells wide, the pointer at `pointer`.
+fn room_alone(gui: &mut Gui, width: u16, pointer: Option<Position>) -> (ratatui::layout::Rect, Buffer) {
+    let room = ratatui::layout::Rect { x: 3, y: 1, width, height: 24 };
+    let mut terminal = Terminal::new(TestBackend::new(width + 8, 26)).unwrap();
+    gui.ui.begin_frame();
+    gui.ui.pointer = pointer;
+    terminal.draw(|frame| super::draw(frame, gui, room)).unwrap();
+    (room, terminal.backend().buffer().clone())
+}
+
+/// The words of the list's row `place` as the room draws it 97 cells wide, in
+/// two parts, the name and what stands back after it: told by the dim ink, or
+/// on the keyboard's row by what is not bold.
+fn name_and_aside(gui: &mut Gui, place: u16) -> (String, String) {
+    let (room, buffer) = room_alone(gui, 97, None);
+    let (mut name, mut aside) = (String::new(), String::new());
+    let mut x = room.x + 2;
+    while x < room.right() - 10 {
+        let cell = &buffer[(x, room.y + FIRST + place)];
+        let back = if cell.bg == th().accent { !cell.modifier.contains(Modifier::BOLD) } else { cell.fg == th().dim };
+        if back { aside.push_str(cell.symbol()) } else { name.push_str(cell.symbol()) }
+        x += crate::kit::width(cell.symbol()).max(1) as u16;
+    }
+    (name.trim_end().to_string(), aside.trim_end().to_string())
+}
+
+/// What stands at the right of the list's row `place`.
+fn right_of(gui: &mut Gui, place: u16) -> String {
+    let (room, buffer) = room_alone(gui, 97, None);
+    words_in(&buffer, room.right() - 10..room.right(), room.y + FIRST + place).trim_start().to_string()
+}
+
+/// `rows` said one under the other from the list's `first` row on, each its
+/// name and what stands back after it.
+fn says(gui: &mut Gui, what: &str, first: u16, rows: &[(&str, &str)]) {
+    for (place, (name, aside)) in rows.iter().enumerate() {
+        let said = name_and_aside(gui, first + place as u16);
+        assert_eq!(said, (name.to_string(), aside.to_string()), "{what}, row {place}");
+    }
+}
+
+/// "moon" answered with `hits`, and nothing held.
+fn found(hits: Value) -> Gui {
+    let mut gui = stage();
+    type_search(&mut gui, "moon");
+    key(&mut gui, KeyCode::Enter);
+    land(&mut gui, "moon", hits);
+    key(&mut gui, KeyCode::Esc);
+    gui
+}
+
+/// A hit says what it is and why it matched (the owner's 2026-12-16 answer):
+/// an album whose it is and its year, so two of one name are told apart; a
+/// Files hit its file's name, which is what matched, and its folder; a Lyrics
+/// hit the line that matched, on one line however the server broke it. What
+/// is not known is not said. Every hit of a file read as its artist and
+/// title, with nothing about the file; the line never showed; two albums of a
+/// name were two rows alike; and a name's own "(Live)" stood back as a year
+/// does.
+#[test]
+fn a_hit_says_why_it_matched() {
+    let _en = in_locale("en");
+    let album = |name: &str, credit: Option<&str>, year: Option<i32>| {
+        json!({ "name": name, "album_art_file": null, "album_artist": credit, "year": year, "filepath": false })
+    };
+    let song = |path: &str, name: Option<&str>, artist: Option<&str>, title: Option<&str>, snippet: Option<&str>| {
+        json!({
+            "name": name, "album_art_file": null, "filepath": path, "snippet": snippet,
+            "metadata": { "artist": artist, "title": title, "duration": 200.0 }
+        })
+    };
+    let tagged = |path: &str, snippet: Option<&str>| song(path, Some("Vela - Drift"), Some("Vela"), Some("Drift"), snippet);
+    let mut gui = found(json!({
+        "artists": [{ "name": "Vela (Live)", "album_art_file": null, "filepath": false }],
+        "albums": [
+            album("Cassini", Some("Vela"), Some(2019)), album("Cassini", Some("Orbit"), Some(1994)), album("Sampler", None, Some(2001)),
+            album("Cassini (Remastered)", Some("Vela"), None), album("Quiet", None, None), album("Undated", Some("Vela"), Some(0)),
+            { "name": "From an old server", "album_art_file": null, "filepath": false },
+        ],
+        "title": [tagged("music/Vela/02.mp3", None), song("music/x.mp3", Some("Drift"), None, Some("Drift (Live)"), None)],
+        "files": [
+            tagged("music/Vela/1994 Cassini/02 - Drift.mp3", None), tagged("music/loose.mp3", None), tagged("bare.mp3", None),
+        ],
+        "lyrics": [
+            tagged("music/a.mp3", Some("…over the\n  moon\tand\r\nback…")), tagged("music/b.mp3", None), tagged("music/c.mp3", Some(" \n ")),
+            song("music/Vela/take 3.mp3", None, None, None, Some("moon")),
+        ],
+    }));
+    let classes: [(&str, &[(&str, &str)]); 5] = [
+        ("Artists", &[("Vela (Live)", "")]),
+        ("Albums", &[
+            ("Cassini", " · Vela · 2019"), ("Cassini", " · Orbit · 1994"), ("Sampler", " · 2001"), ("Cassini (Remastered)", " · Vela"),
+            ("Quiet", ""), ("Undated", " · Vela"), ("From an old server", ""),
+        ]),
+        ("Titles", &[("Vela - Drift", ""), ("Drift (Live)", "")]),
+        ("Files", &[("02 - Drift.mp3", " · music/Vela/1994 Cassini"), ("loose.mp3", " · music"), ("bare.mp3", "")]),
+        ("Lyrics", &[
+            ("Vela - Drift", " · …over the moon and back…"), ("Vela - Drift", ""), ("Vela - Drift", ""), ("take 3.mp3", " · moon"),
+        ]),
+    ];
+    for (i, (class, rows)) in classes.into_iter().enumerate() {
+        open(&mut gui, i);
+        says(&mut gui, class, 0, &[("", "..")]);
+        says(&mut gui, class, 1, rows);
+        // The keyboard's row says the same, in the selection's colours.
+        key(&mut gui, KeyCode::Down);
+        for (name, aside) in rows {
+            let place = gui.app.search.state.selected().expect("a row") as u16;
+            assert_eq!(lit_row(&mut gui), Some(usize::from(place)), "{class}");
+            says(&mut gui, class, place, &[(*name, *aside)]);
+            key(&mut gui, KeyCode::Down);
+        }
+        key(&mut gui, KeyCode::Esc);
+        assert_eq!(right_of(&mut gui, 1), if i < 2 { "" } else { "3:20" }, "{class}: a song's length, and no other's");
+        key(&mut gui, KeyCode::Char('h'));
+    }
+
+    // The song playing keeps its mark and its colour, its folder dim.
+    open(&mut gui, 3);
+    open(&mut gui, 1);
+    let (room, buffer) = room_alone(&mut gui, 97, None);
+    let cell = |x: u16| &buffer[(room.x + x, room.y + FIRST + 1)];
+    assert_eq!((cell(0).symbol(), cell(2).fg, cell(2 + 18).fg), ("\u{25b8}", th().ok, th().dim));
+}
+
+/// An artist opened from Search lists his albums by name and year, whose one
+/// is only where it is another's, and his loose songs as his Singles. They
+/// read "Vela — Cassini (1994)" under his own name, and "(untitled album)".
+#[test]
+fn an_artists_albums_say_him_once_and_another_where_it_is_anothers() {
+    let _en = in_locale("en");
+    let mut gui = found(json!({
+        "artists": [{ "name": "Guns N\u{2019} Roses", "album_art_file": null, "filepath": false }],
+        "albums": [], "title": [], "files": [], "lyrics": []
+    }));
+    open(&mut gui, 0);
+    open(&mut gui, 1);
+    let LibraryData::Albums(mut albums) = albums_of(json!([
+        album_row("Illusion", &["GUNS N' ROSES"], Some(1991)), album_row("Split", &["Orbit"], Some(2001)),
+        album_row("Sampler (Live)", &["Orbit", "Vela"], Some(2004)), album_row("Undated", &["Guns N' Roses"], None),
+        album_row("Guest", &["Orbit"], None),
+    ])) else { panic!() };
+    albums.push(loose_songs_of("Guns N\u{2019} Roses"));
+    land_drill(&mut gui, LibraryData::Albums(albums));
+    says(&mut gui, "his albums", 0, &[
+        ("", ".."), ("Illusion", " · 1991"), ("Split", " · Orbit · 2001"), ("Sampler (Live)", " · 2004"), ("Undated", ""), ("Guest", " · Orbit"),
+        ("Singles", ""),
+    ]);
+}
+
+/// An album opened from Search lists its songs as its own page does (the
+/// owner's 2026-12-15 answer): each by its number and title, its artist only
+/// where he is another, its disk where there are two. They read
+/// "Vela - Drift", in the server's order, with no number.
+#[test]
+fn an_album_opened_from_search_reads_as_its_own_page_does() {
+    let _en = in_locale("en");
+    let songs = || songs_of(json!([
+        song_row("One", "Vela", Some(1), Some(1)), song_row("Two", "Orbit", Some(1), Some(2)), song_row("Ten", "VELA", Some(2), Some(10)),
+        song_row("Hidden", "Vela", None, None),
+    ]));
+    let two_disks = [("", ".."), ("One", " 1-1"), ("Two", " 1-2 · Orbit"), ("Ten", "2-10"), ("Hidden", "")];
+    // What stands back is the number before the title and the artist after it.
+    let reads = |gui: &mut Gui, what: &str, rows: &[(&str, &str)]| {
+        for (place, (name, back)) in rows.iter().enumerate() {
+            let (title, aside) = name_and_aside(gui, place as u16);
+            let aside: String = aside.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!((title.trim_start(), aside.as_str()), (*name, back.trim_start()), "{what}, row {place}");
+        }
+    };
+
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    key(&mut gui, KeyCode::Esc);
+    open(&mut gui, 1);
+    open(&mut gui, 1);
+    land_drill(&mut gui, songs());
+    reads(&mut gui, "by its credit", &two_disks);
+    let (room, buffer) = room_alone(&mut gui, 97, None);
+    let drawn = |place: u16| words_in(&buffer, room.x..room.right() - 10, room.y + FIRST + place);
+    assert_eq!([drawn(1), drawn(2), drawn(3), drawn(4)], ["   1-1  One", "   1-2  Two · Orbit", "  2-10  Ten", "        Hidden"]);
+
+    // Its credit not told, by the artist it was opened from; one disk, and no
+    // disk is said.
+    let mut gui = found(hits([1, 0, 0, 0, 0]));
+    open(&mut gui, 0);
+    open(&mut gui, 1);
+    let old = json!([{ "name": "Cassini", "album_art_file": null, "year": 1994 }]);
+    land_drill(&mut gui, albums_of(old));
+    open(&mut gui, 1);
+    land_drill(&mut gui, songs_of(json!([song_row("One", "Artist 00", Some(1), Some(1)), song_row("Two", "Orbit", Some(1), Some(2))])));
+    reads(&mut gui, "by its opener", &[("", ".."), ("One", "1"), ("Two", "2 · Orbit")]);
+    key(&mut gui, KeyCode::Char('h'));
+
+    // His loose songs are many files' and have no order to number.
+    land_drill_again(&mut gui, LibraryData::Albums(vec![loose_songs_of("Artist 00")]));
+    open(&mut gui, 1);
+    land_drill(&mut gui, songs_of(json!([song_row("One", "Artist 00", None, Some(4)), song_row("Two", "Orbit", None, Some(9))])));
+    reads(&mut gui, "his loose songs", &[("", ".."), ("One", ""), ("Two", "· Orbit")]);
+}
+
+/// The artist on screen opened again, and answered with `data`.
+fn land_drill_again(gui: &mut Gui, data: LibraryData) {
+    key(gui, KeyCode::Char('h'));
+    open(gui, 1);
+    land_drill(gui, data);
+}
+
+/// A folder gives way from its head, so the part that tells stays, in every
+/// room from 100 cells to the narrowest (47), and does not move when the
+/// pointer brings the row's verbs: they cover its end at the most, and in a
+/// room that leaves it twelve cells beside them nothing at all. Nothing on
+/// any row reaches the length at its right.
+#[test]
+fn a_folder_is_cut_from_its_head_and_stays_put_under_the_pointer() {
+    let _en = in_locale("en");
+    let width = crate::kit::width;
+    let paths = [
+        ("01.mp3", "music/Vela"),
+        ("02 - Drift.mp3", "music/Electronic/Vela/1994 - Cassini Division (Remastered)"),
+        ("0123456789 a name as long as the room it has.flac", "music/Vela/Cassini"),
+        ("丸の内サディスティック.mp3", "音楽/椎名林檎/無罪モラトリアム"),
+        ("Beyonce\u{301}.mp3", "music/👩\u{200d}👩\u{200d}👧/Cafe\u{301} del Mar"),
+    ];
+    let files: Vec<Value> = paths
+        .iter()
+        .map(|(file, folder)| json!({
+            "name": format!("{folder}/{file}"), "album_art_file": null, "filepath": format!("{folder}/{file}"),
+            "metadata": { "artist": "Vela", "title": "Drift", "duration": 200.0 }
+        }))
+        .collect();
+    let mut gui = found(json!({ "artists": [], "albums": [], "title": [], "files": files, "lyrics": [] }));
+    open(&mut gui, 0);
+    for wide in 47..=100u16 {
+        let (room, rest) = room_alone(&mut gui, wide, None);
+        // The cells the words have, and those the verbs leave them.
+        let (whole, beside) = (usize::from(wide) - 12, usize::from(wide) - 24);
+        for (i, (file, folder)) in paths.iter().enumerate() {
+            let what = format!("{folder}/{file} in {wide} cells");
+            let y = room.y + FIRST + 1 + i as u16;
+            let words = |buffer: &Buffer| words_in(buffer, room.x + 2..room.x + 2 + whole as u16, y);
+            let said = words(&rest);
+            assert!(words_in(&rest, room.x + 2 + whole as u16..room.right() - 7, y).is_empty(), "{what}: clear of the length");
+            let (_, lit) = room_alone(&mut gui, wide, Some(Position { x: room.x + 4, y }));
+            assert!((room.right() - 17..room.right() - 2).any(|x| lit[(x, y)].symbol() == "+"), "{what}: the verbs are up");
+            let under = words_in(&lit, room.x + 2..room.x + 2 + beside as u16, y);
+            if width(&said) <= beside {
+                assert_eq!(under, said, "{what}: it stays put");
+            } else {
+                let kept = under.strip_suffix('…').unwrap_or_else(|| panic!("{what}: cut, not {under:?}"));
+                assert!(said.starts_with(kept), "{what}: {under:?} of {said:?}");
+            }
+            let Some(shown) = said.strip_prefix(&format!("{file} · ")) else {
+                // Not a cell for it after the name.
+                assert!(width(file) + 4 > whole, "{what}: {said:?}");
+                continue;
+            };
+            let room_beside = beside.saturating_sub(width(file) + 3);
+            match shown.strip_prefix('…') {
+                None => assert_eq!(shown, *folder, "{what}"),
+                Some(tail) => {
+                    assert!(folder.ends_with(tail), "{what}: {shown:?}");
+                    assert!(width(folder) > room_beside, "{what}: it fits beside the verbs");
+                    let had = if room_beside >= 12 { room_beside } else { whole - width(file) - 3 };
+                    assert!((had - 1..=had).contains(&width(shown)), "{what}: {shown:?} of {had} cells");
+                }
+            }
+            assert!(room_beside < 12 || under == said, "{what}: nothing covered");
+        }
+    }
+}
+
+/// The class menu calls each class what its chip and its place line call it,
+/// in every language, and counts it at the right, "30+" where the server gives
+/// no more. It said "Filenames" under a chip that says "Files", in English
+/// under Japanese chips, and "30" of who knows how many.
+#[test]
+fn the_class_menu_names_its_classes_as_their_chips_do() {
+    let Some(locale) = in_own_process(&LOCALES) else { return };
+    let counts = [30, 2, 31, 1, 29];
+    let mut gui = landed(counts);
+    key(&mut gui, KeyCode::Esc);
+    for (i, class) in SEARCH_CLASSES.into_iter().enumerate() {
+        let name = class_label(class);
+        assert_eq!(name_and_aside(&mut gui, i as u16), (name.clone(), String::new()), "{locale}");
+        assert_eq!(right_of(&mut gui, i as u16), ["30+", "2", "31", "1", "29"][i], "{locale}: {name}");
+        open(&mut gui, i);
+        let place = row(&mut gui, PLACE);
+        assert!(place.contains(&format!(" \u{25b8} {name}  ")), "{locale}: {place}");
+        key(&mut gui, KeyCode::Char('h'));
     }
 }
 

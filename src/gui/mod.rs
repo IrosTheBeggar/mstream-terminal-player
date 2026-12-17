@@ -2575,11 +2575,35 @@ fn draw_marked_rows(
     pane: List,
     queue_plus: bool,
 ) {
-    draw_worded_rows(frame, ui, playing, rows, marks, list, selected, pane, queue_plus, None);
+    draw_worded_rows(frame, ui, playing, rows, marks, list, selected, pane, queue_plus, Words::Label);
 }
 
-/// [`draw_marked_rows`] whose songs read as `album` says them, on an album's
-/// page; by their labels everywhere else.
+/// What a list's rows say.
+#[derive(Clone, Copy)]
+enum Words<'a> {
+    /// Their labels.
+    Label,
+    /// The songs of an album, as its page says them; any other row its label.
+    Album(&'a albums::SongWords),
+    /// What Search says of each, by the row's place among the rows drawn.
+    Said(&'a [search::RowSaid<'a>]),
+}
+
+/// `name` from (`x`, `y`) in its `style`, and after it " · " and `aside` in
+/// the style of what stands `back`, the two cut as one line in `room` cells.
+/// Cut inside the name, the line is the name's alone.
+fn put_named(frame: &mut Frame, (x, y): (u16, u16), room: usize, (name, style): (&str, Style), (aside, back): (Option<&str>, Style)) {
+    let words = match aside {
+        Some(aside) => format!("{name} · {aside}"),
+        None => name.to_string(),
+    };
+    let shown = bar::clip(&words, room);
+    let name = if shown.starts_with(name) { name } else { &*shown };
+    put(frame, x, y, name, style);
+    put(frame, x + crate::kit::width(name) as u16, y, &shown[name.len()..], back);
+}
+
+/// [`draw_marked_rows`] whose rows say what `words` has for them.
 #[allow(clippy::too_many_arguments)]
 fn draw_worded_rows(
     frame: &mut Frame,
@@ -2591,7 +2615,7 @@ fn draw_worded_rows(
     selected: Option<usize>,
     pane: List,
     queue_plus: bool,
-    album: Option<&albums::SongWords>,
+    words: Words,
 ) {
     let tab = pane.tab().unwrap_or(Tab::Files);
     let row_act = |i: usize| Act::PaneRow(pane, i, RowVerb::Open);
@@ -2608,6 +2632,12 @@ fn draw_worded_rows(
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
         let name_width = list.width as usize - 10;
+        // What the verbs under the pointer leave of it.
+        let beside_verbs = name_width.saturating_sub(12);
+        let said = match words {
+            Words::Said(said) => said.get(row),
+            _ => None,
+        };
         match entry {
             Entry::Track { label, track } => {
                 let is_playing = playing == Some(track.filepath.as_str());
@@ -2623,9 +2653,10 @@ fn draw_worded_rows(
                 } else if let Some(mark) = marks.get(row).copied().flatten() {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
-                let words = |frame: &mut Frame, room: usize| match album {
-                    Some(album) => album.put(frame, (list.x + 2, y), room, track, style, is_sel),
-                    None => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                let put_words = |frame: &mut Frame, room: usize| match (words, said) {
+                    (Words::Album(album), _) => album.put(frame, (list.x + 2, y), room, track, style, is_sel),
+                    (_, Some(said)) => said.put(frame, (list.x + 2, y), room, (name_width, beside_verbs), style, is_sel),
+                    _ => put(frame, list.x + 2, y, &bar::clip(label, room), style),
                 };
                 // A right click opens the row's sheet (track-actions
                 // contract, entry point 1).
@@ -2640,7 +2671,7 @@ fn draw_worded_rows(
                         ("[+]", queue_act(*index), t!("gui.files.queue_tip")),
                         (if legacy_conhost() { "[.]" } else { "[⋯]" }, more_act(*index), t!("gui.act.more_tip")),
                     ];
-                    words(frame, name_width.saturating_sub(12));
+                    put_words(frame, beside_verbs);
                     ui.click(rect, row_act(*index));
                     let mut x = rect.right() - 3;
                     for (glyph, act, tip) in verbs.into_iter().rev() {
@@ -2653,7 +2684,7 @@ fn draw_worded_rows(
                         x = x.saturating_sub(4);
                     }
                 } else {
-                    words(frame, name_width);
+                    put_words(frame, name_width);
                     let time = track.metadata.duration.map(bar::fmt_time).unwrap_or_default();
                     let tstyle = if is_sel { sel() } else { dim() };
                     put(frame, rect.right() - 1 - time.chars().count() as u16, y, &time, tstyle);
@@ -2667,31 +2698,35 @@ fn draw_worded_rows(
                     (false, false) if matches!(other, Entry::Parent) => dim(),
                     (false, false) => Style::default(),
                 };
-                // A drill row's trailing count or year — "Ambient (12)",
-                // "Dummy (1994)" — reads dim (library-rooms contract, clause 2).
-                let label = other.label();
-                let (main, suffix) = match (matches!(other, Entry::Node { .. }), label.rfind(" (")) {
-                    (true, Some(at)) if label.ends_with(')') => (&label[..at], &label[at..]),
-                    _ => (label, ""),
-                };
-                let shown = bar::clip(main, name_width.saturating_sub(suffix.chars().count()));
-                put(frame, list.x + 2, y, &shown, style);
+                if let Some(said) = said {
+                    said.put(frame, (list.x + 2, y), name_width, (name_width, beside_verbs), style, is_sel);
+                } else {
+                    // A drill row's trailing count or year — "Ambient (12)",
+                    // "Dummy (1994)" — reads dim (library-rooms contract, clause 2).
+                    let label = other.label();
+                    let (main, suffix) = match (matches!(other, Entry::Node { .. }), label.rfind(" (")) {
+                        (true, Some(at)) if label.ends_with(')') => (&label[..at], &label[at..]),
+                        _ => (label, ""),
+                    };
+                    let shown = bar::clip(main, name_width.saturating_sub(suffix.chars().count()));
+                    put(frame, list.x + 2, y, &shown, style);
+                    if !suffix.is_empty() {
+                        let sstyle = if is_sel { sel() } else { dim() };
+                        put(frame, list.x + 2 + shown.chars().count() as u16, y, suffix, sstyle);
+                    }
+                }
                 if let (Entry::Dir { .. }, Some(mark)) = (other, marks.get(row).copied().flatten()) {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
-                if !suffix.is_empty() {
-                    let sstyle = if is_sel { sel() } else { dim() };
-                    put(frame, list.x + 2 + shown.chars().count() as u16, y, suffix, sstyle);
-                }
                 // Drill rows carry a dim right-hand column — a hit count,
                 // a closeness — the kit table's detail spot.
-                let detail = match other {
+                let detail = said.and_then(|said| said.detail.as_deref()).or(match other {
                     Entry::Search { detail, .. }
                     | Entry::Discover { detail, .. }
                     | Entry::Setting { detail, .. }
                     | Entry::Sonic { detail, .. } => Some(detail.as_str()),
                     _ => None,
-                };
+                });
                 if let Some(detail) = detail.filter(|d| !d.is_empty()) {
                     let shown = bar::clip(detail, 14);
                     let dstyle = if is_sel { sel() } else { dim() };
