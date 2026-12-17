@@ -291,22 +291,23 @@ impl Line {
     /// room for a letter of it between two marks, the line as it is.
     ///
     /// It starts on a word's first letter, so an ellipsis the server began
-    /// the line with gives way to the mark.
+    /// the line with gives way to the mark. Signs alone may stand before the
+    /// line's first word, a row of notes: they give way for it too, but not
+    /// one sign, whose room the mark would take.
     pub(crate) fn at_the_match(&self, mark: char, fits: impl Fn(&str) -> bool) -> Cow<'_, str> {
         let words = self.words.as_str();
-        let Some(Hit { before: Some(before), word }) = &self.hit else { return words.into() };
+        let Some(Hit { before, word }) = &self.hit else { return words.into() };
         let shows = |head: &str, from: usize, to: usize| fits(&format!("{head}{}", &words[from..])) || fits(&format!("{head}{}{mark}", &words[from..to]));
-        if shows("", 0, word.end) {
+        let gains = words[..word.start].graphemes(true).nth(1).is_some();
+        if !gains || shows("", 0, word.end) {
             return words.into();
         }
         let head = mark.to_string();
         let letter = word.start + words[word.start..].graphemes(true).next().map_or(0, str::len);
-        let from = if shows(&head, *before, word.end) {
-            *before
-        } else if shows(&head, word.start, letter) {
-            word.start
-        } else {
-            return words.into();
+        let from = match before {
+            Some(before) if shows(&head, *before, word.end) => *before,
+            _ if shows(&head, word.start, letter) => word.start,
+            _ => return words.into(),
         };
         format!("{head}{}", &words[from..]).into()
     }

@@ -245,7 +245,9 @@ was, asking the server nothing.
       accent or a turned quote typed for one, Catalan's dot, and the marks of
       no width between two letters. Where the line has none of the words, or
       the row no room for a letter of it, it is cut at its end alone. An
-      ellipsis of the server's at the line's start gives way to the row's.
+      ellipsis of the server's at the line's start gives way to the row's,
+      and so does a run of signs before the line's first word, where that is
+      the word that matched.
 
     Either is cut at its head once, to the room the row's verbs leave, and so
     does not move as the pointer comes; where the name leaves it next to

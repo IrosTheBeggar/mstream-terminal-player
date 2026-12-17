@@ -2357,6 +2357,34 @@ fn a_lyrics_line_starts_on_no_letters_out_of_a_word() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A match that is the first word of its line shows, however many signs
+/// stand before it: a song's text may open with a row of notes, and the server
+/// keeps them. One sign alone takes no more than the ellipsis would, and a
+/// word the line starts with has nothing to give way, so both stand as they
+/// are. Guards the line that was notes and an ellipsis, and never said why
+/// the song was there.
+#[test]
+fn a_lyrics_line_shows_its_first_word_behind_a_run_of_signs() {
+    let _en = in_locale("en");
+    let notes = format!("{} Lighthouse turned and turned", ["\u{266a}"; 14].join(" "));
+    let mut wrong = Vec::new();
+    for (name, line, hover, wants) in [
+        ("Vigil", notes.as_str(), false, "\u{2026}Lighthouse turned and tur\u{2026}"),
+        ("Vigil", &notes, true, "\u{2026}Lighthouse tu\u{2026}"),
+        // Twelve cells, then eleven: the word between two ellipses, and not.
+        ("The Cassini Division", "\u{266a} Lighthouse turned", false, "\u{2026}Lighthouse\u{2026}"),
+        ("The Cassini Divisions", "\"Lighthouse turned", false, "\"Lighthous\u{2026}"),
+        ("The Cassini Divisions", "\u{2026}Lighthouse turned", false, "\u{2026}Lighthous\u{2026}"),
+        ("The Cassini Divisions A", "Lighthouse turned", false, "Lighthou\u{2026}"),
+    ] {
+        let said = line_said("lighthouse", name, line, hover);
+        if said != wants {
+            wrong.push(format!("{said:?} for {wants:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// A name of `n` letters and spaces, told from any other length's.
 pub(super) fn grown(n: usize) -> String {
     let words = "Harbour Lamps And The Long Way Round Them All At Night";
