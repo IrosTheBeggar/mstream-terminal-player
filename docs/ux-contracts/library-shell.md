@@ -145,8 +145,10 @@ to every room and the list about to play stay where they are.
    - **Under the quit's gate** (mp3-player-screen.md clause 57), which lays
      no catcher over the window, the frame lights and a left press works
      it.
-   - **The keys** never ask where the pointer is: they are the queue's
-     while it holds them (track-actions.md clause 19), else the room's.
+   - **The keys** never ask where the pointer is: they are those of the
+     field being typed in, a room's filter or Search's box (search-room.md
+     clause 2), else the queue's while it holds them (track-actions.md
+     clause 19), else the room's.
 
 ### Drawn by egui in the window
 
@@ -1293,8 +1295,9 @@ the other contracts are the chrome plan's.
      own words are cut, and a long run of moods: a room's name, `mood`, the
      count, "Genres" and the switch's words stand whole in every language at
      the opening size (clauses 30 and 31). With none, the line that says no
-     server is saved is cut in the app's own words, there and in Files, and
-     so is the offline line where the server's name is long (clause 16).
+     server is saved is cut in the app's own words, there, in Files, in the
+     Albums room and in Search, and so is the offline line where the
+     server's name is long (clause 16).
    - On the Albums room's wall the count is the one of the app's own words
      that is cut, where five figures, a pager of three digits a side or a
      long language leave it no room before `mood` with the queue open at

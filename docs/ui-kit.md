@@ -421,13 +421,15 @@ room's single-key actions keep working around it. (A logged exception:
 Add from YouTube's room and Files window open with their link field
 holding the keys — a paste is the way in — and give them back once a song
 is found or on Esc; add-from-youtube clauses 11 and 31 and its 2026-11-03
-log. Its sheets are the model for a text input in a modal: the bordered
-card, ACCENT with the caret while it has the keys, its label DIM over
-it — clauses 16 and 53. Add torrent's link box is the same card but
-keeps the rule: the room opens with the hand stowed, and a paste is
-taken whole wherever the hand is — add-torrent clause 6; its Metadata
-and Destination sheets and its typed picker wear the card too, clause
-16.)
+log. Another: Search's box opens by itself where a search is the next thing
+to do, nothing searched on the session yet or the last search failed;
+search-room clause 1, 2026-12-17. Add from YouTube's sheets are the model
+for a text input in a modal: the bordered card, ACCENT with the caret while
+it has the keys, its label DIM over it — clauses 16 and 53. Add torrent's
+link box is the same card but keeps the rule: the room opens with the hand
+stowed, and a paste is taken whole wherever the hand is — add-torrent clause
+6; its Metadata and Destination sheets and its typed picker wear the card
+too, clause 16.)
 **The caret blinks in the GUI player** (2026-09-23): the `Surface` keeps a
 blink clock — `caret_touch()` on every key and click, `caret()` answers
 the phase as a field draws (half a second on, half off, `CARET_BLINK`,
@@ -745,7 +747,7 @@ Files' cursor is seated lit and held on the row an add made or the song
 Show in folder went to, clauses 34 and 42.) **The row verbs want the
 cursor up**: Enter, `a`, `N`, `P`, `d`, `<` `>`, `e`, `x` do nothing while
 it is stowed (`m` falls to the playing track), so no key ever acts on a
-row nobody can see. Nor does a drill or a climb leave a held cursor off
+row that is not lit. Nor does a drill or a climb leave a held cursor off
 screen: in Files, back by `◂`, h or Backspace brings the row it came
 through into view, and Enter into a folder the held cursor, as the
 library rooms' Back does (2026-12-08; before, both kept the old scroll,
@@ -756,7 +758,9 @@ row a room hides: in Search a class switched off hands it to the next that
 shows, and the walking keys, PageUp and PageDown among them now, go by the
 rows on screen (docs/ux-contracts/search-room.md clause 15). Opening
 Search's box stows the cursor, for the box takes its keys: nothing is lit
-that no key works.
+that no key works. The wheel and the thumb move the list and not the
+cursor, so they can take a held row out of view, and the row verbs act on it
+there still; the next walking key moves the cursor and brings it into view.
 Keyboard-selected row: bg ACCENT fg ON-ACCENT; hover only brightens. The
 tips line, when it is on, names how to pick the cursor up while it is
 stowed and the row verbs only once it is up. `ListView { scroll, reveal,

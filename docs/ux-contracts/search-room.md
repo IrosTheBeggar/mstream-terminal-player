@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Design of record** | The GUI's own: a search whose hits stand behind a menu of classes, with a chip to each class, has no record elsewhere in the family. The room since `888754e5` (2026-08-28), extracted here as it stands at `697a00e1` (2026-12-17): `src/gui/search.rs`, and the search itself in the shared App (`src/tui/app.rs`). The phone's whole-server search (`mstream_music` @ `0aafecf8`, `lib/widgets/browser_toolbar.dart`, `lib/screens/browser.dart`, `lib/singletons/api.dart`) and the webapp's search panel (`mStream` @ `17fc5fe7`, `webapp/alpha/m.js`) are named where this room parts from them. Its egui face (clauses 31–37) is the "Library Screen in egui" canvas (2026-11-30): its Search board, the class menu's count on its Rows board and Main.dc.html's ROWS pattern, with the owner's answers of 2026-12-16; `src/gui/search/egui_view.rs`, hosted by `src/gui/middle.rs`. |
-| **Server API** | `POST /api/v1/db/search {search}` → `{artists, albums, title, files, lyrics}`, read at mStream `17fc5fe7`. `search` is 512 UTF-16 units at the most. Each class holds **30 rows at the most**, and nothing in the answer says that there were more. An artist has his `name`; an album its `name`, `album_artist` (null where its rows disagree) and `year`; a song its `name`, `filepath` and `metadata`, and a lyrics hit a `snippet` besides, the line that matched, or null. The route takes `noArtists`, `noAlbums`, `noTitles`, `noFiles` and `noLyrics`, which this player does not send. It is on the federation allowlist, so a peer is searched too. An artist and an album are opened by `db/artists-albums` and `db/album-songs` (library-rooms.md). |
+| **Server API** | `POST /api/v1/db/search {search}` → `{artists, albums, title, files, lyrics}`, read at mStream `17fc5fe7`. `search` is 512 UTF-16 units at the most. Each class holds **30 rows at the most**, and nothing in the answer says that there were more. An artist has his `name`; an album its `name`, `album_artist` (null where its rows disagree or name none) and `year`; a song its `name`, `filepath` and `metadata`, and a lyrics hit a `snippet` besides, the line that matched, or null. The route takes `noArtists`, `noAlbums`, `noTitles`, `noFiles` and `noLyrics`, which this player does not send. It is on the federation allowlist, so a peer is searched too. An artist and an album are opened by `db/artists-albums` and `db/album-songs` (library-rooms.md). |
 | **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. The rows, their verbs and their sheet are every list's (track-actions.md); the album's page is library-rooms.md clauses 2 and 8; the order a line gives way in is discovery-page.md clause 155's; the frame round the room is library-shell.md's. |
 | **Status** | Extracted 2026-12-17, once the room's faults were mended in both faces and its egui face was built. In the desktop window egui draws it on the session's own server, wherever its drill stands; on a peer's the cells still do. |
 
@@ -18,7 +18,8 @@ it has nothing to show for, it says which kind of nothing that is.
 ## Entry points
 
 1. **The nav's Search row**, the second, and `7`.
-2. **`/`**, from every room of the Library, opens the box too.
+2. **`/`**, from every room of the Library where no field is taking the
+   keys. It opens the box too, while a session is up.
 3. A session that comes up with the room on screen (clause 1).
 
 ## States & flows
@@ -33,11 +34,12 @@ was, asking the server nothing.
 
 - **What lasts**: the search, its drill, its rows and which chips are on
   stand while another room or screen is up, and while the session is lost
-  and the same server comes back.
+  and the same server comes back, by Try again or by the sign-in (clause
+  12). The chips stand over a switch of server too.
 - **What goes**: the next search takes the last one's rows, count and drill
-  at once (clause 8). Another server takes the search whole, its words with
-  it, and shuts the box. The chips are on when the player starts, and are
-  not saved.
+  at once (clause 8). A switch of server takes the search whole, its words
+  with it, and shuts the box. The chips are all on when the player starts,
+  and are not saved.
 
 ## Behavior contract
 
@@ -47,13 +49,17 @@ was, asking the server nothing.
    is the next thing to do: as the room comes up, as its nav row is pressed
    again, and as a session comes up under it, while nothing has been
    searched on that session or the last search failed. Over a search that is
-   out or has landed it stays as it was. It opens only with a session up,
-   with the words it had, the caret after them. Opening it puts both of the
-   room's hands down (clause 14), for it takes their keys.
-2. **While it is open every key is the box's**, ahead of the queue panel's
-   and of an armed pick's: `q`, the digits, `C`, Space are letters in it. A
-   letter goes after the last one, and Backspace takes the last away. The
-   arrows, Tab, Home, End and the rest do nothing.
+   out or has landed it stays as it was, and a search that fails with the
+   room on screen opens nothing. It opens only with a session up, with the
+   words it had, the caret after them. Opening it puts both of the room's
+   hands down (clause 14), for it takes their keys.
+2. **While it is open every key but Ctrl+C, which quits, is the box's**,
+   ahead of the queue panel's and of an armed pick's: `q`, the digits, `C`,
+   Space are letters in it. A letter goes after the last one, and Backspace
+   takes the last away. The arrows, Tab, Home, End and the rest do nothing.
+   - **A paste in the desktop window** is typed after the last letter: its
+     first line alone, a tab as a space, 4096 characters at the most. It
+     brings no Enter, so it asks nothing.
 3. **Enter searches** the words in it, with no space kept at either end,
    cut to the 512 UTF-16 units a server takes and never inside a character;
    the box then says the words as they were asked. The keys go to the list,
@@ -63,7 +69,7 @@ was, asking the server nothing.
      box and waits on.
    - **A search that landed or failed** is asked again by its own words.
    - **With nothing but spaces** Enter is Esc, and lights none of the rows
-     under it.
+     under it (while a search is out it does: the log, Left as they are).
 4. **Esc shuts it and puts back the words last searched**, so that the box
    at rest names the rows under it. Where nothing was searched, what was
    typed stays. The hands stay down.
@@ -80,9 +86,10 @@ was, asking the server nothing.
    menu it keeps its caret: any key but Esc closes that menu and goes on
    into the box (multi-server.md clause 12).
 7. **An armed pick under an open prompt**, the box's or a room's filter:
-   Esc ends the prompt and the next Esc lets the pick go. The banner's
-   `[X]`, and the MP3 Player tab as it opens, let the pick go at once, the
-   prompt with it. No pick goes home while it still stands.
+   Esc ends the prompt and the next Esc lets the pick go. Over a filter kept
+   by Enter the first Esc clears the filter. The banner's `[X]`, and the MP3
+   Player tab as it opens, let the pick go at once, an open prompt with it.
+   No pick goes home while it still stands.
 
 ### One search
 
@@ -94,7 +101,7 @@ was, asking the server nothing.
 9. **Only the search waited for is heard**, and once. An answer to other
    words, to words of the server before, or a second answer to the same
    words fills nothing, and leaves the class that was opened meanwhile
-   open.
+   open. One that comes after its words were called failed still lands.
 10. **A failure is the search's own.** The room says it failed (clause 11),
     the note line says why, and no other room's wait ends with it; nor does
     another room's failure end this one's. A search whose thread is lost
@@ -117,11 +124,14 @@ was, asking the server nothing.
 
     An artist or an album that came and holds nothing keeps its `..`, with
     "(nothing here)", dim, on the row under it where the room holds two.
-    The note line says "searching for “moon”…" while a search is out.
+    As a search goes out the note line says "searching for “moon”…", until
+    the next note.
 12. **With no session** there is no box, no chip and no row, whatever was
     left: the room says what every room says then (multi-server.md clause
-    13). The same server back, the rows are as they were left. Another
-    server comes up with nothing searched and the box open.
+    13). The same server back, by Try again or by the sign-in, the rows are
+    as they were left. Another server comes up with nothing searched and the
+    box open, and so does the same one where it was chosen afresh, in the
+    server menu or the Servers room: that is a switch.
 
 ### The chips and the two hands
 
@@ -147,8 +157,10 @@ was, asking the server nothing.
     under it hands it to the next that shows, else to the one before; with
     every class off there is none, and the first to come back takes it. ↑ ↓
     and the page keys step over what is hidden. Enter, and a step back by
-    key or by press, bring the cursor's row into view, so that no key acts
-    on a row nobody sees, while a session is up (the log, Left as they are).
+    key or by press, leave the cursor's row in view. The wheel and the thumb
+    move no cursor, so they may take a held row out of view, and Enter, `a`,
+    `N`, `P`, `m` and `c` act on it there still, as in Files (the log, Left
+    as they are).
 
 ### The place line
 
@@ -162,8 +174,10 @@ was, asking the server nothing.
       his class "◂ Artists ▸ Vela"; inside an album "◂ Vela ▸ Cassini · 2019",
       or "◂ Albums ▸ Cassini — Vela · 2019". An album's credit and year are
       as on its page (discovery-page.md clause 156): the credit is not said
-      while the way back says it, and where the rows disagree on one it
-      names them all. An artist's loose songs are Singles, with neither.
+      while the way back says it. Where the rows disagree on one, an album
+      opened from an artist's list names them all, and one opened from the
+      Albums class names nobody, for its hit does not say who they are. An
+      artist's loose songs are Singles, with neither.
 17. **The way back is one step out, as `h` is**, and it always stands inside
     a drill: while what was opened is on its way, and after it failed. Its
     chevron and its word are one button; the pointer and the rest of the line
@@ -175,7 +189,8 @@ was, asking the server nothing.
     matches". An older server's larger class is counted as it is, and so are
     an artist's albums and an album's songs, which come whole. The words
     take the language's plural, a count with a plus its form for many.
-    What is on its way, or did not come, has no count.
+    What is on its way, or did not come, has no count; what came and holds
+    nothing has "0 items".
 19. **Short of room the line gives way** in the order of an album's page
     (discovery-page.md clause 155), by one ladder for both faces: the count
     goes; the year; the way back shrinks to its chevron, the pointer going
@@ -194,9 +209,10 @@ was, asking the server nothing.
     `..`.
     - **An artist**: his name.
     - **An album**: its name, its artist and its year, "Cassini · Vela ·
-      2019", or the one of the two that is known; where its rows disagree on
-      an artist, the year alone.
-    - **A title**: "artist - title", as in every list.
+      2019", or the one of the two that is known, and its name alone where
+      neither is; where its rows disagree on an artist, the year alone.
+    - **A title**: "artist - title", as in every list: the title alone where
+      no artist is known, and the file's name where no title is.
     - **A file**: its name, then its folder from the library down.
     - **A lyrics hit**: "artist - title", then the line that matched, its
       breaks and runs of space made one space each; nothing where the server
@@ -227,15 +243,22 @@ was, asking the server nothing.
     again; a server that refuses it takes it back there too.
 27. **A pick over the room**: its banner stands over it and the rows are one
     fewer. Songs show no verbs, a press or Enter on one answers the pick, and
-    the drill goes on as before.
+    the drill goes on as before. A right press still opens a song's sheet,
+    and `a`, `N` and `P` still work.
 28. **On a peer's server** the room is the cells', and searches the peer. A
     song wears its copy's mark in its lead (discovery-page.md clauses 161
-    and 162), asked for by the words searched, whatever is being typed; `c`
-    on a held song opens Keep a copy, and stowed it does nothing.
+    and 162), asked for by the words searched, whatever is being typed, with
+    the mark's words as its tooltip; `c` on a held song opens Keep a copy,
+    and stowed it does nothing. `C` opens the Copies list while your own
+    server's gate is open, with your own server up as with a peer's
+    (discovery-page.md clause 158).
 29. **The tips line**, with key hints on, is the box's while it takes the
     keys, whatever the queue panel holds and whatever pick is armed: "type ·
-    Enter search · Esc cancel". Else it names the rows' keys while their
-    cursor is up, and how to bring it up while it is not. The box's tooltip
+    Enter search · Esc cancel". Else a layer's come first, then the queue
+    panel's while it has the keys, then an armed pick's. Else it names the
+    rows' keys while their cursor is up, and how to bring it up while it is
+    not, with Keep a copy's `c` where it would keep the held song, and `C`
+    while a copy moves or one failed, where there is room. The box's tooltip
     says what a press on it does, with `/` while key hints are on, and only
     while it is shut. The chips, the way back and a row's words have none.
 
@@ -313,9 +336,10 @@ was, asking the server nothing.
     name is dim in the regular however the row stands, and starts where the
     name ends lit or at rest, so it does not move. A class's count is at its
     row's right, dim in the monospace, where a length stands, and the name
-    runs to 8 points before it. An album's songs have their numbers' column
-    (library-shell.md clause 41). A folder wants 96 points beside the verbs
-    (clause 23).
+    runs to 8 points before it. An artist or an album has nothing there, so
+    its words run to 8 points before the row's end. An album's songs have
+    their numbers' column (library-shell.md clause 41). A folder wants 96
+    points beside the verbs (clause 23).
 36. **With no row** the words of clause 11 stand on the first row's line,
     the waits behind the kit's searching shape. With no session "Search"
     stands alone, dim, where Files has its name, over what Files says then
@@ -371,12 +395,15 @@ search ("Filenames", "20 matches") are English too, and its own.
 
 ## Translation notes
 
-- **The App** holds the search for every shell, so clauses 3, 4, 8–10 and
-  26 hold in the terminal player and in the browser build too:
-  `search_phase` and `searched` (the words the rows answer), `end_query_edit`,
-  and `Event::SearchFailed`, which names its search where `Event::Error`
-  names no ask. A search's job on a thread answers for itself if it is
-  dropped (`OwedSearch`, `src/tui/worker.rs`).
+- **The App** holds the search for every shell, so what clauses 3, 4, 8–10
+  and 26 say of the words, the rows, the asks and the answers holds in the
+  terminal player and in the browser build too; the two hands, the place
+  line and the words of clause 11 are this room's. `search_phase` and
+  `searched` (the words the rows answer), `end_query_edit`, and
+  `Event::SearchFailed`, which names its search where `Event::Error` names
+  no ask. A search's job on a thread answers for itself if it is dropped
+  (`OwedSearch`, `src/tui/worker.rs`); the browser build has no threads, and
+  no such answer.
 - **Both faces** read one answer to each question, in `src/gui/search.rs`:
   `shown` (the rows on show, by their places in the pane), `settle` and
   `window` (the cursor on one, and the rows on view), `place_line`,
@@ -507,7 +534,16 @@ search ("Filenames", "20 matches") are English too, and its own.
     Sans and Noto Sans besides the system's own, and passed in each.
   - **Left as they are**, in both faces:
     - what is out of scope above;
-    - Ctrl and a letter types the letter into the box, as into a filter;
+    - Ctrl and a letter types the letter into the box, as into a filter, but
+      for Ctrl+C and the window's copy and paste;
+    - a held row that the wheel or the thumb took out of view is still the
+      one that Enter, `a`, `N`, `P`, `m` and `c` act on, as in every list
+      (docs/ui-kit.md, List cursor);
+    - the current server chosen afresh while its session is down is a switch,
+      and takes the search that Try again would have kept;
+    - on a peer reached directly, its guest token running out ends a search
+      that is out, as an expired sign-in does, though the session stays and
+      the token is renewed: the room says it failed, and nothing asks again;
     - a blank Enter over a search still out leaves the cursor up for its
       hits, though it asked nothing;
     - a server switched from another screen leaves the box shut behind it:

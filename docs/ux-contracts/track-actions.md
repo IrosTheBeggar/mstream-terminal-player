@@ -239,7 +239,11 @@ drags it; `clear` empties the queue and ends playback.
     playing track's sheet). `C` clears either way. A click in a browse
     room, or Esc, hands the keys back and stows the cursor. The footer
     names how to pick the cursor up while the panel has the keys and the
-    cursor is stowed, and these keys once it is up.
+    cursor is stowed, and these keys once it is up. While a room's filter
+    or Search's box is being typed in, every key is that field's first: `C`
+    is a letter, and Esc ends the typing. Enter on words in Search's box
+    hands the keys to its list *(2026-12-17; search-room.md clauses 2 and
+    3)*.
 20. **Clear**: the header's `clear` empties the queue and ends playback —
     the DJ, armed, stays armed and opens the next queue (auto-dj clause
     12) — no confirmation (the record has none; the verb is a small dim
@@ -370,7 +374,7 @@ these clauses serve.
 | Record | Here |
 |---|---|
 | Long-press → bottom sheet | `[⋯]` as the fourth hover verb, `m`, and a right click; a kit modal (the torrent chooser's shape) with the header block, the badge row, and one row per action; Esc or a click outside closes |
-| The rating badge + dialog | The badge row's `★★★½☆` with clicks on the stars, `←`/`→`/`0`; the App's `rate_track(origin, filepath, rating)` writes through `client_for(reach)` and patches every copy of the track (the queue's rows, the panes' rows, the playing track); `Event::Rated { origin, filepath, rating, ok }` reverts on `!ok` when no newer rating is pending |
+| The rating badge + dialog | The badge row's `★★★½☆` with clicks on the stars, `←`/`→`/`0`; the App's `rate_track(origin, filepath, rating)` writes through `client_for(reach)` and patches every copy of the track (the queue's rows, the panes' rows, Search's hits, the playing track, the sheet's block); `Event::Rated { origin, filepath, rating, ok }` reverts on `!ok` when no newer rating is pending |
 | The playlist picker sheet + name dialog | A kit modal list from `ApiCmd::Playlists { reach }`; New playlist turns it into its own name field and Create (the picker's `naming`), not the playlists room's dialog; `ApiCmd::AddToPlaylist { reach, playlist, song }` → `Event::AddedToPlaylist { playlist, ok, why }`; the playlists room refreshes on a created name |
 | The desktop window | The sheet and its layers drawn by egui from the views the cells draw from (`actions::view`, `keep::links_view`): `actions::egui_view` (the sheet, the lead form, the picker, Song Info) and `actions::egui_view::links` (Open elsewhere's list), from `actions::sheet_slot` in the cells' draw order (library-shell.md's translation notes) |
 | Song Info screen | A kit modal of label–value rows from the track's block, refreshed by `ApiCmd::TrackInfo { reach, filepath }` |

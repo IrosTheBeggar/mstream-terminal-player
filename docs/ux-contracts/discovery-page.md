@@ -4687,4 +4687,5 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   over them nothing was asked, every mark went, and all were looked up again
   when the typing ended. They are asked for by the words the hits answer,
   the box open or not, and stand. Search's line under its chips names an
-  album opened there as its page does, and gives way in clause 155's order.
+  album opened there in its page's words, by what the hit or the listing
+  said, and gives way in clause 155's order.

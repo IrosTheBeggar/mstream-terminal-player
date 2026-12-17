@@ -313,8 +313,9 @@ drawing, the keys, and the three verbs composed from public App pieces
     the queue's keys, `C` clear among them, over a field that took `C` as a
     letter. Over a wall of albums it leaves its last part out, for there the
     arrows move no card.
-  - **`/` leaves a room as the nav does** (clause 24), its filter let go
-    with its prompt.
+  - **`/` leaves a room as the nav does** (clause 24): a filter kept by
+    Enter is let go, where it stood on in the room behind. While the filter
+    is being typed `/` is a letter of it.
   - **A pick let go over an open filter takes that room's filter with it**,
     as Esc in it does. One armed by "Let me choose" took Files' instead, and
     left the room narrowed with no prompt to say so.
