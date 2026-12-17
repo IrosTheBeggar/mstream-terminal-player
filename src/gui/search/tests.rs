@@ -206,10 +206,13 @@ impl Pick {
 
 // ── Who holds the keys ──────────────────────────────────────────────────────
 
+/// A way out of a room, named for what an assertion says.
+type Door = (String, Box<dyn Fn(&mut Gui)>);
+
 /// Every way out of Search that can leave its box as it stood: a nav row by
 /// itself, and what changes the room without one.
-fn doors() -> Vec<(String, Box<dyn Fn(&mut Gui)>)> {
-    let mut doors: Vec<(String, Box<dyn Fn(&mut Gui)>)> = vec![
+fn doors() -> Vec<Door> {
+    let mut doors: Vec<Door> = vec![
         ("the nav's row".into(), Box::new(|_| {})),
         ("another tab, and the nav's row".into(), Box::new(|gui| {
             gui.act(Act::Screen(Screen::NowPlaying));
@@ -333,9 +336,12 @@ fn every_letter_typed_in_the_box_is_text_with_the_queue_holding_the_focus() {
     assert_eq!(gui.app.queue.state.selected(), Some(0), "and not the queue");
 }
 
+/// Something done to the GUI, beside what names it.
+type Step = fn(&mut Gui);
+
 /// What a pick can be let go over: Search's box and a room's filter, each in
 /// its room.
-const PROMPTS: [(&str, usize, fn(&mut Gui)); 2] = [
+const PROMPTS: [(&str, usize, Step); 2] = [
     ("Search's box", SEARCH_NAV, |gui| {
         gui.act(Act::Nav(SEARCH_NAV));
         type_search(gui, "au");
@@ -430,6 +436,27 @@ fn esc_ends_the_prompt_and_the_next_esc_lets_every_pick_go() {
     }
 }
 
+/// Esc never sends a pick home while it still stands: over Sonic Path's name
+/// for a saved path, which is asked after the pick's own Esc, it shuts the
+/// name alone and no room changes. Discover's and Peer recs' went home armed
+/// there, behind a room that looked done with them.
+#[test]
+fn esc_over_the_sonic_rooms_name_leaves_a_pick_standing_where_it_is() {
+    let _en = in_locale("en");
+    for pick in PICKS.iter().filter(|pick| pick.home != Some(SONIC_NAV)) {
+        let mut gui = stage();
+        pick.armed(&mut gui);
+        gui.act(Act::Nav(SONIC_NAV));
+        gui.app.sonic_playlist_name = Some("Night".into());
+        key(&mut gui, KeyCode::Esc);
+        assert_eq!(gui.app.sonic_playlist_name, None, "{}: the name is shut", pick.name);
+        assert!((pick.stands)(&gui), "{}: the pick stands", pick.name);
+        assert_eq!(gui.active, SONIC_NAV, "{}: and nothing went home", pick.name);
+        key(&mut gui, KeyCode::Esc);
+        went_home(&gui, pick, SONIC_NAV, pick.name);
+    }
+}
+
 /// The MP3 Player tab lets an armed pick go as it opens, as the `[X]` does:
 /// on that tab Enter and Esc start and leave a write. With a prompt open its
 /// one Cancel went to the prompt, and the pick stood under the tab.
@@ -515,8 +542,7 @@ fn a_chip_the_wheel_the_thumb_and_the_queue_leave_the_box_open() {
 #[test]
 fn the_box_opens_by_itself_where_a_search_is_next_and_nowhere_else() {
     let _en = in_locale("en");
-    type Stand = fn(&mut Gui);
-    let phases: [(SearchPhase, Stand, bool); 4] = [
+    let phases: [(SearchPhase, Step, bool); 4] = [
         (SearchPhase::Never, |_| {}, true),
         (SearchPhase::Out, |gui| {
             type_search(gui, "moon");
@@ -534,7 +560,7 @@ fn the_box_opens_by_itself_where_a_search_is_next_and_nowhere_else() {
             land(gui, "moon", hits([2, 0, 3, 0, 0]));
         }, false),
     ];
-    let ways: [(&str, fn(&mut Gui)); 3] = [
+    let ways: [(&str, Step); 3] = [
         ("from another room", |gui| {
             gui.act(Act::Nav(FILES_NAV));
             gui.act(Act::Nav(SEARCH_NAV));
@@ -654,6 +680,24 @@ fn opening_the_box_stows_the_rows_cursor() {
         key(&mut gui, KeyCode::Esc);
         assert!(!gui.app.editing_query && !gui.search_view.held);
     }
+}
+
+/// The card's tooltip says what a press on it does, so it stands while the
+/// box is shut and goes while it takes the keys, where a press does nothing
+/// and the tooltip lay over the list under the words being typed.
+#[test]
+fn the_cards_tooltip_keeps_away_while_the_box_takes_the_keys() {
+    let _en = in_locale("en");
+    let tipped = |gui: &mut Gui| {
+        buffer(gui);
+        gui.ui.tips.iter().any(|(_, words)| words.starts_with("Edit the search"))
+    };
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    assert!(tipped(&mut gui));
+    key(&mut gui, KeyCode::Char('/'));
+    assert!(!tipped(&mut gui));
+    key(&mut gui, KeyCode::Esc);
+    assert!(tipped(&mut gui));
 }
 
 // ── The tips line ───────────────────────────────────────────────────────────
@@ -1015,8 +1059,7 @@ fn a_press_on_a_chip_the_box_and_leaving_the_room_stow_the_chips_hand() {
         then[pressed] = HeldOff;
         assert_eq!(looks(&mut gui), then, "which comes up where the press was");
     }
-    type Way = (&'static str, fn(&mut Gui));
-    let ways: [Way; 4] = [
+    let ways: [(&str, Step); 4] = [
         ("the / key", |gui| key(gui, KeyCode::Char('/'))),
         ("the card", |gui| {
             gui.act(Act::EditQuery);

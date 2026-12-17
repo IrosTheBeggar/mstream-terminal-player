@@ -288,7 +288,11 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         put(frame, inner.x + 1, inner.y, &bar::clip(&gui.app.query, field), Style::default());
     }
     gui.ui.click(card, Act::EditQuery);
-    gui.ui.tip_keyed(card, t!("gui.search.edit_tip").to_string());
+    // What a press does, until it has: over the words being typed, the
+    // tooltip is in their way.
+    if !editing {
+        gui.ui.tip_keyed(card, t!("gui.search.edit_tip").to_string());
+    }
 
     // The class chips: toggle words wearing their state (the bar's toggle
     // grammar), two cells apart, and one where the row would outgrow the
