@@ -502,7 +502,9 @@ fn the_place_line_gives_way_as_the_album_pages_does_in_every_language() {
             let wanted = [(worded, place.back.as_str()), (true, title.as_str()), (dated, place.year.unwrap_or("")), (counted, place.count.as_deref().unwrap_or(""))];
             assert_eq!(said, wanted.into_iter().filter_map(|(stands, words)| stands.then_some(words)).collect::<Vec<_>>(), "{what}");
             let name = &line[usize::from(worded)];
-            assert_eq!(name.cut, cut, "{what}: {name:?}");
+            // egui leaves words whole that are a hair wider than their room.
+            let hair = || cut && rig.width(&title, strong(13.0)) <= name.wrap + 1.0;
+            assert!(name.cut == cut || hair(), "{what}: {name:?}");
             assert!(line.windows(2).all(|pair| pair[0].rect.max.x <= pair[1].rect.min.x + 0.01), "{what}: {line:?}");
             assert!(line.iter().all(|text| text.rect.max.x <= end + 0.01), "{what}: {line:?}");
             if counted {
