@@ -2234,10 +2234,11 @@ fn a_folder_is_cut_from_its_head_and_stays_put_under_the_pointer() {
 /// before it, or from the word itself, behind an ellipsis. What was searched
 /// is compared as the server's index compares it: by the start of a word,
 /// without case or accents, its quotes and hyphens no letters, and `-word` a
-/// word to leave out. The line starts where it does at rest under the
-/// pointer, whose verbs cover its end. Three of five hits for "lighthouse"
-/// never said the word at the window's opening size, so the line did not say
-/// why the song was there.
+/// word to leave out. Of several words the longest leads: "keep a lighthouse"
+/// showed the "Keep" a line began with, and never the lighthouse. The line
+/// starts where it does at rest under the pointer, whose verbs cover its end.
+/// Three of five hits for "lighthouse" never said the word at the window's
+/// opening size, so the line did not say why the song was there.
 #[test]
 fn a_lyrics_line_shows_the_word_that_matched() {
     let _en = in_locale("en");
@@ -2258,8 +2259,11 @@ fn a_lyrics_line_shows_the_word_that_matched() {
             "\u{b4f1}\u{b300}", "\u{bc24}\u{bc14}\u{b2e4} \u{c704}\u{c5d0} \u{d63c}\u{c790} \u{c11c} \u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{bcf4}\u{c558}\u{b124} \u{adf8}\u{b0a0}",
             "\u{2026}\u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{bcf4}\u{c558}\u{b124} \u{adf8}\u{b0a0}", "\u{2026}\u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{2026}",
         ),
-        // The first of the line's words that either of two begins.
-        ("window boats", KEEP, "\u{2026}late boats, keep a lighth\u{2026}", "\u{2026}late boats, k\u{2026}"),
+        // The longest of the words searched is the one shown, wherever the
+        // short ones stand, and of two as long the line's first.
+        ("window boats", KEEP, "\u{2026}your window", "\u{2026}your window"),
+        ("keep a lighthouse", KEEP, "\u{2026}a lighthouse in your wind\u{2026}", "\u{2026}a lighthouse \u{2026}"),
+        ("late lamp", KEEP, "Keep a lamp on for the lat\u{2026}", "Keep a lamp on\u{2026}"),
         // Not "told" nor "them", for the end of "don't".
         ("don't", "I told them all and they said don't go near", "\u{2026}said don't go near", "\u{2026}said don't go\u{2026}"),
     ];

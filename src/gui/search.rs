@@ -9,6 +9,7 @@
 //! no row is ([`no_rows`]).
 
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::ops::Range;
 
 use ratatui::Frame;
@@ -269,7 +270,7 @@ pub(crate) struct Line {
     hit: Option<Hit>,
 }
 
-/// The first word of a line that a word searched begins, in the line's bytes.
+/// The word of a line that says why it matched ([`hit`]), in the line's bytes.
 struct Hit {
     /// Where the word before it starts; none before the line's first.
     before: Option<usize>,
@@ -328,17 +329,21 @@ fn terms(query: &str) -> Vec<Vec<String>> {
 /// apart or together, as Persian writes, and the soft hyphen.
 const JOINS: [&str; 9] = ["'", "\u{2019}", "\u{2018}", "`", "\u{b4}", "\u{b7}", "\u{200c}", "\u{200d}", "\u{ad}"];
 
-/// The first word of `line` that one of `terms` begins. One of [`JOINS`] joins
-/// what the index parts, "l'été" being one word to a reader: the word starts
-/// and ends where that one does.
+/// The word of `line` that the longest of `terms` to be found there begins,
+/// the first such: a line matched by several words says the most by that one,
+/// where "a" or "the" stands in any. One of [`JOINS`] joins what the index
+/// parts, "l'été" being one word to a reader: the word starts and ends where
+/// that one does.
 fn hit(line: &str, terms: &[Vec<String>]) -> Option<Hit> {
     let words = indexed(line);
     let read: Vec<String> = words.iter().map(|at| folded(&line[at.clone()])).collect();
-    let begins = |term: &&Vec<String>, at: usize| {
+    let begins = |term: &Vec<String>, at: usize| {
         let Some(((last, whole), here)) = term.split_last().zip(read.get(at..at + term.len())) else { return false };
         here[..whole.len()] == *whole && here[whole.len()].starts_with(last)
     };
-    let (at, len) = (0..words.len()).find_map(|at| Some((at, terms.iter().find(|term| begins(term, at))?.len())))?;
+    let letters = |term: &Vec<String>| term.iter().map(|word| word.chars().count()).sum::<usize>();
+    let found = |term: &Vec<String>| (0..words.len()).find(|at| begins(term, *at)).map(|at| (Reverse(letters(term)), at, term.len()));
+    let (_, at, len) = terms.iter().filter_map(found).min()?;
     let joined = |at: usize| at > 0 && JOINS.contains(&&line[words[at - 1].end..words[at].start]);
     let starts = |at: usize| (0..=at).rev().find(|at| !joined(*at)).unwrap_or(at);
     let first = starts(at);
