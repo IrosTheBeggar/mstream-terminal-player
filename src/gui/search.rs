@@ -641,10 +641,11 @@ fn step_out(gui: &mut Gui) {
     }
 }
 
-/// The room comes up, by its nav row or with a session: the box opens by
-/// itself where a search is the next thing to do, with nothing asked yet or
-/// the last one failed. One on its way, or landed, is what is being waited
-/// for or looked at: it stands, and the keys are its list's.
+/// The room comes up, by its nav row, with a session, or as another screen
+/// gives way to it: the box opens by itself where a search is the next thing
+/// to do, with nothing asked yet or the last one failed. One on its way, or
+/// landed, is what is being waited for or looked at: it stands, and the keys
+/// are its list's.
 pub(super) fn arrive(gui: &mut Gui) {
     match gui.app.search_phase() {
         SearchPhase::Never | SearchPhase::Failed => open_box(gui),
