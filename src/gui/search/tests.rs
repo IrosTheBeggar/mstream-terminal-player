@@ -483,6 +483,42 @@ fn the_mp3_tab_lets_every_pick_go_over_every_prompt() {
     }
 }
 
+/// "Let me choose" pressed over a filter being typed puts the App on Files
+/// and leaves the room where it is, its prompt open. What ends that prompt
+/// with the pick empties that room's filter, as Esc in it always does: the
+/// `[X]`, the first Esc, and the MP3 tab as it opens. Files' was emptied in
+/// its stead, and the room stayed narrowed with no prompt to say so.
+#[test]
+fn a_pick_armed_over_a_rooms_filter_goes_with_that_filter() {
+    let _en = in_locale("en");
+    let ways: [(&str, Step, Screen, bool); 3] = [
+        ("the [X]", |gui| {
+            gui.act(Act::CaptureCancel);
+        }, Screen::Library, false),
+        ("Esc", |gui| key(gui, KeyCode::Esc), Screen::Library, true),
+        ("the MP3 tab", |gui| {
+            gui.act(Act::Screen(Screen::Device));
+        }, Screen::Device, false),
+    ];
+    for room in FILTERED {
+        for (way, go, screen, stands) in ways {
+            let what = format!("{way}, {}", NAV[room].label());
+            let mut gui = stage();
+            gui.act(Act::Nav(room));
+            key(&mut gui, KeyCode::Char('f'));
+            type_text(&mut gui, "au");
+            let tab = gui.browse_tab();
+            gui.act(Act::DjPick);
+            assert_eq!((gui.active, gui.app.tab, gui.app.filtering), (room, Tab::Files, true), "{what}: the prompt still the room's");
+            assert_eq!(gui.app.pane_for(tab).filter, "au", "{what}");
+            go(&mut gui);
+            assert_eq!(gui.app.pane_for(tab).filter, "", "{what}: its filter is gone with the prompt");
+            no_prompt(&gui, &what);
+            assert_eq!((gui.screen, gui.active, gui.app.capture.is_some()), (screen, room, stands), "{what}");
+        }
+    }
+}
+
 // ── What ends the typing ────────────────────────────────────────────────────
 
 /// A press that acts on the list ends the typing over it, the box saying the

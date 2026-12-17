@@ -1219,7 +1219,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         && key.code == KeyCode::Esc
         && gui.screen != Screen::Device
     {
-        gui.forward(Action::Cancel);
+        gui.cancel();
         return Some(false);
     }
     if !in_room(gui) {

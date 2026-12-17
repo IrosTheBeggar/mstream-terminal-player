@@ -929,9 +929,21 @@ impl Gui {
             if self.app.capture.is_none() {
                 break;
             }
-            self.forward(Action::Cancel);
+            self.cancel();
         }
         self.app.capture.is_none()
+    }
+
+    /// One Cancel with a pick armed. A filter being typed is the room's that
+    /// is up, whatever pane the App is on: "Let me choose" puts it on Files
+    /// and leaves the room where it was, and Files' filter was emptied for a
+    /// room that stayed narrowed. By `active`, which the room keeps under
+    /// another screen.
+    fn cancel(&mut self) {
+        if self.app.filtering {
+            self.app.tab = self.browse_tab();
+        }
+        self.forward(Action::Cancel);
     }
 
     /// Settings changes persist as they happen — a GUI that loses a choice
