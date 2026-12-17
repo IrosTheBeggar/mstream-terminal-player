@@ -232,8 +232,9 @@ pub(crate) struct Rows<'a> {
     /// What the rows say where it is not their labels: an album's songs, or
     /// Search's hits, worded for the rows on view alone, the top one first.
     pub words: Option<RowWords<'a>>,
-    /// A filter stands or types and only `..` survives it: the empty words go
-    /// on the row under it.
+    /// Only `..` is there, where a filter stands or types, or in Search what
+    /// was opened came and holds nothing: the empty words go on the row under
+    /// it.
     pub nothing_matched: bool,
 }
 
@@ -740,7 +741,8 @@ impl Pen<'_> {
     /// nothing where the list at `place` changed since, or another stands
     /// there (D-S2-8); a right press on a track's row opens its sheet. The
     /// thumb beside them while the list overflows. Where a filter left only
-    /// `..`, the empty words on the row under it (Q-S2-3).
+    /// `..`, or what Search opened holds nothing else, the empty words on the
+    /// row under it (Q-S2-3).
     pub(crate) fn rows(&mut self, rows: &Rows, place: impl Hash) {
         let (ui, cx) = (self.ui, self.cx);
         let model = ModelRows {
@@ -929,8 +931,9 @@ impl Pen<'_> {
     }
 
     /// The empty words, dim, at the room's left on the row under a lone
-    /// `..`: a filter left only the way out of the folder, which alone would
-    /// read as a list (Q-S2-3). Where the room holds one row, nowhere.
+    /// `..`: a filter left only the way out of the folder, or Search opened
+    /// what holds nothing, and the way out alone would read as a list
+    /// (Q-S2-3). Where the room holds one row, nowhere.
     fn nothing_matched(&self) {
         if let Some(line) = self.row_line(1) {
             self.words_on(line, &t!("gui.files.empty"), self.cx.pal.dim);

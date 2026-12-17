@@ -14,8 +14,9 @@
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
 //! order ([`mark`]) instead of drawing the nav and the banner. Where the room
 //! is egui's, its slot stands where the cells would draw it ([`room_slot`]):
-//! it windows the room's list and notes the open filter's caret as their
-//! draw would, and draws and registers nothing. At the queue's place
+//! it windows the room's list and notes the caret of its open field, a
+//! filter's or Search's box's, as their draw would, and draws and registers
+//! nothing. At the queue's place
 //! in that order, after the room's, the panel still takes its step for this
 //! frame and marks a slot of its own ([`queue_slot`]), and is not drawn.
 //! What the cells register after a part's slot lies over that part, as it

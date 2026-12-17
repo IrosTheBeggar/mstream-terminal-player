@@ -804,10 +804,10 @@ pub(super) fn host(frame: &Frame, gui: &mut Gui) {
 /// already waits for the frame's duties, not set: a pass run outside the
 /// loop's frame (the script's dump draws the face into a test terminal)
 /// leaves its press for the next frame's duties. The rest describes the
-/// screen and replaces the last pass's. The cell of the open filter's caret
-/// goes to the room, and that of the New playlist field's to the sheet,
-/// each of which notes it only where nothing drawn after its slot touched
-/// the caret (`middle::caret_after_pass`,
+/// screen and replaces the last pass's. The cell of the caret in the room's
+/// open field, a filter's or Search's box's, goes to the room, and that of the
+/// New playlist field's to the sheet, each of which notes it only where
+/// nothing drawn after its slot touched the caret (`middle::caret_after_pass`,
 /// `actions::caret_after_pass`): at most one of them, the sheet's slot
 /// laying itself over the room's note. Where egui draws the modal layer,
 /// where Open elsewhere's list stood goes to the wheel, or that it stood
