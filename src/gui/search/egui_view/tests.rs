@@ -9,7 +9,7 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Position;
 
 use super::super::tests::{
-    LOCALES, Place, album_row, albums_of, found, hits, key, land, land_drill, landed, open, places, stage, type_search,
+    LOCALES, Place, album_row, albums_of, found, hits, key, land, land_drill, landed, open, places, song_row, songs_of, stage, type_search,
 };
 use super::*;
 use crate::gui::browse::egui_view::tests::*;
@@ -825,5 +825,323 @@ fn with_no_session_search_is_its_name_over_what_every_room_says() {
         assert!(shot.out.caret.is_none() && !shot.has("Artists") && !shot.has("Vela - Song 00"), "{what}: {:?}", shot.texts());
         let at = shot.spot(&Act::SrvRetry).expect("Try again").center();
         assert_eq!(rig.press(&view, at).presses, [(at, Act::SrvRetry)], "{what}");
+    }
+}
+
+// ── Every face, scale and language ─────────────────────────────────────────
+
+/// The room's view of `gui` as its frame was last drawn.
+fn up(gui: &Gui) -> SearchView<'_> {
+    match middle::view(gui).and_then(|frame| frame.room) {
+        Some(RoomView::Search(view)) => view,
+        _ => panic!("Search drawn by egui"),
+    }
+}
+
+/// [`up`] with no more rows on view than the window the rig stands for holds,
+/// as its slot would have them.
+fn fitted<'a>(rig: &Rig, gui: &'a Gui) -> SearchView<'a> {
+    let mut view = up(gui);
+    if let Body::Rows(rows, _) = &mut view.body {
+        rows.visible = rows.visible.min(geom(rig.cells, rig.part, LINES).fit);
+    }
+    view
+}
+
+/// Thirty hits of each class, the server's most, the first two of each called
+/// `named`: an artist; an album, by its credit too; a song, by its title and
+/// its artist; a file, by the folders it is in, and the second by its own
+/// name; and the line of a song's that matched.
+fn hits_named(named: &str) -> serde_json::Value {
+    let mut answer = hits([30; 5]);
+    for i in 0..2 {
+        answer["artists"][i]["name"] = named.into();
+        (answer["albums"][i]["name"], answer["albums"][i]["album_artist"]) = (named.into(), named.into());
+        for class in ["title", "lyrics"] {
+            let tags = &mut answer[class][i]["metadata"];
+            (tags["title"], tags["artist"]) = (named.into(), named.into());
+            answer[class][i]["snippet"] = named.into();
+        }
+        answer["files"][i]["filepath"] = format!("music/{named}/{named}/{}.mp3", ["File", named][i]).into();
+    }
+    answer
+}
+
+/// [`hits_named`] landed and the class at the menu's row `class` opened.
+fn inside(named: &str, class: usize) -> Gui {
+    let mut gui = found(hits_named(named));
+    open(&mut gui, class);
+    gui
+}
+
+/// The second artist of the hits opened, twelve albums of his landed, the
+/// first of them `named` and by another whose name is as long.
+fn his(named: &str) -> Gui {
+    let mut gui = inside(named, 0);
+    open(&mut gui, 2);
+    let another = format!("Not {named}");
+    let row = |i: i32| if i == 0 { album_row(named, &[&another], Some(2000)) } else { album_row("Cassini", &[named], Some(2000 + i)) };
+    land_drill(&mut gui, albums_of((0..12).map(row).collect::<Vec<_>>().into()));
+    gui
+}
+
+/// The first album of the hits opened, its twenty-two songs on two disks
+/// landed, the first of them `named` and by another whose name is as long.
+fn album(named: &str) -> Gui {
+    let mut gui = inside(named, 1);
+    open(&mut gui, 1);
+    let row = |i: u32| {
+        let (title, artist) = if i == 1 { (named, format!("Not {named}")) } else { ("Drift", "Vela".into()) };
+        song_row(title, &artist, Some(1 + i / 12), Some(i))
+    };
+    land_drill(&mut gui, songs_of((1..=22).map(row).collect::<Vec<_>>().into()));
+    gui
+}
+
+fn then(mut gui: Gui, keys: &[KeyCode]) -> Gui {
+    for code in keys {
+        key(&mut gui, *code);
+    }
+    gui
+}
+
+/// "light" searched and not answered.
+fn out() -> Gui {
+    let mut gui = at_the_menu([2, 2, 3, 1, 1]);
+    type_search(&mut gui, "light");
+    then(gui, &[KeyCode::Enter])
+}
+
+/// The same, failed.
+fn failed() -> Gui {
+    let mut gui = out();
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+    gui
+}
+
+/// Every line of the room keeps the ink of its letters inside it in each of
+/// the [`windows`], in the UI face and in Noto Sans where the system has it:
+/// the words in the field, at rest, lit, and typed with what the input method
+/// composes after them; the chips, lit and under the keyboard's hand; the
+/// place line at the menu and inside a class, an artist and an album, its way
+/// back lit; the rows of each class, at rest, under the pointer and under the
+/// cursor, a name, what follows it and what is at its right; and what the
+/// room says with none; with names full of letters that reach down: g, j, p,
+/// q, y, brackets, ogoneks and cedillas. Whatever the window the five chips
+/// end in the room, none over the next and each wide enough to press, and no
+/// row reaches past the bar. Guards a line placed on a fraction of a pixel,
+/// which stands its feet on the line under it.
+#[test]
+fn every_line_of_search_keeps_its_feet_inside_at_every_scale() {
+    let _en = in_locale("en");
+    let deep = "Gypsy jig (quickly), pocz\u{105}tek, can\u{e7}\u{e3}o";
+    let menu = || {
+        let mut gui = found(hits_named(deep));
+        gui.app.query = deep.into();
+        gui
+    };
+    let typing = || {
+        let mut gui = menu();
+        type_search(&mut gui, "jig (q)");
+        gui
+    };
+    let opening = || {
+        let mut gui = inside(deep, 0);
+        open(&mut gui, 1);
+        gui
+    };
+    // What the pointer is brought to, off the room or on a control of it.
+    let on = |act: Act| move |shot: &Shot| shot.spot(&act).unwrap_or_else(|| panic!("{act:?} stands")).center();
+    type At = Box<dyn Fn(&Shot) -> Pos2>;
+    let away = || -> At { Box::new(|_| AWAY) };
+    let on_the_third = || -> At { Box::new(|shot| listed(shot)[2].0.left_center() + egui::vec2(60.0, 0.0)) };
+    // Made one at a time: a table of as many Guis would not stand on a test
+    // thread's stack.
+    type Case<'a> = (&'static str, &'a dyn Fn() -> Gui, At);
+    let cases: [Case; 21] = [
+        ("the menu", &menu, away()),
+        ("the field lit", &menu, Box::new(on(Act::EditQuery))),
+        ("the box open", &typing, away()),
+        ("a chip lit", &menu, Box::new(on(Act::Chip(2)))),
+        ("the hand on a chip", &|| then(menu(), &[KeyCode::Right, KeyCode::Char('t')]), away()),
+        ("a class lit", &menu, on_the_third()),
+        ("a class held", &|| then(menu(), &[KeyCode::Down, KeyCode::Down]), away()),
+        ("the artists, one lit", &|| inside(deep, 0), on_the_third()),
+        ("the albums", &|| inside(deep, 1), away()),
+        ("the titles, one lit", &|| inside(deep, 2), on_the_third()),
+        ("the files", &|| inside(deep, 3), away()),
+        ("the files, one lit", &|| inside(deep, 3), on_the_third()),
+        ("the lyrics, one held", &|| then(inside(deep, 4), &[KeyCode::Down, KeyCode::Down]), away()),
+        ("his albums", &|| his(deep), away()),
+        ("his way back lit", &|| his(deep), Box::new(on(Act::SearchBack))),
+        ("an album, a song lit", &|| album(deep), on_the_third()),
+        ("its way back lit", &|| album("Gypsy (jq)"), Box::new(on(Act::SearchBack))),
+        ("an artist on his way", &opening, away()),
+        ("a search out", &out, away()),
+        ("one that failed", &failed, away()),
+        ("one that found nothing", &|| found(hits([0; 5])), away()),
+    ];
+    let drawn_once = |(what, make, at): Case<'_>| {
+        let mut gui = make();
+        gui.ui.set_composition("gj\u{306a}");
+        let _ = room(&mut gui);
+        (what, gui, at)
+    };
+    let cases: Vec<(&str, Gui, At)> = cases.into_iter().map(drawn_once).collect();
+    for ((face, fonts), (window, cells, part)) in faces().iter().flat_map(|face| windows().into_iter().map(move |window| (face, window))) {
+        let mut rig = Rig { cells, part, ..Rig::new() };
+        if let Some(fonts) = fonts {
+            rig.ctx.set_fonts(fonts.clone());
+            rig.ruler.set_fonts(fonts.clone());
+        }
+        let stands = geom(cells, part, LINES);
+        let band = |from: f32, to: f32| Rangef::new(stands.top + from, stands.top + to);
+        let row = |k: usize| Rangef::new(stands.rows.min.y + 20.0 * k as f32, stands.rows.min.y + 20.0 * (k + 1) as f32);
+        let bands: Vec<Rangef> = [band(0.0, 34.0), band(42.0, 62.0), band(64.0, 84.0)].into_iter().chain((0..stands.fit).map(row)).collect();
+        assert!(bands.windows(2).all(|pair| pair[0].max <= pair[1].min + 0.01), "{window}: no line over the next: {bands:?}");
+        for (what, gui, at) in &cases {
+            let what = format!("{face}, {window}, {what}");
+            let view = fitted(&rig, gui);
+            let at = at(&rig.rest(&view, AWAY));
+            let shot = rig.rest(&view, at);
+            assert_eq!(shot.hand(), at != AWAY, "{what}: lit");
+            let texts = feet_inside(&shot, cells.ppp, &bands, &what);
+            assert!(texts >= 7, "{what}: {texts} lines drawn");
+            let chips: Vec<egui::Rect> = (0..5).map(|i| shot.spot(&Act::Chip(i)).expect("a chip")).collect();
+            assert!(chips[4].max.x <= stands.right - 8.0 + 0.01, "{what}: the chips in the room: {chips:?}");
+            assert!(chips.windows(2).all(|pair| pair[0].max.x < pair[1].min.x) && chips.iter().all(|chip| chip.width() > 24.0), "{what}: {chips:?}");
+            let bar = cells.rect(part).max.y;
+            assert!(listed(&shot).iter().all(|(rect, _)| rect.max.y <= bar + 0.01), "{what}: whole rows over the bar");
+        }
+    }
+}
+
+/// In every language the room's words stand whole, or cut with an ellipsis,
+/// inside the room, at the window's opening size, at the floor with key hints
+/// and wide: before a search, with one typed, out, failed and found empty; at
+/// the menu, its classes and their counts; inside each class, an artist and an
+/// album, their names short and long; and with no session, when what every room
+/// says may be cut. The chips, the placeholder, the counts, the way back by a
+/// class's name and all the room says with no row are whole: what is searched
+/// for, and what a hit, an artist or an album is called, alone give way. No
+/// words on a line run over the next, no control reaches past 8 in from the
+/// room's right, and each tooltip is whole inside the window. A language whose
+/// words outran their box would run over the next, or out of the room, whose
+/// edge would cut them with nothing to say so.
+#[test]
+fn every_language_lays_search_out_inside_its_columns() {
+    let Some(locale) = in_own_process(&LOCALES) else { return };
+    const LONG: &str = "The Boukmanflow Collective And All Of Their Friends From The Far Side Of The Harbour";
+    const HOST: &str = "http://host:3000";
+    let asked_nothing = || {
+        let mut gui = stage();
+        gui.act(Act::Nav(SEARCH_NAV));
+        gui
+    };
+    let long_words = || {
+        let mut gui = found(hits_named(LONG));
+        gui.app.query = LONG.into();
+        gui
+    };
+    let typing = || {
+        let mut gui = at_the_menu([30; 5]);
+        type_search(&mut gui, "light");
+        gui
+    };
+    let every_off = || {
+        let mut gui = at_the_menu([2, 2, 3, 1, 1]);
+        gui.classes_on = [false; 5];
+        gui
+    };
+    let opening = || {
+        let mut gui = inside("Vela", 0);
+        open(&mut gui, 1);
+        gui
+    };
+    let holds_nothing = || {
+        let mut gui = opening();
+        land_drill(&mut gui, albums_of(serde_json::json!([])));
+        gui
+    };
+    let away = |connecting: bool, server: &str| {
+        let mut gui = inside("Vela", 2);
+        (gui.app.connected, gui.app.connecting) = (false, connecting);
+        (gui.app.session.server, gui.app.session.server_id) = (server.into(), server.into());
+        gui
+    };
+    let states: [(&str, &dyn Fn() -> Gui); 24] = [
+        ("the box open, nothing asked", &asked_nothing),
+        ("nothing asked", &|| then(asked_nothing(), &[KeyCode::Esc])),
+        ("a search out", &out),
+        ("one that failed", &failed),
+        ("one that found nothing", &|| found(hits([0; 5]))),
+        ("the menu", &|| at_the_menu([30; 5])),
+        ("one match", &|| at_the_menu([0, 0, 1, 0, 0])),
+        ("long words searched", &long_words),
+        ("the next search typed", &typing),
+        ("every class off, the hand on a chip", &|| then(every_off(), &[KeyCode::Right])),
+        ("the artists", &|| inside("Vela", 0)),
+        ("the albums", &|| inside("Vela", 1)),
+        ("the titles", &|| inside("Vela", 2)),
+        ("the files", &|| inside("Vela", 3)),
+        ("the lyrics", &|| inside("Vela", 4)),
+        ("an artist on his way", &opening),
+        ("an artist with nothing", &holds_nothing),
+        ("his albums", &|| his("Vela")),
+        ("a long name's albums", &|| his(LONG)),
+        ("a long name's files", &|| inside(LONG, 3)),
+        ("an album of a long name", &|| album(LONG)),
+        ("a connect out", &|| away(true, HOST)),
+        ("a server that would not answer", &|| away(false, HOST)),
+        ("none saved", &|| away(false, "")),
+    ];
+    for (w, h, hints) in [(100, 30, false), (100, 24, true), (160, 50, false)] {
+        let mut rig = Rig { part: part(w, h, hints, false, true), key_hints: hints, ..Rig::sized(w, h, true) };
+        let part = rig.cells.rect(rig.part);
+        let end = part.max.x - 8.0;
+        let shown = |make: &dyn Fn() -> Gui| {
+            let mut gui = make();
+            (gui.chrome.forced, gui.config.gui.key_hints, gui.ui.key_hints) = (Some(FRAME), hints, hints);
+            draw_at(&mut gui, w, h);
+            gui
+        };
+        for (what, make) in states {
+            let gui = shown(make);
+            let view = up(&gui);
+            let lists = matches!(view.body, Body::Rows(..));
+            for (at, under) in [(AWAY, "at rest"), (on_row(1), "the pointer on it")] {
+                let what = format!("{locale}, {w}x{h}, {what}, {under}");
+                let shot = rig.rest(&view, at);
+                whole_or_cut(&shot, part, &what);
+                // Of a long name cut, its start or its end is said.
+                let (start, rest) = LONG.split_at(20);
+                let named = |words: &str| words.contains(start) || words.contains(rest);
+                let cut: Vec<String> = shot.texts().into_iter().filter(|text| text.cut && !named(&text.words)).map(|text| text.words).collect();
+                assert!(cut.is_empty() || view.head.is_none(), "{what}: a name alone gives way: {cut:?}");
+                let lines = [FIELD.y_range(), CHIPS, SAYS].into_iter().chain((0..).map(row).take_while(|line| line.max <= part.max.y));
+                for line in lines.filter(|_| view.head.is_some()) {
+                    let on = shot.line(line);
+                    for pair in on.windows(2) {
+                        assert!(pair[1].rect.min.x >= pair[0].rect.max.x - 0.5, "{what}: {:?} over {:?}", pair[1].words, pair[0].words);
+                    }
+                    let within = if line.min >= row(0).min && lists { part.max.x - 18.0 } else { end };
+                    assert!(on.last().is_none_or(|last| last.rect.max.x <= within + 0.5), "{what}: {line:?} ends by {within}: {on:?}");
+                }
+                for (rect, act) in &shot.out.spots {
+                    assert!(part.contains_rect(*rect) && rect.max.x <= end + 0.01, "{what}: {act:?} in the room, 8 in: {rect:?}");
+                }
+            }
+        }
+
+        // Each tooltip, whole: the rest of the room's controls have none.
+        let what = format!("{locale}, {w}x{h}");
+        let gui = shown(&|| inside("Vela", 2));
+        let tipped = |act: &Act| matches!(act, Act::EditQuery | Act::PaneRow(_, _, RowVerb::Now | RowVerb::Next | RowVerb::Queue) | Act::More(..));
+        let points: Vec<Pos2> = rig.rest(&up(&gui), on_row(1)).out.spots.iter().filter(|(_, act)| tipped(act)).map(|(rect, _)| rect.center()).collect();
+        assert_eq!(points.len(), 5, "{what}: the field's, and a song's four");
+        for at in points {
+            tips_whole(&mut rig, &up(&gui), at, &what);
+        }
     }
 }

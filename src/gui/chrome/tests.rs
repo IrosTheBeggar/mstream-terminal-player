@@ -4525,6 +4525,93 @@ fn a_wall_and_an_albums_page_stand_in_the_cells_footprint_at_the_floor_and_wide_
     }
 }
 
+/// Search stands where Files does, in its columns from the row over its first
+/// to the bar, at the floor with key hints and without, at the window's
+/// opening size and wide, the queue open and folded, with a pick's banner over
+/// it and without, at every scale. Under its field, its chips and its place
+/// line stand as many whole rows as fit over the bar: 14 at the opening size,
+/// 9 at the floor and 8 with key hints, 30 at 1280x800, and one fewer under a
+/// banner, which moves all of it a row down. Each row runs to 10 short of the
+/// room's right, the thumb in that room; the field ends 8 short of it however
+/// wide the room. Every primitive lies inside the room's part, with a song
+/// under the pointer, the hand on a chip, the box open, and with no session;
+/// and none of them owes a pass at rest. A row past the bar would be cut by
+/// it, and a pass owed at rest would draw the player a hundred times a second.
+#[test]
+fn search_stands_in_the_cells_footprint_at_the_floor_and_wide_at_every_scale() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pressed = |mut gui: Gui, keys: &[KeyCode]| {
+        for code in keys {
+            searches::key(&mut gui, *code);
+        }
+        gui
+    };
+    let menu = || search_gui([2, 3, 30, 2, 2]);
+    let left = || {
+        let mut gui = search_drill(2, |_| {});
+        gui.app.connected = false;
+        gui
+    };
+    // What stands, and the row the pointer is on, or else the field.
+    type State<'a> = (&'static str, &'a dyn Fn() -> Gui, Option<usize>);
+    let states: [State; 4] = [
+        ("thirty titles", &|| search_drill(2, |_| {}), Some(4)),
+        ("the hand on a chip", &|| pressed(menu(), &[KeyCode::Right, KeyCode::Right, KeyCode::Down]), Some(1)),
+        ("the box open", &|| pressed(menu(), &[KeyCode::Char('/'), KeyCode::Char('s')]), None),
+        ("no session", &left, None),
+    ];
+    // The window in cells and key hints, and the rows with no banner.
+    for (w, h, hints, whole) in [(100, 24, true, 8), (100, 24, false, 9), (100, 30, false, 14), (160, 50, false, 30)] {
+        for (open, banner) in [(true, false), (false, false), (true, true), (false, true)] {
+            for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
+                let stage = Stage::sized(w, h, ppp);
+                let content = crate::gui::content_rect(w, h, open, hints);
+                let bar = bar::top(stage.cells.grid, hints);
+                let (top, fit) = (if banner { 48.0 } else { 32.0 }, whole - usize::from(banner));
+                for (room, up, over) in states {
+                    let what = format!("{room}, {w}x{h}, hints {hints}, queue {open}, a banner {banner}, at {ppp}");
+                    let mut gui = up();
+                    gui.config.gui.key_hints = hints;
+                    gui.ui.key_hints = hints;
+                    gui.queue_open = open;
+                    gui.app.capture = banner.then_some(Capture::Sonic(SonicSide::Start));
+                    stage.turn(&mut gui, Vec::new());
+                    let (part, at, window) = laid_out(&gui);
+                    assert_eq!(part, Rect::new(content.x, 1 + u16::from(banner), content.width, bar - 1 - u16::from(banner)), "{what}: the room's part");
+                    assert_eq!((at.top, at.fit, at.rows.min.y), (top, fit, top + 88.0), "{what}: its first row, and the rows");
+                    let over = over.map_or(egui::pos2(at.left + 60.0, top + 17.0), |k| on_room_row(&gui, k));
+                    gui.ui.pointer = Some(stage.cells.under(over));
+                    for _ in 0..2 {
+                        stage.turn(&mut gui, vec![egui::Event::PointerMoved(over)]);
+                    }
+                    let (out, full) = stage.shot(&gui, Vec::new(), false);
+                    assert_eq!(out.wake, None, "{what}: no pass owed at rest");
+                    painted_in_its_part(&stage, &gui, &full, &what);
+                    let Some((first, visible)) = window else {
+                        assert!(!gui.app.connected, "{what}: rows on view");
+                        continue;
+                    };
+                    assert_eq!((first, visible), (0, fit.min(gui.app.search.entries.len())), "{what}: whole rows on view");
+                    let stands = |of: fn(&Act) -> bool| out.spots.iter().filter(|(_, act)| of(act)).map(|(rect, _)| *rect).collect::<Vec<_>>();
+                    let place = |k: usize| egui::Rect::from_x_y_ranges(at.left..=at.right - 10.0, top + 88.0 + 20.0 * k as f32..=top + 108.0 + 20.0 * k as f32);
+                    let rows = stands(|act| matches!(act, Act::PaneRow(List::Search, _, RowVerb::Open)));
+                    assert_eq!(rows, (0..visible).map(place).collect::<Vec<_>>(), "{what}: the rows");
+                    assert!(rows.iter().all(|row| row.max.y <= f32::from(bar) * 16.0), "{what}: over the bar");
+                    let field = egui::Rect::from_x_y_ranges(at.left..=at.right - 8.0, top..=top + 34.0);
+                    assert_eq!(stands(|act| *act == Act::EditQuery), [field], "{what}: the field");
+                    let chips = stands(|act| matches!(act, Act::Chip(_)));
+                    let on_their_line = |rect: &egui::Rect| rect.y_range() == egui::Rangef::new(top + 42.0, top + 62.0) && rect.max.x <= field.max.x;
+                    assert!(chips.len() == 5 && chips.iter().all(on_their_line), "{what}: the chips: {chips:?}");
+                    let thumb = room_thumbs(&full, at.right);
+                    let beside = |rect: egui::Rect| rect.min.y >= at.rows.min.y - 0.01 && rect.max.y <= at.rows.min.y + 20.0 * fit as f32 + 0.01;
+                    let scrolls = gui.app.search.entries.len() > fit;
+                    assert!(thumb.len() == usize::from(scrolls) && thumb.iter().all(|rect| beside(*rect)), "{what}: the thumb: {thumb:?}");
+                }
+            }
+        }
+    }
+}
+
 /// Line one of Files, of a list room, of a wall and of an album's page, and
 /// the queue's head, share row 2's band across the panel's rule, and read as
 /// one line: the room's crumb, its name or the album's, and its count, and
