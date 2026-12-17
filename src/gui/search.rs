@@ -12,11 +12,11 @@ use ratatui::style::{Modifier, Style};
 use rust_i18n::t;
 
 use crate::kit::theme::th;
-use crate::kit::{dim, scroll_list};
+use crate::kit::{dim, scroll_list, width};
 use crate::tui::app::{Action, App, Entry, PAGE_STEP, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, Tab};
 
 use super::{
-    Act, Gui, List, SEARCH_NAV, bar, bright_bold, draw_marked_rows, keep_doors, put, sel, servers, text_field,
+    Act, Gui, List, SEARCH_NAV, bar, bright_bold, draw_marked_rows, keep_doors, put, servers, text_field,
 };
 
 /// A class's slot in [`SEARCH_CLASSES`] — the chip order.
@@ -111,8 +111,10 @@ pub(super) fn place(app: &App) -> u64 {
 /// The room's acts. Returns true when the act was its own.
 pub(super) fn act(gui: &mut Gui, act: &Act) -> bool {
     match act {
+        // The pointer's: it leaves the hand's place here, and the hand down.
         Act::Chip(i) => {
             gui.chip = *i;
+            gui.chip_held = false;
             flip(gui, *i);
         }
         Act::EditQuery => open_box(gui),
@@ -140,13 +142,19 @@ pub(super) fn arrive(gui: &mut Gui) {
     }
 }
 
-/// Open the box, which needs a session to ask. The rows' cursor goes down:
-/// the box swallows the arrows, so it would be lit and dead.
+/// Open the box, which needs a session to ask. Both hands go down: the box
+/// swallows their keys, so either would be lit and dead.
 fn open_box(gui: &mut Gui) {
     if gui.app.connected {
-        gui.search_view.stow();
+        stow_hands(gui);
         gui.forward(Action::StartSearch);
     }
+}
+
+/// Put the room's two hands down, the rows' cursor and the chips' hand.
+pub(super) fn stow_hands(gui: &mut Gui) {
+    gui.search_view.stow();
+    gui.chip_held = false;
 }
 
 /// Whether the box is taking text in its own room.
@@ -190,8 +198,9 @@ pub(super) fn box_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     Some(false)
 }
 
-/// Search browsing: the same pane keys as Files, plus the chip cursor on
-/// ←/→ and `t` to flip the class under it. `None` when the room is not up,
+/// Search browsing: the same pane keys as Files, plus the chips' hand on
+/// ←/→ and `t` to flip the class under it. The two hands may be up together,
+/// their keys being different ones; Esc stows both. `None` when the room is not up,
 /// or the key is not one of its own.
 pub(super) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     if gui.active != SEARCH_NAV {
@@ -227,13 +236,12 @@ pub(super) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         KeyCode::Char('a') => gui.row_verb(List::Search, Action::AddToQueue),
         KeyCode::Char('N') => gui.row_verb(List::Search, Action::AddNext),
         KeyCode::Char('P') => gui.row_verb(List::Search, Action::PlayNow),
-        KeyCode::Esc if gui.search_view.held => gui.search_view.stow(),
+        KeyCode::Esc if gui.search_view.held || gui.chip_held => stow_hands(gui),
+        // The chips' hand: stowed, its keys only bring it up where it was.
+        KeyCode::Left | KeyCode::Right | KeyCode::Char('t') if !gui.chip_held => gui.chip_held = true,
         KeyCode::Left => gui.chip = gui.chip.saturating_sub(1),
         KeyCode::Right => gui.chip = (gui.chip + 1).min(SEARCH_CLASSES.len() - 1),
-        KeyCode::Char('t') => {
-            let chip = gui.chip;
-            return Some(gui.act(Act::Chip(chip)));
-        }
+        KeyCode::Char('t') => flip(gui, gui.chip),
         _ => return None,
     }
     Some(false)
@@ -283,25 +291,32 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     gui.ui.tip_keyed(card, t!("gui.search.edit_tip").to_string());
 
     // The class chips: toggle words wearing their state (the bar's toggle
-    // grammar), the chip cursor as the one selection bg.
-    let mut x = content.x;
+    // grammar), two cells apart, and one where the row would outgrow the
+    // room — Japanese, at the floor.
     let chips_y = content.y + 3;
-    for (i, class) in SEARCH_CLASSES.iter().enumerate() {
-        let label = class_label(*class);
-        let rect = Rect { x, y: chips_y, width: label.chars().count() as u16, height: 1 };
-        let hover = gui.ui.hovers(rect);
-        let style = if gui.chip == i && gui.cursor.is_none() && !editing {
-            sel().add_modifier(Modifier::BOLD)
-        } else if hover {
-            bright_bold()
-        } else if gui.classes_on[i] {
+    let labels = SEARCH_CLASSES.map(class_label);
+    let widths = labels.each_ref().map(|label| width(label) as u16);
+    let gaps = labels.len() as u16 - 1;
+    let gap = if widths.iter().sum::<u16>() + 2 * gaps > content.width { 1 } else { 2 };
+    let mut x = content.x;
+    for (i, label) in labels.iter().enumerate() {
+        let rect = Rect { x, y: chips_y, width: widths[i], height: 1 };
+        let on = gui.classes_on[i];
+        let style = if gui.chip_held && gui.chip == i {
+            // The hand: a slab of the chip's own state, not the selection's
+            // one colour, under which on and off looked alike.
+            Style::default().bg(if on { th().ok } else { th().dim }).fg(th().on_accent).add_modifier(Modifier::BOLD)
+        } else if on {
+            // Under the pointer too, so the press that switches it off shows.
             Style::default().fg(th().ok).add_modifier(Modifier::BOLD)
+        } else if gui.ui.hovers(rect) {
+            bright_bold()
         } else {
             dim()
         };
-        put(frame, x, chips_y, &label, style);
+        put(frame, x, chips_y, label, style);
         gui.ui.click(rect, Act::Chip(i));
-        x += rect.width + 2;
+        x += rect.width + gap;
     }
 
     // The summary (the App's own words) — or the busy line while the

@@ -1,14 +1,17 @@
 //! The Search room's shell, headless: who holds the keys while a search is
 //! typed, what ends the typing, what each way out of the room leaves behind,
-//! and where the rows' cursor stands and goes.
+//! and the two hands the room has, the rows' and the chips'.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Position;
+use ratatui::style::Modifier;
 use rust_i18n::t;
 use serde_json::{Value, json};
 
+use super::class_label;
 use crate::gui::discover::taste_bar::BarRoom;
 use crate::gui::{
     ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, DJ_NAV, FILES_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV,
@@ -16,7 +19,7 @@ use crate::gui::{
     SettingsRoom, actions, discover, dj, handle_key, peer_recs, render, ytdl,
 };
 use crate::kit::theme::th;
-use crate::setup::tests::in_locale;
+use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, Focus, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, SeedList, SonicSide, Tab};
 use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
@@ -885,4 +888,215 @@ fn enter_and_back_bring_the_cursor_into_view() {
     let height = usize::from(gui.room_rect().height) - 8;
     assert!((gui.search_view.scroll..gui.search_view.scroll + height).contains(&25), "{}", gui.search_view.scroll);
     assert!(!gui.search_view.held);
+}
+
+// ── The chips ───────────────────────────────────────────────────────────────
+
+/// The chips as drawn: each one's columns on the chips' row, by the presses
+/// registered there.
+fn chip_spans(gui: &Gui) -> Vec<std::ops::RangeInclusive<u16>> {
+    let room = gui.room_rect();
+    (0..SEARCH_CLASSES.len())
+        .map(|i| {
+            let xs: Vec<u16> = (room.x..room.right())
+                .filter(|x| gui.ui.hit(Position { x: *x, y: room.y + 3 }) == Some(Act::Chip(i)))
+                .collect();
+            let (first, last) = (*xs.first().expect("a chip"), *xs.last().expect("a chip"));
+            assert_eq!(xs.len(), usize::from(last - first) + 1, "chip {i} is one run of cells");
+            first..=last
+        })
+        .collect()
+}
+
+/// A chip as its cells have it: its state's colour as ink, or as the slab
+/// the hand lies on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Look {
+    On,
+    Off,
+    Lit,
+    HeldOn,
+    HeldOff,
+}
+
+fn looks(gui: &mut Gui) -> Vec<Look> {
+    let buffer = buffer(gui);
+    let y = gui.room_rect().y + 3;
+    let theme = th();
+    chip_spans(gui)
+        .into_iter()
+        .map(|span| {
+            let look = |x: u16| {
+                let cell = &buffer[(x, y)];
+                let bold = cell.modifier.contains(Modifier::BOLD);
+                match (cell.fg, cell.bg) {
+                    (fg, bg) if fg == theme.on_accent && bg == theme.ok && bold => Look::HeldOn,
+                    (fg, bg) if fg == theme.on_accent && bg == theme.dim && bold => Look::HeldOff,
+                    (fg, _) if fg == theme.ok && bold => Look::On,
+                    (fg, _) if fg == theme.bright && bold => Look::Lit,
+                    (fg, _) if fg == theme.dim && !bold => Look::Off,
+                    other => panic!("a chip in {other:?}, bold {bold}"),
+                }
+            };
+            let first = look(*span.start());
+            assert!(span.clone().all(|x| look(x) == first), "one look the chip through");
+            first
+        })
+        .collect()
+}
+
+/// The chips' hand follows the list cursor's law. Nothing is ringed at
+/// arrival; the first ←, → or `t` only brings the hand up where it was; then
+/// ← and → move it, stopping at the ends, and `t` flips the class under it;
+/// Esc stows it, with the rows' cursor where both are up, and an Esc with
+/// neither does nothing. One chip was lit from the start, and the first `t`
+/// switched a class off that nobody had picked.
+#[test]
+fn the_chips_hand_comes_up_moves_flips_and_stows() {
+    use Look::{HeldOff, HeldOn, Off, On};
+    let _en = in_locale("en");
+    for first in [KeyCode::Left, KeyCode::Right, KeyCode::Char('t')] {
+        let mut gui = landed([2, 2, 3, 1, 1]);
+        key(&mut gui, KeyCode::Esc);
+        assert_eq!(looks(&mut gui), [On; 5], "{first:?}: nothing ringed at arrival");
+        key(&mut gui, first);
+        assert_eq!(looks(&mut gui), [HeldOn, On, On, On, On], "{first:?}: the hand up, and that alone");
+        assert_eq!(gui.classes_on, [true; 5], "{first:?}");
+        for (code, then) in [
+            (KeyCode::Left, [HeldOn, On, On, On, On]),
+            (KeyCode::Right, [On, HeldOn, On, On, On]),
+            (KeyCode::Char('t'), [On, HeldOff, On, On, On]),
+            (KeyCode::Right, [On, Off, HeldOn, On, On]),
+            (KeyCode::Left, [On, HeldOff, On, On, On]),
+            (KeyCode::Char('t'), [On, HeldOn, On, On, On]),
+            (KeyCode::Char('t'), [On, HeldOff, On, On, On]),
+            (KeyCode::Right, [On, Off, HeldOn, On, On]),
+            (KeyCode::Right, [On, Off, On, HeldOn, On]),
+            (KeyCode::Right, [On, Off, On, On, HeldOn]),
+            (KeyCode::Right, [On, Off, On, On, HeldOn]),
+        ] {
+            key(&mut gui, code);
+            assert_eq!(looks(&mut gui), then, "{first:?}, then {code:?}");
+        }
+        // Both hands up at once, their keys different ones; Esc stows both.
+        key(&mut gui, KeyCode::Down);
+        assert!(gui.search_view.held && lit_row(&mut gui).is_some());
+        assert_eq!(looks(&mut gui)[4], HeldOn, "\u{2193} leaves the chips' hand up");
+        key(&mut gui, KeyCode::Esc);
+        assert_eq!((looks(&mut gui)[4], lit_row(&mut gui)), (On, None), "{first:?}: Esc");
+        // And comes back up where it was.
+        key(&mut gui, KeyCode::Left);
+        assert_eq!(looks(&mut gui)[4], HeldOn);
+        key(&mut gui, KeyCode::Esc);
+        let (chip, classes) = (gui.chip, gui.classes_on);
+        key(&mut gui, KeyCode::Esc);
+        assert_eq!((gui.active, gui.chip, gui.classes_on), (SEARCH_NAV, chip, classes), "a bare Esc does nothing");
+    }
+}
+
+/// What puts the chips' hand down besides Esc: a press on any chip, which
+/// flips that one and leaves the hand's place there; the box opening, by
+/// whichever way; and leaving the room.
+#[test]
+fn a_press_on_a_chip_the_box_and_leaving_the_room_stow_the_chips_hand() {
+    use Look::{HeldOff, Off, On};
+    let _en = in_locale("en");
+    for pressed in 0..5 {
+        let mut gui = landed([2, 2, 3, 1, 1]);
+        key(&mut gui, KeyCode::Right);
+        buffer(&mut gui);
+        let span = chip_spans(&gui).swap_remove(pressed);
+        let act = gui.ui.hit(Position { x: *span.end(), y: gui.room_rect().y + 3 }).expect("a chip");
+        gui.act(act);
+        let mut then = [On; 5];
+        then[pressed] = Off;
+        assert_eq!(looks(&mut gui), then, "a press on {pressed} flips it, and stows the hand");
+        key(&mut gui, KeyCode::Right);
+        then[pressed] = HeldOff;
+        assert_eq!(looks(&mut gui), then, "which comes up where the press was");
+    }
+    type Way = (&'static str, fn(&mut Gui));
+    let ways: [Way; 4] = [
+        ("the / key", |gui| key(gui, KeyCode::Char('/'))),
+        ("the card", |gui| {
+            gui.act(Act::EditQuery);
+        }),
+        ("the nav's row", |gui| {
+            gui.act(Act::Nav(FILES_NAV));
+            gui.act(Act::Nav(SEARCH_NAV));
+        }),
+        ("a pick's way home", |gui| {
+            gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+            gui.act(Act::CaptureCancel);
+            gui.act(Act::Nav(SEARCH_NAV));
+        }),
+    ];
+    for (what, way) in ways {
+        let mut gui = landed([2, 2, 3, 1, 1]);
+        key(&mut gui, KeyCode::Right);
+        way(&mut gui);
+        assert_eq!(looks(&mut gui), [On; 5], "{what}");
+    }
+}
+
+/// Under the pointer a chip that is on keeps its colour, so the press that
+/// switches it off shows on the chip itself; one that is off brightens; and
+/// the hand's slab stays what it is.
+#[test]
+fn a_chip_under_the_pointer_still_says_whether_it_is_on() {
+    let _en = in_locale("en");
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    key(&mut gui, KeyCode::Esc);
+    buffer(&mut gui);
+    let spans = chip_spans(&gui);
+    let y = gui.room_rect().y + 3;
+    gui.ui.pointer = Some(Position { x: *spans[1].start(), y });
+    assert_eq!(looks(&mut gui)[1], Look::On);
+    gui.act(Act::Chip(1));
+    assert_eq!(looks(&mut gui)[1], Look::Lit);
+    key(&mut gui, KeyCode::Char('t'));
+    assert_eq!(looks(&mut gui)[1], Look::HeldOff);
+    key(&mut gui, KeyCode::Char('t'));
+    assert_eq!(looks(&mut gui)[1], Look::HeldOn);
+}
+
+/// In every language the chips stand whole on one line inside the room at
+/// the floor's width, apart, and a press on either end of one is its own. A
+/// chip took as many cells as it has characters, half what Japanese and
+/// Chinese draw: each word was written over by the next, and its second half
+/// pressed the neighbour.
+#[test]
+fn the_chips_stand_apart_whole_and_each_takes_its_own_press_in_every_language() {
+    let Some(locale) = in_own_process(&LOCALES) else { return };
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    key(&mut gui, KeyCode::Esc);
+    for open in [true, false] {
+        gui.queue_open = open;
+        let buffer = buffer(&mut gui);
+        let (room, spans) = (gui.room_rect(), chip_spans(&gui));
+        let y = room.y + 3;
+        let mut gaps = Vec::new();
+        for (i, span) in spans.iter().enumerate() {
+            let words = class_label(SEARCH_CLASSES[i]);
+            let cells = crate::kit::width(&words);
+            assert_eq!(usize::from(span.end() - span.start()) + 1, cells, "{locale}: {words}");
+            // A wide glyph's second cell draws nothing.
+            let mut x = *span.start();
+            let mut drawn = String::new();
+            while x <= *span.end() {
+                let symbol = buffer[(x, y)].symbol();
+                drawn.push_str(symbol);
+                x += crate::kit::width(symbol).max(1) as u16;
+            }
+            assert_eq!(drawn, words, "{locale}: whole");
+            if let Some(next) = spans.get(i + 1) {
+                assert!(next.start() > span.end(), "{locale}: {words} and the next");
+                gaps.push(next.start() - span.end() - 1);
+            }
+        }
+        assert!(*spans[4].end() < room.right(), "{locale}: inside the room");
+        assert!(gaps.iter().all(|gap| *gap == gaps[0] && (1..=2).contains(gap)), "{locale}: {gaps:?}");
+        assert!(!open || locale == "ja" || gaps[0] == 2, "{locale}: two cells wherever they fit");
+        assert!(open || gaps[0] == 2, "{locale}: the queue folded");
+    }
 }

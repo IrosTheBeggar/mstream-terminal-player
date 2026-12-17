@@ -633,10 +633,13 @@ pub(crate) struct Gui {
     /// keyboard move reveals, the wheel scrolls freely).
     files_view: ListView,
     search_view: ListView,
-    /// The chip cursor among the five class chips, and which classes the
-    /// menu shows — the search params. The server answers every class in
-    /// one reply, so the choice is instant and free to change.
+    /// The chips' hand among the five class chips, where it is and whether it
+    /// is up (the kit's list-cursor law, the chips' own: ← → and `t` bring it
+    /// up, Esc and a press stow it), and which classes the menu shows — the
+    /// search params. The server answers every class in one reply, so the
+    /// choice is instant and free to change.
     chip: usize,
+    chip_held: bool,
     classes_on: [bool; 5],
     /// The queue panel's viewport, and the playing track last seen — the
     /// panel reveals the playing row only when the TRACK changes (a row
@@ -777,6 +780,7 @@ impl Gui {
             files_view: ListView::default(),
             search_view: ListView::default(),
             chip: 0,
+            chip_held: false,
             classes_on: [true; 5],
             queue_view: ListView::default(),
             last_playing: None,
@@ -1229,7 +1233,7 @@ impl Gui {
                     // list-cursor law); the Library rooms' `open` and the
                     // Auto DJ room's stow their own.
                     self.files_view.stow();
-                    self.search_view.stow();
+                    search::stow_hands(self);
                     self.playlists.list.stow();
                     self.playlists.tracks.stow();
                     self.albums.wall.stow();
