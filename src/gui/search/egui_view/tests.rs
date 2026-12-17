@@ -694,7 +694,8 @@ fn far_down_a_class_each_row_is_its_own_hits() {
 fn a_press_is_lost_where_another_list_came_under_it() {
     let _en = in_locale("en");
     let at = on_row(1);
-    let changes: [(&str, fn() -> Gui, fn(&mut Gui)); 4] = [
+    type Change = (&'static str, fn() -> Gui, fn(&mut Gui));
+    let changes: [Change; 4] = [
         ("a class opened", || at_the_menu([0, 2, 3, 1, 2]), |gui| open(gui, 1)),
         (
             "an artist's albums landed",

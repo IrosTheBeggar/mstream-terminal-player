@@ -3653,7 +3653,7 @@ fn nothing_of_search_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
         over.2(&mut gui);
         stage.turn(&mut gui, Vec::new());
         assert!(gui.app.editing_query, "the box open under {}", over.0);
-        assert_eq!(gui.ui.caret_at(), Some(typed).filter(|_| gui.servers.drop_open), "under {}", over.0);
+        assert_eq!(gui.ui.caret_at(), gui.servers.drop_open.then_some(typed), "under {}", over.0);
     }
 }
 
