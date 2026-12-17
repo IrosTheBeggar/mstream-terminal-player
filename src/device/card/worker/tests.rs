@@ -24,6 +24,8 @@ pub(crate) struct Shelf {
     /// card: the one at its path, but for a card put in another's reader
     /// ([`Shelf::put_from`]).
     cards: Mutex<Vec<(Found, u32, PathBuf)>>,
+    /// The looks at the volumes so far ([`Shelf::looked_at`]).
+    looks: std::sync::atomic::AtomicUsize,
     pub(crate) ejected: Mutex<Vec<String>>,
     /// Opening a card breaks the thread that asks (a fault of the worker's).
     breaks: AtomicBool,
@@ -63,11 +65,25 @@ impl Shelf {
             change(found);
         }
     }
+
+    /// Waits until a worker with no job under way has made of the shelf
+    /// what it makes of it as it is now, and told it: the first look at the
+    /// volumes from here on is its look at the readers, and by the second
+    /// (its next, or that of a job the first began) the first is through.
+    pub(crate) fn looked_at(&self) {
+        let (from, t0) = (self.looks.load(Ordering::SeqCst), Instant::now());
+        while self.looks.load(Ordering::SeqCst) < from + 2 {
+            assert!(t0.elapsed() < Duration::from_secs(30), "waited for two looks at the volumes");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 impl Volumes for Shelf {
     fn find(&self) -> io::Result<Vec<Found>> {
-        Ok(self.cards.lock().unwrap().iter().map(|(f, ..)| f.clone()).collect())
+        let cards = self.cards.lock().unwrap();
+        self.looks.fetch_add(1, Ordering::SeqCst);
+        Ok(cards.iter().map(|(f, ..)| f.clone()).collect())
     }
 
     fn open(&self, found: &Found) -> Option<Box<dyn CardWrite>> {
