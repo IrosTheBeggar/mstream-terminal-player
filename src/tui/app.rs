@@ -37,7 +37,7 @@ const SEEK_STEP: f64 = 5.0;
 const SEEK_STEP_FAR: f64 = 60.0;
 const VOLUME_STEP: f32 = 0.05;
 /// Rows a page key moves. Ctrl+u/d move half of this, as they do in vim.
-const PAGE_STEP: isize = 10;
+pub(crate) const PAGE_STEP: isize = 10;
 /// Covers and shapes kept decoded; past it the oldest go, whatever is on
 /// screen aside. The point is that a player left running for a week cannot
 /// grow without bound. Sized for the largest wall page plus the queue

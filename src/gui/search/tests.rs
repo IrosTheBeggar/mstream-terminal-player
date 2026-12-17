@@ -1,5 +1,6 @@
 //! The Search room's shell, headless: who holds the keys while a search is
-//! typed, what ends the typing, and what each way out of the room leaves behind.
+//! typed, what ends the typing, what each way out of the room leaves behind,
+//! and where the rows' cursor stands and goes.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -14,9 +15,10 @@ use crate::gui::{
     NAV, PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, RowVerb, SEARCH_NAV, SETTINGS_NAV, SONIC_NAV, Screen,
     SettingsRoom, actions, discover, dj, handle_key, peer_recs, render, ytdl,
 };
+use crate::kit::theme::th;
 use crate::setup::tests::in_locale;
-use crate::tui::app::{Capture, Effect, Entry, Focus, SearchClass, SearchNode, SearchPhase, SeedList, SonicSide, Tab};
-use crate::tui::worker::{ApiCmd, Event, LibraryNode};
+use crate::tui::app::{Capture, Effect, Entry, Focus, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, SeedList, SonicSide, Tab};
+use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
 /// A server nobody answers for: nothing a test does reaches out.
 const HOST: &str = "http://host.invalid:3000";
@@ -712,4 +714,175 @@ fn the_boxs_esc_is_a_cancel_in_every_language() {
         assert!(last(&edit).starts_with("Esc "), "{locale}: {edit}");
         assert_eq!(last(&edit), last(&name), "{locale}");
     }
+}
+
+// ── The rows' cursor ────────────────────────────────────────────────────────
+
+/// The class the cursor is on, at the menu.
+fn on_class(gui: &Gui) -> Option<SearchClass> {
+    match gui.app.search.selected()? {
+        Entry::Search { node: SearchNode::Class(class), .. } => Some(*class),
+        other => panic!("not the menu: {other:?}"),
+    }
+}
+
+/// The lit row of the list as drawn, by its place among the rows shown; none
+/// where none is lit. Two lit is a fault of its own.
+fn lit_row(gui: &mut Gui) -> Option<usize> {
+    let buffer = buffer(gui);
+    let room = gui.room_rect();
+    let lit: Vec<u16> = (room.y + 6..room.bottom()).filter(|y| buffer[(room.x, *y)].bg == th().accent).collect();
+    assert!(lit.len() < 2, "rows {lit:?} are lit");
+    lit.first().map(|y| usize::from(y - room.y - 6))
+}
+
+/// Whichever classes are switched off, the menu's cursor is on one that
+/// shows: where it stands as they go, at each step of ↑ and ↓, and under
+/// Enter, which opens the class lit. With none shown there is no cursor and
+/// Enter does nothing. The keys walked the pane, hidden rows and all, so the
+/// light went out and Enter opened a class that was not on screen.
+#[test]
+fn no_class_switched_off_is_under_the_cursor_nor_opened_whichever_is_off() {
+    let _en = in_locale("en");
+    for on in 0..32u8 {
+        let on = |i: usize| on & (1 << i) != 0;
+        let shown: Vec<SearchClass> = (0..5).filter(|i| on(*i)).map(|i| SEARCH_CLASSES[i]).collect();
+        let what = format!("{shown:?} shown");
+        // The chips pressed one at a time under the held cursor, and set
+        // before the search is asked: Enter, Enter opens what is lit.
+        for before in [false, true] {
+            let mut gui = if before { stage() } else { landed([2, 2, 3, 1, 1]) };
+            for i in (0..5).filter(|i| !on(*i)) {
+                gui.act(Act::Chip(i));
+            }
+            if before {
+                type_search(&mut gui, "moon");
+                key(&mut gui, KeyCode::Enter);
+                land(&mut gui, "moon", hits([2, 2, 3, 1, 1]));
+                let mut first = landed([2, 2, 3, 1, 1]);
+                first.classes_on = gui.classes_on;
+                key(&mut first, KeyCode::Enter);
+                let opened = shown.first().map_or(SearchNode::Root, |class| SearchNode::Class(*class));
+                assert_eq!(first.app.search_node(), &opened, "{what}: Enter, Enter");
+            } else {
+                assert!(on_class(&gui).is_none_or(|class| shown.contains(&class)), "{what}: on {:?}", on_class(&gui));
+                assert_eq!(on_class(&gui).is_none(), shown.is_empty(), "{what}");
+            }
+            for _ in 0..6 {
+                key(&mut gui, KeyCode::Up);
+            }
+            assert_eq!(on_class(&gui), shown.first().copied(), "{what}: the top");
+            let mut walked: Vec<SearchClass> = on_class(&gui).into_iter().collect();
+            for place in 0..shown.len() {
+                assert_eq!(lit_row(&mut gui), Some(place), "{what}: the row under the cursor is lit");
+                key(&mut gui, KeyCode::Down);
+                walked.extend(on_class(&gui));
+            }
+            walked.dedup();
+            assert_eq!(walked, shown, "{what}: \u{2193} steps over what is hidden, and stops at the last");
+            key(&mut gui, KeyCode::Enter);
+            let opened = shown.last().map_or(SearchNode::Root, |class| SearchNode::Class(*class));
+            assert_eq!(gui.app.search_node(), &opened, "{what}: Enter opens the one lit");
+            key(&mut gui, KeyCode::Char('h'));
+            assert_eq!(on_class(&gui), shown.last().copied(), "{what}: and h comes back to it");
+        }
+    }
+}
+
+/// A class switched off under the cursor hands it to the next that shows,
+/// else to the one before; one switched off elsewhere leaves it be. With
+/// every class off there is none, and the first that comes back takes it.
+/// Switched off from inside it, its row is gone when `h` comes back.
+#[test]
+fn a_class_switched_off_hands_the_cursor_to_the_next_shown_else_the_one_before() {
+    use SearchClass::{Albums, Artists, Files, Lyrics, Titles};
+    let _en = in_locale("en");
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    for _ in 0..2 {
+        key(&mut gui, KeyCode::Down);
+    }
+    assert_eq!(on_class(&gui), Some(Titles));
+    for (chip, then) in [(0, Some(Titles)), (2, Some(Files)), (3, Some(Lyrics)), (4, Some(Albums)), (1, None), (3, Some(Files)), (0, Some(Files))] {
+        gui.act(Act::Chip(chip));
+        assert_eq!(on_class(&gui), then, "chip {chip} of {:?}", gui.classes_on);
+    }
+    assert_eq!(lit_row(&mut gui), Some(1), "and still lit: Artists, then Files");
+
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    key(&mut gui, KeyCode::Enter);
+    assert_eq!(gui.app.search_node(), &SearchNode::Class(Artists));
+    gui.act(Act::Chip(0));
+    assert_eq!(gui.app.search.state.selected(), Some(1), "inside a class a chip hides nothing");
+    key(&mut gui, KeyCode::Char('h'));
+    assert_eq!(on_class(&gui), Some(Albums));
+}
+
+/// PageUp and PageDown walk Search's rows ten at a time as they walk Files':
+/// the first only picks the cursor up, the ends hold, and at the menu they
+/// stop at the last class shown. They did nothing.
+#[test]
+fn the_page_keys_walk_searchs_rows() {
+    let _en = in_locale("en");
+    let mut gui = landed([2, 2, 30, 1, 1]);
+    gui.act(Act::PaneRow(List::Search, 2, RowVerb::Open));
+    assert!(!gui.search_view.held);
+    let at = |gui: &Gui| gui.app.search.state.selected();
+    for (code, then) in [
+        (KeyCode::PageDown, 1), (KeyCode::PageDown, 11), (KeyCode::PageDown, 21), (KeyCode::PageDown, 30), (KeyCode::PageDown, 30),
+        (KeyCode::PageUp, 20), (KeyCode::PageUp, 10), (KeyCode::PageUp, 0), (KeyCode::PageUp, 0),
+    ] {
+        key(&mut gui, code);
+        assert_eq!(at(&gui), Some(then), "{code:?}");
+        assert!(lit_row(&mut gui).is_some(), "{code:?}: in view");
+    }
+
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    gui.act(Act::Chip(4));
+    gui.act(Act::Chip(0));
+    key(&mut gui, KeyCode::PageDown);
+    assert_eq!(on_class(&gui), Some(SearchClass::Files));
+    key(&mut gui, KeyCode::PageUp);
+    assert_eq!(on_class(&gui), Some(SearchClass::Albums));
+}
+
+/// Enter into a list and `h` back out bring the cursor into view, so no key
+/// acts on a row nobody sees (Q-S2-2, Q-S4-1). The list entered kept the
+/// scroll of the one left, and the one come back to the scroll of the one
+/// entered. Stowed, `h` still brings the place back in view, unlit.
+#[test]
+fn enter_and_back_bring_the_cursor_into_view() {
+    let _en = in_locale("en");
+    let mut gui = landed([30, 2, 3, 1, 1]);
+    key(&mut gui, KeyCode::Enter);
+    for _ in 0..24 {
+        key(&mut gui, KeyCode::Down);
+        buffer(&mut gui);
+    }
+    assert_eq!(gui.app.search.state.selected(), Some(25));
+    assert!(gui.search_view.scroll > 2);
+    key(&mut gui, KeyCode::Enter);
+    let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("into the artist") };
+    // Frames drawn while the albums are on their way spend nothing.
+    assert_eq!(lit_row(&mut gui), None);
+    let albums = (0..40).map(|i| serde_json::from_value(json!({ "name": format!("Album {i:02}"), "album_art_file": null })).unwrap()).collect();
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::Library { generation, dest: Tab::Search, node, data: LibraryData::Albums(albums) });
+    assert_eq!(gui.app.search.entries.len(), 41);
+    assert_eq!((gui.app.search.state.selected(), lit_row(&mut gui)), (Some(1), Some(0)), "the first album, at the top");
+
+    gui.act(Act::ScrollTo(List::Search, 0));
+    buffer(&mut gui);
+    key(&mut gui, KeyCode::Char('h'));
+    assert_eq!(gui.app.search.state.selected(), Some(25), "back on the artist");
+    assert!(lit_row(&mut gui).is_some(), "in view");
+
+    // By the pointer, the keys' hand down: the row comes back in view.
+    gui.act(Act::PaneRow(List::Search, 25, RowVerb::Open));
+    gui.act(Act::ScrollTo(List::Search, 0));
+    buffer(&mut gui);
+    key(&mut gui, KeyCode::Char('h'));
+    buffer(&mut gui);
+    let height = usize::from(gui.room_rect().height) - 8;
+    assert!((gui.search_view.scroll..gui.search_view.scroll + height).contains(&25), "{}", gui.search_view.scroll);
+    assert!(!gui.search_view.held);
 }

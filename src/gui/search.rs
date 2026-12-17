@@ -13,7 +13,7 @@ use rust_i18n::t;
 
 use crate::kit::theme::th;
 use crate::kit::{dim, scroll_list};
-use crate::tui::app::{Action, App, Entry, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, Tab};
+use crate::tui::app::{Action, App, Entry, PAGE_STEP, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, Tab};
 
 use super::{
     Act, Gui, List, SEARCH_NAV, bar, bright_bold, draw_marked_rows, keep_doors, put, sel, servers, text_field,
@@ -34,6 +34,78 @@ pub(super) fn class_label(class: SearchClass) -> String {
     }
 }
 
+// ── The rows shown ──────────────────────────────────────────────────────────
+
+/// The pane rows on show, by their places in the pane: at the menu the
+/// classes whose chip is on, inside a class or a drill every row. The draw
+/// and the keys both go by this, so a press and a key mean the rows seen.
+pub(super) fn shown(gui: &Gui) -> Vec<usize> {
+    let on = |entry: &Entry| match entry {
+        Entry::Search { node: SearchNode::Class(class), .. } => gui.classes_on[class_idx(*class)],
+        _ => true,
+    };
+    gui.app.search.entries.iter().enumerate().filter(|(_, entry)| on(entry)).map(|(i, _)| i).collect()
+}
+
+/// Seat the cursor on a row shown: where it is if that row shows, else the
+/// next that does, else the one before; the first from none, and none where
+/// nothing shows. Asked before anything reads it, since a chip, a landing and
+/// a way back can each leave it on a class switched off, which Enter opened
+/// unseen.
+pub(super) fn settle(gui: &mut Gui) {
+    let rows = shown(gui);
+    let cursor = &mut gui.app.search.state;
+    let seat = match cursor.selected() {
+        Some(at) => rows.iter().find(|row| **row >= at).or(rows.last()),
+        None => rows.first(),
+    };
+    if cursor.selected() != seat.copied() {
+        cursor.select(seat.copied());
+    }
+}
+
+/// A walking key: a stowed cursor is picked up where it rests and nothing
+/// moves; a held one steps `delta` rows among those shown, stopping at the
+/// ends, and comes into view. Not the App's own walk, which counts the rows
+/// a chip hides.
+fn walk(gui: &mut Gui, delta: isize) {
+    gui.seat(List::Search);
+    settle(gui);
+    let walks = gui.search_view.held;
+    gui.search_view.pick_up();
+    if walks {
+        let rows = shown(gui);
+        let at = gui.app.search.state.selected().and_then(|at| rows.iter().position(|row| *row == at));
+        if let Some(at) = at {
+            let to = at.saturating_add_signed(delta).min(rows.len() - 1);
+            gui.app.search.state.select(Some(rows[to]));
+        }
+    }
+}
+
+/// Switch class `i` on or off. The server answers every class at once, so
+/// nothing is asked; the cursor leaves a row that went.
+fn flip(gui: &mut Gui, i: usize) {
+    gui.classes_on[i] = !gui.classes_on[i];
+    settle(gui);
+}
+
+/// Where the room's drill stands: the menu, the class, or what was opened out
+/// of it, and how deep. Two places differ in it, whatever their rows read.
+pub(super) fn place(app: &App) -> u64 {
+    keep_doors::sig(|h| {
+        use std::hash::Hash;
+        let node = app.search_node();
+        std::mem::discriminant(node).hash(h);
+        match node {
+            SearchNode::Root => {}
+            SearchNode::Class(class) => class_idx(*class).hash(h),
+            SearchNode::Library(node) => keep_doors::hash_node(node, h),
+        }
+        app.search.trail.len().hash(h);
+    })
+}
+
 // ── Acts and keys ───────────────────────────────────────────────────────────
 
 /// The room's acts. Returns true when the act was its own.
@@ -41,7 +113,7 @@ pub(super) fn act(gui: &mut Gui, act: &Act) -> bool {
     match act {
         Act::Chip(i) => {
             gui.chip = *i;
-            gui.classes_on[*i] = !gui.classes_on[*i];
+            flip(gui, *i);
         }
         Act::EditQuery => open_box(gui),
         _ => return false,
@@ -125,13 +197,32 @@ pub(super) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     if gui.active != SEARCH_NAV {
         return None;
     }
+    // Whatever the key does, it does to a row on show.
+    settle(gui);
     match key.code {
-        KeyCode::Down => gui.walk(List::Search, Action::Down),
-        KeyCode::Up => gui.walk(List::Search, Action::Up),
-        KeyCode::Enter => gui.row_verb(List::Search, Action::Activate),
+        KeyCode::Down => walk(gui, 1),
+        KeyCode::Up => walk(gui, -1),
+        KeyCode::PageDown => walk(gui, PAGE_STEP),
+        KeyCode::PageUp => walk(gui, -PAGE_STEP),
+        // Enter and back bring the cursor into view, as Files' do, so no key
+        // acts on a row nobody sees (Q-S2-2, Q-S4-1): Enter where it was held
+        // — stowed, it does nothing — and back where the place moved.
+        KeyCode::Enter => {
+            let held = gui.search_view.held;
+            gui.row_verb(List::Search, Action::Activate);
+            if held {
+                gui.search_view.reveal = true;
+            }
+        }
         KeyCode::Char('h') | KeyCode::Backspace => {
             gui.seat(List::Search);
+            let before = place(&gui.app);
             gui.forward(Action::Back);
+            if place(&gui.app) != before {
+                gui.search_view.reveal = true;
+                // The class it came through may be switched off since.
+                settle(gui);
+            }
         }
         KeyCode::Char('a') => gui.row_verb(List::Search, Action::AddToQueue),
         KeyCode::Char('N') => gui.row_verb(List::Search, Action::AddNext),
@@ -223,21 +314,10 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         return;
     }
 
-    // The pane, class-filtered at the MENU level only: a chip turned off
-    // hides its class row; inside a drill every row shows. Rows pair with
-    // their pane index, so clicks land on the right entry either way.
-    let entries = &gui.app.search.entries;
-    let at_menu = entries.iter().all(|e| matches!(e, Entry::Search { .. }));
-    let visible_rows: Vec<(usize, &Entry)> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| match e {
-            Entry::Search { node: SearchNode::Class(c), .. } if at_menu => {
-                gui.classes_on[class_idx(*c)]
-            }
-            _ => true,
-        })
-        .collect();
+    // The rows shown, each with its place in the pane, so clicks land on the
+    // right entry whatever a chip hides.
+    settle(gui);
+    let visible_rows = shown(gui);
 
     let list = Rect {
         x: content.x,
@@ -250,21 +330,20 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         return;
     }
     let selected = gui.app.search.state.selected();
-    let sel_pos = selected.and_then(|sel| visible_rows.iter().position(|(i, _)| *i == sel));
+    let sel_pos = selected.and_then(|sel| visible_rows.iter().position(|i| *i == sel));
     let (first, visible) = gui.search_view.window(visible_rows.len(), sel_pos, list.height as usize);
-    let shown = gui.search_view.shown(selected);
+    let lit = gui.search_view.shown(selected);
     // A connected server's song hits wear their songs' copies (the user's
     // 2026-10-27 call): asked for the hits on screen, by the words they
     // answer, the box open or not.
     let total = visible_rows.len();
-    let indices: Vec<usize> = visible_rows[first..first + visible].iter().map(|(i, _)| *i).collect();
     if gui.app.session.peer.is_some() {
         // The block of hits that holds those on screen.
-        let near: Vec<usize> = visible_rows[keep_doors::near(first, visible, total)].iter().map(|(i, _)| *i).collect();
-        marks(gui, &near);
+        marks(gui, &visible_rows[keep_doors::near(first, visible, total)]);
     }
     let entries = &gui.app.search.entries;
-    let rows: Vec<(usize, &Entry)> = indices.iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
+    let rows: Vec<(usize, &Entry)> =
+        visible_rows[first..first + visible].iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
     let marks = keep_doors::row_marks(&gui.app, &rows, false);
     let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
     draw_marked_rows(
@@ -274,7 +353,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         &rows,
         &marks,
         list,
-        shown,
+        lit,
         List::Search,
         gui.app.capture.is_none(),
     );
