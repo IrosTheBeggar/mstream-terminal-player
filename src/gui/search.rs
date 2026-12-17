@@ -17,7 +17,7 @@ use ratatui::style::{Modifier, Style};
 use rust_i18n::t;
 
 use crate::api::types::{SearchResults, name_key};
-use crate::kit::theme::th;
+use crate::kit::theme::{Theme, Tier, th};
 use crate::kit::{dim, scroll_list, width};
 use crate::tui::app::entries::search_counts;
 use crate::tui::app::{Action, App, Entry, PAGE_STEP, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, Tab};
@@ -573,19 +573,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let mut x = content.x;
     for (i, label) in labels.iter().enumerate() {
         let rect = Rect { x, y: chips_y, width: widths[i], height: 1 };
-        let on = gui.classes_on[i];
-        let style = if gui.chip_held && gui.chip == i {
-            // The hand: a slab of the chip's own state, not the selection's
-            // one colour, under which on and off looked alike.
-            Style::default().bg(if on { th().ok } else { th().dim }).fg(th().on_accent).add_modifier(Modifier::BOLD)
-        } else if on {
-            // Under the pointer too, so the press that switches it off shows.
-            Style::default().fg(th().ok).add_modifier(Modifier::BOLD)
-        } else if gui.ui.hovers(rect) {
-            bright_bold()
-        } else {
-            dim()
-        };
+        let style = chip_style(th(), gui.classes_on[i], gui.chip_held && gui.chip == i, gui.ui.hovers(rect));
         put(frame, x, chips_y, label, style);
         gui.ui.click(rect, Act::Chip(i));
         x += rect.width + gap;
@@ -659,6 +647,27 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     );
     if holds_nothing(gui) && list.height > 1 {
         put(frame, list.x, list.y + 1, &t!("gui.files.empty"), dim());
+    }
+}
+
+/// How a class chip is drawn: its class `on` or off, the hand on it (`held`)
+/// or the pointer over it (`hover`).
+fn chip_style(theme: &Theme, on: bool, held: bool, hover: bool) -> Style {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    if held {
+        // The hand: a slab of the chip's own state, not the selection's one
+        // colour, under which on and off looked alike. Off, with 16 colours,
+        // the word is not bold: xterm and PuTTY brighten bold black to the
+        // dark grey it would stand on.
+        let word = if !on && theme.tier == Tier::Ansi { Style::default() } else { bold };
+        word.bg(if on { theme.ok } else { theme.dim }).fg(theme.on_accent)
+    } else if on {
+        // Under the pointer too, so the press that switches it off shows.
+        bold.fg(theme.ok)
+    } else if hover {
+        bold.fg(theme.bright)
+    } else {
+        Style::default().fg(theme.dim)
     }
 }
 

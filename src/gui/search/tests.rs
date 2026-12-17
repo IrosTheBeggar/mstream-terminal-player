@@ -20,7 +20,7 @@ use crate::gui::{
     NAV, PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, RowVerb, SEARCH_NAV, SETTINGS_NAV, SONIC_NAV, Screen,
     SettingsRoom, actions, discover, dj, handle_key, peer_recs, render, ytdl,
 };
-use crate::kit::theme::th;
+use crate::kit::theme::{Tier, palette, th};
 use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, Focus, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, SeedList, SonicSide, Tab};
 use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
@@ -1037,7 +1037,8 @@ fn looks(gui: &mut Gui) -> Vec<Look> {
                 let bold = cell.modifier.contains(Modifier::BOLD);
                 match (cell.fg, cell.bg) {
                     (fg, bg) if fg == theme.on_accent && bg == theme.ok && bold => Look::HeldOn,
-                    (fg, bg) if fg == theme.on_accent && bg == theme.dim && bold => Look::HeldOff,
+                    // Bold but on 16 colours, whatever terminal runs the tests.
+                    (fg, bg) if fg == theme.on_accent && bg == theme.dim && bold == (theme.tier != Tier::Ansi) => Look::HeldOff,
                     (fg, _) if fg == theme.ok && bold => Look::On,
                     (fg, _) if fg == theme.bright && bold => Look::Lit,
                     (fg, _) if fg == theme.dim && !bold => Look::Off,
@@ -1163,6 +1164,26 @@ fn a_chip_under_the_pointer_still_says_whether_it_is_on() {
     assert_eq!(looks(&mut gui)[1], Look::HeldOff);
     key(&mut gui, KeyCode::Char('t'));
     assert_eq!(looks(&mut gui)[1], Look::HeldOn);
+}
+
+/// The word on the hand's slab can be read on every palette. A terminal of
+/// 16 colours may draw bold black as dark grey, which is the ground of the
+/// slab of a chip that is off: there the word is black alone. Every other
+/// slab keeps its bold, and its state's colour for a ground.
+#[test]
+fn the_word_under_the_chips_hand_is_legible_on_every_palette() {
+    use ratatui::style::Color;
+    for tier in [Tier::Truecolor, Tier::C256, Tier::Ansi] {
+        let theme = palette(tier);
+        for (on, ground) in [(true, theme.ok), (false, theme.dim)] {
+            for hover in [false, true] {
+                let style = super::chip_style(&theme, on, true, hover);
+                assert_eq!((style.bg, style.fg), (Some(ground), Some(theme.on_accent)), "{tier:?}, on {on}");
+                let bold = style.add_modifier.contains(Modifier::BOLD);
+                assert_eq!(bold, ground != Color::DarkGray, "{tier:?}, on {on}");
+            }
+        }
+    }
 }
 
 /// In every language the chips stand whole on one line inside the room at
