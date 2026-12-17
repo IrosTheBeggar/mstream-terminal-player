@@ -933,19 +933,20 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
 /// and never hidden, its songs in the page's own words.
 #[cfg(feature = "window")]
 pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::AlbumFace<'a> {
-    use super::browse::egui_view::{Body, Rows};
+    use super::browse::egui_view::{Body, Places, Rows};
+    use super::search::RowWords;
     let pane = &gui.app.library;
     let body = match slot.window {
         Some((first, visible)) => Body::Rows(Rows {
             list: List::AlbumTracks,
             entries: &pane.entries,
-            skip: 0,
+            places: Places::After(0),
             first,
             visible,
             cursor: wall_ref(gui).tracks.shown(pane.state.selected()),
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
-            songs: Some(song_words(gui)),
+            words: Some(RowWords::Songs(song_words(gui))),
             nothing_matched: super::library::nothing_matched(gui),
         }),
         None if pane.loading => Body::Listing,

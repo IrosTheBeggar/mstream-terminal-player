@@ -568,7 +568,7 @@ pub(super) struct Step {
 }
 
 /// The order a line's pieces give way in before its subject does, in cells
-/// ([`fit`]) and in the points egui draws a head in (albums/egui_view.rs):
+/// ([`fit`]) and in the points egui draws a head in (browse/egui_view.rs):
 /// told once, so the two faces never drop a piece in another order.
 pub(super) const LADDER: [Step; 5] = [
     Step { tail: true, count: true, year: true, short: false },

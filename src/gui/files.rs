@@ -160,7 +160,7 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 /// on view, the empty words; else the rows on view.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
-    use super::browse::egui_view::{Body, Rows};
+    use super::browse::egui_view::{Body, Places, Rows};
     use egui_view::{FilesView, Head};
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
@@ -174,13 +174,13 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         Some((first, visible)) => Body::Rows(Rows {
             list: List::Files,
             entries: &files.entries,
-            skip: 0,
+            places: Places::After(0),
             first,
             visible,
             cursor: gui.files_view.shown(files.state.selected()),
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
-            songs: None,
+            words: None,
             nothing_matched: nothing_matched(gui),
         }),
     };

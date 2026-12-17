@@ -13,6 +13,7 @@ use ratatui::backend::TestBackend;
 
 use super::*;
 use crate::api::types::{MoodFilter, MoodLevel, MoodScale};
+use crate::gui::search::RowSaid;
 use crate::gui::{Gui, chrome, content_rect, middle, render};
 
 /// The room's part of a window `w` by `h` cells, as the frame's slot gives
@@ -496,7 +497,8 @@ fn a_way_back_short_of_room_is_its_chevron_and_is_its_own_rooms_alone() {
     let pass = |rig: &mut Rig, events: Vec<Event>, room: &str, short: bool| {
         rig.drawn_by(events, |ui, cx| {
             let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
-            let end = way_back(&mut pen, Id::new(room), "Vela\nTrio", short);
+            let way = WayBack { on: pen.at.line_one, id: Id::new(room), act: Act::LibBack, word: "Vela\nTrio", stepped: false };
+            let end = way_back(&mut pen, &way, short);
             assert!(near(end, pen.out.spots[0].0.max.x), "its right edge: {end}");
             pen.out
         })
@@ -518,6 +520,261 @@ fn a_way_back_short_of_room_is_its_chevron_and_is_its_own_rooms_alone() {
     let press = vec![button(at, true), button(at, false)];
     assert!(pass(&mut rig, press.clone(), "an album", true).presses.is_empty(), "the next room's: nobody's press");
     assert_eq!(pass(&mut rig, press, "an album", true).presses, [(at, Act::LibBack)], "and its own once it has stood there");
+}
+
+/// What an album's page says on its line one stands whole on any other line a
+/// room gives it, its pieces as far apart: the way back, with the room's own
+/// act, the small pointer where the room asks for one, the album with its
+/// credit, the year and the count, and nothing of it on line one. Guards
+/// Search's place line, 36 points under an album's, left with a word or a
+/// target up there.
+#[test]
+fn a_line_that_says_where_the_room_stands_is_all_on_the_line_it_is_given() {
+    let head = AlbumHead {
+        back: "Albums".into(),
+        title: "Cassini".into(),
+        credit: Some("Vela".into()),
+        named: false,
+        year: Some(2019),
+        count: Some("9 items".into()),
+    };
+    let under = Rangef::new(96.0, 116.0);
+    for (on, act, stepped) in [(ONE, Act::LibBack, false), (under, Act::SearchBack, true)] {
+        let mut rig = Rig::sized(160, 50, true);
+        let mut pass = || {
+            rig.drawn_by(Vec::new(), |ui, cx| {
+                let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 2), out: BrowseShown::default() };
+                let way = WayBack { on, id: Id::new("a room's"), act: act.clone(), word: &head.back, stepped };
+                album_line(&mut pen, &way, &head);
+                pen.out
+            })
+        };
+        let shot = pass();
+        let line = shot.line(on);
+        let words: Vec<&str> = line.iter().map(|text| text.words.as_str()).collect();
+        assert_eq!(words, ["Albums", "Cassini \u{2014} Vela", " · 2019", "9 items"], "{on:?}");
+        assert_eq!(shot.texts().len(), 4, "{on:?}: and no word off it");
+        assert!(line.iter().all(|text| near(text.baseline, rig.baseline(on))), "{on:?}: on its baseline: {line:?}");
+        let button = egui::Rect::from_x_y_ranges(LEFT..=AFTER_BACK + rig.width("Albums", strong(WORDS)), on);
+        assert!(matches!(&shot.out.spots[..], [(rect, does)] if same(*rect, button) && *does == act), "{on:?}: {:?}", shot.out.spots);
+        let pointers = shot.inked_in(egui::Rect::from_x_y_ranges(button.max.x..=button.max.x + 21.0, on)).len();
+        assert_eq!((pointers, shot.inked().len()), (usize::from(stepped), 1 + usize::from(stepped)), "{on:?}: the chevron, and the pointer");
+        let after = button.max.x + if stepped { 21.0 } else { 16.0 };
+        assert!(near(line[1].rect.min.x, after) && near(line[3].rect.max.x, 984.0), "{on:?}: {line:?}");
+    }
+}
+
+// ── Rows by a map, and rows with words of their own ────────────────────────
+
+/// Row `k`'s line in a room that keeps two lines for strips.
+fn low_row(k: usize) -> Rangef {
+    let top = 120.0 + 20.0 * k as f32;
+    Rangef::new(top, top + 20.0)
+}
+
+/// The next pass of `rows` alone, drawn by the pen as a room that keeps two
+/// lines for strips has it.
+fn listed(rig: &mut Rig, events: Vec<Event>, rows: &dyn Fn() -> Rows<'static>) -> Shot {
+    rig.drawn_by(events, |ui, cx| {
+        let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 2), out: BrowseShown::default() };
+        pen.rows(&rows(), 7_u64);
+        pen.out
+    })
+}
+
+/// `entries` for as long as the test process runs: rows that borrow them are
+/// made anew for every pass.
+fn kept(entries: Vec<Entry>) -> &'static [Entry] {
+    Vec::leak(entries)
+}
+
+/// Rows of Search's, every one of them on view.
+fn hits(entries: &'static [Entry], places: Places, said: Vec<RowSaid<'static>>) -> Rows<'static> {
+    let visible = match &places {
+        Places::After(_) => entries.len(),
+        Places::At(places) => places.len(),
+    };
+    let words = Some(RowWords::Said(said));
+    Rows { list: List::Search, entries, places, first: 0, visible, cursor: None, playing: None, verbs: true, words, nothing_matched: false }
+}
+
+fn said(name: &'static str, aside: Option<Aside>, detail: Option<&str>) -> RowSaid<'static> {
+    RowSaid { name: name.into(), aside, detail: detail.map(str::to_string) }
+}
+
+/// A song of the file `path`, three minutes long.
+fn file(path: &str) -> Entry {
+    let metadata = crate::api::types::TrackMetadata { duration: Some(180.0), ..Default::default() };
+    Entry::Track { label: path.into(), track: Box::new(crate::api::types::Track { filepath: path.into(), metadata }) }
+}
+
+/// Where a list hides some of its pane's entries, its rows close up over
+/// them, and each is its own entry's wherever a press, a right press, a verb
+/// or the dumps name it; a list no longer than its rows has no thumb,
+/// however many more its pane holds. A row that came to stand for another
+/// entry between the pass that drew it and the press is nobody's. Guards
+/// Search's menu with a class switched off in its middle, where a press on
+/// the second row opened the class that was not there.
+#[test]
+fn rows_that_stand_for_some_of_a_panes_entries_act_on_their_own() {
+    use crate::tui::app::{SearchClass, SearchNode};
+    let pal = Pal::now();
+    let class = |(class, label): (SearchClass, &str)| Entry::Search { label: label.into(), detail: "9".into(), node: SearchNode::Class(class) };
+    let names = ["Artists", "Albums", "Titles", "Files", "Lyrics"];
+    let classes = [SearchClass::Artists, SearchClass::Albums, SearchClass::Titles, SearchClass::Files, SearchClass::Lyrics];
+    let menu = kept(classes.into_iter().zip(names).map(class).collect());
+    let shown = |on: &'static [usize]| move || hits(menu, Places::At(on.to_vec()), on.iter().map(|at| said(names[*at], None, None)).collect());
+    let opens = |at: usize| Act::PaneRow(List::Search, at, RowVerb::Open);
+
+    let mut rig = Rig::new();
+    let shot = listed(&mut rig, Vec::new(), &shown(&[0, 2, 4]));
+    let drawn: Vec<String> = (0..4).flat_map(|k| shot.line(low_row(k))).map(|text| text.words).collect();
+    assert_eq!(drawn, ["Artists", "Titles", "Lyrics"], "closed up");
+    let boxes = |k: usize| egui::Rect::from_x_y_ranges(LEFT..=ROWS_END, low_row(k));
+    assert_eq!(shot.out.spots, [(boxes(0), opens(0)), (boxes(1), opens(2)), (boxes(2), opens(4))], "each its own entry's");
+    assert!(thumbs(&shot, &pal).is_empty(), "three rows of three");
+    let at = pos2(LEFT + 60.0, low_row(1).center());
+    let _ = listed(&mut rig, vec![moved(at)], &shown(&[0, 2, 4]));
+    let press = vec![button(at, true), button(at, false)];
+    assert_eq!(listed(&mut rig, press.clone(), &shown(&[0, 2, 4])).presses, [(at, opens(2))], "a press on the second");
+    assert!(listed(&mut rig, press.clone(), &shown(&[0, 1, 2, 4])).presses.is_empty(), "a class came back there as it was pressed");
+    assert_eq!(listed(&mut rig, press, &shown(&[0, 1, 2, 4])).presses, [(at, opens(1))], "and its own once it has stood there");
+
+    // From a place on: the second row of the view is the third of the list.
+    let shot = listed(&mut rig, Vec::new(), &|| Rows { first: 1, visible: 2, ..shown(&[0, 2, 4])() });
+    assert_eq!(shot.out.spots.iter().map(|(_, act)| act.clone()).take(2).collect::<Vec<_>>(), [opens(2), opens(4)]);
+    assert_eq!(thumbs(&shot, &pal).len(), 1, "two rows of three");
+
+    let songs = kept(vec![Entry::Parent, file("a/1.mp3"), file("a/2.mp3"), file("a/3.mp3")]);
+    let tracks = || hits(songs, Places::At(vec![0, 2, 3]), vec![said("..", None, None), said("2.mp3", None, None), said("3.mp3", None, None)]);
+    let _ = listed(&mut rig, vec![moved(at)], &tracks);
+    let shot = listed(&mut rig, vec![right(at, true), right(at, false)], &tracks);
+    assert_eq!(shot.contexts, [(at, Act::More(Tab::Search, 2))], "its sheet");
+    let verbs: Vec<Act> = shot.out.spots[2..6].iter().map(|(_, act)| act.clone()).collect();
+    let verb = |verb| Act::PaneRow(List::Search, 2, verb);
+    assert_eq!(verbs, [verb(RowVerb::Now), verb(RowVerb::Next), verb(RowVerb::Queue), Act::More(Tab::Search, 2)], "and its verbs");
+}
+
+/// What a class found stands at its row's right as a length does, dim in the
+/// monospace, 8 in, on the name's baseline, however the row stands; and the
+/// class's name runs to 8 points before it, no room kept for a length no
+/// class has. Guards a count that lights with its row, and a long class name
+/// cut short of an empty column.
+#[test]
+fn a_rows_detail_stands_where_a_length_does_and_its_name_runs_up_to_it() {
+    use crate::tui::app::{SearchClass, SearchNode};
+    let pal = Pal::now();
+    let long = "A class whose name is as long as no class of any language of ours is, so that it runs on";
+    let of = |class| Entry::Search { label: "Titles".into(), detail: "30".into(), node: SearchNode::Class(class) };
+    let menu = kept(vec![of(SearchClass::Titles), of(SearchClass::Lyrics)]);
+    let rows = || hits(menu, Places::After(0), vec![said("Titles", None, Some("30+")), said(long, None, Some("7"))]);
+    let mut rig = Rig::new();
+    let mut rest = Vec::new();
+    for at in [AWAY, pos2(LEFT + 60.0, low_row(0).center()), pos2(LEFT + 60.0, low_row(1).center())] {
+        let _ = listed(&mut rig, vec![moved(at)], &rows);
+        let shot = listed(&mut rig, Vec::new(), &rows);
+        let lines = [0, 1].map(|k| shot.line(low_row(k)));
+        for (line, says) in lines.iter().zip(["30+", "7"]) {
+            let [name, detail] = &line[..] else { panic!("a name and a count: {line:?}") };
+            assert_eq!((detail.words.as_str(), &detail.font, detail.ink), (says, &mono(12.0), pal.dim));
+            assert!(near(detail.rect.max.x, ROWS_END - 8.0) && near(detail.baseline, name.baseline), "{says}: {detail:?}");
+        }
+        assert!(!lines[0][0].cut, "a short name whole");
+        let name = &lines[1][0];
+        let before = ROWS_END - 8.0 - rig.width("7", mono(12.0)) - 8.0;
+        assert!(name.cut && near(name.wrap, (before - LEFT - 24.0).floor()), "up to 8 before its count: {name:?}");
+        let details = lines.map(|line| line[1].rect);
+        rest.push(details);
+        assert_eq!(details, rest[0], "nothing moves as a row lights");
+    }
+}
+
+/// What stands after a hit's name stands back, dim in the regular, where the
+/// name ends in the semibold, so it does not move as the row lights: whole
+/// where there is room, else cut at its end. A hit is said by the words it is
+/// handed and never by its label. A file's folder gives way from its head
+/// instead, and is cut once for the row at rest and under the pointer, to the
+/// room its verbs leave; where the file's name leaves it next to nothing
+/// there it has the row's, and the verbs cover its end. Either way what of
+/// it shows stands still as the pointer comes. Guards a folder that says
+/// "music/…" of every file, and one that slides along its row under the
+/// hand.
+#[test]
+fn what_stands_after_a_hits_name_stands_still_and_a_folder_gives_way_from_its_head() {
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let album = LibraryNode::Album {
+        name: "Cassini (Remastered)".into(),
+        artist: Some("Vela".into()),
+        album_artist: Default::default(),
+        year: Some(2019),
+        compilation: false,
+    };
+    let path = "music/The Boukmanflow Collective/The Long Way Round The Harbour/Disc 2/01.flac";
+    let (folder, _) = path.rsplit_once('/').unwrap();
+    // A name that leaves a folder less than 96 points beside the verbs.
+    let sep = " · ";
+    let beside = 408.0 - 8.0 - AFTER_BACK;
+    let mut name = String::from("01 ");
+    while beside - rig.width(&name, strong(13.0)) - rig.width(sep, body(13.0)) >= 90.0 {
+        name.push('a');
+    }
+    let name: &'static str = name.leak();
+    let wide = "A line of a song that goes on and on past the end of any row of this room there is, and then goes on";
+    let entries = kept(vec![Entry::Node { label: "Cassini (Remastered) (2019)".into(), node: album }, file("b.mp3"), file("c.mp3"), file(path), file("music/Vela/02.flac"), file("d.mp3")]);
+    let rows = || {
+        let folder_of = |folder: &str| Some(Aside::Folder(folder.into()));
+        let words = |words: &str| Some(Aside::Words(words.into()));
+        let said = vec![
+            said("Cassini (Remastered)", words("Vela · 2019"), None),
+            said("Vela - Probe", words(wide), None),
+            said("Vela - Alone", None, None),
+            said("01.flac", folder_of(folder), None),
+            said("02.flac", folder_of("music/Vela"), None),
+            said(name, folder_of(folder), None),
+        ];
+        hits(entries, Places::After(0), said)
+    };
+    let _ = listed(&mut rig, vec![moved(AWAY)], &rows);
+    let shot = listed(&mut rig, Vec::new(), &rows);
+    let rest = [0, 1, 2, 3, 4, 5].map(|k| shot.line(low_row(k)));
+    // A song's row ends with its length.
+    let aside = |line: &[Drawn]| line[1].clone();
+    let after = |name: &str| AFTER_BACK + rig.width(name, strong(13.0)).max(rig.width(name, body(13.0)));
+    for (line, name) in rest.iter().zip(["Cassini (Remastered)", "Vela - Probe", "Vela - Alone", "01.flac", "02.flac", name]) {
+        assert_eq!((line[0].words.as_str(), &line[0].font, line[0].ink), (name, &body(13.0), pal.text));
+        if name != "Vela - Alone" {
+            let aside = aside(line);
+            assert_eq!((&aside.font, aside.ink), (&body(13.0), pal.dim), "{name}");
+            assert!(near(aside.rect.min.x, after(name)) && near(aside.baseline, line[0].baseline), "{name}: {aside:?}");
+        }
+    }
+    assert_eq!((aside(&rest[0]).words.as_str(), rest[0].len()), (" · Vela · 2019", 2), "an album has no length");
+    assert_eq!(rest[2].iter().map(|text| text.words.as_str()).collect::<Vec<_>>(), ["Vela - Alone", "3:00"], "nothing to say after it");
+    let line = aside(&rest[1]);
+    let ends = ROWS_END - 8.0 - rig.width("99:59", mono(12.0)) - 8.0;
+    assert!(line.cut && line.words == format!("{sep}{wide}") && near(line.wrap, ((ends - AFTER_BACK).floor() - (after("Vela - Probe") - AFTER_BACK)).floor()), "cut at its end: {line:?}");
+    let tail = |drawn: &Drawn| drawn.words.strip_prefix(&format!("{sep}\u{2026}")).map(str::to_string);
+    for (k, end) in [(3, 400.0), (5, ends)] {
+        let drawn = aside(&rest[k]);
+        let tail = tail(&drawn).unwrap_or_else(|| panic!("its tail behind an ellipsis: {drawn:?}"));
+        assert!(folder.ends_with(&tail) && !drawn.cut && drawn.rect.max.x <= end && drawn.rect.max.x > end - 16.0, "{k}: to {end}: {drawn:?}");
+    }
+    assert_eq!(aside(&rest[4]).words, " · music/Vela", "whole where it fits");
+
+    for (k, at_rest) in rest.iter().enumerate() {
+        let at = pos2(LEFT + 60.0, low_row(k).center());
+        let _ = listed(&mut rig, vec![moved(at)], &rows);
+        let lit = listed(&mut rig, Vec::new(), &rows).line(low_row(k));
+        assert_eq!((&lit[0].font, lit[0].ink), (&strong(13.0), pal.text), "{k}: lit");
+        if k == 2 {
+            continue;
+        }
+        let (was, is) = (aside(at_rest), aside(&lit));
+        assert_eq!((is.words.as_str(), is.ink, is.rect.min), (was.words.as_str(), was.ink, was.rect.min), "{k}: where it stood");
+        let covered = [1, 5].contains(&k);
+        assert!(if covered { is.cut && is.rect.max.x <= 400.0 } else { is.rect == was.rect }, "{k}: {is:?}, at rest {was:?}");
+    }
 }
 
 /// Whether a pass's words stand inside `room`, each whole or cut with an

@@ -14,8 +14,9 @@ use super::super::tests::{Stand, album, artist_gui, every_way_in_reaches_its_car
 use super::super::{Grid, shape, wall_albums, wall_ref};
 use super::*;
 use crate::api::types::{AlbumCredit, MoodFilter, MoodScale, Track};
-use crate::gui::browse::egui_view::geom;
 use crate::gui::browse::egui_view::tests::*;
+use crate::gui::browse::egui_view::{Stands, geom};
+use crate::gui::keep_doors;
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{FRAME, draw_at};
 use crate::gui::middle::{self, Room, RoomSlot};

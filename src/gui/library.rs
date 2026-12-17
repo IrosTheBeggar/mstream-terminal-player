@@ -503,7 +503,7 @@ pub(super) fn nothing_matched(gui: &Gui) -> bool {
 /// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use super::browse::egui_view::{Body, Letters, Rows};
+    use super::browse::egui_view::{Body, Letters, Places, Rows};
     use egui_view::{Head, ListsView, Way};
     let name = super::NAV[gui.active].label();
     let Strips { mood, letters, lines } = slot.strips;
@@ -525,13 +525,13 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         Some((first, visible)) => Body::Rows(Rows {
             list: List::Library,
             entries: rows,
-            skip,
+            places: Places::After(skip),
             first,
             visible,
             cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
-            songs: None,
+            words: None,
             nothing_matched: nothing_matched(gui),
         }),
         None if gui.app.library.loading => Body::Listing,
