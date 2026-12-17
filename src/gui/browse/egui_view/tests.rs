@@ -327,6 +327,18 @@ impl Rig {
         self.measure(|ui| studio::width_of(ui, s, font.clone()))
     }
 
+    /// How wide a way back's word stands, at rest or lit, whichever is the
+    /// wider: where its box ends and what follows it starts.
+    pub(crate) fn word_width(&self, word: &str) -> f32 {
+        self.width(word, strong(13.0)).max(self.width(word, body(13.0)))
+    }
+
+    /// The room set in `fonts`, and the test's measures with it.
+    pub(crate) fn set_in(&mut self, fonts: egui::FontDefinitions) {
+        self.ctx.set_fonts(fonts.clone());
+        self.ruler.set_fonts(fonts);
+    }
+
     /// How wide a count lays out, its figures in the monospace.
     pub(crate) fn count_width(&self, count: &str) -> f32 {
         self.measure(|ui| studio::runs_width(ui, &studio::figured(count, &[], body(13.0), mono(12.0), Color32::WHITE)))
@@ -411,6 +423,22 @@ pub(crate) fn noto() -> Option<egui::FontDefinitions> {
     fonts.families.insert(egui::FontFamily::Proportional, family(&["noto"]));
     fonts.families.insert(egui::FontFamily::Name(crate::gui::window::panel::STRONG.into()), family(&["noto-strong", "noto"]));
     Some(fonts)
+}
+
+/// Faces whose regular sets every word wider than their semibold does: egui's
+/// monospace for the words, and its narrow face for the semibold. So a system
+/// has some words, where the two find a script in different fonts, or one
+/// figure, as Segoe UI its "1".
+pub(crate) fn wider_at_rest() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::empty();
+    for (name, face) in [("wide", epaint_default_fonts::HACK_REGULAR), ("narrow", epaint_default_fonts::UBUNTU_LIGHT)] {
+        fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_static(face)));
+    }
+    let strong_words = egui::FontFamily::Name(crate::gui::window::panel::STRONG.into());
+    for (family, face) in [(egui::FontFamily::Proportional, "wide"), (egui::FontFamily::Monospace, "wide"), (strong_words, "narrow")] {
+        fonts.families.insert(family, vec![face.into()]);
+    }
+    fonts
 }
 
 /// The windows a room must stand in, each with the scale it is drawn at: the
@@ -561,6 +589,50 @@ fn a_line_that_says_where_the_room_stands_is_all_on_the_line_it_is_given() {
         assert_eq!((pointers, shot.inked().len()), (usize::from(stepped), 1 + usize::from(stepped)), "{on:?}: the chevron, and the pointer");
         let after = button.max.x + if stepped { 21.0 } else { 16.0 };
         assert!(near(line[1].rect.min.x, after) && near(line[3].rect.max.x, 984.0), "{on:?}: {line:?}");
+    }
+}
+
+/// A way back says its word whole with the room for it, at rest as lit, and
+/// nothing on its line moves as it lights: whatever counts of ones its word
+/// has, as a class of Search's says its search's, and the artist "311", in the
+/// system's UI face, in Noto Sans, and in faces whose regular is the wider in
+/// every word. A "1" of Segoe UI is wider in the regular than in the semibold:
+/// measured by the semibold alone, "11 matches" read "11 match…" until the
+/// pointer came, with the room empty beside it.
+#[test]
+fn a_way_backs_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
+    let _en = crate::setup::tests::in_locale("en");
+    for (face, fonts) in faces().into_iter().chain([("a wider regular", Some(wider_at_rest()))]) {
+        let mut rig = Rig::sized(160, 50, true);
+        if let Some(fonts) = fonts {
+            rig.set_in(fonts);
+        }
+        for word in ["11 matches", "1 match", "101 matches", "111 matches", "111+ matches", "117 matches", "311", "Albums"] {
+            for stepped in [true, false] {
+                let head = AlbumHead { back: word.into(), title: "Titles".into(), credit: None, named: false, year: None, count: Some("11 items".into()) };
+                let mut pass = |events: Vec<Event>| {
+                    rig.drawn_by(events, |ui, cx| {
+                        let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 2), out: BrowseShown::default() };
+                        let way = WayBack { on: ONE, id: Id::new("a room's"), act: Act::SearchBack, word: &head.back, stepped };
+                        album_line(&mut pen, &way, &head);
+                        pen.out
+                    })
+                };
+                let what = format!("{face}: {word}, stepped {stepped}");
+                let _ = pass(vec![moved(AWAY)]);
+                let rest = pass(Vec::new());
+                let _ = pass(vec![moved(pos2(LEFT + 10.0, ONE.center()))]);
+                let lit = pass(Vec::new());
+                assert!(!rest.hand() && lit.hand(), "{what}");
+                for (shot, stands) in [(&rest, "at rest"), (&lit, "lit")] {
+                    let line = shot.line(ONE);
+                    assert!(line[0].words == word && line.iter().all(|text| !text.cut), "{what}, {stands}: {line:?}");
+                    let button = shot.spot(&Act::SearchBack).expect("the button");
+                    assert!(near(button.max.x, AFTER_BACK + rig.word_width(word)) && line[0].rect.max.x <= button.max.x + 0.01, "{what}, {stands}: {button:?}");
+                    assert!(near(line[1].rect.min.x, button.max.x + if stepped { 21.0 } else { 16.0 }), "{what}, {stands}: {line:?}");
+                }
+            }
+        }
     }
 }
 

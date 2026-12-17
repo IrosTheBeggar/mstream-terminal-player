@@ -371,9 +371,9 @@ fn numbered(entry: &Entry) -> Option<(&str, &str)> {
     Some((name, number))
 }
 
-/// How wide a row's `name` stands at the most, lit or at rest: in the
-/// semibold, or in the regular where that is the wider (a script the two
-/// faces find in different fonts).
+/// How wide `name`, a row's or a way back's, stands at the most, lit or at
+/// rest: in the semibold, or in the regular where that is the wider (a script
+/// the two faces find in different fonts, or a figure: Segoe UI's "1").
 fn name_width(ui: &Ui, name: &str) -> f32 {
     studio::width_of(ui, name, strong(WORDS)).max(studio::width_of(ui, name, body(WORDS)))
 }
@@ -1097,13 +1097,14 @@ pub(crate) struct WayBack<'a> {
 /// `way` as one button: the kit's chevron in back's slot and its word after
 /// it, both dim, and in the text colour, the word in the semibold, under the
 /// pointer. No tooltip: the word says it. `short` of room it is its chevron
-/// alone. Its right edge, which lighting it does not move.
+/// alone. Its right edge, which lighting it does not move: the box holds the
+/// word at rest and lit ([`name_width`]).
 pub(crate) fn way_back(pen: &mut Pen, way: &WayBack, short: bool) -> f32 {
     let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
     let word = studio::one_line(way.word);
     let slot = egui::Rect::from_x_y_ranges(at.left..=at.left + BACK, way.on);
     let from = slot.max.x + BACK_GAP;
-    let rect = if short { slot } else { slot.with_max_x(from + studio::width_of(ui, &word, strong(WORDS))) };
+    let rect = if short { slot } else { slot.with_max_x(from + name_width(ui, &word)) };
     let response = pen.control(rect, way.id, way.act.clone());
     let hot = pen.cx.gate.hot(response.as_ref());
     studio::icon_look(ui, slot, Icon::Back, pal.dim, hot, pal);
@@ -1198,11 +1199,11 @@ fn fit_with(ui: &Ui, line: &Line, credit: Option<&str>) -> Stands {
 }
 
 /// How far in from the room's left what follows the way back starts: `after`
-/// past the word `back`, as wide as it stands in the semibold, or where a
-/// crumb starts after Files' back once the chevron is alone.
+/// past the word `back`, as wide as its button keeps for it ([`way_back`]), or
+/// where a crumb starts after Files' back once the chevron is alone.
 pub(crate) fn lead(ui: &Ui, back: &str, after: f32) -> (f32, f32) {
     let short = BACK + BACK_GAP;
-    (short + studio::width_of(ui, back, strong(WORDS)) + after, short)
+    (short + name_width(ui, back) + after, short)
 }
 
 /// `line` as it `stands` from its left: the way back, the small pointer after
@@ -1275,9 +1276,9 @@ pub(crate) fn opener(pen: &mut Pen, room: &str, x: f32) {
     lit_word(pen, &word, rect, pen.cx.gate.hot(response.as_ref()));
 }
 
-/// `word` from the left of `rect`, its box on its line, as tall as that and as
-/// wide as the word stands in the semibold: dim, and in the text colour and
-/// the semibold while `hot`.
+/// `word` from the left of `rect`, its box on its line, as tall as that and
+/// wide enough for it: dim, and in the text colour and the semibold while
+/// `hot`.
 fn lit_word(pen: &Pen, word: &str, rect: egui::Rect, hot: bool) {
     let pal = pen.cx.pal;
     let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (pal.dim, body(WORDS)) };

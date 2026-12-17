@@ -412,7 +412,7 @@ fn the_line_under_the_chips_says_the_place_and_its_way_back_is_each_steps_own() 
     let line = shot.line(SAYS);
     assert_eq!(line.iter().map(|text| text.words.as_str()).collect::<Vec<_>>(), ["9 matches", "Artists", "2 items"]);
     assert!(line.iter().all(|text| near(text.baseline, baseline)), "{line:?}");
-    let way = egui::Rect::from_x_y_ranges(LEFT..=AFTER_BACK + rig.width("9 matches", strong(13.0)), SAYS);
+    let way = egui::Rect::from_x_y_ranges(LEFT..=AFTER_BACK + rig.word_width("9 matches"), SAYS);
     assert!(shot.spot(&Act::SearchBack).is_some_and(|rect| same(rect, way)), "{:?}", shot.spot(&Act::SearchBack));
     assert!((line[0].font.clone(), line[0].ink) == (body(13.0), pal.dim), "one word in one face, its figure too");
     assert!((line[1].font.clone(), line[1].ink) == (strong(13.0), pal.text) && near(line[1].rect.min.x, way.max.x + 21.0), "{line:?}");
@@ -459,7 +459,7 @@ impl Place {
         let wide = |words: &str| rig.width(words, strong(13.0));
         let year = self.year.map_or(0.0, |year| rig.count_width(year));
         let count = self.count.as_deref().map_or(0.0, |count| rig.count_width(count) + 16.0);
-        let whole = 24.0 + wide(&self.back) + 21.0;
+        let whole = 24.0 + rig.word_width(&self.back) + 21.0;
         let tries = [(whole, year, count), (whole, year, 0.0), (whole, 0.0, 0.0), (24.0, 0.0, 0.0)];
         let steps = |name: &str| {
             let stood = tries.into_iter().find(|(lead, year, count)| lead + wide(name) + year + count <= room)?;
@@ -511,7 +511,7 @@ fn the_place_line_gives_way_as_the_album_pages_does_in_every_language() {
                 let count = &line[line.len() - 1];
                 assert!(near(count.rect.max.x, end) && count.rect.min.x - line[line.len() - 2].rect.max.x >= 16.0 - 0.01, "{what}: {line:?}");
             }
-            let button = if worded { 24.0 + rig.width(&place.back, strong(13.0)) } else { 20.0 };
+            let button = if worded { 24.0 + rig.word_width(&place.back) } else { 20.0 };
             assert!(shot.spot(&Act::SearchBack).is_some_and(|rect| near(rect.width(), button)), "{what}: {:?}", shot.spot(&Act::SearchBack));
             let rows = (0..usize::from(rig.part.height)).map(row);
             let bands: Vec<Rangef> = [FIELD.y_range(), CHIPS, SAYS].into_iter().chain(rows).collect();
