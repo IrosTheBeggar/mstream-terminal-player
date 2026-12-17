@@ -130,10 +130,13 @@ was, asking the server nothing.
     the next note.
 12. **With no session** there is no box, no chip and no row, whatever was
     left: the room says what every room says then (multi-server.md clause
-    13). The same server back, by Try again or by the sign-in, the rows are
-    as they were left. Another server comes up with nothing searched and the
-    box open, and so does the same one where it was chosen afresh, in the
-    server menu or the Servers room: that is a switch.
+    13). The keys of what is not there rest, the cursor's and the chips'
+    hand's, as in every room; those that leave the room, the transport's
+    and `q` work, and `m` opens the playing track's sheet. The same server
+    back, by Try again or by the sign-in, the rows are as they were left.
+    Another server comes up with nothing searched and the box open, and so
+    does the same one where it was chosen afresh, in the server menu or the
+    Servers room: that is a switch.
 
 ### The chips and the two hands
 
@@ -445,7 +448,7 @@ search ("Filenames", "20 matches") are English too, and its own.
   cursor under all 32 settings of the chips; the page keys; the chips' hand,
   and its word legible on every palette; the chips and the place line in ten
   languages, the line at every width; every empty list's words; the counts;
-  what every hit says.
+  what every hit says; no key working what is not there with no session.
 - **The face** (`src/gui/search/egui_view/tests.rs`): its slot and its caret,
   the field, the chips, the place line and its give-way, the rows and their
   presses, the states, no session; and every line of it at every scale, in
@@ -505,6 +508,13 @@ search ("Filenames", "20 matches") are English too, and its own.
       thrown away, and one song with no name lost the whole answer;
     - a rating did not reach a class opened again; and another server kept
       the last one's count.
+  - **Mended after the live tour and the check of this contract**, in both
+    faces:
+    - with no session the room's keys worked the rows kept for the same
+      server's return: ↓ and Enter opened a class, or replaced the queue,
+      behind "couldn't connect", and `m` opened the sheet of a song nobody
+      saw. Files' did so too. Both rest now, as the list rooms' did, and the
+      tips line is the one every room has then (clause 12).
   - **The looks the canvas chose that the cells do not have**: one field
     with a magnifier for the card (D-S6-34); a lamp to each chip, the ring
     round the hand's (D-S6-36); figures in the monospace (D-S6-37).
@@ -557,9 +567,5 @@ search ("Filenames", "20 matches") are English too, and its own.
       first is taken for the third's until that one lands;
     - a session lost while the box was open leaves it open for the same
       server's return, unless the room is left first;
-    - with no session the rows kept for the same server's return are not
-      drawn, and the room's keys work them still, as Files' do: ↓ and Enter
-      open a class, or play a song, that nobody sees. The list rooms' keys
-      rest then;
     - an album from a server older than 6.31 comes with no credit, so each
       of its songs names its artist.

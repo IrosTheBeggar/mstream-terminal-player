@@ -547,9 +547,10 @@ pub(super) fn box_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
 /// Search browsing: the same pane keys as Files, plus the chips' hand on
 /// ←/→ and `t` to flip the class under it. The two hands may be up together,
 /// their keys being different ones; Esc stows both. `None` when the room is not up,
-/// or the key is not one of its own.
+/// when it has no session and so shows neither a row nor a chip to work (the
+/// list rooms' rule), or when the key is not one of its own.
 pub(super) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
-    if gui.active != SEARCH_NAV {
+    if gui.active != SEARCH_NAV || !gui.app.connected {
         return None;
     }
     // Whatever the key does, it does to a row on show.

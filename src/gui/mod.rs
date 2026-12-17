@@ -2141,7 +2141,9 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
         let room = match gui.active {
             SETTINGS_NAV if gui.cursor.is_some() => t!("gui.tips.rows"),
             // Stowed, the line says how to pick the cursor up and names
-            // only what works without a row (the kit's list-cursor law).
+            // only what works without a row (the kit's list-cursor law). With
+            // no session no room shows a row, and its keys rest.
+            FILES_NAV | SEARCH_NAV if !gui.app.connected => t!("gui.tips.base"),
             FILES_NAV if gui.files_view.held => t!("gui.tips.files"),
             FILES_NAV => t!("gui.tips.files_stowed"),
             // A room that offers the mood Filters names `o` where the line
@@ -3078,7 +3080,9 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         return quit;
     }
     let settings = gui.active == SETTINGS_NAV;
-    let files = gui.active == FILES_NAV;
+    // With no session Files shows no row for a key to work (the list rooms'
+    // rule): the rows kept for the same server's return are out of sight.
+    let files = gui.active == FILES_NAV && gui.app.connected;
     // Keep a copy's `c` in the browse rooms — the held row or card, else
     // the page's own subject (keep-a-copy spec §4.9) — and `C`, the Copies
     // list (the user's 2026-10-27 decision).
@@ -6344,6 +6348,43 @@ mod tests {
         gui.act(Act::ToggleQueue);
         assert!(!gui.queue_open);
         assert_eq!(gui.app.focus, crate::tui::app::Focus::Browser, "the fold hands the keys back");
+    }
+
+    /// With no session Files shows no row, so no key of it works one, the
+    /// cursor held or stowed, and the tips name none: the list rooms' rule.
+    /// Enter replaced the queue with songs nobody saw. The same server back,
+    /// the keys work the rows that were kept.
+    #[test]
+    fn with_no_session_no_key_works_a_files_row_nobody_sees() {
+        let _en = crate::setup::tests::in_locale("en");
+        for held in [false, true] {
+            let mut gui = long_files_gui();
+            let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+            if held {
+                press(&mut gui, KeyCode::Down);
+                press(&mut gui, KeyCode::Down);
+            }
+            gui.app.connected = false;
+            gui.config.gui.key_hints = true;
+            gui.ui.key_hints = true;
+            let stands = |gui: &Gui| {
+                let view = &gui.files_view;
+                (gui.files_place(), gui.app.files.state.selected(), view.held, view.reveal, gui.app.queue.items.len())
+            };
+            let before = stands(&gui);
+            let chars = ['h', 'a', 'N', 'P', 'm', 'c'].map(KeyCode::Char);
+            let walks = [KeyCode::Down, KeyCode::Up, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Enter, KeyCode::Backspace];
+            for code in walks.into_iter().chain(chars) {
+                assert!(!press(&mut gui, code));
+                assert_eq!(stands(&gui), before, "held {held}: {code:?}");
+                assert!(gui.pending.is_empty() && !gui.modal_open(), "held {held}: {code:?} asks and opens nothing");
+            }
+            let tips = draw(&mut gui).last().expect("the tips line").trim().to_string();
+            assert_eq!(tips, t!("gui.tips.base"), "held {held}");
+            gui.app.connected = true;
+            press(&mut gui, KeyCode::Down);
+            assert!(gui.files_view.held, "held {held}: the same server back");
+        }
     }
 
     #[test]

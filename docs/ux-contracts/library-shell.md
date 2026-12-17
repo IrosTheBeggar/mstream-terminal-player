@@ -450,6 +450,8 @@ to every room and the list about to play stay where they are.
       servers' add form (multi-server.md clause 13 and its log of
       2026-09-20). A button is as wide as its words want, never wider than
       the room less 8 points, and lights in the hot accent with the hand.
+      No key works the rows that were there, in either face, until the same
+      server is back *(2026-12-17)*.
 17. **The pointer and the keys in Files.** Clause 10 holds for the room:
     under the servers' add form and Add torrent's windows too it is dead
     and unlit, and under the quit's gate a left press works it.
@@ -1617,7 +1619,7 @@ the other contracts are the chrome plan's.
     - a page is ten rows, where sixteen show;
     - Esc with the cursor stowed does nothing;
     - after a session expires, the keys still walk and act on the rows no
-      longer shown;
+      longer shown (mended 2026-12-17, the entry on Search);
     - while the queue holds the keys the open filter still types;
     - where a filter leaves only `..`, the typed letters pick the cursor
       up on it, so type, Enter, Enter climbs out of the folder.
@@ -2249,6 +2251,10 @@ the other contracts are the chrome plan's.
     spaces of a paste pressed its rows.
   - **The banner's `[X]` lets any pick go over any prompt** (clause 2), in
     both faces. The prompt took the press, and the pick stood.
+  - **With no session Files' keys rest** (clause 16), in both faces, as the
+    list rooms' did and Search's do: Enter replaced the queue with songs no
+    row showed. `m` is the playing track's then in every room, and the tips
+    line under Files and Search is the one every room has.
   - **The shared pieces learned a line of their own**: the way back, the
     count and an album's line stand on the line they are given, and the rows
     can stand for some of a pane's. Files', the lists', the walls' and the

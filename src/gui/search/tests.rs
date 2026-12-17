@@ -668,6 +668,59 @@ fn a_session_that_comes_to_search_opens_its_box() {
     assert!(!gui.app.editing_query, "not under another screen");
 }
 
+/// With no session the room shows no row and no chip, so no key works one, at
+/// the menu or inside a class, the cursor held or stowed: the list rooms'
+/// keys rest then too, and the tips name none of them. The keys that leave
+/// the room still do. ↓ and Enter opened a class, or replaced the queue,
+/// behind "couldn't connect". The same server back, they work what they left.
+#[test]
+fn with_no_session_no_key_works_a_row_or_a_chip_nobody_sees() {
+    let _en = in_locale("en");
+    for (inside, held) in [(false, false), (false, true), (true, false), (true, true)] {
+        let what = format!("inside a class {inside}, held {held}");
+        let mut gui = landed([2, 2, 3, 1, 1]);
+        if inside {
+            open(&mut gui, 2);
+            key(&mut gui, KeyCode::Down);
+        }
+        if !held {
+            key(&mut gui, KeyCode::Esc);
+        }
+        gui.app.connected = false;
+        gui.config.gui.key_hints = true;
+        gui.ui.key_hints = true;
+        gui.pending.clear();
+        let stands = |gui: &Gui| {
+            let hands = (gui.search_view.held, gui.search_view.reveal, gui.chip, gui.chip_held, gui.classes_on);
+            (super::place(&gui.app), gui.app.search.state.selected(), hands, gui.app.queue.items.len())
+        };
+        let before = stands(&gui);
+        let chars = ['h', 'a', 'N', 'P', 't', 'm', 'c'].map(KeyCode::Char);
+        for code in [KeyCode::Down, KeyCode::Up, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Enter, KeyCode::Left, KeyCode::Right, KeyCode::Backspace]
+            .into_iter()
+            .chain(chars)
+        {
+            key(&mut gui, code);
+            assert_eq!(stands(&gui), before, "{what}: {code:?}");
+            assert!(gui.pending.is_empty() && !gui.modal_open(), "{what}: {code:?} asks and opens nothing");
+        }
+        assert_eq!(line(&buffer(&mut gui), 29).trim(), t!("gui.tips.base"), "{what}: the tips");
+
+        key(&mut gui, KeyCode::Char('/'));
+        assert!(!gui.app.editing_query, "{what}: no box to open");
+        key(&mut gui, KeyCode::Char('1'));
+        assert_eq!(gui.active, FILES_NAV, "{what}");
+        key(&mut gui, KeyCode::Char('7'));
+        assert_eq!(gui.active, SEARCH_NAV, "{what}");
+        assert!(handle_key(&mut gui, KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)), "{what}: q quits");
+
+        gui.app.connected = true;
+        gui.reopen_room();
+        key(&mut gui, KeyCode::Down);
+        assert_eq!((stands(&gui).0, gui.search_view.held), (before.0, true), "{what}: the same server back");
+    }
+}
+
 /// `/` goes to Search by the nav's own door, so the room left is left whole:
 /// its filter with its prompt, the note about it, the Settings sub-room, the
 /// cursors. It jumped past all of it. With Search up it only opens the box,

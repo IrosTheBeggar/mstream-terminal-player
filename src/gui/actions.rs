@@ -457,7 +457,8 @@ fn open_for_playing(gui: &mut Gui) {
 /// `m`: the queue's highlighted row while the panel has the keys, else the
 /// browse room's highlighted track, else what is playing — "highlighted"
 /// meaning the keyboard holds the cursor (the kit's list-cursor law):
-/// nothing lit, nothing aimed at.
+/// nothing lit, nothing aimed at — nor with no session, when no room shows
+/// the rows it kept.
 fn open_by_key(gui: &mut Gui) {
     if gui.app.focus == Focus::Queue
         && gui.queue_view.held
@@ -466,7 +467,7 @@ fn open_by_key(gui: &mut Gui) {
         open_from_queue(gui, index);
         return;
     }
-    if gui.browse_room() || gui.active == SEARCH_NAV {
+    if gui.app.connected && (gui.browse_room() || gui.active == SEARCH_NAV) {
         let tab = if gui.active == SEARCH_NAV { Tab::Search } else { gui.browse_tab() };
         if gui.room_list().is_some_and(|list| gui.list_view(list).held)
             && let Some(index) = gui.app.pane_for(tab).state.selected()
