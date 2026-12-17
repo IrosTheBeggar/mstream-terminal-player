@@ -1849,8 +1849,12 @@ fn clip_lead(text: &str, max: usize) -> String {
         kept += w;
         cut = i;
     }
-    let mark = if legacy_conhost() { '»' } else { '…' };
-    format!("{mark}{}", &text[cut..])
+    format!("{}{}", cut_mark(), &text[cut..])
+}
+
+/// The mark where a line was cut at its head.
+fn cut_mark() -> char {
+    if legacy_conhost() { '»' } else { '…' }
 }
 
 /// One frame. Public to the crate so render tests can drive it.

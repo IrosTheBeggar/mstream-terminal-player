@@ -143,11 +143,11 @@ const NUMBER_GAP: f32 = 5.0;
 /// The room between the column an album's numbers stand in and its titles
 /// (D-S5-20).
 const TITLE_GAP: f32 = 8.0;
-/// What joins a row's name and what stands back after it, and the least a
-/// folder is cut to beside its row's verbs, as a head's credit is (the cells'
-/// 12).
+/// What joins a row's name and what stands back after it, and the least that
+/// what gives way at its head is cut to beside its row's verbs, as a head's
+/// credit is (the cells' 12).
 const ASIDE_SEP: &str = " · ";
-const FOLDER_FLOOR: f32 = CREDIT_FLOOR;
+const HEAD_CUT_FLOOR: f32 = CREDIT_FLOOR;
 /// The small pointer between the way back and what it leads back from: its
 /// box, the room before it and the room after it (Artists.dc.html:190-197),
 /// and how much of the line the three take.
@@ -379,24 +379,39 @@ fn name_width(ui: &Ui, name: &str) -> f32 {
     studio::width_of(ui, name, strong(WORDS)).max(studio::width_of(ui, name, body(WORDS)))
 }
 
-/// `path`, the folder of the file `name`, as its row shows it after that name
-/// ([`Pen::titled`]): whole, or its tail behind an ellipsis, for every path of
-/// the GUI's gives way from its head. `rests` is the room the row has for the
-/// two at rest, and `beside` what its verbs leave of that.
+/// What [`Pen::titled`] leaves of `room` to what stands back after the row's
+/// name `name` and its dot, and half a point to spare.
+fn left_after(ui: &Ui, name: &str, room: f32) -> f32 {
+    (room - name_width(ui, name)).floor() - studio::width_of(ui, ASIDE_SEP, body(WORDS)) - 0.5
+}
+
+/// `aside` as its row shows it after the name `name` ([`Pen::titled`], which
+/// cuts it at its end): words as they are; a folder whole, or its tail behind
+/// an ellipsis, for every path of the GUI's gives way from its head; and the
+/// line that matched from where its word shows (`search::Line`). `rests` is
+/// the room the row has for the two at rest, and `beside` what its verbs leave
+/// of that.
 ///
-/// It is cut once, to the room beside the verbs, so it does not shift as the
-/// pointer comes. Where the name leaves it less than [`FOLDER_FLOOR`] there
-/// it has the row's, and the verbs cover its end, as in the cells
-/// (`search::RowSaid::put`): cut to so little it would say nothing, pointer
-/// or no pointer.
-fn folder(ui: &Ui, path: &str, name: &str, rests: f32, beside: f32) -> String {
-    let path = studio::one_line(path);
-    let taken = name_width(ui, name);
-    // What `titled` leaves it after its dot, and half a point to spare.
-    let left = |room: f32| (room - taken).floor() - studio::width_of(ui, ASIDE_SEP, body(WORDS)) - 0.5;
-    let whole = studio::width_of(ui, &path, body(WORDS)) <= left(beside);
-    let room = if whole || left(beside) >= FOLDER_FLOOR { left(beside) } else { left(rests) };
-    studio::cut_start(ui, &path, body(WORDS), room).0
+/// What gives way at its head is cut there once, to the room beside the verbs,
+/// so it does not shift as the pointer comes. Where the name leaves it less
+/// than [`HEAD_CUT_FLOOR`] there it has the row's, and the verbs cover its end,
+/// as in the cells (`search::RowSaid::put`): cut to so little it would say
+/// nothing, pointer or no pointer.
+fn given_way<'a>(ui: &Ui, aside: &'a Aside, name: &str, rests: f32, beside: f32) -> Cow<'a, str> {
+    let wide = |words: &str| studio::width_of(ui, words, body(WORDS));
+    let left = left_after(ui, name, beside);
+    let once = |words: &str| if wide(words) <= left || left >= HEAD_CUT_FLOOR { left } else { left_after(ui, name, rests) };
+    match aside {
+        Aside::Words(words) => Cow::Borrowed(words.as_str()),
+        Aside::Folder(path) => {
+            let path = studio::one_line(path);
+            Cow::Owned(studio::cut_start(ui, &path, body(WORDS), once(&path)).0)
+        }
+        Aside::Line(line) => {
+            let room = once(&line.words);
+            line.from_the_match('\u{2026}', |words| wide(words) <= room)
+        }
+    }
 }
 
 impl<'a> Rows<'a> {
@@ -803,9 +818,10 @@ impl Pen<'_> {
     /// ([`Pen::titled`]). They start `column` further in, past the numbers:
     /// each at its column's right, dim in the monospace however the row
     /// stands. `..` starts where names do. A hit of Search's is its name and
-    /// what stands back after it, likewise, a folder cut from its head
-    /// ([`folder`]); and what a class found is at the row's right as a length
-    /// is, its name running to 8 before it.
+    /// what stands back after it, likewise, a folder cut from its head and
+    /// the line that matched from its word ([`given_way`]); and what a class
+    /// found is at the row's right as a length is, its name running to 8
+    /// before it.
     fn row(&mut self, rows: &Rows, look: &RowLook, column: f32) {
         let Some(entry) = rows.entry(look.index) else { return };
         if look.sensed {
@@ -863,10 +879,9 @@ impl Pen<'_> {
         // its length in any face, never half a point nearer.
         let room = (end - from).floor();
         let aside = match said.and_then(|said| said.aside.as_ref()) {
-            Some(Aside::Words(words)) => Some(Cow::Borrowed(words.as_str())),
-            // At rest as under the pointer: it is cut by the row's two rooms,
-            // whichever of them it has now.
-            Some(Aside::Folder(path)) => Some(Cow::Owned(folder(ui, path, &name, (rests - from).floor(), (beside - from).floor()))),
+            // At rest as under the pointer: by the row's two rooms, whichever
+            // of them it has now.
+            Some(aside) => Some(given_way(ui, aside, &name, (rests - from).floor(), (beside - from).floor())),
             None => song.as_ref().and_then(|song| song.artist).map(Cow::Borrowed),
         };
         match &aside {

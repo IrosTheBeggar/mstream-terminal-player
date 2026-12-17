@@ -223,18 +223,30 @@ was, asking the server nothing.
     - **A file**: its name, then its folder from the library down.
     - **A lyrics hit**: "artist - title", then the line that matched, its
       breaks and runs of space made one space each; nothing where the server
-      sent none. The words that matched are not marked in it.
+      sent none. It is cut so that the word that matched is seen (clause 23),
+      which is not marked in it.
 22. **What was opened out of a hit** says itself as its own room does, once
     (library-rooms.md clauses 2 and 7). An artist's albums are a list here
     and not a wall: each its name and its year, with the artist before the
     year only where he is another, and his loose songs Singles. An album's
     songs are their numbers and titles, an artist only where he is another.
 23. **A row too long is cut with an ellipsis**, the name and what follows it
-    as one line, at its end. A folder gives way from its head instead, as
-    every path does, so that the part that tells stays. It is cut once, to
-    the room the row's verbs leave, and so does not move as the pointer
-    comes; where the file's name leaves it next to nothing there, it has the
-    row's whole room and the verbs cover its end.
+    as one line, at its end. Two things give way at their head besides, so
+    that the part that tells stays.
+    - **A folder**, as every path does: its end is what shows.
+    - **The line of a lyrics hit**, where a cut at its end alone would take
+      the word that matched: it starts, behind an ellipsis, at the word
+      before that one, or at that word where the two have no room, and runs
+      on from there. That word is the first in the line that one of the words
+      searched begins, compared as the server's index does: without case or
+      accents, quotes and hyphens being no letters of a word, and a word
+      searched with `-` before it left out. Where the line has none of them,
+      or the row no room for a letter of it, it is cut at its end alone. An
+      ellipsis of the server's at the line's start gives way to the row's.
+
+    Either is cut at its head once, to the room the row's verbs leave, and so
+    does not move as the pointer comes; where the name leaves it next to
+    nothing there, it has the row's whole room and the verbs cover its end.
 24. **What a row does.** A press, or Enter with the cursor up, opens a
     class, an artist or an album, climbs by `..`, and plays a song. A song
     has the four verbs of every list under the pointer, and its sheet on a
@@ -289,7 +301,7 @@ was, asking the server nothing.
       before it.
     - **A row's name** has ten cells fewer than the list, and what follows
       it is dim, or in the selection's colours on the keyboard's row. A folder
-      wants twelve cells beside the verbs (clause 23).
+      or a line wants twelve cells beside the verbs (clause 23).
 
 ### Drawn by egui in the window
 
@@ -345,8 +357,8 @@ was, asking the server nothing.
     row's right, dim in the monospace, where a length stands, and the name
     runs to 8 points before it. An artist or an album has nothing there, so
     its words run to 8 points before the row's end. An album's songs have
-    their numbers' column (library-shell.md clause 41). A folder wants 96
-    points beside the verbs (clause 23).
+    their numbers' column (library-shell.md clause 41). A folder or a line
+    wants 96 points beside the verbs (clause 23).
 36. **With no row** the words of clause 11 stand on the first row's line,
     the waits behind the kit's searching shape. With no session "Search"
     stands alone, dim, where Files has its name, over what Files says then
@@ -390,7 +402,8 @@ search ("Filenames", "20 matches") are English too, and its own.
   own. What plays a class whole is its first song.
 - **Hits while you type**: nothing is asked before Enter.
 - **Covers on hits**, and **the matched words marked** in a lyrics line: the
-  server does not say where they stand.
+  server does not say where they stand, and the row only starts where the
+  first of them shows (clause 23).
 - **The chips kept, and sent**: they are on again at the next start, and
   the request asks for every class. The phone and the webapp keep theirs.
 - **The paired servers searched together**, as the webapp can: one search
@@ -414,7 +427,9 @@ search ("Filenames", "20 matches") are English too, and its own.
 - **Both faces** read one answer to each question, in `src/gui/search.rs`:
   `shown` (the rows on show, by their places in the pane), `settle` and
   `window` (the cursor on one, and the rows on view), `place_line`,
-  `row_words`, `no_rows` and `holds_nothing`. `box_open` says whether the box
+  `row_words`, `no_rows` and `holds_nothing`. A lyrics line's `Line` knows
+  the word that matched, and says where the line starts in the room a face
+  measures (`from_the_match`). `box_open` says whether the box
   has the keys: the App's `editing_query` alone can be left set with another
   room up, and `Gui::forward` ends it before the first action there.
   `arrive` opens the box for the nav, for a session and for the way back from
@@ -451,7 +466,8 @@ search ("Filenames", "20 matches") are English too, and its own.
   cursor under all 32 settings of the chips; the page keys; the chips' hand,
   and its word legible on every palette; the chips and the place line in ten
   languages, the line at every width; every empty list's words; the counts;
-  what every hit says; no key working what is not there with no session.
+  what every hit says, and the word that matched in a lyrics line; no key
+  working what is not there with no session.
 - **The face** (`src/gui/search/egui_view/tests.rs`): its slot and its caret,
   the field, the chips, the place line and its give-way, the rows and their
   presses, the states, no session; and every line of it at every scale, in
@@ -513,6 +529,8 @@ search ("Filenames", "20 matches") are English too, and its own.
       the last one's count.
   - **Mended after the live tour and the check of this contract**, in both
     faces:
+    - a lyrics hit's line was cut before the word that matched: at 800×480
+      three of five hits for "lighthouse" never said it (clause 23);
     - with no session the room's keys worked the rows kept for the same
       server's return: ↓ and Enter opened a class, or replaced the queue,
       behind "couldn't connect", and `m` opened the sheet of a song nobody
@@ -549,7 +567,8 @@ search ("Filenames", "20 matches") are English too, and its own.
       stands there now, here on nothing;
     - a press on a chip's box, which takes its lamp and its air here and its
       word's cells there;
-    - how far a folder's name is cut, by the room each face's verbs leave.
+    - how far a folder's name is cut, and where a lyrics line starts, by the
+      room each face's verbs leave.
   - **The stand-in faces**: Search's egui tests ran in Verdana, Arial, DejaVu
     Sans and Noto Sans besides the system's own, and passed in each.
   - **Left as they are**, in both faces:

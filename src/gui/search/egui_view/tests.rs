@@ -9,7 +9,7 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Position;
 
 use super::super::tests::{
-    LOCALES, Place, album_row, albums_of, found, hits, key, land, land_drill, landed, open, places, song_row, songs_of, stage, type_search,
+    LOCALES, Place, album_row, albums_of, found, hits, key, land, land_drill, landed, lyrics, open, places, song_row, songs_of, stage, type_search,
 };
 use super::*;
 use crate::gui::browse::egui_view::tests::*;
@@ -843,6 +843,87 @@ fn with_no_session_search_is_its_name_over_what_every_room_says() {
         assert!(shot.out.caret.is_none() && !shot.has("Artists") && !shot.has("Vela - Song 00"), "{what}: {:?}", shot.texts());
         let at = shot.spot(&Act::SrvRetry).expect("Try again").center();
         assert_eq!(rig.press(&view, at).presses, [(at, Act::SrvRetry)], "{what}");
+    }
+}
+
+/// The name a row of the list drew on `line` and what it shows after it, the
+/// dot that parts them left out, each as it is cut; none after a name that
+/// stands alone or one line with it.
+fn name_and_line(line: &[Drawn]) -> (&Drawn, Option<(&Drawn, &str)>) {
+    let after = line.get(1).and_then(|text| Some((text, text.shown.strip_prefix(" \u{b7} ")?)));
+    (&line[0], after)
+}
+
+/// A lyrics hit's line shows the word that matched, whole, wherever the row
+/// has the room for it behind its ellipsis: at the window's opening size, at
+/// the floor and wide, after a short name and a long one, the match at the
+/// line's start, in its middle and at its end, accented, in Korean's wide
+/// letters, by the start of a word and by either of two. It starts on a word,
+/// the one before the match or the match, one ellipsis before it, and starts
+/// there under the pointer too, whose verbs cover its end. Guards the line of
+/// "lighthouse" that ended two words short of it.
+#[test]
+fn a_lyrics_line_shows_the_word_that_matched_in_every_window() {
+    let _en = in_locale("en");
+    const KEEP: &str = "Keep a lamp on for the late boats, keep a lighthouse in your window";
+    // What was searched, the line, the match, and the word before it.
+    let cases = [
+        ("lighthouse", "Lighthouse, lighthouse, who is home and who is out on the water", "Lighthouse", "Lighthouse"),
+        ("light", KEEP, "lighthouse", "a lighthouse"),
+        ("lighthouse", "Nobody is left on the island now to wind the old lighthouse", "lighthouse", "old lighthouse"),
+        ("lighthouse", "\u{2026}no weather worth a word to anyone and the lighthouse turned and turned\u{2026}", "lighthouse", "the lighthouse"),
+        ("window boats", KEEP, "boats", "late boats"),
+        ("ete", "Et je chantais avec toi tout bas et tout l'\u{e9}t\u{e9} sur la plage", "l'\u{e9}t\u{e9}", "tout l'\u{e9}t\u{e9}"),
+        (
+            "\u{b4f1}\u{b300}", "\u{bc24}\u{bc14}\u{b2e4} \u{c704}\u{c5d0} \u{c624}\u{b298}\u{b3c4} \u{d63c}\u{c790} \u{c11c} \u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{bcf4}\u{c558}\u{b124}",
+            "\u{b4f1}\u{b300}\u{b97c}", "\u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c}",
+        ),
+        ("sun", KEEP, "", ""),
+    ];
+    for (w, h) in [(100, 30), (100, 24), (160, 50)] {
+        let mut rig = Rig::sized(w, h, true);
+        let part = rig.cells.rect(rig.part);
+        let top = geom(rig.cells, rig.part, LINES).rows.min.y;
+        let on = |k: usize| Rangef::new(top + 20.0 * k as f32, top + 20.0 * (k + 1) as f32);
+        let regular = |rig: &Rig, words: &str| rig.width(words, body(13.0));
+        for name in ["Vigil", "Juno Hale - Vigil", "The Cassini Division - Encke"] {
+            for (searched, line, word, from) in cases {
+                let what = format!("{w}x{h}, {name}, {searched}: {line}");
+                let mut gui = lyrics(searched, name, &[line]);
+                gui.chrome.forced = Some(FRAME);
+                draw_at(&mut gui, w, h);
+                let view = fitted(&rig, &gui);
+                let rest = rig.rest(&view, AWAY).line(on(1));
+                let lit = rig.rest(&view, pos2(part.min.x + 60.0, on(1).center())).line(on(1));
+                let (said, Some((at_rest, shows))) = name_and_line(&rest) else { panic!("{what}: {rest:?}") };
+                assert_eq!(said.words, name, "{what}");
+                let words = at_rest.words.trim_start_matches(" \u{b7} ");
+                let whole = words == line;
+                let starts = [from, word].map(|at| format!("\u{2026}{}", &line[line.find(at).unwrap()..]));
+                assert!(whole || !word.is_empty() && starts.iter().any(|start| start == words), "{what}: {words}");
+                assert!(!shows.contains("\u{2026}\u{2026}"), "{what}: {shows}");
+                // The room there is for it after the dot, and what the match
+                // takes of it between two ellipses.
+                let wants = regular(&rig, &format!(" \u{b7} \u{2026}{word}\u{2026}"));
+                if !word.is_empty() && wants <= at_rest.wrap - 1.0 {
+                    assert!(shows.contains(word), "{what}: {shows}");
+                }
+                // The whole line, or the word before the match, where the
+                // verbs leave it the room.
+                let beside = (part.max.x - 10.0 - 2.0 - 92.0 - 8.0 - at_rest.rect.min.x).floor() - 1.0;
+                if regular(&rig, &format!(" \u{b7} {line}")) <= beside {
+                    assert!(whole && !at_rest.cut, "{what}: {shows}");
+                }
+                if !whole && regular(&rig, &format!(" \u{b7} \u{2026}{from}\u{2026}")) <= beside {
+                    assert_eq!(words, starts[0], "{what}: from the word before it");
+                }
+                if let Some((text, shows)) = name_and_line(&lit).1 {
+                    assert_eq!((&text.words, text.rect.min), (&at_rest.words, at_rest.rect.min), "{what}: where it stood");
+                    let clear = beside - regular(&rig, " \u{b7} ") >= 96.0;
+                    assert!(word.is_empty() || !clear || wants > beside || shows.contains(word), "{what}, under the pointer: {shows}");
+                }
+            }
+        }
     }
 }
 

@@ -9,12 +9,14 @@
 //! no row is ([`no_rows`]).
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use rust_i18n::t;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::api::types::{SearchResults, name_key};
 use crate::kit::theme::{Theme, Tier, th};
@@ -25,8 +27,8 @@ use crate::tui::worker::LibraryNode;
 
 use super::albums::{AlbumHead, SongWords, another};
 use super::{
-    Act, Gui, List, SEARCH_NAV, Words, accent, back_glyph, bar, bright_bold, clip_lead, discover, draw_worded_rows, forward_glyph,
-    keep_doors, put, put_named, right_at, sel, servers, text_field,
+    Act, Gui, List, SEARCH_NAV, Words, accent, back_glyph, bar, bright_bold, clip_lead, cut_mark, discover, draw_worded_rows,
+    forward_glyph, keep_doors, put, put_named, right_at, sel, servers, text_field,
 };
 
 #[cfg(feature = "window")]
@@ -250,12 +252,130 @@ pub(crate) struct RowSaid<'a> {
 
 /// What stands after a row's name.
 pub(crate) enum Aside {
-    /// An album's artist and year, or the line of a song that matched: cut at
-    /// its end.
+    /// An album's artist and year: cut at its end.
     Words(String),
     /// The folder of a file. It is cut at its head, so the part that tells
     /// stays in view, as every path of the GUI's is.
     Folder(String),
+    /// The line of a song's that matched, which starts where the word that
+    /// matched is in view.
+    Line(Line),
+}
+
+/// The line of a song's lyrics that a search matched, and where in it the
+/// word stands that says why.
+pub(crate) struct Line {
+    pub words: String,
+    hit: Option<Hit>,
+}
+
+/// The first word of a line that a word searched begins, in the line's bytes.
+struct Hit {
+    /// Where the word before it starts; none before the line's first.
+    before: Option<usize>,
+    word: Range<usize>,
+}
+
+impl Line {
+    /// The line `words`, searched by `terms` ([`terms`]).
+    fn of(words: String, terms: &[Vec<String>]) -> Line {
+        let hit = hit(&words, terms);
+        Line { words, hit }
+    }
+
+    /// The line from where it shows the word that matched, in the room `fits`
+    /// measures: whole where the line fits, or where a cut at its end still
+    /// shows the word whole; else behind `mark` from the word before that
+    /// one, where the two of them fit, or from the word itself. What is left
+    /// of it is cut at its end, as any words are. With no such word, or no
+    /// room for a letter of it between two marks, the line as it is.
+    ///
+    /// It starts on a word's first letter, so an ellipsis the server began
+    /// the line with gives way to the mark.
+    pub(crate) fn from_the_match(&self, mark: char, fits: impl Fn(&str) -> bool) -> Cow<'_, str> {
+        let words = self.words.as_str();
+        let Some(Hit { before: Some(before), word }) = &self.hit else { return words.into() };
+        let shows = |head: &str, from: usize, to: usize| fits(&format!("{head}{}", &words[from..])) || fits(&format!("{head}{}{mark}", &words[from..to]));
+        if shows("", 0, word.end) {
+            return words.into();
+        }
+        let head = mark.to_string();
+        let letter = word.start + words[word.start..].graphemes(true).next().map_or(0, str::len);
+        let from = if shows(&head, *before, word.end) {
+            *before
+        } else if shows(&head, word.start, letter) {
+            word.start
+        } else {
+            return words.into();
+        };
+        format!("{head}{}", &words[from..]).into()
+    }
+}
+
+/// The words `query` searches a line for, as the server takes them apart
+/// (mStream's search-query.js and SQLite's FTS5): parted by spaces, one that
+/// `-` leads left out, for it names what is not there, and each the words the
+/// index reads in it ("don't" is two), the last of which may go on.
+fn terms(query: &str) -> Vec<Vec<String>> {
+    let term = |typed: &str| indexed(typed).into_iter().map(|at| folded(&typed[at])).collect::<Vec<_>>();
+    query.split_whitespace().filter(|typed| !typed.starts_with('-')).map(term).filter(|term| !term.is_empty()).collect()
+}
+
+/// The first word of `line` that one of `terms` begins. An apostrophe joins
+/// what the index parts, "l'été" being one word to a reader: the word starts
+/// and ends where that one does.
+fn hit(line: &str, terms: &[Vec<String>]) -> Option<Hit> {
+    let words = indexed(line);
+    let read: Vec<String> = words.iter().map(|at| folded(&line[at.clone()])).collect();
+    let begins = |term: &&Vec<String>, at: usize| {
+        let Some(((last, whole), here)) = term.split_last().zip(read.get(at..at + term.len())) else { return false };
+        here[..whole.len()] == *whole && here[whole.len()].starts_with(last)
+    };
+    let (at, len) = (0..words.len()).find_map(|at| Some((at, terms.iter().find(|term| begins(term, at))?.len())))?;
+    let joined = |at: usize| at > 0 && matches!(&line[words[at - 1].end..words[at].start], "'" | "\u{2019}");
+    let starts = |at: usize| (0..=at).rev().find(|at| !joined(*at)).unwrap_or(at);
+    let first = starts(at);
+    let last = (at + len..words.len()).take_while(|at| joined(*at)).last().unwrap_or(at + len - 1);
+    let before = first.checked_sub(1).map(|at| words[starts(at)].start);
+    Some(Hit { before, word: words[first].start..words[last].end })
+}
+
+/// The words the server's index reads in `text`, in its bytes: each a run of
+/// letters and figures and the accents that stand on them.
+fn indexed(text: &str) -> Vec<Range<usize>> {
+    use unicode_normalization::char::is_combining_mark;
+    let (mut words, mut from) = (Vec::new(), None);
+    for (at, c) in text.char_indices() {
+        let inside = c.is_alphanumeric() || from.is_some() && is_combining_mark(c);
+        match from {
+            None if inside => from = Some(at),
+            Some(start) if !inside => {
+                words.push(start..at);
+                from = None;
+            }
+            _ => {}
+        }
+    }
+    words.extend(from.map(|start| start..text.len()));
+    words
+}
+
+/// `word` as the server compares it: in lower case, the Latin and the Greek
+/// letters and the Russian ё without their accents, the two sigmas one. A
+/// mark of another script's tells one letter from another (й from и, が from
+/// か) and stays.
+fn folded(word: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::is_combining_mark;
+    let mut bare = false;
+    let stays = |c: &char| {
+        if is_combining_mark(*c) {
+            return !bare;
+        }
+        bare = *c < '\u{400}' || *c == '\u{435}';
+        true
+    };
+    word.to_lowercase().nfd().filter(stays).map(|c| if c == '\u{3c2}' { '\u{3c3}' } else { c }).nfc().collect()
 }
 
 /// The words of the rows on view.
@@ -274,6 +394,10 @@ pub(super) fn row_words<'a>(app: &App, rows: &[(usize, &'a Entry)]) -> RowWords<
     }
     let results = app.search_hits.as_deref();
     let of = artist_of(Some(here)).map(|artist| name_key(Some(artist)));
+    let searched = match here {
+        SearchNode::Class(SearchClass::Lyrics) => app.searched().map(terms).unwrap_or_default(),
+        _ => Vec::new(),
+    };
     let said = |(at, entry): &(usize, &'a Entry)| {
         let label = |aside: Option<Aside>| RowSaid { name: entry.label().into(), aside, detail: None };
         match (*entry, here) {
@@ -296,7 +420,7 @@ pub(super) fn row_words<'a>(app: &App, rows: &[(usize, &'a Entry)]) -> RowWords<
                 let line = hit.filter(|hit| hit.filepath == track.filepath).and_then(|hit| hit.snippet.as_deref());
                 // On one line: the server leaves the song's line breaks in.
                 let line = line.map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "));
-                label(line.filter(|line| !line.is_empty()).map(Aside::Words))
+                label(line.filter(|line| !line.is_empty()).map(|line| Aside::Line(Line::of(line, &searched))))
             }
             _ => label(None),
         }
@@ -333,26 +457,29 @@ impl RowSaid<'_> {
     /// the selection's colours. `whole` is the room the row has at rest and
     /// `beside` what its verbs leave of that under the pointer.
     ///
-    /// A folder is cut once, to the room beside the verbs, so it does not move
-    /// as the pointer comes. Where the name leaves it less than
-    /// [`FOLDER_FLOOR`] there it has the row's, and the verbs cover its end:
-    /// cut to so little it said nothing, pointer or no pointer.
+    /// What gives way at its head, a folder and a line that matched, is cut
+    /// there once, to the room beside the verbs, so it does not move as the
+    /// pointer comes. Where the name leaves it less than [`HEAD_CUT_FLOOR`]
+    /// there it has the row's, and the verbs cover its end: cut to so little
+    /// it said nothing, pointer or no pointer.
     pub(super) fn put(&self, frame: &mut Frame, at: (u16, u16), room: usize, (whole, beside): (usize, usize), style: Style, held: bool) {
+        let after = |room: usize| room.saturating_sub(width(&self.name) + 3);
+        let once = |words: &str| if width(words) <= after(beside) || after(beside) >= HEAD_CUT_FLOOR { after(beside) } else { after(whole) };
         let aside = self.aside.as_ref().map(|aside| match aside {
             Aside::Words(words) => Cow::Borrowed(words.as_str()),
-            Aside::Folder(folder) => {
-                let after = |room: usize| room.saturating_sub(width(&self.name) + 3);
-                let left = if width(folder) <= after(beside) || after(beside) >= FOLDER_FLOOR { after(beside) } else { after(whole) };
-                Cow::Owned(clip_lead(folder, left))
+            Aside::Folder(folder) => Cow::Owned(clip_lead(folder, once(folder))),
+            Aside::Line(line) => {
+                let room = once(&line.words);
+                line.from_the_match(cut_mark(), |words| width(words) <= room)
             }
         });
         put_named(frame, at, room, (&self.name, style), (aside.as_deref(), if held { sel() } else { dim() }));
     }
 }
 
-/// The least a folder is cut to beside its row's verbs, as a head's credit is
-/// (`keep_doors`).
-const FOLDER_FLOOR: usize = 12;
+/// The least that what gives way at its head is cut to beside its row's verbs,
+/// as a head's credit is (`keep_doors`).
+const HEAD_CUT_FLOOR: usize = 12;
 
 /// What the list says with no row to show: which of the many empty lists it
 /// is.

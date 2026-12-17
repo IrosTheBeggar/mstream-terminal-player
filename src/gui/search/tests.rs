@@ -1967,11 +1967,31 @@ fn says(gui: &mut Gui, what: &str, first: u16, rows: &[(&str, &str)]) {
 
 /// "moon" answered with `hits`, and nothing held.
 pub(super) fn found(hits: Value) -> Gui {
+    answered("moon", hits)
+}
+
+/// `words` searched and answered with `hits`, and nothing held.
+pub(super) fn answered(words: &str, hits: Value) -> Gui {
     let mut gui = stage();
-    type_search(&mut gui, "moon");
+    type_search(&mut gui, words);
     key(&mut gui, KeyCode::Enter);
-    land(&mut gui, "moon", hits);
+    land(&mut gui, words, hits);
     key(&mut gui, KeyCode::Esc);
+    gui
+}
+
+/// The Lyrics class opened on one song to each of `lines`, called `name` and
+/// said by that line, after `words` were searched.
+pub(super) fn lyrics(words: &str, name: &str, lines: &[&str]) -> Gui {
+    let song = |(i, line): (usize, &&str)| {
+        json!({
+            "name": name, "album_art_file": null, "filepath": format!("music/{i:02}.mp3"), "snippet": line,
+            "metadata": { "title": name, "duration": 200.0 }
+        })
+    };
+    let songs: Vec<Value> = lines.iter().enumerate().map(song).collect();
+    let mut gui = answered(words, json!({ "artists": [], "albums": [], "title": [], "files": [], "lyrics": songs }));
+    open(&mut gui, 0);
     gui
 }
 
@@ -2200,6 +2220,79 @@ fn a_folder_is_cut_from_its_head_and_stays_put_under_the_pointer() {
             }
             assert!(room_beside < 12 || under == said, "{what}: nothing covered");
         }
+    }
+}
+
+/// A lyrics hit's line shows the word that matched wherever its row has the
+/// room: whole or cut at its end where that shows it, else from the word
+/// before it, or from the word itself, behind an ellipsis. What was searched
+/// is compared as the server's index compares it: by the start of a word,
+/// without case or accents, its quotes and hyphens no letters, and `-word` a
+/// word to leave out. The line starts where it does at rest under the
+/// pointer, whose verbs cover its end. Three of five hits for "lighthouse"
+/// never said the word at the window's opening size, so the line did not say
+/// why the song was there.
+#[test]
+fn a_lyrics_line_shows_the_word_that_matched() {
+    let _en = in_locale("en");
+    let room = |gui: &mut Gui, wide: u16, place: u16, hover: bool| {
+        let y = 1 + FIRST + 1 + place;
+        let (room, buffer) = room_alone(gui, wide, hover.then_some(Position { x: 7, y }));
+        let ends = room.right() - if hover { 22 } else { 10 };
+        words_in(&buffer, room.x + 2..ends, y)
+    };
+    const KEEP: &str = "Keep a lamp on for the late boats, keep a lighthouse in your window";
+    // What was searched, the line, and what the 47 cells of the opening size
+    // and of the floor show of it, after a name of five, at rest and under the
+    // pointer.
+    let mut rows = vec![
+        ("ete", "Et je chantais tout l'\u{e9}t\u{e9} sur la plage avec toi", "\u{2026}tout l'\u{e9}t\u{e9} sur la plage a\u{2026}", "\u{2026}tout l'\u{e9}t\u{e9} su\u{2026}"),
+        ("\u{c9}T\u{c9}", "Et je chantais tout l\u{2019}e\u{301}te\u{301} sur la plage", "\u{2026}tout l\u{2019}e\u{301}te\u{301} sur la plage", "\u{2026}tout l\u{2019}e\u{301}te\u{301} su\u{2026}"),
+        (
+            "\u{b4f1}\u{b300}", "\u{bc24}\u{bc14}\u{b2e4} \u{c704}\u{c5d0} \u{d63c}\u{c790} \u{c11c} \u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{bcf4}\u{c558}\u{b124} \u{adf8}\u{b0a0}",
+            "\u{2026}\u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{bcf4}\u{c558}\u{b124} \u{adf8}\u{b0a0}", "\u{2026}\u{c788}\u{b294} \u{b4f1}\u{b300}\u{b97c} \u{2026}",
+        ),
+        // The first of the line's words that either of two begins.
+        ("window boats", KEEP, "\u{2026}late boats, keep a lighth\u{2026}", "\u{2026}late boats, k\u{2026}"),
+        // Not "told" nor "them", for the end of "don't".
+        ("don't", "I told them all and they said don't go near", "\u{2026}said don't go near", "\u{2026}said don't go\u{2026}"),
+    ];
+    for words in ["lighthouse", "LIGHT", "\"lighthouse\"", "-lamp lighthouse", "lighthouse-"] {
+        rows.extend([
+            // At the start, in the middle and at the end.
+            (words, "Lighthouse, lighthouse, who is home", "Lighthouse, lighthouse, wh\u{2026}", "Lighthouse, li\u{2026}"),
+            (words, KEEP, "\u{2026}a lighthouse in your wind\u{2026}", "\u{2026}a lighthouse \u{2026}"),
+            (words, "Nobody is left to wind the old lighthouse", "\u{2026}old lighthouse", "\u{2026}old lighthouse"),
+            // No room for the word before it.
+            (words, "Every lighthouse is a letter that nobody will open", "\u{2026}lighthouse is a letter th\u{2026}", "\u{2026}lighthouse is\u{2026}"),
+            // The server's own ellipsis, before its first word and further on.
+            (words, "\u{2026}lighthouse turned and turned again and again\u{2026}", "\u{2026}lighthouse turned and tur\u{2026}", "\u{2026}lighthouse tu\u{2026}"),
+            (words, "\u{2026}weather worth a word the lighthouse turned and turned\u{2026}", "\u{2026}lighthouse turned and tur\u{2026}", "\u{2026}lighthouse tu\u{2026}"),
+            // None of the words, as from an index that reads more than this.
+            (words, "They kept the lamp lit for the boats all winter", "They kept the lamp lit for\u{2026}", "They kept the \u{2026}"),
+            (words, "a lighthouse", "a lighthouse", "a lighthouse"),
+        ]);
+    }
+    for (words, line, rest, lit) in &rows {
+        let mut gui = lyrics(words, "Vigil", &[line]);
+        assert_eq!(room(&mut gui, 47, 0, false), format!("Vigil \u{b7} {rest}"), "{words}: {line}");
+        assert_eq!(room(&mut gui, 47, 0, true), format!("Vigil \u{b7} {lit}"), "{words}: {line}, under the pointer");
+        for hover in [false, true] {
+            assert_eq!(room(&mut gui, 100, 0, hover), format!("Vigil \u{b7} {line}"), "{words}: whole where it fits");
+        }
+    }
+
+    // A longer name leaves the line the row's whole room, which the verbs
+    // then cover; one that leaves no letter of the word its room has the line
+    // cut as any is.
+    for (name, rest) in [
+        ("The Cassini Division", "The Cassini Division \u{b7} \u{2026}lighthouse\u{2026}"),
+        ("Vela - Drift Over Harbour", "Vela - Drift Over Harbour \u{b7} \u{2026}light\u{2026}"),
+        ("Vela - Drift Across The Harbour", "Vela - Drift Across The Harbour \u{b7} \u{2026}"),
+        ("Vela - Drift Across The Harbours", "Vela - Drift Across The Harbours \u{b7}\u{2026}"),
+        ("Vela - Drift Across The Whole Harbour", "Vela - Drift Across The Whole Harb\u{2026}"),
+    ] {
+        assert_eq!(room(&mut lyrics("light", name, &[KEEP]), 47, 0, false), rest);
     }
 }
 

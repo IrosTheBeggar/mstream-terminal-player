@@ -43,7 +43,8 @@ pub(crate) const ROWS_END: f32 = 502.0;
 /// A point off the room, on no control of it.
 pub(crate) const AWAY: Pos2 = Pos2 { x: 4.0, y: 4.0 };
 
-/// A text a pass drew: its words, where, its first run's face and ink and
+/// A text a pass drew: its words, what of them shows with the mark of a cut,
+/// where, its first run's face and ink and
 /// every run's ink, where its line's own letters stand on their baseline,
 /// whether it was cut and the width it was cut at (the whole point egui
 /// rounded the asked width to), the words of its underlined runs, and where
@@ -51,6 +52,7 @@ pub(crate) const AWAY: Pos2 = Pos2 { x: 4.0, y: 4.0 };
 #[derive(Clone, Debug)]
 pub(crate) struct Drawn {
     pub(crate) words: String,
+    pub(crate) shown: String,
     pub(crate) rect: egui::Rect,
     pub(crate) font: FontId,
     pub(crate) ink: Color32,
@@ -93,6 +95,7 @@ impl Shot {
                     let under = job.sections.iter().filter(|s| s.format.underline.width > 0.0);
                     Some(Drawn {
                         words: t.galley.text().to_string(),
+                        shown: glyphs.iter().map(|g| g.chr).collect(),
                         rect: egui::Rect::from_min_size(t.pos, t.galley.size()),
                         font: format.font_id.clone(),
                         ink: format.color,
