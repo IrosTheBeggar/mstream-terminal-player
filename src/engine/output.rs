@@ -1316,6 +1316,11 @@ pub(crate) mod stage {
             self.plot().asked
         }
 
+        /// How many streams have come of them, open still or closed since.
+        pub(crate) fn opened(&self) -> usize {
+            self.plot().streams.len()
+        }
+
         /// The devices with a stream still open on them, oldest first.
         pub(crate) fn open_on(&self) -> Vec<String> {
             self.plot()

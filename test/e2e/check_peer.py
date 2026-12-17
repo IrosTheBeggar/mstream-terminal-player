@@ -228,15 +228,16 @@ if leg == "files":
     need("kept", frame("kept")[6][17:] == "✓ Borrowed Tapes" and frame("kept")[7][17:] == "✓ Harbour Lights"
          and frame("kept")[8][17:] == "  Second Shift", "the folder rows' marks: their own folder copies only")
 else:
-    # M1 with the credit (the user's 2026-10-27 call): "{album} — {credit}",
-    # the word 3 cells after it, the count ending one cell in.
-    need("word", header("word") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow   keep a copy                    3 items",
-         "the album page's credit and its word")
+    # M1 with the credit (the user's 2026-10-27 call) and the year (his
+    # 2026-12-15 one): "{album} — {credit} · {year}", the word 3 cells after
+    # it, the count ending one cell in.
+    need("word", header("word") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow · 2019   keep a copy             3 items",
+         "the album page's credit, its year and its word")
     need("word", [l[17:].rstrip() for l in frame("word")[5:9]] == [
-        "  ..", "  Boukmanflow - Rooftop Cypher                                           0:12",
-        "  Boukmanflow - Late Train Verse                                         0:08",
-        "  Boukmanflow - Corner Store Loop                                        0:09"], "the page's rows, unmarked")
-    need("held", header("held") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow                                  3 items",
+        "  ..", "  1  Rooftop Cypher                                                      0:12",
+        "  2  Late Train Verse                                                    0:08",
+        "  3  Corner Store Loop                                                   0:09"], "the page's rows, unmarked")
+    need("held", header("held") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow · 2019                           3 items",
          "the word hidden while a row is held")
     # §6.3: the song window from a held row — its choices appended.
     song = rows_of("""
@@ -270,7 +271,7 @@ else:
     need("sheet", not any("from Stage Peer B" in l for l in sheet[8:22]), "a badge on the queue sheet")
     need("sheet", "keep a copy" not in sheet[2], "the header word drawn under the sheet")
     same("queue-song", window(frame("queue-song"), "Keep a copy"), song, "the queue item's song window (§4.8, W10)")
-    need("folded", header("folded") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow   keep a copy                    3 items",
+    need("folded", header("folded") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow · 2019   keep a copy             3 items",
          "the word back once the row is stowed")
     # M2 / §6.2: album focus opened by the word.
     same("album", window(frame("album"), "Keep a copy"), rows_of("""
@@ -289,11 +290,11 @@ else:
 """), "album focus, Album chosen (M2)")
     need("album", "keep a copy" not in header("album"), "the word drawn under the window")
     # §5.1: copying…, then ✓ kept and the rows' ✓.
-    need("album-live", header("album-live")[58:].split("   ")[0].strip() in ("◷ waiting", "copying…"),
-         "the album's live state in the word's cells (x 58)")
+    need("album-live", header("album-live")[65:].split("   ")[0].strip() in ("◷ waiting", "copying…"),
+         "the album's live state in the word's cells (x 65)")
     need("album-live", frame("album-live")[6][17:19] == "  " and frame("album-live")[8][17:19] == "  ",
          "rows marked by a live album copy")
-    need("album-kept", header("album-kept") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow   ✓ kept                         3 items",
+    need("album-kept", header("album-kept") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow · 2019   ✓ kept                  3 items",
          "the album's ✓ kept in the word's cells")
     # The queued Late Train Verse may still be playing (Linux keeps the
     # fake's empty stream at 0:00; macOS gives it up): the playing glyph

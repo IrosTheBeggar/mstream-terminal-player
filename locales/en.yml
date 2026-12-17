@@ -64,17 +64,34 @@ dj:
   fail_network: "could not reach the server"
   fail_no_match: "nothing matched the filters"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "Could not save rating"
   added_to: "Added to %{name}"
   add_failed_why: "Couldn't add to the playlist — %{why}"
+  searching_for: "searching for “%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:
   unplayable_all: "Can't play these tracks — check the files or server."
   skipping_why: "Skipping a track that won’t play — %{what}: %{why}"
   skipping: "Skipping a track that won’t play — %{what}"
+
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "connecting to %{server}…"
+  connected_one: "connected to %{server} (%{count} library)"
+  connected_few: "connected to %{server} (%{count} libraries)"
+  connected_many: "connected to %{server} (%{count} libraries)"
+  connected_other: "connected to %{server} (%{count} libraries)"
+  code_gone: "the pairing code for the last server is gone — paste it again to reconnect"
+  need_password: "enter a password, or clear the username for a public server"
+  expired: "session expired — sign in again"
+  parked: "Connecting to %{server}…"
+  renewing: "Renewing access to %{server}…"
+  lost: "Lost the connection — paused. Resumes when you’re back online."
+  back_online: "back online — resuming"
 
 login_problem:
   username: "pick a username"
@@ -1379,6 +1396,13 @@ gui:
   search:
     placeholder: "(type to search)"
     edit_tip: "Edit the search — /"
+    matches_one: "%{count} match"
+    matches_few: "%{count} matches"
+    matches_many: "%{count} matches"
+    matches_other: "%{count} matches"
+    searching: "searching…"
+    failed: "Could not finish the search"
+    none: "No matches found."
   nothing_playing: "(nothing playing)"
   shuffle_word: "shuffle"
   repeat_word: "repeat"
@@ -2417,7 +2441,7 @@ gui:
     smoothing_tip: "Higher is calmer, and slower to follow the beat."
     no_knobs: "This shader exposes no knobs."
   tips:
-    search_edit: "type · Enter search · Esc done"
+    search_edit: "type · Enter search · Esc cancel"
     search: "↑ ↓ move · Enter open/play · h back · ← → class · t toggle · / edit · a queue · q quit"
     files: "↑ ↓ move · Enter open/play · h back · a queue · Tab queue · Space play/pause · f filter · q quit"
     rows: "↑ ↓ rows · ← → adjust · Enter toggle · Esc done · 1-8 sections · q quit"
@@ -2450,6 +2474,7 @@ gui:
     sheet: "↑ ↓ rows · Enter choose · ← → 1-5 rate · 0 clear · Esc close"
     picker: "↑ ↓ rows · Enter choose · Esc back"
     info: "Esc close"
+    info_scroll: "↑ ↓ PgUp PgDn Home End scroll · Esc close"
     queue: "↑ ↓ rows · Enter play · < > move · d remove · C clear · m actions · i playing · Esc back"
     files_stowed: "↓ pick a row · h back · f filter · Tab queue panel · Space play/pause · q quit"
     search_stowed: "↓ pick a row · h back · ← → class · t toggle · / edit · q quit"

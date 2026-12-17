@@ -60,6 +60,7 @@ Rules of the road:
 | [browser-top-bar.md](browser-top-bar.md) | The browser's top bar |
 | [discovery-page.md](discovery-page.md) | Discover, the history-seeded page |
 | [library-rooms.md](library-rooms.md) | The library rooms: Artists, Genres, Recent, Rated, Last played, Most played |
+| [library-shell.md](library-shell.md) | The Library's frame: the nav column, an armed pick's banner and the queue panel, and the rooms egui draws inside it: Files, the six list rooms, and the walls of covers with the album's page |
 | [mini-player.md](mini-player.md) | The mini player |
 | [mp3-player-screen.md](mp3-player-screen.md) | The MP3 Player screen |
 | [multi-server.md](multi-server.md) | Multi-server sessions and the queue |
@@ -67,9 +68,11 @@ Rules of the road:
 | [peer-recommendations.md](peer-recommendations.md) | Peer Recommendations, the p2p network's leads (the Peer recs room) |
 | [play-reporting.md](play-reporting.md) | Play reporting |
 | [playlists.md](playlists.md) | Playlists |
+| [search-room.md](search-room.md) | The Search room: the box, the class chips, the place line and the hits, its egui face with it |
 | [sonic-path.md](sonic-path.md) | The sonic path |
 | [stats-screen.md](stats-screen.md) | The Stats screen |
 | [track-actions.md](track-actions.md) | Track actions and the queue |
+| [transport-bar.md](transport-bar.md) | The transport bar: the seek line, the transport, the volume, the note and the card |
 | [visualizer-window.md](visualizer-window.md) | The visualizer window |
 
 Most contracts number their clauses straight through (discovery-page

@@ -922,6 +922,13 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
     window_open(gui)
 }
 
+/// A window or a sheet over the room or Files, which dims the window: all of
+/// [`window_open`] but a song's list, which hangs from its row and lays no
+/// scrim (Q-S3-3 b).
+pub(crate) fn dims(gui: &Gui) -> bool {
+    super::ytdl_here::window_up(gui) || super::ytdl_where::is_open(gui) || tags_up(gui) || formats_up(gui)
+}
+
 /// The form's own field is what a paste is for: nothing stands over the
 /// form but the Files window that holds it. (Over a sheet a paste is the
 /// sheet's field's, typed.)

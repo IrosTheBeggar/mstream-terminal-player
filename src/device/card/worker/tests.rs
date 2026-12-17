@@ -31,6 +31,9 @@ pub(crate) struct Shelf {
     /// many of the worker's looks at the readers as the test took.
     refuse: std::sync::atomic::AtomicUsize,
     opened: std::sync::atomic::AtomicUsize,
+    /// The serial the OS comes to list for a card just as it is next opened,
+    /// after the look at the readers that job began with.
+    comes: Mutex<Option<Serial>>,
 }
 
 impl Shelf {
@@ -64,6 +67,9 @@ impl Volumes for Shelf {
             return None;
         }
         self.opened.fetch_add(1, Ordering::SeqCst);
+        if let Some(serial) = self.comes.lock().unwrap().take() {
+            self.relist(&key_of(found), |f| f.volume.serial = Some(serial));
+        }
         let cards = self.cards.lock().unwrap();
         let (_, serial) = cards.iter().find(|(f, _)| key_of(f) == key_of(found))?;
         let card = || Box::new(FatSim::new(&found.volume.path, *serial)) as Box<dyn CardWrite>;
@@ -1788,6 +1794,39 @@ fn a_card_whose_serial_comes_late_keeps_its_slot_under_the_key_with_it() {
     });
     assert_eq!(rig.fold.cards.len(), 1, "one card, never two tabs");
     assert!(!rig.card(&with_serial).out, "never taken out");
+}
+
+/// A press sent under the key a card had a moment ago reaches the card: the
+/// readers were looked at, and the card re-keyed, before the worker came to
+/// the command. It was dropped, with no sync and no word of why.
+#[test]
+fn a_sync_pressed_as_the_serial_comes_reaches_the_card() {
+    let scratch = Scratch::new("worker-rekey-press");
+    let (mut rig, path_key, serial, _fake) = unserialled(&scratch);
+    rig.shelf.relist(&path_key, |f| f.volume.serial = serial.clone());
+    let with_serial = format!("{path_key}#{}", serial.expect("a serial"));
+    rig.until("its key with the serial", |f| f.cards.iter().any(|c| c.key == with_serial));
+    rig.send(Cmd::Sync { key: path_key, allow: Box::default() });
+    rig.until("the sync's end", |f| {
+        f.cards.iter().any(|c| c.key == with_serial && matches!(c.ended, Some(Ended::Done { .. })))
+    });
+    assert_eq!(rig.fold.cards.len(), 1, "one card, never two tabs");
+}
+
+/// A sync whose card's serial comes between its look at the readers and its
+/// opening the card runs: the listing it looked at names no card by then, and
+/// it ended "the volume can't be opened".
+#[test]
+fn a_sync_whose_cards_serial_comes_as_it_opens_it_runs() {
+    let scratch = Scratch::new("worker-rekey-open");
+    let (mut rig, path_key, serial, _fake) = unserialled(&scratch);
+    *rig.shelf.comes.lock().unwrap() = serial.clone();
+    rig.send(Cmd::Sync { key: path_key.clone(), allow: Box::default() });
+    let with_serial = format!("{path_key}#{}", serial.expect("a serial"));
+    rig.until("the sync's end", |f| f.cards.iter().any(|c| c.key == with_serial && c.ended.is_some()));
+    let ended = &rig.card(&with_serial).ended;
+    assert!(matches!(ended, Some(Ended::Done { .. })), "{ended:?}");
+    assert!(rig.shelf.comes.lock().unwrap().is_none(), "the serial came at the opening");
 }
 
 /// A slot keyed by its path alone is re-keyed only while the card with

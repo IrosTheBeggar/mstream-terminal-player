@@ -27,7 +27,7 @@ use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use rust_i18n::t;
 
-use crate::api::types::MoodFilter;
+use crate::api::types::{MoodFilter, Track};
 use crate::config;
 use crate::dj::{self, EmptyQueueStart, GenreMode};
 use crate::kit::theme::{legacy_conhost, th};
@@ -37,7 +37,10 @@ use crate::tui::worker::DjNote;
 
 use super::{Act, DJ_NAV, Gui, Screen, accent, bright_bold, put, sel, text_button};
 
-mod quick;
+// Quick config's view is the window's chrome's too (src/gui/chrome.rs).
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
+pub(crate) mod quick;
 mod seeds;
 mod sheets;
 
@@ -72,7 +75,7 @@ pub(crate) struct DjUi {
     /// Quick config, when it is up over the bar.
     pub quick: Option<quick::Quick>,
     /// The empty queue's Recently played list, when it is down: its cursor
-    /// row, and where it hangs (set by the panel's draw).
+    /// row, and where it hangs (set at the panel's place in the draw).
     pub recent: Option<usize>,
     recent_anchor: Option<Rect>,
     /// Whether this emptiness of the armed queue has asked for the songs
@@ -640,6 +643,14 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
         || super::moods::dj_open(gui)
 }
 
+/// Whether one of the DJ's layers that dims the window is up: the opening
+/// question, a sheet, the Seeds sheet or Smart filters, each drawn over any
+/// screen. First song's list, the empty queue's list and quick config hang
+/// from their controls and lay no scrim (Q-S3-3 b).
+pub(crate) fn dims(gui: &Gui) -> bool {
+    gui.app.dj_chooser.is_some() || gui.dj.sheet.is_some() || gui.dj.seeds.is_some() || super::moods::dj_open(gui)
+}
+
 /// Whether the room is the Library's active one — a nav room, so the
 /// Now Playing screen over it counts as away.
 fn in_room(gui: &Gui) -> bool {
@@ -872,9 +883,23 @@ fn draw_row(frame: &mut Frame, gui: &mut Gui, rect: Rect, row: Row) {
 /// queue's list, quick config, a sheet, the Seeds sheet, the opening
 /// question.
 pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
+    quick::settle_screen(gui);
     draw_first_list(frame, gui, area);
-    draw_recent_list(frame, gui, area);
-    quick::draw(frame, gui, area);
+    // Where egui draws the empty queue's panel and the modal layer, the
+    // list's slot here (src/gui/dj/egui_view.rs).
+    if gui.faces.layers && gui.faces.middle {
+        #[cfg(feature = "window")]
+        recent_slot(gui);
+    } else {
+        draw_recent_list(frame, gui, area);
+    }
+    // Where egui draws quick config (src/gui/chrome.rs), its slot here.
+    if gui.faces.quick {
+        #[cfg(feature = "window")]
+        super::chrome::quick_mark(gui);
+    } else {
+        quick::draw(frame, gui, area);
+    }
     sheets::draw(frame, gui, area);
     seeds::draw(frame, gui, area);
     draw_chooser(frame, gui, area);
@@ -970,13 +995,12 @@ fn draw_song_row(
     gui.ui.click(rect, act);
 }
 
-/// A Recently played list in `rect` (a frame around its rows): `cursor`
-/// kept in the window, a song a row.
-fn draw_songs(frame: &mut Frame, gui: &mut Gui, rect: Rect, cursor: usize) {
+/// A Recently played list of `songs` in `rect` (a frame around its rows):
+/// `cursor` kept in the window, a song a row.
+fn draw_songs(frame: &mut Frame, gui: &mut Gui, rect: Rect, songs: &[Track], cursor: usize) {
     gui.ui.overlay(rect);
     let inner = crate::kit::frame_at(frame, rect, th().accent);
     gui.ui.click(rect, Act::Guard);
-    let songs = gui.app.dj_recent_songs().to_vec();
     let visible = inner.height as usize;
     let first = cursor.saturating_sub(visible.saturating_sub(1)).min(songs.len().saturating_sub(visible));
     for (i, track) in songs.iter().enumerate().skip(first).take(visible) {
@@ -985,27 +1009,67 @@ fn draw_songs(frame: &mut Frame, gui: &mut Gui, rect: Rect, cursor: usize) {
     }
 }
 
-/// The empty queue's Recently played list (clause 16): under its opener,
-/// the panel's width.
-fn draw_recent_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    let Some(cursor) = gui.dj.recent else { return };
-    let songs = gui.app.dj_recent_songs().len();
+/// The empty queue's Recently played list as either face draws it: the
+/// songs played last, and the keyboard's cursor on one of them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RecentView<'a> {
+    pub songs: &'a [Track],
+    pub cursor: usize,
+}
+
+/// Recently played's view while its list stands: down, with songs to
+/// offer, the DJ armed and the queue empty; None otherwise, and the list
+/// closes where it is drawn.
+pub(crate) fn recent_view(gui: &Gui) -> Option<RecentView<'_>> {
+    let cursor = gui.dj.recent?;
+    let songs = gui.app.dj_recent_songs();
+    let standing = !songs.is_empty() && gui.app.dj_armed() && gui.app.queue.items.is_empty();
+    standing.then(|| RecentView { songs, cursor: cursor.min(songs.len() - 1) })
+}
+
+/// The empty queue's Recently played list's slot, where egui draws it: its
+/// duty as the cells' draw has it, the list closing where the last pass drew
+/// no chip for it to hang from or it no longer stands (the DJ off, no songs,
+/// an item queued); else the chrome marks where it would draw, and what the
+/// cells register after stands over it. It registers nothing.
+#[cfg(feature = "window")]
+fn recent_slot(gui: &mut Gui) {
+    if gui.dj.recent.is_none() {
+        return;
+    }
     let anchor = gui.dj.recent_anchor.take();
-    let standing = songs > 0 && gui.app.dj_armed() && gui.app.queue.items.is_empty();
-    let (Some(anchor), true) = (anchor, standing) else {
+    if anchor.is_none() || recent_view(gui).is_none() {
+        gui.dj.recent = None;
+        return;
+    }
+    super::chrome::recent_mark(gui);
+}
+
+/// The empty queue's Recently played list (clause 16): under its opener,
+/// the panel's width. Every key is its own, so a field beneath has its caret
+/// no more.
+fn draw_recent_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
+    if gui.dj.recent.is_none() {
+        return;
+    }
+    let anchor = gui.dj.recent_anchor.take();
+    // The songs are copied out of the view: the rows' draws take the Gui.
+    let view = recent_view(gui).map(|view| (view.songs.to_vec(), view.cursor));
+    let (Some(anchor), Some((songs, cursor))) = (anchor, view) else {
         gui.dj.recent = None;
         return;
     };
     gui.ui.click(area, Act::DjRecentClose);
     let bottom = super::bar::top(area, gui.footer());
-    let h = (songs as u16 + 2).min(bottom.saturating_sub(anchor.y + 1)).max(3);
+    let h = (songs.len() as u16 + 2).min(bottom.saturating_sub(anchor.y + 1)).max(3);
     let rect = Rect {
         x: anchor.x,
         y: anchor.y + 1,
         width: anchor.width.min(area.width.saturating_sub(anchor.x)),
         height: h,
     };
-    draw_songs(frame, gui, rect, cursor.min(songs - 1));
+    gui.ui.modal_over();
+    draw_songs(frame, gui, rect, &songs, cursor);
 }
 
 /// Whether the opening question offers Recently played: the songs are in
@@ -1096,12 +1160,12 @@ fn draw_chooser(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if open {
         // The list hangs from its row, twenty cells in, to the modal's
         // last column of text — over the box's row and past the frame.
-        let songs = gui.app.dj_recent_songs().len() as u16;
+        let songs = gui.app.dj_recent_songs().to_vec();
         let ly = top + 3;
         let lx = rect.x + 20;
-        let lh = (songs + 2).min(area.height.saturating_sub(ly + 1)).max(3);
+        let lh = (songs.len() as u16 + 2).min(area.height.saturating_sub(ly + 1)).max(3);
         let list = Rect { x: lx, y: ly, width: rect.right().saturating_sub(lx + 2), height: lh };
-        draw_songs(frame, gui, list, chooser.recent_row.min(songs.saturating_sub(1) as usize));
+        draw_songs(frame, gui, list, &songs, chooser.recent_row.min(songs.len().saturating_sub(1)));
     }
 }
 
@@ -1157,7 +1221,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         && key.code == KeyCode::Esc
         && gui.screen != Screen::Device
     {
-        gui.forward(Action::Cancel);
+        gui.cancel();
         return Some(false);
     }
     if !in_room(gui) {
@@ -1481,13 +1545,36 @@ pub(crate) fn banner(gui: &Gui) -> Option<String> {
     Some(words.to_string())
 }
 
+/// What the empty queue panel offers under its label (clause 16), whichever
+/// face draws it: the DJ armed, and so the hint and the openers; the songs
+/// played last in hand, and so the third opener; that one's list down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EmptyQueue {
+    pub armed: bool,
+    pub recent: bool,
+    pub open: bool,
+}
+
+/// What it offers now.
+pub(crate) fn empty_queue(gui: &Gui) -> EmptyQueue {
+    EmptyQueue { armed: gui.app.dj_armed(), recent: !gui.app.dj_recent_songs().is_empty(), open: gui.dj.recent.is_some() }
+}
+
+/// Where the opener of Recently played stands this frame, for its list to
+/// hang under ([`draw_recent_list`]); None where it is not drawn, and the
+/// list closes.
+pub(crate) fn anchor_recent(gui: &mut Gui, at: Option<Rect>) {
+    gui.dj.recent_anchor = at;
+}
+
 /// The empty queue panel's openers (clause 16): while the DJ is armed, the
 /// hint and the ways to give it an opening song, under the label — a random
 /// one, one from the library, and, where the server has some, one of the
 /// songs played last.
 pub(crate) fn draw_empty_queue(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, width: usize) {
-    gui.dj.recent_anchor = None;
-    if !gui.app.dj_armed() {
+    let EmptyQueue { armed, recent, open } = empty_queue(gui);
+    anchor_recent(gui, None);
+    if !armed {
         return;
     }
     let forward = super::forward_glyph();
@@ -1501,14 +1588,14 @@ pub(crate) fn draw_empty_queue(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16,
     let choose = format!("{} {forward}", t!("gui.queue.empty_dj_choose"));
     text_button(frame, gui, x, y + 1, &random, true, Act::DjSurprise);
     text_button(frame, gui, x, y + 2, &choose, false, Act::DjPick);
-    if !gui.app.dj_recent_songs().is_empty() {
-        let recent = format!("{} {}", t!("gui.dj.first_recent"), down_glyph());
-        if gui.dj.recent.is_some() {
-            put(frame, x, y + 3, &recent, accent().add_modifier(Modifier::BOLD));
+    if recent {
+        let words = format!("{} {}", t!("gui.dj.first_recent"), down_glyph());
+        if open {
+            put(frame, x, y + 3, &words, accent().add_modifier(Modifier::BOLD));
         } else {
-            text_button(frame, gui, x, y + 3, &recent, false, Act::DjRecentOpen);
+            text_button(frame, gui, x, y + 3, &words, false, Act::DjRecentOpen);
         }
-        gui.dj.recent_anchor = Some(Rect { x, y: y + 3, width: width as u16, height: 1 });
+        anchor_recent(gui, Some(Rect { x, y: y + 3, width: width as u16, height: 1 }));
     }
 }
 

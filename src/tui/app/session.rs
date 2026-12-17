@@ -6,6 +6,8 @@
 //! [`Session`] is those five as one value, and the flow that writes them
 //! lives next to it. The forms themselves are the shell's (`gui::servers`).
 
+use rust_i18n::t;
+
 use super::{App, Effect, Tab};
 use crate::tui::worker::{ApiCmd, AudioCmd, Event};
 
@@ -64,9 +66,7 @@ impl App {
                 // Remembered, but the code that reaches it is gone — deleted
                 // credentials, or a config copied without them.
                 self.session.server_id.clear();
-                self.error(
-                    "the pairing code for the last server is gone — paste it again to reconnect",
-                );
+                self.error(t!("conn.code_gone"));
                 return Vec::new();
             };
             self.connecting = true;
@@ -307,11 +307,18 @@ impl App {
         self.session_gen = self.session_gen.wrapping_add(1);
         self.announced = None;
         self.search_hits = None;
+        self.search_summary = None;
         self.query.clear();
+        // Shut, too: left open, the keys of whatever the next server brings
+        // up went into it unseen.
+        self.editing_query = false;
         // The box is empty, so no search is wanted: the marker that guards
         // stale results goes with it.
         self.search_submitted = None;
+        self.search_out = false;
         self.search.set(Vec::new());
+        self.search.trail.clear();
+        self.search_stack = super::nav::Drill::new(super::SearchNode::Root);
         self.files.set(Vec::new());
         self.files.loading = true;
         // The album wall was the old server's too, and so were the
@@ -421,13 +428,9 @@ impl App {
                 // copy for the rest of the track (the integration check of
                 // performance audit #92).
                 let playing_cover = self.fetch_art();
-                let libraries = ping.vpaths.len();
-                self.info(format!(
-                    "connected to {} ({} librar{})",
-                    self.server_display(),
-                    libraries,
-                    if libraries == 1 { "y" } else { "ies" }
-                ));
+                let libraries = ping.vpaths.len() as u64;
+                let key = format!("conn.connected_{}", super::plural_form(libraries));
+                self.info(t!(key.as_str(), server = self.server_display(), count = libraries));
 
                 // A DJ armed on this very server learns what it offers from
                 // this ping until its probe answers (auto-dj contract, 19).
@@ -497,9 +500,9 @@ impl App {
                 match self.tunnel_at(&server).map(|(id, _)| id.to_string()) {
                     Some(id) => {
                         self.session.server_id = id;
-                        self.info("tunnel open — sign in to continue");
+                        self.info(t!("gui.srv.tunnel_signin"));
                     }
-                    None => self.info("this server needs a sign-in"),
+                    None => self.info(t!("gui.srv.sign_in")),
                 }
                 Vec::new()
             }
@@ -514,7 +517,7 @@ impl App {
                         state.refused = state.ticket.as_ref().map(|t| t.ticket.clone());
                         state.last_ask = None;
                     }
-                    self.info(format!("Renewing access to {what}…"));
+                    self.info(t!("conn.renewing", server = what));
                     return Vec::new();
                 }
                 // An established session went bad: the shell offers its
@@ -522,7 +525,7 @@ impl App {
                 self.connected = false;
                 self.connecting = false;
                 self.session.token = None;
-                self.error("session expired — sign in again");
+                self.error(t!("conn.expired"));
                 Vec::new()
             }
             // The caller matches exactly the four arms above.

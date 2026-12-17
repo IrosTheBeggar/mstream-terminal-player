@@ -538,6 +538,8 @@ mod tests {
     //! device's pace, and the clips come from local servers. Clips are one
     //! to four seconds of WAV, and the test build's timers are short.
 
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::super::tests::{
         bare_state, counting_wav_server, held_wav_server, settled_somewhere, stalled_url,
         staged, tick_for, tick_until, wav_bytes,
@@ -573,17 +575,22 @@ mod tests {
     }
 
     /// A server that promises a WAV of `seconds`, sends the first `sent`
-    /// of them and hangs up, and refuses to take it up again: a CDN that
-    /// cut the stream.
-    fn cut_clip(seconds: usize, sent: f64) -> String {
+    /// of them, hangs up once the flag it hands back is raised, and
+    /// refuses to take the stream up again: a CDN that cut it. It used to
+    /// hang up as soon as it had sent, which raced the clip's open: on a
+    /// busy machine the download failed first, the open with it, and the
+    /// clip never sounded.
+    fn cut_clip(seconds: usize, sent: f64) -> (String, Arc<AtomicBool>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let body = Arc::new(wav_bytes(seconds));
         let cut = 44 + (sent * 44_100.0) as usize * 4;
+        let hang_up = Arc::new(AtomicBool::new(false));
+        let told = hang_up.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let body = body.clone();
+                let (body, told) = (body.clone(), told.clone());
                 std::thread::spawn(move || {
                     let mut stream = stream;
                     let mut head = [0u8; 2048];
@@ -603,10 +610,18 @@ mod tests {
                     );
                     let _ = stream.write_all(sent.as_bytes());
                     let _ = stream.write_all(&body[..cut]);
+                    let _ = stream.flush();
+                    // Held open until it is told to hang up, or the other
+                    // end has: a read of nothing.
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
+                    let mut hung_up = false;
+                    while !told.load(Ordering::Acquire) && !hung_up {
+                        hung_up = matches!(stream.read(&mut [0u8; 16]), Ok(0));
+                    }
                 });
             }
         });
-        format!("http://{addr}/cut.wav")
+        (format!("http://{addr}/cut.wav"), hang_up)
     }
 
     /// `seconds` of WAV at a path of this test's own, for main.
@@ -973,39 +988,51 @@ mod tests {
         }
     }
 
+    /// A clip gone on over `first` in the last moment before the seam into
+    /// `second`, so that main's soft pause is still ramping down when the
+    /// seam crosses: the ramp is 150 ms and no more than 120 are left. None
+    /// where this thread was held past that moment, as a loaded runner holds
+    /// it: the scene is to be set again.
+    fn on_the_ramp_at_the_seam(first: &str, second: &str) -> Option<(Arc<Engine>, super::super::output::stage::Stage)> {
+        let (engine, stage) = staged("Speakers");
+        engine.set_pause_fade(true);
+        appended_behind(&engine, first, second);
+        engine.play_aside(1, &clip(3), AsideThen::Restore).unwrap();
+        unticked_until(&engine, |s| s.sink.len() < 2 || s.duration - s.feed.position() < 0.12);
+        engine.advance_tick();
+        let mut s = engine.state.lock().unwrap();
+        if s.pausing.is_none() || s.current_file != first {
+            drop(s);
+            engine.stop();
+            return None;
+        }
+        // The landing's net goes by the clock, and would end the pause before
+        // this thread looked again, were it held for half a second. Out of
+        // the way, the pause lands when the ramp does and by nothing else.
+        s.pausing = Some(Instant::now() + Duration::from_secs(60));
+        drop(s);
+        Some((engine, stage))
+    }
+
     #[test]
     fn a_seam_that_crosses_under_the_soft_pause_still_gives_main_back() {
-        // The clip opens a moment before the seam, and the seam crosses
-        // while main's soft pause is still ramping down.
-        let (engine, _stage) = staged("Speakers");
-        engine.set_pause_fade(true);
         let (first, second) = (track("ramp-a", 3), track("ramp-b", 20));
-        appended_behind(&engine, &first, &second);
-        engine.play_aside(1, &clip(2), AsideThen::Restore).unwrap();
-        unticked_until(&engine, |s| {
-            assert!(s.sink.len() >= 2, "the seam crossed before the clip could open");
-            s.duration - s.feed.position() < 0.06
-        });
-        engine.advance_tick();
+        let scene = (0..5).find_map(|_| on_the_ramp_at_the_seam(&first, &second));
+        let (engine, _stage) = scene.expect("the clip goes on before the seam, in one of five goes");
         assert_eq!(phase(&engine), Some(AsidePhase::Playing), "the clip went on");
-        {
-            let s = engine.state.lock().unwrap();
-            assert!(s.pausing.is_some() && s.current_file == first, "first ramps into a pause");
-        }
         tick_until(&engine, |e, _| e.state.lock().unwrap().current_file == second);
         {
             let s = engine.state.lock().unwrap();
-            assert!(s.pausing.is_some(), "the seam crossed under the ramp");
+            assert!(s.pausing.is_some() && !s.sink.is_paused(), "the seam crossed under the ramp");
         }
-        tick_for(&engine, Duration::from_millis(80));
+        // `second` rides the ramp down, and the pause lands at its foot: at
+        // full under the clip it would not land before the clip ran out.
+        tick_until(&engine, |e, _| e.state.lock().unwrap().sink.is_paused());
         {
             let s = engine.state.lock().unwrap();
-            assert!(
-                s.sink.is_paused() || s.fade.position() < 1.0,
-                "second rides the ramp down, not full under the clip: {:.2}",
-                s.fade.position()
-            );
+            assert!(s.fade.position() <= 0.0 && s.current_file == second, "silent: {:.2}", s.fade.position());
         }
+        assert_eq!(phase(&engine), Some(AsidePhase::Playing), "under the clip");
         let mut ends = Vec::new();
         assert_eq!(until_ended(&engine, &mut ends), ended(1, AsideEnd::RanOut));
         let back = engine.status();
@@ -1140,8 +1167,12 @@ mod tests {
     #[test]
     fn a_clip_that_breaks_off_early_is_failed_not_ran_out() {
         let (engine, _stage) = staged("Speakers");
-        engine.play_aside(1, &cut_clip(10, 0.8), AsideThen::Restore).unwrap();
+        let (url, hang_up) = cut_clip(10, 0.8);
+        engine.play_aside(1, &url, AsideThen::Restore).unwrap();
         until_clip(&engine, 1, AsidePhase::Playing);
+        // Cut once it sounds. A stream cut while its clip still opens fails
+        // the open, which is another end and no clip at all.
+        hang_up.store(true, Ordering::Release);
         let mut ends = Vec::new();
         assert_eq!(
             until_ended(&engine, &mut ends),

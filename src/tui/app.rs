@@ -25,7 +25,7 @@ use super::worker::{
 };
 
 /// Rows a page key moves.
-const PAGE_STEP: isize = 10;
+pub(crate) const PAGE_STEP: isize = 10;
 /// Covers and shapes kept decoded; past it the oldest go, whatever is on
 /// screen aside. The point is that a player left running for a week cannot
 /// grow without bound. Sized for the largest wall page plus the queue
@@ -79,6 +79,33 @@ impl Tab {
             Tab::SonicPath => capabilities.discovery_path,
             _ => true,
         }
+    }
+}
+
+/// The plural form a count takes in the running locale, the suffix of a
+/// `_one` / `_few` / `_many` / `_other` family's key. Every family carries
+/// all four in every locale, so the form a language picks is always there.
+pub(crate) fn plural_form(count: u64) -> &'static str {
+    plural_form_in(count, &rust_i18n::locale())
+}
+
+/// [`plural_form`] in `lang`, passed rather than switched, so a test can
+/// read a count in every language while others read English. The CLDR
+/// rule by hand for the two languages here with more than one plural;
+/// Japanese and Chinese have none. Here rather than in the GUI, whose
+/// families read it too, because the App's own notes use it as well.
+pub(crate) fn plural_form_in(count: u64, lang: &str) -> &'static str {
+    let few_many = |n: u64| (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100));
+    match &lang[..lang.len().min(2)] {
+        "pl" if count == 1 => "one",
+        "pl" if few_many(count) => "few",
+        "pl" => "many",
+        "ru" if count % 10 == 1 && count % 100 != 11 => "one",
+        "ru" if few_many(count) => "few",
+        "ru" => "many",
+        "ja" | "zh" => "other",
+        _ if count == 1 => "one",
+        _ => "other",
     }
 }
 
@@ -240,7 +267,8 @@ pub enum Entry {
 
 impl Entry {
     /// What this row is called. Also what a filter matches on: the thing you
-    /// can read on screen is the thing you would think to type.
+    /// can read on screen is the thing you would think to type. (An album on
+    /// the Albums list answers to its artist too: [`Pane::by_credit`].)
     pub fn label(&self) -> &str {
         match self {
             Entry::Parent => "..",
@@ -254,9 +282,16 @@ impl Entry {
 
     /// `needle` is already lowercase. `..` always survives: it is the way out
     /// of the directory, not a result in it, and filtering yourself into a
-    /// listing with no way back is a trap.
-    fn matches(&self, needle: &str) -> bool {
-        matches!(self, Entry::Parent) || self.label().to_lowercase().contains(needle)
+    /// listing with no way back is a trap. An album's row answers to the
+    /// credit its listing names only `by_credit` ([`Pane::by_credit`]).
+    fn matches(&self, needle: &str, by_credit: bool) -> bool {
+        match self {
+            Entry::Parent => true,
+            Entry::Node { label, node: LibraryNode::Album { album_artist, .. } } if by_credit => {
+                entries::album_matches(label, album_artist, needle)
+            }
+            _ => self.label().to_lowercase().contains(needle),
+        }
     }
 }
 
@@ -303,6 +338,38 @@ pub enum SearchNode {
     Library(LibraryNode),
 }
 
+/// The longest query a server takes, in UTF-16 units: its route's own limit
+/// (mStream since 2026-07), and a longer one it refuses whole.
+const QUERY_UNITS: usize = 512;
+
+/// `typed` as it is searched: with no space at either end, and no longer than
+/// a server takes, cut between two characters.
+fn search_words(typed: &str) -> String {
+    let typed = typed.trim();
+    let mut units = 0;
+    let over = typed.char_indices().find(|(_, c)| {
+        units += c.len_utf16();
+        units > QUERY_UNITS
+    });
+    typed[..over.map_or(typed.len(), |(at, _)| at)].trim_end().to_string()
+}
+
+/// Where the search last submitted stands. Four different things are an empty
+/// list, and a list that says the wrong one of them is a lie about the
+/// library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchPhase {
+    /// Nothing has been searched on this session.
+    Never,
+    /// The search is out, its rows still to come.
+    Out,
+    /// It brought nothing back, and nothing is out: the server could not be
+    /// asked, or did not answer.
+    Failed,
+    /// Its hits are in hand, if only to say that there are none.
+    Landed,
+}
+
 /// A column to the left of the one you are in: a listing you came through,
 /// kept so the browser can show where you are as columns rather than as a
 /// path in a title bar.
@@ -328,6 +395,11 @@ pub struct Pane {
     pub trail: Vec<Trail>,
     /// Text narrowing what is shown. Empty when everything is.
     pub filter: String,
+    /// The list is the library's albums, every artist's, so a filter finds an
+    /// album by its artist too (the owner's 2026-12-15 answer). On an
+    /// artist's own list his name is every album's, and would narrow nothing.
+    /// Told as each key is typed ([`App::handle_filter_action`]).
+    pub(crate) by_credit: bool,
     /// The list before the filter, kept so clearing it is instant and nothing
     /// has to be asked for again. `None` when nothing is hidden, so a pane
     /// with no filter — nearly always — holds one copy of its rows.
@@ -364,11 +436,13 @@ impl Pane {
         self.state.select(selected);
     }
 
-    /// Narrow to the rows whose name contains `filter`, ignoring case. An
-    /// empty filter puts everything back.
+    /// Narrow to the rows whose name contains `filter`, or whose album's
+    /// artist does where the list goes [`by_credit`](Pane::by_credit),
+    /// ignoring case. An empty filter puts everything back.
     pub fn apply_filter(&mut self, filter: String) {
         let needle = filter.trim().to_lowercase();
         let shown = self.filter.trim().to_lowercase();
+        let by_credit = self.by_credit;
         // A key that only adds to the needle can only take rows away: a name
         // holding the new needle holds the old one inside it, so the rows on
         // screen are the only candidates, and they narrow where they stand.
@@ -376,7 +450,7 @@ impl Pane {
         // ~2 ms a key at 5,000 tracks, ~10 at 30,000 (performance audit
         // #111). A widening edit still starts from the whole list.
         if self.unfiltered.is_some() && !shown.is_empty() && needle.contains(shown.as_str()) {
-            self.entries.retain(|entry| entry.matches(&needle));
+            self.entries.retain(|entry| entry.matches(&needle, by_credit));
             self.filter = filter;
             self.rest_cursor();
             return;
@@ -389,7 +463,7 @@ impl Pane {
         if needle.is_empty() {
             self.entries = all;
         } else {
-            self.entries = all.iter().filter(|entry| entry.matches(&needle)).cloned().collect();
+            self.entries = all.iter().filter(|entry| entry.matches(&needle, by_credit)).cloned().collect();
             self.unfiltered = Some(all);
         }
         self.rest_cursor();
@@ -433,6 +507,13 @@ impl Pane {
                 f(track);
             }
         }
+    }
+
+    /// The list whole, `..` and all, whatever the filter hides: what is said
+    /// of a listing rather than of the rows shown, so that a filter typed
+    /// over it changes nothing (the GUI's album page numbers its songs by it).
+    pub fn all(&self) -> &[Entry] {
+        self.unfiltered.as_deref().unwrap_or(&self.entries)
     }
 
     /// How many rows are on screen, and how many there would be with no
@@ -634,9 +715,10 @@ fn climb(retry: &mut HashMap<String, TunnelRetry>, name: String) {
 struct ArtOnView {
     wall: Vec<String>,
     queue: std::ops::Range<usize>,
-    /// The sheet reads its track's cover from the cache without a claim of
-    /// its own; kept here, a claim elsewhere cannot take it out from under
-    /// the open sheet (the review of performance audit #91).
+    /// The sheet reads its track's cover from the cache, claiming it only
+    /// where egui draws the sheet and nothing has yet; kept here, a claim
+    /// elsewhere cannot take it out from under the open sheet (the review
+    /// of performance audit #91).
     sheet: Option<String>,
 }
 
@@ -1920,6 +2002,10 @@ pub struct App {
     /// Replies answer on their own threads and can pass each other, so a
     /// result set has to name the search it belongs to.
     search_submitted: Option<String>,
+    /// That query is out, neither answered nor failed. Not the pane's
+    /// `loading`: a drill into an artist lights that too, and a failure of
+    /// any pane's puts it out ([`App::search_phase`]).
+    search_out: bool,
     /// The session generation: bumped whenever the browse state is shed
     /// for another server, stamped on the library and search asks and
     /// checked on their replies — a slow answer from the server the
@@ -2234,6 +2320,7 @@ impl App {
             filtering: false,
             search_summary: None,
             search_submitted: None,
+            search_out: false,
             session_gen: 0,
             queue: Queue::default(),
             capabilities: Default::default(),
@@ -2582,6 +2669,15 @@ impl App {
         self.path.trim_matches('/') == self.browser_root()
     }
 
+    /// Whether Files' back has somewhere to go: a folder below the browse
+    /// root — a one-library server's top is its library, where back did
+    /// nothing — or a trail column, which back drains even at the root
+    /// ([`App::go_back`]). The browse bar draws back only then.
+    pub(crate) fn files_has_back(&self) -> bool {
+        let path = self.path.trim_matches('/');
+        (!path.is_empty() && path != self.browser_root()) || !self.files.trail.is_empty()
+    }
+
     /// A request that failed answers nothing, so nothing calls `Pane::set` and
     /// nothing would otherwise stop the spinner. A stuck spinner is a worse
     /// lie than an empty list.
@@ -2589,6 +2685,9 @@ impl App {
         for tab in Tab::ALL {
             self.pane_for_mut(tab).loading = false;
         }
+        // Not a search's: its failure comes under its own words, so the one
+        // still out is still waited for.
+        self.search.loading = self.search_phase() == SearchPhase::Out;
         // The Sonic Path tab keeps its own wait, since what it is waiting for
         // is a path rather than a listing — and a wait nothing will answer
         // leaves the tab saying "plotting…" for the rest of the session.
@@ -2906,8 +3005,6 @@ impl App {
         }
     }
 
-    /// Text entry for the search box. Returns `None` for keys the search box
-    /// doesn't claim, so they fall through to the normal bindings.
     /// The filter prompt. Narrowing happens on every keystroke — there is
     /// nothing to submit, only somewhere to stop typing.
     fn handle_filter_action(&mut self, action: &Action) -> Option<Vec<Effect>> {
@@ -2935,10 +3032,15 @@ impl App {
             }
             _ => return None,
         }
-        self.pane_mut().apply_filter(text);
+        let by_credit = self.tab == Tab::Library && matches!(self.library_stack.here(), LibraryNode::Albums(_));
+        let pane = self.pane_mut();
+        pane.by_credit = by_credit;
+        pane.apply_filter(text);
         Some(Vec::new())
     }
 
+    /// Text entry for the search box. Returns `None` for keys the search box
+    /// doesn't claim, so they fall through to the normal bindings.
     fn handle_query_action(&mut self, action: &Action) -> Option<Vec<Effect>> {
         match action {
             Action::Input(c) => {
@@ -2950,22 +3052,67 @@ impl App {
                 Some(Vec::new())
             }
             Action::Cancel => {
-                self.editing_query = false;
+                self.end_query_edit();
                 Some(Vec::new())
             }
             Action::Submit => {
-                self.editing_query = false;
-                let query = self.query.trim().to_string();
+                let query = search_words(&self.query);
+                self.query = query.clone();
+                // Nothing to search is no search: an Esc.
                 if query.is_empty() {
+                    self.end_query_edit();
                     return Some(Vec::new());
                 }
-                self.info(format!("searching for {query:?}…"));
+                self.editing_query = false;
+                // Enter again on a slow server: these words are on their way.
+                if self.search_out && self.searched() == Some(query.as_str()) {
+                    return Some(Vec::new());
+                }
+                self.info(t!("act.searching_for", query = query));
+                // The box says these words from now on, so the last search's
+                // rows, count and hits go with its words, and with the way
+                // back among them: left until the reply, they stood under
+                // the wrong words, and for good where it never came.
+                self.search_hits = None;
+                self.search_summary = None;
+                self.search.set(Vec::new());
                 self.search_stack.reset();
                 self.search.trail.clear();
                 self.search_submitted = Some(query.clone());
+                self.search_out = true;
                 Some(vec![Effect::Api(ApiCmd::Search { query, generation: self.session_gen })])
             }
             _ => None,
+        }
+    }
+
+    /// Where the search last submitted stands, for a shell to word the list
+    /// under its box.
+    pub fn search_phase(&self) -> SearchPhase {
+        if self.search_out {
+            SearchPhase::Out
+        } else if self.search_hits.is_some() {
+            SearchPhase::Landed
+        } else if self.search_submitted.is_some() {
+            SearchPhase::Failed
+        } else {
+            SearchPhase::Never
+        }
+    }
+
+    /// The words last searched, which the rows and the count answer: the
+    /// box's own text may be a search still being typed.
+    pub fn searched(&self) -> Option<&str> {
+        self.search_submitted.as_deref()
+    }
+
+    /// Stop typing a search without asking it. The box says the words last
+    /// searched again, so at rest it and the rows under it are of one
+    /// search; where nothing was searched, what was typed stays.
+    pub fn end_query_edit(&mut self) {
+        self.editing_query = false;
+        if let Some(words) = self.searched() {
+            self.query = words.to_string();
         }
     }
 
@@ -4138,7 +4285,7 @@ impl App {
         self.probing = None;
         self.announced = None;
         let id = item.origin.server.clone();
-        self.info(format!("Connecting to {}…", crate::quickconnect::display_server(&id)));
+        self.info(t!("conn.parked", server = crate::quickconnect::display_server(&id)));
         self.tunnel_wait = Some(TunnelWait { index, id });
         // Whatever was on goes quiet until the tunnel answers.
         vec![Effect::Audio(AudioCmd::Stop)]
@@ -4189,7 +4336,7 @@ impl App {
                 state.last_ask = None;
                 let what = self.server_name_of(&pid);
                 self.tunnel_wait = Some(TunnelWait { index, id: pid });
-                self.info(format!("Renewing access to {what}…"));
+                self.info(t!("conn.renewing", server = what));
                 return vec![Effect::Audio(AudioCmd::Stop)];
             }
         }
@@ -4249,7 +4396,7 @@ impl App {
             let index = stall.index;
             self.stall = None;
             self.retries = 0;
-            self.info("back online — resuming");
+            self.info(t!("conn.back_online"));
             return self.play_index(index);
         }
         let Some(index) = self.probing.take() else {
@@ -4270,7 +4417,7 @@ impl App {
             server: server.to_string(),
             asked: crate::clock::Instant::now(),
         });
-        self.error("Lost the connection — paused. Resumes when you’re back online.");
+        self.error(t!("conn.lost"));
         vec![Effect::Audio(AudioCmd::Stop)]
     }
 
@@ -5287,6 +5434,11 @@ impl App {
     // ── Worker events ───────────────────────────────────────────────────────
 
     pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
+        // A 401 names no ask, so a search out may be the one it answers: it
+        // is over, or it would be waited for with nothing to come.
+        if matches!(event, Event::Unauthorized) {
+            self.search_out = false;
+        }
         if matches!(event, Event::Error(_) | Event::Unauthorized) {
             self.clear_pending();
         }
@@ -5800,10 +5952,15 @@ impl App {
                 }
                 // Replies can pass each other now that each answers on its
                 // own thread; only the search still standing in the box is
-                // the one anybody is waiting for.
-                if self.search_submitted.as_deref() != Some(query.as_str()) {
+                // the one anybody is waiting for — and only its first
+                // answer: the same words asked twice answer twice, and the
+                // second would put the user back at the menu out of the
+                // class he had opened. Not asked whether the search is out:
+                // one an older ask of its words called failed still lands.
+                if self.searched() != Some(query.as_str()) || self.search_hits.is_some() {
                     return Vec::new();
                 }
+                self.search_out = false;
                 // Kept whole. Flattening the three track classes into one list
                 // and counting the other two into a sentence was throwing the
                 // artist and album hits away entirely -- the server found
@@ -5818,6 +5975,17 @@ impl App {
                 self.search.trail.clear();
                 self.search.set(self.search_root_entries());
                 self.message = None;
+                Vec::new()
+            }
+            // A failure of a search nobody waits for says nothing. The one
+            // waited for ends its own wait and says why, and leaves every
+            // other ask still out as it was.
+            Event::SearchFailed { query, generation, why } => {
+                if generation == self.session_gen && self.search_out && self.searched() == Some(query.as_str()) {
+                    self.search_out = false;
+                    self.search.loading = false;
+                    self.error(why);
+                }
                 Vec::new()
             }
             // Every tunnel the worker holds, coming up, going down, changing

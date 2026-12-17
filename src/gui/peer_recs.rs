@@ -24,7 +24,7 @@ use rust_i18n::t;
 use crate::clock::Instant;
 use crate::kit::ListView;
 use crate::kit::clipboard::Copied;
-use crate::tui::app::peer_recs::previews::PreviewNote;
+use crate::tui::app::peer_recs::previews::{BandFacts, PreviewNote};
 use crate::tui::app::peer_recs::rules::{RecsPane, StripAct, StripItem};
 use crate::tui::app::peer_recs::{PeerRecsWatch, StripView};
 use crate::tui::app::taste::TasteState;
@@ -97,6 +97,13 @@ pub(crate) struct PeerRecsUi {
     /// The tabs row and the grid's rows per screen as last drawn, for the keys.
     tabs_row: Rect,
     rows: u16,
+    /// The row the band stands on as the room drew it this frame, the room's columns on the
+    /// verbs line's row, and whether the band stood there (else the verbs line, or neither):
+    /// what the scrim spares while the band stands, so a clip is never out of sight of its
+    /// attribution, and what every window of the modal layer is held under (D-S3-6, D-S3-7).
+    /// None where the room was not drawn connected this frame: the frame clears it first.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(crate) band_row: Option<(Rect, bool)>,
 }
 
 impl PeerRecsUi {
@@ -346,13 +353,19 @@ pub(crate) fn settle(gui: &mut Gui) {
 /// Drawn is Shown; the room in front but not drawn, or a pick of its own out, is Covered;
 /// anything else is Away. The sheet and the bar's modals are drawn over the room, so they are
 /// not a cover. A note the previews owe is worded at the bar's note, dim.
+///
+/// What this changes comes after the frame drew, so a fresh visit, a watch that moved (what it
+/// starts or ends) and a note owe the next frame (`Gui::hot`): no pass draws every frame for the
+/// room's sake (`moving`), and the gated pass would leave them unseen until news came.
 pub(crate) fn frame_tick(gui: &mut Gui) {
     let drawn = std::mem::take(&mut gui.peer_recs.drawn);
+    let mut owed = false;
     // Drawn over a closed visit: a server switch whose `Connected` landed off the Library, where
     // `reopen_room` passes the room by. The room on screen is a fresh visit on this session
     // (peer-recs contract §1.1.8). A visit kept under another screen is still open, and stands.
     if drawn && gui.active == ROOM_NAV && !gui.app.peer_recs_visit_open() && gate(&gui.app) {
         reopen(gui);
+        owed = true;
     }
     let state = if drawn {
         PeerRecsWatch::Shown
@@ -361,9 +374,14 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
     } else {
         PeerRecsWatch::Away
     };
+    owed |= gui.app.peer_recs.watch != state;
     watch(gui, state);
     if let Some(PreviewNote::NoPreview) = gui.app.peer_recs_take_note() {
         gui.note = Some((t!("gui.peer_recs.no_preview").to_string(), false));
+        owed = true;
+    }
+    if owed {
+        gui.hot = true;
     }
 }
 
@@ -403,10 +421,14 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         }
     }
 
-    // Row 6: the live clip's band, else the verbs line while the tab has rows.
+    // Row 6: the live clip's band, else the verbs line while the tab has rows. The row is noted
+    // either way, for what is laid over the room (D-S3-6).
     let pane = gui.app.peer_recs_pane();
     let offered = gui.app.peer_recs_preview_offered();
-    if let Some(band) = gui.app.peer_recs_band() {
+    let band = gui.app.peer_recs_band();
+    let row = Rect { x: content.x, y: lay.verbs_y, width: content.width, height: 1 };
+    gui.peer_recs.band_row = Some((row, band.is_some()));
+    if let Some(band) = band {
         let get_it = band.index.is_some() && gui.app.peer_recs_get_it_on();
         band::draw_band(frame, &mut gui.ui, content, lay.verbs_y, &band, get_it);
     } else if pane == RecsPane::Ready {
@@ -848,10 +870,31 @@ pub(crate) fn modal_open(gui: &Gui) -> bool {
     up(gui) && taste_bar::modal_open(&gui.peer_recs.bar)
 }
 
-/// While the room is up every pass draws: the band's bar moves, the poll and the debounce tick,
-/// and the first frame drawn without the room ends its clip.
-pub(crate) fn moving(gui: &Gui) -> bool {
-    up(gui)
+/// The bar's Based on is up over the room, which dims the window; the window
+/// list hangs from its control and lays no scrim (Q-S3-3 b).
+pub(crate) fn dims(gui: &Gui) -> bool {
+    up(gui) && gui.peer_recs.bar.seeds.is_some()
+}
+
+/// What the room shows of its clip, at any one time: whether a clip lives (the tips line's), and
+/// the band's facts with the clip's place as its bar shows it, which the grid's and the sheet's
+/// slots follow. The engine reports a live clip every tick (120 ms), paused too, and its bar
+/// moves a cell in a tenth of the clip: a report that leaves this as it was is no news to the
+/// pass (peer-recs contract §1.8).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ClipFace {
+    live: bool,
+    /// The band's facts, its place and length left out, and what its bar shows of the place.
+    band: Option<(BandFacts, u32)>,
+}
+
+pub(crate) fn clip_face(gui: &Gui) -> ClipFace {
+    let band = gui.app.peer_recs_band().map(|mut facts| {
+        let shows = band::bar_shows(facts.position, facts.duration);
+        (facts.position, facts.duration) = (0.0, 0.0);
+        (facts, shows)
+    });
+    ClipFace { live: gui.app.peer_recs_clip_live(), band }
 }
 
 /// The grid's viewport, for the shell's scrollbar acts.
@@ -1951,6 +1994,73 @@ mod tests {
         let mut gui = room("peers_admin", "taste_error");
         let buf = frame(&mut gui, 100, 30);
         assert_eq!(hit(&gui, x_of(&buf, 9, "Try again"), 9), Some(Act::Peer(PeerAct::TryAgain)));
+    }
+
+    /// The room notes where its band's row stands as it draws it (D-S3-6): the room's columns on
+    /// the verbs line's row, and whether the band stands there. Row 6 at 100 × 30, the queue
+    /// folded or open; at the 100 × 24 floor row 5 with key hints off and row 4 with them on; a
+    /// row lower under a pick's banner; true while a clip lives, its controls on that row, and
+    /// false under the verbs line or a pane with neither. None where the room is not drawn
+    /// connected this frame: disconnected, another room, another screen. A stale or missing row
+    /// would spare the wrong row from the scrim and hold the modal layer's windows on it.
+    #[test]
+    fn peer_recs_says_where_its_band_row_stands_and_whether_the_band_is_up() {
+        use crate::tui::app::{Capture, SonicSide};
+        use ratatui::layout::Rect;
+        let _en = english();
+        let row = |y, width, band| Some((Rect { x: 17, y, width, height: 1 }, band));
+        let mut gui = admin_room();
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 80, false), "the verbs line, the queue folded");
+        assert_eq!(hit(&gui, 17, 6), Some(Act::Peer(PeerAct::PreviewAll)), "on the row noted");
+        gui.queue_open = true;
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 47, false), "the queue open");
+        gui.queue_open = false;
+        frame(&mut gui, 100, 24);
+        assert_eq!(gui.peer_recs.band_row, row(5, 80, false), "the floor, hints off");
+        gui.config.gui.key_hints = true;
+        gui.ui.key_hints = true;
+        frame(&mut gui, 100, 24);
+        assert_eq!(gui.peer_recs.band_row, row(4, 80, false), "the floor, hints on");
+        gui.config.gui.key_hints = false;
+        gui.ui.key_hints = false;
+        gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+        let all = rows(&frame(&mut gui, 100, 30)).join("\n");
+        let banner = rust_i18n::t!("gui.sonic.pick_banner_start");
+        let words = banner.split(" · ").next().unwrap_or_default();
+        assert!(all.contains(words), "a pick's banner:\n{all}");
+        assert_eq!(gui.peer_recs.band_row, row(7, 80, false), "a row lower under the banner");
+        gui.app.capture = None;
+
+        let mut gui = room("peers_admin", "taste_attic");
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 80, false), "a pane, no verbs line and no band");
+
+        let mut gui = playing_room(AsidePhase::Playing);
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 80, true), "the band");
+        assert_eq!(hit(&gui, 17, 6), Some(Act::Peer(PeerAct::Toggle)), "its controls on the row noted");
+        gui.queue_open = true;
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, row(6, 47, true), "the band beside the queue");
+        gui.queue_open = false;
+        frame(&mut gui, 100, 24);
+        assert_eq!(gui.peer_recs.band_row, row(5, 80, true), "the band at the floor");
+
+        gui.app.connected = false;
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, None, "disconnected");
+        gui.app.connected = true;
+        frame(&mut gui, 100, 30);
+        assert!(gui.peer_recs.band_row.is_some(), "connected again");
+        gui.act(Act::Screen(Screen::NowPlaying));
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, None, "another screen");
+        gui.act(Act::Screen(Screen::Library));
+        gui.act(Act::Nav(super::super::FILES_NAV));
+        frame(&mut gui, 100, 30);
+        assert_eq!(gui.peer_recs.band_row, None, "another room");
     }
 
     #[test]

@@ -76,7 +76,7 @@ pub(crate) mod studio;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -93,6 +93,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHan
 use winit::keyboard::ModifiersState;
 use winit::window::{CursorIcon, Window, WindowId};
 
+#[cfg(test)]
+pub(crate) use covers::ByHand;
 use covers::{Board, CoverPost};
 use face::Face;
 use held::{Held, HeldInput};
@@ -113,10 +115,15 @@ const FONT_PT: f64 = 16.0;
 /// The grid the window opens at unless `MSTREAM_WINDOW_SIZE` or the face
 /// says otherwise: the installer's own terminal window, and the size the
 /// render tests draw at.
-const GRID: (u16, u16) = (100, 30);
+pub(crate) const GRID: (u16, u16) = (100, 30);
 /// Hack at 16 points is eight points wide: the guess the window opens on,
 /// before the backend exists to say what a cell really is.
 const CELL_GUESS_PT: f64 = 8.0;
+/// What a window leaves of the screen it opens on for the platform's own,
+/// in points: a little either side, and its title bar with a taskbar or a
+/// dock under it. A face's own grid larger than [`GRID`] is fitted to the
+/// rest (`on_screen`).
+const SCREEN_CHROME: (f64, f64) = (64.0, 128.0);
 /// How long a redraw that was asked for may stay undelivered before the
 /// loop stops spinning on it and sleeps between checks instead.
 const STALLED_REDRAW: Duration = Duration::from_millis(100);
@@ -206,7 +213,7 @@ pub(crate) fn run(mut face: Box<dyn Face>, instance: Option<Instance>) -> i32 {
     // The faces first, on their own thread, so the search overlaps all of
     // the event loop's start and the window's creation.
     let faces = Early::faces(rust_i18n::locale().to_string());
-    let grid = opening_grid(face.grid());
+    let (grid, fit_screen) = opening_grid(face.grid());
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
         Err(e) => {
@@ -243,6 +250,7 @@ pub(crate) fn run(mut face: Box<dyn Face>, instance: Option<Instance>) -> i32 {
     let mut app = App {
         face,
         grid,
+        fit_screen,
         hand: false,
         board,
         panel,
@@ -272,6 +280,7 @@ pub(crate) fn run(mut face: Box<dyn Face>, instance: Option<Instance>) -> i32 {
         instance,
         restore_at: None,
         last_press: None,
+        unheard: None,
         lap,
         early,
         quit_at: None,
@@ -421,29 +430,53 @@ fn panic_log_note(log: Option<&Path>) -> Option<String> {
 }
 
 /// The grid to open at: `MSTREAM_WINDOW_SIZE=<cols>,<rows>`, or the face's
-/// own (`grid`, [`GRID`] unless the face says otherwise). A value that does
-/// not read as two sizes of at least one cell is said so and ignored.
-fn opening_grid(grid: (u16, u16)) -> (u16, u16) {
-    let Some(raw) = std::env::var_os("MSTREAM_WINDOW_SIZE") else { return grid };
+/// own (`grid`, [`GRID`] unless the face says otherwise), and whether it is
+/// the face's own, which `App::open` fits to the screen ([`on_screen`]); a
+/// grid the lever names opens as named. A value that does not read as two
+/// sizes of at least one cell is said so and ignored.
+fn opening_grid(grid: (u16, u16)) -> ((u16, u16), bool) {
+    let Some(raw) = std::env::var_os("MSTREAM_WINDOW_SIZE") else { return (grid, true) };
     let raw = raw.to_string_lossy();
     let parsed = raw.split_once(',').and_then(|(cols, rows)| {
         let cols: u16 = cols.trim().parse().ok()?;
         let rows: u16 = rows.trim().parse().ok()?;
         (cols > 0 && rows > 0).then_some((cols, rows))
     });
-    parsed.unwrap_or_else(|| {
-        eprintln!(
-            "gui --window: MSTREAM_WINDOW_SIZE={raw} is not <cols>,<rows>; opening at {},{}",
-            grid.0, grid.1
-        );
-        grid
-    })
+    match parsed {
+        Some(named) => (named, false),
+        None => {
+            eprintln!(
+                "gui --window: MSTREAM_WINDOW_SIZE={raw} is not <cols>,<rows>; opening at {},{}",
+                grid.0, grid.1
+            );
+            (grid, true)
+        }
+    }
+}
+
+/// A face's own grid fitted to `screen`, the size in points of the screen
+/// the window opens on: narrowed and shortened, in whole cells at the
+/// opening guess, to what the screen holds less [`SCREEN_CHROME`], and
+/// never below [`GRID`]. A grid no larger than [`GRID`] (the GUI's, the
+/// installer's) opens as it always has, and so does any grid on a screen
+/// that is not known. The setup wizard's egui face asks for the canvas's
+/// 1280 by 800 points (setup/face.rs), which a laptop's screen at 125% or
+/// 150% has no room for.
+fn on_screen(grid: (u16, u16), screen: Option<LogicalSize<f64>>) -> (u16, u16) {
+    let Some(screen) = screen else { return grid };
+    let most = |room: f64, chrome: f64, cell: f64| ((room - chrome) / cell).floor().clamp(0.0, f64::from(u16::MAX)) as u16;
+    let cols = most(screen.width, SCREEN_CHROME.0, CELL_GUESS_PT);
+    let rows = most(screen.height, SCREEN_CHROME.1, FONT_PT);
+    (grid.0.min(cols.max(GRID.0)), grid.1.min(rows.max(GRID.1)))
 }
 
 struct App {
     /// What the window shows (face.rs).
     face: Box<dyn Face>,
     grid: (u16, u16),
+    /// The grid is the face's own, to be fitted to the screen the window
+    /// opens on ([`on_screen`]); false for one `MSTREAM_WINDOW_SIZE` names.
+    fit_screen: bool,
     /// The pointer is the platform's hand: what the face last asked of the
     /// window's cursor, for the script's dumps.
     hand: bool,
@@ -508,9 +541,13 @@ struct App {
     /// When the script's `minimise` restores the window.
     restore_at: Option<Instant>,
     /// The last button press, as the dump reports it: the cell, what the
-    /// GUI's hit found there, and whether a drag began. A press on the
-    /// queue's grip that reads as the row's click shows up here.
+    /// GUI's hit found there, and whether a drag began or egui took the
+    /// press. A press on the queue's grip that reads as the row's click
+    /// shows up here.
     last_press: Option<String>,
+    /// The last of the moves egui kept for a press it holds, which the grid
+    /// hears of once the hold is over (panel.rs, `told`).
+    unheard: Option<Raw>,
     /// The startup's stopwatch (the stats lever's): it runs from the
     /// event loop's creation to the backend's first frame.
     lap: Lap,
@@ -773,6 +810,15 @@ impl App {
     /// the loop (`about_to_wait`), which goes on answering the window
     /// meanwhile.
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
+        // A face's own grid larger than the window's usual is fitted to the
+        // screen it opens on: the primary one, or on Wayland, which names
+        // none, the first listed. Fitted once, here: `install` then sizes
+        // the window to it.
+        if self.fit_screen {
+            let monitor = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next());
+            let screen = monitor.map(|monitor| monitor.size().to_logical::<f64>(monitor.scale_factor()));
+            self.grid = on_screen(self.grid, screen);
+        }
         let (cols, rows) = self.grid;
         let opening = LogicalSize::new(f64::from(cols) * CELL_GUESS_PT, f64::from(rows) * FONT_PT);
         let attributes =
@@ -1146,6 +1192,13 @@ impl App {
         // owed, for a cover the worker resampled since.
         let must_draw =
             !self.shown || self.cleared || owed || self.board.has_news() || self.panel.wants_pass();
+        // After a clear the frame is drawn whole, egui's layers too, though
+        // their passes paint what they painted before: a face drawn by egui
+        // alone may hand the backend no cell, and the window just shown, or
+        // resized, would wait for the next change to present.
+        if self.cleared {
+            self.board.forget_painted();
+        }
         self.board.begin_frame();
         let _ = terminal.backend_mut().take_drew();
         let framed = self
@@ -1157,12 +1210,16 @@ impl App {
             self.cleared = false;
         }
         let (cells, flush) = terminal.backend_mut().take_cells();
-        let repaid = owed && !terminal.backend().owes_present();
+        let still_owed = terminal.backend().owes_present();
+        let repaid = owed && !still_owed;
         if let (Some(stats), Some(started)) = (self.stats.as_mut(), started) {
             if !drew {
                 stats.skipped();
             }
-            stats.frame(cells, repaid, flush, started.elapsed());
+            // egui's paint presents though it hands the backend no cell;
+            // the board is asked only with the lever (its locks).
+            let painted = stats::painted_presented(self.board.panel_painted(), owed, still_owed);
+            stats.frame(cells, painted, repaid, flush, started.elapsed());
         }
         match framed {
             Ok(wait) => {
@@ -1186,16 +1243,30 @@ impl App {
             }
         }
         self.frames += 1;
+        // A face that ended itself in this frame (a click its egui pass
+        // took, which no input half heard) leaves as a quit through the
+        // input half does, `feed`'s way: it has flushed what a quit owes.
+        if self.face.ended() {
+            self.quit_flushed = true;
+            self.quit_at = self.stats.is_some().then(Instant::now);
+            event_loop.exit();
+            return;
+        }
         if self.frames == DUMP_AT_FRAME
             && let Some(dir) = &self.dump
             && let Err(e) = dump(dir, terminal, &mut *self.face)
         {
             eprintln!("gui --window: the dump failed: {e}");
         }
-        // The first frame that handed the backend cells has been presented
-        // (the same moment the stats lever calls the first present): a
-        // window made hidden goes on screen now.
-        if !self.shown && cells > 0 {
+        // The first frame that handed the backend cells has been presented,
+        // and so has the first that painted the egui panel, whose pass
+        // presents though no cell changed (covers.rs, `needs_update`) —
+        // whichever came first is the stats lever's first present: a window
+        // made hidden goes on screen now. A face drawn by egui over its whole
+        // grid, the setup wizard's, leaves every cell blank and hands the
+        // backend none, so its window would otherwise stay hidden until the
+        // deadline, drawing a frame on every turn of the loop meanwhile.
+        if !self.shown && (cells > 0 || self.board.panel_painted()) {
             self.show(true);
         }
         // What came before the first frame, now that it has drawn: one act
@@ -1390,7 +1461,7 @@ impl App {
         // before the press acts.
         let press = match raw {
             Raw::Button { button, down: true } if self.script.is_some() => {
-                let (x, y) = self.translator.pointer(grid);
+                let (x, y) = self.pointer_at(grid);
                 let hit = self.face.hit_debug(ratatui::layout::Position { x, y });
                 let hit = hit.unwrap_or_else(|| "none".to_string());
                 Some(format!("{button:?} at {x},{y}, hit {hit}"))
@@ -1398,13 +1469,28 @@ impl App {
             _ => None,
         };
         // A panel on screen sees the pointer first, and keeps what lands
-        // inside it (panel.rs): the grid never hears of that press. The
-        // translator still learns where the pointer is.
-        if self.panel.route(&raw) {
+        // inside it (panel.rs): the grid never hears of that press. Nor does
+        // it hear of the moves while the chrome holds one, till the hold is
+        // over: it is told the last of them then, so what the hand came to
+        // rest on lights, and until then the wheel goes by where the press
+        // came down. The dumps hear of the press all the same: what one does
+        // on the chrome comes after the next draw, so no drag has begun yet.
+        let ours = self.panel.route(&raw);
+        let moved = panel::told(&mut self.unheard, &raw, ours, self.panel.chrome_holds());
+        let mut events = moved.map(|moved| self.translator.translate(moved, grid)).unwrap_or_default();
+        if ours {
+            if let Some(press) = press {
+                self.last_press = Some(format!("{press}, taken by egui"));
+            }
+            for event in events {
+                if !self.feed(event_loop, event) {
+                    return;
+                }
+            }
             self.ask_redraw();
             return;
         }
-        let events = self.translator.translate(raw, grid);
+        events.extend(self.translator.translate(raw, grid));
         let mut fed = true;
         for event in events {
             if !self.feed(event_loop, event) {
@@ -1419,6 +1505,22 @@ impl App {
         if fed {
             self.ask_redraw();
         }
+    }
+
+    /// The pixel the pointer is at, for the script's dumps: the grid hears
+    /// none of its moves while egui holds a press, and the last of them
+    /// waits.
+    fn pointer_px(&self) -> (f64, f64) {
+        match self.unheard {
+            Some(Raw::Move { x, y }) => (x, y),
+            _ => self.translator.pixel(),
+        }
+    }
+
+    /// The cell it is over.
+    fn pointer_at(&self, grid: Grid) -> (u16, u16) {
+        let (x, y) = self.pointer_px();
+        grid.cell(x, y)
     }
 
     /// The grid as the backend holds it now: the whole surface and the
@@ -1637,7 +1739,8 @@ impl App {
         let grid = self.grid();
         let Some(terminal) = self.terminal.as_ref() else { return Ok(()) };
         let mut text = terminal.backend().get_text();
-        let pointer = grid.map_or((0, 0), |grid| self.translator.pointer(grid));
+        let pointer = grid.map_or((0, 0), |grid| self.pointer_at(grid));
+        let pixel = self.pointer_px();
         let surface = grid.map_or((0, 0), |grid| (grid.width, grid.height));
         // The covers this frame painted as pictures, as x,y w×h in cells,
         // and how many more it placed under something drawn over them.
@@ -1662,8 +1765,8 @@ impl App {
              held {:?}; ime {}; minimised {minimised}; covers {covers}; last press {}\n",
             pointer.0,
             pointer.1,
-            self.translator.pixel().0,
-            self.translator.pixel().1,
+            pixel.0,
+            pixel.1,
             surface.0,
             surface.1,
             if self.hand { "hand" } else { "default" },
@@ -2290,30 +2393,41 @@ fn missing_from(bytes: &[u8], wanted: &str) -> Option<String> {
     Some(wanted.chars().filter(|&ch| charmap.map(ch).is_none()).collect())
 }
 
-/// The system face behind [`SYMBOLS`], for every language: the first on
-/// the platform's list that has all of [`BEYOND_HACK`], or failing that the
-/// one that has the most. The list is the measure of a fuller symbol face,
-/// not a need: the bundled face draws those glyphs whichever this finds,
-/// and none at all leaves only a title's rarer symbols as boxes. The maps
-/// of the faces passed over are leaked too; they are a handful of small
-/// files' address space, nothing resident past the character map read.
-fn symbol_fallback() -> Option<Font<'static>> {
-    let mut best: Option<(PathBuf, &'static [u8], String)> = None;
-    for path in symbol_faces() {
-        let Some(bytes) = map_font(&path) else { continue };
-        let Some(missing) = missing_from(bytes, BEYOND_HACK) else { continue };
-        let better = best
-            .as_ref()
-            .is_none_or(|(_, _, fewest)| missing.chars().count() < fewest.chars().count());
-        if better {
-            let done = missing.is_empty();
-            best = Some((path, bytes, missing));
-            if done {
-                break;
+/// The system face behind [`SYMBOLS`], for every language, the cells' and
+/// the chrome's (panel.rs), with its path: the first on the platform's list
+/// that has all of [`BEYOND_HACK`], or failing that the one that has the
+/// most. The list is the measure of a fuller symbol face, not a need: the
+/// bundled face draws those glyphs whichever this finds, and none at all
+/// leaves only a title's rarer symbols as boxes. Looked for once for the
+/// process. The maps of the faces passed over are leaked too; they are a
+/// handful of small files' address space, nothing resident past the
+/// character map read.
+fn symbol_face() -> Option<(PathBuf, &'static [u8])> {
+    static FOUND: OnceLock<Option<(PathBuf, &'static [u8])>> = OnceLock::new();
+    let look = || {
+        let mut best: Option<(PathBuf, &'static [u8], String)> = None;
+        for path in symbol_faces() {
+            let Some(bytes) = map_font(&path) else { continue };
+            let Some(missing) = missing_from(bytes, BEYOND_HACK) else { continue };
+            let better = best
+                .as_ref()
+                .is_none_or(|(_, _, fewest)| missing.chars().count() < fewest.chars().count());
+            if better {
+                let done = missing.is_empty();
+                best = Some((path, bytes, missing));
+                if done {
+                    break;
+                }
             }
         }
-    }
-    let Some((path, bytes, _)) = best else {
+        best.map(|(path, bytes, _)| (path, bytes))
+    };
+    FOUND.get_or_init(look).clone()
+}
+
+/// [`symbol_face`] as the backend reads it.
+fn symbol_fallback() -> Option<Font<'static>> {
+    let Some((path, bytes)) = symbol_face() else {
         eprintln!("gui --window: no system symbol face; {BEYOND_HACK} from the bundled one");
         return None;
     };
@@ -2868,6 +2982,24 @@ mod tests {
         assert_eq!(fit((8, 16), GRID), PhysicalSize::new(800, 480));
         assert_eq!(fit((16, 32), GRID), PhysicalSize::new(1600, 960));
         assert_eq!(fit((12, 24), (70, 20)), PhysicalSize::new(840, 480));
+    }
+
+    /// A face's own grid larger than the window's usual opens whole where
+    /// the screen has the room, and is fitted in whole cells where it has
+    /// not, leaving the platform its title bar and taskbar; never below the
+    /// usual grid, which itself opens as it always has, on a screen known
+    /// or not.
+    #[test]
+    fn a_faces_large_grid_is_fitted_to_the_screen_and_the_usual_one_never() {
+        let boards = (160, 50);
+        let screen = |w: f64, h: f64| Some(LogicalSize::new(w, h));
+        assert_eq!(on_screen(boards, screen(1920.0, 1080.0)), boards, "room for the canvas's 1280 by 800");
+        assert_eq!(on_screen(boards, screen(1536.0, 864.0)), (160, 46), "1080p at 125%: shortened");
+        assert_eq!(on_screen(boards, screen(1280.0, 720.0)), (152, 37), "1080p at 150%: both");
+        assert_eq!(on_screen(boards, screen(640.0, 400.0)), GRID, "never below the usual grid");
+        assert_eq!(on_screen(boards, None), boards, "a screen not known");
+        assert_eq!(on_screen(GRID, screen(640.0, 400.0)), GRID, "the usual grid as it always was");
+        assert_eq!(on_screen((70, 20), screen(1920.0, 1080.0)), (70, 20));
     }
 
     /// On a Mac the fallback is always there: Menlo ships with the system

@@ -109,7 +109,8 @@ from ONE server: the DJ's.
    opening song — choose a track anywhere in the library"; the DJ switches
    on when a row lands, not before; the pick is track one and the sonic
    seed; the user stays where the pick was made. Esc cancels the pick and
-   leaves the DJ off.
+   leaves the DJ off. In the desktop window the banner, clause 65's too,
+   stands on the row under the strip (library-shell.md clause 8).
 5. The opening seed is **one-shot**: it opens exactly one session and is
    consumed by the queue clear that starts it, so no later empty-queue
    start can replay it. A seed that cannot open (its track gone, its
@@ -745,7 +746,21 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     close before)*, **Smart filters** (a row to its sheet), and `All Auto
     DJ settings ▸`. Every change applies at once — no draft, no Done. A
     setting the server cannot do rests with its reason. A click anywhere
-    else, the chevron again, or Esc puts it away.
+    else, the chevron again, or Esc puts it away. While it is up, as while
+    any of the DJ's layers is (a sheet, the Seeds sheet, the First song
+    question and its lists), the Library beneath draws without the
+    pointer, as under a modal: nothing of it lights or ripens a tooltip.
+    Under the question, a sheet, the Seeds sheet and Smart filters so
+    does whichever screen they stand over, its tooltips dropped, and in
+    the desktop window they lay the scrim over the whole window
+    (library-shell.md clauses 18–19). Quick config and First song's list
+    lay none: the window beneath them rests undimmed. Every key is quick
+    config's while it is up, so a field left open beneath it, a room's
+    filter or Search's box, loses the input method's caret with them: the
+    input method is off, and the desktop window types no paste
+    *(2026-12-17)*. The field's look stays, its accent edge where it has one
+    and the caret painted after its words. Put away, the field has the keys
+    and the input method again where they stood.
 59. **Learn from skips and Seeds** *(new 2026-11-17)* — Sonic
     similarity's two sub-rows, under it in MATCH (E-AutoDJ). **Learn from
     skips** is a switch, `[✓]` / `[ ]` at the values' edge, with its line
@@ -959,6 +974,91 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
       alone.
     - A server removed from the app drops its rows, pins included; a
       server renamed takes its rows along.
+
+### Drawn by egui in the window
+
+67. **In the GUI's desktop window egui draws quick config** (clause 58),
+    part of the GUI's chrome with the bar it hangs from (transport-bar.md
+    clauses 15–20), in the Studio look of the "Top Bar and Transport in
+    egui" canvas's QuickConfig board, line by line from the cells' own
+    view, so the two faces say the same words under the same conditions.
+    It hangs as the kit hangs a list: the panel's fill in the accent's
+    hairline with the canvas's shadow, as wide as the cells' popover (42
+    cells from the 14th), rising from the split's rule with its foot 4
+    points over the seek line and never over row 1, its shadow kept off
+    the strip and the bar; rows 20 points tall, the gaps between groups 8
+    and its padding 10, so its tallest case (four servers, sonic on)
+    stands whole under the strip at the GUI's floor with key hints on. A
+    line that would not stand whole inside the padding is left out, as the
+    cells leave out a line past their popover.
+    - **PLAY FROM** in the kit's small capitals, dim; each server the
+      kit's round mark, chosen in the accent on the current one, and its
+      name, a peer's behind `└`, the current one in the semibold; the mark
+      and the name take the press, not the row.
+    - **Sonic similarity**: the kit's tick box, on in the ok green, and its
+      name take the press; its value at the row's end in its tone (the
+      floor with its figure in the monospace, or why a session dropped
+      it), the name cut short of the value rather than run under it. Its
+      match bar under the name: the kit's quiet `−` and `+`, and a level
+      segment for each of the cells' cells, lit in the accent up to the
+      floor and in the hot accent while the keyboard's hand is on the bar
+      or the pointer over its segments; `−` steps a point down, `+` a
+      point up, a segment sets its floor; the ends brighten under the
+      pointer.
+    - **Seeds**, **Smart filters** and Play from's row to the sheet: the
+      whole row takes the press; the name, the value in its tone ending 16
+      points before the row's end, cut where the name leaves it short, and
+      the kit's pointer there, dim; the name in the semibold and the
+      pointer in the text colour under the pointer or the keyboard's hand.
+    - **All Auto DJ settings** the amber text button with the kit's pointer
+      8 points after its words; the hot accent and the semibold under the
+      pointer.
+    - A setting the server cannot do rests dim, its reason dim and whole
+      at the row's end, and takes no hover, no hand and no press.
+
+    The keyboard's hand is the view's, worn as the Admin canvas wears it
+    (the raised fill and the accent's ring), never egui's focus; every key
+    stays the cells'. A press works what the cells register there, on the
+    press and once, a tap's too: a stop on its mark and words or its whole
+    row, the bar's ends and segments their step and floor; nothing on the
+    popover's frame off them, as the cells' guard; and anywhere else in
+    the window Close, the bar's own controls, the split's chevron and the
+    top strip among them, as the cells' catcher takes them. Nothing lights,
+    shows the hand or takes a press where quick config does not hold the
+    pointer: during an MP3 write, or under a layer the cells stack over it
+    (a sheet, the Seeds sheet, the First song question, the quit's gate).
+    Right presses and the wheel stay the grid's, which swallows them while
+    it is up, as in cells. Opened by a press on the split's chevron, it
+    shows the hand under a pointer that has not moved since, the press's
+    release giving the chrome back where the pointer rests. On the Admin
+    screen it floats over the room's egui face, which stays drawn beneath
+    it and hears none of the pointer; on the Library the room stays drawn
+    at rest (clause 58). `MSTREAM_WINDOW_CELLS=1`, a terminal and the
+    frames before the window exists keep it in cells, as clause 58 tells
+    it.
+68. **In the GUI's desktop window egui also draws the DJ's parts of the
+    Library's frame** (library-shell.md clauses 6–11).
+    - **The armed empty queue** (clauses 16, 62): the hint, dim, in three
+      lines at most; `Pick a random song` and `Choose a song` as form
+      buttons the panel's width, the first the primary; and `Recently
+      played` as a select chip, its words in the accent's semibold while its
+      list is down.
+    - **That list** is egui's too (2026-12-09; library-shell.md clause
+      27): the kit's hung list, hung from the chip on the queue's column,
+      28-point songs, the title in the text colour and the artist dim, the
+      keyboard's song in the accent's fill, the pointer's raised with the
+      hand. It hangs from the chip's foot, or higher, over the openers,
+      where it would show neither all its songs nor five of them above
+      the bar, as the cells' does. A press on a song picks it, and a press
+      anywhere off it, the chip among it, closes it. It lays no scrim: the
+      window beneath stands at rest, undimmed and dead, no tooltip of it
+      ripens, and a field open in it looks as it did and has not the input
+      method's caret, in either face (clause 58; 2026-12-17). Where it
+      holds fewer songs than it has, the kit's thumb
+      shows where they stand; the keys and the wheel walk the cursor. The
+      First song question's own Recently played list stays the cells'.
+    - **The nav's `•`** (entry point 2) is an LED in the ok green, and the
+      frame rests with the Library under the DJ's layers (clause 58).
 
 ## Wording
 
@@ -2456,3 +2556,93 @@ where this player differs, the build settled it so:
   up to 20, 19, 18 and 17 — the last only at 100×24 with the footer on,
   where Files and Search rise into rows 1 and 2 for a fourth step. The
   row keeps its `•` and its `D`.
+- **2026-11-28 — Quick config drawn by egui in the window (clause 67)**,
+  with the GUI's chrome (the "Top Bar and Transport in egui" canvas).
+  Deliberate, the board plan's decision D18 as built: the kit's hung
+  frame and shadow where the cells draw an accent box; 20-point rows,
+  8-point gaps and 10 of padding, Studio's rows being too tall for the
+  room over the bar; the match bar as level segments with quiet ends; the
+  keyboard's hand the raised fill and the accent's ring; a press on the
+  popover's frame off its controls takes nothing, as the cells' guard,
+  the guard being the frame as drawn rather than the cells' rect. Left for
+  the owner, drawn as the code behaves, except that a long Sonic label is
+  cut short of its value rather than run into it (the plan's R23): the
+  chosen server's mark in the accent where the kit's choices are the ok
+  green; Play from hidden for one server with several libraries; Smart
+  filters a press that does nothing until the probe answers; Sonic off
+  showing no "Off"; the split's chevron pointing closed/open rather
+  than toward the popover (R18); and the popover floating over the Admin
+  screen's egui room, which stays drawn beneath it, where the cells'
+  popover stands it down (R10, built as the plan's D25 recommends,
+  pending the ruling).
+- **2026-11-28, later — The Library rests under the DJ's layers** (clause
+  58): quick config, a sheet, the Seeds sheet and the First song question
+  join the modals under which the Library draws without the pointer, in
+  both faces; the Files room lit its rows' verbs and ripened their
+  tooltips under quick config, where a press only put it away.
+- **2026-12-03 — The DJ's parts of the Library's frame drawn by egui in
+  the window** (clauses 4, 16, 58, 62 and 65, entry point 2; clause 68).
+  The openers as two form buttons and a select chip are the canvas's
+  choice (its Queue board; the Library plan's D13), where the cells have
+  three text buttons. The Recently played list is the cells' until the
+  plan's third slice, and a press outside it closes it, then as now (the
+  owner's ruling 3 of 2026-12-01). It hangs higher near the bar because
+  the egui chip stands lower than the cells' opener: under the chip it
+  would show one to three songs at the GUI's floor (D19).
+- **2026-12-09 — The window dims under the DJ's modals** (clause 58;
+  library-shell.md clauses 18–19). In the desktop window the First song
+  question, a sheet, the Seeds sheet and Smart filters lay the scrim over
+  the whole window, the bar and its split with it, on whichever screen
+  they stand: the owner's ruling 2 of 2026-12-01, which his answer of
+  2026-12-09 to the Library's modal layer plan (its Q-S3-4) takes to
+  every screen. A press on the scrim is theirs, as before: the question
+  closes, the DJ left off; a sheet, the Seeds sheet and Smart filters
+  take it and do nothing; the Seeds sheet's row menu closes alone.
+  Quick config, First song's list and the empty queue's Recently played
+  list hang from their controls and lay none (his answer to its
+  Q-S3-3). Beneath the four, nothing lights or ripens a tooltip in
+  either face (his answer to its Q-S3-5): the rest the 2026-11-28 entry
+  gave the Library holds on every screen under them, and the tooltips
+  registered beneath are dropped before they draw.
+- **2026-12-09, later — The empty queue's Recently played list drawn by
+  egui** (clause 68; library-shell.md clause 27, the "Library Screen in
+  egui" canvas's Queue board). In the desktop window the list is the
+  kit's hung list, hung from the chip the same pass drew, so the
+  2026-12-03 entry's "the cells' until the plan's third slice" is over;
+  it still rises over the openers near the bar (D19). It lays no scrim
+  (the owner's answer of 2026-12-09 to the Library's modal layer plan,
+  its Q-S3-3), and a press off it closes it, as before. Settled in the
+  build: a song is known by its place on view and in the list, so a
+  press where the wheel has moved another song since takes nothing;
+  the kit's thumb shows where the songs on view stand, and takes no
+  press; and the tooltips registered beneath are dropped while egui draws
+  it, as under a modal, where under the cells' list one can still ripen
+  *(2026-12-10: no longer; they are dropped under the cells' list too,
+  that day's entry)*. Left as it is: the list opens with its cursor where
+  the pointer lit it, and the wheel steps that cursor wherever the
+  pointer is. The First song question's own Recently played list stays
+  the cells'.
+- **2026-12-10 — Clause 58 holds under quick config and First song's
+  list** (clauses 58 and 68; library-shell.md clauses 5 and 18, that
+  day's entry). The Library drew without the pointer under quick config
+  and the DJ's lists that hang, but the tooltips it registered were
+  dropped only under the layers that dim the window, so one registered
+  wherever the pointer is still ripened: the review found a DJ row's
+  value, cut short, ripening its tooltip under quick config, against the
+  clause's "nothing of it lights or ripens a tooltip". They are dropped
+  under quick config, First song's list and the empty queue's Recently
+  played list too now, in either face, so the clause holds as written,
+  and the Recently played list's two faces no longer part on it.
+- **2026-12-17 — Quick config and the Recently played list take the input
+  method's caret from the field under them** (clauses 58 and 68), in either
+  face; the field's edge and its painted caret stay. The field kept it, so
+  the window kept its input method on and typed a paste: over an open box in
+  Search, quick config came up from the bar's chevron, and the spaces of a
+  pasted line brought its hand up and pressed the setting under it.
+  First song's list needs no such rule: it hangs in the Auto DJ room alone,
+  which has no field of its own under it.
+
+  With it, a pick is let go over any prompt (clauses 4 and 65): the banner's
+  `[X]`, and the MP3 Player tab as it opens, end the filter or the search
+  being typed and the pick in one, for all five picks and not the seeds'
+  alone; and no pick goes home while it still stands.

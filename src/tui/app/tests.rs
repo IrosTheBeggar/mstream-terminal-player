@@ -162,6 +162,82 @@ fn the_only_library_is_the_top_of_the_browser() {
 }
 
 #[test]
+fn the_connected_line_reads_as_it_did_in_english() {
+    // The e2e legs and the GUI smoke wait for the ping's "connected to";
+    // the line went into the locale (2026-12-10) with English unchanged.
+    let _english = english();
+    for (vpaths, want) in [
+        (&["music"][..], "connected to http://host:3000 (1 library)"),
+        (&["music", "podcasts"][..], "connected to http://host:3000 (2 libraries)"),
+        (&[][..], "connected to http://host:3000 (0 libraries)"),
+    ] {
+        let app = app_with_libraries(vpaths);
+        assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some(want));
+    }
+}
+
+#[test]
+fn the_connected_line_is_in_the_locale_with_its_count_in_the_locales_plural() {
+    // The PR 108 tour's German, Polish, Russian and Japanese: the line
+    // read "connected to … (2 li…" beside the locale's own words.
+    let Some(code) = crate::setup::tests::in_own_process(&["de", "pl", "ru", "ja"]) else { return };
+    let line = |vpaths: &[&str]| app_with_libraries(vpaths).message.map(|m| m.text).unwrap_or_default();
+    let (one, two, five) = (line(&["a"]), line(&["a", "b"]), line(&["a", "b", "c", "d", "e"]));
+    let want: [&str; 3] = match code {
+        "de" => [
+            "verbunden mit http://host:3000 (1 Bibliothek)",
+            "verbunden mit http://host:3000 (2 Bibliotheken)",
+            "verbunden mit http://host:3000 (5 Bibliotheken)",
+        ],
+        "pl" => [
+            "połączono z http://host:3000 (1 biblioteka)",
+            "połączono z http://host:3000 (2 biblioteki)",
+            "połączono z http://host:3000 (5 bibliotek)",
+        ],
+        "ru" => [
+            "подключено к http://host:3000 (1 библиотека)",
+            "подключено к http://host:3000 (2 библиотеки)",
+            "подключено к http://host:3000 (5 библиотек)",
+        ],
+        _ => [
+            "http://host:3000 に接続しました（ライブラリ 1 件）",
+            "http://host:3000 に接続しました（ライブラリ 2 件）",
+            "http://host:3000 に接続しました（ライブラリ 5 件）",
+        ],
+    };
+    assert_eq!([one.as_str(), two.as_str(), five.as_str()], want, "{code}");
+}
+
+#[test]
+fn the_connected_lines_family_has_every_locales_forms() {
+    // Read where the plural rule sends each count: Polish and Russian part
+    // a dozen from twenty-two and twenty-one from eleven, and no locale
+    // but English says the English words.
+    let line = |count: u64, code: &str| {
+        let key = format!("conn.connected_{}", plural_form_in(count, code));
+        rust_i18n::t!(key.as_str(), server = "nas", count = count, locale = code).to_string()
+    };
+    for (count, pl, ru) in [
+        (1, "1 biblioteka", "1 библиотека"),
+        (4, "4 biblioteki", "4 библиотеки"),
+        (12, "12 bibliotek", "12 библиотек"),
+        (21, "21 bibliotek", "21 библиотека"),
+        (22, "22 biblioteki", "22 библиотеки"),
+        (111, "111 bibliotek", "111 библиотек"),
+    ] {
+        assert!(line(count, "pl").ends_with(&format!("({pl})")), "{}", line(count, "pl"));
+        assert!(line(count, "ru").ends_with(&format!("({ru})")), "{}", line(count, "ru"));
+    }
+    for (code, _) in crate::setup::LANGS.iter().skip(1) {
+        for count in [0, 1, 2, 5, 21] {
+            let read = line(count, code);
+            assert!(!read.contains("connected") && !read.contains("librar"), "{code}: {read}");
+            assert!(read.contains("nas") && read.contains(&count.to_string()), "{code}: {read}");
+        }
+    }
+}
+
+#[test]
 fn several_libraries_keep_the_list_of_them_reachable() {
     // With a choice to make, the top-level listing is worth going back to.
     let mut app = app_with_libraries(&["music", "podcasts"]);
@@ -1029,8 +1105,7 @@ fn every_class_a_search_matched_is_reachable() {
     let hit = |p: &str| SearchTrack {
         name: p.to_string(),
         filepath: p.to_string(),
-        album_art_file: None,
-        metadata: TrackMetadata::default(),
+        ..Default::default()
     };
     app.search_submitted = Some("moon".into());
     app.apply_event(Event::SearchResults {
@@ -1625,6 +1700,7 @@ fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in()
 
 #[test]
 fn a_401_on_a_direct_row_renews_the_ticket_and_plays_the_row_again_or_through_the_proxy() {
+    let _en = english();
     let mut app = federated_app();
     app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
     app.tunnels.insert(nas(), tunnel_up("http://127.0.0.1:5000"));
@@ -1935,6 +2011,7 @@ fn the_ladder_spaces_the_dials_and_a_refused_code_is_never_redialled_on_its_own(
 
 #[test]
 fn a_row_on_a_tunnel_not_yet_up_is_held_and_starts_when_it_comes_up() {
+    let _en = english();
     // Contract clause 37's tunnel step: brought up and re-seeded without
     // skipping.
     let mut app = connected_app();
@@ -2091,6 +2168,7 @@ fn a_playing_row_from_another_server_asks_that_server_for_its_cover_and_shape() 
 
 #[test]
 fn a_remembered_tunnel_with_no_code_says_so_instead_of_hanging() {
+    let _en = english();
     // Credentials deleted, or a config.toml copied to a new machine
     // without the file holding its secrets.
     let mut app = App::new(Some("mstream+iroh://endpointabc".into()), None, None);
@@ -2119,6 +2197,7 @@ fn a_tunnel_is_shown_by_name_rather_than_by_port() {
 
 #[test]
 fn an_open_tunnel_that_wants_a_sign_in_says_so() {
+    let _en = english();
     // The secret gates the pipe, not the API — so the tunnel coming up
     // means "now sign in", not "you're in".
     let (mut app, id, _) = dialling();
@@ -2258,6 +2337,7 @@ fn adopting_a_server_keeps_the_music_and_the_queue() {
 
 #[test]
 fn a_row_on_a_closed_tunnel_walks_on_like_a_refused_one() {
+    let _en = english();
     // Contract clauses 30 and 37: a tunnel row is reachable only while its
     // bridge is open; until then it is skipped with a word, not a stall.
     let mut app = connected_app();
@@ -3789,6 +3869,7 @@ fn a_failure_that_reads_as_the_networks_probes_the_server_first() {
 
 #[test]
 fn an_unreachable_server_holds_the_row_and_resumes_when_it_answers() {
+    let _en = english();
     // Contract clause 37: no connectivity pauses and holds — the row is
     // never skipped — and the server is asked again on a cadence.
     let mut app = connected_app();
@@ -4435,6 +4516,298 @@ fn search_replies_that_pass_each_other_cannot_swap_the_results() {
         results: Box::default(),
     });
     assert_eq!(app.search_summary.as_deref(), Some("0 matches"), "the current one lands");
+}
+
+// ── One search's rows, count and words ──────────────────────────────────────
+
+/// `words` typed into Search's box in place of what stood there.
+fn typed_search(app: &mut App, words: &str) {
+    app.handle_action(Action::StartSearch);
+    while !app.query.is_empty() {
+        app.handle_action(Action::Backspace);
+    }
+    for c in words.chars() {
+        app.handle_action(Action::Input(c));
+    }
+}
+
+/// `words` searched from the box: what the App asks.
+fn searched(app: &mut App, words: &str) -> Vec<Effect> {
+    typed_search(app, words);
+    app.handle_action(Action::Submit)
+}
+
+/// `words`' answer lands: an artist, and the titles named.
+fn land_search(app: &mut App, words: &str, titles: &[&str]) {
+    use crate::api::types::{SearchGroup, SearchTrack};
+    let hit = |title: &&str| SearchTrack {
+        name: format!("Vela - {title}"),
+        filepath: format!("lib/{title}.mp3"),
+        metadata: TrackMetadata { title: Some(title.to_string()), artist: Some("Vela".into()), ..Default::default() },
+        ..Default::default()
+    };
+    let results = SearchResults {
+        artists: vec![SearchGroup { name: "Vela".into(), ..Default::default() }],
+        title: titles.iter().map(hit).collect(),
+        ..Default::default()
+    };
+    app.apply_event(Event::SearchResults { generation: app.session_gen(), query: words.into(), results: Box::new(results) });
+}
+
+/// `words`' search comes to nothing.
+fn fail_search(app: &mut App, words: &str) {
+    app.apply_event(Event::SearchFailed { query: words.into(), generation: app.session_gen(), why: "could not reach server".into() });
+}
+
+/// The open class: the second row of the menu `land_search` makes.
+fn open_titles(app: &mut App) {
+    app.handle_action(Action::Down);
+    app.handle_action(Action::Activate);
+    assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles));
+}
+
+/// The ask a search makes.
+fn search_ask(app: &App, words: &str) -> Vec<Effect> {
+    vec![Effect::Api(ApiCmd::Search { query: words.into(), generation: app.session_gen() })]
+}
+
+/// A search took the place of the last one in the box at once, and in the
+/// list only when its reply landed: the old rows and the old count stood
+/// under the new words, and Back, whose way out had gone with the stack, did
+/// nothing to them. A slow server left that for seconds, and a failed search
+/// for good.
+#[test]
+fn a_search_empties_the_last_ones_rows_count_and_hits_as_it_is_asked() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck", "Moon Bridge"]);
+    open_titles(&mut app);
+    assert_eq!(labels(&app), vec!["..", "Vela - Moonstruck", "Vela - Moon Bridge"]);
+
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    assert!(app.search.entries.is_empty(), "the last search's rows: {:?}", labels(&app));
+    assert_eq!((app.search_summary.as_deref(), app.search_hits.is_some()), (None, false), "its count and its hits");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    // Nothing to go back to: it answers nothing the box says.
+    assert!(app.handle_action(Action::Back).is_empty());
+    assert!(app.search.entries.is_empty() && app.search.loading && app.search_node() == &SearchNode::Root);
+
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+    assert_eq!((labels(&app), app.search_summary.as_deref()), (vec!["Artists", "Titles"], Some("2 matches")));
+    open_titles(&mut app);
+    app.handle_action(Action::Back);
+    assert_eq!(labels(&app), vec!["Artists", "Titles"], "and out of a class by Back");
+}
+
+/// Enter pressed again on a slow server asked the same words again, and the
+/// second answer, landing after the first had been opened, put the user back
+/// at the menu out of the class he was reading.
+#[test]
+fn the_same_words_are_asked_once_while_they_are_out_and_land_once() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    assert!(searched(&mut app, " moon ").is_empty(), "already out");
+    assert_eq!((app.search_phase(), app.editing_query, app.query.as_str()), (SearchPhase::Out, false, "moon"));
+    // Words asked between two asks of the same ones: two answers to them.
+    searched(&mut app, "light");
+    assert_eq!(searched(&mut app, "moon"), search_ask(&app, "moon"));
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    open_titles(&mut app);
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles), "the open class stands");
+    assert_eq!(app.search.trail.len(), 1, "and the way out of it");
+    // Landed, the same words are a new search: the library may have changed.
+    assert_eq!(searched(&mut app, "moon"), search_ask(&app, "moon"));
+}
+
+/// A failed search was an error like any other: its wait went out only
+/// because every pane's did, the last search's rows stood under its words,
+/// and nothing could tell a shell that it had failed.
+#[test]
+fn a_search_that_fails_says_why_keeps_its_words_and_gives_way_to_the_next() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    searched(&mut app, "light");
+    // Files is waiting too, on an ask of its own.
+    app.files.loading = true;
+    fail_search(&mut app, "light");
+    assert!(app.search.entries.is_empty() && app.search_hits.is_none(), "moon's hits are not light's");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+    assert!(app.files.loading, "another pane's wait is its own");
+    let said = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+    assert_eq!(said, Some(("could not reach server", MessageKind::Error)));
+    assert_eq!((app.query.as_str(), app.searched()), ("light", Some("light")));
+    // Enter on the same words asks them again.
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+}
+
+/// Replies pass each other, failures too. One of a search no longer waited
+/// for says nothing: not of other words, not of another server, and not once
+/// the same words have landed.
+#[test]
+fn a_failure_of_a_search_no_longer_wanted_is_dropped() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    let left = app.session_gen();
+    searched(&mut app, "light");
+    let note = app.message.as_ref().map(|m| m.text.clone());
+    fail_search(&mut app, "moon");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "light is still out");
+    assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is still light's");
+    land_search(&mut app, "light", &["Light Years"]);
+    fail_search(&mut app, "light");
+    assert_eq!((app.search_phase(), app.message.is_none()), (SearchPhase::Landed, true), "a second ask's failure, its first landed");
+
+    app.shed_server_state();
+    searched(&mut app, "light");
+    app.apply_event(Event::SearchFailed { query: "light".into(), generation: left, why: "gone".into() });
+    assert_eq!(app.search_phase(), SearchPhase::Out, "the old server's failure is not the new one's");
+}
+
+/// What is left of B1 (moon, light, moon, and the first moon fails): it says
+/// Failed until the one still out lands, and then the rows are there.
+#[test]
+fn a_search_called_failed_by_an_older_ask_of_the_same_words_still_lands() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    searched(&mut app, "light");
+    searched(&mut app, "moon");
+    fail_search(&mut app, "moon");
+    assert_eq!(app.search_phase(), SearchPhase::Failed);
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+}
+
+/// Any pane's error puts out every pane's wait. With the list emptied as a
+/// search is asked, that left the classic player saying "type a query and
+/// press Enter" over a search still on its way.
+#[test]
+fn another_panes_error_leaves_a_search_out_and_its_spinner_turning() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    app.library.loading = true;
+    app.apply_event(Event::Error("the library did not answer".into()));
+    assert!(!app.library.loading);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+    // Landed, the pane's wait is a drill's, and an error ends it as ever.
+    app.handle_action(Action::Activate);
+    app.handle_action(Action::Activate);
+    assert!(app.search.loading, "an artist on his way");
+    app.apply_event(Event::Error("the artist did not answer".into()));
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+}
+
+/// A 401 is the session's, and names no ask: whatever was out is over with
+/// it. A search left out for good would say "searching" until another one.
+#[test]
+fn a_session_gone_bad_ends_a_search_that_was_out_and_leaves_one_that_landed() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    app.apply_event(Event::Unauthorized);
+    assert_eq!((app.search_phase(), app.search.loading, app.searched()), (SearchPhase::Failed, false, Some("moon")));
+    // Its own answer, were it only another ask's 401: still the one wanted.
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    app.apply_event(Event::Unauthorized);
+    assert_eq!((app.search_phase(), app.search_hits.is_some()), (SearchPhase::Landed, true));
+}
+
+/// Esc ended the typing and kept the text, so "light", never searched, stood
+/// over moon's rows and moon's count.
+#[test]
+fn esc_puts_back_the_words_last_searched_and_keeps_what_was_typed_where_nothing_was() {
+    let mut app = connected_app();
+    typed_search(&mut app, "light");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "light", SearchPhase::Never));
+    searched(&mut app, "moon");
+    typed_search(&mut app, "light");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str()), (false, "moon"), "while it is out");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    typed_search(&mut app, "light");
+    assert_eq!((app.query.as_str(), app.searched()), ("light", Some("moon")), "the rows are still moon's");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str()), (false, "moon"), "and once it landed");
+    assert_eq!((labels(&app), app.search_phase()), (vec!["Artists", "Titles"], SearchPhase::Landed));
+}
+
+/// Enter on a blank box is an Esc: it asked nothing before either, but left
+/// the box blank over the last search's rows.
+#[test]
+fn a_blank_enter_asks_nothing_and_puts_the_words_searched_back() {
+    let mut app = connected_app();
+    assert!(searched(&mut app, "   ").is_empty());
+    assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "", SearchPhase::Never), "spaces are no words");
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    for blank in ["", "  "] {
+        assert!(searched(&mut app, blank).is_empty());
+        assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "moon", SearchPhase::Landed), "{blank:?}");
+        assert_eq!(labels(&app), vec!["Artists", "Titles"], "{blank:?}");
+    }
+}
+
+/// The server refuses a query of more than 512 UTF-16 units whole, and a
+/// paste brings up to 4096 characters. The box says what was asked: its
+/// spaces stayed, and so did the words never sent.
+#[test]
+fn a_query_is_asked_trimmed_and_cut_to_what_a_server_takes() {
+    let mut app = connected_app();
+    assert_eq!(searched(&mut app, "  moon river  "), search_ask(&app, "moon river"));
+    assert_eq!(app.query, "moon river");
+    // A character of two units that would end on the 513th goes whole.
+    let long = format!("{}\u{1F319}\u{1F319}", "a".repeat(511));
+    assert_eq!(searched(&mut app, &long), search_ask(&app, &"a".repeat(511)));
+    assert_eq!(app.query.encode_utf16().count(), 511);
+    let fits = format!("{}\u{1F319}", "a".repeat(510));
+    assert_eq!(searched(&mut app, &fits), search_ask(&app, &fits), "512 exactly is taken");
+    // Units, not bytes: these are three bytes and one unit each.
+    let kana = "\u{3042}".repeat(512);
+    assert_eq!(searched(&mut app, &kana), search_ask(&app, &kana));
+    // Cut at a space, it is trimmed again, and is what the reply answers.
+    let spaced = format!("{} {}", "b".repeat(511), "c".repeat(20));
+    assert_eq!(searched(&mut app, &spaced), search_ask(&app, &"b".repeat(511)));
+    land_search(&mut app, &"b".repeat(511), &["Long"]);
+    assert_eq!(app.search_phase(), SearchPhase::Landed);
+}
+
+/// A server let go kept "2 matches" under an empty box, the place in its
+/// hits and an open box, with the next server's keys going into it unseen.
+#[test]
+fn a_session_let_go_takes_searchs_count_its_place_and_an_open_box() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    open_titles(&mut app);
+    typed_search(&mut app, "light");
+    app.shed_server_state();
+    assert_eq!((app.search_summary.as_deref(), app.search_hits.is_some()), (None, false));
+    assert_eq!((app.search_node(), app.search.trail.len()), (&SearchNode::Root, 0), "the place in its hits");
+    assert_eq!((app.editing_query, app.query.as_str(), app.searched()), (false, "", None), "the box, shut and empty");
+    assert_eq!(app.search_phase(), SearchPhase::Never);
+    assert!(app.handle_action(Action::Back).is_empty() && app.search.entries.is_empty(), "nothing of it to walk");
+    // And one that was out is not waited for.
+    searched(&mut app, "moon");
+    app.shed_server_state();
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Never, false));
+}
+
+/// The note while a search is out was English in every language, with the
+/// words in a programmer's quotes: a backslash showed twice.
+#[test]
+fn the_note_while_a_search_is_out_quotes_the_words_as_they_are() {
+    let _en = english();
+    let mut app = connected_app();
+    searched(&mut app, r#"AC\DC "live""#);
+    assert_eq!(app.message.as_ref().unwrap().text, r#"searching for “AC\DC "live"”…"#);
+    land_search(&mut app, r#"AC\DC "live""#, &["Live"]);
+    assert!(app.message.is_none(), "and goes when it lands");
 }
 
 #[test]
@@ -6019,6 +6392,61 @@ fn a_rating_patches_every_copy_at_once_and_a_refusal_reverts_it() {
     app.apply_event(Event::Rated { filepath: "lib/a.mp3".into(), rating: Some(8), seq: 1, error: Some("boom".into()) });
     assert_eq!(app.queue.items[0].metadata.rating, Some(4), "refused: the previous value is back");
     assert!(app.message.as_ref().unwrap().text.contains("Could not save rating"));
+}
+
+/// Search's hits are copies like any other: a class is made of them each
+/// time it is opened. Rated on the class's own rows alone, a song had its
+/// old stars back as soon as the class was left and opened again, and under
+/// the other classes it was found by it never had the new ones.
+#[test]
+fn a_rating_given_in_search_stands_when_its_class_is_opened_again_and_in_the_others() {
+    use crate::api::types::SearchTrack;
+    let mut app = connected_app();
+    let hit = |path: &str| SearchTrack {
+        name: "Vela - Moonstruck".into(),
+        filepath: path.into(),
+        metadata: TrackMetadata {
+            title: Some("Moonstruck".into()),
+            artist: Some("Vela".into()),
+            rating: Some(4),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    searched(&mut app, "moon");
+    let results = SearchResults {
+        title: vec![hit("lib/a.mp3"), hit("lib/b.mp3")],
+        files: vec![hit("lib/a.mp3")],
+        lyrics: vec![hit("lib/a.mp3")],
+        ..Default::default()
+    };
+    app.apply_event(Event::SearchResults { generation: app.session_gen(), query: "moon".into(), results: Box::new(results) });
+    // The class at `row` of the menu, opened: its songs' ratings.
+    let opened = |app: &mut App, row: usize| -> Vec<Option<u32>> {
+        app.search.state.select(Some(row));
+        app.handle_action(Action::Activate);
+        let rows = app.search.entries.iter();
+        rows.filter_map(|e| match e {
+            Entry::Track { track, .. } => Some(track.metadata.rating),
+            _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(opened(&mut app, 0), [Some(4), Some(4)]);
+    let origin = app.origin();
+    app.rate_track(&origin, "lib/a.mp3", Some(10));
+    app.handle_action(Action::Back);
+    assert_eq!(opened(&mut app, 0), [Some(10), Some(4)], "Titles again, and its other song as it was");
+    for other in [1, 2] {
+        app.handle_action(Action::Back);
+        assert_eq!(opened(&mut app, other), [Some(10)], "class {other}");
+    }
+    // Refused, the old one is back in all of them.
+    app.apply_event(Event::Rated { filepath: "lib/a.mp3".into(), rating: Some(10), seq: 1, error: Some("boom".into()) });
+    for class in [0, 1, 2] {
+        app.handle_action(Action::Back);
+        assert_eq!(opened(&mut app, class)[0], Some(4), "class {class}");
+    }
 }
 
 #[test]

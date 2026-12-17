@@ -322,6 +322,10 @@ pub struct Surface<A> {
     /// resets what it covers. Covers an overlay never touches stay pixels.
     overlays: Vec<Rect>,
     covered: Vec<Rect>,
+    /// The overlays registered as a band round a window
+    /// ([`Self::overlay_banded`]): the band's index among `overlays`, and
+    /// the window inside it. Cleared with the overlays each frame.
+    banded: Vec<(usize, Rect)>,
     /// Told of each overlay the moment it registers, while the frame is
     /// still drawing: the GUI window's cover board, which paints its
     /// pictures after the cells and so can stand one down on the very frame
@@ -357,12 +361,31 @@ pub struct Surface<A> {
     /// candidate list here. A field under a modal may still draw its caret
     /// (and keep the blink's clock), but the modal owns the keys.
     caret_at: Option<Position>,
+    /// How many times `caret_at` was set or cleared (see
+    /// [`Self::caret_seq`]), wrapping.
+    caret_seq: u32,
     /// What an input method is composing for the focused field and has
     /// not committed. Only a shell that receives composition outside the
     /// key stream sets it — the GUI's own window; a terminal composes in
     /// its own UI and sends the commit as keys — so it stays empty, and
     /// changes nothing, everywhere else (see [`input_display_composing`]).
     composition: String,
+    /// How many times a layer dropped the registries this frame
+    /// ([`Self::clear_registries`]), for the frame's [`Mark`]s.
+    cleared: u32,
+}
+
+/// Where the registries stood at a moment of a frame: how many times a
+/// layer had dropped them so far, and how many clicks and overlays there
+/// were. A click's index from before a drop names some other layer's click
+/// after it, so what was registered is asked of the surface by a mark,
+/// never by a bare index (the GUI window's chrome, which egui draws after
+/// the cells have registered what would stand over it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mark {
+    cleared: u32,
+    clicks: usize,
+    overlays: usize,
 }
 
 impl<A> Default for Surface<A> {
@@ -383,6 +406,7 @@ impl<A> Default for Surface<A> {
             reclick_echoed: false,
             overlays: Vec::new(),
             covered: Vec::new(),
+            banded: Vec::new(),
             overlay_watch: None,
             contexts: Vec::new(),
             key_hints: true,
@@ -390,7 +414,9 @@ impl<A> Default for Surface<A> {
             caret_drawn: false,
             drawn_at: None,
             caret_at: None,
+            caret_seq: 0,
             composition: String::new(),
+            cleared: 0,
         }
     }
 }
@@ -404,8 +430,65 @@ impl<A: Clone> Surface<A> {
     /// and last frame's overlay footprints become the ones to draw under.
     pub fn begin_frame(&mut self) {
         self.covered = std::mem::take(&mut self.overlays);
+        self.banded.clear();
         self.clear_registries();
+        self.cleared = 0;
         self.drawn_at = Some(Instant::now());
+    }
+
+    /// Where the registries stand now ([`Mark`]).
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn mark(&self) -> Mark {
+        Mark { cleared: self.cleared, clicks: self.clicks.len(), overlays: self.overlays.len() }
+    }
+
+    /// No layer dropped the registries since `mark`: what was registered
+    /// before it still stands.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn kept(&self, mark: Mark) -> bool {
+        self.cleared == mark.cleared
+    }
+
+    /// The clicks registered after `mark`, in their order — every click
+    /// there is, where a layer dropped the registries since.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn clicks_since(&self, mark: Mark) -> &[(Rect, A)] {
+        if !self.kept(mark) {
+            return &self.clicks;
+        }
+        self.clicks.get(mark.clicks..).unwrap_or_default()
+    }
+
+    /// The overlays registered after `mark`. Overlays are never dropped
+    /// ([`Self::overlay`]), so a drop in between changes nothing here.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn overlays_since(&self, mark: Mark) -> &[Rect] {
+        self.overlays.get(mark.overlays..).unwrap_or_default()
+    }
+
+    /// [`Self::overlays_since`] with each band given as the window inside
+    /// it ([`Self::overlay_banded`]): what stands bright under a scrim that
+    /// dims a band's cleared ground with the screen round it.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn windows_since(&self, mark: Mark) -> Vec<Rect> {
+        let window = |at: usize, rect: Rect| {
+            self.banded.iter().find(|(band, _)| *band == at).map_or(rect, |&(_, window)| window)
+        };
+        let from = mark.overlays;
+        self.overlays_since(mark).iter().enumerate().map(|(i, &rect)| window(from + i, rect)).collect()
+    }
+
+    /// The click a press at `at` hits, the last registered there, when it
+    /// was registered between `from` and `to` and nothing dropped the
+    /// registries since `from`: what a press there would work of what drew
+    /// between the two marks, with nothing drawn after over it.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn hit_between(&self, at: Position, from: Mark, to: Mark) -> Option<(Rect, A)> {
+        if !self.kept(from) || to.cleared != from.cleared {
+            return None;
+        }
+        let i = self.clicks.iter().rposition(|(rect, _)| rect.contains(at))?;
+        (from.clicks..to.clicks).contains(&i).then(|| self.clicks[i].clone())
     }
 
     /// Whether the last frame is out of date on time alone, with nothing
@@ -446,6 +529,17 @@ impl<A: Clone> Surface<A> {
         if let Some(watch) = &self.overlay_watch {
             watch(rect);
         }
+    }
+
+    /// [`Self::overlay`] for a modal that clears its room's width on its
+    /// rows: `band` is the overlay, what the covers stand down under and
+    /// the window's chrome is cut round, and `window` the frame drawn
+    /// inside it, which [`Self::windows_since`] gives in its place. A scrim
+    /// cut round the band would leave a bright stripe of blank ground
+    /// either side of the window.
+    pub fn overlay_banded(&mut self, band: Rect, window: Rect) {
+        self.banded.push((self.overlays.len(), window));
+        self.overlay(band);
     }
 
     /// Have `watch` told of every overlay as it registers (see
@@ -490,6 +584,7 @@ impl<A: Clone> Surface<A> {
     /// clears the base layer's registries before drawing the layer on
     /// top, so only the top layer's controls exist.
     pub fn clear_registries(&mut self) {
+        self.cleared = self.cleared.wrapping_add(1);
         self.clicks.clear();
         self.tips.clear();
         self.bars.clear();
@@ -497,6 +592,18 @@ impl<A: Clone> Surface<A> {
         self.contexts.clear();
         self.caret_drawn = false;
         self.caret_at = None;
+        self.caret_seq = self.caret_seq.wrapping_add(1);
+    }
+
+    /// Drop the tooltip targets registered so far, and nothing else: what a
+    /// modal is laid over ripens no tip under it. Hiding the pointer while
+    /// the screen beneath draws does not do it, for a target can register
+    /// whether the pointer is on it or not, and the dwell ripens the first
+    /// one registered under the pointer ([`Self::dwell_tick`]). Moves no
+    /// [`Mark`], which counts clicks and overlays: the modal's own tips,
+    /// registered after, ripen as ever.
+    pub fn drop_tips(&mut self) {
+        self.tips.clear();
     }
 
     /// A field took a key or a click: the caret shows solid from now.
@@ -529,6 +636,7 @@ impl<A: Clone> Surface<A> {
     /// first key yet takes the keys all the same.
     pub fn note_caret(&mut self, at: Position) {
         self.caret_at = Some(at);
+        self.caret_seq = self.caret_seq.wrapping_add(1);
     }
 
     /// The cell of the field with the keyboard this frame, if one has it:
@@ -547,6 +655,18 @@ impl<A: Clone> Surface<A> {
     /// keeps its rhythm.
     pub fn modal_over(&mut self) {
         self.caret_at = None;
+        self.caret_seq = self.caret_seq.wrapping_add(1);
+    }
+
+    /// How many times the caret's cell was set or cleared: by a field's
+    /// note, by a modal laid over it, by a layer dropping the registries
+    /// (each frame's beginning among them), wrapping at the top. A host that
+    /// noted a caret before the layers that draw after it can tell whether
+    /// any of them touched it since (the GUI window's Files room, whose face
+    /// egui draws after every modal of the frame).
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn caret_seq(&self) -> u32 {
+        self.caret_seq
     }
 
     /// The input method's uncommitted text, or none (empty).
@@ -2341,6 +2461,40 @@ mod tests {
         assert_eq!(s.composition(), "");
     }
 
+    /// The caret's count moves with everything that sets or clears its
+    /// cell: a field's note, a modal laid over it, the registries dropped,
+    /// a frame begun; a note of the same cell again too. The blink's ask, a
+    /// touch and a composition leave it, as they leave the cell. Past its
+    /// top it wraps. A host that noted the GUI's open filter before a modal
+    /// drew over it, and noted it again after egui's pass on a count that
+    /// did not move with the modal, would turn the input method back on
+    /// under the modal and read a paste into a field without the keys.
+    #[test]
+    fn the_surfaces_caret_count_moves_with_every_note_and_every_modal() {
+        let mut s: Surface<i32> = Surface::new();
+        let at = Position { x: 7, y: 3 };
+        let moved = |s: &mut Surface<i32>, what: &str, touch: &dyn Fn(&mut Surface<i32>)| {
+            let before = s.caret_seq();
+            touch(s);
+            assert_eq!(s.caret_seq(), before.wrapping_add(1), "{what}");
+        };
+        moved(&mut s, "a note", &|s| s.note_caret(at));
+        moved(&mut s, "the same note again", &|s| s.note_caret(at));
+        moved(&mut s, "a modal laid over it", &|s| s.modal_over());
+        moved(&mut s, "a modal with no caret under it", &|s| s.modal_over());
+        moved(&mut s, "the registries dropped", &|s| s.clear_registries());
+        moved(&mut s, "a frame begun", &|s| s.begin_frame());
+        let still = s.caret_seq();
+        s.caret();
+        s.caret_touch();
+        s.set_composition("にほ");
+        let _ = s.caret_at();
+        assert_eq!(s.caret_seq(), still, "the blink, a touch and a composition move nothing");
+        s.caret_seq = u32::MAX;
+        moved(&mut s, "past its top", &|s| s.note_caret(at));
+        assert_eq!(s.caret_seq(), 0, "it wraps");
+    }
+
     /// A hosted page's focused field ([`field_display`]): while nothing is
     /// composing the line is the one [`input_display`] draws, and the cell
     /// noted holds the caret wherever the window over a long value stands;
@@ -2683,6 +2837,88 @@ mod tests {
         let short = Rect { x: 17, y: 1, width: 83, height: 17 };
         let r = modal_rect(short, 84, 22, 22);
         assert_eq!(r, Rect { x: 19, y: 2, width: 79, height: 15 }, "a form taller and wider than the area clamps inside it");
+    }
+
+    /// A mark survives nothing: a layer that drops the registries after it
+    /// leaves it not kept, every click there is then counts as after it,
+    /// and nothing registered before it hits between it and a later mark;
+    /// the overlays are counted across the drop, since they are never
+    /// dropped. A new frame starts the count again.
+    #[test]
+    fn a_mark_counts_what_came_after_it_across_a_layer_that_drops_the_registries() {
+        let mut s: Surface<u8> = Surface::new();
+        s.begin_frame();
+        let cell = |x| Rect { x, y: 0, width: 1, height: 1 };
+        s.click(cell(0), 1);
+        let first = s.mark();
+        s.click(cell(1), 2);
+        s.click(cell(2), 3);
+        let second = s.mark();
+        s.click(cell(1), 4);
+        assert!(s.kept(first));
+        assert_eq!(s.clicks_since(first), [(cell(1), 2), (cell(2), 3), (cell(1), 4)]);
+        assert_eq!(s.clicks_since(second), [(cell(1), 4)]);
+        let at = |x| Position { x, y: 0 };
+        assert_eq!(s.hit_between(at(2), first, second), Some((cell(2), 3)), "registered between the two");
+        assert_eq!(s.hit_between(at(1), first, second), None, "covered by a click after them");
+        assert_eq!(s.hit_between(at(0), first, second), None, "registered before them");
+
+        s.overlay(cell(5));
+        let before = s.mark();
+        s.overlay(cell(6));
+        s.clear_registries();
+        s.click(cell(7), 9);
+        s.overlay(cell(8));
+        assert!(!s.kept(first) && !s.kept(before), "a drop after a mark leaves it not kept");
+        assert_eq!(s.clicks_since(first), [(cell(7), 9)], "every click there is: no stale index into the layer's");
+        assert_eq!(s.clicks_since(second), [(cell(7), 9)], "and no slice past their end");
+        assert_eq!(s.hit_between(at(7), first, second), None);
+        assert_eq!(s.overlays_since(before), [cell(6), cell(8)], "the overlays across the drop");
+        assert_eq!(s.overlays_since(Mark::default()), [cell(5), cell(6), cell(8)]);
+        let after = s.mark();
+        assert!(s.kept(after));
+        assert!(s.clicks_since(after).is_empty());
+        s.begin_frame();
+        assert_eq!(s.mark(), Mark::default(), "a frame starts with nothing registered and nothing dropped");
+    }
+
+    /// A modal that clears its room's band registers the band as its
+    /// overlay, told to the watcher and given by `overlays_since` as ever
+    /// (the covers stand down under it and the chrome is cut round it),
+    /// while `windows_since` gives the window inside it in its place, and
+    /// every other overlay as itself: what a scrim is cut round, so the
+    /// band's blank ground dims with the screen and the window alone stands
+    /// bright. A drop of the registries keeps it, as it keeps the overlays;
+    /// the next frame forgets it. A band given as itself would leave a
+    /// bright stripe across the room either side of the window.
+    #[test]
+    fn a_modal_that_clears_a_band_says_where_its_window_stands() {
+        use std::sync::{Arc, Mutex};
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut s: Surface<u8> = Surface::new();
+        let ear = heard.clone();
+        s.watch_overlays(move |rect| ear.lock().unwrap().push(rect));
+        s.begin_frame();
+        let menu = Rect { x: 2, y: 0, width: 10, height: 1 };
+        s.overlay(menu);
+        let mark = s.mark();
+        let band = Rect { x: 17, y: 10, width: 80, height: 10 };
+        let window = Rect { x: 24, y: 10, width: 66, height: 10 };
+        s.overlay_banded(band, window);
+        let tip = Rect { x: 30, y: 12, width: 12, height: 3 };
+        s.overlay(tip);
+        assert_eq!(*heard.lock().unwrap(), [menu, band, tip], "the watcher hears the band");
+        assert_eq!(s.overlays_since(mark), [band, tip], "the band is the overlay");
+        assert_eq!(s.windows_since(mark), [window, tip], "the window stands for its band");
+        assert_eq!(s.windows_since(Mark::default()), [menu, window, tip]);
+        assert!(s.windows_since(s.mark()).is_empty());
+        s.clear_registries();
+        assert_eq!(s.windows_since(mark), [window, tip], "across a drop of the registries");
+
+        s.begin_frame();
+        assert!(s.covered_last_frame(Rect { x: 17, y: 10, width: 1, height: 1 }), "the band's ground is covered");
+        s.overlay(band);
+        assert_eq!(s.windows_since(Mark::default()), [band], "a new frame forgets the band's window");
     }
 
     #[test]

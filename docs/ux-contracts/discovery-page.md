@@ -153,7 +153,9 @@ answer and the visit (the session generation, clause 31).
    tabs, and row 2 (Discover 13, Settings 17; the nav's rule still starts
    on row 2). That is the only size, and six tools the only count, where
    Files and Search move. Settings stands alone from its row down to the
-   bar at every size, whichever rooms show.
+   bar at every size, whichever rooms show. In the desktop window egui
+   draws the nav on these same rows, and it rises the same way
+   (library-shell.md clause 7).
 3. **`G` opens it** wherever the Library screen takes keys; the hosted
    screens' key tables (Now Playing, Stats, Admin) are not touched — this
    is a room, not a screen (plan §4.3). `G` does nothing while the row is
@@ -241,7 +243,10 @@ answer and the visit (the session generation, clause 31).
     it, and the choice is **remembered locally** in `[gui]
     discover_window` (7, 30, 90 or 0; unset or any other number asks the
     default 30). Every ask sends the window. It is the first of the
-    header's controls (clause 17).
+    header's controls (clause 17). While its list hangs the room beneath
+    draws dead and none of its tooltips ripens, the window's own among
+    them, which would cover the list it opened (2026-12-10; in either
+    face, and in Peer recs', which borrows it).
 16. **Nothing is the server's** (2026-10-14). The route keeps nothing
     between calls: no prefs are read or written, no `remember`, `filter`
     or `staleDays` is sent (they are a 400). The room's memories of its
@@ -853,7 +858,11 @@ three other Boukmanflow albums, the destination `copies` with
      and name the sheet's song wherever it now stands; once the new answer
      leaves it out, both rows go (hidden, never grey — what they would
      send is gone), except a links list already asked, which hangs on, its
-     Try again asking again for the row it was first asked for.
+     Try again asking again for the row it was first asked for. *In the
+     desktop window* (2026-12-09) the sheet is egui's (library-shell.md
+     clause 20), and its badge row reads "from Stage Peer B", DIM, then 24
+     points after it the kit's ok LED and, 6 after that, "online", DIM,
+     each only where it fits whole; Keep a copy… stands in the accent.
 103. **On a connected server's tile.** A click on the hovered tile's
      `[⋯]` (clause 48 — the left click's way in, for a terminal that
      reports no right click, Apple's), a right click on the tile, or `m`
@@ -872,7 +881,9 @@ three other Boukmanflow albums, the destination `copies` with
      parked). ↑ ↓ rows
      (the accent slab), Enter picks, `a` and `c` act from the list too;
      Esc, `m` again or a click elsewhere closes and keeps; hover BRIGHT +
-     BOLD. While the list hangs the strip's tooltips stand down: the hand
+     BOLD. In the desktop window it lays no scrim: the window beneath
+     stays undimmed (library-shell.md clause 18). While the list hangs
+     the strip's tooltips stand down: the hand
      that clicked the `[⋯]` (or right-clicked the tile) rests where it was,
      and its tip, drawn over everything, would cover the list it opened. The list keeps Play album, Queue album and Open on {server}
      whatever the gate; Keep a copy… stands only while it holds and the
@@ -1077,12 +1088,15 @@ three other Boukmanflow albums, the destination `copies` with
      nothing of the room shows beside it (no LENGTH column, no lit
      tile's slab; the strip covers it touches fall to the mosaic for a
      frame, then are cleared); the rows above and below stay drawn; no
-     scrim and no dim. The room beneath is inert, its hover and tooltips
-     asleep: the frame beneath draws without the pointer (the tabs, the
-     nav, the room and the bar light nothing under it; the room's other
-     modals, the tile's list, too), `open_window` drops every rect it
-     registered before the window registers its own, so no tooltip,
-     context or click of the room's outlives it, and the OSC 22 hand
+     scrim and no dim in cells, while in the desktop window the scrim
+     dims the whole window round the frame, the band's blank ground with
+     it (library-shell.md clause 18). The room beneath is inert, its
+     hover and tooltips asleep: the frame beneath draws without the
+     pointer (the tabs, the nav, the room and the bar light nothing
+     under it; the room's other modals, the tile's list, too),
+     `open_window` drops every rect it registered before the window
+     registers its own, so no tooltip, context or click of the room's
+     outlives it, and the OSC 22 hand
      shows only over the window's own controls (`Act::Guard` is no
      control, `gui::over_control`) — the Copies list and Where copies
      land alike. **Rows**, top to bottom: **the top border**, "Keep a copy"
@@ -1694,14 +1708,20 @@ three other Boukmanflow albums, the destination `copies` with
      UPPERCASE heads, items indented, the plug-in's labels, **https only**
      (`PluginLink::is_web`), never a URL. States: **asking…** (ACCENT);
      the list; **no links for this song** (DIM); **couldn't get links:**
-     and the server's words (GOLD) with **Try again** held (Enter asks
-     again). Keys: ↑ ↓ to the row, Enter or → opens the list; ↑ ↓ rows;
-     Enter opens the held link; Esc or ← closes the list. Mouse: click the
-     row, then a link; hover BRIGHT, the held link in selection colours;
-     more links than fit scroll. Tips: "↑ ↓ rows · Enter open · Esc back".
+     and the server's words (GOLD), behind "! " as every gold line
+     (2026-12-09), with **Try again** held (Enter asks again). Keys: ↑ ↓
+     to the row, Enter or → opens the list; ↑ ↓ rows; Enter opens the
+     held link; Esc or ← closes the list. Mouse: click the row, then a
+     link; hover BRIGHT, the held link in selection colours; more links
+     than fit scroll; a click anywhere off the list folds it and the
+     sheet stays (2026-12-09), on the sheet's rows, `[X]` and frame too.
+     Tips: "↑ ↓ rows · Enter open · Esc back".
      **As built** (`gui::keep::draw_links`, 2026-10-20): 30 cells inside
-     (wider for a longer label, never over the row's label), its right
-     edge three cells in from the sheet's, its bottom border one row under
+     (wider for a longer line, never over the row's label: a link's
+     label, and since 2026-12-09 the failure's head with its "! " and a
+     reason with no blank to wrap at, so the head stands whole in
+     Italian, Polish and Russian), its right edge three cells in from
+     the sheet's, its bottom border one row under
      the row, rising to at most the sheet's title row and scrolling past
      that (the kit's bar on its right border, the wheel over it); the
      heads DIM and uppercased in code, the links three cells in, the
@@ -1712,7 +1732,27 @@ three other Boukmanflow albums, the destination `copies` with
      link opens that link. While the list hangs, the row gives up its
      selection slab — the list holds the keyboard's — and wears ACCENT
      BOLD; ↑ ↓ and Enter are the list's; Try again stands held after a
-     failure, the server's words wrapped GOLD above it.
+     failure, the server's words wrapped GOLD above it. As the list opens,
+     and as each answer lands (asking, the links, a failure), the held
+     line comes into view, as a walking key brings it: Try again at the
+     list's foot under a reason too long for it, the first link where
+     the keys opened the list; with nothing held, opened by a click, the
+     list stands at its top (`keep::links_window`, either face,
+     2026-12-10).
+     *In the desktop window* (2026-12-09) the list is egui's, over the
+     egui sheet, which rests beneath it, unlit (library-shell.md clause
+     26): the kit's hung look, its foot 2 points under the row's, rising
+     over the rows above to no higher than 4 points under the close, its
+     right on the rows' right; as wide as its widest line, 256 points at
+     least, but never over the row's label, so where the label leaves
+     less the list is narrower and its lines cut, each with an ellipsis.
+     28-point lines: the heads in the small capitals, DIM; the links and
+     Try again still under them, 16 points further in; the held link in
+     the accent's fill; a thumb while the lines outgrow it. Its lines are
+     the cells', wrapped by their count. Each line is known by its place
+     on view, so the link that comes up under a still pointer as the
+     wheel or the keys move the list lights with no move of the hand
+     (library-shell.md clause 28; 2026-12-10).
 141. **Opening a link** — through `gui::opener::open_target` (honouring
      `MSTREAM_NO_OPEN`): "opening Deezer…" (ACCENT) while the hand-off
      runs; "opened Deezer" (TEXT) once the system took it — the list stays
@@ -2149,7 +2189,7 @@ screen names a choice, a place, a state or an action needed right there**
      stands on the header line of a connected server's page about one
      thing — an **album page**, an **artist's wall**, a **Files folder
      below the library's top** — 3 cells after the line's left run (the
-     album's name and credit, the wall's count, the crumb), the count or
+     album's name, credit and year, the wall's count, the crumb), the count or
      the pager where it was. In the ACCENT, its key unnamed (the user's
      2026-10-28 call), BRIGHT BOLD under the pointer, no
      tooltip; a click is `c` with the cursor stowed. **Drawn only where
@@ -2181,13 +2221,18 @@ screen names a choice, a place, a state or an action needed right there**
 155. **The header line gives way** (every header line on a connected
      server) to keep 2 cells free before its right-aligned count or
      pager, each step only as far as needed: " · read-only"; the count;
-     the way back shrinks to its glyph ("◂ Albums" → "◂", the wall's
+     an album page's year *(2026-12-15)*; the way back shrinks to its
+     glyph ("◂ Albums" → "◂", the wall's
      "◂ Artists ▸ " → "◂ ", the Files crumb's "Files ▸ " goes); the
      subject clips to a 12-cell floor (a title from its tail, a path by
      whole leading segments, the open folder's name whole while it fits);
      last the word or the state. A credit that went whole gives the way
-     back and the count back as far as they fit without it (German at 47
-     cells: "◂ Alben  Borrowed Tapes   c Kopie behalten"). **The line is
+     back, the year and the count back as far as they fit without it
+     (German at 47 cells: "◂ Alben  Borrowed Tapes   c Kopie behalten").
+     An album page and an artist's wall of your own server's, which have
+     no word, give way in this order too, in either face; and so does
+     Search's place line, on any server (search-room.md clause 19;
+     2026-12-17). **The line is
      planned with the spot's cells whenever the page has a spot this
      visit, drawn or not**: a held row, a modal or the dropdown hides the
      word, its cells blank, and nothing else on the line moves. It
@@ -2196,8 +2241,9 @@ screen names a choice, a place, a state or an action needed right there**
      give way the same way, so none runs under the queue panel. At 47
      cells (the queue open) every locale keeps its titles whole and the
      word drawn.
-156. **The album page names its credit** (the user's 2026-10-27 call):
-     "{album} — {credit}" on its header line, the credit the resolver's
+156. **The album page names its credit** (the user's 2026-10-27 call)
+     **and its year** (the owner's, 2026-12-15): "{album} — {credit} ·
+     {year}" on its header line, the credit the resolver's
      (the opener's — a card's `album_artist`, the Discover tile's, a
      Search album hit's — else the songs' agreeing `album-artist`, else
      one artists-albums ask on the connected server, 8 s), or the
@@ -2206,7 +2252,17 @@ screen names a choice, a place, a state or an action needed right there**
      the word keeps its place. Opened from an artist's wall, the way
      back already names the artist, so the credit is drawn only once the
      way back has shrunk to "◂" — never said twice. The legacy console
-     joins them with " - " (no em dash in its code page).
+     joins them with " - " (no em dash in its code page). **The year** is
+     the one the opener knew, as a wall's card does: " · 2019" after the
+     credit, or after the name while that resolves or goes unsaid, dim
+     where the two are bold. The name-less bucket has none, and nor has an
+     album opened from a Discover tile, whose page is asked for without
+     one; a year of 0 is none. Your own server's album page in the
+     desktop window is egui's and says the same (library-shell.md clause
+     40). An album opened in Search is named in the same words on that
+     room's place line (search-room.md clause 16; 2026-12-17), by what the
+     hit or the listing said: nothing is asked for its credit, and it has no
+     word (clause 153).
 157. **`c` in the browse rooms acts on the held item, else on the
      page's subject, else on nothing; the hovered row never counts**
      (Discover's own `c`, held else hovered, stands): an album page's
@@ -2589,7 +2645,7 @@ Data is never translated: titles, artists, album and server names.
 
 | Record (plan · canvas) | Here |
 |---|---|
-| A TOOLS room "under Sonic path" (§2.9; canvas row 17) | `NavId::Discover`, index 12 of `NAV` (last until 2026-10-31); `draw_nav` gates it like the sonic row and hides it for a peer like the play lists; rows TOOLS 14 · Auto DJ 15 · Sonic 16 · Discover 17 · Add torrent 18 · Add YouTube 19 · Settings on the content's last row (since 2026-11-09; since 2026-10-31 the Rated row above them; 13 · 14 · 15 · 16 before that; on short terminals the block rising in clause 2's steps); with the Peer recs room (`NAV[16]`, since 2026-11-20) Peer recs 18 · Add torrent 19 · Add YouTube 20, and the fourth step into row 1; `G` in the Library screen's global table, recorded in `gui.tips.base`; `render`'s match over `NAV` and `Gui::wheel` get their arms |
+| A TOOLS room "under Sonic path" (§2.9; canvas row 17) | `NavId::Discover`, index 12 of `NAV` (last until 2026-10-31); `nav::shown` gates it like the sonic row and hides it for a peer like the play lists; rows TOOLS 14 · Auto DJ 15 · Sonic 16 · Discover 17 · Add torrent 18 · Add YouTube 19 · Settings on the content's last row (since 2026-11-09; since 2026-10-31 the Rated row above them; 13 · 14 · 15 · 16 before that; on short terminals the block rising in clause 2's steps); with the Peer recs room (`NAV[16]`, since 2026-11-20) Peer recs 18 · Add torrent 19 · Add YouTube 20, and the fourth step into row 1; `G` in the Library screen's global table, recorded in `gui.tips.base`; `render`'s match over `NAV` and `Gui::wheel` get their arms |
 | The room's own rows | **Its own row model** (`App.taste`), the sonic room's precedent: `List::Discover` maps to no pane (`List::tab()` → `None`), and the verbs call App methods that build the queue rows themselves — play from here, play now, add next, add to the end, play / queue / shuffle all — stamping `self.origin()` on Library rows and the peer origin on Connected servers rows (`TasteState::peer_lines`, the rows that play now). The TUI's `Tab::Discover` pane is never written |
 | A federation row | Flat (`artist`, `title`, `album`, `year`, `duration`, `filepath` = the **peer's** path, `peer: {id, name}`), not the `{filepath, metadata}` envelope: the App builds the queue row's `Track` metadata from those fields, which is also the play report's snapshot |
 | Two calls (§3.1) | `ApiCmd::Taste { seq, generation, half, body }` → `Event::Taste { seq, generation, half, answer }` — one command, a half on it (the D7 habit: a destination on the command, not a second command); arms in `worker::answer`, `web/api_worker.rs` and `App::apply_event` (the prefs command and the "another pick" `random-songs` command left on 2026-10-14) |
@@ -4389,7 +4445,9 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
      a batch, one batch out at a time, the answers kept for the page,
      only a row whose live copy ended asked again, the rows copied out of
      the App only when the rows on screen change, Search not asked while
-     its query is typed (clauses 161–162). None was left unmarked.
+     its query is typed (clauses 161–162) *(2026-12-17: asked by the words
+     its hits answer, whatever is being typed; the last entry)*. None was
+     left unmarked.
   3. **Q5 — choices append, Discover too**: Every album by joins a song
      window only once the server's albums of the artist name one of
      theirs, never for Various Artists, and it counts theirs — in the
@@ -4548,3 +4606,86 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     second player beside main. The Out of scope line that said the engine
     plays no external URL is reworded; a connected server's song still
     plays in full, and this room offers no preview.
+- **2026-12-03 — The nav drawn by egui in the window** (clause 2;
+  library-shell.md clause 7). The rows and the rise are the cells' own; the
+  looks are library-shell.md's. The translation notes name the nav's gates
+  by their new home, `nav::shown`.
+- **2026-12-09 — The window dims under Keep a copy and Based on** (clause
+  106; library-shell.md clauses 18–19). In the desktop window Keep a
+  copy, Where copies land, Into a folder and the Copies list lay the
+  scrim over the whole window, as every modal of the GUI's that dims it
+  does (the owner's ruling 2 of 2026-12-01), each only while the Library
+  is up: the band's blank ground dims with the window, and the frame
+  alone stands bright. So does Based on (clause 13), in this room and in
+  Peer recs'. The tile's list and the window list hang from their
+  controls and lay none (the owner's answer of 2026-12-09 to the
+  Library's modal layer plan, its Q-S3-3). A press on the scrim is the
+  modal's, as before: under Keep a copy, the Copies list and Based on
+  their `Guard` takes it. So the 2026-10-24 entry's "No kit-wide dim"
+  (its item 2) holds in cells alone: in the window the scrim dims the
+  whole window, the strip's pixel covers with it.
+- **2026-12-09, later — Open elsewhere's list folds on a press off it, and
+  the sheet and the list are egui's in the window** (clauses 102, 103 and
+  140; library-shell.md clauses 20 and 26).
+  - **A press off the list folds it, the sheet staying, in either face.**
+    The list laid no catcher, so a press beside it worked the sheet's row
+    there, while the kit's law for a list hung from a modal's row
+    (docs/ui-kit.md, Context list), and the Seeds sheet's row menu,
+    already folded alone. A press on the sheet's `[X]` or frame beside
+    the list folds it too, so the sheet does not close while the list
+    hangs.
+  - **Its failure leads with "! "**, as every gold line does (the owner's
+    ruling 6 of 2026-12-01), in either face, and the list counts its
+    words lines in the width it takes, so the head stands whole: in
+    Italian, Polish and Russian it widens the list, and so does a reason
+    with no blank to wrap at, as Japanese's "no answer", where it was
+    cut.
+  - **In the desktop window** the sheet (clause 102) and the list (clause
+    140) are drawn by egui, over the scrim. Where the faces part: the
+    list's width in points, its lines cut with an ellipsis where the
+    label leaves it less than its least; a failure's words wrapped by
+    their count, where the cells wrap them to the width the list takes.
+    Clause 103 now says what the entry before this one says of the
+    tile's list: it hangs over the window undimmed.
+- **2026-12-10 — What the live tour and the review found in the lists
+  that hang, before the modal layer was merged** (clauses 15 and 140;
+  library-shell.md clauses 18, 26 and 28, that day's entry).
+  - **The window control's tooltip ripened over its own list**, in
+    either face: pressed and left resting, "The plays your seeds come
+    from" hid the list's first choices. The room drew dead under the
+    window list and the tile's list, but the tooltips it registered were
+    dropped only under a modal that dims the window. They are dropped
+    under the lists that hang too now, in this room and in Peer recs',
+    so nothing of the room ripens one over them (clause 15).
+  - **Open elsewhere's failure hid Try again**, the line Enter works,
+    past the foot of the egui list beside a lead's form, in English,
+    Italian and Russian: the view brought the held line into view only
+    after a walking key. As the list opens, and as each answer lands, the
+    held line comes into view now, in either face. The cells' list grows
+    to hold every line, so there only a reason longer still hid it
+    (clause 140).
+  - **A link that came up under a still pointer stayed dim** in the egui
+    list, the review found: a link was known by its number and its label,
+    not by its place on view, so one the wheel or the keys moved under
+    the pointer was no new control to egui, and lit only when the hand
+    moved. It is known by its place, its number and its label now, and
+    Try again by its place; a press on a place whose line changed since
+    still takes nothing (clause 140).
+- **2026-12-15 — The album page says its year** (clauses 153, 155 and 156;
+  library-rooms.md, that day's entry), on every server and in both faces,
+  the owner's answer. It goes right after the count and comes back with it
+  where a credit went whole. On a connected server it moves the key word,
+  or the copy's state, right by its cells, 7 for " · 2019". An album opened
+  from a tile here names none: its page is asked for without one, since a
+  year would go with that ask and could change which songs come. The songs under
+  it read by their number and title, an artist only where he is another
+  (library-rooms.md clause 2), and the desktop window draws your own
+  server's album page with egui.
+- **2026-12-17 — Search's marks go by the words searched** (clauses 155,
+  156, 161 and 162; search-room.md clause 28). A connected server's hits
+  were marked by the text in the box, so while the next search was typed
+  over them nothing was asked, every mark went, and all were looked up again
+  when the typing ended. They are asked for by the words the hits answer,
+  the box open or not, and stand. Search's line under its chips names an
+  album opened there in its page's words, by what the hit or the listing
+  said, and gives way in clause 155's order.

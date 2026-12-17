@@ -22,6 +22,10 @@ use ratatui::layout::Rect;
 
 use crate::tui::art::Art;
 
+/// A cover drawn by egui in the GUI's own window, in any slot of its faces.
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
+
 /// How long one frame may spend STARTING cover encodes. Kitty pays ~1 ms
 /// a grid-sized cover in release and the whole page lands in one frame;
 /// debug-build sixel pays ~140 ms each and fills in one or two a frame —

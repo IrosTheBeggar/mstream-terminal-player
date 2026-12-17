@@ -135,9 +135,54 @@ parent changes a peer's label only.
     It lists servers grouped (peers under their parent, a branch glyph and
     "via {parent}" beneath the peer's name), marks the current one, skips
     hidden and missing peers, and ends with Add server.
+
+    *This surface, in the desktop window:* egui draws the header's label
+    and its dropdown, the GUI's chrome (the "Top Bar and Transport in
+    egui" canvas, its ServerMenu board). The label is bare dim words
+    right-aligned before [+], the kit's chevron after them on the strip's
+    middle with a picker, in the text colour and the semibold with the hand
+    under the pointer; with one server, words alone, with no hover, no hand
+    and no picker (mp3-player-screen.md clause 16 has its room). The
+    dropdown is the kit's list that hangs, from the strip's foot with its
+    right edge a cell in from the window's, as the cells' border ends: the
+    panel's fill in the accent's hairline with the canvas's shadow, 28-point
+    rows as wide as the longest (24 cells at least, 60 at most), and no more
+    rows than the window's rows less eight, as the cells cap theirs. A row
+    is a server in the order the cells list them: the current one in amber
+    and the semibold behind the kit's pointer mark, the default with the
+    kit's gold star at the row's right, a peer as "└ name" with
+    " · [direct · ]via {parent}" dim after it on the same row, and
+    "+ Add a server" last and dim; the row under the pointer raised, its
+    words in the text colour and the semibold. Past its room the kit's
+    thumb shows where the rows stand and takes nothing; the gutter it
+    stands in is its row's. A press acts as the cells' does, on the press,
+    once: a row switches to its server, the add row opens the add form, and
+    anywhere else the catcher over the whole window puts the picker away,
+    the hand shown over it. The keys and the wheel stay the cells': Esc
+    closes it, any other key closes it and goes on, and the wheel moves its
+    first row, which the dropdown holds to its room and hands back. It
+    floats over an egui page, which stays drawn under it and hears none of
+    the pointer while it is up; a layer the cells stack over it (a sheet a
+    right press opened, the quit's gate) keeps its own cells.
+    `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
+    exists keep the cells' picker.
 13. **A switch that cannot reach the server** says "Failed To Connect To
     Server" and leaves the selection standing — the choice was made, the
     server is the thing that failed.
+
+    *This surface, in the desktop window:* the App's own error on the note
+    line (Wording, `gui.srv.offline`) is set by the bar's egui face in its
+    note slot, in the error's gold, on the screens with a bar
+    (transport-bar.md clause 18); the room's offline words stay the
+    room's. The header's egui label goes on naming the chosen server, with
+    no sign that it does not answer. In Files, the six list rooms, the
+    Albums room and Search on the session's own server the room's offline
+    words are drawn by egui (library-shell.md clauses 16, 34 and 42,
+    search-room.md clause 36): the gold line
+    led by `! `, as every gold line is (the owner's ruling 6 of
+    2026-12-01), the hint dim under it, and Try again, the tall primary,
+    under the room's name. The `! ` leads the line in cells too, in every
+    room that says it (the log, 2026-12-08).
 14. **Adding a server.** The record switches to a newly added Quick
     Connect server and leaves a standard add browsing where it was, unless
     it was the first server. *Settled here as "a new server becomes the
@@ -239,6 +284,13 @@ parent changes a peer's label only.
     appended.
 34. **The panel** is headed QUEUE with "{n} tracks"; empty reads "Queue is
     empty"; the playing row is marked.
+
+    *This surface, in the desktop window:* egui draws the panel
+    (library-shell.md clause 9). Its head is QUEUE in small capitals,
+    `clear`, and the count with the total time, which give way to `clear`
+    where they would meet. A row is an item 48 points tall, with the three
+    lines of the log's 2026-09-20 entry; the playing one is told by colour
+    and weight, and the empty queue reads "(nothing queued yet)".
 35. **Removing a server removes its queued tracks, silently.** Playback
     lands on the current track's new position when it survives, else the
     first survivor after it, else the last survivor; playing state,
@@ -350,7 +402,7 @@ already exists (`gui.srv.*`).
 | Connection timed out. / Could not connect: {error} | testTimedOut / testConnectFailed | — |
 | Could not reach server. If it requires login, turn off "Public access" and add credentials. | couldNotReachServer | gui.srv.public_auth (partial) |
 | Failed to Login | failedToLogin | gui.srv.bad_login |
-| Failed To Connect To Server | mainFailedToConnect | `gui.srv.offline` "{server} is offline — couldn't connect", `gui.srv.offline_hint` "Try again, or pick another server.", `gui.srv.retry` "Try again" (in the room, with the App's own error on the note line) |
+| Failed To Connect To Server | mainFailedToConnect | `gui.srv.offline` "{server} is offline — couldn't connect" (drawn behind "! " in the room since 2026-12-08), `gui.srv.offline_hint` "Try again, or pick another server.", `gui.srv.retry` "Try again" (in the room, with the App's own error on the note line) |
 | Server URL / Quick Connect (the add tabs) | addServerTabUrl / addServerTabQuickConnect | gui.srv.method_direct / method_qc |
 | Show pairing code | irohShowPairingCode | gui.srv.act_qr |
 | Direct / Relay | irohPathDirect / irohPathRelay | — |
@@ -370,10 +422,10 @@ already exists (`gui.srv.*`).
 | {n} songs added to queue | browserSongsAdded | — |
 | Resume queue on launch — Save the play queue and your place, and restore them when you reopen the app. | settingsResumeQueue / settingsResumeQueueSubtitle | — |
 | Skipping a track that won’t play. | *(no key — an English literal in the record)* | — |
-| Connecting to {server}… *(the row parked on a tunnel that is not up yet, clause 37)* | *(no key — the record parks silently and shows the strip)* | — |
-| Renewing access to {peer}… *(a direct peer refused its guest token; the parent re-mints, clause 27)* | *(no key — the record logs it)* | — |
+| Connecting to {server}… *(the row parked on a tunnel that is not up yet, clause 37)* | *(no key — the record parks silently and shows the strip)* | conn.parked |
+| Renewing access to {peer}… *(a direct peer refused its guest token; the parent re-mints, clause 27)* | *(no key — the record logs it)* | conn.renewing |
 | direct · via {parent} *(a peer reached over a tunnel of its own; the mark leads so a clipped row keeps it)* | *(no key — the record's strip follows the tunnel)* | gui.srv.direct |
-| Lost the connection — paused. Resumes when you’re back online. | *(no key)* | — |
+| Lost the connection — paused. Resumes when you’re back online. | *(no key)* | conn.lost |
 | Can't play these tracks — check the files or server. | *(no key)* | — |
 | The queue mixes songs from {count} servers ({names}). Sharing only works when every song comes from a single server. | shareMultiServerBody | (kept for a share feature) |
 | The server "{name}" is no longer in your server list. Re-add it to share its queue. | shareServerGoneBody | (kept for a share feature) |
@@ -384,6 +436,12 @@ New, written here (ten locales at implementation):
 |---|---|
 | Came with the installer | gui.srv.bundled |
 | This server was installed with the player, so it can't be removed from here. Other servers can be added and removed as usual. | gui.srv.bundled_note |
+| connected to {server} ({n} library / libraries) *(the ping's status line; the e2e legs gate on its "connected to")* | conn.connected_one / few / many / other |
+| connecting to {server}… *(a server found on this network, chosen)* | conn.connecting |
+| the pairing code for the last server is gone — paste it again to reconnect | conn.code_gone |
+| enter a password, or clear the username for a public server | conn.need_password |
+| session expired — sign in again | conn.expired |
+| back online — resuming | conn.back_online |
 
 ## Out of scope here
 
@@ -661,3 +719,101 @@ additions to drawn idioms. Revisit if discussion disagrees.
   clause 155). On a connected server the same lines now carry Keep a
   copy's ways in (discovery-page clauses 150–172): the copies land on the
   parent — your own server — never on the peer.
+- **2026-11-28 — The header's label and picker drawn by egui in the window
+  (clauses 12, 13).** The GUI's chrome came to egui with the "Top Bar and
+  Transport in egui" canvas. Deliberate, each the board plan's decision as
+  built:
+  - **The kit's list that hangs** (D8): 28-point rows with the kit's
+    pointer mark, star and raised row, and the kit's thumb past its room,
+    where the cells' dropdown shows no scroll mark at all — the wheel
+    still the only way to the rows past it.
+  - **Bare words for the label** (D7), the kit's chevron for the cells'
+    `▾`, measured in points in the face in use.
+  - **Presses on the press, once** (D23), a tap's included; the keys and
+    the wheel the cells' unchanged.
+
+  Left for the owner, drawn as the code behaves (the plan's rulings):
+  "via {parent}" stands after the peer's name on its row, not beneath it
+  as clause 12 says (R8); the picker has no keys of its own (R5); the
+  label has no sign of a server that does not answer (R6); the open
+  dropdown's edge stands a cell in from the window's while [+] ends two
+  cells in (R11); "{peer} via {parent}" and "quick connect · {id}" are
+  English in every locale (R7); the picker floats over an egui page,
+  which stays drawn beneath it, where the cells' dropdown stands an egui
+  page down while it is up (R10, built as the plan's D25 recommends,
+  pending the ruling); and whether the chrome goes wholly inert under
+  every modal and the open menu (R4): the label lights, shows the hand
+  and takes its press only where the cells' registry leaves row 0 to the
+  strip, and under the open menu a press on it is the catcher's
+  (mp3-player-screen.md's deviation of 2026-11-28 has the strip's whole
+  answer). *(2026-12-09: answered for the GUI's modals that dim the
+  window: in the window the strip lies under their scrim, the label with
+  it, and in either face it lights nothing there, library-shell.md
+  clauses 18–19. The open menu's half stands.)*
+- **2026-12-03 — The panel drawn by egui in the window (clause 34).** The
+  rows of the 2026-09-20 entry are items of 48 points, as many as the
+  cells show, and their covers egui's textures. The count gives way to
+  `clear`, where the cells write it over `clear` in a long language. The
+  looks are library-shell.md's (clause 9), under the owner's rulings 5
+  and 7 of 2026-12-01.
+
+  Left for the owner, drawn as the code behaves (the Library plan's R4):
+  the empty queue reads "(nothing queued yet)", where clause 34 and the
+  wording table say "Queue is empty"; and the translation notes still
+  give the queue's keys as "x remove · i info" and "a modifier + ↑↓",
+  where they are `d` to remove, `<` and `>` to move, and `i` to go to the
+  playing row (track-actions.md clause 19).
+- **2026-12-08 — The offline words lead with "! ", and Files draws them
+  in egui** (clause 13; library-shell.md clause 16). The owner's answer to
+  Q-S2-8, (c): the gold line a room shows for a server that does not
+  answer leads with "! ", as every gold line does under his ruling 6 of
+  2026-12-01, in the one view both faces draw from
+  (`servers::disconnected_view`). So the cells say it now in every room
+  that says the words: Files, Albums, the library rooms, Search, Discover,
+  Peer recs, Playlists and Sonic path. In the window Files on the
+  session's own server draws the same words in egui, a row higher than
+  the cells set them, each line cut with an ellipsis 8 points in from the
+  room's right; Try again, and Add a server where none is saved, are the
+  kit's tall primary.
+- **2026-12-09 — The head's count gives way to `clear`** (clause 34;
+  track-actions.md clause 20). The count and its total length end where
+  the rows' lengths do, a cell at least from `clear`, measured in cells:
+  where they would come nearer, the length goes, and where the count
+  alone still would, it is left out whole. In English `12 tracks · 47:13`
+  stands a cell from `clear`, and a dozen tracks past a hundred minutes
+  read `12 tracks`; German's long title leaves eight cells, room for
+  `12 Titel` and none for a hundred tracks. Before, the count stood at
+  the panel's edge alone, counted in letters: it ran into `clear`
+  (`clear12 tracks · 138:49`), was written over it in German, Polish and
+  Russian, and ended a cell long with a wide letter in it. One cell,
+  where the title keeps two from `clear`: two would take the length off
+  an album's head in English, Spanish and Portuguese. The order is the
+  one the egui face's head gives way in (the Library port's D9, PR #100).
+- **2026-12-10 — The connection notes are in the locale** (Wording;
+  clauses 27 and 37). The ping's "connected to {server} ({n} libraries)"
+  read in English in every language, beside the locale's own words, in
+  both faces: the App built it with `format!` and made the English plural
+  by hand. It, the notes the connect flow says, and a held row's
+  Connecting, Renewing, Lost and back online are keys now, `conn.*`, with
+  the count a plural family read by the locale's rule (Polish and Russian
+  part 2, 5, 12, 21 and 22). The notes the servers room says in the same
+  words read its `gui.srv` keys. English is unchanged to the byte, so the
+  e2e legs' "connected to" still gates. Left in English: the reason a
+  row's server can't be reached (its tunnel still dialling, its tunnel
+  closed, no longer a saved server), said inside the skip line's `why`.
+- **2026-12-15 — The list rooms say the offline words in egui** (clause
+  13; library-shell.md clause 34). Artists, Genres, Recent, Rated, Last
+  played and Most played say in the window what Files does there while no
+  session is up, from the one view (`servers::disconnected_view`), under
+  the room's name, which the cells do not draw then. Whatever list or
+  drill was left, an artist's wall among them, the room says this and
+  nothing else.
+- **2026-12-15 — So does the Albums room** (clause 13; library-shell.md
+  clause 42), whether its wall or an album was left there, under "Albums"
+  alone.
+- **2026-12-17 — And Search** (clause 13; search-room.md clauses 12 and
+  36), under its name alone, with no box and no chips, whatever search was
+  left. In both faces a switch now takes the whole of the last server's
+  search (clause 11): its count had stayed on the new server's page, and a
+  box left open took the keys of whatever came up. A session that comes up
+  with Search on screen and nothing searched opens the box.

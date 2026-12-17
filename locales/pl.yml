@@ -64,17 +64,34 @@ dj:
   fail_network: "nie udało się połączyć z serwerem"
   fail_no_match: "nic nie pasowało do filtrów"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "Nie udało się zapisać oceny"
   added_to: "Dodano do %{name}"
   add_failed_why: "Nie udało się dodać do playlisty – %{why}"
+  searching_for: "szukanie „%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:
   unplayable_all: "Nie można odtworzyć tych utworów — sprawdź pliki lub serwer."
   skipping_why: "Pomijam utwór, którego nie da się odtworzyć — %{what}: %{why}"
   skipping: "Pomijam utwór, którego nie da się odtworzyć — %{what}"
+
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "łączenie z %{server}…"
+  connected_one: "połączono z %{server} (%{count} biblioteka)"
+  connected_few: "połączono z %{server} (%{count} biblioteki)"
+  connected_many: "połączono z %{server} (%{count} bibliotek)"
+  connected_other: "połączono z %{server} (%{count} biblioteki)"
+  code_gone: "kod parowania ostatniego serwera przepadł — wklej go ponownie, aby połączyć się znowu"
+  need_password: "podaj hasło albo wyczyść nazwę użytkownika dla serwera publicznego"
+  expired: "sesja wygasła — zaloguj się ponownie"
+  parked: "Łączenie z %{server}…"
+  renewing: "Odnawianie dostępu do %{server}…"
+  lost: "Utracono połączenie — wstrzymano. Odtwarzanie wznowi się po powrocie do sieci."
+  back_online: "znów w sieci — wznawiam"
 
 login_problem:
   username: "wybierz nazwę użytkownika"
@@ -1379,6 +1396,13 @@ gui:
   search:
     placeholder: "(pisz, aby szukać)"
     edit_tip: "Edytuj wyszukiwanie — /"
+    matches_one: "%{count} wynik"
+    matches_few: "%{count} wyniki"
+    matches_many: "%{count} wyników"
+    matches_other: "%{count} wyników"
+    searching: "szukanie…"
+    failed: "Nie udało się wykonać wyszukiwania"
+    none: "Nie znaleziono wyników."
   nothing_playing: "(nic nie gra)"
   shuffle_word: "losowo"
   repeat_word: "powtórz"
@@ -2417,7 +2441,7 @@ gui:
     smoothing_tip: "Wyżej jest spokojniej i wolniej za rytmem."
     no_knobs: "Ten shader nie udostępnia żadnych pokręteł."
   tips:
-    search_edit: "pisz · Enter szukaj · Esc gotowe"
+    search_edit: "pisz · Enter szukaj · Esc anuluj"
     search: "↑ ↓ ruch · Enter otwórz · h wstecz · ← → klasa · t przełącz · / edytuj · a do kolejki · q wyjdź"
     files: "↑ ↓ ruch · Enter otwórz · h wstecz · a kolejka · Tab kolejka · Space pauza · f filtr · q wyjdź"
     rows: "↑ ↓ wiersze · ← → zmień · Enter przełącz · Esc gotowe · 1-8 sekcje · q wyjdź"
@@ -2450,6 +2474,7 @@ gui:
     sheet: "↑ ↓ wiersze · Enter wybór · ← → 1-5 ocena · 0 usuń ocenę · Esc zamknij"
     picker: "↑ ↓ wiersze · Enter wybór · Esc wstecz"
     info: "Esc zamknij"
+    info_scroll: "↑ ↓ PgUp PgDn Home End przewiń · Esc zamknij"
     queue: "↑ ↓ wiersz · Enter odtwórz · < > przesuń · d usuń · C wyczyść · m akcje · i bieżący · Esc wstecz"
     files_stowed: "↓ wybierz wiersz · h wstecz · f filtruj · Tab kolejka · Space odtwarzaj · q wyjdź"
     search_stowed: "↓ wybierz wiersz · h wstecz · ← → klasa · t przełącz · / edytuj · q wyjdź"

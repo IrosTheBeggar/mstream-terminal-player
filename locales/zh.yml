@@ -64,17 +64,34 @@ dj:
   fail_network: "无法连接服务器"
   fail_no_match: "没有曲目符合筛选"
 
-# The shared App's track-action notes (track-actions contract, Wording).
+# The shared App's track-action notes (track-actions contract, Wording), and the note while a search is out.
 act:
   rating_failed: "无法保存评分"
   added_to: "已添加到 %{name}"
   add_failed_why: "无法添加到播放列表 — %{why}"
+  searching_for: "正在搜索“%{query}”…"
 
 # The shared App's playback notes (both shells show them).
 play:
   unplayable_all: "无法播放这些曲目 — 请检查文件或服务器。"
   skipping_why: "跳过无法播放的曲目 — %{what}：%{why}"
   skipping: "跳过无法播放的曲目 — %{what}"
+
+# The shared App's connection notes (both shells show them; multi-server contract, Wording).
+# Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
+conn:
+  connecting: "正在连接 %{server}…"
+  connected_one: "已连接到 %{server}（%{count} 个音乐库）"
+  connected_few: "已连接到 %{server}（%{count} 个音乐库）"
+  connected_many: "已连接到 %{server}（%{count} 个音乐库）"
+  connected_other: "已连接到 %{server}（%{count} 个音乐库）"
+  code_gone: "上一个服务器的配对码已丢失 — 请重新粘贴以重新连接"
+  need_password: "请输入密码，或清空用户名以连接公开服务器"
+  expired: "会话已过期 — 请重新登录"
+  parked: "正在连接 %{server}…"
+  renewing: "正在更新对 %{server} 的访问…"
+  lost: "连接已断开 — 已暂停。恢复在线后继续。"
+  back_online: "已恢复在线 — 继续播放"
 
 login_problem:
   username: "请输入用户名"
@@ -1379,6 +1396,13 @@ gui:
   search:
     placeholder: "(输入以搜索)"
     edit_tip: "编辑搜索 — /"
+    matches_one: "%{count} 个结果"
+    matches_few: "%{count} 个结果"
+    matches_many: "%{count} 个结果"
+    matches_other: "%{count} 个结果"
+    searching: "正在搜索…"
+    failed: "无法完成搜索"
+    none: "未找到结果。"
   nothing_playing: "(没有播放内容)"
   shuffle_word: "随机"
   repeat_word: "循环"
@@ -2417,7 +2441,7 @@ gui:
     smoothing_tip: "越高越平稳，跟随节拍也越慢。"
     no_knobs: "此着色器没有可调节的旋钮。"
   tips:
-    search_edit: "输入 · Enter 搜索 · Esc 完成"
+    search_edit: "输入 · Enter 搜索 · Esc 取消"
     search: "↑ ↓ 移动 · Enter 打开/播放 · h 返回 · ← → 类别 · t 切换 · / 编辑 · a 入队 · q 退出"
     files: "↑ ↓ 移动 · Enter 打开/播放 · h 返回 · a 入队 · Tab 队列 · Space 播放/暂停 · q 退出 · f 筛选"
     rows: "↑ ↓ 行 · ← → 调整 · Enter 切换 · Esc 完成 · 1-8 版块 · q 退出"
@@ -2450,6 +2474,7 @@ gui:
     sheet: "↑ ↓ 行 · Enter 选择 · ← → 1-5 评分 · 0 清除 · Esc 关闭"
     picker: "↑ ↓ 行 · Enter 选择 · Esc 返回"
     info: "Esc 关闭"
+    info_scroll: "↑ ↓ PgUp PgDn Home End 滚动 · Esc 关闭"
     queue: "↑ ↓ 行 · Enter 播放 · < > 移动 · d 移除 · C 清空 · m 操作 · i 正在播放 · Esc 返回"
     files_stowed: "↓ 选择一行 · h 返回 · f 筛选 · Tab 队列 · Space 播放/暂停 · q 退出"
     search_stowed: "↓ 选择一行 · h 返回 · ← → 类别 · t 切换 · / 编辑 · q 退出"

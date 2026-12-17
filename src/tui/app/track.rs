@@ -46,8 +46,9 @@ impl App {
     }
 
     /// Every copy of a track the shells draw — the queue's rows, the panes'
-    /// rows shown or filtered, the playing track, the sheet's block — in one
-    /// walk, so a fact learned about one reaches them all (clause 11).
+    /// rows shown or filtered, Search's hits, the playing track, the sheet's
+    /// block — in one walk, so a fact learned about one reaches them all
+    /// (clause 11).
     fn for_each_copy(&mut self, filepath: &str, mut f: impl FnMut(&mut TrackMetadata)) {
         let mut changed = false;
         for item in &mut self.queue.items {
@@ -69,6 +70,15 @@ impl App {
                     f(&mut track.metadata);
                 }
             });
+        }
+        // Search's classes are made of its hits each time one is opened, and
+        // a song may be a hit of three of them.
+        if let Some(hits) = &mut self.search_hits {
+            for hit in hits.title.iter_mut().chain(&mut hits.files).chain(&mut hits.lyrics) {
+                if hit.filepath == filepath {
+                    f(&mut hit.metadata);
+                }
+            }
         }
         if let Some(now) = &mut self.now_playing
             && now.filepath == filepath

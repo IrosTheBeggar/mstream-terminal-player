@@ -340,7 +340,10 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.clear_registries();
     gui.ui.click(area, Act::Guard);
     let own = band.unwrap_or(rect);
-    gui.ui.overlay(own);
+    match band {
+        Some(band) => gui.ui.overlay_banded(band, rect),
+        None => gui.ui.overlay(rect),
+    }
     gui.ui.modal_over();
     if let Some(band) = band {
         crate::kit::blank(frame, band);

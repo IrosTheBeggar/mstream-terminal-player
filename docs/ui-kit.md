@@ -65,7 +65,17 @@ Rules:
 - Emphasis is `Modifier::BOLD`, and only BOLD. Dim text is fg DarkGray,
   not `Modifier::DIM` (uneven terminal support).
 - Selection bg is ACCENT with ON-ACCENT fg. **Hover never uses the
-  selection bg — hover brightens** (DIM→BRIGHT, ACCENT→BRIGHT).
+  selection bg — hover brightens** (DIM→BRIGHT, ACCENT→BRIGHT). (One logged
+  exception: the hand on a toggle chip is a slab in the chip's own state,
+  OK or DIM — Toggle chips, below.)
+- **In the desktop window DANGER is the pointer's alone** (2026-12-09,
+  the owner's ruling 5 of 2026-12-01): the Studio kit's `danger_ink`
+  gives a word or a mark that destroys its red only under the pointer,
+  its own ink at rest — the queue's cross, the track sheet's Remove from
+  queue. Where the cells set it at rest (the sheet's Remove from queue, a
+  seed row's Remove) they keep it, the window's `MSTREAM_WINDOW_CELLS=1`
+  and the cells modals still on the scrim among them, until each has its
+  egui face.
 - Cards and panels have **no background fill** — the ground is the only
   background (the wizard's painted GROUND on fixed tiers, the terminal's
   own on the floor).
@@ -124,12 +134,29 @@ border, pointing at the target) · `█▀▄` half-blocks (QR only).
   (`kit::theme::swatch_glyph`).
 - ◌ U+25CC is also the **busy slot**: a preview resolving or waiting out
   a limit, GOLD, in the Peer recs room's grid, band and sheet; a legacy
-  console draws `~` (`kit::theme::busy_glyph`, 2026-11-20).
+  console draws `~` (`kit::theme::busy_glyph`, 2026-11-20). The desktop
+  window's sheet draws it as the Studio kit's `busy_ring`, a gold ring
+  (2026-12-09).
 - `‹ ›` (U+2039 / U+203A, `angle_glyphs`) mark a tab strip's overflow,
   ACCENT and only where there is more that way (Tabs); a legacy console
   draws `<` `>`.
 - `ratatui-image` is reserved for album-art surfaces only — never chrome,
   never icons — so screens render identically over SSH and in ratzilla.
+- In the desktop window the Studio kit draws its marks as vectors, never
+  as glyphs (`studio::Icon`, `window/studio.rs`): among them the cross,
+  the plus, the three dots and the grip, and since 2026-12-08 Files'
+  back chevron, play's triangle, add next's double chevron, queue all's
+  plus, a folder's outline and the filter's magnifier, and since
+  2026-12-15 a pager's forward chevron, back's mirror (`Icon::Forward`).
+  `small_pointer` is a crumb's step, and `mark_sized` draws the
+  transport's marks at any size, their strokes scaled with them. A face
+  that lacks a symbol never shows a box for one. **The rating's stars**
+  (`star_row`, 2026-12-09) are shapes too, 11 points from one's middle to
+  the next, the bar card's pitch, which the card reads from the kit: lit
+  whole or by half in the GOLD with a GOLD outline, the rest a DIM
+  outline; the star under the pointer keeps its share of fill and turns to
+  the text colour, fill and outline, so a star is never drawn set before
+  its press (docs/ux-contracts/library-shell.md clause 21).
 - Glyphs live in code, never in the locale strings: a string that carries
   one bypasses the console gate (`legacy_conhost`) and draws as a question
   mark on bare conhost. The GUI's `forward_glyph`, `check_glyphs`,
@@ -294,7 +321,12 @@ right edge one cell past the chevron — and, hung from a modal's row and
 from a text button, the two Recently played lists (songs, not values: no
 `•`, a title and its artist DIM; at most twenty, as many as the place
 affords showing at once — ↑ ↓ and the wheel walk the cursor and the
-window follows it).
+window follows it). In the desktop window the empty queue's Recently
+played list is the Studio kit's hung list (2026-12-09;
+docs/ux-contracts/library-shell.md clause 27): the panel's fill, the
+accent's hairline and the lifted shadow, 28-point entries, the
+keyboard's song in the accent's fill, the pointer's raised; the First
+song question's stays the cells'.
 
 ### Context list
 The verbs a thing has beyond its one hover verb, hung from the thing
@@ -323,7 +355,16 @@ UPPERCASE heads between groups, the items indented under them, the held
 one in the plain selection colours and the hovered one BRIGHT — neither
 bold (the board `TermCopies` G); the row
 it hangs from gives up its slab and wears ACCENT BOLD while the list
-holds the keyboard's; Esc or ← folds it and the modal stays.
+holds the keyboard's; Esc or ← folds it and the modal stays, and so does
+a click anywhere off it, the modal's own rows and close among it — the
+grammar it already names, which Open elsewhere's list now keeps too
+(2026-12-09; before, a click beside it worked the modal's row there). In
+the desktop window it is the Studio kit's hung list over the modal
+(docs/ux-contracts/library-shell.md clause 26): its items still under
+their heads, 16 points further in, the heads in the small capitals, the
+held one in the accent's fill; as wide as its widest line, 256 points at
+least, but never over its row's label, its lines then cut with an
+ellipsis.
 **On a seed row** (the Auto DJ Seeds sheet, auto-dj clause 64;
 2026-11-17, the canvas "Auto DJ Seeds · Desktop", A-Drift): the list
 serves a song row — the one exception to "a context list is for a thing
@@ -380,13 +421,15 @@ room's single-key actions keep working around it. (A logged exception:
 Add from YouTube's room and Files window open with their link field
 holding the keys — a paste is the way in — and give them back once a song
 is found or on Esc; add-from-youtube clauses 11 and 31 and its 2026-11-03
-log. Its sheets are the model for a text input in a modal: the bordered
-card, ACCENT with the caret while it has the keys, its label DIM over
-it — clauses 16 and 53. Add torrent's link box is the same card but
-keeps the rule: the room opens with the hand stowed, and a paste is
-taken whole wherever the hand is — add-torrent clause 6; its Metadata
-and Destination sheets and its typed picker wear the card too, clause
-16.)
+log. Another: Search's box opens by itself where a search is the next thing
+to do, nothing searched on the session yet or the last search failed;
+search-room clause 1, 2026-12-17. Add from YouTube's sheets are the model
+for a text input in a modal: the bordered card, ACCENT with the caret while
+it has the keys, its label DIM over it — clauses 16 and 53. Add torrent's
+link box is the same card but keeps the rule: the room opens with the hand
+stowed, and a paste is taken whole wherever the hand is — add-torrent clause
+6; its Metadata and Destination sheets and its typed picker wear the card
+too, clause 16.)
 **The caret blinks in the GUI player** (2026-09-23): the `Surface` keeps a
 blink clock — `caret_touch()` on every key and click, `caret()` answers
 the phase as a field draws (half a second on, half off, `CARET_BLINK`,
@@ -399,6 +442,23 @@ rate 0, Alacritty's `Never`, Apple Terminal ignoring the escape), and a
 caret that only sometimes blinks is worse than one that always does. The
 wizard, the admin rooms and the web shell still draw the steady `▏`;
 they can adopt the clock the same way.
+**A field in the desktop window** is the Studio kit's `field_look`
+(`window/studio.rs`, 2026-12-08): one look at any height and size, the
+ground in a hairline, the accent's while it holds the keys and a
+brighter one under the pointer, a magnifier and a clear inside it where
+it has them, the input method's words underlined before a steady caret
+in the accent, the line windowed to the caret. `field_box` is that look
+at the pages' size with a press of its own (the admin rooms, the MP3
+tab, the setup window); the filter of Files and of the list rooms, one
+field in both (`gui::browse::egui_view`, 2026-12-15), draws the look alone
+and is sensed through the Library frame's gate
+(docs/ux-contracts/library-shell.md, clauses 14 and 31). So does the
+track sheet picker's New playlist field (2026-12-09, clause 24 there): the
+look at 14 points, its words by their capitals level with its Create
+button's beside it, taking no press of its own. And so does Search's box
+(2026-12-17, docs/ux-contracts/search-room.md clause 32): the admin rooms'
+search field, 34 points tall with a 14-point magnifier, its words at 14
+points by their capitals, sensed whole through the same gate, with no clear.
 
 **A settings room's rows: one row per setting, one sheet behind each**
 (the Auto DJ room, from the canvas "Auto DJ Panel · GUI", 2026-11-10, and
@@ -582,6 +642,82 @@ YouTube Files window's subfolders, `(•) Right here   ( ) Album …` — in
 the sheet its `Saves here` row opens, two to a row; add-from-youtube
 clause 32 and its 2026-11-09 log — wear the Radio group's ACCENT `(•)`,
 a layout's dot, not the side-by-side OK.)
+**On a line of fields and text buttons in the desktop window** one of a
+few is the Studio kit's `LowSwitch` (`window/studio.rs`, 2026-12-15): 24
+points tall, the words side by side as they are written, 12.5 points in
+the body face, in a strong-edged hairline on the panel's fill with a
+hairline between two. The one chosen is raised, with a 2-point ACCENT rule
+at its foot and its word ACCENT; the others are DIM, raised with the word
+TEXT under the pointer. No word changes its weight, so nothing in it
+moves. Its face says how much room each word has either side. The pages'
+`segmented` is its taller kin, in capitals. Genres' Tags · Generated ·
+Both wear it (docs/ux-contracts/library-shell.md clause 31), which are
+toggle words in the cells, the kind on screen OK.
+
+### Toggle chips
+Some of a few, each on or off by itself, where a radio group or the
+`LowSwitch` is a choice of one: Search's five classes
+(docs/ux-contracts/search-room.md clauses 13, 14, 30 and 33). A press
+flips the one it is on. They have a hand of their own, by the list-cursor
+law: no chip wears it until ←, → or `t` brings it up, ← → move it, and `t`
+flips the chip under it.
+In cells they are toggle words on one row, two cells apart, one where the
+row is short: on is OK + BOLD, under the pointer too, so that the press
+that puts it out shows; off is DIM, BRIGHT + BOLD under the pointer. **The
+held one's slab is in the chip's own state** (2026-12-17, a logged
+exception to the selection's colour): bg OK while it is on, bg DIM while it
+is off, its word ON-ACCENT + BOLD. On the one accent slab on and off looked
+alike, and the hand hid the very thing its key changes. On 16 colours the
+off slab's word is not BOLD, for some terminals draw bold black as the dark
+grey it would stand on.
+In the desktop window they are the Studio kit's `ToggleChips`
+(`window/studio.rs`, 2026-12-17): 20 points tall, a 6-point lamp 7 points
+in, the word 6 after it as it is written, at 12.5 points in the body face,
+7 after that, and 6 between two. On, the lamp and the word are OK; off, the
+lamp is unlit and the word DIM, TEXT under the pointer; no frame, no fill
+and no tooltip. The hand is the kit's cursor look, the raised fill and the
+accent's ring, the lamp and the word keeping their state inside it, an
+unlit lamp drawn a shade that shows on that fill. No word changes its face
+or its weight, so nothing moves. Short of room the air closes to 4 points
+all through, then the words shrink by half a point at a time to 11, and
+only then are they cut, all of them, each to its share.
+
+### Letter strip
+`#` and A to Z over an alphabetical list of 25 rows or more
+(`STRIP_MIN_ROWS`), `letter_strip` in cells: one row, a letter every other
+cell, or every cell where the room is short of that. A letter some row
+starts with is TEXT, the others DIM, BRIGHT + BOLD under the pointer. Every
+letter is live: a press goes to the first row under it, or under the
+nearest letter that has some (`snap_bucket`), and its tooltip names the
+letter it lands on. A pointer's tool: it seats the cursor without lighting
+it, and no key works it (docs/ux-contracts/library-rooms.md clauses 10–13).
+In the desktop window the Studio kit's `letters` (`window/studio.rs`,
+2026-12-15) draws it on a line of 20 points: 27 targets side by side over
+the width it is given, 12 to 20 points each, raised under the pointer with
+the letter in the semibold.
+
+### Pager
+`◂ 3/15 ▸` (`< >` on the legacy console) ending line one of a page that
+turns and never scrolls: the album walls. The page and the pages are DIM.
+An arrow with a page that way is ACCENT, BRIGHT + BOLD under the pointer;
+at an end it is DIM and takes nothing. It is not drawn with nothing to
+page. No tooltip. In the desktop window (2026-12-15) the arrows are the
+back and the forward chevron in slots of 20 points, TEXT under the pointer,
+and the words have the room of the widest page, so an arrow never slides
+from under the hand pressing it as the ninth page turns to the tenth.
+
+### Card
+An album on a wall: its cover, its name, and a line under that, DIM. In
+cells the cover is 12 by 6 and the cards stand 2 columns and a row apart,
+the name BRIGHT + BOLD under the pointer. In the desktop window
+(2026-12-15) the cover is 96 points square with corners of 3, a hairline in
+the strong edge until there is a picture, the name 13 points on the 16
+under it and the other line 12.5 on the next, both cut with an ellipsis at
+the cover's width; the columns share the room's width. Under the pointer
+the card stands on a raised tile that reaches past it, its name in the
+semibold. The tile is paint: the card's own box takes the press. One press
+opens the album; a card has no verb, no right press and no tooltip
+(docs/ux-contracts/library-shell.md clause 37).
 
 ### List cursor
 **Selection is the KEYBOARD cursor, nothing more** — in every list of
@@ -601,9 +737,9 @@ playing row — and a list with none (the Settings rows, the sonic setup)
 picks up at the top on ↓ and at the bottom on ↑; the Auto DJ room picks
 up on Start / Stop on ↓ (Preview is the row above it) and on its last
 row on ↑. Typing
-into the bar's filter or the search box picks the cursor up too — the
-narrowing IS walking the list — so type, Enter, Enter opens the first
-match. **Esc stows it**, before Esc means anything else in the room
+into the bar's filter picks the cursor up too, and so does the Enter that
+asks a search — the narrowing IS walking the list — so type, Enter, Enter
+opens the first match. **Esc stows it**, before Esc means anything else in the room
 (Back, handing the queue's keys back); a row click stows it; a room
 opens with it stowed. (Logged exceptions, add-from-youtube: its room
 opens with the link field holding the keys — the 2026-11-03 log — and
@@ -611,14 +747,47 @@ Files' cursor is seated lit and held on the row an add made or the song
 Show in folder went to, clauses 34 and 42.) **The row verbs want the
 cursor up**: Enter, `a`, `N`, `P`, `d`, `<` `>`, `e`, `x` do nothing while
 it is stowed (`m` falls to the playing track), so no key ever acts on a
-row nobody can see.
+row that is not lit. Nor does a drill or a climb leave a held cursor off
+screen: in Files, back by `◂`, h or Backspace brings the row it came
+through into view, and Enter into a folder the held cursor, as the
+library rooms' Back does (2026-12-08; before, both kept the old scroll,
+and Enter, `a`, `N` or `P` could act on a row out of view), and as Enter
+into a genre does since 2026-12-15, which kept the genres' scroll, and
+Search's Enter and way back since 2026-12-17. Nor does the cursor rest on a
+row a room hides: in Search a class switched off hands it to the next that
+shows, and the walking keys, PageUp and PageDown among them now, go by the
+rows on screen (docs/ux-contracts/search-room.md clause 15). Opening
+Search's box stows the cursor, for the box takes its keys: nothing is lit
+that no key works. The wheel and the thumb move the list and not the
+cursor, so they can take a held row out of view, and the row verbs act on it
+there still; the next walking key moves the cursor and brings it into view.
 Keyboard-selected row: bg ACCENT fg ON-ACCENT; hover only brightens. The
 tips line, when it is on, names how to pick the cursor up while it is
 stowed and the row verbs only once it is up. `ListView { scroll, reveal,
 held }` carries all three across frames — `pick_up`, `stow`, and
 `shown(cursor)`, the row to paint: the list's cursor gated by `held`. The
 viewport's reveal keeps using the real cursor, so a click's drill still
-scrolls the new listing to its top.
+scrolls the new listing to its top. In the desktop window the kit's
+`ModelRows` (`window/studio.rs`) draws the cursor from the same
+`ListView::shown`, over the window the model keeps; it never scrolls by
+itself (Files' rows, 2026-12-08, the list rooms', 2026-12-15, and
+Search's, 2026-12-17). A face
+that takes its presses another way draws a row's look alone,
+`list_row_look` (2026-12-09): the keyboard's cursor the raised fill and
+the accent's ring, else the raised fill under the pointer — the track
+sheet's rows and the picker's names, and the kit's own list rows through
+it.
+
+**On a grid** (the album walls) the cursor is a card. ↓ goes to the next
+card and ↑ to the one before, over the rows' ends and held at the page's,
+so every card is in reach (2026-12-15, the owner's ruling: they went a row
+at a time, and left the cards inside a row out of it). ← → and PageUp
+PageDown turn the page, the cursor up on its first card: a page turn is its
+own feedback, so a stowed cursor's first one turns too. In cells the card's
+name and the line under it wear the selection's colours; in the desktop
+window the card's raised tile wears the accent's ring, under the pointer
+too. How many cards a page holds is one answer for the keys, the presses
+and the draw (`albums::grid`).
 
 ### Table
 ratatui's `Table`: header row fg DarkGray UPPERCASE over a single `─`
@@ -778,11 +947,44 @@ click would press: a modal's `Guard` over the screen is no control.
 The track-actions sheet keeps this law in every room since 2026-11-20
 (docs/ux-contracts/track-actions.md clause 9); before, the GUI blanked
 the pointer only under the Discover room's modals, the mood filter and
-the Keep a copy and Add YouTube windows.
+the Keep a copy and Add YouTube windows. Since 2026-12-09 every GUI
+modal that dims the window keeps it on every screen, in either face
+(docs/ux-contracts/library-shell.md clause 19): the screen beneath draws
+with no pointer, and the tooltips it registered are dropped
+(`Surface::drop_tips`) before the modals draw, so only a modal's own
+ripen.
+**A modal in the desktop window** lies on one scrim over the whole
+window, the strip and the bar included (`studio::SCRIM`, painted by the
+chrome's pass in `gui/chrome.rs`, 2026-12-09;
+docs/ux-contracts/library-shell.md clause 18), cut round the modal and
+what stacks on it: a layer over it, a list hung from its row, its own
+tooltip, the quit's gate. The scrim is paint alone: a press on it is
+the modal's to answer, as its catcher answers in cells. A layer over a
+modal lays no scrim of its own. A Dropdown, a list that hangs from a
+control, the chrome's popups and the quit's gate lay none: the window
+beneath them stays at rest. A page's modal (Admin, the MP3 tab, the
+wizard) keeps the page's `Dialog`, its scrim over its room alone.
+**The track sheet and its layers** stand in the Studio kit's window on
+the chrome (`studio::Window`, 2026-12-09;
+docs/ux-contracts/library-shell.md clauses 20–25): centred on the whole
+window with 16 points kept on every side, or held under a row
+(`Window::held`), its edges on whole pixels. `lay` lays its catcher over
+the whole window first, which reports a press off the window for the
+modal to answer, with the hand where that closes it; then its frame,
+which takes a press and does nothing, with no hand; then its ground
+(`window_ground`: the lifted shadow, the panel's fill and a hairline in
+the strong edge, which the pages' modal window draws too). `close` is its
+cross on the title's row and `window_title` its title. Its controls
+sense through the face's `Gate`, and their presses act after the draw. A
+window that opens under a still pointer lights what comes up under it
+with no move of the hand: egui's first pass of a new area only sizes it,
+so the face owes the next pass at once (`sized_unseen`).
 Dismissable pickers (path entry, the server browser) carry a `[X]`
 close on the title row, right edge: DIM, hover BRIGHT + BOLD —
 dismissal is neutral; red stays reserved for the destructive row
-remove. Its tooltip names the keyboard path ("Close — Esc"). Warning
+remove. Its tooltip names the keyboard path ("Close — Esc"); the GUI's
+names it only while key hints are on (`tip_keyed`), as every GUI
+tooltip's key tail. Warning
 gates (the public-mode modal) get NO `[X]` — they force an explicit
 choice. A gate may name its safe choice for what it keeps rather than
 "Cancel" (the MP3 Player page's "◂ Keep v0.8.0"); it is still first and
@@ -800,8 +1002,11 @@ and first clears the room's whole width on its own rows — **the band**:
 and then cleared — so nothing of the room shows beside it, while the
 rows above and below stay drawn. Not a scrim and not a dim: the kit's
 own `Clear`, wider (Keep a copy and Copies, clauses 106 and 117; a
-narrower room's modal centres over the frame as before). Its bottom
-never covers the player bar; it rises toward row 1 only when it must.
+narrower room's modal centres over the frame as before), though in the
+desktop window the scrim dims the band's blank ground with the window
+round it, the frame alone bright (`Surface::overlay_banded`,
+2026-12-09). Its bottom never covers the player bar; it rises toward
+row 1 only when it must.
 A modal whose height varies (the suggestion list) anchors as if always
 at full height: title and input hold one spot, the list grows DOWNWARD.
 **Keyboard stops** in a modal of radios, checkboxes and 1-row buttons

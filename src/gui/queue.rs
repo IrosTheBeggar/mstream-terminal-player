@@ -33,6 +33,16 @@ use crate::kit::{dim, scroll_list, table_view};
 use super::cover::{Pace, Slot};
 use super::{Act, Gui, List, bar, bright_bold, put, sel, text_button};
 
+/// The panel drawn by egui in the GUI's own window, a part of the Library's
+/// frame (src/gui/middle.rs).
+#[cfg(feature = "window")]
+pub(super) mod egui_view;
+
+/// The empty panel drawn by egui there: what it says, and the armed DJ's
+/// openers.
+#[cfg(feature = "window")]
+mod empty;
+
 /// The cover's cells: 6x3 is square at the common 10x20 font — the
 /// now-playing card's cover, so the panel and the bar agree on a size.
 const COVER_W: u16 = 6;
@@ -43,12 +53,18 @@ const TEXT_X: u16 = COVER_W + 1;
 /// The panel's width from its left edge to the screen's; the separator
 /// stands two cells further left, and the rows begin under the title and
 /// its rule on rows 2 and 3.
-const PANEL_W: u16 = 32;
+pub(super) const PANEL_W: u16 = 32;
 pub(crate) const TOP: u16 = 4;
 
 /// How many covers past the view stay encoded, so a wheel back finds
 /// them warm.
 const SLACK: usize = 8;
+
+/// The least air between the head's `clear` and its count, in cells: one,
+/// where the title keeps two from `clear`, so that an album's head keeps
+/// its length — `12 tracks · 47:13` leaves one of the eighteen cells after
+/// English `clear`.
+const COUNT_GAP: u16 = 1;
 
 pub(crate) struct QueueUi {
     /// A slot per cover on view, keyed by the art's id, each forked from
@@ -94,45 +110,38 @@ pub(crate) fn row_at(gui: &Gui, y: u16) -> Option<usize> {
     // Only the rows on screen: a drag past the last drawn row lands nowhere,
     // not on a row nobody can see.
     let row = usize::from((y - TOP) / ROW_H);
-    if row >= rows_that_fit(gui.last_height, gui.footer()) {
+    if row >= fit(gui) {
         return None;
     }
     let index = gui.queue_view.scroll + row;
     (index < gui.app.queue.items.len()).then_some(index)
 }
 
-pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    let x = area.width - PANEL_W;
-    let footer = gui.footer();
-    for y in 2..bar::top(area, footer) {
-        put(frame, x - 2, y, "│", dim());
-    }
-    put(frame, x, 2, &t!("gui.queue.title"), dim());
-    put(frame, x, 3, &"─".repeat(31), dim());
-    let len = gui.app.queue.items.len();
-    if len > 0 {
-        // The header's clear (track-actions contract, clause 20): a small
-        // dim word, no confirmation.
-        let cx = x + t!("gui.queue.title").chars().count() as u16 + 2;
-        let w = text_button(frame, gui, cx, 2, &t!("gui.queue.clear"), false, Act::QueueClear);
-        gui.ui.tip(Rect { x: cx, y: 2, width: w, height: 1 }, t!("gui.queue.clear_tip").to_string());
-    }
-    if len == 0 {
-        put(frame, x, TOP, &t!("gui.queue.empty"), dim());
-        // While the DJ is armed, the ways to give it an opening song (auto-dj
-        // contract, clause 16).
-        super::dj::draw_empty_queue(frame, gui, x, TOP, 31);
-        return;
-    }
-    let total: f64 = gui.app.queue.items.iter().filter_map(|t| t.metadata.duration).sum();
-    let count = if len == 1 {
-        t!("gui.queue.one").to_string()
-    } else {
-        t!("gui.queue.many", n = len).to_string()
-    };
-    let head = if total > 0.0 { format!("{count} · {}", bar::fmt_time(total)) } else { count };
-    put(frame, area.width - 2 - head.chars().count() as u16, 2, &head, dim());
+/// The panel's window this frame, whichever face draws it: its first item,
+/// how many show, and the keyboard's cursor, shown only while the panel has
+/// the keys and the keyboard holds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub first: usize,
+    pub visible: usize,
+    pub selected: Option<usize>,
+}
 
+/// How many items fit in the last drawn frame ([`rows_that_fit`]).
+pub(crate) fn fit(gui: &Gui) -> usize {
+    rows_that_fit(gui.last_height, gui.footer())
+}
+
+/// The panel's step for this frame, `fit` items fitting, whichever face
+/// draws it: the playing row revealed when the playing TRACK changes and
+/// the cursor's when it moves, the scroll clamped and kept, the covers on
+/// view claimed. Once a frame, at the panel's place in the draw. None with
+/// an empty queue, which moves nothing.
+pub(crate) fn frame(gui: &mut Gui, fit: usize) -> Option<Window> {
+    let len = gui.app.queue.items.len();
+    if len == 0 {
+        return None;
+    }
     // The view: the playing row is revealed only when it CHANGES, so the
     // wheel roams freely in between (the kit's table contract).
     let current = gui.app.queue.current;
@@ -151,7 +160,7 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         .or_else(|| (selected != gui.last_qsel).then_some(selected).flatten());
     gui.last_playing = playing_now;
     gui.last_qsel = selected;
-    let (first, visible) = table_view(len, reveal, gui.queue_view.scroll, rows_that_fit(area.height, footer));
+    let (first, visible) = table_view(len, reveal, gui.queue_view.scroll, fit);
     gui.queue_view.scroll = first;
 
     // The covers these rows still owe the cache, claimed through the App's
@@ -160,7 +169,64 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     // must not evict (performance audit #91).
     let fetches = gui.app.claim_queue_art(first..first + visible);
     gui.pend(fetches);
+    Some(Window { first, visible, selected })
+}
 
+/// The cells' cover slots, let go while egui draws the panel: a slot holds
+/// the picture it last drew, and egui draws its covers in none of them.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub(crate) fn let_go_slots(gui: &mut Gui) {
+    gui.queue.slots.clear();
+}
+
+pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
+    let x = area.width - PANEL_W;
+    let footer = gui.footer();
+    for y in 2..bar::top(area, footer) {
+        put(frame, x - 2, y, "│", dim());
+    }
+    put(frame, x, 2, &t!("gui.queue.title"), dim());
+    put(frame, x, 3, &"─".repeat(31), dim());
+    let len = gui.app.queue.items.len();
+    if len == 0 {
+        put(frame, x, TOP, &t!("gui.queue.empty"), dim());
+        // While the DJ is armed, the ways to give it an opening song (auto-dj
+        // contract, clause 16).
+        super::dj::draw_empty_queue(frame, gui, x, TOP, 31);
+        return;
+    }
+    // The head is measured in cells, as the buffer spends them: counted in
+    // letters, `clear` began a cell inside a title of wide ones (キュー),
+    // where its first letter was never drawn, and a count with one in it
+    // (`12 曲`) ended a cell past the rows' lengths.
+    let cells = |text: &str| crate::kit::width(text) as u16;
+    // The header's clear (track-actions contract, clause 20): a small dim
+    // word two cells after the title, no confirmation.
+    let cx = x + cells(&t!("gui.queue.title")) + 2;
+    let w = text_button(frame, gui, cx, 2, &t!("gui.queue.clear"), false, Act::QueueClear);
+    gui.ui.tip(Rect { x: cx, y: 2, width: w, height: 1 }, t!("gui.queue.clear_tip").to_string());
+    let total: f64 = gui.app.queue.items.iter().filter_map(|t| t.metadata.duration).sum();
+    let count = if len == 1 {
+        t!("gui.queue.one").to_string()
+    } else {
+        t!("gui.queue.many", n = len).to_string()
+    };
+    // The count ends where the rows' lengths do and keeps COUNT_GAP from
+    // `clear` (multi-server contract, clause 34): where it would come
+    // nearer it loses the length, and where it still would it is left out
+    // whole. Placed at the edge alone, it ran into `clear` past a hundred
+    // minutes and was written over it in a long language.
+    let timed = (total > 0.0).then(|| format!("{count} · {}", bar::fmt_time(total)));
+    let right = area.width - 2;
+    let room = right.saturating_sub(cx + w + COUNT_GAP);
+    if let Some(head) = timed.into_iter().chain([count]).find(|head| cells(head) <= room) {
+        put(frame, right - cells(&head), 2, &head, dim());
+    }
+
+    let current = gui.app.queue.current;
+    let Some(Window { first, visible, selected }) = self::frame(gui, rows_that_fit(area.height, footer)) else {
+        return;
+    };
 
     // Split borrows: the rows are READ from the App while each slot's
     // caches are written — disjoint fields of the one Gui, the wall's
@@ -331,7 +397,7 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -352,7 +418,7 @@ mod tests {
     const TEXT: usize = 75;
     const BAR: u16 = 99;
 
-    fn queued(
+    pub(crate) fn queued(
         filepath: &str,
         title: &str,
         artist: Option<&str>,
@@ -377,7 +443,7 @@ mod tests {
     }
 
     /// A connected session on HOME with these rows queued.
-    fn gui_with(rows: Vec<Queued>) -> Gui {
+    pub(crate) fn gui_with(rows: Vec<Queued>) -> Gui {
         let mut gui = Gui::new(Config::default(), false, App::new(None, None, None));
         gui.app.connected = true;
         gui.app.session.server = HOME.into();
@@ -653,6 +719,116 @@ mod tests {
         assert_eq!(gui.queue_view.scroll, 3, "and the offset is written back clamped");
     }
 
+    /// The panel's step is one for either face: `frame` called on its own, as
+    /// a face other than the cells' calls it, leaves the panel where the
+    /// cells' draw leaves it. The playing row is revealed once, when the
+    /// TRACK changes and not when its index does; the cursor's row when it
+    /// moves, and only while the panel has the keys and the keyboard holds
+    /// it; in between the wheel's scroll is kept, clamped; each cover that
+    /// comes into view is asked for once. An empty queue has no window and
+    /// moves nothing. A face with a step of its own would yank the view from
+    /// the wheel, or leave covers unasked for and free to be let go.
+    #[test]
+    fn the_queue_window_is_the_cells_window() {
+        use crate::tui::app::Focus;
+        use super::Window;
+        let ten = || {
+            let row = |i: usize| queued(&format!("{i}.mp3"), &format!("Track {i:02}"), None, Some(&format!("c{i}.jpeg")), 100.0, HOME);
+            gui_with((0..10).map(row).collect())
+        };
+        // What happens; then the first of the seven rows on view, the
+        // cursor's row, and the covers asked for on the way.
+        type Step = (&'static str, fn(&mut Gui), usize, Option<usize>, std::ops::Range<usize>);
+        let steps: [Step; 13] = [
+            ("at rest", |_| {}, 0, None, 0..7),
+            ("nothing new", |_| {}, 0, None, 0..0),
+            ("a track starts below the view", |gui| gui.app.queue.current = Some(9), 3, None, 7..10),
+            ("the wheel leaves it", |gui| gui.queue_view.scroll = 0, 0, None, 0..0),
+            (
+                "a row above it goes: its index moves, not the music",
+                |gui| {
+                    gui.app.queue.items.remove(0);
+                    gui.app.queue.current = Some(8);
+                },
+                0,
+                None,
+                0..0,
+            ),
+            (
+                "the panel takes the keys, its cursor stowed",
+                |gui| {
+                    gui.app.focus = Focus::Queue;
+                    gui.app.queue.state.select(Some(8));
+                },
+                0,
+                None,
+                0..0,
+            ),
+            ("the keyboard picks the cursor up", |gui| gui.queue_view.held = true, 2, Some(8), 0..0),
+            ("the wheel leaves it", |gui| gui.queue_view.scroll = 0, 0, Some(8), 0..0),
+            ("the cursor walks up a row", |gui| gui.app.queue.state.select(Some(7)), 1, Some(7), 0..0),
+            (
+                "the cursor walks as a track starts: the track's row is the one revealed",
+                |gui| {
+                    gui.app.queue.state.select(Some(8));
+                    gui.app.queue.current = Some(0);
+                },
+                0,
+                Some(8),
+                0..0,
+            ),
+            ("the wheel turns past the end", |gui| gui.queue_view.scroll = 99, 2, Some(8), 0..0),
+            ("the keys leave the panel", |gui| gui.app.focus = Focus::Browser, 2, None, 0..0),
+            ("the music stops", |gui| gui.app.queue.current = None, 2, None, 0..0),
+        ];
+        let (mut drawn, mut stepped) = (ten(), ten());
+        // What the shell keeps of the frame before the panel's place in it.
+        (stepped.last_width, stepped.last_height) = (100, 30);
+        assert_eq!(super::fit(&stepped), 7, "the rows the cells fit at 30");
+        let kept = |gui: &Gui| (gui.queue_view.scroll, gui.last_playing.clone(), gui.last_qsel, art_asks(gui));
+        for (what, step, first, selected, asked) in steps {
+            for gui in [&mut drawn, &mut stepped] {
+                gui.pending.clear();
+                step(gui);
+            }
+            let fit = super::fit(&stepped);
+            let window = super::frame(&mut stepped, fit).expect("rows queued");
+            assert_eq!(window, Window { first, visible: 7, selected }, "{what}");
+            let mut covers = art_asks(&stepped);
+            covers.sort();
+            let owed: Vec<(String, Option<String>)> = asked.map(|i| (format!("c{i}.jpeg"), None)).collect();
+            assert_eq!(covers, owed, "{what}: the covers asked for");
+
+            let buffer = draw(&mut drawn);
+            assert_eq!(kept(&stepped), kept(&drawn), "{what}: as the cells leave it");
+            let shown = lines(&buffer);
+            for k in 0..window.visible {
+                let (title, y) = (drawn.app.queue.items[first + k].title_or_file(), 4 + 3 * k);
+                assert_eq!(cells(&shown[y], TEXT, 8), title, "{what}: the cells' row {k}");
+                let lit = buffer[(TEXT as u16, y as u16)].bg == th().accent;
+                assert_eq!(lit, window.selected == Some(first + k), "{what}: the cells' cursor, row {k}");
+            }
+        }
+
+        // The queue ran out: no window, and nothing the panel keeps moves.
+        for gui in [&mut drawn, &mut stepped] {
+            gui.app.queue.items.clear();
+            gui.queue_view.scroll = 2;
+            (gui.last_playing, gui.last_qsel) = (Some("5.mp3".into()), Some(5));
+            gui.pending.clear();
+        }
+        let before = kept(&stepped);
+        assert_eq!(super::frame(&mut stepped, 7), None);
+        assert_eq!(kept(&stepped), before, "an empty queue moves nothing");
+        draw(&mut drawn);
+        assert_eq!(kept(&drawn), before, "nor do the cells");
+
+        // Fewer rows on a shorter frame, a row less under the tips line.
+        stepped.last_height = 24;
+        stepped.config.gui.key_hints = true;
+        assert_eq!(super::fit(&stepped), 4);
+    }
+
     #[test]
     fn the_scrollbar_stands_on_overflow_and_its_ends_and_track_answer() {
         let mut gui = ten_rows();
@@ -732,6 +908,21 @@ mod tests {
         assert!(gui.queue.slots.len() <= 5 + super::SLACK, "{} slots", gui.queue.slots.len());
     }
 
+    /// The cells' cover slots go whole once another face draws the panel,
+    /// their pictures with them, and the cells' next draw makes them again:
+    /// kept, they would hold every cover the cells last drew while nothing
+    /// draws in them.
+    #[test]
+    fn the_cover_slots_let_go_are_made_again_by_the_cells_next_draw() {
+        let mut gui = ten_covered_rows();
+        settle(&mut gui);
+        assert_eq!((gui.queue.slots.len(), gui.queue.encodes()), (7, 7));
+        super::let_go_slots(&mut gui);
+        assert!(gui.queue.slots.is_empty());
+        settle(&mut gui);
+        assert_eq!((gui.queue.slots.len(), gui.queue.encodes()), (7, 7), "seven new slots, an encode each");
+    }
+
     #[test]
     fn the_playing_rows_original_leaves_its_cover_in_the_panel_as_drawn() {
         // The panel shows the server's small copies; the track that starts
@@ -800,6 +991,115 @@ mod tests {
                 buffer[(X as u16, y)].symbol().contains('\u{10EEEE}'),
                 "row {row} wears the picture by reference"
             );
+        }
+    }
+
+    /// `n` rows that play `total` seconds between them, the first taking
+    /// what the others leave, so the sum is exact.
+    fn queue_of(n: usize, total: f64) -> Gui {
+        let each = (total / n as f64).floor();
+        let rows = (0..n).map(|i| {
+            let length = if i == 0 { total - each * (n - 1) as f64 } else { each };
+            queued(&format!("{i}.mp3"), &format!("Track {i}"), None, None, length, HOME)
+        });
+        gui_with(rows.collect())
+    }
+
+    /// The head's count keeps a cell from `clear` and gives way to it
+    /// (multi-server contract, clause 34): where it would come nearer it
+    /// loses its length, and where it still would it is left out whole.
+    /// Past a hundred minutes the head read `clear12 tracks · 138:49`.
+    #[test]
+    fn the_heads_count_keeps_a_cell_from_clear_and_gives_its_length_up_first() {
+        let _en = crate::setup::tests::in_locale("en");
+        // Rows, the seconds they play, and the head at the 100 x 30 floor
+        // from the panel's left edge to the count's last cell, column 97.
+        let heads = [
+            (1, 228.0, "QUEUE  clear    1 track · 3:48"),
+            // Eighteen cells after `clear`: the length stands, a cell to spare.
+            (12, 2329.0, "QUEUE  clear 12 tracks · 38:49"),
+            // A hundred minutes and more: a cell short, the length goes.
+            (12, 8329.0, "QUEUE  clear         12 tracks"),
+            // Many tracks: four figures leave no room for the length.
+            (1000, 500.0, "QUEUE  clear       1000 tracks"),
+        ];
+        for (n, total, head) in heads {
+            let rows = lines(&draw(&mut queue_of(n, total)));
+            assert_eq!(cells(&rows[2], X, 30), head, "{n} rows, {total} s");
+            assert_eq!(cells(&rows[2], X + 30, 1), " ", "{n} rows: the count ends with the rows' lengths");
+        }
+    }
+
+    /// A long title leaves the count little room: German's head keeps
+    /// eight cells for it past a cell of air, where a dozen tracks stand
+    /// without their length and a hundred not at all. Both were written
+    /// over `leeren`.
+    #[test]
+    fn under_a_long_title_the_count_gives_up_its_length_then_itself() {
+        let Some(_) = crate::setup::tests::in_own_process(&["de"]) else { return };
+        let heads = [
+            (1, 228.0, "WARTESCHLANGE  leeren  1 Titel"),
+            (12, 2329.0, "WARTESCHLANGE  leeren 12 Titel"),
+            (123, 8329.0, "WARTESCHLANGE  leeren         "),
+        ];
+        for (n, total, head) in heads {
+            let rows = lines(&draw(&mut queue_of(n, total)));
+            assert_eq!(cells(&rows[2], X, 31), format!("{head} "), "{n} rows, {total} s");
+        }
+    }
+
+    /// In every language the head is measured in cells: the title, `clear`
+    /// two cells after it, and the count ending on column 97 with the rows'
+    /// lengths, at least a cell after `clear` — with its length only where
+    /// that leaves room for it, and left out only where it leaves none for
+    /// the count alone. Counted in letters, `clear` began a cell inside
+    /// キュー, which hid its first letter, and touched 队列, and a count with
+    /// a wide letter ended a cell long.
+    #[test]
+    fn the_head_is_measured_in_cells_and_its_count_gives_way_in_every_language() {
+        use rust_i18n::t;
+        let codes = ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let width = |text: &str| crate::kit::width(text);
+        // Words as the buffer holds them: a wide letter in its first cell,
+        // its second blank.
+        let as_cells = |text: &str| -> String {
+            use unicode_segmentation::UnicodeSegmentation;
+            let blanks = |g: &str| " ".repeat(crate::kit::grapheme_cells(g).saturating_sub(1));
+            text.graphemes(true).map(|g| format!("{g}{}", blanks(g))).collect()
+        };
+        let (title, clear) = (t!("gui.queue.title").to_string(), t!("gui.queue.clear").to_string());
+        let at = X + width(&title) + 2;
+        let end = at + width(&clear);
+        for (n, total) in [(1, 228.0), (12, 2329.0), (12, 8329.0), (123, 8329.0), (1234, 500.0)] {
+            let buffer = draw(&mut queue_of(n, total));
+            let span = |x: usize, w: usize| (x..x + w).map(|x| buffer[(x as u16, 2)].symbol()).collect::<String>();
+            let what = format!("{code}, {n} rows, {total} s: {:?}", span(X, 32));
+            assert_eq!(span(X, width(&title)), as_cells(&title), "{what}: the title");
+            assert_eq!(span(at - 2, 2), "  ", "{what}: two cells after the title");
+            assert_eq!(span(at, width(&clear)), as_cells(&clear), "{what}: `clear`");
+
+            let count = if n == 1 { t!("gui.queue.one").to_string() } else { t!("gui.queue.many", n = n).to_string() };
+            let timed = format!("{count} · {}", super::bar::fmt_time(total));
+            // From `clear`'s end to the count's last cell, and the cell past it.
+            let room = 98 - end;
+            let after = span(end, room);
+            assert_eq!(span(98, 1), " ", "{what}: nothing past the rows' lengths");
+            let shown = [&timed, &count].into_iter().find(|words| after.ends_with(&as_cells(words)));
+            match shown {
+                Some(words) => {
+                    let gap = room - width(words);
+                    assert!(gap >= 1, "{what}: a cell at least between `clear` and the count");
+                    assert_eq!(after, format!("{}{}", " ".repeat(gap), as_cells(words)), "{what}");
+                    if *words == count {
+                        assert!(width(&timed) >= room, "{what}: the length went with room for it");
+                    }
+                }
+                None => {
+                    assert_eq!(after.trim(), "", "{what}: no count, and nothing in its place");
+                    assert!(width(&count) >= room, "{what}: the count went with room for it");
+                }
+            }
         }
     }
 

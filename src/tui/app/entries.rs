@@ -42,10 +42,21 @@ pub(super) fn library_root_entries(peer: bool) -> Vec<Entry> {
 pub(crate) fn album_label(album: &Album) -> String {
     let name = album.name.as_deref().unwrap_or("(untitled album)");
     let year = album.year.map(|y| format!(" ({y})")).unwrap_or_default();
-    match album.artist.as_deref() {
+    // The name-less bucket's artist is the loader's word for whose it is,
+    // not the listing's (worker::load_library), so its row does not say it.
+    match album.artist.as_deref().filter(|_| album.name.as_deref().is_some_and(|n| !n.trim().is_empty())) {
         Some(artist) if !artist.is_empty() => format!("{artist} — {name}{year}"),
         _ => format!("{name}{year}"),
     }
+}
+
+/// Whether an album of the library's whole list answers to `needle`
+/// (lowercase), as the pane's row or the Albums wall's card: by its label, or
+/// by the credit its listing names, which the card says and the row does not
+/// (the owner's 2026-12-15 answer). One rule for both, since the wall counts
+/// and opens its albums by the pane's rows.
+pub(crate) fn album_matches(label: &str, credit: &crate::api::types::AlbumCredit, needle: &str) -> bool {
+    label.to_lowercase().contains(needle) || credit.words().is_some_and(|words| words.to_lowercase().contains(needle))
 }
 
 pub(super) fn genre_label(genre: &Genre) -> String {
@@ -55,10 +66,8 @@ pub(super) fn genre_label(genre: &Genre) -> String {
     }
 }
 
-/// Rows for a loaded library view. Every one of these sits below the mode
-/// menu, so they all get a ".." to climb back out.
 /// How many hits each class holds, in menu order.
-pub(super) fn search_counts(results: &crate::api::types::SearchResults) -> [usize; 5] {
+pub(crate) fn search_counts(results: &crate::api::types::SearchResults) -> [usize; 5] {
     [
         results.artists.len(),
         results.albums.len(),
@@ -142,6 +151,8 @@ impl App {
     }
 }
 
+/// Rows for a loaded library view. Every one of these sits below the mode
+/// menu, so they all get a ".." to climb back out.
 pub(super) fn entries_from_library(data: LibraryData) -> Vec<Entry> {
     let mut entries = vec![Entry::Parent];
     match data {

@@ -183,7 +183,9 @@ The nav's rule `│` still starts on row 2. With six tools the rise
 is 4 at 100×24 with hints on, 3 at 100×24 off and 100×25 on, 2 at
 100×25 off and 100×26 on, 1 at 100×26 off and 100×27 on, and 0
 from 100×27 off. Rise 4 happens only there, only with all six
-tools; Settings stands alone on its row at every size.
+tools; Settings stands alone on its row at every size. In the
+desktop window egui draws the nav on these same rows, and it rises
+the same way (library-shell.md clause 7).
 
 1.1.5 **`R` opens it** wherever the Library screen takes keys. While the
 room is up, `R` and a click on its row are New seeds (§1.4.5), as
@@ -820,7 +822,8 @@ clip.
 8. A remote play under server audio.
 
 **What does not end it:** the lead sheet opening or closing (row 6
-stays visible above the sheet at every size; S14); a tab change or
+stays visible above the sheet at every size; S14; in the desktop window
+the sheet is held under it, §1.9.2); a tab change or
 New seeds (the clip plays out, and a chain ends after it); the
 queue panel opening (the band reflows); an attribution click (the
 GUI stays drawn).
@@ -876,6 +879,26 @@ with four rows, centred on the whole frame — x 17–82 and y 9–20 at
 cells cleared to the ground, and `[X]` dim at x 79–81 on the first
 inner row. The room beneath is inert and drawn without the pointer
 (D24).
+
+*In the desktop window* (2026-12-09) the sheet is the kit's window drawn
+by egui (library-shell.md clauses 20–22), held 4 points under the band's
+row, always, whether the band or the verbs line stands on it, so it
+never moves as a clip starts or ends; its foot stays 16 points clear of
+the window's. It lies over the whole window's scrim, but the band's row
+stays bright while the band stands, and inert: no window's frame or
+shadow lies on it, and a press there closes the sheet, as a press
+anywhere off it does. Where the sheet's rows do not all fit, at the
+floor, they show round the keyboard's cursor. A track's sheet from the
+bar's card, the picker and Song Info stand held under the row the same
+way. The 4 points between the row and each held window, where it spans
+the row, are the ground as the scrim leaves it, the window's shadow on
+them, so the room's column heads, which the window cuts beneath, show
+no cut letters under the band; beside the row, where the window reaches
+over the open queue, nothing is laid, and the queue's items show down
+to the window's top (2026-12-10). The sheet's head and badge
+row are §1.9.3's in the window's look: no cover and no stars, "from
+{peer label}", then the ok LED and `online` while the peer answers, a
+long label cut with an ellipsis so they still stand.
 
 1.9.3 **The head** has no cover: the title BOLD at x 19, inner row 1; the
 byline `Artist · Album` dim (either half may be missing); the
@@ -1136,7 +1159,7 @@ glyphs live in code, beside the words (docs/ui-kit.md, Glyphs).
 
 | Record (plan · web · phone) | Here |
 |---|---|
-| Web: the sidenav row under Discover; phone: the LISTEN card after Discover | `NavId::PeerRecs`, `NAV[16]`, TOOLS row 18 under Discover; `R`; `peer_recs::gate` in `nav_shown`; the fourth rise in `draw_nav` (§1.1.4) |
+| Web: the sidenav row under Discover; phone: the LISTEN card after Discover | `NavId::PeerRecs`, `NAV[16]`, TOOLS row 18 under Discover; `R`; `peer_recs::gate` in `nav::shown`; the fourth rise in `nav::lines` (§1.1.4) |
 | T1/T3 of the plan: `TastePart::Network` on Discover's `TasteRequest` | Its own body type, `NetworkTasteRequest` (`src/api/types/peer_recs.rs`), sent through the room's door: Discover's types, golden bodies and matches stay untouched, and a room failure never becomes `Event::Error` (which would clear Discover's waits) |
 | The web's and phone's per-call fetches | One door: `ApiCmd::PeerRecs { generation, cmd: PeerRecsCmd }` → `Event::PeerRecs { generation, event }`, with `Taste`, `Peers`, `Add`, `Gate`, `Preview`, `Lookup`, `Job`, `Start` and `Probe`, shaped once by `peer_recs()` in `src/api/peer_recs_door.rs` for the native and the browser worker |
 | The re-ping (web `m.js`, phone D8) | The door's `Probe`, answered `Probed { on }`; a failed ping is off (Discover's probe would turn it into `Event::Error`) |
@@ -1389,3 +1412,51 @@ after a failed ask, and the terminal keeps the new one (D15).
   in a different order; the stage's `noop-acquire` job is done by the
   first poll, so `downloading…` (L1) never shows there and the unit
   test covers that frame.
+
+### 2026-12-03 — The nav drawn by egui in the window
+
+§1.1's rows and its fourth step are the cells' own; the looks are
+library-shell.md's (clause 7). The translation notes name the nav's gates
+and rows by their new home, `nav::shown` and `nav::lines`. The band stays
+the cells': the owner's ruling 9 of 2026-12-01 (it stays bright under a
+lead's sheet) waits for the modals' egui layer.
+
+### 2026-12-09 — The lead's sheet drawn by egui, its band bright
+
+In the desktop window the lead's sheet is egui's (§1.9.2;
+track-actions.md clauses 23–31; library-shell.md clauses 18–22), and the
+whole window dims under it, so the 2026-12-03 entry's wait is over: the
+owner's ruling 9 of 2026-12-01 holds. While a clip's band stands on its
+row, the scrim spares the row under every modal in the room that leaves
+it standing, and no window's frame or shadow lies on it. Every window of
+the modal layer in the room (the lead's sheet, a track's sheet from the
+bar's card, the picker, Song Info) stands 4 points under that row, whether
+the band or the verbs line is on it, so nothing moves as a clip starts;
+the PeerRecs board's 108 is not followed. Where a window does not fit
+under it, its rows show round the cursor, and Song Info scrolls. The
+band itself stays the cells', and no window covers it; a press on its
+row while a sheet is up is the sheet's, and closes it. Left as it is:
+in a terminal at 100×24 with key hints off the cells' lead sheet can
+cover the band's row.
+
+### 2026-12-10 — The slot under the band's row, and the lists' tooltips
+
+The live tour of the Library's modal layer, before it was merged, saw
+the 4 points between the band's row and a held window show the tops of
+the room's column heads, which the window cuts beneath: dimmed, but a
+dashed rule right under the bright band, under the held windows at the
+opening size and at the floor, in German, Polish, Russian and Japanese
+as in English. The PeerRecs board draws the slot clean. Each held
+window now grounds the slot where it spans the band's row, in the ground
+as the scrim leaves it, before its shadow, which falls on it as on the
+dimmed ground beside; the band's row stays bright with nothing on it
+(§1.9.2). Beside the row nothing is laid: grounded across the whole
+window, the slot ran on over the open queue, where no band stands above,
+and cut a queue title standing over the row's foot mid-glyph, as the
+tour's second pass saw. The 4 points are D-S3-7's and stay.
+
+The window list, Discover's lent through `taste_bar` (§1.4.3), hung
+over a room whose tooltips still ripened; the tooltips the room
+registered beneath are dropped while it hangs now, as under a modal, so
+the window control's own no longer covers the list it opened
+(discovery-page.md clause 15, its entry of this day).

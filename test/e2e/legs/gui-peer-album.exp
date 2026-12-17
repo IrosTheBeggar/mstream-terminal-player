@@ -154,8 +154,8 @@ puts "@@PA:album-live@@"
 # Queued a second, running six; the room's poll sees it end.
 drain 12
 puts "@@PA:album-kept@@"
-# "✓ kept" stands in the word's cells, x 58–63 on row 2.
-click 59 3
+# "✓ kept" stands in the word's cells, x 65–70 on row 2.
+click 66 3
 expect {
     "choose" {}
     eof { puts "DIED-ON-STATE"; exit 22 }

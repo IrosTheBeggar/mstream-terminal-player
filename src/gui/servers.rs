@@ -28,6 +28,10 @@ use crate::tui::worker::{ApiCmd, Event};
 use crate::tui::app::Effect;
 
 use super::{Act, Gui, SettingsRoom, accent, bright_bold, put, sel};
+// The header's label moved to the strip with the rest of row 0; the
+// shell's tests still reach it here.
+#[cfg(test)]
+pub(super) use super::strip::header_label;
 
 /// The mark a password field draws for each character of its value, and of
 /// an input method's composition in it.
@@ -1424,88 +1428,148 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
 
-/// The header's right corner: the server label (a dropdown trigger once a
-/// second server is saved) and the [+] that adds one.
-pub(crate) fn draw_header(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    let plus = Rect { x: area.width.saturating_sub(5), y: 0, width: 3, height: 1 };
-    let plus_hover = gui.ui.hovers(plus);
-    put(frame, plus.x, 0, "[+]", if plus_hover { bright_bold() } else { dim() });
-    gui.ui.click(plus, Act::SrvAdd);
-    gui.ui.tip(plus, t!("gui.srv.add").to_string());
-
-    // The label names the session's server whether or not it answered: a
-    // server that would not connect keeps its place here, and the picker
-    // with it, so there is always a way to another (contract clause 13).
-    if gui.app.session.server_id.is_empty() && gui.app.session.server.is_empty() {
-        return;
-    }
-    let server = gui.app.server_display();
-    // Shown only while more than one server can be picked: parked and
-    // missing peers do not count (contract clause 12).
-    let many = gui.config.servers.iter().filter(|e| config::selectable(e)).count() > 1;
-    let chevron = if legacy_conhost() { " v" } else { " ▾" };
-    let mark = if many { chevron } else { "" };
-    let strip_end = super::top_strip_end_with(&super::device::strip_mark(gui));
-    let Some((x, label)) = header_label(&server, mark, strip_end, plus.x) else { return };
-    let width = crate::kit::width(&label) as u16;
-    let rect = Rect { x, y: 0, width, height: 1 };
-    let hover = many && gui.ui.hovers(rect);
-    put(frame, x, 0, &label, if hover { bright_bold() } else { dim() });
-    if many {
-        // No dwell tooltip here: it matured right where the dropdown
-        // opens and sat on top of the first rows.
-        gui.ui.click(rect, Act::SrvMenu);
-    }
+/// What a room says while no session is up, for either face to draw: the
+/// cells' [`draw_disconnected`] draws it, and the browse rooms' egui face in
+/// points (src/gui/browse/egui_view.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Disconnected {
+    /// A connect is out: "reaching…" (`busy.reaching`), in the accent.
+    Reaching,
+    /// A server is named and does not answer: the line naming it
+    /// (`gui.srv.offline`) in the gold, led by "! " as every gold line is,
+    /// the hint under it, dim, and Try again (`gui.srv.retry`,
+    /// `Act::SrvRetry`).
+    Offline { line: String, hint: String },
+    /// None is named: the line saying so (`gui.no_server`), dim, and Add a
+    /// server (`gui.srv.add`, `Act::SrvAdd`), the way in.
+    NoServer { line: String },
 }
 
-/// Where the header's server label stands, and what it says: right-aligned
-/// a blank cell short of `[+]` at `plus`, and starting at least a blank cell
-/// past the top bar's strip, which ends at `strip_end` — the label must
-/// never cover the strip, whose clicks it would take (mp3-player-screen
-/// contract, clause 16). A name longer than the room between is cut short
-/// with the kit's mark, the menu `mark` kept after it. Cells, not
-/// characters. None when not even two cells of the name fit.
-pub(super) fn header_label(
-    server: &str,
-    mark: &str,
-    strip_end: u16,
-    plus: u16,
-) -> Option<(u16, String)> {
-    let room = plus.saturating_sub(1).saturating_sub(strip_end + 1) as usize;
-    let fits = room.saturating_sub(crate::kit::width(mark));
-    if fits < 2 {
-        return None;
-    }
-    let label = format!("{}{mark}", super::bar::clip(server, fits));
-    let width = crate::kit::width(&label) as u16;
-    Some((plus.saturating_sub(width + 1), label))
-}
-
-/// What a room shows while no session is up, `gap` rows under `content`'s
-/// top: "reaching…" while a connect is out; the server that would not
-/// answer, in words, with a way to try again — the selection stands and the
-/// header keeps the picker (contract clause 13); or, with no server at all,
-/// the way in. The queue's transport keeps working throughout (clause 11):
-/// its rows carry their own servers.
-pub(crate) fn draw_disconnected(frame: &mut Frame, gui: &mut Gui, content: Rect, gap: u16) {
-    let (x, y, width) = (content.x, content.y + gap, content.width as usize);
+/// What a room says while no session is up, in the locale's words: the
+/// connect that is out, the named server that would not answer, or none
+/// named at all.
+pub(crate) fn disconnected_view(gui: &Gui) -> Disconnected {
     if gui.app.connecting {
-        put(frame, x, y, &super::bar::clip(&t!("busy.reaching"), width), accent());
-        return;
+        return Disconnected::Reaching;
     }
     let named = !gui.app.session.server_id.is_empty() || !gui.app.session.server.is_empty();
-    let at = Rect { x, y: y + 3, width: content.width, height: 3 };
     if named {
         let server = gui.app.server_display();
-        let line = t!("gui.srv.offline", server = server).to_string();
-        put(frame, x, y, &super::bar::clip(&line, width), Style::default().fg(th().gold));
-        put(frame, x, y + 1, &super::bar::clip(&t!("gui.srv.offline_hint"), width), dim());
-        crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.retry"), true, Act::SrvRetry);
+        Disconnected::Offline {
+            // Every gold line leads with "! " (the 2026-12-01 ruling); it is
+            // put here, in the one view, so neither face adds its own.
+            line: format!("! {}", t!("gui.srv.offline", server = server)),
+            hint: t!("gui.srv.offline_hint").to_string(),
+        }
     } else {
-        put(frame, x, y, &super::bar::clip(&t!("gui.no_server"), width), dim());
-        // The way in, right where the absence is explained.
-        crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.add"), true, Act::SrvAdd);
+        Disconnected::NoServer { line: t!("gui.no_server").to_string() }
     }
+}
+
+/// What a room shows while no session is up ([`disconnected_view`]), `gap`
+/// rows under `content`'s top: "reaching…" while a connect is out; the
+/// server that would not answer, in words, with a way to try again — the
+/// selection stands and the header keeps the picker (contract clause 13);
+/// or, with no server at all, the way in. The queue's transport keeps
+/// working throughout (clause 11): its rows carry their own servers.
+pub(crate) fn draw_disconnected(frame: &mut Frame, gui: &mut Gui, content: Rect, gap: u16) {
+    let (x, y, width) = (content.x, content.y + gap, content.width as usize);
+    let at = Rect { x, y: y + 3, width: content.width, height: 3 };
+    match disconnected_view(gui) {
+        Disconnected::Reaching => {
+            put(frame, x, y, &super::bar::clip(&t!("busy.reaching"), width), accent());
+        }
+        Disconnected::Offline { line, hint } => {
+            put(frame, x, y, &super::bar::clip(&line, width), Style::default().fg(th().gold));
+            put(frame, x, y + 1, &super::bar::clip(&hint, width), dim());
+            crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.retry"), true, Act::SrvRetry);
+        }
+        Disconnected::NoServer { line } => {
+            put(frame, x, y, &super::bar::clip(&line, width), dim());
+            // The way in, right where the absence is explained.
+            crate::kit::tall_button(frame, &mut gui.ui, at, &t!("gui.srv.add"), true, Act::SrvAdd);
+        }
+    }
+}
+
+/// The server menu while it is open, for either face to draw: the servers
+/// that can be picked, grouped — a peer under the server it is reached
+/// through — then the add row.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MenuView {
+    pub rows: Vec<MenuRow>,
+    /// The add row's words; the cells set "+ " before them.
+    pub add: String,
+    /// The first row shown, which the wheel moves (`wheel_dropdown`).
+    pub scroll: usize,
+}
+
+/// A server's row: `Act::SrvSwitch(index)` on a press. `current` is the
+/// session's server, answering or not — the choice stands; `default` the
+/// one the player starts on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MenuRow {
+    pub index: usize,
+    /// A server's display name, or a peer's own name.
+    pub name: String,
+    pub peer: Option<MenuPeer>,
+    pub current: bool,
+    pub default: bool,
+}
+
+/// A peer's tail after its name: "direct" while its own tunnel is up
+/// (contract clause 27), then the server it is reached through.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MenuPeer {
+    pub direct: Option<String>,
+    pub via: String,
+}
+
+impl MenuRow {
+    /// The row's words as the cells set them: a peer's behind `branch`,
+    /// its "direct" mark first, so a clipped row still shows it.
+    fn label(&self, branch: &str) -> String {
+        match &self.peer {
+            Some(peer) => {
+                let direct = peer.direct.as_ref().map(|d| format!("{d} · ")).unwrap_or_default();
+                format!("{branch} {} · {direct}{}", self.name, peer.via)
+            }
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// The menu as the Gui stands, or None while it is closed. Only what can
+/// be picked (contract clause 12), in the room's order.
+pub(crate) fn menu_view(gui: &Gui) -> Option<MenuView> {
+    if !gui.servers.drop_open {
+        return None;
+    }
+    let rows = order(gui)
+        .into_iter()
+        .filter_map(|i| {
+            let s = gui.config.servers.get(i)?;
+            if !config::selectable(s) {
+                return None;
+            }
+            let current = config::same_server(&gui.app.session.server_id, &s.url);
+            let default = gui
+                .config
+                .default_server
+                .as_deref()
+                .is_some_and(|d| config::same_server(d, &s.url));
+            let (name, peer) = match &s.peer {
+                Some(peer) => {
+                    let direct = peer_is_direct(gui, &s.url).then(|| t!("gui.srv.direct").to_string());
+                    let via = t!("gui.srv.via", parent = parent_label(gui, &peer.parent)).to_string();
+                    (peer.name.clone(), Some(MenuPeer { direct, via }))
+                }
+                None => (config::display_name(s), None),
+            };
+            Some(MenuRow { index: i, name, peer, current, default })
+        })
+        .collect();
+    Some(MenuView { rows, add: t!("gui.srv.add").to_string(), scroll: gui.servers.drop_scroll })
 }
 
 /// The dropdown under the header label: every saved server, then the add
@@ -1513,49 +1577,13 @@ pub(crate) fn draw_disconnected(frame: &mut Frame, gui: &mut Gui, content: Rect,
 /// pointer — with a whole-screen guard underneath so a stray click only
 /// closes it.
 pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
-    if !gui.servers.drop_open {
-        return;
-    }
+    let Some(view) = menu_view(gui) else { return };
     gui.ui.click(area, Act::SrvCloseDrop);
 
-    // Grouped — a peer under the server it is reached through, with its
-    // "via" — and only what can be picked (contract clause 12).
     let branch = if legacy_conhost() { "+" } else { "└" };
-    let entries: Vec<(usize, String, bool, bool)> = order(gui)
-        .into_iter()
-        .filter_map(|i| {
-            let s = gui.config.servers.get(i)?;
-            if !config::selectable(s) {
-                return None;
-            }
-            // The session's server, answering or not — the choice stands.
-            let current = config::same_server(&gui.app.session.server_id, &s.url);
-            let default = gui
-                .config
-                .default_server
-                .as_deref()
-                .is_some_and(|d| config::same_server(d, &s.url));
-            let label = match &s.peer {
-                Some(peer) => {
-                    // Reached over a tunnel of its own (contract clause 27):
-                    // the mark comes first, so a clipped row still shows it.
-                    let direct = if peer_is_direct(gui, &s.url) {
-                        format!("{} · ", t!("gui.srv.direct"))
-                    } else {
-                        String::new()
-                    };
-                    format!(
-                        "{branch} {} · {direct}{}",
-                        peer.name,
-                        t!("gui.srv.via", parent = parent_label(gui, &peer.parent))
-                    )
-                }
-                None => config::display_name(s),
-            };
-            Some((i, label, current, default))
-        })
-        .collect();
-    let add_label = format!("+ {}", t!("gui.srv.add"));
+    let entries: Vec<(usize, String, bool, bool)> =
+        view.rows.iter().map(|row| (row.index, row.label(branch), row.current, row.default)).collect();
+    let add_label = format!("+ {}", view.add);
     let widest = entries
         .iter()
         .map(|(_, label, _, _)| label.chars().count() + 4)
@@ -2465,6 +2493,35 @@ mod tests {
         assert!(!rows[0].contains(&format!("attic.local:3000{chevron}")));
     }
 
+    /// The menu's view lists the rows its cells draw, in their order, the
+    /// session's server current, the default one marked, the add row's
+    /// words and the wheel's scroll; none while it is closed.
+    #[test]
+    fn the_menus_view_lists_the_rows_its_cells_draw() {
+        let _en = english();
+        let mut gui = two_server_gui();
+        gui.config.default_server = Some("http://office.local:3000".into());
+        assert_eq!(menu_view(&gui), None, "closed");
+        gui.act(Act::SrvMenu);
+        let view = menu_view(&gui).expect("open");
+        let rows = draw(&mut gui);
+        let names: Vec<&str> = view.rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        // The frame from row 1, its rows inside it.
+        for (row, shown) in view.rows.iter().zip(2..) {
+            assert!(rows[shown].contains(&row.name), "{:?} on its row:\n{}", row.name, rows.join("\n"));
+            let at = rows[shown].find(&row.name).unwrap();
+            let x = rows[shown][..at].chars().count() as u16;
+            assert_eq!(gui.ui.hit(ratatui::layout::Position { x, y: shown as u16 }), Some(Act::SrvSwitch(row.index)));
+            assert!(row.peer.is_none());
+        }
+        assert!(view.rows[0].current && !view.rows[1].current, "the session's server");
+        assert!(!view.rows[0].default && view.rows[1].default, "the default one");
+        assert_eq!(view.add, t!("gui.srv.add"));
+        assert!(rows[4].contains(&format!("+ {}", view.add)), "the add row last:\n{}", rows.join("\n"));
+        assert_eq!(view.scroll, 0);
+    }
+
     #[test]
     fn picking_a_dropdown_row_switches_through_the_apps_funnel() {
         let scratch = Scratch::new("gui-switch");
@@ -2568,7 +2625,10 @@ mod tests {
             rows[0].char_indices().position(|(i, _)| rows[0][i..].starts_with("office.local")).unwrap();
         assert_eq!(gui.ui.hit(Position { x: label_x as u16, y: 0 }), Some(Act::SrvMenu));
         let all = rows.join("\n");
-        assert!(all.contains("office.local:3000 is offline"), "the room names it:\n{all}");
+        assert!(
+            all.contains("! http://office.local:3000 is offline"),
+            "the room names it, after a gold line's \"! \":\n{all}"
+        );
         assert!(all.contains("Try again"), "and offers another go:\n{all}");
 
         // The transport is live: Next plays the queue's row from ITS server.
@@ -2592,6 +2652,88 @@ mod tests {
         )));
         assert_eq!(gui.servers.switching.as_deref(), Some("http://office.local:3000"));
         assert!(gui.note.as_ref().is_some_and(|(text, _)| text.contains("office.local")));
+    }
+
+    /// One view for both faces: what a room says while no session is up —
+    /// "reaching…"; a named server offline, led by the gold line's "! ",
+    /// its hint and Try again; no server and Add a server — is
+    /// `disconnected_view`'s, word for word, and every room that says it
+    /// draws that view in cells at its own gap under the room's top: the
+    /// line in its ink, the hint dim under it, the tall button three rows
+    /// down with its press. Guards the two faces wording a dead session
+    /// apart, and a face that leads the gold line with nothing.
+    #[test]
+    fn the_disconnected_words_are_one_view_for_both_faces() {
+        let _en = english();
+        use super::super::{
+            ALBUMS_NAV, ARTISTS_NAV, DISCOVER_NAV, FILES_NAV, GENRES_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV,
+            PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, SEARCH_NAV, SONIC_NAV, bar::clip,
+        };
+        use ratatui::layout::Position;
+        let reaching = || {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui.app.connecting = true;
+            gui
+        };
+        let offline = || {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui
+        };
+        let alone = || Gui::new(Config::default(), false, App::new(None, None, None));
+        assert_eq!(disconnected_view(&reaching()), Disconnected::Reaching);
+        let named = Disconnected::Offline {
+            line: "! http://attic.local:3000 is offline \u{2014} couldn't connect".into(),
+            hint: "Try again, or pick another server.".into(),
+        };
+        assert_eq!(disconnected_view(&offline()), named);
+        let none = "no server saved \u{2014} run mstream-player setup, or: mstream-player gui --server <address>";
+        assert_eq!(disconnected_view(&alone()), Disconnected::NoServer { line: none.into() });
+
+        // Each room that says it, and how many rows under the room's top.
+        let rooms = [
+            (FILES_NAV, 2), (ALBUMS_NAV, 0), (ARTISTS_NAV, 0), (GENRES_NAV, 0), (RECENT_NAV, 0), (RATED_NAV, 0),
+            (LAST_PLAYED_NAV, 0), (MOST_PLAYED_NAV, 0), (SEARCH_NAV, 0), (DISCOVER_NAV, 2), (PEER_RECS_NAV, 2),
+            (PLAYLISTS_NAV, 2), (SONIC_NAV, 2),
+        ];
+        let states: [fn() -> Gui; 3] = [reaching, offline, alone];
+        for make in states {
+            for (room, gap) in rooms {
+                let mut gui = make();
+                gui.active = room;
+                let view = disconnected_view(&gui);
+                let case = format!("room {room}, {view:?}");
+                let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                terminal.draw(|frame| super::super::render(frame, &mut gui)).unwrap();
+                let b = terminal.backend().buffer();
+                let content = gui.room_rect();
+                let (x, y, width) = (content.x, content.y + gap, usize::from(content.width));
+                let row = |y: u16| (x..content.right()).map(|x| b[(x, y)].symbol()).collect::<String>();
+                let (line, ink, hint, button) = match view {
+                    Disconnected::Reaching => (t!("busy.reaching").to_string(), th().accent, None, None),
+                    Disconnected::Offline { line, hint } => {
+                        (line, th().gold, Some(hint), Some((t!("gui.srv.retry"), Act::SrvRetry)))
+                    }
+                    Disconnected::NoServer { line } => (line, th().dim, None, Some((t!("gui.srv.add"), Act::SrvAdd))),
+                };
+                assert!(row(y).starts_with(&*clip(&line, width)), "{case}: {:?}", row(y));
+                assert_eq!(b[(x, y)].fg, ink, "{case}: the line's ink");
+                if let Some(hint) = hint {
+                    assert!(row(y + 1).starts_with(&*clip(&hint, width)), "{case}: {:?}", row(y + 1));
+                    assert_eq!(b[(x, y + 1)].fg, th().dim, "{case}: the hint's ink");
+                }
+                let label = row(y + 4);
+                match button {
+                    Some((words, act)) => {
+                        let at = label.find(&*words).unwrap_or_else(|| panic!("{case}: the button's words: {label:?}"));
+                        let bx = x + label[..at].chars().count() as u16;
+                        assert_eq!(gui.ui.hit(Position { x: bx, y: y + 4 }), Some(act), "{case}: the button's press");
+                    }
+                    None => assert!(label.trim().is_empty(), "{case}: no button while reaching: {label:?}"),
+                }
+            }
+        }
     }
 
     #[test]

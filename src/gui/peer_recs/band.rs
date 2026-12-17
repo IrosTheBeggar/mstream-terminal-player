@@ -187,6 +187,18 @@ pub(super) fn clip_cells(position: f64, duration: f64) -> u16 {
     (share * f64::from(BAR_W)).round() as u16
 }
 
+/// What the clip bar shows of the clip's place: its played cells, or the share in whole percent
+/// where the legacy console words it. The engine reports the place every tick, and the bar moves
+/// only when this does.
+pub(super) fn bar_shows(position: f64, duration: f64) -> u32 {
+    if legacy_conhost() { percent(position, duration) } else { u32::from(clip_cells(position, duration)) }
+}
+
+/// The share of the clip played in whole percent, as the legacy console's bar words it.
+fn percent(position: f64, duration: f64) -> u32 {
+    (played(position, duration) * 100.0).round() as u32
+}
+
 /// The share of the clip played, 0 to 1; over 30 s when the length is unknown.
 fn played(position: f64, duration: f64) -> f64 {
     let duration = if duration.is_finite() && duration > 0.0 { duration } else { CLIP_SECONDS };
@@ -288,7 +300,7 @@ pub(super) fn draw_band(
 /// console's fonts lack both, so it says the share in words, `NN%`, as Keep a copy's bar does.
 fn draw_clip_bar(frame: &mut Frame, x: u16, y: u16, position: f64, duration: f64) {
     if legacy_conhost() {
-        let pct = (played(position, duration) * 100.0).round() as u32;
+        let pct = percent(position, duration);
         put(frame, x, y, &format!("{pct}%"), Style::default());
         return;
     }

@@ -1444,6 +1444,15 @@ pub struct LinksState {
     pub status: LinksStatus,
 }
 
+impl LinksState {
+    /// The ask this state answers, by its seq: every ask and every Try
+    /// again takes a new one, so a face tells a retry's failure from the
+    /// failure before it.
+    pub(crate) fn seq(&self) -> u64 {
+        self.seq
+    }
+}
+
 /// A row of the Copies list (clause 117).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CopyRow {

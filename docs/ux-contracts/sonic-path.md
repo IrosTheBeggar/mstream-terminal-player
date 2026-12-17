@@ -65,7 +65,9 @@ that clears it and reopens the methods.
    this surface — see Out of scope.*
 4. **Browse library** — arms app-wide capture and drops the user into the
    normal library browser with a persistent banner ("Pick the start/end
-   song — tap a track anywhere in the library").
+   song — tap a track anywhere in the library"). In the desktop window egui
+   draws it over the Library's rooms on the row under the strip
+   (library-shell.md clause 8).
 
 ### Browse-to-pick capture
 
@@ -76,7 +78,11 @@ that clears it and reopens the methods.
 12. A landed pick fills the card and returns to this feature's screen;
     cancelling (Esc) disarms and also returns there — the record re-pushes
     its screen on cancel exactly as on capture. *(Corrected at
-    implementation: the extraction misread this as "stays put".)*
+    implementation: the extraction misread this as "stays put".)* While a
+    filter or a search is being typed, or a kept filter stands, Esc ends
+    that first, and the next Esc the pick; the banner's `[X]` ends the pick
+    at once, and whatever is being typed with it *(2026-12-17;
+    search-room.md clause 7)*.
 13. Re-entering the feature through navigation **disarms any stale
     capture** — a leftover armed pick must not swallow a later browse tap.
 
@@ -287,3 +293,13 @@ Gaps in the shared App that this contract adds (verify at implementation):
   that — 12 only at 100×24 with the footer on, where the block takes a
   fourth step and Files and Search rise into rows 1 and 2. Digit 9 and
   the gate are unchanged.
+- **2026-12-03 — The banner drawn by egui in the window** (clause 4;
+  library-shell.md clause 8). In every room of the Library it stands on the
+  row under the strip, where the cells' is a row lower, and the room under
+  it starts where it did. A pick goes from room to room, so its banner has
+  one row in all of them; on the cells' row it would meet the first line of
+  a room drawn by egui, which will reach 4 points into that row. Clause
+  34's *Save as playlist…* still reaches over the nav at 100 columns with
+  the queue open, and shows whole there. The owner's ruling 10 of
+  2026-12-01 (the three verbs on two rows) ends that when this room has its
+  egui face.

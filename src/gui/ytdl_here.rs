@@ -15,10 +15,12 @@
 //! library ]` past the folder itself — at the bottom right. It closes
 //! once the server starts the job; a refusal stays inside.
 //!
-//! The door is drawn by [`draw_line`], one hook in `draw_files_bar`, so
+//! The door is drawn by [`draw_line`], one hook in `files::draw_bar`, so
 //! the browse bar's own line one is untouched where the door is absent: at
-//! a library root, on a peer, under the gates (hidden, never greyed),
-//! while a window or the filter has the keys.
+//! a library root, on a peer, under the gates (hidden, never greyed). Of
+//! what takes the keys, the filter alone takes the door's line away; under
+//! a modal or a popup (this window among them) the line stands, its word
+//! at rest and taking no press.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event as TermEvent, KeyCode, KeyEvent, KeyModifiers};
@@ -126,16 +128,19 @@ fn folder_ok(gui: &Gui) -> bool {
         .is_some_and(|(library, rest)| !rest.is_empty() && gui.app.libraries.iter().any(|l| l == library))
 }
 
-/// The door works here: Files on an own-server folder below a library
-/// root, under Add from YouTube's gates, nothing over it and the filter
-/// not taking text (`y` types there).
+/// The door's word stands on line one: Files on an own-server folder below
+/// a library root, under Add from YouTube's gates, the filter not taking
+/// text (`y` types there). A modal, the server menu or the quit's gate
+/// over it leaves the word where it stood, at rest (Q-S2-6), so line one
+/// does not jump as they come and go.
+fn door_shown(gui: &Gui) -> bool {
+    in_files(gui) && ytdl::available(gui) && folder_ok(gui) && !(gui.app.filtering && gui.browse_room())
+}
+
+/// The door works here: its word stands ([`door_shown`]) with nothing over
+/// it — no modal, the quit's gate among them, and no server menu.
 pub(crate) fn door_live(gui: &Gui) -> bool {
-    in_files(gui)
-        && ytdl::available(gui)
-        && folder_ok(gui)
-        && !gui.modal_open()
-        && !gui.servers.drop_open
-        && !(gui.app.filtering && gui.browse_room())
+    door_shown(gui) && !gui.modal_open() && !gui.servers.drop_open
 }
 
 pub(super) fn window_up(gui: &Gui) -> bool {
@@ -351,11 +356,32 @@ fn seat(gui: &mut Gui, now: i64) -> bool {
 /// What the door's spot says: its own word, or the job this folder's
 /// window started, in one word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Spot {
+pub(crate) enum Spot {
     Door,
     Adding,
     Added,
     Failed,
+}
+
+/// The ink a spot's words wear: the accent for the door's word and a job
+/// under way, ok for a song that landed, gold for one that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpotTone {
+    Accent,
+    Ok,
+    Gold,
+}
+
+/// What the door's spot says, for either face to draw: its words (the "! "
+/// of a failure in them, the tick of an add not, each face drawing its own
+/// check), their ink, whether a tick leads them, and what a press on them
+/// does (the door's word and a failure only).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SpotWords {
+    pub words: String,
+    pub tone: SpotTone,
+    pub ticked: bool,
+    pub act: Option<Act>,
 }
 
 fn spot(gui: &Gui) -> Spot {
@@ -373,50 +399,70 @@ fn spot(gui: &Gui) -> Spot {
     }
 }
 
-/// The spot's word, its token, and what a click on it does: the door's
+/// The spot's words, their ink, and what a click on them does: the door's
 /// word opens the window, `! failed` the room, where its row is; the
 /// job's other words only say.
-fn spot_words(spot: Spot) -> (String, Style, Option<Act>) {
-    match spot {
-        Spot::Door => (t!("gui.ytdl.door").to_string(), accent(), Some(here(HereAct::Open))),
-        Spot::Adding => (t!("gui.ytdl.word.adding").to_string(), accent(), None),
-        Spot::Added => {
-            (format!("{} {}", keep::tick(), t!("gui.ytdl.word.added")), Style::default().fg(th().ok), None)
-        }
-        Spot::Failed => {
-            (format!("! {}", t!("gui.ytdl.word.failed")), Style::default().fg(th().gold), Some(yt(YtAct::List)))
-        }
-    }
+fn spot_words(spot: Spot) -> SpotWords {
+    let (words, tone, ticked, act) = match spot {
+        Spot::Door => (t!("gui.ytdl.door").to_string(), SpotTone::Accent, false, Some(here(HereAct::Open))),
+        Spot::Adding => (t!("gui.ytdl.word.adding").to_string(), SpotTone::Accent, false, None),
+        Spot::Added => (t!("gui.ytdl.word.added").to_string(), SpotTone::Ok, true, None),
+        Spot::Failed => (format!("! {}", t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List))),
+    };
+    SpotWords { words, tone, ticked, act }
+}
+
+/// The door's spot wherever its word stands ([`door_shown`]), for either
+/// face to draw on line one; its press only where the door works
+/// ([`door_live`]), so under a modal or a popup the word stands at rest
+/// and takes none. None where the door is absent.
+pub(crate) fn door_spot(gui: &Gui) -> Option<SpotWords> {
+    door_shown(gui).then(|| {
+        let words = spot_words(spot(gui));
+        SpotWords { act: words.act.filter(|_| door_live(gui)), ..words }
+    })
 }
 
 /// Line one of the Files bar with the door (F1, Row 2): back ◂, the crumb,
-/// the spot's word three cells after it, the count at the right. Short of
-/// room the count goes first, then the crumb clips from the left, then
-/// the word — `y` still works. False where the door is absent or gave
-/// way: the bar draws its own line one.
+/// the spot's word three cells after it ([`door_spot`]), the count at the
+/// right (none while the folder lists). Short of room the count goes
+/// first, then the crumb clips from the left, then the word — `y` still
+/// works. Under a modal or a popup the line stands as it was, its word at
+/// rest with no press. False where the door is absent or gave way: the bar
+/// draws its own line one.
 pub(super) fn draw_line(frame: &mut Frame, gui: &mut Gui, content: Rect) -> bool {
-    if !door_live(gui) {
+    let Some(SpotWords { words, tone, ticked, act }) = door_spot(gui) else {
         return false;
-    }
+    };
     let y = content.y;
-    let (word, style, act) = spot_words(spot(gui));
-    let count = super::bar_count(gui, super::discover::plural("gui.files.items", gui.app.files.counts().1 as u64));
-    let count_x = super::right_at(content, &count);
+    let word = if ticked { format!("{} {words}", keep::tick()) } else { words };
+    let style = match tone {
+        SpotTone::Accent => accent(),
+        SpotTone::Ok => Style::default().fg(th().ok),
+        SpotTone::Gold => Style::default().fg(th().gold),
+    };
+    // The count and where it starts; none while the folder lists.
+    let count = super::files::count(gui).map(|count| (super::right_at(content, &count), count));
     // The crumb starts past the back ◂ (a folder below a root has one).
     let x = content.x + 2;
     let crumb = format!("{} {} {}", t!("gui.nav.files"), super::forward_glyph(), gui.app.path);
     let word_w = width(&word) as u16;
     let after = x + width(&crumb) as u16 + SPOT_GAP;
-    let (shown, word_x) = if after + word_w + 2 <= count_x {
-        put(frame, count_x, y, &count, dim());
-        (crumb, after)
-    } else {
-        let word_x = after.min(super::right_at(content, &word));
-        let budget = usize::from(word_x.saturating_sub(x + SPOT_GAP));
-        if budget < CRUMB_FLOOR.min(width(&crumb)) {
-            return false;
+    let (shown, word_x) = match count {
+        Some((count_x, count)) if after + word_w + 2 <= count_x => {
+            put(frame, count_x, y, &count, dim());
+            (crumb, after)
         }
-        (super::clip_lead(&crumb, budget), word_x)
+        // The count gone, or none to give: the word ends one cell in at
+        // the latest, and the crumb gives way from its left.
+        _ => {
+            let word_x = after.min(super::right_at(content, &word));
+            let budget = usize::from(word_x.saturating_sub(x + SPOT_GAP));
+            if budget < CRUMB_FLOOR.min(width(&crumb)) {
+                return false;
+            }
+            (super::clip_lead(&crumb, budget), word_x)
+        }
     };
     super::draw_bar_back(frame, gui, content.x, y);
     put(frame, x, y, &shown, dim());
@@ -1211,6 +1257,182 @@ pub(crate) mod tests {
         assert!(rows[2].contains("add from YouTube"), "seen in the room: the door's word again\n{}", rows[2]);
     }
 
+    /// One view for both faces: wherever the door works, [`door_spot`] is
+    /// what the cells' line one draws — its words three cells after the
+    /// crumb, the tick before them where it says so, in its tone's ink, and
+    /// its press (or none) on each of their cells — through the door's own
+    /// word, `adding`, `✓ added` and `! failed`; the words carry a
+    /// failure's "! " but not an add's tick, which each face draws its own
+    /// way. Under a popup the spot stands with no press (Q-S2-6). Where the
+    /// door is absent (a library root, a peer, the filter taking text)
+    /// there is no spot, and line one is the bar's own. Guards the door
+    /// saying one thing in each face.
+    #[test]
+    fn the_door_spot_is_one_view_for_both_faces() {
+        let _en = english();
+        // The view, held to what the cells drew from it at 80 cells.
+        fn drawn_as_its_view(gui: &mut Gui) -> SpotWords {
+            let spot = door_spot(gui).expect("the door works here");
+            let b = buffer(gui, 100, 30);
+            let word = if spot.ticked { format!("{} {}", keep::tick(), spot.words) } else { spot.words.clone() };
+            let crumb = format!("{} {} {}", t!("gui.nav.files"), super::super::forward_glyph(), gui.app.path);
+            let (x, w) = (17 + 2 + width(&crumb) as u16 + SPOT_GAP, width(&word) as u16);
+            let cells: String = (x..x + w).map(|c| b[(c, 2)].symbol()).collect();
+            assert_eq!(cells, word, "the view's words where the cells put the word:\n{}", lines(&b)[2]);
+            let ink = match spot.tone {
+                SpotTone::Accent => th().accent,
+                SpotTone::Ok => th().ok,
+                SpotTone::Gold => th().gold,
+            };
+            for c in x..x + w {
+                assert_eq!(b[(c, 2)].fg, ink, "{word:?} in its tone");
+                assert_eq!(gui.ui.hit(Position { x: c, y: 2 }), spot.act, "{word:?}'s press");
+            }
+            spot
+        }
+        let want = |words: String, tone, ticked, act| SpotWords { words, tone, ticked, act };
+
+        let mut gui = files_gui(1);
+        let door = want(t!("gui.ytdl.door").to_string(), SpotTone::Accent, false, Some(here(HereAct::Open)));
+        assert_eq!(drawn_as_its_view(&mut gui), door);
+        found_here(&mut gui, &[]);
+        key(&mut gui, KeyCode::Enter);
+        let mut reply = server("/Music/Daft Punk/", None);
+        serve(&mut gui, &mut reply);
+        let adding = want(t!("gui.ytdl.word.adding").to_string(), SpotTone::Accent, false, None);
+        assert_eq!(drawn_as_its_view(&mut gui), adding);
+        let mut reply = follow("/Music/Daft Punk/", Some("complete"), true);
+        serve(&mut gui, &mut reply);
+        land(&mut gui, listing(&[], &[("One_More_Time.mp3", 320.0)]));
+        let added = want(t!("gui.ytdl.word.added").to_string(), SpotTone::Ok, true, None);
+        assert_eq!(drawn_as_its_view(&mut gui), added);
+
+        let mut gui = files_gui(1);
+        found_here(&mut gui, &[]);
+        key(&mut gui, KeyCode::Enter);
+        let mut reply = server("/Music/Daft Punk/", Some("error"));
+        serve(&mut gui, &mut reply);
+        let failed = want(format!("! {}", t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List)));
+        assert_eq!(drawn_as_its_view(&mut gui), failed);
+        gui.servers.drop_open = true;
+        assert_eq!(door_spot(&gui), Some(SpotWords { act: None, ..failed }), "under the server menu: dead");
+
+        let absent = |gui: &mut Gui| {
+            assert_eq!(door_spot(gui), None);
+            let rows = lines(&buffer(gui, 100, 30));
+            assert!(!rows[2].contains(&*t!("gui.ytdl.door")), "the bar's own line one:\n{}", rows[2]);
+        };
+        let mut gui = files_gui(1);
+        gui.app.path = "Music".into();
+        absent(&mut gui);
+        let mut gui = files_gui(1);
+        gui.app.session.peer = Some(("Friend".into(), 7));
+        absent(&mut gui);
+        let mut gui = files_gui(1);
+        gui.act(Act::BarFilter);
+        absent(&mut gui);
+    }
+
+    /// The door's line stands still under a modal or a popup (Q-S2-6):
+    /// with the track sheet, the server menu, quick config or the quit's
+    /// gate up, line one is the door's as it was — at 47 cells the crumb
+    /// and the word where they stood and no count, which the door's line
+    /// gives up first — the word at rest under the pointer and answering
+    /// no press, and under the sheet and quick config, which hold the
+    /// keys, `y` opens nothing. With the filter taking text the door is
+    /// absent and the line is the bar's own, as before. Guards line one
+    /// jumping as a popup comes and goes: the count back and the crumb
+    /// moved.
+    #[test]
+    fn the_door_line_stands_still_under_a_modal_or_a_popup_in_either_face() {
+        let _en = english();
+        // Line one alone in the room's 47 columns, its presses registered
+        // afresh: the cells there, and whether it was the door's line.
+        let content = Rect { x: 17, y: 2, width: 47, height: 20 };
+        let line = |gui: &mut Gui| {
+            gui.ui.clear_registries();
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+            let drawn = std::cell::Cell::new(false);
+            terminal.draw(|frame| drawn.set(draw_line(frame, gui, content))).unwrap();
+            (terminal.backend().buffer().clone(), drawn.get())
+        };
+        let text = |b: &Buffer| (content.x..content.right()).map(|x| b[(x, 2)].symbol()).collect::<String>();
+
+        let mut gui = files_gui(1);
+        gui.queue_open = true;
+        let door = door_spot(&gui).expect("the door works");
+        let (b, drawn) = line(&mut gui);
+        let before = text(&b);
+        assert!(drawn && !before.contains("items"), "the door's line, its count given up: {before:?}");
+        let at = before.char_indices().position(|(i, _)| before[i..].starts_with(&door.words)).expect("the word");
+        let word = content.x + at as u16..content.x + (at + width(&door.words)) as u16;
+        assert_eq!(gui.ui.hit(Position { x: word.start, y: 2 }), door.act, "the word answers a press");
+
+        // Each over Files: how it comes up, how it goes, and whether it
+        // holds `y`. The server menu does not: any key closes it and goes
+        // on (its own law), so `y` then opens the door it no longer covers;
+        // under the quit's gate `y` is the gate's own yes.
+        type Over = (&'static str, fn(&mut Gui), fn(&mut Gui), bool);
+        let states: [Over; 4] = [
+            (
+                "the track sheet",
+                |gui: &mut Gui| {
+                    gui.act(Act::NowMore);
+                },
+                |gui: &mut Gui| gui.actions.sheet = None,
+                true,
+            ),
+            (
+                "the server menu",
+                |gui: &mut Gui| {
+                    gui.act(Act::SrvMenu);
+                },
+                |gui: &mut Gui| gui.servers.drop_open = false,
+                false,
+            ),
+            (
+                "quick config",
+                |gui: &mut Gui| {
+                    gui.act(Act::DjQuick(super::super::dj::QuickAct::Toggle));
+                },
+                |gui: &mut Gui| gui.dj.quick = None,
+                true,
+            ),
+            (
+                "the quit's gate",
+                |gui: &mut Gui| gui.device.quit_gate = true,
+                |gui: &mut Gui| gui.device.quit_gate = false,
+                false,
+            ),
+        ];
+        for (what, open, close, holds_y) in states {
+            open(&mut gui);
+            assert!(!door_live(&gui), "{what} is up over the door");
+            assert_eq!(door_spot(&gui), Some(SpotWords { act: None, ..door.clone() }), "{what}: the spot stands, dead");
+            pointer_at(&mut gui, word.start + 1, 2);
+            let (b, drawn) = line(&mut gui);
+            assert!(drawn, "{what}: still the door's line");
+            assert_eq!(text(&b), before, "{what}: the crumb and the word where they stood, no count");
+            for x in word.clone() {
+                let cell = &b[(x, 2)];
+                assert_eq!(cell.fg, th().accent, "{what}: the word at rest");
+                assert!(!cell.modifier.contains(ratatui::style::Modifier::BOLD), "{what}: unlit under the pointer");
+                assert_eq!(gui.ui.hit(Position { x, y: 2 }), None, "{what}: no press on the word");
+            }
+            if holds_y {
+                key(&mut gui, KeyCode::Char('y'));
+                assert!(!window_up(&gui), "{what}: y opens nothing");
+            }
+            close(&mut gui);
+            gui.ui.pointer = None;
+        }
+
+        // The filter taking text: no door, the bar's own line one.
+        gui.act(Act::BarFilter);
+        assert_eq!(door_spot(&gui), None);
+        assert!(!line(&mut gui).1, "the bar draws its own line one");
+    }
+
     // ── The window ─────────────────────────────────────────────────────────
 
     /// Dump the window's frames for a look (`cargo test dump_files_window -- --ignored --nocapture`).
@@ -1246,8 +1468,9 @@ pub(crate) mod tests {
 
     /// Empty: 76 wide, banded at x 19–94 from row 6; the link's card with
     /// the caret and the placeholder, where the song will save and as
-    /// what; the bar's word steps aside while it is up; the room beneath
-    /// inert. Typing goes to the field — `q` doesn't quit — and Esc closes.
+    /// what; the bar's word stands at rest while it is up, taking no press
+    /// (Q-S2-6); the room beneath inert. Typing goes to the field — `q`
+    /// doesn't quit — and Esc closes.
     #[test]
     fn the_window_opens_empty_with_the_field_holding_the_keys() {
         let _en = english();
@@ -1256,7 +1479,10 @@ pub(crate) mod tests {
         let b = assert_window(&mut gui, (100, 30), (19, 6), boards::F2, boards::F2_RUNS);
         let rows = lines(&b);
         assert!(rows[2].contains("◂ Files ▸ Music/Daft Punk") && rows[2].ends_with("5 items    "), "{}", rows[2]);
-        assert!(!rows[2].contains("add from YouTube"), "the word steps aside");
+        // The word stands where it stood, at rest and dead (Q-S2-6).
+        let word = at(&rows, "add from YouTube");
+        assert_eq!((word.x, word.y, b[(word.x, word.y)].fg), (45, 2, th().accent), "the word stands, at rest");
+        assert_eq!(door_spot(&gui).map(|spot| spot.act), Some(None), "and takes no press");
         // The band clears the room's width on the window's rows.
         for y in 6..=13 {
             for x in [17, 18, 95, 96] {

@@ -956,6 +956,11 @@ pub enum Event {
     /// `query` is the search these results answer — replies can pass each
     /// other now, and the box's contents name the one still wanted.
     SearchResults { query: String, results: Box<SearchResults>, generation: u64 },
+    /// The search for `query` came to nothing, and why. Never an
+    /// [`Event::Error`], which any pane's ask may be: the App has to know
+    /// that it is the search it is waiting for that failed. A 401 stays
+    /// [`Event::Unauthorized`].
+    SearchFailed { query: String, generation: u64, why: String },
     /// A cover, decoded and shrunk to terminal scale — or `None` with
     /// `settled` saying which kind of `None` it is: the server's word that
     /// there is no art (remembered), or a failure to ask (forgotten, so
@@ -1689,6 +1694,17 @@ pub(crate) fn track_info_event(filepath: String, result: Result<Track, ApiError>
     Event::TrackInfo { filepath, track: result.ok().map(Box::new) }
 }
 
+/// What a search's ask came to, as the App hears it. Put over the whole ask,
+/// so no way of failing is missed: a server that refused it or could not be
+/// reached, and no session to ask through, which is said before the search
+/// is even looked at.
+pub(crate) fn search_event(answered: Event, query: String, generation: u64) -> Event {
+    match answered {
+        Event::Error(why) => Event::SearchFailed { query, generation, why },
+        answered => answered,
+    }
+}
+
 pub(crate) fn playlist_names_event(result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>) -> Event {
     Event::PlaylistNames { names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
 }
@@ -1936,13 +1952,55 @@ fn client_for(reach: &crate::tui::app::Reach) -> Option<Arc<Client>> {
 /// the same as any other answer about somewhere the user no longer is.
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_read(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) {
-    thread::Builder::new()
-        .name("mstream-api-read".into())
-        .spawn(move || {
-            let event = answer(client.as_deref(), cmd);
-            let _ = events.send(event);
-        })
-        .ok();
+    thread::Builder::new().name("mstream-api-read".into()).spawn(read_job(client, events, cmd)).ok();
+}
+
+/// What a read's thread does. A search's job let go before it has answered,
+/// the thread refused or unwound, answers as failed ([`OwedSearch`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_job(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) -> impl FnOnce() + Send + 'static {
+    let owed = match &cmd {
+        ApiCmd::Search { query, generation } => {
+            Some(OwedSearch { events: events.clone(), query: query.clone(), generation: *generation, answered: false })
+        }
+        _ => None,
+    };
+    move || {
+        let event = answer(client.as_deref(), cmd);
+        if let Some(owed) = owed {
+            owed.answered();
+        }
+        let _ = events.send(event);
+    }
+}
+
+/// The answer a search is owed. The App waits for it however long it takes,
+/// and while it does, asking for the same words again asks nothing: a search
+/// whose answer was lost would be waited for until other words were typed.
+#[cfg(not(target_arch = "wasm32"))]
+struct OwedSearch {
+    events: Sender<Event>,
+    query: String,
+    generation: u64,
+    answered: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OwedSearch {
+    fn answered(mut self) {
+        self.answered = true;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for OwedSearch {
+    fn drop(&mut self) {
+        if !self.answered {
+            let why = "the search was lost before it was answered".to_string();
+            let lost = Event::SearchFailed { query: std::mem::take(&mut self.query), generation: self.generation, why };
+            let _ = self.events.send(lost);
+        }
+    }
 }
 
 /// How many small covers one server is asked for at once. The wall claims
@@ -2096,11 +2154,26 @@ fn spawn_art_runner(lane: Lane, events: Sender<Event>) {
     }
 }
 
-/// One read, answered. Failures map onto events here: only 401 means the
+/// One read, answered, and a search's under its own words whichever way it
+/// failed ([`search_event`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
+    let search = match &cmd {
+        ApiCmd::Search { query, generation } => Some((query.clone(), *generation)),
+        _ => None,
+    };
+    let answered = answer_read(client, cmd);
+    match search {
+        Some((query, generation)) => search_event(answered, query, generation),
+        None => answered,
+    }
+}
+
+/// The read itself. Failures map onto events here: only 401 means the
 /// session is no good; 403 is a permission or feature-flag answer that
 /// shouldn't bounce the user to a login form.
 #[cfg(not(target_arch = "wasm32"))]
-fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
+fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
     // Direct access is asked of the parent as the App reached it — never
     // through a peer client's rewrite, and not necessarily the session.
     if let ApiCmd::DirectAccess { parent, id, reach, refresh } = cmd {
@@ -2638,7 +2711,15 @@ pub(crate) async fn load_library(
         LibraryNode::Root => LibraryData::Artists(Vec::new()),
         LibraryNode::Artists(moods) => LibraryData::Artists(client.artists_async(*moods).await?),
         LibraryNode::Artist(artist) => {
-            LibraryData::Albums(client.artist_albums_async(artist).await?)
+            let mut albums = client.artist_albums_async(artist).await?;
+            // The name-less bucket is this artist's loose songs, and no
+            // mStream names him in its `artist`, one from before 6.28
+            // nowhere: opened by its empty name alone it is every artist's
+            // (library-rooms contract, clause 8).
+            for loose in albums.iter_mut().filter(|a| a.name.as_deref().is_none_or(|n| n.trim().is_empty())) {
+                loose.artist.get_or_insert_with(|| artist.clone());
+            }
+            LibraryData::Albums(albums)
         }
         LibraryNode::Albums(moods) => LibraryData::Albums(client.albums_async(*moods).await?),
         // By every selector its opener knew: the same body as the name
@@ -4760,6 +4841,93 @@ mod tests {
         assert!(matches!(ask(PeerRecsCmd::Peers { poll: 3 }), Event::Unauthorized), "a 401 is the session's");
     }
 
+    /// A search that fails names itself by every way out, the ask with no
+    /// session to go through among them: that one answers before the search
+    /// is looked at, and as an error like any other it left the App waiting
+    /// for good. Each is fed to the App that asked.
+    #[test]
+    fn a_search_that_fails_is_told_by_its_words_whichever_way_it_failed() {
+        use crate::api::tests::{canned_server_bodies, json_reply};
+        use crate::tui::app::{Action, App, Effect, MessageKind, SearchPhase};
+        let (port, _seen) = canned_server_bodies(vec![
+            json_reply("500 Internal Server Error", serde_json::json!({ "error": "boom" })),
+            json_reply("401 Unauthorized", serde_json::json!({ "error": "Authentication Error" })),
+            json_reply("200 OK", serde_json::json!({ "artists": [{ "name": "Moon Hooch", "album_art_file": null, "filepath": false }], "albums": [], "title": [], "files": [], "lyrics": [] })),
+        ]);
+        let c = Client::new(&format!("http://127.0.0.1:{port}")).unwrap().with_token(Some("tok".into()));
+        let asked = || {
+            let mut app = App::new(Some("http://host:3000".into()), Some("tok".into()), None);
+            app.connected = true;
+            app.handle_action(Action::StartSearch);
+            for c in "moon".chars() {
+                app.handle_action(Action::Input(c));
+            }
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.handle_action(Action::Submit)) else { panic!("one ask") };
+            (app, cmd)
+        };
+        for (client, said) in [(None, "not connected to a server"), (Some(&c), "boom")] {
+            let (mut app, cmd) = asked();
+            let answered = answer(client, cmd);
+            assert!(
+                matches!(&answered, Event::SearchFailed { query, generation, why } if query == "moon" && *generation == app.session_gen() && why.contains(said)),
+                "{answered:?}"
+            );
+            app.apply_event(answered);
+            assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false), "{said}");
+            assert!(app.message.as_ref().is_some_and(|m| m.kind == MessageKind::Error && m.text.contains(said)), "{:?}", app.message);
+        }
+        let (mut app, cmd) = asked();
+        let answered = answer(Some(&c), cmd);
+        assert!(matches!(answered, Event::Unauthorized), "a 401 is the session's: {answered:?}");
+        app.apply_event(answered);
+        assert_eq!(app.search_phase(), SearchPhase::Failed);
+        let (mut app, cmd) = asked();
+        app.apply_event(answer(Some(&c), cmd));
+        assert_eq!(app.search_phase(), SearchPhase::Landed);
+        // The browser build's worker puts the same shaper over its own two
+        // ways out, which no native test reaches.
+        let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 4);
+        assert!(matches!(shaped, Event::SearchFailed { generation: 4, .. }), "{shaped:?}");
+        assert!(matches!(search_event(Event::Unauthorized, "moon".into(), 4), Event::Unauthorized));
+    }
+
+    /// A search whose thread never runs, or dies on the way, fails like any
+    /// other: the job goes unrun, and that alone answers for it. Nothing did,
+    /// so the room said "searching…" for good, and Enter on the same words,
+    /// which are out already, asked nothing. One that answers does so once,
+    /// and a read that is no search owes nothing.
+    #[test]
+    fn a_search_whose_thread_is_lost_fails_and_can_be_asked_again() {
+        use crate::tui::app::{Action, App, Effect, SearchPhase};
+        let mut app = App::new(Some("http://host:3000".into()), Some("tok".into()), None);
+        app.connected = true;
+        let ask = |app: &mut App| {
+            app.handle_action(Action::StartSearch);
+            if app.query.is_empty() {
+                for c in "moon".chars() {
+                    app.handle_action(Action::Input(c));
+                }
+            }
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.handle_action(Action::Submit)) else { panic!("one ask") };
+            cmd
+        };
+        let (events, heard) = std::sync::mpsc::channel();
+        let cmd = ask(&mut app);
+        // What a spawn refused does with its closure, and a panic with the
+        // one it unwinds.
+        drop(read_job(None, events.clone(), cmd));
+        let lost = heard.try_recv().expect("an answer, though no thread ran");
+        assert!(matches!(&lost, Event::SearchFailed { query, .. } if query == "moon"), "{lost:?}");
+        app.apply_event(lost);
+        assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+        let again = ask(&mut app);
+        read_job(None, events.clone(), again)();
+        assert!(matches!(heard.try_recv(), Ok(Event::SearchFailed { why, .. }) if why == "not connected to a server"));
+        assert!(heard.try_recv().is_err(), "once");
+        drop(read_job(None, events, ApiCmd::Browse("music".into())));
+        assert!(heard.try_recv().is_err(), "a folder's is not a search's");
+    }
+
     #[test]
     fn the_panic_hook_stands_back_only_for_the_threads_that_catch() {
         assert!(panics_are_caught(Some(AUDIO_THREAD)));
@@ -5503,6 +5671,45 @@ mod tests {
         assert!(lane.next().is_none(), "nothing left: the runner that asked goes");
         assert_eq!(lane.running, 5);
         assert!(lane.push(None, small_cover("late.jpeg")), "and a new ask may start one again");
+    }
+
+    /// An artist's Singles card opens that artist's loose songs. mStream's
+    /// listing never says whose the bucket is in `artist`, in today's shape
+    /// nor in the one before the credits, and the songs of "no album" with no
+    /// artist beside it are the whole library's. The bucket's row keeps its
+    /// words, and an album with a name is left as it came.
+    #[test]
+    fn an_artists_name_less_bucket_is_asked_for_by_that_artist() {
+        use crate::api::tests::{canned_server_bodies, json_reply, seen_json};
+        use crate::tui::app::entries::album_label;
+        let today = serde_json::json!({ "albums": [
+            { "name": "Cassini", "year": 2019, "album_art_file": null, "album_artist": "Vela", "artists": ["Vela"], "compilation": false },
+            { "name": null, "year": null, "album_art_file": null, "album_artist": "Vela", "artists": ["Vela"], "compilation": false },
+        ] });
+        let before_the_credits = serde_json::json!({ "albums": [
+            { "name": "Cassini", "year": 2019, "album_art_file": null },
+            { "name": null, "year": null, "album_art_file": null },
+        ] });
+        for listing in [today, before_the_credits] {
+            let (port, seen) = canned_server_bodies(vec![
+                json_reply("200 OK", listing),
+                json_reply("200 OK", serde_json::json!([])),
+            ]);
+            let client = Client::new_with(&format!("http://127.0.0.1:{port}"), false).unwrap();
+            let LibraryData::Albums(albums) = crate::api::wait(load_library(&client, &LibraryNode::Artist("Vela".into()))).unwrap() else {
+                panic!("an artist's albums");
+            };
+            seen_json(&seen);
+            assert_eq!(albums[0].artist, None, "a named album is the listing's own");
+            assert_eq!((album_label(&albums[0]), album_label(&albums[1])), ("Cassini (2019)".into(), "(untitled album)".into()));
+            // The node either door of the card builds (gui::albums,
+            // entries_from_library).
+            let bucket = LibraryNode::album("", albums[1].artist.clone());
+            crate::api::wait(load_library(&client, &bucket)).unwrap();
+            let (line, body) = seen_json(&seen);
+            assert!(line.contains("album-songs"), "{line}");
+            assert_eq!(body, serde_json::json!({ "album": "", "artist": "Vela" }));
+        }
     }
 
     #[test]
