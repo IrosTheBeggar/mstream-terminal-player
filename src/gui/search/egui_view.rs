@@ -7,18 +7,19 @@
 //! The room has no line one and no line two (the Search board). From the top
 //! of its first row stand the query's field, the class chips and the line
 //! that says where the drill stands, as an album's page says it; under them
-//! the rows will. Where the pieces stand is here; the pen, the rows' geometry
-//! and that line's pieces are every browse room's
-//! (src/gui/browse/egui_view.rs), the field and the chips the kit's. What the
-//! room says is told once for both its faces (src/gui/search.rs).
+//! the rows on view, or what the room says with none: no search yet, one on
+//! its way, failed or with nothing found, or no session. Where the pieces
+//! stand is here; the pen, the rows and that line's pieces are every browse
+//! room's (src/gui/browse/egui_view.rs), the field and the chips the kit's.
+//! What the room says is told once for both its faces (src/gui/search.rs).
 
 use egui::{Id, Pos2, Rangef, Ui, pos2};
 use rust_i18n::t;
 
-use super::PlaceLine;
-use crate::gui::Act;
-use crate::gui::browse::egui_view::{BrowseCx, BrowseShown, Geom, IN, Pen, WayBack, album_line, aside, geom, runs_from};
+use super::{NoRows, PlaceLine};
+use crate::gui::browse::egui_view::{BrowseCx, BrowseShown, Geom, IN, Pen, Rows, WayBack, album_line, aside, geom, runs_from};
 use crate::gui::window::studio::{self, FieldStyle, Input, ToggleChips};
+use crate::gui::{Act, servers};
 use crate::tui::app::SEARCH_CLASSES;
 
 /// How many lines the room has its geometry keep for strips. None stands in
@@ -52,6 +53,21 @@ pub(crate) struct SearchView<'a> {
     /// How many steps in the drill stands, which tells one place's way back
     /// from the next's.
     pub depth: usize,
+    /// What stands under them.
+    pub body: Body<'a>,
+}
+
+/// What stands under the place line. Not the browse rooms' own: Search has
+/// empty lists they have not, a search that failed and one never asked.
+pub(crate) enum Body<'a> {
+    /// No session: what every room says then (`servers::disconnected_view`).
+    Disconnected(servers::Disconnected),
+    /// The rows on view, and what names the place they stand in from pass to
+    /// pass (`search::place`): a press on one goes by it.
+    Rows(Rows<'a>, u64),
+    /// No row to show, and what the room says of that, where it says anything
+    /// (`search::no_rows`).
+    Nothing(Option<NoRows>),
 }
 
 /// The query's field and the class chips.
@@ -80,7 +96,8 @@ pub(crate) fn box_start(at: &Geom) -> Pos2 {
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
 /// the ground the part was laid on (`chrome::part_ui`): the field, the chips
-/// and the place line while a session is up, else the room's name alone.
+/// and the place line while a session is up, else the room's name alone; and
+/// under them the rows on view, or what the room says with none.
 pub(crate) fn show(ui: &Ui, view: &SearchView, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, LINES), out: BrowseShown::default() };
     match &view.head {
@@ -92,6 +109,14 @@ pub(crate) fn show(ui: &Ui, view: &SearchView, cx: &BrowseCx) -> BrowseShown {
     }
     if let Some(place) = &view.place {
         self::place(&mut pen, place, view.depth);
+    }
+    match &view.body {
+        Body::Disconnected(state) => pen.disconnected(state),
+        Body::Rows(rows, place) => pen.rows(rows, place),
+        Body::Nothing(None) => {}
+        Body::Nothing(Some(NoRows::Waiting(words))) => pen.searching(words),
+        Body::Nothing(Some(NoRows::Failed(words))) => pen.failed(words),
+        Body::Nothing(Some(NoRows::Empty(words))) => pen.empty(words),
     }
     pen.out
 }
@@ -153,4 +178,4 @@ fn place(pen: &mut Pen, place: &PlaceLine, depth: usize) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

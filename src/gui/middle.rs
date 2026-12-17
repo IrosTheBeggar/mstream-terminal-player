@@ -469,7 +469,7 @@ pub(super) fn view(gui: &Gui) -> Option<egui_view::FrameView<'_>> {
             Room::Lists => egui_view::RoomView::Lists(library::view(gui, slot)),
             Room::Wall => egui_view::RoomView::Wall(albums::wall_view(gui, slot)),
             Room::Album => egui_view::RoomView::Album(albums::album_view(gui, slot)),
-            Room::Search => egui_view::RoomView::Search(search::view(gui)),
+            Room::Search => egui_view::RoomView::Search(search::view(gui, slot)),
         }),
         queue: mark.parts.queue.map(|_| queue::egui_view::QueueView {
             items: &gui.app.queue.items,

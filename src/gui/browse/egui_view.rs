@@ -1,8 +1,8 @@
 //! A browse room's face drawn by egui in the GUI's own window: what every
 //! browse room of the Library's frame draws alike (src/gui/middle.rs). Files
 //! draws by it, with a line one of its own (src/gui/files/egui_view.rs), and
-//! so do the list rooms (src/gui/library/egui_view.rs) and an album's page
-//! (src/gui/albums/egui_view.rs).
+//! so do the list rooms (src/gui/library/egui_view.rs), an album's page
+//! (src/gui/albums/egui_view.rs) and Search (src/gui/search/egui_view.rs).
 //!
 //! The look is the canvas's (Main's CONTROLS and ROWS patterns, the
 //! RoomHead, Rows, Density, Floor and Wide boards). The room stands in the
@@ -245,7 +245,6 @@ pub(crate) enum Places {
     After(usize),
     /// The entries at these places of the whole pane, in order: a list that
     /// hides some in its middle, as Search's menu hides a class switched off.
-    #[allow(dead_code)] // used from commit 14
     At(Vec<usize>),
 }
 
@@ -960,6 +959,14 @@ impl Pen<'_> {
     pub(crate) fn empty(&self, words: &str) {
         if let Some(line) = self.row_line(0) {
             self.words_on(line, words, self.cx.pal.dim);
+        }
+    }
+
+    /// A list that could not be had: the `words` for it in the gold, their
+    /// "! " before them, where [`Pen::empty`]'s stand.
+    pub(crate) fn failed(&self, words: &str) {
+        if let Some(line) = self.row_line(0) {
+            self.words_on(line, words, self.cx.pal.gold);
         }
     }
 

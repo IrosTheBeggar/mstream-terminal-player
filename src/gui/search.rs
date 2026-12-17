@@ -388,15 +388,20 @@ pub(super) fn holds_nothing(gui: &Gui) -> bool {
     !pane.entries.is_empty() && pane.counts().1 == 0
 }
 
-/// What Search's egui face draws from, read off the Gui after the cells drew:
-/// what their own draw reads. With no session, the room's name alone, however
-/// its drill was left.
+/// What Search's egui face draws from, read off the Gui after the cells drew,
+/// with what the room's slot laid out (`middle::room_slot`): what the cells'
+/// own draw reads. The rows are those shown, each of its own place in the
+/// pane, and the slot's window, like the cursor, goes by their places among
+/// them. With no session, the room's name alone and what a room says then,
+/// however its drill was left.
 #[cfg(feature = "window")]
-pub(super) fn view(gui: &Gui) -> egui_view::SearchView<'_> {
-    use egui_view::{Head, SearchView};
+pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::SearchView<'a> {
+    use super::browse::egui_view::{Places, Rows};
+    use egui_view::{Body, Head, SearchView};
     let depth = gui.app.search.trail.len();
     if !gui.app.connected {
-        return SearchView { head: None, place: None, depth };
+        let body = Body::Disconnected(servers::disconnected_view(gui));
+        return SearchView { head: None, place: None, depth, body };
     }
     let head = Head {
         query: &gui.app.query,
@@ -407,7 +412,29 @@ pub(super) fn view(gui: &Gui) -> egui_view::SearchView<'_> {
         on: gui.classes_on,
         held: gui.chip_held.then_some(gui.chip),
     };
-    SearchView { head: Some(head), place: place_line(gui), depth }
+    let body = match slot.window {
+        None => Body::Nothing(no_rows(gui)),
+        Some((first, visible)) => {
+            let (rows, entries) = (shown(gui), &gui.app.search.entries);
+            let cursor = gui.search_view.shown(gui.app.search.state.selected());
+            let on_view: Vec<(usize, &Entry)> =
+                rows.iter().skip(first).take(visible).filter_map(|&at| entries.get(at).map(|entry| (at, entry))).collect();
+            let rows = Rows {
+                list: List::Search,
+                entries,
+                first,
+                visible,
+                cursor: cursor.and_then(|at| rows.iter().position(|row| *row == at)),
+                places: Places::At(rows),
+                playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+                verbs: gui.app.capture.is_none(),
+                words: Some(row_words(&gui.app, &on_view)),
+                nothing_matched: holds_nothing(gui),
+            };
+            Body::Rows(rows, place(&gui.app))
+        }
+    };
+    SearchView { head: Some(head), place: place_line(gui), depth, body }
 }
 
 // ── Acts and keys ───────────────────────────────────────────────────────────

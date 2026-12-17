@@ -1272,7 +1272,7 @@ pub(super) fn open(gui: &mut Gui, index: usize) {
 }
 
 /// The artist or the album being opened answers with `data`.
-fn land_drill(gui: &mut Gui, data: LibraryData) {
+pub(super) fn land_drill(gui: &mut Gui, data: LibraryData) {
     let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("nothing was opened") };
     let generation = gui.app.session_gen();
     gui.app.apply_event(Event::Library { generation, dest: Tab::Search, node, data });
@@ -1281,7 +1281,7 @@ fn land_drill(gui: &mut Gui, data: LibraryData) {
 /// One row of an artist's albums, as the server sends it: `artists` the main
 /// credits of every row the card stands for, its credit null where they
 /// disagree.
-fn album_row(name: &str, artists: &[&str], year: Option<i32>) -> Value {
+pub(super) fn album_row(name: &str, artists: &[&str], year: Option<i32>) -> Value {
     let credit = if let [only] = artists { Some(only) } else { None };
     json!({
         "name": name, "album_art_file": null, "year": year, "album_artist": credit, "artists": artists, "compilation": false,
@@ -1289,7 +1289,7 @@ fn album_row(name: &str, artists: &[&str], year: Option<i32>) -> Value {
     })
 }
 
-fn albums_of(rows: Value) -> LibraryData {
+pub(super) fn albums_of(rows: Value) -> LibraryData {
     LibraryData::Albums(serde_json::from_value(rows).expect("the server's shape"))
 }
 
@@ -1803,16 +1803,24 @@ fn right_of(gui: &mut Gui, place: u16) -> String {
 }
 
 /// `rows` said one under the other from the list's `first` row on, each its
-/// name and what stands back after it.
+/// name and what stands back after it, whichever of its faces draws the room.
 fn says(gui: &mut Gui, what: &str, first: u16, rows: &[(&str, &str)]) {
     for (place, (name, aside)) in rows.iter().enumerate() {
         let said = name_and_aside(gui, first + place as u16);
         assert_eq!(said, (name.to_string(), aside.to_string()), "{what}, row {place}");
     }
+    #[cfg(feature = "window")]
+    {
+        let drawn = super::egui_view::tests::rows_say(gui);
+        for (place, row) in rows.iter().enumerate() {
+            let said = &drawn[usize::from(first) + place];
+            assert_eq!((said.name.as_str(), said.aside.as_str()), *row, "{what}, row {place}, drawn by egui");
+        }
+    }
 }
 
 /// "moon" answered with `hits`, and nothing held.
-fn found(hits: Value) -> Gui {
+pub(super) fn found(hits: Value) -> Gui {
     let mut gui = stage();
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
@@ -1939,6 +1947,10 @@ fn an_album_opened_from_search_reads_as_its_own_page_does() {
             let aside: String = aside.split_whitespace().collect::<Vec<_>>().join(" ");
             assert_eq!((title.trim_start(), aside.as_str()), (*name, back.trim_start()), "{what}, row {place}");
         }
+        #[cfg(feature = "window")]
+        for ((place, (name, back)), said) in rows.iter().enumerate().zip(super::egui_view::tests::rows_say(gui)) {
+            assert_eq!((said.name.as_str(), said.aside.trim()), (*name, back.trim_start()), "{what}, row {place}, drawn by egui");
+        }
     };
 
     let mut gui = landed([2, 2, 3, 1, 1]);
@@ -2051,6 +2063,14 @@ fn the_class_menu_names_its_classes_as_their_chips_do() {
     let counts = [30, 2, 31, 1, 29];
     let mut gui = landed(counts);
     key(&mut gui, KeyCode::Esc);
+    #[cfg(feature = "window")]
+    {
+        let drawn = super::egui_view::tests::rows_say(&mut gui);
+        let said: Vec<(&str, &str, &str)> = drawn.iter().map(|row| (row.name.as_str(), row.aside.as_str(), row.right.as_str())).collect();
+        let names = SEARCH_CLASSES.map(class_label);
+        let wanted: Vec<(&str, &str, &str)> = names.iter().zip(["30+", "2", "31", "1", "29"]).map(|(name, count)| (name.as_str(), "", count)).collect();
+        assert_eq!(said, wanted, "{locale}, drawn by egui");
+    }
     for (i, class) in SEARCH_CLASSES.into_iter().enumerate() {
         let name = class_label(class);
         assert_eq!(name_and_aside(&mut gui, i as u16), (name.clone(), String::new()), "{locale}");

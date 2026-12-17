@@ -8,16 +8,19 @@ use egui::{FontId, Stroke};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Position;
 
-use super::super::tests::{LOCALES, Place, hits, key, land, landed, open, places, stage, type_search};
+use super::super::tests::{
+    LOCALES, Place, album_row, albums_of, found, hits, key, land, land_drill, landed, open, places, stage, type_search,
+};
 use super::*;
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{FRAME, draw_at};
 use crate::gui::middle::{self, Room, RoomSlot};
 use crate::gui::window::studio::{Pal, body, mono, strong};
-use crate::gui::{FILES_NAV, Gui, PLAYLISTS_NAV, SEARCH_NAV};
+use crate::gui::{FILES_NAV, Gui, List, PLAYLISTS_NAV, RowVerb, SEARCH_NAV};
 use crate::setup::tests::{in_locale, in_own_process};
-use crate::tui::app::{Capture, SearchPhase, SonicSide};
+use crate::tui::app::{Capture, SearchPhase, SonicSide, Tab};
+use crate::tui::worker::Event;
 
 /// A frame of `gui` at `w`×`h` with every face egui's, and what the room's
 /// slot laid out in it for Search.
@@ -508,7 +511,317 @@ fn the_place_line_gives_way_as_the_album_pages_does_in_every_language() {
             }
             let button = if worded { 24.0 + rig.width(&place.back, strong(13.0)) } else { 20.0 };
             assert!(shot.spot(&Act::SearchBack).is_some_and(|rect| near(rect.width(), button)), "{what}: {:?}", shot.spot(&Act::SearchBack));
-            feet_inside(&shot, 1.0, &[FIELD.y_range(), CHIPS, SAYS], &what);
+            let rows = (0..usize::from(rig.part.height)).map(row);
+            let bands: Vec<Rangef> = [FIELD.y_range(), CHIPS, SAYS].into_iter().chain(rows).collect();
+            feet_inside(&shot, 1.0, &bands, &what);
         }
+    }
+}
+
+// ── The rows, and the room with none ────────────────────────────────────────
+
+/// Row `k`'s line on view at 100×30: 20 points each from the Search board's
+/// 120.
+fn row(k: usize) -> Rangef {
+    let top = 120.0 + 20.0 * k as f32;
+    Rangef::new(top, top + 20.0)
+}
+
+fn row_box(k: usize) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(LEFT..=ROWS_END, row(k))
+}
+
+/// A point on row `k`'s name, clear of a song's verbs.
+fn on_row(k: usize) -> Pos2 {
+    pos2(LEFT + 60.0, row(k).center())
+}
+
+/// What a press on the row of the pane's entry `index` does.
+fn opens(index: usize) -> Act {
+    Act::PaneRow(List::Search, index, RowVerb::Open)
+}
+
+/// The rows a pass listed, each with what a press on it does.
+fn listed(shot: &Shot) -> Vec<(egui::Rect, Act)> {
+    shot.out.spots.iter().filter(|(_, act)| matches!(act, Act::PaneRow(_, _, RowVerb::Open))).cloned().collect()
+}
+
+/// What a row says: its name, what stands back beside it, and what is at its
+/// right.
+pub(in crate::gui::search) struct Says {
+    pub name: String,
+    pub aside: String,
+    pub right: String,
+}
+
+/// What egui says on each row on view of `gui`, read by its ink as the cells'
+/// is, in a room with the space for all of it. The room is left to the face
+/// that had it.
+pub(in crate::gui::search) fn rows_say(gui: &mut Gui) -> Vec<Says> {
+    let pal = Pal::now();
+    let forced = gui.chrome.forced;
+    let mut rig = Rig::sized(160, 50, true);
+    let view = room(gui);
+    let visible = if let Body::Rows(rows, _) = &view.body { rows.visible } else { 0 };
+    let shot = rig.pass(&view, Vec::new());
+    let right = rig.cells.rect(rig.part).max.x - 18.0;
+    let said = |k: usize| {
+        let mut said = Says { name: String::new(), aside: String::new(), right: String::new() };
+        for text in shot.line(row(k)) {
+            assert!(!text.cut, "room for all of it: {text:?}");
+            let part = match text.ink {
+                _ if near(text.rect.max.x, right) => &mut said.right,
+                ink if ink == pal.dim => &mut said.aside,
+                _ => &mut said.name,
+            };
+            part.push_str(&text.words);
+        }
+        said
+    };
+    let said = (0..visible).map(said).collect();
+    gui.chrome.forced = forced;
+    said
+}
+
+/// The class menu lists the classes whose chip is on, closed up, 20 points
+/// each from where the board has the first, each with what it found at its
+/// right; and everything that goes by a row goes by its own class: the dumps,
+/// the keyboard's ring, a press. A press opens the class it is on, whatever
+/// is hidden over it. Nothing about the chips stands on a row: no class is
+/// said twice. Guards the press on the second row that opened the class that
+/// was not there.
+#[test]
+fn the_menu_lists_the_classes_it_shows_and_a_press_opens_the_one_under_it() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut gui = at_the_menu([30, 2, 3, 1, 2]);
+    gui.act(Act::Chip(1));
+    let mut rig = Rig::new();
+    let shot = rig.rest(&room(&mut gui), AWAY);
+    let words = |shot: &Shot, k: usize| shot.line(row(k)).into_iter().map(|text| (text.words, text.ink)).collect::<Vec<_>>();
+    for (k, (name, count)) in [("Artists", "30+"), ("Titles", "3"), ("Files", "1"), ("Lyrics", "2")].into_iter().enumerate() {
+        assert_eq!(words(&shot, k), [(name.to_string(), pal.text), (count.to_string(), pal.dim)], "row {k}");
+        let line = shot.line(row(k));
+        assert!(near(line[0].rect.min.x, AFTER_BACK) && near(line[1].rect.max.x, ROWS_END - 8.0), "row {k}: {line:?}");
+    }
+    assert!(shot.line(row(4)).is_empty(), "no fifth");
+    let stands = |k: usize, at: usize| (row_box(k), opens(at));
+    assert_eq!(listed(&shot), [stands(0, 0), stands(1, 2), stands(2, 3), stands(3, 4)]);
+    assert!(thumbs(&shot, &pal).is_empty() && shot.outlined(Stroke::new(1.0, pal.accent)).is_empty(), "no thumb, and no ring with the cursor down");
+    assert_eq!(shot.text("38+ matches").ink, pal.dim, "the count of them all, the hidden class's too");
+
+    key(&mut gui, KeyCode::Down);
+    key(&mut gui, KeyCode::Down);
+    assert_eq!(gui.app.search.state.selected(), Some(2));
+    let view = room(&mut gui);
+    assert_eq!(rig.rest(&view, AWAY).outlined(Stroke::new(1.0, pal.accent)), [row_box(1)], "the cursor on the second row shown");
+    let at = on_row(1);
+    let presses = rig.press(&view, at).presses;
+    assert_eq!(presses, [(at, opens(2))]);
+    gui.act(opens(2));
+    let view = room(&mut gui);
+    assert!(rig.rest(&view, AWAY).line(SAYS).iter().any(|text| text.words == "Titles"), "inside Titles");
+}
+
+/// Far down a class each row on view is its own hit's: its words, the line of
+/// the song that matched, what a press and a right press on it do, and the
+/// keyboard's ring, under a thumb that stands for how far. The rows are the
+/// browse rooms' own: under the pointer a song offers its four verbs in its
+/// length's place, and while a pick is armed none. Guards words counted from
+/// the top of the list drawn on rows counted from the top of the view.
+#[test]
+fn far_down_a_class_each_row_is_its_own_hits() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut answer = hits([0, 0, 0, 0, 30]);
+    for i in 0..30 {
+        answer["lyrics"][i]["snippet"] = format!("moon {i}").into();
+    }
+    let mut gui = found(answer);
+    open(&mut gui, 0);
+    gui.app.search.state.select(Some(12));
+    gui.search_view.pick_up();
+    gui.search_view.reveal = false;
+    gui.search_view.scroll = 9;
+    let view = room(&mut gui);
+    let mut rig = Rig::new();
+    let shot = rig.rest(&view, AWAY);
+    assert_eq!(listed(&shot), (0..14).map(|k| (row_box(k), opens(9 + k))).collect::<Vec<_>>(), "fourteen rows from the tenth");
+    for k in 0..14 {
+        let line = shot.line(row(k));
+        let said: Vec<&str> = line.iter().map(|text| text.words.as_str()).collect();
+        // The class's `..` is the pane's first row.
+        assert_eq!(said, [format!("Vela - Line {:02}", 8 + k), format!(" \u{b7} moon {}", 8 + k), "3:20".into()], "row {k}");
+        assert!(line[0].font == if k == 3 { strong(13.0) } else { body(13.0) } && line[1].ink == pal.dim, "row {k}: {line:?}");
+    }
+    assert_eq!(shot.outlined(Stroke::new(1.0, pal.accent)), [row_box(3)], "the cursor's row");
+    assert_eq!(thumbs(&shot, &pal).len(), 1, "fourteen of thirty-one");
+
+    let (at, k) = (on_row(5), 5);
+    let hot = rig.rest(&view, at);
+    let verb = |verb| Act::PaneRow(List::Search, 9 + k, verb);
+    let verbs: Vec<Act> = hot.out.spots.iter().filter(|(rect, _)| rect.y_range() == row(k) && near(rect.width(), 20.0)).map(|(_, act)| act.clone()).collect();
+    assert_eq!(verbs, [verb(RowVerb::Now), verb(RowVerb::Next), verb(RowVerb::Queue), Act::More(Tab::Search, 9 + k)]);
+    assert!(hot.line(row(k)).iter().all(|text| text.words != "3:20"), "in its length's place");
+    assert_eq!(rig.press(&view, at).presses, [(at, opens(9 + k))]);
+    let _ = rig.rest(&view, at);
+    assert_eq!(rig.pass(&view, vec![right(at, true)]).contexts, [(at, Act::More(Tab::Search, 9 + k))], "its sheet");
+    let _ = rig.pass(&view, vec![right(at, false)]);
+
+    gui.app.capture = Some(Capture::Sonic(SonicSide::Start));
+    // The banner's row moves the room a row down in the frame, not here.
+    let view = room(&mut gui);
+    assert!(rig.rest(&view, at).out.spots.iter().all(|(rect, _)| !near(rect.width(), 20.0) || rect.y_range() == SAYS), "a pick armed: no verbs");
+}
+
+/// A press goes to the row the last pass drew under it, and to nothing where
+/// another list came to stand there as it was made: a class opened, an
+/// artist's albums landed in the place of the hits, a class switched back on
+/// over it. Two artists' listings are two places however alike their rows.
+/// Guards a double press on a class that played the song under it.
+#[test]
+fn a_press_is_lost_where_another_list_came_under_it() {
+    let _en = in_locale("en");
+    let at = on_row(1);
+    let changes: [(&str, fn() -> Gui, fn(&mut Gui)); 4] = [
+        ("a class opened", || at_the_menu([0, 2, 3, 1, 2]), |gui| open(gui, 1)),
+        (
+            "an artist's albums landed",
+            || {
+                let mut gui = at_the_menu([2, 2, 3, 1, 2]);
+                open(&mut gui, 0);
+                gui
+            },
+            |gui| {
+                open(gui, 2);
+                land_drill(gui, albums_of(serde_json::json!([album_row("Cassini", &["Vela"], Some(2019))])));
+            },
+        ),
+        (
+            "a class switched on over it",
+            || {
+                let mut gui = at_the_menu([2, 2, 3, 1, 2]);
+                gui.act(Act::Chip(1));
+                gui
+            },
+            |gui| {
+                gui.act(Act::Chip(1));
+            },
+        ),
+        (
+            "another artist's albums of the same names",
+            || {
+                let mut gui = at_the_menu([2, 2, 3, 1, 2]);
+                open(&mut gui, 0);
+                open(&mut gui, 1);
+                land_drill(&mut gui, albums_of(serde_json::json!([album_row("Cassini", &["Vela"], Some(2019))])));
+                gui
+            },
+            |gui| {
+                key(gui, KeyCode::Char('h'));
+                open(gui, 2);
+                land_drill(gui, albums_of(serde_json::json!([album_row("Cassini", &["Vela"], Some(2019))])));
+            },
+        ),
+    ];
+    for (what, up, change) in changes {
+        let (mut rig, mut gui) = (Rig::new(), up());
+        let _ = rig.rest(&room(&mut gui), at);
+        assert!(!listed(&rig.pass(&room(&mut gui), Vec::new())).is_empty());
+        change(&mut gui);
+        let view = room(&mut gui);
+        let shot = rig.pass(&view, vec![button(at, true)]);
+        assert!(listed(&shot).iter().any(|(rect, _)| rect.contains(at)), "{what}: a row stands there");
+        assert!(shot.presses.is_empty(), "{what}: {:?}", shot.presses);
+        let _ = rig.pass(&view, vec![button(at, false)]);
+        assert_eq!(rig.press(&view, at).presses.len(), 1, "{what}: its own once it has stood there");
+    }
+}
+
+/// With no row to show the room says which of the many empty lists it is, on
+/// the line its first row would stand on: nothing before the first search;
+/// that one is on its way, in the accent after the kit's searching shape; that
+/// it failed, gold behind its "! "; that it found nothing, and that every
+/// class it found is switched off, dim; that an artist is being opened, and
+/// that he did not come. One that came and holds nothing keeps its `..`, with
+/// the words on the row under it. The field and the chips stand over all of
+/// them. Guards "(nothing here)" over a search still out.
+#[test]
+fn a_room_with_no_row_says_which_empty_it_is_where_the_first_would_stand() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let mut says = |gui: &mut Gui, what: &str, wanted: &[(usize, &str, egui::Color32)]| {
+        let shot = rig.rest(&room(gui), AWAY);
+        let under: Vec<(usize, Drawn)> = (0..14).flat_map(|k| shot.line(row(k)).into_iter().map(move |text| (k, text))).collect();
+        let said: Vec<(usize, &str, egui::Color32)> = under.iter().map(|(k, text)| (*k, text.words.as_str(), text.ink)).collect();
+        assert_eq!(said, wanted, "{what}");
+        let segments = shot.fills(pal.unlit).into_iter().filter(|rect| near(rect.width(), 5.0) && row(0).contains(rect.center().y)).count();
+        let waits = wanted.iter().any(|(.., ink)| *ink == pal.accent);
+        assert_eq!(segments > 0, waits, "{what}: the searching shape");
+        for (k, text) in &under {
+            let from = if waits { LEFT + 78.0 } else if text.words == ".." { AFTER_BACK } else { LEFT };
+            assert!(near(text.rect.min.x, from) && near(text.baseline, rig.baseline(row(*k))), "{what}: {text:?}");
+        }
+        assert!(shot.spot(&Act::EditQuery).is_some() && (0..5).all(|i| shot.spot(&Act::Chip(i)).is_some()), "{what}: under the field and the chips");
+    };
+    let mut gui = stage();
+    gui.act(Act::Nav(SEARCH_NAV));
+    says(&mut gui, "the box open, nothing asked", &[]);
+    key(&mut gui, KeyCode::Esc);
+    says(&mut gui, "nothing asked", &[]);
+    type_search(&mut gui, "moon");
+    key(&mut gui, KeyCode::Enter);
+    says(&mut gui, "out", &[(0, "searching\u{2026}", pal.accent)]);
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+    says(&mut gui, "failed", &[(0, "! Could not finish the search", pal.gold)]);
+    type_search(&mut gui, "moon");
+    key(&mut gui, KeyCode::Enter);
+    land(&mut gui, "moon", hits([0; 5]));
+    says(&mut gui, "nothing found", &[(0, "No matches found.", pal.dim)]);
+
+    let mut gui = at_the_menu([2, 0, 3, 0, 0]);
+    gui.act(Act::Chip(0));
+    gui.act(Act::Chip(2));
+    says(&mut gui, "every class it found off", &[(0, "(nothing here)", pal.dim)]);
+    gui.act(Act::Chip(0));
+    open(&mut gui, 0);
+    open(&mut gui, 1);
+    says(&mut gui, "an artist on his way", &[(0, "listing\u{2026}", pal.accent)]);
+    gui.app.apply_event(Event::Error("server error 500".into()));
+    says(&mut gui, "who did not come", &[(0, "(nothing here)", pal.dim)]);
+    key(&mut gui, KeyCode::Char('h'));
+    open(&mut gui, 1);
+    land_drill(&mut gui, albums_of(serde_json::json!([])));
+    says(&mut gui, "and who has nothing", &[(0, "..", pal.dim), (1, "(nothing here)", pal.dim)]);
+}
+
+/// With no session Search is its name, dim, where the other rooms' names
+/// stand, over what every room says then, whatever search was left in it and
+/// though its box was open: no field, no chip, no row, and no caret. Guards a
+/// box to type in with no server to ask.
+#[test]
+fn with_no_session_search_is_its_name_over_what_every_room_says() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    for (what, typed) in [("a drill left", false), ("the box left open", true)] {
+        let mut gui = at_the_menu([2, 2, 3, 1, 1]);
+        if typed {
+            type_search(&mut gui, "light");
+        } else {
+            open(&mut gui, 2);
+        }
+        gui.app.connected = false;
+        let view = room(&mut gui);
+        let shot = rig.rest(&view, AWAY);
+        assert_eq!(shot.line(ONE).iter().map(|text| (text.words.as_str(), text.ink)).collect::<Vec<_>>(), [("Search", pal.dim)], "{what}");
+        let hint = shot.text(&t!("gui.srv.offline_hint"));
+        assert!(near(hint.rect.min.x, LEFT) && hint.ink == pal.dim, "{what}: {hint:?}");
+        assert_eq!(shot.out.spots.iter().map(|(_, act)| act.clone()).collect::<Vec<_>>(), [Act::SrvRetry], "{what}: one thing to press");
+        assert!(shot.out.caret.is_none() && !shot.has("Artists") && !shot.has("Vela - Song 00"), "{what}: {:?}", shot.texts());
+        let at = shot.spot(&Act::SrvRetry).expect("Try again").center();
+        assert_eq!(rig.press(&view, at).presses, [(at, Act::SrvRetry)], "{what}");
     }
 }
