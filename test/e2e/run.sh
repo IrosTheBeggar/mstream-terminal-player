@@ -24,7 +24,7 @@ BIN="${BIN:-target/debug/mstream-player}"
 
 # The scenarios, by name (each is a function below); a name asked for
 # that is none of them stops the run before anything is built.
-ALL="A B C D E F G H T K K2 W M KM P P2 R R2 I J"
+ALL="A B C C2 D E F G H T K K2 W M KM P P2 R R2 I J"
 for s in "$@"; do
   case " $ALL " in *" $s "*) ;; *) echo "no scenario $s (the battery has $ALL)"; exit 2 ;; esac
 done
@@ -188,6 +188,28 @@ assert "reopen kept both folders and made the user" "
 import json,urllib.request
 s=json.load(urllib.request.urlopen('http://127.0.0.1:$PORT/_state'))
 assert len(s['directories'])==2, f'directories: {s[\"directories\"]}'
+assert s['users'], 'no user after reopen'
+"
+}
+
+# ── Scenario C2: the reopen, the server slow to say what it has ─────────
+# The walk adds its folder and presses Continue about two seconds in; the
+# server's folders come at four. The new folder has the name `media` by
+# itself until then, the name of the one on the server: both are there at
+# the end, each under its own.
+scenario_C2() {
+FAKE_SLOW_DIRS=4 start_fake C2 || return
+mkdir -p "$WORK/late"
+curl -s -m 5 -o /dev/null -X PUT -H 'Content-Type: application/json' \
+  -d "{\"directory\":\"$WORK/music\",\"vpath\":\"media\"}" "http://127.0.0.1:$PORT/api/v1/admin/directory"
+ARGS=(setup --server "http://127.0.0.1:$PORT")
+leg reopen-slow drive-en.exp "$WORK/h3s" "$WORK/reopen-slow.out" env WIZMUSIC="$WORK/late"
+assert "a folder added before the server's came kept both, under two names" "
+import json,urllib.request
+from os.path import normpath
+s=json.load(urllib.request.urlopen('http://127.0.0.1:$PORT/_state'))
+got={name: normpath(root) for name,root in s['directories'].items()}
+assert got=={'media': normpath('$WORK/music'), 'late': normpath('$WORK/late')}, f'directories: {got}'
 assert s['users'], 'no user after reopen'
 "
 }
@@ -705,8 +727,9 @@ assert out.returncode == 2 and 'volume' in out.stderr, (out.returncode, out.stdo
 # T 8, J 1 — 39 s in all, against 289 s one after another (J measured
 # 2026-11-11, when it joined the battery). P2 about 60 s and P 45 joined
 # 2026-11-16 (macOS, the whole battery side by side): they lead. R about
-# 43 s and R2 14 joined 2026-11-20 (macOS, the two side by side).
-LONGEST_FIRST="P2 P R A KM W K K2 F C M H R2 B E D I G T J"
+# 43 s and R2 14 joined 2026-11-20 (macOS, the two side by side). C2, B's
+# walk and a four-second wait less the two it uses, joined 2026-12-16.
+LONGEST_FIRST="P2 P R A KM W K K2 F C M H C2 R2 B E D I G T J"
 JOBS="${E2E_JOBS:-8}"
 [ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=1
 

@@ -112,14 +112,17 @@ fn render_page(frame: &mut Frame, wizard: &mut Wizard) {
     } else {
         (area.height.saturating_sub(6), area.height.saturating_sub(5))
     };
-    if let Some((text, is_err)) = wizard.note.clone() {
-        let style = if is_err { Style::default().fg(th().gold) } else { dim() };
+    // One line for both, the busy note first: drawn over a longer note it
+    // would leave the end of that one standing after it.
+    let line = match (wizard.busy.clone().filter(|busy| !busy.is_empty()), wizard.note.clone()) {
+        (Some(busy), _) => Some((busy, accent())),
+        (None, Some((text, true))) => Some((text, Style::default().fg(th().gold))),
+        (None, Some((text, false))) => Some((text, dim())),
+        (None, None) => None,
+    };
+    if let Some((text, style)) = line {
         let note_area = Rect { x: 2, y: note_y, width: area.width - 4, height: 1 };
         frame.render_widget(Paragraph::new(Span::styled(text, style)), note_area);
-    }
-    if let Some(busy) = wizard.busy.clone() {
-        let busy_area = Rect { x: 2, y: note_y, width: area.width - 4, height: 1 };
-        frame.render_widget(Paragraph::new(Span::styled(busy, accent())), busy_area);
     }
 
     // Keyboard tips, left, directly above the gold rule.
