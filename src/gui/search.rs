@@ -2,8 +2,8 @@
 //! Search pane beneath — the class menu with its hit counts, then whatever a
 //! drill opened. Its cells face ([`draw`]), its acts ([`act`]) and its keys
 //! ([`box_key`] while the query takes text, [`handle_key`] while it does not)
-//! are here, moved whole from the shell; the pieces the browse rooms share
-//! with it (the marked rows, the text field, the walking keys) stay there.
+//! are here; the pieces the browse rooms share with it (the marked rows, the
+//! text field, the row verbs) are the shell's.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -13,7 +13,7 @@ use rust_i18n::t;
 
 use crate::kit::theme::th;
 use crate::kit::{dim, scroll_list};
-use crate::tui::app::{Action, App, Entry, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase};
+use crate::tui::app::{Action, App, Entry, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, Tab};
 
 use super::{
     Act, Gui, List, SEARCH_NAV, bar, bright_bold, draw_marked_rows, keep_doors, put, sel, servers, text_field,
@@ -43,34 +43,74 @@ pub(super) fn act(gui: &mut Gui, act: &Act) -> bool {
             gui.chip = *i;
             gui.classes_on[*i] = !gui.classes_on[*i];
         }
-        Act::EditQuery => {
-            if gui.app.connected {
-                gui.forward(Action::StartSearch);
-            }
-        }
+        Act::EditQuery => open_box(gui),
         _ => return false,
     }
     true
+}
+
+/// Whether `act` works the room's list, and so ends the typing over it: a
+/// press on a row or on a verb of one, or for a song's sheet, after which the
+/// keys are the list's. Not a class chip, which asks nothing, nor the wheel
+/// or the thumb.
+pub(super) fn acts_on_the_list(act: &Act) -> bool {
+    matches!(act, Act::PaneRow(List::Search, ..) | Act::More(Tab::Search, _))
+}
+
+/// The room comes up, by its nav row or with a session: the box opens by
+/// itself where a search is the next thing to do, with nothing asked yet or
+/// the last one failed. One on its way, or landed, is what is being waited
+/// for or looked at: it stands, and the keys are its list's.
+pub(super) fn arrive(gui: &mut Gui) {
+    match gui.app.search_phase() {
+        SearchPhase::Never | SearchPhase::Failed => open_box(gui),
+        SearchPhase::Out | SearchPhase::Landed => gui.app.tab = Tab::Search,
+    }
+}
+
+/// Open the box, which needs a session to ask. The rows' cursor goes down:
+/// the box swallows the arrows, so it would be lit and dead.
+fn open_box(gui: &mut Gui) {
+    if gui.app.connected {
+        gui.search_view.stow();
+        gui.forward(Action::StartSearch);
+    }
+}
+
+/// Whether the box is taking text in its own room.
+pub(super) fn box_open(gui: &Gui) -> bool {
+    gui.active == SEARCH_NAV && gui.app.editing_query
+}
+
+/// End the typing where there is any, the box saying its rows' words again.
+/// Never by the App's Cancel: with no prompt left to take it, that opens the
+/// App's help screen.
+pub(super) fn end_edit(gui: &mut Gui) {
+    if gui.app.editing_query {
+        gui.app.end_query_edit();
+    }
 }
 
 /// The query box owns the keyboard while it is taking text — q, the
 /// digits and the transport letters are all just letters here. `None` when it
 /// is not.
 pub(super) fn box_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
-    if gui.active != SEARCH_NAV || !gui.app.editing_query {
+    if !box_open(gui) {
         return None;
     }
     match key.code {
         KeyCode::Enter => {
             // The query typed is the list walked (the kit's list-cursor
-            // law): the hits arrive with the cursor up on the first. A
-            // blank one asked for none.
+            // law): the hits arrive with the cursor up on the first, and the
+            // keys theirs, the queue panel's focus with them. A blank one
+            // asked for none.
             gui.forward(Action::Submit);
             if gui.app.search_phase() == SearchPhase::Out {
+                gui.seat(List::Search);
                 gui.search_view.pick_up();
             }
         }
-        KeyCode::Esc => gui.forward(Action::Cancel),
+        KeyCode::Esc => end_edit(gui),
         KeyCode::Backspace => gui.forward(Action::Backspace),
         KeyCode::Char(c) => gui.forward(Action::Input(c)),
         _ => {}
@@ -269,3 +309,6 @@ fn marks(gui: &mut Gui, indices: &[usize]) {
     let page = crate::tui::app::keep::MarksPage::Search(query);
     keep_doors::ask(gui, page, keep_doors::Own::None, rows_sig, |app| keep_doors::list_rows(&rows_of(app, indices), false));
 }
+
+#[cfg(test)]
+mod tests;

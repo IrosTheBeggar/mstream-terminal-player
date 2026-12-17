@@ -2434,7 +2434,7 @@ gui:
     smoothing_tip: "越高越平稳，跟随节拍也越慢。"
     no_knobs: "此着色器没有可调节的旋钮。"
   tips:
-    search_edit: "输入 · Enter 搜索 · Esc 完成"
+    search_edit: "输入 · Enter 搜索 · Esc 取消"
     search: "↑ ↓ 移动 · Enter 打开/播放 · h 返回 · ← → 类别 · t 切换 · / 编辑 · a 入队 · q 退出"
     files: "↑ ↓ 移动 · Enter 打开/播放 · h 返回 · a 入队 · Tab 队列 · Space 播放/暂停 · q 退出 · f 筛选"
     rows: "↑ ↓ 行 · ← → 调整 · Enter 切换 · Esc 完成 · 1-8 版块 · q 退出"

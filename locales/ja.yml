@@ -2434,7 +2434,7 @@ gui:
     smoothing_tip: "高いほど穏やかになり、ビートへの追従は遅くなります。"
     no_knobs: "このシェーダーにはつまみがありません。"
   tips:
-    search_edit: "入力 · Enter 検索 · Esc 完了"
+    search_edit: "入力 · Enter 検索 · Esc キャンセル"
     search: "↑ ↓ 移動 · Enter 開く/再生 · h 戻る · ← → 分類 · t 切替 · / 編集 · a キューへ · q 終了"
     files: "↑ ↓ 移動 · Enter 開く · h 戻る · a キューへ · Tab キュー · Space 再生/停止 · q 終了 · f 絞り込み"
     rows: "↑ ↓ 行 · ← → 調整 · Enter 切替 · Esc 完了 · 1-8 セクション · q 終了"

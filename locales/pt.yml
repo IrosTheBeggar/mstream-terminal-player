@@ -2434,7 +2434,7 @@ gui:
     smoothing_tip: "Mais alto é mais calmo, e segue a batida mais devagar."
     no_knobs: "Este shader não expõe nenhum controle."
   tips:
-    search_edit: "digite · Enter buscar · Esc pronto"
+    search_edit: "digite · Enter buscar · Esc cancelar"
     search: "↑ ↓ mover · Enter abrir · h voltar · ← → classe · t alternar · / editar · a para a fila · q sair"
     files: "↑ ↓ mover · Enter abrir · h voltar · a na fila · Tab fila · Espaço pausa · f filtrar · q sair"
     rows: "↑ ↓ linhas · ← → ajustar · Enter alternar · Esc pronto · 1-8 seções · q sair"

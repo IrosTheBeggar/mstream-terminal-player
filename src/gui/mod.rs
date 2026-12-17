@@ -833,7 +833,16 @@ impl Gui {
         dj::follow(self);
     }
 
+    /// Hand `action` to the App. Search's box takes keys only while Search is
+    /// the room up, and the App asks an open one before anything else. `Nav`
+    /// ends the typing as it leaves; the ways to another room that are no nav
+    /// row (a pick's way home, the Seeds sheet's Add song, the App leaving
+    /// its full-screen view) have it ended here, before the first action the
+    /// box would have taken unseen.
     fn forward(&mut self, action: Action) {
+        if self.active != SEARCH_NAV {
+            search::end_edit(self);
+        }
         let effects = self.app.handle_action(action);
         self.pend(effects);
         self.sync_screen();
@@ -866,20 +875,55 @@ impl Gui {
         // landing lets it go (peer-recs build plan D32).
         let room_pick = peer_recs::picking(&self.app);
         self.forward(action);
-        if self.app.capture.is_none() {
-            match armed {
-                Some(crate::tui::app::Capture::Sonic(_)) => {
-                    self.active = SONIC_NAV;
-                    self.app.tab = Tab::SonicPath;
-                }
-                Some(crate::tui::app::Capture::TasteSeed) if room_pick => peer_recs::returned(self),
-                Some(crate::tui::app::Capture::TasteSeed) => discover::returned(self),
-                // Add song's pick: back to the Seeds sheet over the Auto DJ
-                // room (auto-dj clause 65).
-                Some(crate::tui::app::Capture::Seeds(list)) => dj::seeds_returned(self, list),
-                _ => {}
-            }
+        if self.app.capture.is_none()
+            && let Some(armed) = armed
+        {
+            self.pick_home(armed, room_pick);
         }
+    }
+
+    /// Where a pick that is gone, answered or let go, leads: home to the room
+    /// that asked, whatever screen it was on. Never while it still stands.
+    /// `room_pick` tells the Peer recs room's seed pick from Discover's,
+    /// read before the pick went.
+    fn pick_home(&mut self, pick: crate::tui::app::Capture, room_pick: bool) {
+        use crate::tui::app::Capture;
+        match pick {
+            Capture::Sonic(_) => {
+                // Home to the Library by the screens' own door, so the screen
+                // the pick was let go on goes with it: the MP3 Player tab's
+                // page (mp3-player-screen clause 8), the Stats page, the
+                // Admin room and its log — and the App's full-screen flag
+                // follows.
+                self.act(Act::Screen(Screen::Library));
+                self.active = SONIC_NAV;
+                self.app.tab = Tab::SonicPath;
+            }
+            Capture::TasteSeed if room_pick => peer_recs::returned(self),
+            Capture::TasteSeed => discover::returned(self),
+            // Add song's: the Seeds sheet over the Auto DJ room (auto-dj
+            // clause 65).
+            Capture::Seeds(list) => dj::seeds_returned(self, list),
+            // The DJ's first song was asked from no room of its own.
+            Capture::DjSeed | Capture::Discover => {}
+        }
+    }
+
+    /// Let an armed pick go outright, whatever is being typed over it: an
+    /// open prompt (Search's box, a filter, the full-screen view's word
+    /// field) takes a Cancel each, and the pick the last. True once none
+    /// stands. Never a Cancel with no pick to let go: that is the App's help
+    /// screen, which this shell draws nowhere and the next real Cancel would
+    /// be spent on. The bound is for a prompt no Cancel closes; the App has
+    /// none.
+    fn let_pick_go(&mut self) -> bool {
+        for _ in 0..8 {
+            if self.app.capture.is_none() {
+                break;
+            }
+            self.forward(Action::Cancel);
+        }
+        self.app.capture.is_none()
     }
 
     /// Settings changes persist as they happen — a GUI that loses a choice
@@ -1021,6 +1065,9 @@ impl Gui {
         if device::writing(self) && matches!(act, Act::Screen(_) | Act::Nav(_) | Act::CaptureCancel) {
             return false;
         }
+        if search::acts_on_the_list(&act) {
+            search::end_edit(self);
+        }
         if actions::act(self, &act) {
             return false;
         }
@@ -1065,46 +1112,16 @@ impl Gui {
         }
         match act {
             Act::CaptureCancel => {
-                // The banner's [X] is Esc: a sonic pick let go goes home to
-                // the room that asked (sonic-path contract, clause 12).
-                let sonic = matches!(self.app.capture, Some(crate::tui::app::Capture::Sonic(_)));
-                let taste = self.app.capture == Some(crate::tui::app::Capture::TasteSeed);
-                // Whose seed pick it is, read before the Cancel lets it go.
-                let room_pick = peer_recs::picking(&self.app);
-                let seeds = match self.app.capture {
-                    Some(crate::tui::app::Capture::Seeds(list)) => Some(list),
-                    _ => None,
-                };
-                self.forward(Action::Cancel);
-                // Add song's pick (auto-dj clause 65) is let go outright: a
-                // filter or a Search query being typed takes the first
-                // Cancel and the pick still stands, so it goes once more —
-                // and home to the Seeds sheet only once it is gone.
-                if let Some(list) = seeds {
-                    if self.app.capture.is_some() {
-                        self.forward(Action::Cancel);
-                    }
-                    if self.app.capture.is_none() {
-                        dj::seeds_returned(self, list);
-                    }
-                }
-                if sonic {
-                    // Home to the Library by the screens' own door, so the
-                    // screen the [X] was pressed on goes with it: the MP3
-                    // Player tab's page (mp3-player-screen clause 8), the
-                    // Stats page, the Admin room and its log — and the App's
-                    // full-screen flag follows.
-                    self.act(Act::Screen(Screen::Library));
-                    self.active = SONIC_NAV;
-                    self.app.tab = Tab::SonicPath;
-                }
-                // The Discover room's pick goes home the same way
-                // (discovery-page clause 14), and the Peer recs room's to
-                // the Peer recs room (peer-recs build plan D32).
-                if taste && room_pick {
-                    peer_recs::returned(self);
-                } else if taste {
-                    discover::returned(self);
+                // The banner's [X] lets any pick go in one press, the prompt
+                // open over it too, and home to the room that asked
+                // (sonic-path contract, clause 12; discovery-page clause 14;
+                // peer-recs build plan D32; auto-dj clause 65) only once it
+                // is gone. Whose it is is read before it goes.
+                let (pick, room_pick) = (self.app.capture, peer_recs::picking(&self.app));
+                if self.let_pick_go()
+                    && let Some(pick) = pick
+                {
+                    self.pick_home(pick, room_pick);
                 }
             }
             Act::Screen(screen) => {
@@ -1201,8 +1218,10 @@ impl Gui {
                 }
                 // A filter describes the list it was typed against —
                 // leaving the room closes the prompt and lets the value
-                // go (browser-top-bar clause 24, the nav half).
+                // go (browser-top-bar clause 24, the nav half). A search
+                // being typed ends with its room too.
                 if i != self.active {
+                    search::end_edit(self);
                     self.app.filtering = false;
                     self.app.files.clear_filter();
                     self.app.library.clear_filter();
@@ -1270,13 +1289,10 @@ impl Gui {
                 // the rows fit it (auto-dj contract, clause 50). Re-entering
                 // it lets an Add song pick left standing go, and opens the
                 // room without the sheet (clause 65, the sonic room's clause
-                // 13): a Search query edit may take the first Cancel.
+                // 13).
                 if i == DJ_NAV {
-                    for _ in 0..2 {
-                        if !matches!(self.app.capture, Some(crate::tui::app::Capture::Seeds(_))) {
-                            break;
-                        }
-                        self.forward(Action::Cancel);
+                    if matches!(self.app.capture, Some(crate::tui::app::Capture::Seeds(_))) {
+                        self.let_pick_go();
                     }
                     self.dj.seeds_back = None;
                     dj::open_room(self);
@@ -1313,14 +1329,8 @@ impl Gui {
                         self.app.tab = Tab::Library;
                     }
                 }
-                // A fresh visit to Search opens straight into the query box;
-                // coming back to results leaves them standing.
                 if i == SEARCH_NAV && self.app.connected {
-                    if self.app.search_hits.is_none() {
-                        self.forward(Action::StartSearch);
-                    } else {
-                        self.app.tab = Tab::Search;
-                    }
+                    search::arrive(self);
                 }
                 // The sonic room keeps the App's tab honest for the shared
                 // machinery (capture answers check the pane in focus) — and
@@ -2061,6 +2071,8 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
         std::borrow::Cow::from(device::quit_tips())
     } else if gui.screen == Screen::Device && (device::writing(gui) || !gui.modal_open()) {
         std::borrow::Cow::from(device::tips(gui))
+    } else if let Some(tip) = field_tips(gui) {
+        tip
     } else if let Some(tip) = actions::tips(gui) {
         std::borrow::Cow::from(tip)
     } else if let Some(tip) = dj::tips(gui) {
@@ -2108,7 +2120,6 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     } else {
         let room = match gui.active {
             SETTINGS_NAV if gui.cursor.is_some() => t!("gui.tips.rows"),
-            FILES_NAV if gui.app.filtering => t!("gui.tips.filter"),
             // Stowed, the line says how to pick the cursor up and names
             // only what works without a row (the kit's list-cursor law).
             FILES_NAV if gui.files_view.held => t!("gui.tips.files"),
@@ -2130,7 +2141,6 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
                     moods::tips_tail(gui, t!("gui.tips.albums"), usize::from(area.width.saturating_sub(1)))
                 }
             }
-            SEARCH_NAV if gui.app.editing_query => t!("gui.tips.search_edit"),
             SEARCH_NAV if gui.search_view.held => t!("gui.tips.search"),
             SEARCH_NAV => t!("gui.tips.search_stowed"),
             SONIC_NAV => std::borrow::Cow::from(sonic::tips(gui)),
@@ -2324,6 +2334,21 @@ fn draw_card_cover(
     } else {
         // One cover: a frame's whole budget, never starved.
         slot.draw_paced(frame, rect, cover, &cover::Pace::frame());
+    }
+}
+
+/// The tips of the field that takes the keys: Search's box, or a browse
+/// room's filter. They outrank the queue panel's and an armed pick's, as the
+/// field's keys do: with either named, the line offered `C` to clear a queue
+/// no `C` would reach. `None` where no field has the keys, or a modal does.
+fn field_tips(gui: &Gui) -> Option<std::borrow::Cow<'static, str>> {
+    if gui.screen != Screen::Library || !gui.app.connected || gui.modal_open() || keep_doors::window_open(gui) {
+        return None;
+    }
+    if search::box_open(gui) {
+        Some(t!("gui.tips.search_edit"))
+    } else {
+        (gui.app.filtering && gui.browse_room()).then(|| t!("gui.tips.filter"))
     }
 }
 
@@ -2866,12 +2891,17 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if gui.screen == Screen::Device {
         return device::handle_key(gui, key);
     }
-    let browse = gui.browse_room()
-        && gui.app.connected
+    let free = gui.app.connected
         && !actions::modal_open(gui)
         && !dj::modal_open(gui)
         && !sonic::modal_open(gui)
         && !playlists::modal_open(gui);
+    // Search's box while it is taking text: ahead of the queue panel, whose
+    // `C` clears the queue, and of an armed pick's Esc. One Esc, one layer.
+    if free && let Some(quit) = search::box_key(gui, key) {
+        return quit;
+    }
+    let browse = gui.browse_room() && free;
     // The bar's filter owns the keyboard while it is taking text (the
     // App's prompt claims the editing keys; the arrows fall through so
     // the narrowed list can be walked mid-thought). This gate outranks
@@ -2942,46 +2972,21 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     let bar_modal = gui.screen == Screen::Library
         && ((gui.active == DISCOVER_NAV && discover::taste_bar::modal_open(&gui.discover.bar))
             || peer_recs::modal_open(gui));
-    // An armed pick is the loudest thing on screen after the filter: Esc
+    // An armed pick is the loudest thing on screen after the fields: Esc
     // stops picking before it stows a cursor or climbs a level, and goes
     // home to the room that asked — the App's own Cancel contract,
-    // followed on this surface too.
+    // followed on this surface too (sonic-path clause 12, discovery-page
+    // clause 14, peer-recs build plan D32, auto-dj clause 65). Once it is
+    // gone: a Cancel some other prompt took ended that prompt, and the pick
+    // still stands (one Esc, one layer).
     if key.code == KeyCode::Esc
         && !bar_modal
-        && matches!(gui.app.capture, Some(crate::tui::app::Capture::Sonic(_)))
+        && let Some(pick) = gui.app.capture
     {
-        gui.forward(Action::Cancel);
-        gui.active = SONIC_NAV;
-        gui.app.tab = Tab::SonicPath;
-        return false;
-    }
-    // The Discover room's pick likewise goes home (discovery-page clause
-    // 14).
-    if key.code == KeyCode::Esc
-        && !bar_modal
-        && gui.app.capture == Some(crate::tui::app::Capture::TasteSeed)
-    {
-        // The Peer recs room's pick goes home to it (peer-recs build plan
-        // D32), read before the Cancel lets it go.
         let room_pick = peer_recs::picking(&gui.app);
         gui.forward(Action::Cancel);
-        if room_pick {
-            peer_recs::returned(gui);
-        } else {
-            discover::returned(gui);
-        }
-        return false;
-    }
-    // Auto DJ's seed pick goes home to the Seeds sheet (auto-dj clause 65)
-    // — once it is gone: a Cancel a Search query edit took only ended that
-    // edit, and the pick still stands (one Esc, one layer).
-    if key.code == KeyCode::Esc
-        && !bar_modal
-        && let Some(crate::tui::app::Capture::Seeds(list)) = gui.app.capture
-    {
-        gui.forward(Action::Cancel);
         if gui.app.capture.is_none() {
-            dj::seeds_returned(gui, list);
+            gui.pick_home(pick, room_pick);
         }
         return false;
     }
@@ -3008,10 +3013,6 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     }
     let settings = gui.active == SETTINGS_NAV;
     let files = gui.active == FILES_NAV;
-    // Search's query box, while it is taking text.
-    if let Some(quit) = search::box_key(gui, key) {
-        return quit;
-    }
     // Keep a copy's `c` in the browse rooms — the held row or card, else
     // the page's own subject (keep-a-copy spec §4.9) — and `C`, the Copies
     // list (the user's 2026-10-27 decision).
@@ -3051,8 +3052,12 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         // `/` is the search key everywhere, the TUI's own habit: land on
         // Search with the query box open.
         KeyCode::Char('/') => {
-            gui.active = SEARCH_NAV;
-            gui.cursor = None;
+            // By the nav's own door, so the room left is left whole. With
+            // Search up already the box alone: the door would clear a note
+            // about the search.
+            if gui.active != SEARCH_NAV {
+                gui.act(Act::Nav(SEARCH_NAV));
+            }
             return gui.act(Act::EditQuery);
         }
         KeyCode::Down if settings => {
@@ -4011,6 +4016,8 @@ impl Gui {
         } else if self.active == PLAYLISTS_NAV {
             let effects = self.app.open_library_node(crate::tui::worker::LibraryNode::Playlists, true);
             self.pend(effects);
+        } else if self.active == SEARCH_NAV {
+            search::arrive(self);
         }
     }
 

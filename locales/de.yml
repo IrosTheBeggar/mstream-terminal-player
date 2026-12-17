@@ -2434,7 +2434,7 @@ gui:
     smoothing_tip: "Höher ist ruhiger und folgt dem Beat langsamer."
     no_knobs: "Dieser Shader bietet keine Regler."
   tips:
-    search_edit: "tippen · Enter suchen · Esc fertig"
+    search_edit: "tippen · Enter suchen · Esc abbrechen"
     search: "↑ ↓ Zeile · Enter öffnen · h zurück · ← → Klasse · t umschalten · / Suche · a einreihen · q Ende"
     files: "↑↓ Zeile · Enter öffnen · h zurück · a einreihen · Tab Warteschl. · Space Pause · f Filter · q Ende"
     rows: "↑ ↓ Zeilen · ← → ändern · Enter umschalten · Esc fertig · 1-8 Bereiche · q beenden"

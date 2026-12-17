@@ -47,7 +47,7 @@ use crate::admin::{Claim, HostedRoom, Screen as Hosted, drive_pointer};
 use crate::device::worker::{Event as CardEvent, Fold, Link, ServerLink};
 use crate::device::{Page, Transfer, worker};
 use crate::kit::theme::th;
-use crate::tui::app::{Action, Capture, Focus, Origin, Tab};
+use crate::tui::app::{Capture, Focus, Origin, Tab};
 
 /// How long the worker may take to let every port go once told: a listen
 /// lets go at once; a read under way finishes what is left of one rung of
@@ -248,8 +248,7 @@ pub(crate) fn open(gui: &mut Gui) {
     gui.queue_view.stow();
     if gui.app.capture.is_some() {
         let sonic = matches!(gui.app.capture, Some(Capture::Sonic(_)));
-        gui.forward(Action::Cancel);
-        if sonic {
+        if gui.let_pick_go() && sonic {
             gui.active = SONIC_NAV;
             gui.app.tab = Tab::SonicPath;
         }

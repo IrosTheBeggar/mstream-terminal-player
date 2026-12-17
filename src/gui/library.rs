@@ -667,7 +667,6 @@ pub(crate) fn tips(gui: &Gui) -> std::borrow::Cow<'static, str> {
     match gui.app.library_stack.here() {
         LibraryNode::Artist(_) => t!("gui.tips.albums"),
         LibraryNode::Album { .. } => albums::tracks_tips(gui),
-        _ if gui.app.filtering => t!("gui.tips.filter"),
         // Stowed, how to pick the cursor up and what works without a row
         // (the kit's list-cursor law).
         _ if gui.library.view.held => t!("gui.tips.files"),

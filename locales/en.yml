@@ -2434,7 +2434,7 @@ gui:
     smoothing_tip: "Higher is calmer, and slower to follow the beat."
     no_knobs: "This shader exposes no knobs."
   tips:
-    search_edit: "type · Enter search · Esc done"
+    search_edit: "type · Enter search · Esc cancel"
     search: "↑ ↓ move · Enter open/play · h back · ← → class · t toggle · / edit · a queue · q quit"
     files: "↑ ↓ move · Enter open/play · h back · a queue · Tab queue · Space play/pause · f filter · q quit"
     rows: "↑ ↓ rows · ← → adjust · Enter toggle · Esc done · 1-8 sections · q quit"

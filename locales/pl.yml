@@ -2434,7 +2434,7 @@ gui:
     smoothing_tip: "Wyżej jest spokojniej i wolniej za rytmem."
     no_knobs: "Ten shader nie udostępnia żadnych pokręteł."
   tips:
-    search_edit: "pisz · Enter szukaj · Esc gotowe"
+    search_edit: "pisz · Enter szukaj · Esc anuluj"
     search: "↑ ↓ ruch · Enter otwórz · h wstecz · ← → klasa · t przełącz · / edytuj · a do kolejki · q wyjdź"
     files: "↑ ↓ ruch · Enter otwórz · h wstecz · a kolejka · Tab kolejka · Space pauza · f filtr · q wyjdź"
     rows: "↑ ↓ wiersze · ← → zmień · Enter przełącz · Esc gotowe · 1-8 sekcje · q wyjdź"
