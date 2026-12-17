@@ -7986,6 +7986,61 @@ fn a_rating_patches_every_copy_at_once_and_a_refusal_reverts_it() {
     assert!(app.message.as_ref().unwrap().text.contains("Could not save rating"));
 }
 
+/// Search's hits are copies like any other: a class is made of them each
+/// time it is opened. Rated on the class's own rows alone, a song had its
+/// old stars back as soon as the class was left and opened again, and under
+/// the other classes it was found by it never had the new ones.
+#[test]
+fn a_rating_given_in_search_stands_when_its_class_is_opened_again_and_in_the_others() {
+    use crate::api::types::SearchTrack;
+    let mut app = connected_app();
+    let hit = |path: &str| SearchTrack {
+        name: "Vela - Moonstruck".into(),
+        filepath: path.into(),
+        metadata: TrackMetadata {
+            title: Some("Moonstruck".into()),
+            artist: Some("Vela".into()),
+            rating: Some(4),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    searched(&mut app, "moon");
+    let results = SearchResults {
+        title: vec![hit("lib/a.mp3"), hit("lib/b.mp3")],
+        files: vec![hit("lib/a.mp3")],
+        lyrics: vec![hit("lib/a.mp3")],
+        ..Default::default()
+    };
+    app.apply_event(Event::SearchResults { generation: app.session_gen(), query: "moon".into(), results: Box::new(results) });
+    // The class at `row` of the menu, opened: its songs' ratings.
+    let opened = |app: &mut App, row: usize| -> Vec<Option<u32>> {
+        app.search.state.select(Some(row));
+        app.handle_action(Action::Activate);
+        let rows = app.search.entries.iter();
+        rows.filter_map(|e| match e {
+            Entry::Track { track, .. } => Some(track.metadata.rating),
+            _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(opened(&mut app, 0), [Some(4), Some(4)]);
+    let origin = app.origin();
+    app.rate_track(&origin, "lib/a.mp3", Some(10));
+    app.handle_action(Action::Back);
+    assert_eq!(opened(&mut app, 0), [Some(10), Some(4)], "Titles again, and its other song as it was");
+    for other in [1, 2] {
+        app.handle_action(Action::Back);
+        assert_eq!(opened(&mut app, other), [Some(10)], "class {other}");
+    }
+    // Refused, the old one is back in all of them.
+    app.apply_event(Event::Rated { filepath: "lib/a.mp3".into(), rating: Some(10), seq: 1, error: Some("boom".into()) });
+    for class in [0, 1, 2] {
+        app.handle_action(Action::Back);
+        assert_eq!(opened(&mut app, class)[0], Some(4), "class {class}");
+    }
+}
+
 #[test]
 fn the_latest_rating_wins_over_an_older_refusal() {
     let mut app = connected_app();
