@@ -200,9 +200,13 @@ pub(super) fn menu_mark(gui: &mut Gui) {
     gui.chrome.menu = gui.servers.drop_open.then(|| gui.ui.mark());
 }
 
-/// Quick config's slot among the DJ's layers.
+/// Quick config's slot among the DJ's layers. While it is up it has the keys,
+/// so the caret of a field beneath is nobody's, as under the cells' popover.
 pub(super) fn quick_mark(gui: &mut Gui) {
     gui.chrome.quick = gui.dj.quick.is_some().then(|| gui.ui.mark());
+    if gui.chrome.quick.is_some() {
+        gui.ui.modal_over();
+    }
 }
 
 /// Where the modal layers begin in the cells' draw order: after the screen,
@@ -219,9 +223,11 @@ pub(super) fn sheet_mark(gui: &mut Gui) {
 }
 
 /// The empty queue's Recently played list's slot among the DJ's layers,
-/// where egui draws it instead.
+/// where egui draws it instead. It stands, and has the keys, so the caret of a
+/// field beneath is nobody's.
 pub(super) fn recent_mark(gui: &mut Gui) {
     gui.chrome.recent = Some(gui.ui.mark());
+    gui.ui.modal_over();
 }
 
 /// What of the grid a primary press is the chrome's, by part.

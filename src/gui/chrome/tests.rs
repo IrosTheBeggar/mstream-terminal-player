@@ -3619,9 +3619,10 @@ fn nothing_of_a_wall_or_an_album_lights_shows_the_hand_or_acts_under_a_modal_or_
 /// the way back, a song, its verb and the thumb. With the box open over the
 /// menu, whose field asks for no hand and is lit already, nothing changes
 /// under the pointer and no press reaches the field, a chip or a class through
-/// a window; and a modal has the keys, so no caret is noted in the field.
-/// Guards a class switched off, or the box opened, through a window over the
-/// room, and an input method left on under one.
+/// a window; and its caret goes with the keys: nobody's under each of them but
+/// the server menu, which any key closes on its way to the box. Guards a class
+/// switched off, or the box opened, through a window over the room, and an
+/// input method left on under one.
 #[test]
 fn nothing_of_search_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     let _en = crate::setup::tests::in_locale("en");
@@ -3639,6 +3640,7 @@ fn nothing_of_search_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     };
     let (stage, mut gui) = (Stage::new(), typing());
     stage.turn(&mut gui, Vec::new());
+    let typed = gui.ui.caret_at().expect("the open box's caret");
     let chip = stage.pass(&gui, Vec::new()).spots.into_iter().find(|(_, act)| *act == Act::Chip(1)).expect("a chip").0.center();
     let (_, at, _) = laid_out(&gui);
     let points = [egui::pos2(at.left + 60.0, at.top + 17.0), chip, on_room_row(&gui, 2)];
@@ -3648,7 +3650,73 @@ fn nothing_of_search_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
         over.2(&mut gui);
         stage.turn(&mut gui, Vec::new());
         assert!(gui.app.editing_query, "the box open under {}", over.0);
-        assert!(!gui.modal_open() || gui.ui.caret_at() != Some(stage.cells.under(egui::pos2(at.left + 30.0, at.top + 17.0))), "under {}", over.0);
+        assert_eq!(gui.ui.caret_at(), Some(typed).filter(|_| gui.servers.drop_open), "under {}", over.0);
+    }
+}
+
+/// Quick config and the empty queue's Recently played list take every key, so
+/// the caret of the field open under them is nobody's while they stand, in
+/// egui and in cells: Search's box, and Files' filter. Closed, the field has
+/// it again where it stood. The window has the input method on, and types a
+/// paste, wherever a caret is noted: quick config came up from the bar's
+/// chevron over the open box, and the two spaces of a pasted line brought its
+/// hand up and pressed the DJ's setting under it.
+#[test]
+fn quick_config_and_recently_played_take_the_caret_of_the_field_under_them() {
+    let _en = crate::setup::tests::in_locale("en");
+    type Step = fn(&mut Gui);
+    let fields: [(&str, Step); 2] = [
+        ("Search's box", |gui| {
+            gui.act(Act::Nav(SEARCH_NAV));
+            assert!(gui.app.editing_query, "the box opens by itself");
+        }),
+        ("Files' filter", |gui| gui.app.filtering = true),
+    ];
+    let over: [(&str, Step, Step); 2] = [
+        (
+            "quick config",
+            |gui| {
+                gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+                assert!(gui.dj.quick.is_some());
+            },
+            |gui| {
+                gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Close));
+            },
+        ),
+        (
+            "Recently played",
+            |gui| {
+                gui.act(Act::DjRecentOpen);
+            },
+            |gui| {
+                gui.act(Act::DjRecentClose);
+            },
+        ),
+    ];
+    for (drawn, faces) in [("in egui", FRAME), ("in cells", Faces::default())] {
+        for (field, open) in fields {
+            for (what, comes, goes) in over {
+                let what = format!("{field} under {what}, {drawn}");
+                let (stage, mut gui) = (Stage::new(), openers_gui(3));
+                gui.chrome.forced = Some(faces);
+                open(&mut gui);
+                let turn = |gui: &mut Gui| {
+                    stage.turn(gui, Vec::new());
+                    gui.ui.caret_at()
+                };
+                let _ = turn(&mut gui);
+                let stood = turn(&mut gui);
+                assert!(stood.is_some(), "{what}: its caret with nothing over it");
+                comes(&mut gui);
+                for _ in 0..2 {
+                    let caret = turn(&mut gui);
+                    assert!(gui.dj.quick.is_some() || gui.dj.recent.is_some(), "{what}: it stands");
+                    assert_eq!(caret, None, "{what}");
+                }
+                goes(&mut gui);
+                assert_eq!(turn(&mut gui), stood, "{what}: closed");
+            }
+        }
     }
 }
 
