@@ -2179,6 +2179,7 @@ fn cursor_held(gui: &Gui) -> Option<usize> {
         middle::Room::Files => &gui.files_view,
         middle::Room::Lists => &gui.library.view,
         middle::Room::Album => &wall.tracks,
+        middle::Room::Search => &gui.search_view,
         middle::Room::Wall => return wall.held.then_some(wall.cursor),
     };
     view.shown(gui.app.pane().state.selected())

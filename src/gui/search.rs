@@ -29,6 +29,9 @@ use super::{
     keep_doors, put, put_named, right_at, sel, servers, text_field,
 };
 
+#[cfg(feature = "window")]
+pub(crate) mod egui_view;
+
 /// A class's slot in [`SEARCH_CLASSES`] — the chip order.
 fn class_idx(class: SearchClass) -> usize {
     SEARCH_CLASSES.iter().position(|c| *c == class).unwrap_or(0)
@@ -72,6 +75,23 @@ pub(super) fn settle(gui: &mut Gui) {
     if cursor.selected() != seat.copied() {
         cursor.select(seat.copied());
     }
+}
+
+/// The room's window on the rows shown, `(first, visible)` by their places
+/// among them, in `fit` rows, its cursor settled on one: once a frame, by the
+/// face that draws the room. None where no row shows, and what would have
+/// brought the cursor into view waits for one.
+pub(super) fn window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
+    if !gui.app.connected {
+        return None;
+    }
+    settle(gui);
+    let rows = shown(gui);
+    if rows.is_empty() {
+        return None;
+    }
+    let cursor = gui.app.search.state.selected().and_then(|at| rows.iter().position(|row| *row == at));
+    Some(gui.search_view.window(rows.len(), cursor, fit))
 }
 
 /// A walking key: a stowed cursor is picked up where it rests and nothing
@@ -581,18 +601,13 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 
     draw_place(frame, gui, Rect { y: chips_y + 1, height: 1, ..content });
 
-    // The rows shown, each with its place in the pane, so clicks land on the
-    // right entry whatever a chip hides.
-    settle(gui);
-    let visible_rows = shown(gui);
-
     let list = Rect {
         x: content.x,
         y: chips_y + 3,
         width: content.width - 2,
         height: content.height.saturating_sub(6 + 2),
     };
-    if visible_rows.is_empty() {
+    let Some((first, visible)) = window(gui, list.height as usize) else {
         match no_rows(gui) {
             None => {}
             Some(NoRows::Waiting(words)) => put(frame, list.x, list.y, &words, accent()),
@@ -600,11 +615,11 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             Some(NoRows::Empty(words)) => put(frame, list.x, list.y, &words, dim()),
         }
         return;
-    }
-    let selected = gui.app.search.state.selected();
-    let sel_pos = selected.and_then(|sel| visible_rows.iter().position(|i| *i == sel));
-    let (first, visible) = gui.search_view.window(visible_rows.len(), sel_pos, list.height as usize);
-    let lit = gui.search_view.shown(selected);
+    };
+    // The rows shown, each with its place in the pane, so clicks land on the
+    // right entry whatever a chip hides.
+    let visible_rows = shown(gui);
+    let lit = gui.search_view.shown(gui.app.search.state.selected());
     // A connected server's song hits wear their songs' copies (the user's
     // 2026-10-27 call): asked for the hits on screen, by the words they
     // answer, the box open or not.

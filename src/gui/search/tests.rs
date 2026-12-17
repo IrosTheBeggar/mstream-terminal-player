@@ -36,7 +36,7 @@ const FILTERED: [usize; 9] = [
 ];
 
 /// A connected session on a server that offers every room.
-fn stage() -> Gui {
+pub(super) fn stage() -> Gui {
     let mut gui = peer_recs::kit::peer_gui();
     gui.app.session.server = HOST.into();
     gui.app.session.server_id = HOST.into();
@@ -52,7 +52,7 @@ fn stage() -> Gui {
     gui
 }
 
-fn key(gui: &mut Gui, code: KeyCode) {
+pub(super) fn key(gui: &mut Gui, code: KeyCode) {
     assert!(!handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE)), "{code:?} quit");
 }
 
@@ -74,7 +74,7 @@ fn line(buffer: &Buffer, y: u16) -> String {
 
 /// Hits in the server's own shape: so many of each class, in the menu's
 /// order.
-fn hits(counts: [usize; 5]) -> Value {
+pub(super) fn hits(counts: [usize; 5]) -> Value {
     let [artists, albums, title, files, lyrics] = counts;
     let song = |class: &str, i: usize| {
         json!({
@@ -93,7 +93,7 @@ fn hits(counts: [usize; 5]) -> Value {
 }
 
 /// `words`' answer lands.
-fn land(gui: &mut Gui, words: &str, hits: Value) {
+pub(super) fn land(gui: &mut Gui, words: &str, hits: Value) {
     let results = Box::new(serde_json::from_value(hits).expect("the server's shape"));
     let generation = gui.app.session_gen();
     let effects = gui.app.apply_event(Event::SearchResults { query: words.into(), results, generation });
@@ -101,7 +101,7 @@ fn land(gui: &mut Gui, words: &str, hits: Value) {
 }
 
 /// `/`, and `words` in place of what the box held.
-fn type_search(gui: &mut Gui, words: &str) {
+pub(super) fn type_search(gui: &mut Gui, words: &str) {
     key(gui, KeyCode::Char('/'));
     assert!(gui.app.editing_query && gui.active == SEARCH_NAV, "the box is open");
     while !gui.app.query.is_empty() {
@@ -112,7 +112,7 @@ fn type_search(gui: &mut Gui, words: &str) {
 
 /// "moon" searched, its hits landed: the class menu, its cursor held as the
 /// Enter that asked leaves it.
-fn landed(counts: [usize; 5]) -> Gui {
+pub(super) fn landed(counts: [usize; 5]) -> Gui {
     let mut gui = stage();
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
@@ -1267,7 +1267,7 @@ fn ink(gui: &mut Gui, y: u16) -> ratatui::style::Color {
     buffer[(room.x, room.y + y)].fg
 }
 
-fn open(gui: &mut Gui, index: usize) {
+pub(super) fn open(gui: &mut Gui, index: usize) {
     gui.act(Act::PaneRow(List::Search, index, RowVerb::Open));
 }
 

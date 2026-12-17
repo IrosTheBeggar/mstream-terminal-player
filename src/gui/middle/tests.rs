@@ -286,11 +286,11 @@ fn a_cells_room_inside_the_frame_is_drawn_and_claimed_as_before() {
 /// Files on the session's own server is a part of the frame where its room
 /// has an egui face: the room's columns from the row under the strip, where
 /// its line one reaches, to the bar; from the banner's row down under a pick,
-/// and wider with the queue folded. So are the six list rooms and the Albums
-/// room there. A peer's Files, its lists and its albums, every other room, and
-/// Files with the room's face off are none: the cells draw them. Claimed for
-/// a peer, egui would blank the read-only crumb and the copy marks it cannot
-/// draw yet.
+/// and wider with the queue folded. So are the six list rooms, the Albums
+/// room and Search there. A peer's Files, its lists, its albums and its Search,
+/// every other room, and Files with the room's face off are none: the cells
+/// draw them. Claimed for a peer, egui would blank the read-only crumb and the
+/// copy marks it cannot draw yet.
 #[test]
 fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
     let _en = in_locale("en");
@@ -309,7 +309,7 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
 
     for (index, up) in ROOMS.iter().enumerate() {
         gui.active = index;
-        let own = [FILES_NAV, ALBUMS_NAV].contains(&index) || LISTS.contains(&index);
+        let own = [FILES_NAV, ALBUMS_NAV, SEARCH_NAV].contains(&index) || LISTS.contains(&index);
         assert_eq!(room(&mut gui), own.then_some(ROOM), "{up:?}");
         gui.app.session.peer = Some((HOST.into(), 3));
         assert_eq!(room(&mut gui), None, "a peer's {up:?}");
@@ -330,7 +330,8 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
 /// its drill was left: a list room by the lists' face, the Albums room by the
 /// wall's. One left nowhere, as a server switched while another screen stood
 /// leaves it, is the frame's too. A peer's, and any with the room's face off,
-/// are the cells'. Read by the drill alone, a wall or an album left behind in
+/// are the cells'. Search is its own face's, whatever the Library's drill
+/// stands on. Read by the drill alone, a wall or an album left behind in
 /// another room (Search, Playlists) would be drawn over it.
 #[test]
 fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_drilled() {
@@ -347,11 +348,12 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
             egui_view::RoomView::Wall(_) => Room::Wall,
             egui_view::RoomView::Album(_) => Room::Album,
         });
-        assert_eq!(drawn, face, "{what}: the view is its face's");
+        // Search's face is still to draw.
+        assert_eq!(drawn, face.filter(|face| *face != Room::Search), "{what}: the view is its face's");
         face
     };
     // The same drill on a peer's session, with the room's face off, with no
-    // session, and in a room that has no face.
+    // session, in a room with a face of its own, and in one that has none.
     let elsewhere = |gui: &mut Gui, what: &str, offline: Room| {
         let up = gui.active;
         gui.app.session.peer = Some((HOST.into(), 3));
@@ -363,9 +365,9 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
         gui.app.connected = false;
         assert_eq!(face_up(gui, what), Some(offline), "{what}: no session");
         gui.app.connected = true;
-        for other in [SEARCH_NAV, PLAYLISTS_NAV] {
+        for (other, face) in [(SEARCH_NAV, Some(Room::Search)), (PLAYLISTS_NAV, None)] {
             gui.active = other;
-            assert_eq!(face_up(gui, what), None, "{what}: left behind in {}", ROOMS[other].label());
+            assert_eq!(face_up(gui, what), face, "{what}: left behind in {}", ROOMS[other].label());
         }
         gui.active = up;
     };
@@ -427,6 +429,25 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
         assert_eq!(gui.app.library_stack.here(), &LibraryNode::Root);
         assert_eq!(face_up(&mut gui, "the drill nowhere"), Some(face));
     }
+}
+
+/// Search stays the cells' in the running window until its face is whole:
+/// with no test asking for it ([`ChromeUi::forced`]) the room's face has none
+/// to give there, while Files and the Albums room keep theirs. Guards a blank
+/// Search in a player built between the commits that draw it.
+///
+/// [`ChromeUi::forced`]: crate::gui::chrome::ChromeUi
+#[test]
+fn search_is_the_cells_until_its_face_is_whole() {
+    let mut gui = frame_gui(0);
+    let mut face = |nav: usize| {
+        gui.act(Act::Nav(nav));
+        // As the window's own panel would leave them.
+        (gui.faces, gui.chrome.forced) = (FRAME, None);
+        face_of(&gui)
+    };
+    assert_eq!((face(SEARCH_NAV), SEARCH_ON), (None, false));
+    assert_eq!((face(FILES_NAV), face(ALBUMS_NAV)), (Some(Room::Files), Some(Room::Wall)));
 }
 
 /// Where egui draws Files, the cells draw nothing in the room's columns and
