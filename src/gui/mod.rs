@@ -4927,8 +4927,8 @@ mod tests {
             title: vec![SearchTrack {
                 name: "Moonstruck".into(),
                 filepath: "m/a.mp3".into(),
-                album_art_file: None,
                 metadata: TrackMetadata { duration: Some(224.0), ..TrackMetadata::default() },
+                ..Default::default()
             }],
             files: Vec::new(),
             lyrics: Vec::new(),

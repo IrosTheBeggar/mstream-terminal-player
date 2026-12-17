@@ -5726,8 +5726,7 @@ mod tests {
         let hit = |name: &str| SearchTrack {
             name: name.into(),
             filepath: format!("lib/{name}.mp3"),
-            album_art_file: None,
-            metadata: TrackMetadata::default(),
+            ..Default::default()
         };
         app.apply_event(Event::SearchResults {
             generation: app.session_gen(),

@@ -1431,8 +1431,7 @@ fn every_class_a_search_matched_is_reachable() {
     let hit = |p: &str| SearchTrack {
         name: p.to_string(),
         filepath: p.to_string(),
-        album_art_file: None,
-        metadata: TrackMetadata::default(),
+        ..Default::default()
     };
     app.search_submitted = Some("moon".into());
     app.apply_event(Event::SearchResults {
