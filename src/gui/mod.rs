@@ -1187,6 +1187,12 @@ impl Gui {
                 } else if screen != Screen::Device {
                     device::close(self);
                 }
+                // Back on Search it is arrived at as by its nav row: a
+                // session changed under another screen, or a search that
+                // failed there, opened no box behind it.
+                if screen == Screen::Library && was != Screen::Library && self.active == SEARCH_NAV && self.app.connected {
+                    search::arrive(self);
+                }
             }
             Act::VizWindow => vizwin::toggle(self),
             Act::QuitSync(yes) => device::quit_answer(self, yes),

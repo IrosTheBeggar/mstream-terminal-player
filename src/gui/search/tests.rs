@@ -668,6 +668,77 @@ fn a_session_that_comes_to_search_opens_its_box() {
     assert!(!gui.app.editing_query, "not under another screen");
 }
 
+/// Back on the Library from another screen Search is arrived at as by its nav
+/// row: its box is open where a search is the next thing to do, on the server
+/// the session went to meanwhile, after a search that failed meanwhile, and
+/// where none was asked. One out or landed keeps its shut box and its rows; a
+/// box left open over another screen is as it was, what was typed in it too;
+/// and another room, or no session, opens none. A server switched from the
+/// Stats screen left an empty room with its box shut.
+#[test]
+fn search_is_arrived_at_from_another_screen_as_from_its_nav_row() {
+    let _en = in_locale("en");
+    let switched: Step = |gui| {
+        gui.app.connected = false;
+        gui.app.shed_server_state();
+        gui.app.connected = true;
+        gui.reopen_room();
+    };
+    let failed: Step = |gui| {
+        let generation = gui.app.session_gen();
+        gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+    };
+    let asked = || {
+        let mut gui = stage();
+        type_search(&mut gui, "moon");
+        key(&mut gui, KeyCode::Enter);
+        gui
+    };
+    // What stood as the room was left, what came meanwhile, and whether its
+    // box is open after, on which words.
+    type Left<'a> = (&'static str, &'a dyn Fn() -> Gui, Step, bool, &'static str);
+    let left: [Left; 8] = [
+        ("another server", &|| landed([2, 2, 3, 1, 1]), switched, true, ""),
+        ("a search failed", &asked, failed, true, "moon"),
+        ("never asked, its box shut", &|| {
+            let mut gui = stage();
+            gui.act(Act::Nav(SEARCH_NAV));
+            key(&mut gui, KeyCode::Esc);
+            gui
+        }, |_| {}, true, ""),
+        ("a search out", &asked, |_| {}, false, "moon"),
+        ("one that landed", &asked, |gui| land(gui, "moon", hits([2, 2, 3, 1, 1])), false, "moon"),
+        ("one that stood", &|| landed([2, 2, 3, 1, 1]), |_| {}, false, "moon"),
+        ("the box open", &typing, |_| {}, true, "light"),
+        ("the session lost", &stage, |gui| gui.app.connected = false, false, ""),
+    ];
+    for (what, stand, comes, opens, words) in left {
+        for screen in [Screen::NowPlaying, Screen::Stats] {
+            let mut gui = stand();
+            gui.active = SEARCH_NAV;
+            let held = gui.search_view.held;
+            gui.act(Act::Screen(screen));
+            comes(&mut gui);
+            gui.act(Act::Screen(Screen::Library));
+            assert_eq!((gui.app.editing_query, gui.app.query.as_str()), (opens, words), "{what}");
+            assert!(!gui.app.connected || gui.app.tab == Tab::Search, "{what}: its own pane");
+            assert_eq!(gui.search_view.held, held && !opens, "{what}: the rows' cursor");
+        }
+    }
+
+    let mut gui = stage();
+    gui.act(Act::Nav(FILES_NAV));
+    gui.act(Act::Screen(Screen::Stats));
+    gui.act(Act::Screen(Screen::Library));
+    assert!(!gui.app.editing_query, "another room's");
+    // The Library's own tab, pressed over Search, is no arrival.
+    let mut gui = stage();
+    gui.act(Act::Nav(SEARCH_NAV));
+    key(&mut gui, KeyCode::Esc);
+    gui.act(Act::Screen(Screen::Library));
+    assert!(!gui.app.editing_query, "Esc's shut box stays shut");
+}
+
 /// Enter on an empty box is an Esc, over a search still out too: it asks
 /// nothing, the box says the words that are out again, and no row of theirs
 /// is lit as they land. The cursor was picked up for hits it had not asked

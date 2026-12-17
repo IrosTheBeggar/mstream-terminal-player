@@ -47,11 +47,12 @@ was, asking the server nothing.
 
 1. **The box opens** by a press on it, by `/`, and by itself where a search
    is the next thing to do: as the room comes up, as its nav row is pressed
-   again, and as a session comes up under it, while nothing has been
-   searched on that session or the last search failed. Over a search that is
-   out or has landed it stays as it was, and a search that fails with the
-   room on screen opens nothing. It opens only with a session up, with the
-   words it had, the caret after them. Opening it puts both of the room's
+   again, as a session comes up under it, and as another screen (Stats, Now
+   Playing) gives way to it, while nothing has been searched on that session
+   or the last search failed. Over a search that is out or has landed it
+   stays as it was, and a search that fails with the room on screen opens
+   nothing. It opens only with a session up, with the words it had, the
+   caret after them. Opening it puts both of the room's
    hands down (clause 14), for it takes their keys.
 2. **While it is open every key but Ctrl+C, which quits, is the box's**,
    ahead of the queue panel's and of an armed pick's: `q`, the digits, `C`,
@@ -416,7 +417,8 @@ search ("Filenames", "20 matches") are English too, and its own.
   `row_words`, `no_rows` and `holds_nothing`. `box_open` says whether the box
   has the keys: the App's `editing_query` alone can be left set with another
   room up, and `Gui::forward` ends it before the first action there.
-  `arrive` opens the box for the nav and for a session, `acts_on_the_list`
+  `arrive` opens the box for the nav, for a session and for the way back from
+  another screen, `acts_on_the_list`
   names what ends the typing, and `Gui::let_pick_go` lets a pick go over any
   prompt.
 - **Cells**: `search::draw`, its rows by the shell's `draw_worded_rows` and
@@ -517,7 +519,9 @@ search ("Filenames", "20 matches") are English too, and its own.
       saw. Files' did so too. Both rest now, as the list rooms' did, and the
       tips line is the one every room has then (clause 12);
     - a blank Enter over a search still out lit the first of its hits, though
-      it had asked for none (clause 3).
+      it had asked for none (clause 3);
+    - a session changed while another screen was up left the box shut on the
+      way back (clause 1).
   - **The looks the canvas chose that the cells do not have**: one field
     with a magnifier for the card (D-S6-34); a lamp to each chip, the ring
     round the hand's (D-S6-36); figures in the monospace (D-S6-37).
@@ -560,8 +564,6 @@ search ("Filenames", "20 matches") are English too, and its own.
     - on a peer reached directly, its guest token running out ends a search
       that is out, as an expired sign-in does, though the session stays and
       the token is renewed: the room says it failed, and nothing asks again;
-    - a server switched from another screen leaves the box shut behind it:
-      back on the Library, `/`, a press on the box or the nav's row opens it;
     - an artist or an album on its way whose wait another room's failure
       ended says "(nothing here)" until it comes;
     - of "moon", "light" and "moon" again asked in a row, a failure of the
