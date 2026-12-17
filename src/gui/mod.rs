@@ -51,6 +51,7 @@ mod opener;
 pub(crate) mod peer_recs;
 mod playlists;
 mod queue;
+mod search;
 mod servers;
 mod server_log;
 mod sonic;
@@ -83,18 +84,20 @@ use rust_i18n::t;
 
 use crate::config::{self, Config};
 use crate::kit::{
-    GroundGuard, ListView, POINTER_RESET, Surface, dim, input_display_composing, scroll_list,
-    set_pointer_shape,
+    GroundGuard, ListView, POINTER_RESET, Surface, dim, input_display_composing, set_pointer_shape,
 };
 use crate::kit::pace::{Expecting, REDRAW_ANYWAY};
 use crate::kit::theme::{self, legacy_conhost, th};
-use crate::tui::app::{
-    Action, App, Effect, Entry, MessageKind, SEARCH_CLASSES, SearchClass, SearchNode, Tab,
-};
+use crate::tui::app::{Action, App, Effect, Entry, MessageKind, Tab};
+// What the shell's tests ask of the Search room.
+#[cfg(test)]
+use crate::tui::app::{SEARCH_CLASSES, SearchClass, SearchNode};
 use crate::tui::worker::{AudioCmd, Event};
 use crate::tui::{self, worker};
 
 use bar::{BarView, Now};
+#[cfg(test)]
+use search::class_label;
 // The strip's geometry, which the shell's tests measure.
 #[cfg(test)]
 use strip::{TOP_KEYS, top_rects, top_strip_end};
@@ -539,21 +542,6 @@ const RATED_NAV: usize = 13;
 const TORRENT_NAV: usize = 14;
 const YOUTUBE_NAV: usize = 15;
 const PEER_RECS_NAV: usize = 16;
-
-/// A class's slot in [`SEARCH_CLASSES`] — the chip order.
-fn class_idx(class: SearchClass) -> usize {
-    SEARCH_CLASSES.iter().position(|c| *c == class).unwrap_or(0)
-}
-
-fn class_label(class: SearchClass) -> String {
-    match class {
-        SearchClass::Artists => t!("gui.class.artists").to_string(),
-        SearchClass::Albums => t!("gui.class.albums").to_string(),
-        SearchClass::Titles => t!("gui.class.titles").to_string(),
-        SearchClass::Files => t!("gui.class.files").to_string(),
-        SearchClass::Lyrics => t!("gui.class.lyrics").to_string(),
-    }
-}
 
 // ── Settings rows ───────────────────────────────────────────────────────────
 
@@ -1063,6 +1051,9 @@ impl Gui {
         if playlists::act(self, &act) {
             return false;
         }
+        if search::act(self, &act) {
+            return false;
+        }
         if torrent::act(self, &act) {
             return false;
         }
@@ -1519,15 +1510,6 @@ impl Gui {
             Act::QueueRemove(i) => {
                 let effects = self.app.remove_queue_row(i);
                 self.pend(effects);
-            }
-            Act::Chip(i) => {
-                self.chip = i;
-                self.classes_on[i] = !self.classes_on[i];
-            }
-            Act::EditQuery => {
-                if self.app.connected {
-                    self.forward(Action::StartSearch);
-                }
             }
             // Activation is the TUI's Enter: toggles flip, the blend steps
             // up, radios choose.
@@ -1986,7 +1968,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
                     | NavId::Rated
                     | NavId::LastPlayed
                     | NavId::MostPlayed => library::draw(frame, gui, content),
-                    NavId::Search => draw_search(frame, gui, content),
+                    NavId::Search => search::draw(frame, gui, content),
                     NavId::Settings => draw_settings(frame, gui, content),
                     NavId::Sonic => sonic::draw(frame, gui, content),
                     NavId::Playlists => playlists::draw(frame, gui, content),
@@ -2688,164 +2670,6 @@ fn draw_worded_rows(
     }
 }
 
-/// Search: the query card, the five class chips (the search params — the
-/// server answers every class at once, so the choice is instant), and the
-/// App's Search pane beneath: the class menu with hit counts, then
-/// whatever a drill opened — artists into albums into tracks, all through
-/// the shared state machine.
-fn draw_search(frame: &mut Frame, gui: &mut Gui, content: Rect) {
-    if !gui.app.connected {
-        servers::draw_disconnected(frame, gui, content, 0);
-        return;
-    }
-
-    // The query card: a kit input — accent border and caret while it takes
-    // keys, dim at rest, one click to wake it.
-    let editing = gui.app.editing_query;
-    let card = Rect { x: content.x, y: content.y, width: content.width, height: 3 };
-    let card_hover = gui.ui.hovers(card);
-    let border = if editing {
-        Style::default().fg(th().accent)
-    } else if card_hover {
-        Style::default().fg(th().bright)
-    } else {
-        dim()
-    };
-    let block = ratatui::widgets::Block::default()
-        .borders(ratatui::widgets::Borders::ALL)
-        .border_type(ratatui::widgets::BorderType::Rounded)
-        .border_style(border);
-    let inner = block.inner(card);
-    frame.render_widget(block, card);
-    let field = inner.width.saturating_sub(2) as usize;
-    if editing {
-        let cursor = gui.app.query.chars().count();
-        text_field(frame, &mut gui.ui, inner.x + 1, inner.y, &gui.app.query, cursor, field as u16, Style::default());
-    } else if gui.app.query.is_empty() {
-        put(frame, inner.x + 1, inner.y, &t!("gui.search.placeholder"), dim());
-    } else {
-        put(frame, inner.x + 1, inner.y, &bar::clip(&gui.app.query, field), Style::default());
-    }
-    gui.ui.click(card, Act::EditQuery);
-    gui.ui.tip_keyed(card, t!("gui.search.edit_tip").to_string());
-
-    // The class chips: toggle words wearing their state (the bar's toggle
-    // grammar), the chip cursor as the one selection bg.
-    let mut x = content.x;
-    let chips_y = content.y + 3;
-    for (i, class) in SEARCH_CLASSES.iter().enumerate() {
-        let label = class_label(*class);
-        let rect = Rect { x, y: chips_y, width: label.chars().count() as u16, height: 1 };
-        let hover = gui.ui.hovers(rect);
-        let style = if gui.chip == i && gui.cursor.is_none() && !editing {
-            sel().add_modifier(Modifier::BOLD)
-        } else if hover {
-            bright_bold()
-        } else if gui.classes_on[i] {
-            Style::default().fg(th().ok).add_modifier(Modifier::BOLD)
-        } else {
-            dim()
-        };
-        put(frame, x, chips_y, &label, style);
-        gui.ui.click(rect, Act::Chip(i));
-        x += rect.width + 2;
-    }
-
-    // The summary (the App's own words) — or the busy line while the
-    // reply is out.
-    if let Some(summary) = gui.app.search_summary.clone() {
-        put(frame, content.x, chips_y + 1, &bar::clip(&summary, content.width as usize), dim());
-    }
-
-    if gui.app.search_hits.is_none() {
-        return;
-    }
-
-    // The pane, class-filtered at the MENU level only: a chip turned off
-    // hides its class row; inside a drill every row shows. Rows pair with
-    // their pane index, so clicks land on the right entry either way.
-    let entries = &gui.app.search.entries;
-    let at_menu = entries.iter().all(|e| matches!(e, Entry::Search { .. }));
-    let visible_rows: Vec<(usize, &Entry)> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| match e {
-            Entry::Search { node: SearchNode::Class(c), .. } if at_menu => {
-                gui.classes_on[class_idx(*c)]
-            }
-            _ => true,
-        })
-        .collect();
-
-    let list = Rect {
-        x: content.x,
-        y: chips_y + 3,
-        width: content.width - 2,
-        height: content.height.saturating_sub(6 + 2),
-    };
-    if visible_rows.is_empty() {
-        put(frame, list.x, list.y, &t!("gui.files.empty"), dim());
-        return;
-    }
-    let selected = gui.app.search.state.selected();
-    let sel_pos = selected.and_then(|sel| visible_rows.iter().position(|(i, _)| *i == sel));
-    let (first, visible) = gui.search_view.window(visible_rows.len(), sel_pos, list.height as usize);
-    let shown = gui.search_view.shown(selected);
-    // A connected server's song hits wear their songs' copies (the user's
-    // 2026-10-27 call): asked for the hits on screen, by the query they
-    // answer — never while it is being typed.
-    let total = visible_rows.len();
-    let indices: Vec<usize> = visible_rows[first..first + visible].iter().map(|(i, _)| *i).collect();
-    if gui.app.session.peer.is_some() && !gui.app.editing_query {
-        // The block of hits that holds those on screen.
-        let near: Vec<usize> = visible_rows[keep_doors::near(first, visible, total)].iter().map(|(i, _)| *i).collect();
-        search_marks(gui, &near);
-    }
-    let entries = &gui.app.search.entries;
-    let rows: Vec<(usize, &Entry)> = indices.iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
-    let marks = keep_doors::row_marks(&gui.app, &rows, false);
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
-    draw_marked_rows(
-        frame,
-        &mut gui.ui,
-        playing,
-        &rows,
-        &marks,
-        list,
-        shown,
-        List::Search,
-        gui.app.capture.is_none(),
-    );
-    scroll_list(
-        frame,
-        &mut gui.ui,
-        Rect { x: content.right() - 1, y: list.y, width: 1, height: list.height },
-        total,
-        visible,
-        first,
-        Act::ScrollBy(List::Search, -1),
-        Act::ScrollBy(List::Search, 1),
-        |first| Act::ScrollTo(List::Search, first),
-    );
-}
-
-/// Search's marks on a connected server, asked of the App's holder (the
-/// user's 2026-10-27 call): the song hits on screen or near — the pane's
-/// rows at `indices` — by the query on the card.
-fn search_marks(gui: &mut Gui, indices: &[usize]) {
-    fn rows_of<'a>(app: &'a App, indices: &[usize]) -> Vec<(usize, &'a Entry)> {
-        indices.iter().filter_map(|&i| app.search.entries.get(i).map(|e| (i, e))).collect()
-    }
-    let query = gui.app.query.clone();
-    let rows_sig = keep_doors::sig(|h| {
-        use std::hash::Hash;
-        query.hash(h);
-        keep_doors::hash_rows(&rows_of(&gui.app, indices), h);
-    });
-    let page = crate::tui::app::keep::MarksPage::Search(query);
-    keep_doors::ask(gui, page, keep_doors::Own::None, rows_sig, |app| keep_doors::list_rows(&rows_of(app, indices), false));
-}
-
 fn draw_settings(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     match gui.settings_room {
         Some(SettingsRoom::Servers) => return servers::draw_room(frame, gui, content),
@@ -3184,28 +3008,17 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     }
     let settings = gui.active == SETTINGS_NAV;
     let files = gui.active == FILES_NAV;
-    let search = gui.active == SEARCH_NAV;
-    // The query box owns the keyboard while it is taking text — q, the
-    // digits and the transport letters are all just letters here.
-    if search && gui.app.editing_query {
-        match key.code {
-            KeyCode::Enter => {
-                // The query typed is the list walked (the kit's list-cursor
-                // law): the hits arrive with the cursor up on the first.
-                gui.forward(Action::Submit);
-                gui.search_view.pick_up();
-            }
-            KeyCode::Esc => gui.forward(Action::Cancel),
-            KeyCode::Backspace => gui.forward(Action::Backspace),
-            KeyCode::Char(c) => gui.forward(Action::Input(c)),
-            _ => {}
-        }
-        return false;
+    // Search's query box, while it is taking text.
+    if let Some(quit) = search::box_key(gui, key) {
+        return quit;
     }
     // Keep a copy's `c` in the browse rooms — the held row or card, else
     // the page's own subject (keep-a-copy spec §4.9) — and `C`, the Copies
     // list (the user's 2026-10-27 decision).
     if let Some(quit) = keep_doors::room_key(gui, key) {
+        return quit;
+    }
+    if let Some(quit) = search::handle_key(gui, key) {
         return quit;
     }
     match key.code {
@@ -3281,25 +3094,6 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         // Add from YouTube's door: `y`, under every word its spot shows and
         // where the word gave way — no letter on screen (TermFiles F1).
         KeyCode::Char('y') if files && ytdl_here::door_live(gui) => ytdl_here::open(gui),
-        // Search browsing: the same pane keys as Files, plus the chip
-        // cursor on ←/→ and `t` to flip the class under it.
-        KeyCode::Down if search => gui.walk(List::Search, Action::Down),
-        KeyCode::Up if search => gui.walk(List::Search, Action::Up),
-        KeyCode::Enter if search => gui.row_verb(List::Search, Action::Activate),
-        KeyCode::Char('h') | KeyCode::Backspace if search => {
-            gui.seat(List::Search);
-            gui.forward(Action::Back);
-        }
-        KeyCode::Char('a') if search => gui.row_verb(List::Search, Action::AddToQueue),
-        KeyCode::Char('N') if search => gui.row_verb(List::Search, Action::AddNext),
-        KeyCode::Char('P') if search => gui.row_verb(List::Search, Action::PlayNow),
-        KeyCode::Esc if search && gui.search_view.held => gui.search_view.stow(),
-        KeyCode::Left if search => gui.chip = gui.chip.saturating_sub(1),
-        KeyCode::Right if search => gui.chip = (gui.chip + 1).min(SEARCH_CLASSES.len() - 1),
-        KeyCode::Char('t') if search => {
-            let chip = gui.chip;
-            return gui.act(Act::Chip(chip));
-        }
         KeyCode::Esc => gui.cursor = None,
         KeyCode::Left => {
             if let Some(row) = gui.cursor.filter(|_| settings) {
