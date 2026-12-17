@@ -756,9 +756,11 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     (library-shell.md clauses 18–19). Quick config and First song's list
     lay none: the window beneath them rests undimmed. Every key is quick
     config's while it is up, so a field left open beneath it, a room's
-    filter or Search's box, has no caret then: the input method is off, and
-    the desktop window types no paste *(2026-12-17)*. Put away, the field has
-    its caret again where it stood.
+    filter or Search's box, loses the input method's caret with them: the
+    input method is off, and the desktop window types no paste
+    *(2026-12-17)*. The field's look stays, its accent edge where it has one
+    and the caret painted after its words. Put away, the field has the keys
+    and the input method again where they stood.
 59. **Learn from skips and Seeds** *(new 2026-11-17)* — Sonic
     similarity's two sub-rows, under it in MATCH (E-AutoDJ). **Learn from
     skips** is a switch, `[✓]` / `[ ]` at the values' edge, with its line
@@ -1050,8 +1052,9 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
       the bar, as the cells' does. A press on a song picks it, and a press
       anywhere off it, the chip among it, closes it. It lays no scrim: the
       window beneath stands at rest, undimmed and dead, no tooltip of it
-      ripens, and a field open in it has no caret, in either face (clause
-      58; 2026-12-17). Where it holds fewer songs than it has, the kit's thumb
+      ripens, and a field open in it looks as it did and has not the input
+      method's caret, in either face (clause 58; 2026-12-17). Where it
+      holds fewer songs than it has, the kit's thumb
       shows where they stand; the keys and the wheel walk the cursor. The
       First song question's own Recently played list stays the cells'.
     - **The nav's `•`** (entry point 2) is an LED in the ok green, and the
@@ -2630,11 +2633,12 @@ where this player differs, the build settled it so:
   under quick config, First song's list and the empty queue's Recently
   played list too now, in either face, so the clause holds as written,
   and the Recently played list's two faces no longer part on it.
-- **2026-12-17 — Quick config and the Recently played list take the caret of
-  the field under them** (clauses 58 and 68), in either face. The field kept
-  it, so the window kept its input method on and typed a paste: over an open
-  box in Search, quick config came up from the bar's chevron, and the spaces
-  of a pasted line brought its hand up and pressed the setting under it.
+- **2026-12-17 — Quick config and the Recently played list take the input
+  method's caret from the field under them** (clauses 58 and 68), in either
+  face; the field's edge and its painted caret stay. The field kept it, so
+  the window kept its input method on and typed a paste: over an open box in
+  Search, quick config came up from the bar's chevron, and the spaces of a
+  pasted line brought its hand up and pressed the setting under it.
   First song's list needs no such rule: it hangs in the Auto DJ room alone,
   which has no field of its own under it.
 

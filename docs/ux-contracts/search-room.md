@@ -79,11 +79,13 @@ was, asking the server nothing.
    room, by any way there is, ends it too. A chip, the wheel, the list's
    thumb and the queue panel leave the box open, and so does another screen
    (Stats, Now Playing), which comes back to it.
-6. **Under what stands over the room** the box has neither keys nor caret:
-   a modal, a sheet, the quit's gate, quick config, the empty queue's
-   Recently played list. The input method is off there, and the window types
-   no paste into it. Put away, the box is open as it was. Under the server
-   menu it keeps its caret: any key but Esc closes that menu and goes on
+6. **Under what stands over the room** an open box loses its keys and the
+   input method's caret: under a modal, a sheet, the quit's gate, quick
+   config and the empty queue's Recently played list. The input method is
+   off there, and the window types no paste into it. Its look stays, the
+   accent's edge and the caret painted after its words, as every open
+   field's does under them. Put away, the box has both back. Under the
+   server menu it keeps them: any key but Esc closes that menu and goes on
    into the box (multi-server.md clause 12).
 7. **An armed pick under an open prompt**, the box's or a room's filter:
    Esc ends the prompt and the next Esc lets the pick go. Over a filter kept
@@ -518,8 +520,9 @@ search ("Filenames", "20 matches") are English too, and its own.
     - the way back's word is measured in both of its faces on every room's
       line, for a "1" is wider in Segoe UI's regular than in its semibold and
       "11 matches" was cut at rest (library-shell.md clauses 30, 38 and 40);
-    - quick config and the empty queue's Recently played list take the caret
-      of any field under them, Files' filter too (auto-dj.md clauses 58 and
+    - quick config and the empty queue's Recently played list take the keys
+      and the input method's caret from any field under them, Files' filter
+      too, and leave its look as it is (clause 6; auto-dj.md clauses 58 and
       68).
   - **Where the two faces part**:
     - how many rows stand: 14 here and 15 in cells at 800×480, 30 and 35 at
