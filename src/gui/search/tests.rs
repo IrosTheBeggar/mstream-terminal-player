@@ -1,6 +1,8 @@
 //! The Search room's shell, headless: who holds the keys while a search is
 //! typed, what ends the typing, what each way out of the room leaves behind,
-//! and the two hands the room has, the rows' and the chips'.
+//! and the two hands the room has, the rows' and the chips'. Then what it
+//! says, as its cells draw it: the place line, the counts and the words of a
+//! list with no row.
 
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -1141,5 +1143,579 @@ fn the_chips_stand_apart_whole_and_each_takes_its_own_press_in_every_language() 
         assert!(gaps.iter().all(|gap| *gap == gaps[0] && (1..=2).contains(gap)), "{locale}: {gaps:?}");
         assert!(!open || locale == "ja" || gaps[0] == 2, "{locale}: two cells wherever they fit");
         assert!(open || gaps[0] == 2, "{locale}: the queue folded");
+    }
+}
+
+// ── The place line ──────────────────────────────────────────────────────────
+
+/// Where the place line and the list's first row stand, from the room's top.
+const PLACE: u16 = 4;
+const FIRST: u16 = 6;
+
+/// The words `buffer` has on row `y` from `xs` on: a wide glyph's second cell
+/// skipped, the blanks after them trimmed.
+fn words_in(buffer: &Buffer, xs: std::ops::Range<u16>, y: u16) -> String {
+    let (mut x, mut words) = (xs.start, String::new());
+    while x < xs.end {
+        let symbol = buffer[(x, y)].symbol();
+        words.push_str(symbol);
+        x += crate::kit::width(symbol).max(1) as u16;
+    }
+    words.trim_end().to_string()
+}
+
+/// What the room says on its row `y`.
+fn row(gui: &mut Gui, y: u16) -> String {
+    let buffer = buffer(gui);
+    let room = gui.room_rect();
+    words_in(&buffer, room.x..room.right(), room.y + y)
+}
+
+/// `left` from the room's left and `right` ending a cell in from its right,
+/// as the place line has them.
+fn across(gui: &Gui, left: &str, right: &str) -> String {
+    let room = usize::from(gui.room_rect().width) - 1;
+    let gap = room - crate::kit::width(left) - crate::kit::width(right);
+    format!("{left}{}{right}", " ".repeat(gap)).trim_end().to_string()
+}
+
+/// The ink of the first cell of the room's row `y`.
+fn ink(gui: &mut Gui, y: u16) -> ratatui::style::Color {
+    let buffer = buffer(gui);
+    let room = gui.room_rect();
+    buffer[(room.x, room.y + y)].fg
+}
+
+fn open(gui: &mut Gui, index: usize) {
+    gui.act(Act::PaneRow(List::Search, index, RowVerb::Open));
+}
+
+/// The artist or the album being opened answers with `data`.
+fn land_drill(gui: &mut Gui, data: LibraryData) {
+    let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("nothing was opened") };
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::Library { generation, dest: Tab::Search, node, data });
+}
+
+/// One row of an artist's albums, as the server sends it: `artists` the main
+/// credits of every row the card stands for, its credit null where they
+/// disagree.
+fn album_row(name: &str, artists: &[&str], year: Option<i32>) -> Value {
+    let credit = if let [only] = artists { Some(only) } else { None };
+    json!({
+        "name": name, "album_art_file": null, "year": year, "album_artist": credit, "artists": artists, "compilation": false,
+        "year_min": year, "year_max": year, "track_count": 2, "duration": 400.0
+    })
+}
+
+fn albums_of(rows: Value) -> LibraryData {
+    LibraryData::Albums(serde_json::from_value(rows).expect("the server's shape"))
+}
+
+/// An artist's loose songs as the loader hands them on: no name, and his own
+/// name on them, which no listing sends (`worker::load_library`).
+fn loose_songs_of(artist: &str) -> crate::api::types::Album {
+    let mut row: crate::api::types::Album = serde_json::from_value(json!({
+        "name": null, "album_art_file": null, "year": null, "album_artist": null, "artists": [], "compilation": false
+    }))
+    .expect("the server's shape");
+    row.artist = Some(artist.into());
+    row
+}
+
+/// One song of an album, as the server sends it.
+fn song_row(title: &str, artist: &str, disk: Option<u32>, track: Option<u32>) -> Value {
+    json!({
+        "filepath": format!("music/{artist}/{title}.mp3"),
+        "metadata": { "artist": artist, "album": "Cassini", "title": title, "disk": disk, "track": track, "duration": 200.0 }
+    })
+}
+
+fn songs_of(rows: Value) -> LibraryData {
+    LibraryData::Tracks(serde_json::from_value(rows).expect("the server's shape"))
+}
+
+/// A way out of a drill, named for what an assertion says.
+const WAYS_BACK: [(&str, Step); 2] = [
+    ("the way back", |gui| {
+        buffer(gui);
+        let room = gui.room_rect();
+        let act = gui.ui.hit(Position { x: room.x, y: room.y + PLACE });
+        assert_eq!(act, Some(Act::SearchBack), "a press on the way back");
+        gui.act(Act::SearchBack);
+    }),
+    ("h", |gui| key(gui, KeyCode::Char('h'))),
+];
+
+/// The line under the chips says where the drill stands at every step, and
+/// how much is there: the search's count at the menu; inside a class the way
+/// back to it, the class and its own count; inside an artist the class he was
+/// found in; inside an album the class or the artist it was opened from, its
+/// credit and its year. A step out by the way back or by `h` says the last
+/// place again. It said "9 matches" at every one of them, and the way out was
+/// the `..` row alone.
+#[test]
+fn the_place_line_says_where_the_drill_stands_at_every_step() {
+    let _en = in_locale("en");
+    for (way, back) in WAYS_BACK {
+        let mut gui = landed([2, 2, 3, 1, 1]);
+        let menu = "9 matches".to_string();
+        assert_eq!(row(&mut gui, PLACE), menu);
+        for (i, (class, count)) in
+            [("Artists", "2 items"), ("Albums", "2 items"), ("Titles", "3 items"), ("Files", "1 item"), ("Lyrics", "1 item")]
+                .into_iter()
+                .enumerate()
+        {
+            open(&mut gui, i);
+            let want = across(&gui, &format!("\u{25c2} 9 matches \u{25b8} {class}"), count);
+            assert_eq!(row(&mut gui, PLACE), want);
+            back(&mut gui);
+            assert_eq!(row(&mut gui, PLACE), menu, "{way}: out of {class}");
+        }
+
+        // Into an artist, and one of his albums.
+        open(&mut gui, 0);
+        let class = row(&mut gui, PLACE);
+        open(&mut gui, 1);
+        assert_eq!(row(&mut gui, PLACE), "\u{25c2} Artists \u{25b8} Artist 00", "no count on the way");
+        land_drill(&mut gui, albums_of(json!([
+            album_row("Cassini", &["Artist 00"], Some(1994)), album_row("Split", &["Orbit"], Some(2001)), album_row("Sampler", &["Orbit", "Vela"], None),
+        ])));
+        let artist = across(&gui, "\u{25c2} Artists \u{25b8} Artist 00", "3 items");
+        assert_eq!(row(&mut gui, PLACE), artist);
+        // His own album says him once; another's says whose it is, as the
+        // album page does, and one its rows disagree on names them.
+        for (album, left) in [
+            (1, "\u{25c2} Artist 00 \u{25b8} Cassini · 1994"),
+            (2, "\u{25c2} Artist 00 \u{25b8} Split — Orbit · 2001"),
+            (3, "\u{25c2} Artist 00 \u{25b8} Sampler — Orbit, Vela"),
+        ] {
+            open(&mut gui, album);
+            assert_eq!(row(&mut gui, PLACE), left, "no count on the way");
+            land_drill(&mut gui, songs_of(json!([song_row("One", "Orbit", None, Some(1)), song_row("Two", "Orbit", None, Some(2))])));
+            let want = across(&gui, left, "2 items");
+            assert_eq!(row(&mut gui, PLACE), want);
+            back(&mut gui);
+            assert_eq!(row(&mut gui, PLACE), artist, "{way}: out of an album, to the artist");
+        }
+        back(&mut gui);
+        assert_eq!(row(&mut gui, PLACE), class, "{way}: to the class");
+        back(&mut gui);
+        assert_eq!(row(&mut gui, PLACE), menu, "{way}: to the menu");
+
+        // An album hit, from its class.
+        open(&mut gui, 1);
+        open(&mut gui, 1);
+        land_drill(&mut gui, songs_of(json!([song_row("One", "Vela", None, Some(1))])));
+        let want = across(&gui, "\u{25c2} Albums \u{25b8} Album 00 — Vela · 2019", "1 item");
+        assert_eq!(row(&mut gui, PLACE), want);
+    }
+}
+
+/// An artist's loose songs, the server's album with no name, are the artist's
+/// Singles here as on his wall, with no credit and no year.
+#[test]
+fn a_nameless_album_is_the_artists_singles_on_the_place_line() {
+    let _en = in_locale("en");
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    open(&mut gui, 0);
+    open(&mut gui, 1);
+    land_drill(&mut gui, LibraryData::Albums(vec![loose_songs_of("Artist 00")]));
+    open(&mut gui, 1);
+    assert_eq!(row(&mut gui, PLACE), "\u{25c2} Artist 00 \u{25b8} Singles");
+}
+
+/// No phase but a search that found something has a place: nothing is said
+/// on the line before a search, while one is out, after one failed and over
+/// one that found nothing. The last search's count stood there.
+#[test]
+fn the_place_line_is_blank_where_there_is_no_place() {
+    let _en = in_locale("en");
+    let mut gui = stage();
+    gui.act(Act::Nav(SEARCH_NAV));
+    assert_eq!(row(&mut gui, PLACE), "", "never asked");
+    let mut gui = landed([2, 2, 3, 1, 1]);
+    open(&mut gui, 2);
+    type_search(&mut gui, "light");
+    let want = across(&gui, "\u{25c2} 9 matches \u{25b8} Titles", "3 items");
+    assert_eq!(row(&mut gui, PLACE), want, "the rows under the next words are still the last search's");
+    key(&mut gui, KeyCode::Enter);
+    assert_eq!(row(&mut gui, PLACE), "", "out");
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+    assert_eq!(row(&mut gui, PLACE), "", "failed");
+    land(&mut gui, "light", hits([0; 5]));
+    assert_eq!(gui.app.search_phase(), SearchPhase::Landed);
+    assert_eq!(row(&mut gui, PLACE), "", "nothing found");
+}
+
+/// The way back is one button, the chevron and its word, dim, and bright
+/// under the pointer; nothing else on the line is pressed. It stands while
+/// what was opened is on its way and after that failed, and goes back from
+/// both: an artist that did not load had no way out but a key. A press on it
+/// ends what is typed in the box, the words of the rows coming back, brings
+/// the place it came through into view, and leaves the queue panel's focus
+/// for the list.
+#[test]
+fn the_way_back_is_one_button_that_always_stands() {
+    let _en = in_locale("en");
+    let mut gui = landed([30, 2, 3, 1, 1]);
+    open(&mut gui, 0);
+    gui.act(Act::ScrollTo(List::Search, 20));
+    open(&mut gui, 28);
+    buffer(&mut gui);
+    let room = gui.room_rect();
+    assert_eq!((room.width, room.height), (47, 23));
+    let at = |x: u16| Position { x: room.x + x, y: room.y + PLACE };
+    let button = "\u{25c2} Artists".chars().count() as u16;
+    for fails in [false, true] {
+        if fails {
+            gui.app.apply_event(Event::Error("server error 500".into()));
+        }
+        gui.ui.pointer = None;
+        let there = buffer(&mut gui);
+        for x in 0..room.width {
+            let here = if x < button { Some(Act::SearchBack) } else { None };
+            assert_eq!(gui.ui.hit(at(x)), here, "cell {x}, the drill failed: {fails}");
+        }
+        assert_eq!(there[(at(0).x, at(0).y)].fg, th().dim);
+        gui.ui.pointer = Some(at(button - 1));
+        let lit = buffer(&mut gui);
+        assert!((0..button).filter(|x| *x != 1).all(|x| lit[(at(x).x, at(x).y)].fg == th().bright), "lit as one");
+        assert_ne!(lit[(at(button + 3).x, at(0).y)].fg, th().bright);
+    }
+    type_search(&mut gui, "light");
+    gui.app.focus = Focus::Queue;
+    gui.act(Act::SearchBack);
+    assert_eq!((gui.app.editing_query, gui.app.query.as_str()), (false, "moon"), "the edit ended");
+    assert_eq!(gui.app.search_node(), &SearchNode::Class(SearchClass::Artists));
+    assert_eq!((gui.app.focus, gui.app.search.state.selected()), (Focus::Browser, Some(28)));
+    buffer(&mut gui);
+    let height = usize::from(room.height) - 8;
+    assert!((gui.search_view.scroll..gui.search_view.scroll + height).contains(&28), "in view: {}", gui.search_view.scroll);
+    // At the menu there is nowhere to go.
+    gui.act(Act::SearchBack);
+    gui.act(Act::SearchBack);
+    assert_eq!(gui.app.search_node(), &SearchNode::Root);
+    assert_eq!(row(&mut gui, PLACE), "37+ matches");
+    assert_eq!(gui.ui.hit(at(0)), None);
+}
+
+/// A place and what its line has to say, whole.
+struct Place {
+    what: &'static str,
+    back: String,
+    name: String,
+    credit: Option<&'static str>,
+    year: Option<&'static str>,
+    count: Option<String>,
+    /// The way back says the credit.
+    named: bool,
+}
+
+impl Place {
+    /// What stands in `room` cells, worked out apart from the code that draws
+    /// it: the line's left, whether its end is cut, and whether the count
+    /// stands. The count goes first, then the year, then the way back's word
+    /// and the small pointer with it; then the credit is cut, to 12 cells at
+    /// the least, and goes, giving back what fits without it; then the name is
+    /// cut. A credit the way back says is said once its word has gone.
+    fn stands(&self, room: usize) -> (String, bool, bool) {
+        let width = crate::kit::width;
+        let short = "\u{25c2}  ".to_string();
+        let whole = format!("\u{25c2} {} \u{25b8} ", self.back);
+        let (year, count) = (self.year.unwrap_or(""), self.count.as_deref().unwrap_or(""));
+        let steps = |name: &str| {
+            let tries = [(&whole, year, count), (&whole, year, ""), (&whole, "", ""), (&short, "", "")];
+            tries.into_iter().find_map(|(lead, year, count)| {
+                let left = format!("{lead}{name}{year}");
+                let used = width(&left) + if count.is_empty() { 0 } else { 2 + width(count) };
+                (used <= room).then(|| (left, false, !count.is_empty()))
+            })
+        };
+        let bare = || steps(&self.name).unwrap_or_else(|| (format!("{short}{}", self.name), true, false));
+        let Some(credit) = self.credit else { return bare() };
+        if self.named && let Some(said) = steps(&self.name) && !said.0.starts_with(&short) {
+            return said;
+        }
+        let both = format!("{} — {credit}", self.name);
+        steps(&both).unwrap_or_else(|| {
+            let least = width(&short) + width(&self.name) + 3 + width(credit).min(12);
+            if least <= room { (format!("{short}{both}"), true, false) } else { bare() }
+        })
+    }
+}
+
+/// Every place worth a sweep: names short, long, wide and joined, with and
+/// without a credit and a year, under the counts that run longest.
+fn places() -> Vec<(Place, Gui)> {
+    let (albums, artists) = (class_label(SearchClass::Albums), class_label(SearchClass::Artists));
+    let sum = t!("gui.search.matches_many", count = "63+").to_string();
+    let items = |n: u64| discover::plural("gui.files.items", n);
+    let long_artist = "Godspeed You! Black Emperor & The Sinfonietta of the Lower Danube";
+    let wide_artist = "東京事変とその仲間たち";
+    let joined = "Beyonce\u{301} 👩\u{200d}👩\u{200d}👧";
+    let stand = || {
+        let mut hits = hits([30, 30, 1, 1, 1]);
+        for (i, name) in [long_artist, wide_artist, joined].into_iter().enumerate() {
+            hits["artists"][i]["name"] = name.into();
+        }
+        for (i, (name, credit, year)) in [
+            ("Cassini Division (Remastered)", Some("Boards of Canada"), Some(2019)),
+            ("無罪モラトリアム", Some("椎名林檎と東京事変"), Some(1999)),
+            ("Now That's What I Call the Music of the Spheres, Volume Twelve", None, Some(2004)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            hits["albums"][i]["name"] = name.into();
+            hits["albums"][i]["album_artist"] = json!(credit);
+            hits["albums"][i]["year"] = json!(year);
+        }
+        let mut gui = landed([0; 5]);
+        type_search(&mut gui, "light");
+        key(&mut gui, KeyCode::Enter);
+        land(&mut gui, "light", hits);
+        key(&mut gui, KeyCode::Esc);
+        gui
+    };
+    let songs = |n: u32| songs_of((1..=n).map(|i| song_row(&format!("Song {i}"), "Vela", None, Some(i))).collect());
+    let mut places = Vec::new();
+    let mut gui = stand();
+    open(&mut gui, 0);
+    let count = Some(t!("gui.files.items_many", count = "30+").to_string());
+    places.push((Place { what: "a class", back: sum, name: artists.clone(), credit: None, year: None, count, named: false }, gui));
+    for (i, (what, name)) in
+        [("a long artist", long_artist), ("a wide artist", wide_artist), ("a joined artist", joined)].into_iter().enumerate()
+    {
+        let mut gui = stand();
+        open(&mut gui, 0);
+        open(&mut gui, i + 1);
+        land_drill(&mut gui, albums_of((0..12).map(|i| album_row(&format!("Album {i}"), &[name], Some(2000 + i))).collect()));
+        let place = Place { what, back: artists.clone(), name: name.into(), credit: None, year: None, count: Some(items(12)), named: false };
+        places.push((place, gui));
+    }
+    for (i, (what, name, credit, year)) in [
+        ("an album", "Cassini Division (Remastered)", Some("Boards of Canada"), Some(" · 2019")),
+        ("a wide album", "無罪モラトリアム", Some("椎名林檎と東京事変"), Some(" · 1999")),
+        ("an album its rows disagree on", "Now That's What I Call the Music of the Spheres, Volume Twelve", None, Some(" · 2004")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut gui = stand();
+        open(&mut gui, 1);
+        open(&mut gui, i + 1);
+        land_drill(&mut gui, songs(22));
+        places.push((Place { what, back: albums.clone(), name: name.into(), credit, year, count: Some(items(22)), named: false }, gui));
+    }
+    for (what, artist, at, credit, named) in [
+        ("his own album", wide_artist, 2, wide_artist, true),
+        ("another's album", wide_artist, 2, "Vela, the Ninth", false),
+        ("his own, his name long", long_artist, 1, long_artist, true),
+    ] {
+        let mut gui = stand();
+        open(&mut gui, 0);
+        open(&mut gui, at);
+        land_drill(&mut gui, albums_of(json!([album_row("Cassini", &[credit], Some(1994))])));
+        open(&mut gui, 1);
+        land_drill(&mut gui, songs(2));
+        let place = Place {
+            what,
+            back: artist.into(),
+            name: "Cassini".into(),
+            credit: Some(credit),
+            year: Some(" · 1994"),
+            count: Some(items(2)),
+            named,
+        };
+        places.push((place, gui));
+    }
+    places
+}
+
+/// The place line in every room from 100 cells wide down past the narrowest
+/// there is (47), in ten languages, over names short, long, Japanese and
+/// joined: what does not fit goes in the one order, nothing is written past
+/// the room nor onto its neighbour, two cells stand before the count, and
+/// whatever went, the way back is there to press. Measured in characters, a
+/// Japanese name ran under the count.
+#[test]
+fn the_place_line_gives_way_in_order_at_every_width_in_every_language() {
+    let Some(locale) = in_own_process(&LOCALES) else { return };
+    for (place, mut gui) in places() {
+        let mut last = usize::MAX;
+        for width in (24..=100u16).rev() {
+            let what = format!("{locale}: {} in {width} cells", place.what);
+            let room = ratatui::layout::Rect { x: 3, y: 1, width, height: 24 };
+            let mut terminal = Terminal::new(TestBackend::new(width + 8, 26)).unwrap();
+            gui.ui.begin_frame();
+            gui.ui.pointer = None;
+            terminal.draw(|frame| super::draw(frame, &mut gui, room)).unwrap();
+            let buffer = terminal.backend().buffer().clone();
+            let y = room.y + PLACE;
+            let blank = |xs: std::ops::Range<u16>| xs.clone().all(|x| buffer[(x, y)].symbol() == " ");
+            assert!(blank(0..room.x) && blank(room.right() - 1..width + 8), "{what}: inside the room");
+
+            let (left, cut, counted) = place.stands(usize::from(width) - 1);
+            let said = words_in(&buffer, room.x..room.right(), y);
+            let count = place.count.as_deref().filter(|_| counted).unwrap_or("");
+            let count_x = room.right() - 1 - crate::kit::width(count) as u16;
+            let drawn = words_in(&buffer, room.x..count_x, y);
+            assert_eq!(words_in(&buffer, count_x..room.right(), y), count, "{what}: {said}");
+            if cut {
+                let kept = drawn.strip_suffix('…').unwrap_or_else(|| panic!("{what}: cut, not {drawn:?}"));
+                assert!(left.starts_with(kept), "{what}: {drawn:?} of {left:?}");
+                // All the room but for a wide glyph's half and a blank before
+                // the mark.
+                assert!(crate::kit::width(&drawn) + 3 >= usize::from(width), "{what}: {drawn:?}");
+            } else {
+                assert_eq!(drawn, left, "{what}");
+            }
+
+            let button = if drawn.starts_with("\u{25c2}  ") { 1 } else { 2 + crate::kit::width(&place.back) as u16 };
+            for x in room.x..room.right() {
+                let here = (x < room.x + button).then_some(Act::SearchBack);
+                assert_eq!(gui.ui.hit(Position { x, y }), here, "{what}: cell {x}");
+            }
+            // Nothing that went comes back as the room narrows, but for what
+            // a credit gives back when it goes.
+            let stands = usize::from(counted) * 4 + usize::from(button > 1);
+            assert!(stands <= last || place.credit.is_some(), "{what}");
+            last = stands;
+        }
+    }
+}
+
+// ── With no row to show ─────────────────────────────────────────────────────
+
+/// A list with no row says which of the many empty lists it is: nothing
+/// before the first search; that the search is on its way; that it failed, in
+/// gold behind its mark; that it found nothing; that every class it found is
+/// switched off; that an artist is being opened, or could not be. All but the
+/// first said "(nothing here)" or nothing at all, the wait among them.
+#[test]
+fn a_list_with_no_row_says_which_empty_it_is() {
+    let _en = in_locale("en");
+    let said = |gui: &mut Gui| (row(gui, FIRST), ink(gui, FIRST));
+    let theme = th();
+    let mut gui = stage();
+    gui.act(Act::Nav(SEARCH_NAV));
+    assert_eq!(said(&mut gui).0, "", "never asked");
+    type_text(&mut gui, "moon");
+    key(&mut gui, KeyCode::Enter);
+    assert_eq!(said(&mut gui), ("searching…".into(), theme.accent));
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+    assert_eq!(said(&mut gui), ("! Could not finish the search".into(), theme.gold));
+    type_search(&mut gui, "moon");
+    key(&mut gui, KeyCode::Enter);
+    assert_eq!(said(&mut gui), ("searching…".into(), theme.accent), "asked again");
+    gui.app.apply_event(Event::Error("server error 500".into()));
+    assert_eq!(said(&mut gui), ("searching…".into(), theme.accent), "another room's failure is not its");
+    land(&mut gui, "moon", hits([0; 5]));
+    assert_eq!(said(&mut gui), ("No matches found.".into(), theme.dim));
+
+    // Every class that matched switched off: the search's count stands over
+    // it, for the search did find them.
+    let mut gui = landed([2, 0, 3, 0, 0]);
+    gui.act(Act::Chip(0));
+    gui.act(Act::Chip(2));
+    assert_eq!(said(&mut gui), ("(nothing here)".into(), theme.dim));
+    assert_eq!(row(&mut gui, PLACE), "5 matches");
+
+    let mut gui = landed([2, 0, 3, 0, 0]);
+    open(&mut gui, 0);
+    open(&mut gui, 1);
+    assert_eq!(said(&mut gui), ("listing…".into(), theme.accent));
+    gui.app.apply_event(Event::Error("server error 500".into()));
+    assert_eq!(said(&mut gui), ("(nothing here)".into(), theme.dim));
+    assert_eq!(row(&mut gui, PLACE), "\u{25c2} Artists \u{25b8} Artist 00", "and no count of what did not come");
+
+    // One that holds nothing keeps its way out, and says so under it.
+    let mut gui = landed([2, 0, 3, 0, 0]);
+    open(&mut gui, 0);
+    open(&mut gui, 1);
+    land_drill(&mut gui, albums_of(json!([])));
+    assert_eq!((row(&mut gui, FIRST).as_str(), row(&mut gui, FIRST + 1).as_str()), ("  ..", "(nothing here)"));
+    assert_eq!(ink(&mut gui, FIRST + 1), theme.dim);
+    let want = across(&gui, "\u{25c2} Artists \u{25b8} Artist 00", "0 items");
+    assert_eq!(row(&mut gui, PLACE), want);
+}
+
+// ── Counts ──────────────────────────────────────────────────────────────────
+
+/// A server gives thirty of a class at the most and never says so, so a class
+/// of thirty is "30+", and a sum that holds one wears the plus too; thirty-one
+/// and more, which an old server sends whole, are counted as they are. An
+/// artist's thirty albums are all he has, and are thirty.
+#[test]
+fn a_class_as_full_as_the_server_gives_says_there_may_be_more() {
+    let _en = in_locale("en");
+    for (counts, menu, class) in [
+        ([1, 0, 0, 0, 0], "1 match", "1 item"),
+        ([29, 0, 1, 0, 0], "30 matches", "29 items"),
+        ([30, 0, 0, 0, 0], "30+ matches", "30+ items"),
+        ([30, 30, 30, 30, 30], "150+ matches", "30+ items"),
+        ([2, 30, 0, 0, 0], "32+ matches", "2 items"),
+        ([31, 0, 0, 0, 0], "31 matches", "31 items"),
+    ] {
+        let mut gui = landed(counts);
+        assert_eq!(row(&mut gui, PLACE), menu, "{counts:?}");
+        open(&mut gui, 0);
+        let want = across(&gui, &format!("\u{25c2} {menu} \u{25b8} Artists"), class);
+        assert_eq!(row(&mut gui, PLACE), want, "{counts:?}");
+        open(&mut gui, 1);
+        land_drill(&mut gui, albums_of((0..30).map(|i| album_row(&format!("Album {i}"), &["Vela"], None)).collect()));
+        let want = across(&gui, "\u{25c2} Artists \u{25b8} Artist 00", "30 items");
+        assert_eq!(row(&mut gui, PLACE), want, "{counts:?}");
+    }
+}
+
+/// The counts take the plural their language has for them, "30+" the many. The
+/// App's own sentence is English: "20 matches" stood in every language.
+#[test]
+fn the_searchs_count_takes_its_languages_plural() {
+    let Some(locale) = in_own_process(&["de", "ja", "pl", "ru"]) else { return };
+    let want: [&str; 6] = match locale {
+        "de" => ["1 Treffer", "2 Treffer", "5 Treffer", "21 Treffer", "22 Treffer", "30+ Treffer"],
+        "ja" => ["検索結果 1 件", "検索結果 2 件", "検索結果 5 件", "検索結果 21 件", "検索結果 22 件", "検索結果 30+ 件"],
+        "pl" => ["1 wynik", "2 wyniki", "5 wyników", "21 wyników", "22 wyniki", "30+ wyników"],
+        _ => ["1 совпадение", "2 совпадения", "5 совпадений", "21 совпадение", "22 совпадения", "30+ совпадений"],
+    };
+    for (n, want) in [1, 2, 5, 21, 22, 30].into_iter().zip(want) {
+        let mut gui = landed([0, 0, n, 0, 0]);
+        assert_eq!(row(&mut gui, PLACE), want, "{locale}: {n}");
+        open(&mut gui, 0);
+        let said = row(&mut gui, PLACE);
+        assert!(said.starts_with(&format!("\u{25c2} {want} \u{25b8} ")), "{locale}: {n}: {said}");
+    }
+}
+
+/// Every key the room draws is in the English file, which the other nine
+/// mirror, a count's four forms among them: a key that is not there is drawn
+/// as its own name.
+#[test]
+fn the_rooms_words_are_in_the_locale() {
+    let parsed: serde_yaml::Value = serde_yaml::from_str(include_str!("../../../locales/en.yml")).unwrap();
+    let word = |key: &str| {
+        let mut node = &parsed;
+        for part in key.split('.') {
+            node = &node[part];
+        }
+        node.as_str().is_some_and(|said| !said.is_empty())
+    };
+    let source = include_str!("../search.rs");
+    let keys: std::collections::BTreeSet<&str> = ["\"gui.", "\"busy."]
+        .into_iter()
+        .flat_map(|head| source.match_indices(head))
+        .map(|(at, _)| &source[at + 1..at + 1 + source[at + 1..].find('"').unwrap()])
+        .collect();
+    for wanted in ["gui.search.matches", "gui.search.searching", "gui.search.failed", "gui.search.none", "gui.files.items"] {
+        assert!(keys.contains(wanted), "{wanted} is drawn: {keys:?}");
+    }
+    for key in keys {
+        let family = || ["one", "few", "many", "other"].iter().all(|form| word(&format!("{key}_{form}")));
+        assert!(word(key) || family(), "{key} is not in en.yml");
     }
 }

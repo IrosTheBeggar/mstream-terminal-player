@@ -1,9 +1,13 @@
-//! The Search room: the query card, the five class chips, and the App's
-//! Search pane beneath — the class menu with its hit counts, then whatever a
-//! drill opened. Its cells face ([`draw`]), its acts ([`act`]) and its keys
-//! ([`box_key`] while the query takes text, [`handle_key`] while it does not)
-//! are here; the pieces the browse rooms share with it (the marked rows, the
-//! text field, the row verbs) are the shell's.
+//! The Search room: the query card, the five class chips, the line that says
+//! where the drill stands, and the App's Search pane beneath — the class menu
+//! with its hit counts, then whatever a drill opened. Its cells face
+//! ([`draw`]), its acts ([`act`]) and its keys ([`box_key`] while the query
+//! takes text, [`handle_key`] while it does not) are here; the pieces the
+//! browse rooms share with it (the marked rows, the text field, the row verbs)
+//! are the shell's. What the room says is told once for both its faces: where
+//! it stands ([`place_line`]), and what a list with no row is ([`no_rows`]).
+
+use std::borrow::Cow;
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -11,12 +15,17 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use rust_i18n::t;
 
+use crate::api::types::{SearchResults, name_key};
 use crate::kit::theme::th;
 use crate::kit::{dim, scroll_list, width};
+use crate::tui::app::entries::search_counts;
 use crate::tui::app::{Action, App, Entry, PAGE_STEP, SEARCH_CLASSES, SearchClass, SearchNode, SearchPhase, Tab};
+use crate::tui::worker::LibraryNode;
 
+use super::albums::AlbumHead;
 use super::{
-    Act, Gui, List, SEARCH_NAV, bar, bright_bold, draw_marked_rows, keep_doors, put, servers, text_field,
+    Act, Gui, List, SEARCH_NAV, accent, back_glyph, bar, bright_bold, discover, draw_marked_rows, forward_glyph, keep_doors, put,
+    right_at, servers, text_field,
 };
 
 /// A class's slot in [`SEARCH_CLASSES`] — the chip order.
@@ -106,6 +115,139 @@ pub(super) fn place(app: &App) -> u64 {
     })
 }
 
+// ── What the room says ──────────────────────────────────────────────────────
+
+/// What a server gives of a class at the most. It does not say that it had
+/// more, so a class this full may be a part of one.
+const SEARCH_CAP: usize = 30;
+
+/// So many hits, and whether the server may have had more of them.
+#[derive(Clone, Copy)]
+struct Found {
+    hits: usize,
+    more: bool,
+}
+
+impl Found {
+    /// What `class` found. More than [`SEARCH_CAP`] is the whole of it, from
+    /// a server older than the cap.
+    fn class(results: &SearchResults, class: SearchClass) -> Found {
+        let hits = search_counts(results)[class_idx(class)];
+        Found { hits, more: hits == SEARCH_CAP }
+    }
+
+    /// What the search found, of every class, whatever the chips hide.
+    fn all(results: &SearchResults) -> Found {
+        let counts = search_counts(results);
+        Found { hits: counts.iter().sum(), more: counts.contains(&SEARCH_CAP) }
+    }
+
+    /// In the words of the `stem` family: "20 matches", "30+ items". With a
+    /// plus the many's form, the count being no number the rule could take.
+    fn words(self, stem: &str) -> String {
+        if !self.more {
+            return discover::plural(stem, self.hits as u64);
+        }
+        let many = format!("{stem}_many");
+        t!(many.as_str(), count = format!("{}+", self.hits)).to_string()
+    }
+}
+
+/// What the line under the chips says, in either face.
+pub(crate) enum PlaceLine {
+    /// At the class menu: how much the search found, alone.
+    Menu(String),
+    /// Inside a class, an artist or an album: the way back by the name of
+    /// where it goes, what was opened, and how much it holds — an album as its
+    /// own page says it. No count while it is on its way, nor of what did not
+    /// come.
+    Inside(AlbumHead),
+}
+
+/// [`PlaceLine`] of where the drill stands. None with nothing to stand in: no
+/// search, one that is out or failed, and one that found nothing.
+pub(super) fn place_line(gui: &Gui) -> Option<PlaceLine> {
+    let app = &gui.app;
+    let results = app.search_hits.as_deref().filter(|results| !results.is_empty())?;
+    let found = || Found::all(results).words("gui.search.matches");
+    let (here, from) = (app.search_node(), app.search_stack.parent());
+    let count = match here {
+        SearchNode::Root => return Some(PlaceLine::Menu(found())),
+        SearchNode::Class(class) => Some(Found::class(results, *class).words("gui.files.items")),
+        SearchNode::Library(_) => {
+            (!app.search.entries.is_empty()).then(|| discover::plural("gui.files.items", app.search.counts().1 as u64))
+        }
+    };
+    let name = |node: &SearchNode| match node {
+        SearchNode::Root => found(),
+        SearchNode::Class(class) => class_label(*class),
+        SearchNode::Library(node) => node_name(node),
+    };
+    let (credit, year) = match here {
+        // The artist's loose songs are no album's, and have no credit to say.
+        SearchNode::Library(LibraryNode::Album { name, artist, album_artist, year, .. }) if !name.trim().is_empty() => {
+            (album_artist.words().or_else(|| artist.clone()).filter(|credit| !credit.trim().is_empty()), *year)
+        }
+        _ => (None, None),
+    };
+    let artist = match from {
+        Some(SearchNode::Library(LibraryNode::Artist(artist))) => Some(artist.as_str()),
+        _ => None,
+    };
+    Some(PlaceLine::Inside(AlbumHead {
+        back: name(from.unwrap_or(&SearchNode::Root)),
+        title: name(here),
+        named: artist.is_some() && credit.is_some() && name_key(artist) == name_key(credit.as_deref()),
+        credit,
+        year,
+        count,
+    }))
+}
+
+/// The name of an artist or an album opened out of the hits.
+fn node_name(node: &LibraryNode) -> String {
+    match node {
+        LibraryNode::Album { name, .. } if name.trim().is_empty() => t!("gui.lib.singles").to_string(),
+        LibraryNode::Album { name, .. } | LibraryNode::Artist(name) => name.clone(),
+        // Nothing else is opened from here.
+        _ => String::new(),
+    }
+}
+
+/// What the list says with no row to show: which of the many empty lists it
+/// is.
+pub(crate) enum NoRows {
+    /// On its way, in the accent as every wait's words are.
+    Waiting(Cow<'static, str>),
+    /// Not to be had: gold, its "! " before it.
+    Failed(String),
+    /// There is nothing: dim.
+    Empty(Cow<'static, str>),
+}
+
+/// [`NoRows`] as the room stands, asked where no row shows; None before the
+/// first search, when there is nothing to say.
+pub(super) fn no_rows(gui: &Gui) -> Option<NoRows> {
+    let found_none = gui.app.search_hits.as_deref().is_some_and(SearchResults::is_empty);
+    Some(match gui.app.search_phase() {
+        SearchPhase::Never => return None,
+        SearchPhase::Out => NoRows::Waiting(t!("gui.search.searching")),
+        SearchPhase::Failed => NoRows::Failed(format!("! {}", t!("gui.search.failed"))),
+        SearchPhase::Landed if gui.app.search.loading => NoRows::Waiting(t!("busy.listing")),
+        SearchPhase::Landed if found_none => NoRows::Empty(t!("gui.search.none")),
+        // Every class it found is switched off, or what was opened did not
+        // come.
+        SearchPhase::Landed => NoRows::Empty(t!("gui.files.empty")),
+    })
+}
+
+/// Whether what was opened holds nothing: its `..` stands alone, which without
+/// a word under it read as a list.
+pub(super) fn holds_nothing(gui: &Gui) -> bool {
+    let pane = &gui.app.search;
+    !pane.entries.is_empty() && pane.counts().1 == 0
+}
+
 // ── Acts and keys ───────────────────────────────────────────────────────────
 
 /// The room's acts. Returns true when the act was its own.
@@ -118,17 +260,32 @@ pub(super) fn act(gui: &mut Gui, act: &Act) -> bool {
             flip(gui, *i);
         }
         Act::EditQuery => open_box(gui),
+        Act::SearchBack => step_out(gui),
         _ => return false,
     }
     true
 }
 
 /// Whether `act` works the room's list, and so ends the typing over it: a
-/// press on a row or on a verb of one, or for a song's sheet, after which the
-/// keys are the list's. Not a class chip, which asks nothing, nor the wheel
-/// or the thumb.
+/// press on a row or on a verb of one, for a song's sheet, or on the way back
+/// out of the list, after which the keys are the list's. Not a class chip,
+/// which asks nothing, nor the wheel or the thumb.
 pub(super) fn acts_on_the_list(act: &Act) -> bool {
-    matches!(act, Act::PaneRow(List::Search, ..) | Act::More(Tab::Search, _))
+    matches!(act, Act::PaneRow(List::Search, ..) | Act::More(Tab::Search, _) | Act::SearchBack)
+}
+
+/// One step out of the drill, by `h` or by the way back, which stands while
+/// what was opened is on its way and after it failed. The row it came through
+/// comes into view, as Files' does.
+fn step_out(gui: &mut Gui) {
+    gui.seat(List::Search);
+    let before = place(&gui.app);
+    gui.forward(Action::Back);
+    if place(&gui.app) != before {
+        gui.search_view.reveal = true;
+        // The class it came through may be switched off since.
+        settle(gui);
+    }
 }
 
 /// The room comes up, by its nav row or with a session: the box opens by
@@ -223,16 +380,7 @@ pub(super) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
                 gui.search_view.reveal = true;
             }
         }
-        KeyCode::Char('h') | KeyCode::Backspace => {
-            gui.seat(List::Search);
-            let before = place(&gui.app);
-            gui.forward(Action::Back);
-            if place(&gui.app) != before {
-                gui.search_view.reveal = true;
-                // The class it came through may be switched off since.
-                settle(gui);
-            }
-        }
+        KeyCode::Char('h') | KeyCode::Backspace => step_out(gui),
         KeyCode::Char('a') => gui.row_verb(List::Search, Action::AddToQueue),
         KeyCode::Char('N') => gui.row_verb(List::Search, Action::AddNext),
         KeyCode::Char('P') => gui.row_verb(List::Search, Action::PlayNow),
@@ -323,15 +471,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         x += rect.width + gap;
     }
 
-    // The summary (the App's own words) — or the busy line while the
-    // reply is out.
-    if let Some(summary) = gui.app.search_summary.clone() {
-        put(frame, content.x, chips_y + 1, &bar::clip(&summary, content.width as usize), dim());
-    }
-
-    if gui.app.search_hits.is_none() {
-        return;
-    }
+    draw_place(frame, gui, Rect { y: chips_y + 1, height: 1, ..content });
 
     // The rows shown, each with its place in the pane, so clicks land on the
     // right entry whatever a chip hides.
@@ -345,7 +485,12 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         height: content.height.saturating_sub(6 + 2),
     };
     if visible_rows.is_empty() {
-        put(frame, list.x, list.y, &t!("gui.files.empty"), dim());
+        match no_rows(gui) {
+            None => {}
+            Some(NoRows::Waiting(words)) => put(frame, list.x, list.y, &words, accent()),
+            Some(NoRows::Failed(words)) => put(frame, list.x, list.y, &words, Style::default().fg(th().gold)),
+            Some(NoRows::Empty(words)) => put(frame, list.x, list.y, &words, dim()),
+        }
         return;
     }
     let selected = gui.app.search.state.selected();
@@ -387,6 +532,51 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         Act::ScrollBy(List::Search, 1),
         |first| Act::ScrollTo(List::Search, first),
     );
+    if holds_nothing(gui) && list.height > 1 {
+        put(frame, list.x, list.y + 1, &t!("gui.files.empty"), dim());
+    }
+}
+
+/// The place line on `line` ([`place_line`]): at the menu the count alone, dim;
+/// inside, the way back, the small pointer and what was opened, an album's
+/// credit and year after it, and the count at the right, giving way as the
+/// album page's line does (`keep_doors::fit_album`).
+fn draw_place(frame: &mut Frame, gui: &mut Gui, line: Rect) {
+    let AlbumHead { back, title, credit, named, year, count } = match place_line(gui) {
+        None => return,
+        Some(PlaceLine::Menu(found)) => {
+            put(frame, line.x, line.y, &bar::clip(&found, line.width as usize), dim());
+            return;
+        }
+        Some(PlaceLine::Inside(head)) => head,
+    };
+    let back_full = format!("{} {back}", back_glyph());
+    let way = format!("{} ", forward_glyph());
+    let year = year.map(|year| format!(" · {year}")).unwrap_or_default();
+    let count = count.unwrap_or_default();
+    // The count ends a cell in, as a browse room's does (browser-top-bar
+    // clause 1).
+    let head = keep_doors::Head::search_place(line.width.saturating_sub(1), &back_full, &way, &title, credit.as_deref(), &year, &count);
+    let plan = keep_doors::fit_album(&head, named);
+    let back_label = if plan.short { back_glyph().to_string() } else { back_full };
+    let button = Rect { width: width(&back_label) as u16, ..line };
+    let hover = gui.ui.hovers(button);
+    put(frame, line.x, line.y, &back_label, if hover { bright_bold() } else { dim() });
+    gui.ui.click(button, Act::SearchBack);
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    // The pointer goes with the word it points from.
+    if !plan.short {
+        put(frame, button.right() + 1, line.y, &way, bold);
+    }
+    let name = format!("{}{}", plan.subject, plan.credit.unwrap_or_default());
+    let x = line.x + if plan.short { head.lead.1 } else { head.lead.0 };
+    put(frame, x, line.y, &name, bold);
+    if plan.year {
+        put(frame, x + width(&name) as u16, line.y, &year, dim());
+    }
+    if plan.count {
+        put(frame, right_at(line, &count), line.y, &count, dim());
+    }
 }
 
 /// Search's marks on a connected server, asked of the App's holder (the

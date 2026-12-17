@@ -145,6 +145,10 @@ pub(crate) enum Act {
     Chip(usize),
     /// The query card: start (or resume) editing the search text.
     EditQuery,
+    /// The way back on Search's place line: one step out of a class, an
+    /// artist or an album, as `h` goes. Its own, since the other rooms' ways
+    /// back (`LibBack`, `BarBack`) go by their own tabs' drills.
+    SearchBack,
     /// A screen: the Library, Stats, Admin or the MP3 Player from their
     /// top-bar tabs, Now Playing from `0` — it has no tab.
     Screen(Screen),

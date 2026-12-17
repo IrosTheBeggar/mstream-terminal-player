@@ -1396,6 +1396,13 @@ gui:
   search:
     placeholder: "(tapez pour chercher)"
     edit_tip: "Modifier la recherche — /"
+    matches_one: "%{count} résultat"
+    matches_few: "%{count} résultats"
+    matches_many: "%{count} résultats"
+    matches_other: "%{count} résultats"
+    searching: "recherche…"
+    failed: "Impossible de terminer la recherche"
+    none: "Aucun résultat trouvé."
   nothing_playing: "(rien en lecture)"
   shuffle_word: "aléatoire"
   repeat_word: "répéter"

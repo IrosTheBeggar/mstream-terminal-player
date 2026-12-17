@@ -330,7 +330,9 @@ impl SongWords {
 }
 
 /// What line one says on an album's page, in either face, before anything
-/// on it gives way.
+/// on it gives way. Search's place line reads as it does, over an album and
+/// over a class or an artist, which have no credit and no year
+/// (`search::place_line`).
 pub(crate) struct AlbumHead {
     /// Where the way back goes: the artist whose wall opened the album
     /// (library-rooms contract, clause 9), else the Albums room.

@@ -1396,6 +1396,13 @@ gui:
   search:
     placeholder: "(输入以搜索)"
     edit_tip: "编辑搜索 — /"
+    matches_one: "%{count} 个结果"
+    matches_few: "%{count} 个结果"
+    matches_many: "%{count} 个结果"
+    matches_other: "%{count} 个结果"
+    searching: "正在搜索…"
+    failed: "无法完成搜索"
+    none: "未找到结果。"
   nothing_playing: "(没有播放内容)"
   shuffle_word: "随机"
   repeat_word: "循环"

@@ -1396,6 +1396,13 @@ gui:
   search:
     placeholder: "(введите запрос)"
     edit_tip: "Изменить поиск — /"
+    matches_one: "%{count} совпадение"
+    matches_few: "%{count} совпадения"
+    matches_many: "%{count} совпадений"
+    matches_other: "%{count} совпадения"
+    searching: "поиск…"
+    failed: "Не удалось выполнить поиск"
+    none: "Совпадений не найдено."
   nothing_playing: "(ничего не играет)"
   shuffle_word: "случайно"
   repeat_word: "повтор"

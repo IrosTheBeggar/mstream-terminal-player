@@ -1396,6 +1396,13 @@ gui:
   search:
     placeholder: "(入力して検索)"
     edit_tip: "検索を編集 — /"
+    matches_one: "検索結果 %{count} 件"
+    matches_few: "検索結果 %{count} 件"
+    matches_many: "検索結果 %{count} 件"
+    matches_other: "検索結果 %{count} 件"
+    searching: "検索中…"
+    failed: "検索できませんでした"
+    none: "一致するものが見つかりませんでした。"
   nothing_playing: "(再生していません)"
   shuffle_word: "シャッフル"
   repeat_word: "リピート"

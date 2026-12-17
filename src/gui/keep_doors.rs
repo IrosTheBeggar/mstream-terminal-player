@@ -472,6 +472,26 @@ impl<'a> Head<'a> {
         }
     }
 
+    /// Search's place line: `back` its way back whole ("◂ Albums"), `way`
+    /// "▸ " and what was opened one cell after, then as the album page's line
+    /// an album's credit, its `year` and the count at the right, each nothing
+    /// where there is none.
+    pub(super) fn search_place(width: u16, back: &str, way: &str, title: &'a str, credit: Option<&'a str>, year: &str, count: &str) -> Head<'a> {
+        let glyph = super::back_glyph();
+        Head {
+            width,
+            lead: (cells(back) + 1 + cells(way), cells(glyph) + 2),
+            subject: Subject::Title(title),
+            credit,
+            year: cells(year),
+            tail: 0,
+            count: cells(count),
+            inline: false,
+            pager: 0,
+            spot: 0,
+        }
+    }
+
     /// A connected server's Files crumb (§4.5): back ◂ and a space where
     /// `back` has somewhere to go (not at a one-library server's top), then
     /// `prefix` ("Files ▸ ") and the path — at `/` the room's name alone —
