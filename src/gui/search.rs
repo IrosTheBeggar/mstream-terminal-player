@@ -529,9 +529,10 @@ pub(super) fn box_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
             // The query typed is the list walked (the kit's list-cursor
             // law): the hits arrive with the cursor up on the first, and the
             // keys theirs, the queue panel's focus with them. A blank one
-            // asked for none.
+            // asked for none, though a search may be out already.
+            let blank = gui.app.query.trim().is_empty();
             gui.forward(Action::Submit);
-            if gui.app.search_phase() == SearchPhase::Out {
+            if !blank && gui.app.search_phase() == SearchPhase::Out {
                 gui.seat(List::Search);
                 gui.search_view.pick_up();
             }

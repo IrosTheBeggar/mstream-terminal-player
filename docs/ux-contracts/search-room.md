@@ -68,8 +68,9 @@ was, asking the server nothing.
    - **Words already on their way** are not asked twice: Enter shuts the
      box and waits on.
    - **A search that landed or failed** is asked again by its own words.
-   - **With nothing but spaces** Enter is Esc, and lights none of the rows
-     under it (while a search is out it does: the log, Left as they are).
+   - **With nothing but spaces** Enter is Esc, over a search still out too:
+     it lights no row, there or to come, and leaves the keys where they
+     were.
 4. **Esc shuts it and puts back the words last searched**, so that the box
    at rest names the rows under it. Where nothing was searched, what was
    typed stays. The hands stay down.
@@ -514,7 +515,9 @@ search ("Filenames", "20 matches") are English too, and its own.
       server's return: ↓ and Enter opened a class, or replaced the queue,
       behind "couldn't connect", and `m` opened the sheet of a song nobody
       saw. Files' did so too. Both rest now, as the list rooms' did, and the
-      tips line is the one every room has then (clause 12).
+      tips line is the one every room has then (clause 12);
+    - a blank Enter over a search still out lit the first of its hits, though
+      it had asked for none (clause 3).
   - **The looks the canvas chose that the cells do not have**: one field
     with a magnifier for the card (D-S6-34); a lamp to each chip, the ring
     round the hand's (D-S6-36); figures in the monospace (D-S6-37).
@@ -557,8 +560,6 @@ search ("Filenames", "20 matches") are English too, and its own.
     - on a peer reached directly, its guest token running out ends a search
       that is out, as an expired sign-in does, though the session stays and
       the token is renewed: the room says it failed, and nothing asks again;
-    - a blank Enter over a search still out leaves the cursor up for its
-      hits, though it asked nothing;
     - a server switched from another screen leaves the box shut behind it:
       back on the Library, `/`, a press on the box or the nav's row opens it;
     - an artist or an album on its way whose wait another room's failure

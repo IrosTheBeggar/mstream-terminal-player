@@ -668,6 +668,28 @@ fn a_session_that_comes_to_search_opens_its_box() {
     assert!(!gui.app.editing_query, "not under another screen");
 }
 
+/// Enter on an empty box is an Esc, over a search still out too: it asks
+/// nothing, the box says the words that are out again, and no row of theirs
+/// is lit as they land. The cursor was picked up for hits it had not asked
+/// for. The same words again are the search that is out, and pick it up.
+#[test]
+fn a_blank_enter_over_a_search_out_picks_up_no_cursor() {
+    let _en = in_locale("en");
+    for (typed, held) in [("", false), ("   ", false), (" moon ", true)] {
+        let mut gui = stage();
+        type_search(&mut gui, "moon");
+        key(&mut gui, KeyCode::Enter);
+        type_search(&mut gui, typed);
+        gui.app.focus = Focus::Queue;
+        key(&mut gui, KeyCode::Enter);
+        assert_eq!((gui.app.search_phase(), searches(&gui)), (SearchPhase::Out, 1), "{typed:?}: asked once");
+        assert_eq!((gui.app.editing_query, gui.app.query.as_str()), (false, "moon"), "{typed:?}");
+        assert_eq!((gui.search_view.held, gui.app.focus == Focus::Browser), (held, held), "{typed:?}: whose keys");
+        land(&mut gui, "moon", hits([2, 2, 3, 1, 1]));
+        assert_eq!(lit_row(&mut gui), held.then_some(0), "{typed:?}");
+    }
+}
+
 /// With no session the room shows no row and no chip, so no key works one, at
 /// the menu or inside a class, the cursor held or stowed: the list rooms'
 /// keys rest then too, and the tips name none of them. The keys that leave
