@@ -2403,7 +2403,8 @@ mod tests {
     #[test]
     fn a_search_box_left_open_takes_nothing_from_another_rooms_line() {
         let _guard = english();
-        let line = |by: fn(&mut Gui), box_open: bool| {
+        type Door = fn(&mut Gui);
+        let line = |by: Door, box_open: bool| {
             let mut gui = peer_gui();
             gui.config.gui.key_hints = true;
             gui.act(Act::Nav(SEARCH_NAV));
@@ -2423,7 +2424,7 @@ mod tests {
             land_jobs(&mut gui, &[job(81, "folder:peerlib/boukmanflow/borrowed tapes", Some("folder"), "running", B, Value::Null)]);
             draw(&mut gui)[29].clone()
         };
-        let doors: [(&str, fn(&mut Gui)); 2] = [
+        let doors: [(&str, Door); 2] = [
             ("the Seeds sheet", |gui| {
                 gui.act(Act::DjQuick(super::super::dj::QuickAct::Press(super::super::dj::quick::QStop::Seeds)));
                 key(gui, KeyCode::Down);
