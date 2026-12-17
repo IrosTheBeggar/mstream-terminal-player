@@ -2729,11 +2729,13 @@ fn draw_worded_rows(
                         (true, Some(at)) if label.ends_with(')') => (&label[..at], &label[at..]),
                         _ => (label, ""),
                     };
-                    let shown = bar::clip(main, name_width.saturating_sub(suffix.chars().count()));
+                    // In cells, not characters: a Japanese name's glyphs take
+                    // two each, and its count stood over the end of it.
+                    let shown = bar::clip(main, name_width.saturating_sub(crate::kit::width(suffix)));
                     put(frame, list.x + 2, y, &shown, style);
                     if !suffix.is_empty() {
                         let sstyle = if is_sel { sel() } else { dim() };
-                        put(frame, list.x + 2 + shown.chars().count() as u16, y, suffix, sstyle);
+                        put(frame, list.x + 2 + crate::kit::width(&shown) as u16, y, suffix, sstyle);
                     }
                 }
                 if let (Entry::Dir { .. }, Some(mark)) = (other, marks.get(row).copied().flatten()) {
