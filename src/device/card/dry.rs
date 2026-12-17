@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 
 use super::names::match_key;
-use super::volume::{CardFile, CardFs, CardWrite, Item, LockFile, Serial, same_entry};
+use super::volume::{CardFile, CardFs, CardWrite, Item, LockFile, Serial, Target, same_entry};
 
 /// A card path by its names' match keys: one entry to FAT.
 fn key(path: &str) -> Vec<String> {
@@ -79,6 +79,11 @@ impl<'c> DryCard<'c> {
 }
 
 impl CardFs for DryCard<'_> {
+    /// The real card's: a dry run plans for the reader the real one has.
+    fn target(&self) -> Target {
+        self.real.target()
+    }
+
     fn list(&self, dir: &str) -> io::Result<Vec<Item>> {
         let k = key(dir);
         let over = self.over.borrow();

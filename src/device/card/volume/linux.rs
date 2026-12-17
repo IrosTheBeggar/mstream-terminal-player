@@ -512,6 +512,13 @@ pub(crate) fn serial(point: &str) -> std::io::Result<Option<Serial>> {
     serial_at(&sys::Machine, point)
 }
 
+/// The size, free space and block of the volume `path` is on (statvfs),
+/// whatever kind of volume: a folder's ([`super::folder::space_at`]).
+#[cfg(target_os = "linux")]
+pub(crate) fn space_at(path: &str) -> Option<Space> {
+    Host::space(&sys::Machine, path)
+}
+
 #[cfg(target_os = "linux")]
 mod sys {
     use std::ffi::CString;

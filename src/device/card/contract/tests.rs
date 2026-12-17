@@ -319,6 +319,7 @@ fn device_input(d: &Value) -> DeviceTxt {
         max_rate: num(&d["max_rate"]) as u32,
         max_channels: num(&d["max_channels"]) as u32,
         history: majors("history"),
+        ..DeviceTxt::defaults()
     }
 }
 

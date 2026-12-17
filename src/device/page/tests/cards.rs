@@ -841,7 +841,7 @@ fn the_cards_states_at_rest_say_what_the_card_is_and_the_way_on() {
     let frame = draw(cards::with(ready(), |c| {
         if let Next::Plan(plan) = &mut c.next {
             let (needed, room) = (33_500_000_000, 22_600_000_000);
-            plan.fit = Some(crate::device::card::plan::Fit { needed, room, tracks: 5_000 });
+            plan.fit = Some(crate::device::card::plan::Fit { needed, room, tracks: 5_000, cap: 20_000 });
         }
     }));
     assert!(frame.contains("Next sync     ✗ Doesn't fit by 10.9 GB") && frame.contains("Choose what fits ▸"), "{frame}");
