@@ -452,28 +452,58 @@ fn artist_of(node: Option<&SearchNode>) -> Option<&str> {
 }
 
 impl RowSaid<'_> {
-    /// The row's words from `at` in `room` cells, the name in the row's
-    /// `style` and what follows it dim, or on the keyboard's row (`held`) in
-    /// the selection's colours. `whole` is the room the row has at rest and
-    /// `beside` what its verbs leave of that under the pointer.
+    /// The row's words from `at`, the name in the row's `style` and what
+    /// follows it dim, or on the keyboard's row (`held`) in the selection's
+    /// colours. `whole` is the room the row has at rest and `beside` what its
+    /// verbs leave of that, while they are up (`verbs`).
     ///
     /// What gives way at its head, a folder and a line that matched, is cut
     /// there once, to the room beside the verbs, so it does not move as the
     /// pointer comes. Where the name leaves it less than [`HEAD_CUT_FLOOR`]
     /// there it has the row's, and the verbs cover its end: cut to so little
-    /// it said nothing, pointer or no pointer.
-    pub(super) fn put(&self, frame: &mut Frame, at: (u16, u16), room: usize, (whole, beside): (usize, usize), style: Style, held: bool) {
+    /// it said nothing, pointer or no pointer. Where they cover all it says
+    /// the name stands alone ([`tells`]).
+    pub(super) fn put(&self, frame: &mut Frame, at: (u16, u16), verbs: bool, (whole, beside): (usize, usize), style: Style, held: bool) {
         let after = |room: usize| room.saturating_sub(width(&self.name) + 3);
         let once = |words: &str| if width(words) <= after(beside) || after(beside) >= HEAD_CUT_FLOOR { after(beside) } else { after(whole) };
-        let aside = self.aside.as_ref().map(|aside| match aside {
-            Aside::Words(words) => Cow::Borrowed(words.as_str()),
-            Aside::Folder(folder) => Cow::Owned(clip_lead(folder, once(folder))),
-            Aside::Line(line) => {
-                let room = once(&line.words);
-                line.from_the_match(cut_mark(), |words| width(words) <= room)
-            }
+        let aside = self.aside.as_ref().and_then(|aside| {
+            let shown = match aside {
+                Aside::Words(words) => Cow::Borrowed(words.as_str()),
+                Aside::Folder(folder) => Cow::Owned(clip_lead(folder, once(folder))),
+                Aside::Line(line) => {
+                    let room = once(&line.words);
+                    line.from_the_match(cut_mark(), |words| width(words) <= room)
+                }
+            };
+            (!verbs || tells(&shown, aside.least(&shown), |words| width(words) <= after(beside))).then_some(shown)
         });
+        let room = if verbs { beside } else { whole };
         put_named(frame, at, room, (&self.name, style), (aside.as_deref(), if held { sel() } else { dim() }));
+    }
+}
+
+impl Aside {
+    /// How many letters of `shown`, what its row shows of it, must stand
+    /// beside the verbs for it to stand there at all ([`tells`]): a folder cut
+    /// at its head is no name any more under four.
+    pub(crate) fn least(&self, shown: &str) -> usize {
+        match self {
+            Aside::Folder(folder) if folder != shown => 4,
+            _ => 1,
+        }
+    }
+}
+
+/// Whether the room `fits` measures leaves `shown`, which stands back after a
+/// row's name and is cut at its end there, `least` letters or figures to
+/// read. Beside a row's verbs what has fewer goes: cut to its ellipsis it told
+/// nothing, and what was cut at its head too was two of them.
+pub(crate) fn tells(shown: &str, least: usize, fits: impl Fn(&str) -> bool) -> bool {
+    let mut letters = shown.grapheme_indices(true).filter(|(_, grapheme)| grapheme.contains(char::is_alphanumeric));
+    match letters.nth(least - 1) {
+        Some((at, letter)) => fits(shown) || fits(&format!("{}\u{2026}", &shown[..at + letter.len()])),
+        // "!!!" is a name too, whole.
+        None => least == 1 && fits(shown),
     }
 }
 

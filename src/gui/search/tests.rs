@@ -2161,9 +2161,10 @@ fn land_drill_again(gui: &mut Gui, data: LibraryData) {
 
 /// A folder gives way from its head, so the part that tells stays, in every
 /// room from 100 cells to the narrowest (47), and does not move when the
-/// pointer brings the row's verbs: they cover its end at the most, and in a
-/// room that leaves it twelve cells beside them nothing at all. Nothing on
-/// any row reaches the length at its right.
+/// pointer brings the row's verbs: they cover its end at the most, or all of
+/// it where they leave a letter or two, and in a room that leaves it twelve
+/// cells beside them nothing at all. Nothing on any row reaches the length at
+/// its right.
 #[test]
 fn a_folder_is_cut_from_its_head_and_stays_put_under_the_pointer() {
     let _en = in_locale("en");
@@ -2199,6 +2200,11 @@ fn a_folder_is_cut_from_its_head_and_stays_put_under_the_pointer() {
             let under = words_in(&lit, room.x + 2..room.x + 2 + beside as u16, y);
             if width(&said) <= beside {
                 assert_eq!(under, said, "{what}: it stays put");
+            } else if under == *file {
+                // They leave too little of it to read.
+                let aside = said.strip_prefix(&format!("{file} · ")).unwrap_or_default();
+                let left = crate::gui::bar::clip(aside, beside.saturating_sub(width(file) + 3));
+                assert!(letters(&left) < 4, "{what}: {left:?} of {said:?}");
             } else {
                 let kept = under.strip_suffix('…').unwrap_or_else(|| panic!("{what}: cut, not {under:?}"));
                 assert!(said.starts_with(kept), "{what}: {under:?} of {said:?}");
@@ -2293,6 +2299,107 @@ fn a_lyrics_line_shows_the_word_that_matched() {
         ("Vela - Drift Across The Whole Harbour", "Vela - Drift Across The Whole Harb\u{2026}"),
     ] {
         assert_eq!(room(&mut lyrics("light", name, &[KEEP]), 47, 0, false), rest);
+    }
+}
+
+/// A name of `n` letters and spaces, told from any other length's.
+pub(super) fn grown(n: usize) -> String {
+    let words = "Harbour Lamps And The Long Way Round Them All At Night";
+    words.chars().take(n).collect::<String>().replace(' ', "_")
+}
+
+/// What stands after a name whose verbs leave it less and less: what it is,
+/// and the list whose thirteen songs' names grow by a letter from so many on.
+pub(super) type Growing = (&'static str, fn(usize) -> Gui);
+pub(super) const GROWING: [Growing; 5] = [
+    ("a folder", |from| growing_files("music/Electronic/Vela/1994 - Cassini", from)),
+    ("a short folder", |from| growing_files("music", from)),
+    ("a line that matched", |from| growing_lyrics("Over the hills and far away, the moon went down on us", from)),
+    ("a line that shows no match", |from| growing_lyrics("Over the hills and far away, the sun went down on us", from)),
+    ("a song's artist", |from| {
+        let mut gui = landed([2, 2, 3, 1, 1]);
+        key(&mut gui, KeyCode::Esc);
+        open(&mut gui, 1);
+        open(&mut gui, 1);
+        land_drill(&mut gui, songs_of((from..from + 13).map(|n| song_row(&grown(n), "The Orbit Collective", None, None)).collect::<Vec<_>>().into()));
+        gui
+    }),
+];
+
+fn growing_files(folder: &str, from: usize) -> Gui {
+    let file = |n: usize| {
+        let path = format!("{folder}/{}", grown(n));
+        json!({ "name": path, "album_art_file": null, "filepath": path, "metadata": { "title": "Drift", "duration": 200.0 } })
+    };
+    let files: Vec<Value> = (from..from + 13).map(file).collect();
+    let mut gui = found(json!({ "artists": [], "albums": [], "title": [], "files": files, "lyrics": [] }));
+    open(&mut gui, 0);
+    gui
+}
+
+fn growing_lyrics(line: &str, from: usize) -> Gui {
+    let song = |n: usize| {
+        json!({
+            "name": grown(n), "album_art_file": null, "filepath": format!("music/{n}.mp3"), "snippet": line,
+            "metadata": { "title": grown(n), "duration": 200.0 }
+        })
+    };
+    let songs: Vec<Value> = (from..from + 13).map(song).collect();
+    let mut gui = found(json!({ "artists": [], "albums": [], "title": [], "files": [], "lyrics": songs }));
+    open(&mut gui, 0);
+    gui
+}
+
+/// How many letters and figures `words` has.
+pub(super) fn letters(words: &str) -> usize {
+    words.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+/// Under the pointer what stands after a song's name goes where its verbs
+/// would leave an ellipsis or two of it and no letter, or of a folder cut at
+/// its head fewer than four: the name stands alone then. What still shows
+/// is what stood there at rest, cut where the verbs start. So it is with a
+/// folder, the line that matched and the artist of an album's song, however
+/// long the name. A folder cut at its head was cut again at its end, and read
+/// "03 Cassini III.wav · ……".
+#[test]
+fn no_row_says_two_ellipses_with_nothing_between_them() {
+    let _en = in_locale("en");
+    let width = crate::kit::width;
+    for (what, of) in GROWING {
+        let (mut gone, mut kept) = (0, 0);
+        for from in [1, 14, 27, 40] {
+            let mut gui = of(from);
+            for wide in [47, 60, 100] {
+                let (room, rest) = room_alone(&mut gui, wide, None);
+                let (whole, beside) = (usize::from(wide) - 12, usize::from(wide) - 24);
+                for n in from..from + 13 {
+                    let (name, y) = (grown(n), room.y + FIRST + 1 + (n - from) as u16);
+                    let what = format!("{what} after {name} in {wide} cells");
+                    let said = words_in(&rest, room.x + 2..room.x + 2 + whole as u16, y);
+                    let (_, lit) = room_alone(&mut gui, wide, Some(Position { x: room.x + 4, y }));
+                    assert!((room.right() - 17..room.right() - 2).any(|x| lit[(x, y)].symbol() == "+"), "{what}: the verbs are up");
+                    let under = words_in(&lit, room.x + 2..room.x + 2 + beside as u16, y);
+                    assert!(!said.contains("\u{2026}\u{2026}") && !under.contains("\u{2026}\u{2026}"), "{what}: {said:?}, {under:?}");
+                    let alone = crate::gui::bar::clip(&name, beside);
+                    let Some(aside) = said.strip_prefix(&format!("{name} \u{b7} ")) else {
+                        assert!(width(&name) + 4 > whole, "{what}: {said:?}");
+                        assert_eq!(under, alone, "{what}");
+                        continue;
+                    };
+                    let shows = crate::gui::bar::clip(aside, beside.saturating_sub(width(&name) + 3));
+                    let least = if what.contains("folder") && aside.starts_with('\u{2026}') { 4 } else { 1 };
+                    if letters(&shows) >= least {
+                        assert_eq!(under, format!("{name} \u{b7} {shows}"), "{what}: what it was at rest");
+                        kept += 1;
+                    } else {
+                        assert_eq!(under, alone, "{what}: the name alone");
+                        gone += 1;
+                    }
+                }
+            }
+        }
+        assert!(gone > 2 && kept > 20, "{what}: {gone} gone, {kept} kept");
     }
 }
 

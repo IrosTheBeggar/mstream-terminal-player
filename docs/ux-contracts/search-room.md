@@ -247,6 +247,12 @@ was, asking the server nothing.
     Either is cut at its head once, to the room the row's verbs leave, and so
     does not move as the pointer comes; where the name leaves it next to
     nothing there, it has the row's whole room and the verbs cover its end.
+
+    With the verbs up, what follows a name goes where they would leave no
+    letter of it, and a folder cut at its head where they would leave fewer
+    than four: the name stands alone then, where it stood. So does the
+    artist beside a song of an album's. No row says two ellipses with nothing
+    to read between them.
 24. **What a row does.** A press, or Enter with the cursor up, opens a
     class, an artist or an album, climbs by `..`, and plays a song. A song
     has the four verbs of every list under the pointer, and its sheet on a
@@ -429,13 +435,13 @@ search ("Filenames", "20 matches") are English too, and its own.
   `window` (the cursor on one, and the rows on view), `place_line`,
   `row_words`, `no_rows` and `holds_nothing`. A lyrics line's `Line` knows
   the word that matched, and says where the line starts in the room a face
-  measures (`from_the_match`). `box_open` says whether the box
-  has the keys: the App's `editing_query` alone can be left set with another
-  room up, and `Gui::forward` ends it before the first action there.
-  `arrive` opens the box for the nav, for a session and for the way back from
-  another screen, `acts_on_the_list`
-  names what ends the typing, and `Gui::let_pick_go` lets a pick go over any
-  prompt.
+  measures (`from_the_match`); `tells` whether the verbs leave enough of what
+  follows a name to read. `box_open` says whether the box has the keys: the
+  App's `editing_query` alone can be left set with another room up, and
+  `Gui::forward` ends it before the first action there. `arrive` opens the
+  box for the nav, for a session and for the way back from another screen,
+  `acts_on_the_list` names what ends the typing, and `Gui::let_pick_go` lets
+  a pick go over any prompt.
 - **Cells**: `search::draw`, its rows by the shell's `draw_worded_rows` and
   its place line by `keep_doors::Head::search_place` and `fit_album`. A
   legacy console swaps the chevron, the pointer and the dash for glyphs it
@@ -531,6 +537,8 @@ search ("Filenames", "20 matches") are English too, and its own.
     faces:
     - a lyrics hit's line was cut before the word that matched: at 800×480
       three of five hits for "lighthouse" never said it (clause 23);
+    - under the pointer a folder cut at its head was cut again at its end,
+      and read "03 Cassini III.wav · ……" (clause 23);
     - with no session the room's keys worked the rows kept for the same
       server's return: ↓ and Enter opened a class, or replaced the queue,
       behind "couldn't connect", and `m` opened the sheet of a song nobody

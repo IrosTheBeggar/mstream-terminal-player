@@ -9,7 +9,8 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Position;
 
 use super::super::tests::{
-    LOCALES, Place, album_row, albums_of, found, hits, key, land, land_drill, landed, lyrics, open, places, song_row, songs_of, stage, type_search,
+    GROWING, LOCALES, Place, album_row, albums_of, found, grown, hits, key, land, land_drill, landed, letters, lyrics, open, places, song_row,
+    songs_of, stage, type_search,
 };
 use super::*;
 use crate::gui::browse::egui_view::tests::*;
@@ -924,6 +925,64 @@ fn a_lyrics_line_shows_the_word_that_matched_in_every_window() {
                 }
             }
         }
+    }
+}
+
+/// Under the pointer what stands after a song's name goes where its verbs
+/// would leave an ellipsis or two of it and no letter, or of a folder cut at
+/// its head fewer than four: the name stands alone then. What still shows
+/// stands where it stood. So it is with a folder, the line that matched and
+/// the artist of an album's song, however long the name. Guards the folder
+/// cut at its head that was cut again at its end, "· ……".
+#[test]
+fn no_row_of_eguis_says_two_ellipses_with_nothing_between_them() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    let verbs = ROWS_END - 2.0 - 92.0 - 8.0;
+    for (kind, of) in GROWING {
+        let (mut gone, mut kept) = (0, 0);
+        for from in [1, 14, 27, 40] {
+            let mut gui = of(from);
+            let view = room(&mut gui);
+            let rest = rig.rest(&view, AWAY);
+            for k in 1..=13 {
+                let name = grown(from + k - 1);
+                let what = format!("{kind} after {name}");
+                let line = rest.line(row(k));
+                let lit = rig.rest(&view, on_row(k)).line(row(k));
+                assert!(lit.iter().all(|text| text.words != "3:20"), "{what}: the verbs are up");
+                for text in line.iter().chain(&lit) {
+                    assert!(!text.shown.contains("\u{2026}\u{2026}"), "{what}: {:?}", text.shown);
+                }
+                let (_, Some((was, _))) = name_and_line(&line) else {
+                    assert!(lit.len() == 1 && lit[0].words == name, "{what}: {lit:?}");
+                    continue;
+                };
+                // The first letters of it there must be, and the room.
+                let headless = was.words.starts_with(" \u{b7} \u{2026}");
+                let least = if kind.contains("folder") && headless { 4 } else { 1 };
+                let nth = was.words.char_indices().filter(|(_, c)| c.is_alphanumeric()).nth(least - 1);
+                let wants = nth.map_or(f32::INFINITY, |(at, c)| {
+                    let start = format!("{}\u{2026}", &was.words[..at + c.len_utf8()]);
+                    rig.width(&start, body(13.0)).min(rig.width(&was.words, body(13.0)))
+                });
+                let room = (verbs - was.rect.min.x).floor();
+                match name_and_line(&lit).1 {
+                    Some((is, shows)) => {
+                        assert!(letters(shows) >= least && wants <= room + 1.0, "{what}: {shows:?}");
+                        assert_eq!((&is.words, is.rect.min), (&was.words, was.rect.min), "{what}: where it stood");
+                        assert!(is.rect.max.x <= verbs + 0.01, "{what}: before the verbs: {is:?}");
+                        kept += 1;
+                    }
+                    None => {
+                        assert!(lit.len() == 1 && lit[0].words == name, "{what}: the name alone: {lit:?}");
+                        assert!(wants > room - 2.0, "{what}: it had the room: {wants} of {room}");
+                        gone += 1;
+                    }
+                }
+            }
+        }
+        assert!(gone > 2 && kept > 10, "{kind}: {gone} gone, {kept} kept");
     }
 }
 

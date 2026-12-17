@@ -2686,10 +2686,13 @@ fn draw_worded_rows(
                 } else if let Some(mark) = marks.get(row).copied().flatten() {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
-                let put_words = |frame: &mut Frame, room: usize| match (words, said) {
-                    (Words::Album(album), _) => album.put(frame, (list.x + 2, y), room, track, style, is_sel),
-                    (_, Some(said)) => said.put(frame, (list.x + 2, y), room, (name_width, beside_verbs), style, is_sel),
-                    _ => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                let put_words = |frame: &mut Frame, verbs: bool| {
+                    let room = if verbs { beside_verbs } else { name_width };
+                    match (words, said) {
+                        (Words::Album(album), _) => album.put(frame, (list.x + 2, y), (room, verbs), track, style, is_sel),
+                        (_, Some(said)) => said.put(frame, (list.x + 2, y), verbs, (name_width, beside_verbs), style, is_sel),
+                        _ => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                    }
                 };
                 // A right click opens the row's sheet (track-actions
                 // contract, entry point 1).
@@ -2704,7 +2707,7 @@ fn draw_worded_rows(
                         ("[+]", queue_act(*index), t!("gui.files.queue_tip")),
                         (if legacy_conhost() { "[.]" } else { "[⋯]" }, more_act(*index), t!("gui.act.more_tip")),
                     ];
-                    put_words(frame, beside_verbs);
+                    put_words(frame, true);
                     ui.click(rect, row_act(*index));
                     let mut x = rect.right() - 3;
                     for (glyph, act, tip) in verbs.into_iter().rev() {
@@ -2717,7 +2720,7 @@ fn draw_worded_rows(
                         x = x.saturating_sub(4);
                     }
                 } else {
-                    put_words(frame, name_width);
+                    put_words(frame, false);
                     let time = track.metadata.duration.map(bar::fmt_time).unwrap_or_default();
                     let tstyle = if is_sel { sel() } else { dim() };
                     put(frame, rect.right() - 1 - time.chars().count() as u16, y, &time, tstyle);
@@ -2732,7 +2735,7 @@ fn draw_worded_rows(
                     (false, false) => Style::default(),
                 };
                 if let Some(said) = said {
-                    said.put(frame, (list.x + 2, y), name_width, (name_width, beside_verbs), style, is_sel);
+                    said.put(frame, (list.x + 2, y), false, (name_width, beside_verbs), style, is_sel);
                 } else {
                     // A drill row's trailing count or year — "Ambient (12)",
                     // "Dummy (1994)" — reads dim (library-rooms contract, clause 2).

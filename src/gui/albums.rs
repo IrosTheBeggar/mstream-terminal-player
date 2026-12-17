@@ -314,8 +314,10 @@ impl SongWords {
     /// right of the column, the title two cells after it in the row's
     /// `style`, and the artist after that, the title and the artist cut as
     /// one. The number and the artist stand back, dim; on the keyboard's row
-    /// (`held`) they take the selection's colours, as the length does.
-    pub(super) fn put(&self, frame: &mut Frame, (x, y): (u16, u16), room: usize, song: &Track, style: Style, held: bool) {
+    /// (`held`) they take the selection's colours, as the length does. With
+    /// the row's `verbs` up an artist they leave no letter of goes
+    /// (`search::tells`).
+    pub(super) fn put(&self, frame: &mut Frame, (x, y): (u16, u16), (room, verbs): (usize, bool), song: &Track, style: Style, held: bool) {
         let row = self.row(song);
         let aside = if held { sel() } else { dim() };
         let column = self.widest.as_deref().map_or(0, crate::kit::width);
@@ -323,7 +325,10 @@ impl SongWords {
             put(frame, x + (column - crate::kit::width(number)) as u16, y, number, aside);
         }
         let from = if column > 0 { column + 2 } else { 0 };
-        super::put_named(frame, (x + from as u16, y), room.saturating_sub(from), (row.title, style), (row.artist, aside));
+        let room = room.saturating_sub(from);
+        let left = room.saturating_sub(crate::kit::width(row.title) + 3);
+        let artist = row.artist.filter(|artist| !verbs || super::search::tells(artist, 1, |words| crate::kit::width(words) <= left));
+        super::put_named(frame, (x + from as u16, y), room, (row.title, style), (artist, aside));
     }
 }
 

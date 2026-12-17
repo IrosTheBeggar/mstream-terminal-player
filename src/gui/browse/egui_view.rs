@@ -51,7 +51,7 @@ use crate::gui::albums::AlbumHead;
 use crate::gui::cover::egui_view::Want;
 use crate::gui::keep_doors::LADDER;
 use crate::gui::moods::{MoodAct, StripPart};
-use crate::gui::search::{Aside, RowWords};
+use crate::gui::search::{Aside, RowWords, tells};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
     self, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
@@ -881,11 +881,19 @@ impl Pen<'_> {
         let aside = match said.and_then(|said| said.aside.as_ref()) {
             // At rest as under the pointer: by the row's two rooms, whichever
             // of them it has now.
-            Some(aside) => Some(given_way(ui, aside, &name, (rests - from).floor(), (beside - from).floor())),
-            None => song.as_ref().and_then(|song| song.artist).map(Cow::Borrowed),
+            Some(aside) => {
+                let shown = given_way(ui, aside, &name, (rests - from).floor(), (beside - from).floor());
+                let least = aside.least(&shown);
+                Some((shown, least))
+            }
+            None => song.as_ref().and_then(|song| song.artist).map(|artist| (Cow::Borrowed(artist), 1)),
         };
+        // What the verbs leave nothing of to read goes while they are up, and
+        // the name stands alone, where it stood.
+        let fits = |words: &str| studio::width_of(ui, words, body(WORDS)) <= left_after(ui, &name, room);
+        let aside = aside.filter(|(shown, least)| !verbs || tells(shown, *least, fits));
         match &aside {
-            Some(aside) => self.titled(pos2(from, mid), (&name, font, ink), aside, room),
+            Some((aside, _)) => self.titled(pos2(from, mid), (&name, font, ink), aside, room),
             None => {
                 studio::text(ui, pos2(from, mid), &name, font, ink, room, Align2::LEFT_CENTER);
             }

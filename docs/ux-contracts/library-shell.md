@@ -745,7 +745,9 @@ to every room and the list about to play stay where they are.
     " · Orbit", dim, and the two are cut as one; the gap is measured from
     the title in the semibold, so the artist does not move as the row
     lights. The number and the artist keep their ink however the row
-    stands. Which number, and whose name: library-rooms.md clause 2.
+    stands. An artist the verbs would leave no letter of goes while they are
+    up, in either face *(2026-12-17; search-room.md clause 23)*. Which
+    number, and whose name: library-rooms.md clause 2.
 42. **While there is nothing to show.**
     - **A wall's list first on its way**: line one is the name, an artist's
       behind his way back, with no count, no `mood` and no pager; no line
