@@ -17,8 +17,8 @@ use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, LISTS, artists, frame_gui, 
 use crate::gui::moods::MoodAct;
 use crate::gui::window::panel::Cells;
 use crate::gui::{
-    ALBUMS_NAV, ARTISTS_NAV, FILES_NAV, GENRES_NAV, LAST_PLAYED_NAV, List, NAV as ROOMS, RATED_NAV, RECENT_NAV, RowVerb, SETTINGS_NAV, SONIC_NAV,
-    Screen, demo_now, moods, render, ytdl_here,
+    ALBUMS_NAV, ARTISTS_NAV, FILES_NAV, GENRES_NAV, LAST_PLAYED_NAV, List, NAV as ROOMS, RATED_NAV, RECENT_NAV, RowVerb, SEARCH_NAV, SETTINGS_NAV,
+    SONIC_NAV, Screen, demo_now, moods, render, ytdl_here,
 };
 use crate::tui::app::{App, Capture, Entry, Focus, SonicSide, Tab};
 use crate::tui::worker::{Event as News, LibraryData, LibraryNode};
@@ -1082,17 +1082,38 @@ fn the_live_filters_caret_is_noted_where_the_cells_note_it_and_refined_after_the
 /// later. The cells' blinking caret drew sooner, which hid it there.
 #[test]
 fn the_open_filter_shows_a_composition_on_the_loops_next_pass_and_the_input_method_moves_past_it() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = frame_gui(3);
+    gui.app.files.apply_filter("yo".into());
+    gui.app.filtering = true;
+    composes_on_the_next_pass(gui);
+}
+
+/// Search's open box shows a composition as Files' open filter does, on the
+/// loop's next pass, and is where the candidates float: its caret is steady
+/// too, and nothing else on the room would draw it sooner.
+#[test]
+fn the_open_search_box_shows_a_composition_on_the_loops_next_pass() {
+    let _en = crate::setup::tests::in_locale("en");
+    let mut gui = frame_gui(3);
+    gui.act(Act::Nav(SEARCH_NAV));
+    assert!(gui.app.editing_query, "the box opens by itself");
+    for c in "yo".chars() {
+        crate::gui::handle_key(&mut gui, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+    composes_on_the_next_pass(gui);
+}
+
+/// `gui`'s open field, "yo" typed in it, under the window's gated loop: a
+/// composition handed over draws on the next turn, and so does its end.
+fn composes_on_the_next_pass(gui: Gui) {
     use crate::gui::window::face::Face;
     struct Quiet;
     impl crate::gui::Host for Quiet {
         fn pointer(&mut self, _hand: bool) {}
     }
-    let _en = crate::setup::tests::in_locale("en");
     let stage = Stage::new();
     let cell = |foot: egui::Pos2| crate::gui::window::panel::caret_cell(foot, stage.cells.points, stage.cells.grid);
-    let mut gui = frame_gui(3);
-    gui.app.files.apply_filter("yo".into());
-    gui.app.filtering = true;
     let ctx = crate::gui::tests::quiet_ctx(&gui);
     let mut face = crate::gui::GuiFace { gui, ctx };
     face.ctx.gate = true;

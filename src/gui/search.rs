@@ -388,6 +388,28 @@ pub(super) fn holds_nothing(gui: &Gui) -> bool {
     !pane.entries.is_empty() && pane.counts().1 == 0
 }
 
+/// What Search's egui face draws from, read off the Gui after the cells drew:
+/// what their own draw reads. With no session, the room's name alone, however
+/// its drill was left.
+#[cfg(feature = "window")]
+pub(super) fn view(gui: &Gui) -> egui_view::SearchView<'_> {
+    use egui_view::{Head, SearchView};
+    let depth = gui.app.search.trail.len();
+    if !gui.app.connected {
+        return SearchView { head: None, place: None, depth };
+    }
+    let head = Head {
+        query: &gui.app.query,
+        live: box_open(gui),
+        // A modal holds the keys, and what the input method composes is its.
+        composition: if gui.modal_open() { "" } else { gui.ui.composition() },
+        classes: SEARCH_CLASSES.map(class_label),
+        on: gui.classes_on,
+        held: gui.chip_held.then_some(gui.chip),
+    };
+    SearchView { head: Some(head), place: place_line(gui), depth }
+}
+
 // ── Acts and keys ───────────────────────────────────────────────────────────
 
 /// The room's acts. Returns true when the act was its own.

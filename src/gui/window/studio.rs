@@ -5899,7 +5899,6 @@ impl ChipsLaid {
 /// round the one its hand is on, which keeps its own state through it. The
 /// words keep one face and weight however a chip stands, so nothing in the
 /// row ever moves.
-#[allow(dead_code)] // used from commit 13
 pub(crate) struct ToggleChips<'a> {
     pub labels: &'a [String],
     /// Which of them are on, one for each label.
@@ -5910,7 +5909,6 @@ pub(crate) struct ToggleChips<'a> {
     pub room: f32,
 }
 
-#[allow(dead_code)] // used from commit 13
 impl ToggleChips<'_> {
     /// The row in its room: with the board's air; in a room too narrow for
     /// that closer together, then in smaller words too, half a point at a

@@ -347,9 +347,9 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
             egui_view::RoomView::Lists(_) => Room::Lists,
             egui_view::RoomView::Wall(_) => Room::Wall,
             egui_view::RoomView::Album(_) => Room::Album,
+            egui_view::RoomView::Search(_) => Room::Search,
         });
-        // Search's face is still to draw.
-        assert_eq!(drawn, face.filter(|face| *face != Room::Search), "{what}: the view is its face's");
+        assert_eq!(drawn, face, "{what}: the view is its face's");
         face
     };
     // The same drill on a peer's session, with the room's face off, with no

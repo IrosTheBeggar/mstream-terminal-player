@@ -464,13 +464,12 @@ pub(super) fn view(gui: &Gui) -> Option<egui_view::FrameView<'_>> {
         nav: &mark.nav,
         bar_top: mark.parts.nav.bottom(),
         banner: mark.parts.banner.and_then(|_| capture_banner(gui)),
-        room: mark.face.zip(mark.room.as_ref()).and_then(|(face, slot)| match face {
-            Room::Files => Some(egui_view::RoomView::Files(files::view(gui, slot))),
-            Room::Lists => Some(egui_view::RoomView::Lists(library::view(gui, slot))),
-            Room::Wall => Some(egui_view::RoomView::Wall(albums::wall_view(gui, slot))),
-            Room::Album => Some(egui_view::RoomView::Album(albums::album_view(gui, slot))),
-            // Its face is still to draw: its part is ground.
-            Room::Search => None,
+        room: mark.face.zip(mark.room.as_ref()).map(|(face, slot)| match face {
+            Room::Files => egui_view::RoomView::Files(files::view(gui, slot)),
+            Room::Lists => egui_view::RoomView::Lists(library::view(gui, slot)),
+            Room::Wall => egui_view::RoomView::Wall(albums::wall_view(gui, slot)),
+            Room::Album => egui_view::RoomView::Album(albums::album_view(gui, slot)),
+            Room::Search => egui_view::RoomView::Search(search::view(gui)),
         }),
         queue: mark.parts.queue.map(|_| queue::egui_view::QueueView {
             items: &gui.app.queue.items,

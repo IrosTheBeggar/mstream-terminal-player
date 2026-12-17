@@ -28,7 +28,7 @@ use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 /// A server nobody answers for: nothing a test does reaches out.
 const HOST: &str = "http://host.invalid:3000";
 
-const LOCALES: [&str; 10] = ["en", "de", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+pub(super) const LOCALES: [&str; 10] = ["en", "de", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
 
 /// The rooms that have a filter of their own.
 const FILTERED: [usize; 9] = [
@@ -1483,15 +1483,15 @@ fn the_way_back_is_one_button_that_always_stands() {
 }
 
 /// A place and what its line has to say, whole.
-struct Place {
-    what: &'static str,
-    back: String,
-    name: String,
-    credit: Option<&'static str>,
-    year: Option<&'static str>,
-    count: Option<String>,
+pub(super) struct Place {
+    pub(super) what: &'static str,
+    pub(super) back: String,
+    pub(super) name: String,
+    pub(super) credit: Option<&'static str>,
+    pub(super) year: Option<&'static str>,
+    pub(super) count: Option<String>,
     /// The way back says the credit.
-    named: bool,
+    pub(super) named: bool,
 }
 
 impl Place {
@@ -1529,7 +1529,7 @@ impl Place {
 
 /// Every place worth a sweep: names short, long, wide and joined, with and
 /// without a credit and a year, under the counts that run longest.
-fn places() -> Vec<(Place, Gui)> {
+pub(super) fn places() -> Vec<(Place, Gui)> {
     let (albums, artists) = (class_label(SearchClass::Albums), class_label(SearchClass::Artists));
     let sum = t!("gui.search.matches_many", count = "63+").to_string();
     let items = |n: u64| discover::plural("gui.files.items", n);
@@ -2062,9 +2062,9 @@ fn the_class_menu_names_its_classes_as_their_chips_do() {
     }
 }
 
-/// Every key the room draws is in the English file, which the other nine
-/// mirror, a count's four forms among them: a key that is not there is drawn
-/// as its own name.
+/// Every key either of the room's faces draws is in the English file, which
+/// the other nine mirror, a count's four forms among them: a key that is not
+/// there is drawn as its own name.
 #[test]
 fn the_rooms_words_are_in_the_locale() {
     let parsed: serde_yaml::Value = serde_yaml::from_str(include_str!("../../../locales/en.yml")).unwrap();
@@ -2075,11 +2075,11 @@ fn the_rooms_words_are_in_the_locale() {
         }
         node.as_str().is_some_and(|said| !said.is_empty())
     };
-    let source = include_str!("../search.rs");
-    let keys: std::collections::BTreeSet<&str> = ["\"gui.", "\"busy."]
+    let keys: std::collections::BTreeSet<&str> = [include_str!("../search.rs"), include_str!("egui_view.rs")]
         .into_iter()
-        .flat_map(|head| source.match_indices(head))
-        .map(|(at, _)| &source[at + 1..at + 1 + source[at + 1..].find('"').unwrap()])
+        .flat_map(|source| ["\"gui.", "\"busy."].map(|head| (source, head)))
+        .flat_map(|(source, head)| source.match_indices(head).map(move |(at, _)| &source[at + 1..]))
+        .map(|from| &from[..from.find('"').unwrap()])
         .collect();
     for wanted in ["gui.search.matches", "gui.search.searching", "gui.search.failed", "gui.search.none", "gui.files.items"] {
         assert!(keys.contains(wanted), "{wanted} is drawn: {keys:?}");

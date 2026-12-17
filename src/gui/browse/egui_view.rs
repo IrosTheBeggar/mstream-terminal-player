@@ -281,8 +281,8 @@ pub(crate) struct BrowseShown {
     /// The tooltip's box, while one shows, or how long until one does.
     pub tip: Option<egui::Rect>,
     pub wake: Option<Duration>,
-    /// The open filter's caret foot, while it is drawn: where the input
-    /// method floats its words.
+    /// The open filter's caret foot, or Search's box's, while it is drawn:
+    /// where the input method floats its words.
     pub caret: Option<Pos2>,
     /// The covers a wall's cards want sharper, in the order they drew.
     pub wants: Vec<Want>,
