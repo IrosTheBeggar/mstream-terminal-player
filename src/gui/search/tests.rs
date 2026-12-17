@@ -1948,8 +1948,12 @@ fn an_album_opened_from_search_reads_as_its_own_page_does() {
             assert_eq!((title.trim_start(), aside.as_str()), (*name, back.trim_start()), "{what}, row {place}");
         }
         #[cfg(feature = "window")]
-        for ((place, (name, back)), said) in rows.iter().enumerate().zip(super::egui_view::tests::rows_say(gui)) {
-            assert_eq!((said.name.as_str(), said.aside.trim()), (*name, back.trim_start()), "{what}, row {place}, drawn by egui");
+        {
+            let drawn = super::egui_view::tests::rows_say(gui);
+            assert_eq!(drawn.len(), rows.len(), "{what}: the rows egui draws");
+            for ((place, (name, back)), said) in rows.iter().enumerate().zip(drawn) {
+                assert_eq!((said.name.as_str(), said.aside.trim()), (*name, back.trim_start()), "{what}, row {place}, drawn by egui");
+            }
         }
     };
 

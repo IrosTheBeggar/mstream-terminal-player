@@ -19,7 +19,7 @@ use crate::gui::middle::{self, Room, RoomSlot};
 use crate::gui::window::studio::{Pal, body, mono, strong};
 use crate::gui::{FILES_NAV, Gui, List, PLAYLISTS_NAV, RowVerb, SEARCH_NAV};
 use crate::setup::tests::{in_locale, in_own_process};
-use crate::tui::app::{Capture, SearchPhase, SonicSide, Tab};
+use crate::tui::app::{Capture, Entry, SearchPhase, SonicSide, Tab};
 use crate::tui::worker::Event;
 
 /// A frame of `gui` at `w`×`h` with every face egui's, and what the room's
@@ -426,9 +426,16 @@ fn the_line_under_the_chips_says_the_place_and_its_way_back_is_each_steps_own() 
     let at = line[1].rect.center();
     assert!(!rig.rest(&view, at).hand() && rig.press(&view, at).presses.is_empty(), "the class's name is no button");
 
-    // Aimed at the class's way back, heard where an artist's stands.
+    // Aimed at the class's way back, heard once the menu stands, which has
+    // none; and where an artist's stands.
     let at = pos2(LEFT + 10.0, SAYS.center());
     let _ = rig.rest(&view, at);
+    key(&mut gui, KeyCode::Char('h'));
+    let menu = room(&mut gui);
+    assert!(menu.depth == 0 && rig.pass(&menu, vec![button(at, true)]).presses.is_empty(), "nobody's at the menu");
+    let _ = rig.pass(&menu, vec![button(at, false)]);
+    open(&mut gui, 0);
+    let _ = rig.rest(&room(&mut gui), at);
     open(&mut gui, 1);
     let artist = room(&mut gui);
     assert!(artist.depth == 2 && rig.pass(&artist, vec![button(at, true)]).presses.is_empty(), "nobody's");
@@ -478,8 +485,9 @@ impl Place {
     }
 }
 
-/// The place line in rooms from 116 cells wide down to 47, the narrowest there
-/// is, in ten languages, over names short, long, Japanese and joined: what
+/// The place line in rooms from 116 cells of 8 points wide down to 38, under
+/// the narrowest there is (47 cells at 150 %, 306 points), in ten languages,
+/// over names short, long, Japanese and joined: what
 /// does not fit goes in the album page's one order, no piece ever meets the
 /// next nor runs out of the room, 16 points stand before the count, and the
 /// way back is there to press whatever went. Every line of it keeps its ink
@@ -491,7 +499,7 @@ fn the_place_line_gives_way_as_the_album_pages_does_in_every_language() {
     for (place, mut gui) in places() {
         let mut rig = Rig::sized(160, 50, true);
         let view = room(&mut gui);
-        for width in (47..=116u16).rev().step_by(3) {
+        for width in (38..=116u16).rev().step_by(3) {
             rig.part.width = width;
             let what = format!("{locale}: {} in {width} cells", place.what);
             let end = LEFT + f32::from(width) * 8.0 - 8.0;
@@ -680,7 +688,8 @@ fn far_down_a_class_each_row_is_its_own_hits() {
 /// another list came to stand there as it was made: a class opened, an
 /// artist's albums landed in the place of the hits, a class switched back on
 /// over it. Two artists' listings are two places however alike their rows.
-/// Guards a double press on a class that played the song under it.
+/// So is a right press, which over a song would open its sheet and end the
+/// typing. Guards a double press on a class that played the song under it.
 #[test]
 fn a_press_is_lost_where_another_list_came_under_it() {
     let _en = in_locale("en");
@@ -726,17 +735,25 @@ fn a_press_is_lost_where_another_list_came_under_it() {
             },
         ),
     ];
-    for (what, up, change) in changes {
+    type Press = fn(Pos2, bool) -> egui::Event;
+    let buttons: [(&str, Press); 2] = [("a press", button), ("a right press", right)];
+    for ((what, up, change), (kind, of)) in changes.into_iter().flat_map(|change| buttons.map(|of| (change, of))) {
+        let what = format!("{what}, {kind}");
         let (mut rig, mut gui) = (Rig::new(), up());
         let _ = rig.rest(&room(&mut gui), at);
         assert!(!listed(&rig.pass(&room(&mut gui), Vec::new())).is_empty());
         change(&mut gui);
         let view = room(&mut gui);
-        let shot = rig.pass(&view, vec![button(at, true)]);
+        let shot = rig.pass(&view, vec![of(at, true)]);
         assert!(listed(&shot).iter().any(|(rect, _)| rect.contains(at)), "{what}: a row stands there");
-        assert!(shot.presses.is_empty(), "{what}: {:?}", shot.presses);
-        let _ = rig.pass(&view, vec![button(at, false)]);
-        assert_eq!(rig.press(&view, at).presses.len(), 1, "{what}: its own once it has stood there");
+        assert!(shot.presses.is_empty() && shot.contexts.is_empty(), "{what}: {:?} {:?}", shot.presses, shot.contexts);
+        let _ = rig.pass(&view, vec![of(at, false)]);
+        let _ = rig.rest(&view, at);
+        let heard = rig.pass(&view, vec![of(at, true)]);
+        // Of the rows that come, a song alone has a sheet for a right press.
+        let song = matches!(gui.app.search.entries.get(1), Some(Entry::Track { .. }));
+        let own = if kind == "a press" { (1, 0) } else { (0, usize::from(song)) };
+        assert_eq!((heard.presses.len(), heard.contexts.len()), own, "{what}: its own once it has stood there");
     }
 }
 
@@ -1018,13 +1035,15 @@ fn every_line_of_search_keeps_its_feet_inside_at_every_scale() {
 }
 
 /// In every language the room's words stand whole, or cut with an ellipsis,
-/// inside the room, at the window's opening size, at the floor with key hints
-/// and wide: before a search, with one typed, out, failed and found empty; at
-/// the menu, its classes and their counts; inside each class, an artist and an
-/// album, their names short and long; and with no session, when what every room
-/// says may be cut. The chips, the placeholder, the counts, the way back by a
-/// class's name and all the room says with no row are whole: what is searched
-/// for, and what a hit, an artist or an album is called, alone give way. No
+/// inside the room, at the window's opening size, at the floor with key hints,
+/// wide, and at 1001x577 pixels and 150 %, whose room is the narrowest the
+/// tests have, 306 points: before a search, with one typed, out, failed and
+/// found empty; at the menu, its classes and their counts; inside each class,
+/// an artist and an album, their names short and long; and with no session,
+/// when what every room says may be cut. The chips, the placeholder, the
+/// counts, the way back by a class's name and all the room says with no row are
+/// whole: what is searched for, and what a hit, an artist or an album is
+/// called, alone give way, and in the narrowest room the chips' names. No
 /// words on a line run over the next, no control reaches past 8 in from the
 /// room's right, and each tooltip is whole inside the window. A language whose
 /// words outran their box would run over the next, or out of the room, whose
@@ -1096,10 +1115,17 @@ fn every_language_lays_search_out_inside_its_columns() {
         ("a server that would not answer", &|| away(false, HOST)),
         ("none saved", &|| away(false, "")),
     ];
-    for (w, h, hints) in [(100, 30, false), (100, 24, true), (160, 50, false)] {
+    let (_, narrow, _) = windows().pop().expect("the narrowest of them");
+    assert_eq!((narrow.points.width().round(), narrow.grid.width), (667.0, 100));
+    for (w, h, hints, cells) in [(100, 30, false, None), (100, 24, true, None), (160, 50, false, None), (100, 24, false, Some(narrow))] {
         let mut rig = Rig { part: part(w, h, hints, false, true), key_hints: hints, ..Rig::sized(w, h, true) };
+        rig.cells = cells.unwrap_or(rig.cells);
         let part = rig.cells.rect(rig.part);
         let end = part.max.x - 8.0;
+        let stands = geom(rig.cells, rig.part, LINES);
+        let band = |from: f32, to: f32| Rangef::new(stands.top + from, stands.top + to);
+        let row = |k: usize| Rangef::new(stands.rows.min.y + 20.0 * k as f32, stands.rows.min.y + 20.0 * (k + 1) as f32);
+        let on_the_second = pos2(stands.left + 60.0, row(1).center());
         let shown = |make: &dyn Fn() -> Gui| {
             let mut gui = make();
             (gui.chrome.forced, gui.config.gui.key_hints, gui.ui.key_hints) = (Some(FRAME), hints, hints);
@@ -1108,18 +1134,20 @@ fn every_language_lays_search_out_inside_its_columns() {
         };
         for (what, make) in states {
             let gui = shown(make);
-            let view = up(&gui);
+            let view = fitted(&rig, &gui);
             let lists = matches!(view.body, Body::Rows(..));
-            for (at, under) in [(AWAY, "at rest"), (on_row(1), "the pointer on it")] {
-                let what = format!("{locale}, {w}x{h}, {what}, {under}");
+            for (at, under) in [(AWAY, "at rest"), (on_the_second, "the pointer on it")] {
+                let what = format!("{locale}, {w}x{h} over {} points, {what}, {under}", part.width());
                 let shot = rig.rest(&view, at);
                 whole_or_cut(&shot, part, &what);
                 // Of a long name cut, its start or its end is said.
                 let (start, rest) = LONG.split_at(20);
                 let named = |words: &str| words.contains(start) || words.contains(rest);
-                let cut: Vec<String> = shot.texts().into_iter().filter(|text| text.cut && !named(&text.words)).map(|text| text.words).collect();
+                let a_chips = |text: &Drawn| cells.is_some() && band(42.0, 62.0).contains(text.rect.center().y);
+                let cut = shot.texts().into_iter().filter(|text| text.cut && !named(&text.words) && !a_chips(text));
+                let cut: Vec<String> = cut.map(|text| text.words).collect();
                 assert!(cut.is_empty() || view.head.is_none(), "{what}: a name alone gives way: {cut:?}");
-                let lines = [FIELD.y_range(), CHIPS, SAYS].into_iter().chain((0..).map(row).take_while(|line| line.max <= part.max.y));
+                let lines = [band(0.0, 34.0), band(42.0, 62.0), band(64.0, 84.0)].into_iter().chain((0..stands.fit).map(row));
                 for line in lines.filter(|_| view.head.is_some()) {
                     let on = shot.line(line);
                     for pair in on.windows(2) {
@@ -1138,10 +1166,11 @@ fn every_language_lays_search_out_inside_its_columns() {
         let what = format!("{locale}, {w}x{h}");
         let gui = shown(&|| inside("Vela", 2));
         let tipped = |act: &Act| matches!(act, Act::EditQuery | Act::PaneRow(_, _, RowVerb::Now | RowVerb::Next | RowVerb::Queue) | Act::More(..));
-        let points: Vec<Pos2> = rig.rest(&up(&gui), on_row(1)).out.spots.iter().filter(|(_, act)| tipped(act)).map(|(rect, _)| rect.center()).collect();
+        let view = fitted(&rig, &gui);
+        let points: Vec<Pos2> = rig.rest(&view, on_the_second).out.spots.iter().filter(|(_, act)| tipped(act)).map(|(rect, _)| rect.center()).collect();
         assert_eq!(points.len(), 5, "{what}: the field's, and a song's four");
         for at in points {
-            tips_whole(&mut rig, &up(&gui), at, &what);
+            tips_whole(&mut rig, &view, at, &what);
         }
     }
 }

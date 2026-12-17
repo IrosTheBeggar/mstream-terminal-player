@@ -3271,7 +3271,10 @@ fn they_stand_alike(step: &str, egui: &mut Player, cells: &mut Player) {
     let acts = |player: &Player| player.rooms().into_iter().map(|(_, act)| act).collect::<Vec<_>>();
     let (shown, oracle) = (acts(egui), acts(cells));
     let both: BTreeSet<usize> = rows_in(&shown).intersection(&rows_in(&oracle)).copied().collect();
-    assert_eq!(both.is_empty(), rows_in(&shown).is_empty(), "{step}: rows both show: {shown:?}\n{oracle:?}");
+    let rows = if egui.gui.app.connected { crate::gui::search::shown(&egui.gui).len() } else { 0 };
+    let rows = rows.min(laid_out(&egui.gui).1.fit);
+    assert_eq!(rows_in(&shown).len(), rows, "{step}: every row the room has the space for: {shown:?}");
+    assert!(rows_in(&oracle).len().abs_diff(rows) <= 1 && both.is_empty() == (rows == 0), "{step}: rows both show: {shown:?}\n{oracle:?}");
     assert_eq!(by_name(&shown, &both), by_name(&oracle, &both), "{step}: what can be pressed, in egui, then in cells");
     let read = |player: &Player| {
         let mut off_the_rows: Vec<_> = player.rooms().into_iter().filter(|(_, act)| entry_of(act).is_none()).collect();
