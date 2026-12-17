@@ -409,7 +409,7 @@ fn given_way<'a>(ui: &Ui, aside: &'a Aside, name: &str, rests: f32, beside: f32)
         }
         Aside::Line(line) => {
             let room = once(&line.words);
-            line.from_the_match('\u{2026}', |words| wide(words) <= room)
+            line.at_the_match('\u{2026}', |words| wide(words) <= room)
         }
     }
 }

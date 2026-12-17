@@ -292,7 +292,7 @@ impl Line {
     ///
     /// It starts on a word's first letter, so an ellipsis the server began
     /// the line with gives way to the mark.
-    pub(crate) fn from_the_match(&self, mark: char, fits: impl Fn(&str) -> bool) -> Cow<'_, str> {
+    pub(crate) fn at_the_match(&self, mark: char, fits: impl Fn(&str) -> bool) -> Cow<'_, str> {
         let words = self.words.as_str();
         let Some(Hit { before: Some(before), word }) = &self.hit else { return words.into() };
         let shows = |head: &str, from: usize, to: usize| fits(&format!("{head}{}", &words[from..])) || fits(&format!("{head}{}{mark}", &words[from..to]));
@@ -472,7 +472,7 @@ impl RowSaid<'_> {
                 Aside::Folder(folder) => Cow::Owned(clip_lead(folder, once(folder))),
                 Aside::Line(line) => {
                     let room = once(&line.words);
-                    line.from_the_match(cut_mark(), |words| width(words) <= room)
+                    line.at_the_match(cut_mark(), |words| width(words) <= room)
                 }
             };
             (!verbs || tells(&shown, aside.least(&shown), |words| width(words) <= after(beside))).then_some(shown)

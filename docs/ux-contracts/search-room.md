@@ -435,7 +435,7 @@ search ("Filenames", "20 matches") are English too, and its own.
   `window` (the cursor on one, and the rows on view), `place_line`,
   `row_words`, `no_rows` and `holds_nothing`. A lyrics line's `Line` knows
   the word that matched, and says where the line starts in the room a face
-  measures (`from_the_match`); `tells` whether the verbs leave enough of what
+  measures (`at_the_match`); `tells` whether the verbs leave enough of what
   follows a name to read. `box_open` says whether the box has the keys: the
   App's `editing_query` alone can be left set with another room up, and
   `Gui::forward` ends it before the first action there. `arrive` opens the
