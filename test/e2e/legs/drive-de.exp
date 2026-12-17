@@ -36,7 +36,14 @@ drain 1
 send "pw-secret\t"
 drain 1
 send "pw-secret\r"
-drain 6
+# The Done page, however long the login takes: before it, f is a letter
+# typed into the login's field.
+expect {
+    "läuft!" {}
+    eof { puts "DIED-BEFORE-DONE"; exit 6 }
+    timeout { puts "NO-DONE"; exec kill -9 [exp_pid]; expect eof; exit 7 }
+}
+drain 4
 send "f"
 expect {
     eof {}

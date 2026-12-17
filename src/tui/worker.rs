@@ -2689,7 +2689,15 @@ pub(crate) async fn load_library(
         LibraryNode::Root => LibraryData::Artists(Vec::new()),
         LibraryNode::Artists(moods) => LibraryData::Artists(client.artists_async(*moods).await?),
         LibraryNode::Artist(artist) => {
-            LibraryData::Albums(client.artist_albums_async(artist).await?)
+            let mut albums = client.artist_albums_async(artist).await?;
+            // The name-less bucket is this artist's loose songs, and no
+            // mStream names him in its `artist`, one from before 6.28
+            // nowhere: opened by its empty name alone it is every artist's
+            // (library-rooms contract, clause 8).
+            for loose in albums.iter_mut().filter(|a| a.name.as_deref().is_none_or(|n| n.trim().is_empty())) {
+                loose.artist.get_or_insert_with(|| artist.clone());
+            }
+            LibraryData::Albums(albums)
         }
         LibraryNode::Albums(moods) => LibraryData::Albums(client.albums_async(*moods).await?),
         // By every selector its opener knew: the same body as the name
@@ -5622,6 +5630,45 @@ mod tests {
         assert!(lane.next().is_none(), "nothing left: the runner that asked goes");
         assert_eq!(lane.running, 5);
         assert!(lane.push(None, small_cover("late.jpeg")), "and a new ask may start one again");
+    }
+
+    /// An artist's Singles card opens that artist's loose songs. mStream's
+    /// listing never says whose the bucket is in `artist`, in today's shape
+    /// nor in the one before the credits, and the songs of "no album" with no
+    /// artist beside it are the whole library's. The bucket's row keeps its
+    /// words, and an album with a name is left as it came.
+    #[test]
+    fn an_artists_name_less_bucket_is_asked_for_by_that_artist() {
+        use crate::api::tests::{canned_server_bodies, json_reply, seen_json};
+        use crate::tui::app::entries::album_label;
+        let today = serde_json::json!({ "albums": [
+            { "name": "Cassini", "year": 2019, "album_art_file": null, "album_artist": "Vela", "artists": ["Vela"], "compilation": false },
+            { "name": null, "year": null, "album_art_file": null, "album_artist": "Vela", "artists": ["Vela"], "compilation": false },
+        ] });
+        let before_the_credits = serde_json::json!({ "albums": [
+            { "name": "Cassini", "year": 2019, "album_art_file": null },
+            { "name": null, "year": null, "album_art_file": null },
+        ] });
+        for listing in [today, before_the_credits] {
+            let (port, seen) = canned_server_bodies(vec![
+                json_reply("200 OK", listing),
+                json_reply("200 OK", serde_json::json!([])),
+            ]);
+            let client = Client::new_with(&format!("http://127.0.0.1:{port}"), false).unwrap();
+            let LibraryData::Albums(albums) = crate::api::wait(load_library(&client, &LibraryNode::Artist("Vela".into()))).unwrap() else {
+                panic!("an artist's albums");
+            };
+            seen_json(&seen);
+            assert_eq!(albums[0].artist, None, "a named album is the listing's own");
+            assert_eq!((album_label(&albums[0]), album_label(&albums[1])), ("Cassini (2019)".into(), "(untitled album)".into()));
+            // The node either door of the card builds (gui::albums,
+            // entries_from_library).
+            let bucket = LibraryNode::album("", albums[1].artist.clone());
+            crate::api::wait(load_library(&client, &bucket)).unwrap();
+            let (line, body) = seen_json(&seen);
+            assert!(line.contains("album-songs"), "{line}");
+            assert_eq!(body, serde_json::json!({ "album": "", "artist": "Vela" }));
+        }
     }
 
     #[test]

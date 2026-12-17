@@ -389,6 +389,13 @@ pub(crate) enum Op {
     PollProgress,
 }
 
+impl Op {
+    /// The Folders screen's own ops: a folder picked, or the list sent.
+    fn is_of_the_folders(&self) -> bool {
+        matches!(self, Op::PickNative | Op::OpenBrowser(_) | Op::BrowseTo(_) | Op::CommitFolders)
+    }
+}
+
 /// What the worker sends back for each [`Op`].
 pub(crate) enum Done {
     /// Reachability, plus the folders the server ALREADY has (vpath name,
@@ -401,9 +408,10 @@ pub(crate) enum Done {
     Browsed(Result<crate::api::types::DirListing, String>),
     Completed { dir: String, listing: Result<crate::api::types::DirListing, String> },
     Validated { path: String, check: FolderCheck, canonical: Option<String> },
-    /// Which folder indexes were committed this attempt, and the first
-    /// failure if one stopped the batch.
-    FoldersCommitted { committed: Vec<usize>, error: Option<(String, ApiError)> },
+    /// The folders committed this attempt, each as it was sent (vpath
+    /// name, path: the list can have changed since), and the first failure
+    /// if one stopped the batch.
+    FoldersCommitted { committed: Vec<(String, String)>, error: Option<(String, ApiError)> },
     /// The new admin's token — the main thread rebuilds its client around
     /// it so every later op runs authenticated.
     AdminCreated(Result<String, ApiError>),
@@ -435,7 +443,8 @@ pub(crate) enum ProgressReport {
 /// dispatch time — the worker never sees the Wizard.
 pub(crate) enum Job {
     Plain(Op),
-    Folders(Vec<(usize, String, String)>),
+    /// The new folders, each (vpath name, path).
+    Folders(Vec<(String, String)>),
     Admin { username: String, password: String, vpaths: Vec<String> },
     Extras(Vec<(usize, &'static str, bool)>),
 }
@@ -497,9 +506,9 @@ pub(crate) fn spawn_worker() -> (Sender<(Arc<Client>, Job)>, Receiver<Done>) {
                 Job::Folders(batch) => {
                     let mut committed = Vec::new();
                     let mut error = None;
-                    for (i, path, name) in batch {
+                    for (name, path) in batch {
                         match client.admin_add_directory(&path, &name) {
-                            Ok(_) => committed.push(i),
+                            Ok(_) => committed.push((name, path)),
                             Err(e) => {
                                 error = Some((name, e));
                                 break;
@@ -566,6 +575,10 @@ pub(crate) struct Wizard {
     reveal: Option<usize>,
     /// Paths waiting for their local validation to be sent to the worker.
     pending_validate: Vec<String>,
+    /// How many of those are with the worker, not answered yet. The folders
+    /// go up only once there are none: a check is what finds a new folder
+    /// to be one the server has, under another spelling.
+    checks_out: usize,
 
     pub username: Input,
     pub password: Input,
@@ -663,6 +676,7 @@ impl Wizard {
             sel: None,
             reveal: None,
             pending_validate: Vec::new(),
+            checks_out: 0,
             editing: None,
             username: Input::default(),
             password: Input::default(),
@@ -706,6 +720,17 @@ impl Wizard {
         self.busy = Some(busy.into());
     }
 
+    /// Takes back an op that still waits behind the one that is out, its
+    /// busy note with it, when `which` says it is no longer wanted. Of the
+    /// Folders screen these can wait a while: the first answer is slow on a
+    /// busy server, and the screen can be used before it comes.
+    fn withdraw(&mut self, which: fn(&Op) -> bool) {
+        if self.queued.as_ref().is_some_and(which) {
+            self.queued = None;
+            self.busy = None;
+        }
+    }
+
     // ── Folder naming rules ─────────────────────────────────────────────────
 
     fn add_folder(&mut self, path: String) {
@@ -729,13 +754,29 @@ impl Wizard {
     }
 
     /// Rows for the folders the server ALREADY has, from the boot-time
-    /// ping. They arrive committed (Continue skips them, [X]/rename point
-    /// at the admin panel) and user-named (resyncs never touch a server
-    /// name), and their names join the dedup set so a new folder can
-    /// never re-derive a vpath the server would reject as a duplicate.
+    /// ping, or from its answer to Continue. They arrive committed
+    /// (Continue skips them, [X]/rename point at the admin panel) and
+    /// user-named (resyncs never touch a server name), and their names join
+    /// the dedup set so a new folder can never re-derive a vpath the server
+    /// would reject as a duplicate.
+    ///
+    /// Either answer can find the list changed since it was asked for. A
+    /// row of this list never keeps a server's folder out of it: at the
+    /// same path it becomes the server's row, under the server's name, and
+    /// a name it has only from [`sync_names`] it gives up, which is sorted
+    /// out below before anything is sent.
     fn seed_folders(&mut self, existing: Vec<(String, String)>) {
         for (name, path) in existing {
-            if self.folders.iter().any(|f| f.path == path || f.name == name) {
+            if let Some(i) = self.folders.iter().position(|f| f.path == path) {
+                let row = &mut self.folders[i];
+                if !row.committed {
+                    row.name = name;
+                    row.named_by_user = true;
+                    row.committed = true;
+                }
+                continue;
+            }
+            if self.folders.iter().any(|f| f.committed && f.name == name) {
                 continue;
             }
             self.folders.push(Folder {
@@ -785,7 +826,8 @@ impl Wizard {
                 false,
             ));
         }
-        // The keyboard cursor and an in-progress rename follow the shift.
+        // The keyboard cursor, an in-progress rename and the row to scroll
+        // to follow the shift.
         self.sel = match self.sel {
             _ if self.folders.is_empty() => None,
             Some(s) if s > i => Some(s - 1),
@@ -795,6 +837,11 @@ impl Wizard {
         self.editing = match self.editing.take() {
             Some((row, _)) if row == i => None,
             Some((row, draft)) if row > i => Some((row - 1, draft)),
+            other => other,
+        };
+        self.reveal = match self.reveal {
+            Some(row) if row == i => None,
+            Some(row) if row > i => Some(row - 1),
             other => other,
         };
         sync_names(&mut self.folders);
@@ -820,20 +867,26 @@ impl Wizard {
                         ));
                     } else {
                         self.editing = Some((i, Input::new(folder.name.clone())));
+                        self.withdraw(|op| *op == Op::CommitFolders);
                     }
                 }
             }
             Act::BrowseNative => self.queue(Op::PickNative, "opening the folder picker…"),
             Act::TypePath => {
+                self.withdraw(Op::is_of_the_folders);
                 self.modal = Modal::PathEntry(PathDraft::default());
                 self.refresh_completion();
             }
             Act::RemoveFolder => {
                 if let Some(s) = self.sel {
+                    self.withdraw(|op| *op == Op::CommitFolders);
                     self.remove_at(s);
                 }
             }
-            Act::RemoveAt(i) => self.remove_at(i),
+            Act::RemoveAt(i) => {
+                self.withdraw(|op| *op == Op::CommitFolders);
+                self.remove_at(i);
+            }
             Act::ContinueFolders => {
                 self.finish_rename();
                 if self.folders.is_empty() {
@@ -1027,9 +1080,12 @@ impl Wizard {
                 draft.listed_for = dir.clone();
                 draft.entries.clear();
                 draft.error = None;
-                self.queued = Some(Op::Complete(dir));
                 // Quiet: no busy note for something that follows every
-                // keystroke.
+                // keystroke. And never in the place of an op that waits.
+                match self.queued {
+                    None | Some(Op::Complete(_)) => self.queued = Some(Op::Complete(dir)),
+                    Some(_) => self.pending_complete = Some(dir),
+                }
             }
         }
     }
@@ -1055,11 +1111,16 @@ impl Wizard {
         }
     }
 
+    /// Ends a rename, the name kept. A row can become the server's while
+    /// its name is being typed: the field stays, or the rest of the word
+    /// would be the screen's keys, and what is in it goes nowhere.
     fn finish_rename(&mut self) {
         if let Some((row, draft)) = self.editing.take() {
             if let Some(folder) = self.folders.get_mut(row) {
                 let clean = sanitize_name(draft.value());
-                if !clean.is_empty() {
+                if folder.committed {
+                    self.note = Some((t!("note.committed_rename").to_string(), false));
+                } else if !clean.is_empty() {
                     folder.name = clean;
                     folder.named_by_user = true;
                 }
@@ -1108,7 +1169,9 @@ impl Wizard {
     /// (completion listings replace instead — typing outruns the network).
     pub(crate) fn dispatch_queued(&mut self, to_worker: &Sender<(Arc<Client>, Job)>) {
         for path in self.pending_validate.drain(..) {
-            let _ = to_worker.send((self.client.clone(), Job::Plain(Op::Validate(path))));
+            if to_worker.send((self.client.clone(), Job::Plain(Op::Validate(path)))).is_ok() {
+                self.checks_out += 1;
+            }
         }
         if self.in_flight {
             // A newer completion wish supersedes a stale one; anything else
@@ -1119,16 +1182,16 @@ impl Wizard {
             }
             return;
         }
+        // The folders wait for the checks: the worker does those first as it
+        // is, so this takes no longer.
+        if self.checks_out > 0 && self.queued == Some(Op::CommitFolders) {
+            return;
+        }
         let Some(op) = self.queued.take() else { return };
         // Snapshot whatever the op needs — the worker never sees the Wizard.
         let job = match op {
             Op::CommitFolders => Job::Folders(
-                self.folders
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, f)| !f.committed)
-                    .map(|(i, f)| (i, f.path.clone(), f.name.clone()))
-                    .collect(),
+                self.folders.iter().filter(|f| !f.committed).map(|f| (f.name.clone(), f.path.clone())).collect(),
             ),
             Op::CreateAdmin => Job::Admin {
                 username: self.username.value().to_string(),
@@ -1153,10 +1216,21 @@ impl Wizard {
 
     /// Fold one worker result back into the state.
     fn apply(&mut self, done: Done) {
-        self.in_flight = false;
-        self.busy = None;
-        if let Some(dir) = self.pending_complete.take() {
-            self.queue(Op::Complete(dir), "");
+        // A folder's check is sent beside the single-flight op, so it says
+        // nothing of whether that one is done.
+        if matches!(done, Done::Validated { .. }) {
+            self.checks_out = self.checks_out.saturating_sub(1);
+        } else {
+            self.in_flight = false;
+            // An op already waiting (a Continue pressed before the boot
+            // ping answered) goes next, its busy note still up. The listing
+            // the typing asked for, which has none, waits behind it.
+            if matches!(self.queued, None | Some(Op::Complete(_))) {
+                self.busy = None;
+            }
+            if self.queued.is_none() {
+                self.queued = self.pending_complete.take().map(Op::Complete);
+            }
         }
         match done {
             Done::Ping(Ok(existing)) => {
@@ -1164,6 +1238,9 @@ impl Wizard {
                 self.seed_folders(existing);
             }
             Done::Ping(Err(e)) => {
+                // What was asked for meanwhile can't go on past this, and
+                // its own failure would be written over what is said here.
+                self.withdraw(Op::is_of_the_folders);
                 // 401 here means accounts exist — and the wizard is ONE-TIME
                 // onboarding by design: everything it does post-setup
                 // belongs to the admin panel. Say that, instead of the old
@@ -1231,7 +1308,8 @@ impl Wizard {
                     return; // the row went away while the stat ran
                 };
                 // Another spelling of a folder already chosen (trailing
-                // slash, symlink, case): drop the newcomer, say why.
+                // slash, symlink, case): drop the newcomer, say why. A row
+                // the server has stays, whichever was checked first.
                 if let Some(c) = &canonical {
                     if let Some(j) = self
                         .folders
@@ -1239,8 +1317,16 @@ impl Wizard {
                         .position(|f| f.canonical.as_deref() == Some(c.as_str()))
                     {
                         if j != i {
-                            let name = self.folders[j].name.clone();
-                            self.remove_at(i);
+                            let (gone, kept) = if self.folders[i].committed && !self.folders[j].committed {
+                                self.folders[i].check = check;
+                                self.folders[i].canonical = canonical;
+                                (j, i)
+                            } else {
+                                (i, j)
+                            };
+                            let path = self.folders[gone].path.clone();
+                            let name = self.folders[kept].name.clone();
+                            self.remove_at(gone);
                             self.note = Some((
                                 t!("note.removed_same", path = path, name = name).to_string(),
                                 false,
@@ -1283,16 +1369,22 @@ impl Wizard {
             Done::FoldersCommitted { committed, error } => {
                 // New folders are new files to scan: the poll is brisk again.
                 self.idle_polls = 0;
-                for i in committed {
-                    if let Some(folder) = self.folders.get_mut(i) {
-                        folder.committed = true;
-                    }
-                }
+                self.seed_folders(committed);
                 match error {
                     Some((name, e)) => self.fail(&t!("note.could_not_add", name = name), e),
                     None => {
                         self.note = None;
-                        self.screen = Screen::Extras;
+                        // A folder added while these were on their way, or
+                        // one about to be picked or typed now, is this
+                        // screen's to send yet; and a name being typed here
+                        // would take the next screen's keys.
+                        let more = self.folders.iter().any(|f| !f.committed)
+                            || self.editing.is_some()
+                            || self.queued.as_ref().is_some_and(Op::is_of_the_folders)
+                            || matches!(self.modal, Modal::PathEntry(_) | Modal::Browser(_));
+                        if self.screen == Screen::Folders && !more {
+                            self.screen = Screen::Extras;
+                        }
                     }
                 }
             }
@@ -1330,7 +1422,10 @@ impl Wizard {
                     }
                     None => {
                         self.note = None;
-                        self.screen = Screen::Login;
+                        // Not from under someone who went back meanwhile.
+                        if self.screen == Screen::Extras {
+                            self.screen = Screen::Login;
+                        }
                     }
                 }
             }
@@ -3482,16 +3577,288 @@ pub(crate) mod tests {
         // Continue sends ONLY the new folders to the server.
         wizard.queued = Some(Op::CommitFolders);
         let (tx, rx) = std::sync::mpsc::channel();
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media-2", "/srv/media")]]);
+    }
+
+    /// The server's answer to the first call can come after a folder is
+    /// added: a slow server, a busy machine. The new folder, alone in the
+    /// list until then, has the name `media` by itself, and that is the
+    /// name of nearly every server's first library. The server's row comes
+    /// in all the same, and the new one takes another name before anything
+    /// is sent.
+    #[test]
+    fn the_servers_folders_come_late_and_a_new_one_gives_up_their_name() {
+        let (mut wizard, tx, rx) = asking();
+        wizard.add_folder("/srv/new".to_string());
+        assert_eq!(wizard.folders[0].name, "media", "alone in the list");
+        wizard.act(Act::ContinueFolders);
+        assert!(sent(&mut wizard, &tx, &rx).is_empty(), "it waits for the answer");
+        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        assert_eq!(rows(&wizard), [("new", "/srv/new", false), ("media", "/srv/music", true)]);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("new", "/srv/new")]]);
+    }
+
+    /// A folder added before the answer that turns out to be one the server
+    /// has: its row becomes the server's, under the server's name, and
+    /// Continue sends nothing for it. A rename under way on it changes
+    /// nothing, and the rest of the name still goes into its field: on the
+    /// screen's keys a `q` would quit.
+    #[test]
+    fn a_folder_added_before_the_answer_that_the_server_has_becomes_its_row() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let (mut wizard, tx, rx) = asking();
+        wizard.add_folder("/srv/music".to_string());
+        wizard.act(Act::RenameFolder(0));
+        wizard.apply(Done::Ping(Ok(vec![pair("tunes", "/srv/music")])));
+        assert_eq!(rows(&wizard), [("tunes", "/srv/music", true)]);
+        type_keys(&mut wizard, &tx, "-queue");
+        assert!(wizard.editing.as_ref().is_some_and(|(_, draft)| draft.value() == "media-queue"));
+        type_keys(&mut wizard, &tx, "\r");
+        assert!(wizard.editing.is_none());
+        assert_eq!(rows(&wizard), [("tunes", "/srv/music", true)]);
+        assert_eq!(wizard.note, Some((t!("note.committed_rename").to_string(), false)));
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()]);
+    }
+
+    /// The same folder under another spelling, with Continue pressed before
+    /// the answer: the folders go up only once both rows are checked, so the
+    /// new one is found out and is not sent. The server takes one folder
+    /// under two names without a word, and would scan it twice. The row that
+    /// goes is the new one, though the server's is checked last.
+    #[test]
+    fn another_spelling_of_a_servers_folder_is_found_before_anything_is_sent() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let (mut wizard, tx, rx) = asking();
+        let checked = |path: &str| Done::Validated {
+            path: path.to_string(),
+            check: FolderCheck::Ok,
+            canonical: Some("/srv/music".to_string()),
+        };
+        wizard.add_folder("/srv/music/".to_string());
+        wizard.act(Act::ContinueFolders);
         wizard.dispatch_queued(&tx);
-        let batch = rx
-            .try_iter()
-            .find_map(|(_, job)| match job {
-                Job::Folders(batch) => Some(batch),
-                _ => None,
-            })
-            .expect("a folders batch");
-        assert_eq!(batch.len(), 1);
-        assert_eq!(batch[0].2, "media-2");
+        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        wizard.dispatch_queued(&tx);
+        wizard.apply(checked("/srv/music/"));
+        wizard.dispatch_queued(&tx);
+        assert!(batches(&rx).is_empty(), "the server's row is not checked yet");
+        wizard.apply(checked("/srv/music"));
+        assert_eq!(rows(&wizard), [("media", "/srv/music", true)]);
+        assert_eq!(wizard.folders[0].check, FolderCheck::Ok);
+        assert_eq!(wizard.folders[0].canonical.as_deref(), Some("/srv/music"));
+        let (note, _) = wizard.note.clone().expect("the row that went is named");
+        assert!(note.contains("/srv/music/") && note.contains("media"), "{note}");
+        wizard.dispatch_queued(&tx);
+        assert_eq!(batches(&rx), [Vec::new()], "nothing new for the server");
+    }
+
+    /// A Continue pressed while the first answer is still out goes when it
+    /// comes: the listing the path's typing asked for doesn't take its
+    /// place, and its note stays up.
+    #[test]
+    fn a_continue_pressed_before_the_first_answer_is_not_lost_to_a_listing() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let (mut wizard, tx, rx) = asking();
+        type_keys(&mut wizard, &tx, "t/srv/new\rc");
+        assert!(wizard.pending_complete.is_some(), "the typing asked for a listing");
+        assert!(sent(&mut wizard, &tx, &rx).is_empty(), "it waits for the answer");
+        wizard.apply(Done::Ping(Ok(Vec::new())));
+        assert_eq!(wizard.busy.as_deref(), Some(&*t!("busy.committing_folders")));
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media", "/srv/new")]]);
+        wizard.apply(Done::FoldersCommitted { committed: vec![pair("media", "/srv/new")], error: None });
+        assert!(wizard.screen == Screen::Extras && wizard.busy.is_none());
+    }
+
+    /// A path typed before the first call has even gone out (a window can
+    /// have the keys before its first frame): its listing waits behind the
+    /// call rather than go in its place.
+    #[test]
+    fn a_path_typed_before_the_first_call_goes_out_does_not_take_its_place() {
+        let mut wizard = Wizard::new(Client::new("http://127.0.0.1:9").expect("client"));
+        wizard.queue(Op::Ping, "");
+        wizard.act(Act::TypePath);
+        for c in "/srv/".chars() {
+            handle_key(&mut wizard, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        assert_eq!(wizard.queued, Some(Op::Ping));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        wizard.dispatch_queued(&tx);
+        wizard.apply(Done::Ping(Ok(Vec::new())));
+        assert_eq!(wizard.queued, Some(Op::Complete("/srv/".to_string())), "the listing is next");
+    }
+
+    /// The list touched after Continue was pressed, while that still waits:
+    /// it is taken back, its note with it, and the list is sent when
+    /// Continue is pressed again. Sent by itself, it left out the folder
+    /// being typed, named a folder by the name being changed, or went on to
+    /// the next screen with no folder at all.
+    #[test]
+    fn a_continue_that_waits_is_taken_back_when_the_list_is_touched() {
+        for touch in [Act::TypePath, Act::RenameFolder(0), Act::RemoveAt(0)] {
+            let (mut wizard, tx, rx) = asking();
+            wizard.add_folder("/srv/new".to_string());
+            wizard.act(Act::ContinueFolders);
+            wizard.dispatch_queued(&tx);
+            assert!(wizard.queued.is_some() && wizard.busy.is_some());
+            wizard.act(touch.clone());
+            assert!(wizard.queued.is_none() && wizard.busy.is_none(), "{touch:?}");
+            wizard.apply(Done::Ping(Ok(Vec::new())));
+            assert!(sent(&mut wizard, &tx, &rx).is_empty(), "{touch:?}");
+            assert_eq!(wizard.screen, Screen::Folders, "{touch:?}");
+        }
+    }
+
+    /// A first call that fails takes what waits behind it along: sent, it
+    /// would fail too, and say so over why nothing here can work.
+    #[test]
+    fn a_first_call_that_fails_is_not_talked_over_by_the_continue_behind_it() {
+        let (mut wizard, tx, rx) = asking();
+        wizard.add_folder("/srv/new".to_string());
+        wizard.act(Act::ContinueFolders);
+        wizard.dispatch_queued(&tx);
+        wizard.apply(Done::Ping(Err(ApiError::Unauthorized)));
+        assert!(sent(&mut wizard, &tx, &rx).is_empty());
+        assert!(wizard.busy.is_none() && wizard.note.as_ref().is_some_and(|(n, _)| n.contains("already set up")));
+    }
+
+    /// The list touched while the folders are on their way: the answer is
+    /// about the folders that were sent, under the names they were sent by,
+    /// whichever rows they are in by then. A folder added meanwhile holds
+    /// the wizard on this screen until it is sent as well, and so does one
+    /// about to be: the picker asked for, a path or a name being typed.
+    #[test]
+    fn the_answer_to_continue_is_for_the_folders_sent_not_for_their_rows() {
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.add_folder("/srv/a".to_string());
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media", "/srv/a")]]);
+        // Another folder: alone no more, the first would have a new name.
+        wizard.add_folder("/srv/b".to_string());
+        wizard.act(Act::RenameFolder(0));
+        wizard.apply(Done::FoldersCommitted { committed: vec![pair("media", "/srv/a")], error: None });
+        type_keys(&mut wizard, &tx, "x\r");
+        assert_eq!(rows(&wizard), [("media", "/srv/a", true), ("b", "/srv/b", false)]);
+        assert_eq!(wizard.screen, Screen::Folders, "there is a folder to send yet");
+        // Two sent, the first row removed, the second folder refused.
+        wizard.add_folder("/srv/c".to_string());
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("b", "/srv/b"), pair("c", "/srv/c")]]);
+        wizard.act(Act::RemoveAt(1));
+        let refused = Some(("c".to_string(), ApiError::Config("no".into())));
+        wizard.apply(Done::FoldersCommitted { committed: vec![pair("b", "/srv/b")], error: refused });
+        assert_eq!(
+            rows(&wizard),
+            [("media", "/srv/a", true), ("c", "/srv/c", false), ("b", "/srv/b", true)],
+            "the refused one is still to send, and the one the server took is in the list",
+        );
+        for next in [Act::TypePath, Act::BrowseNative, Act::RenameFolder(1)] {
+            let (mut wizard, tx, rx) = asking();
+            wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/a")])));
+            wizard.add_folder("/srv/c".to_string());
+            wizard.act(Act::ContinueFolders);
+            assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("c", "/srv/c")]]);
+            wizard.act(next.clone());
+            wizard.apply(Done::FoldersCommitted { committed: vec![pair("c", "/srv/c")], error: None });
+            assert_eq!(wizard.screen, Screen::Folders, "{next:?}");
+            (wizard.modal, wizard.queued, wizard.editing) = (Modal::None, None, None);
+            wizard.act(Act::ContinueFolders);
+            assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()]);
+            wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
+            assert_eq!(wizard.screen, Screen::Extras, "{next:?}: nothing more to send");
+        }
+    }
+
+    /// A folder added and one removed before the next frame: the row the
+    /// list was to scroll to has moved, or is gone, and the draw asks for no
+    /// row past the end.
+    #[test]
+    fn the_row_to_scroll_to_follows_a_removal() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        for (remove, reveal) in [(0, Some(0)), (1, None)] {
+            let mut wizard = Wizard::new(Client::new("http://127.0.0.1:9").expect("client"));
+            wizard.add_folder("/srv/a".to_string());
+            wizard.add_folder("/srv/b".to_string());
+            wizard.act(Act::RemoveAt(remove));
+            assert_eq!(wizard.reveal, reveal);
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).expect("terminal");
+            terminal.draw(|frame| cells::render(frame, &mut wizard)).expect("a frame");
+        }
+    }
+
+    /// A folder's check comes beside the call that is out, not as its
+    /// answer: the call is still out after it, and a second Continue waits.
+    #[test]
+    fn a_folders_check_does_not_end_the_call_that_is_out() {
+        let (mut wizard, tx, rx) = asking();
+        wizard.add_folder("/srv/new".to_string());
+        wizard.dispatch_queued(&tx);
+        wizard.act(Act::ContinueFolders);
+        wizard.apply(Done::Validated { path: "/srv/new".to_string(), check: FolderCheck::Ok, canonical: None });
+        assert!(wizard.in_flight && wizard.busy.is_some(), "the first answer is still to come");
+        wizard.dispatch_queued(&tx);
+        assert!(batches(&rx).is_empty());
+    }
+
+    /// A wizard whose first call is out, with its worker's end.
+    #[allow(clippy::type_complexity)]
+    fn asking() -> (Wizard, Sender<(Arc<Client>, Job)>, Receiver<(Arc<Client>, Job)>) {
+        let mut wizard = Wizard::new(Client::new("http://127.0.0.1:9").expect("client"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        wizard.queue(Op::Ping, "");
+        wizard.dispatch_queued(&tx);
+        (wizard, tx, rx)
+    }
+
+    fn pair(name: &str, path: &str) -> (String, String) {
+        (name.to_string(), path.to_string())
+    }
+
+    /// The rows: name, path, whether the server has it.
+    fn rows(wizard: &Wizard) -> Vec<(&str, &str, bool)> {
+        wizard.folders.iter().map(|f| (f.name.as_str(), f.path.as_str(), f.committed)).collect()
+    }
+
+    /// Types `keys`, a frame's dispatch after each.
+    fn type_keys(wizard: &mut Wizard, to_worker: &Sender<(Arc<Client>, Job)>, keys: &str) {
+        for c in keys.chars() {
+            let code = if c == '\r' { KeyCode::Enter } else { KeyCode::Char(c) };
+            handle_key(wizard, KeyEvent::new(code, KeyModifiers::NONE));
+            wizard.dispatch_queued(to_worker);
+        }
+    }
+
+    /// The folder batches sent since the last look, in order.
+    fn batches(jobs: &Receiver<(Arc<Client>, Job)>) -> Vec<Vec<(String, String)>> {
+        let folders = |(_, job)| match job {
+            Job::Folders(batch) => Some(batch),
+            _ => None,
+        };
+        jobs.try_iter().filter_map(folders).collect()
+    }
+
+    /// [`batches`] after a dispatch, with every folder's check answered as
+    /// a path this machine has nothing to say about, and one more.
+    fn sent(
+        wizard: &mut Wizard,
+        to_worker: &Sender<(Arc<Client>, Job)>,
+        jobs: &Receiver<(Arc<Client>, Job)>,
+    ) -> Vec<Vec<(String, String)>> {
+        wizard.dispatch_queued(to_worker);
+        let mut sent = Vec::new();
+        for (_, job) in jobs.try_iter() {
+            match job {
+                Job::Plain(Op::Validate(path)) => {
+                    wizard.apply(Done::Validated { path, check: FolderCheck::Ok, canonical: None });
+                }
+                Job::Folders(batch) => sent.push(batch),
+                _ => {}
+            }
+        }
+        wizard.dispatch_queued(to_worker);
+        sent.extend(batches(jobs));
+        sent
     }
 
     #[test]
@@ -3818,18 +4185,7 @@ pub(crate) mod tests {
         wizard.add_folder("/media/b".to_string());
         wizard.queued = Some(Op::CommitFolders);
         let (tx, rx) = std::sync::mpsc::channel();
-        wizard.dispatch_queued(&tx);
-        let batches: Vec<_> = rx
-            .try_iter()
-            .filter_map(|(_, job)| match job {
-                Job::Folders(batch) => Some(batch),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(batches.len(), 1);
-        let batch = &batches[0];
-        assert_eq!(batch.len(), 1, "only the NEW folder goes to the server");
-        assert_eq!(batch[0].1, "/media/b");
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("b", "/media/b")]], "only the NEW folder goes to the server");
     }
 
     #[test]

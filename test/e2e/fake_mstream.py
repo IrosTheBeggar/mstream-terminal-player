@@ -16,6 +16,9 @@ server, and no audio files:
     one), then everything idles. FAKE_LOOP=1 loops both forever for
     interactive viewing.
   - /_state: the test oracle — directories and users as JSON.
+  - FAKE_SLOW_DIRS=<seconds>: GET /admin/directories answers that much
+    later, as a busy server's does: the wizard's first screen is up, and
+    can be used, before it knows the folders the server has.
   - FAKE_TASTE=1: the GUI's Discover room's server half — the ping
     advertises `discovery` + `discoveryTaste`, POST /discovery/taste
     answers one fixed history-seeded answer (two seeds, two songs). The
@@ -175,6 +178,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 PORT = int(sys.argv[1])
 LOOP = os.environ.get("FAKE_LOOP", "") not in ("", "0")
+SLOW_DIRS = float(os.environ.get("FAKE_SLOW_DIRS", "") or 0)
 # FAKE_AUTH=1: the real wall's shape for the admin hub's sign-in leg — once
 # a user exists, /ping and /admin/* want the issued token (401 otherwise),
 # and /auth/login only knows the users PUT there. Off by default: the
@@ -1594,6 +1598,7 @@ class Handler(BaseHTTPRequestHandler):
             state["prefs_calls"] += 1
             return self._status(404, {"error": "Not Found"})
         if self.path == "/api/v1/admin/directories":
+            time.sleep(SLOW_DIRS)
             return self._json(
                 {name: {"root": root} for name, root in state["directories"].items()}
             )

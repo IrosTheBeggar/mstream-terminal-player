@@ -946,6 +946,7 @@ impl Listed {
             cursor: self.cursor,
             playing: self.playing.as_deref(),
             verbs: self.verbs,
+            songs: None,
             nothing_matched: self.nothing_matched,
         };
         FilesView { body: Body::Rows(rows), ..self.lines.view() }

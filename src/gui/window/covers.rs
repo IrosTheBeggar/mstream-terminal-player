@@ -40,10 +40,21 @@
 //! through a nearest-neighbour sampler and resampled by nearest neighbour,
 //! so its modules stay squares; it arrives as its source's own pixels
 //! rather than the thumbnail, a small PNG decoded on first sight.
+//!
+//! The covers egui draws sharper than their thumbnails (a wall's cards at
+//! 150 % and up, cover/egui_view.rs) are made by the same worker, which is
+//! the board's, and wait on the board in a store of their own ([`Sharp`]).
+//! Once a pass of the chrome's, the host publishes the whole list of what
+//! its slots want ([`Board::publish`]). The list is the order: the worker
+//! takes the first of it not yet made, one at a time, so a page turned past
+//! is never decoded behind the one on screen. What lands is the next frame's
+//! reason to draw ([`Board::has_news`]) until a pass takes it
+//! ([`Sharpener`]) or a list that does not want it drops it, so nothing on
+//! the lane outlives the next drawn frame.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use ratatui::layout::Rect;
 use ratatui_wgpu::PostProcessor;
@@ -54,6 +65,8 @@ use wgpu::{
 };
 
 use super::panel::{Paint, Painter};
+use super::studio;
+use crate::gui::cover::egui_view::{SharpKey, Sharpener, Want};
 use crate::tui::art::Art;
 use crate::tui::graphics::PictureHost;
 
@@ -70,6 +83,14 @@ const KEEP: usize = 48;
 /// longest ago go first. A frame's own covers are never evicted, so
 /// one frame that needs more than this keeps it until they leave.
 const KEEP_BYTES: u64 = 64 * 1024 * 1024;
+
+/// How many bytes of egui's sharper copies stay that no slot on screen
+/// wants, beside as many of them as the largest page has held: the page
+/// turned from is sharp at once when it is turned back to. A card's is
+/// 150 KB at 200 %, so this is a hundred of them. What the last published
+/// list wants is kept whatever it weighs: a page over any bound, evicted
+/// from under its own slots, would be decoded and drawn again for ever.
+const SHARP_KEEP_BYTES: u64 = 16 * 1024 * 1024;
 
 /// A box that wants this much more than the texture holds asks for the
 /// source: a few percent is rounding, not blur.
@@ -125,6 +146,86 @@ pub(crate) struct Board {
     /// frame, the bar and popups, painted after the page's. Never stood down
     /// by an overlay; its pass cuts itself around them.
     chrome: Mutex<Paint>,
+    /// The covers egui draws sharper than their thumbnails: a lock of its
+    /// own, which the chrome's pass takes as its slots look.
+    sharp: Mutex<Sharp>,
+    /// The way to the decode worker, once either half has asked it for
+    /// something ([`Board::ask`]).
+    worker: Mutex<Option<Sender<Ask>>>,
+}
+
+/// The covers the chrome's slots want sharper than their thumbnails, and
+/// those made.
+#[derive(Default)]
+struct Sharp {
+    /// The last published list, in the order the slots were drawn.
+    wants: Vec<Want>,
+    /// Copies the worker finished that no pass has taken yet, each on the
+    /// list as it landed.
+    landed: Vec<Landed>,
+    /// The copies taken, by what they are of.
+    kept: HashMap<SharpKey, Kept>,
+    /// The longest list yet, which is the most a page holds.
+    page: usize,
+    /// How many lists were published, by which the kept ones age.
+    published: u64,
+    /// The worker was woken for the list and has not found it done since: it
+    /// looks at the list again before it rests, so only one at rest is woken.
+    working: bool,
+}
+
+/// A copy the worker finished, as egui takes a picture.
+struct Landed {
+    key: SharpKey,
+    crisp: bool,
+    image: egui::ColorImage,
+}
+
+/// A copy a slot may wear; None for bytes that would not decode, which are
+/// not asked for again while this stands.
+struct Kept {
+    texture: Option<egui::TextureHandle>,
+    bytes: u64,
+    /// The last published list that wanted it, by its number.
+    used: u64,
+}
+
+impl Sharp {
+    /// The first on the list that is still to be made: no slot wears it
+    /// (those bring no bytes), and it was neither made nor found to be no
+    /// picture.
+    fn undone(&self) -> Option<&Want> {
+        self.wants.iter().find(|want| {
+            want.source.is_some() && !self.kept.contains_key(&want.key) && !self.landed.iter().any(|landed| landed.key == want.key)
+        })
+    }
+
+    /// Whether a slot on the list waits for the copy `key` names.
+    fn waits(&self, key: SharpKey) -> bool {
+        self.wants.iter().any(|want| want.key == key && want.source.is_some())
+    }
+
+    /// Lets the kept ones go that the last list did not want, the longest
+    /// unwanted first, until no more are left than the largest page holds and
+    /// [`SHARP_KEEP_BYTES`] holds them.
+    fn evict(&mut self) {
+        let mut spare: Vec<(u64, SharpKey, u64)> =
+            self.kept.iter().filter(|(_, kept)| kept.used < self.published).map(|(key, kept)| (kept.used, *key, kept.bytes)).collect();
+        let mut bytes: u64 = spare.iter().map(|(_, _, bytes)| bytes).sum();
+        if spare.len() <= self.page && bytes <= SHARP_KEEP_BYTES {
+            return;
+        }
+        spare.sort_unstable_by_key(|(used, key, _)| (*used, key.art, key.size));
+        let mut count = spare.len();
+        for (_, key, weight) in spare {
+            if count <= self.page && bytes <= SHARP_KEEP_BYTES {
+                break;
+            }
+            self.kept.remove(&key);
+            count -= 1;
+            bytes -= weight;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -189,9 +290,100 @@ impl Board {
         // A drawn frame that showed no chrome (the mini player) takes its
         // paint off the screen, and its claims on the pointer with it.
         let mut chrome = self.chrome();
-        if drew && !chrome.shown && chrome.area.is_some() {
+        let gone = drew && !chrome.shown;
+        if gone && chrome.area.is_some() {
             chrome.off();
         }
+        drop(chrome);
+        // And nothing it wanted is wanted: no pass published a list.
+        if gone {
+            self.list(Vec::new());
+        }
+    }
+
+    fn store(&self) -> MutexGuard<'_, Sharp> {
+        self.sharp.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// What the chrome's pass wants sharper, its whole list in the order its
+    /// slots drew, empty where none did: the last one is forgotten, with the
+    /// copies that landed for it and that this one does not wait for, and
+    /// the worker woken where it rests and something here is still to be
+    /// made.
+    pub(super) fn publish(self: &Arc<Board>, wants: Vec<Want>) {
+        if self.list(wants) && !self.ask(Ask::Sharp) {
+            self.store().working = false;
+        }
+    }
+
+    /// The list `wants` takes the last one's place; true where the worker is
+    /// to be woken for it.
+    fn list(&self, wants: Vec<Want>) -> bool {
+        let mut sharp = self.store();
+        let sharp = &mut *sharp;
+        sharp.published += 1;
+        sharp.page = sharp.page.max(wants.len());
+        for want in &wants {
+            if let Some(kept) = sharp.kept.get_mut(&want.key) {
+                kept.used = sharp.published;
+            }
+        }
+        sharp.wants = wants;
+        // One that landed as the pass ran, after its slot looked, is waited
+        // for still, and stays news for the next pass to take.
+        let mut landed = std::mem::take(&mut sharp.landed);
+        landed.retain(|landed| sharp.waits(landed.key));
+        sharp.landed = landed;
+        sharp.evict();
+        let wake = !sharp.working && sharp.undone().is_some();
+        sharp.working |= wake;
+        wake
+    }
+
+    /// The next copy to make, for the worker: the first on the list as it
+    /// stands now that is still to be made. With none the worker rests.
+    fn next_want(&self) -> Option<Want> {
+        let mut sharp = self.store();
+        let want = sharp.undone().cloned();
+        sharp.working = want.is_some();
+        want
+    }
+
+    /// The worker's copy for `want`, or that its bytes would not decode: on
+    /// the lane for the next pass to take, where a slot still waits for it,
+    /// and gone where the list moved on as it was made.
+    fn land(&self, want: &Want, image: Option<egui::ColorImage>) {
+        let mut sharp = self.store();
+        if !sharp.waits(want.key) {
+            return;
+        }
+        match image {
+            Some(image) => sharp.landed.push(Landed { key: want.key, crisp: want.crisp, image }),
+            None => {
+                let used = sharp.published;
+                sharp.kept.insert(want.key, Kept { texture: None, bytes: 0, used });
+            }
+        }
+    }
+
+    /// Hand the decode worker an ask, starting it on the first one; false
+    /// where no thread would start. It lives as long as the board does, and
+    /// holds none of it as it works ([`work`]).
+    fn ask(self: &Arc<Board>, ask: Ask) -> bool {
+        let mut worker = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if worker.is_none() {
+            let (tx, rx) = channel();
+            let board = Arc::downgrade(self);
+            let spawned = std::thread::Builder::new().name("window-covers".into()).spawn(move || work(&board, &rx));
+            if spawned.is_err() {
+                return false;
+            }
+            *worker = Some(tx);
+        }
+        if let Some(worker) = &*worker {
+            let _ = worker.send(ask);
+        }
+        true
     }
 
     /// The panel's paint (panel.rs).
@@ -256,10 +448,13 @@ impl Board {
         panel.land(pass);
     }
 
-    /// A resample the worker finished waits for a present: the next frame
-    /// must draw, though the player may have nothing new.
+    /// A resample the worker finished waits for a present, or a sharper copy
+    /// for a pass of the chrome's: the next frame must draw, though the
+    /// player may have nothing new. A drawn frame leaves no copy waiting that
+    /// landed before it: its pass takes it, or the list it publishes does
+    /// not want it.
     pub(super) fn has_news(&self) -> bool {
-        !self.lock().decoded.is_empty()
+        !self.lock().decoded.is_empty() || !self.store().landed.is_empty()
     }
 
     /// Something was drawn over the base layer this frame — told by the
@@ -304,6 +499,20 @@ impl PictureHost for Board {
         }
         let grid = (grid.width, grid.height);
         inner.placed.push(Placed { art: art.id(), rect: area, grid, under: false });
+    }
+}
+
+impl Sharpener for Board {
+    fn sharp(&self, ctx: &egui::Context, key: SharpKey) -> Option<egui::TextureHandle> {
+        let mut sharp = self.store();
+        if let Some(at) = sharp.landed.iter().position(|landed| landed.key == key) {
+            let Landed { crisp, image, .. } = sharp.landed.swap_remove(at);
+            let bytes = image.pixels.len() as u64 * 4;
+            let texture = ctx.load_texture(format!("sharper {key:?}"), image, studio::sampling(crisp));
+            let used = sharp.published;
+            sharp.kept.insert(key, Kept { texture: Some(texture), bytes, used });
+        }
+        sharp.kept.get(&key).and_then(|kept| kept.texture.clone())
     }
 }
 
@@ -355,8 +564,17 @@ struct Cover {
     asked: bool,
 }
 
-/// What the decode worker is asked: this source, fitted to no more than
-/// this many pixels.
+/// What the decode worker is asked.
+enum Ask {
+    /// A texture for the post-processor, by itself.
+    Cover(Request),
+    /// The published list has something to make. It says no more: the worker
+    /// reads the list as it stands when it gets to it.
+    Sharp,
+}
+
+/// One resample the decode worker makes: this source, fitted to no more
+/// than this many pixels.
 struct Request {
     art: u64,
     source: Arc<[u8]>,
@@ -393,7 +611,6 @@ pub(crate) struct CoverPost {
     processed: u64,
     uploads: u64,
     decodes: u64,
-    worker: Option<Sender<Request>>,
     /// The egui panel's paint, over the covers (panel.rs).
     panel: Painter,
 }
@@ -493,39 +710,6 @@ impl CoverPost {
         cover.textures.push(Texture { bind, size, used: self.processed });
     }
 
-    /// Hand a source to the decode worker, starting it on first use. The
-    /// worker lives as long as this post-processor's sender does.
-    fn ask(&mut self, request: Request) {
-        if self.worker.is_none() {
-            let (tx, rx) = channel::<Request>();
-            let board = self.board.clone();
-            let spawned = std::thread::Builder::new().name("window-covers".into()).spawn(move || {
-                while let Ok(request) = rx.recv() {
-                    // A source that will not decode still answers, so the
-                    // art is not left waiting on the worker for good.
-                    let pixels = resample(&request).unwrap_or(Pixels {
-                        art: request.art,
-                        width: 0,
-                        height: 0,
-                        rgba: Vec::new(),
-                        native: true,
-                        source: None,
-                        crisp: request.crisp,
-                    });
-                    board.lock().decoded.push(pixels);
-                }
-            });
-            if spawned.is_err() {
-                return;
-            }
-            self.worker = Some(tx);
-        }
-        if let Some(worker) = &self.worker {
-            self.decodes += 1;
-            let _ = worker.send(request);
-        }
-    }
-
     /// Drop the textures drawn longest ago until [`KEEP`] and
     /// [`KEEP_BYTES`] both hold, never one this frame drew; an art left
     /// with none is forgotten, and the board told, so its next sighting
@@ -562,6 +746,55 @@ impl CoverPost {
             }
         }
     }
+}
+
+/// The decode worker, until the board is gone and the way to it with it.
+/// Whatever woke it, it makes every texture the post-processor waits for,
+/// and then the published list's copies, one at a time, a texture asked for
+/// meanwhile going before the next of them. It holds the board only as it
+/// reads the list and as it hands a picture over, so a window closed with
+/// asks out ends it at the picture in hand.
+fn work(board: &Weak<Board>, asks: &Receiver<Ask>) {
+    while let Ok(first) = asks.recv() {
+        let mut next = Some(first);
+        loop {
+            match next.take().or_else(|| asks.try_recv().ok()) {
+                Some(Ask::Cover(request)) => {
+                    // A source that will not decode still answers, so the
+                    // art is not left waiting on the worker for good.
+                    let pixels = resample(&request).unwrap_or(Pixels {
+                        art: request.art,
+                        width: 0,
+                        height: 0,
+                        rgba: Vec::new(),
+                        native: true,
+                        source: None,
+                        crisp: request.crisp,
+                    });
+                    let Some(board) = board.upgrade() else { return };
+                    board.lock().decoded.push(pixels);
+                }
+                Some(Ask::Sharp) => {}
+                None => {
+                    let Some(want) = board.upgrade().and_then(|board| board.next_want()) else { break };
+                    let image = sharpened(&want);
+                    let Some(board) = board.upgrade() else { return };
+                    board.land(&want, image);
+                }
+            }
+        }
+    }
+}
+
+/// The copy `want` asks for, as egui takes a picture: its bytes decoded and
+/// fitted into the slot's box ([`resample`]), opaque, as the thumbnail it
+/// takes the place of is. None for bytes that will not decode.
+fn sharpened(want: &Want) -> Option<egui::ColorImage> {
+    let SharpKey { art, size } = want.key;
+    let pixels = resample(&Request { art, source: want.source.clone()?, want: size, crisp: want.crisp })?;
+    let opaque = |px: &[u8; 4]| egui::Color32::from_rgb(px[0], px[1], px[2]);
+    let colors = pixels.rgba.as_chunks::<4>().0.iter().map(opaque).collect();
+    Some(egui::ColorImage::new([pixels.width as usize, pixels.height as usize], colors))
 }
 
 /// The source decoded and, when it has more pixels than the box wants,
@@ -770,7 +1003,6 @@ impl PostProcessor for CoverPost {
             processed: 0,
             uploads: 0,
             decodes: 0,
-            worker: None,
             panel: Painter::default(),
         }
     }
@@ -879,7 +1111,9 @@ impl PostProcessor for CoverPost {
             draws.push(texture.bind.clone());
         }
         for request in asks {
-            self.ask(request);
+            if self.board.ask(Ask::Cover(request)) {
+                self.decodes += 1;
+            }
         }
 
         if !draws.is_empty() {
@@ -948,6 +1182,43 @@ fn fs_main(in: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(textureSample(picture, picture_sampler, in.uv).rgb, 1.0);
 }
 ";
+
+/// A board with no worker, for the tests of the faces whose covers go
+/// sharper: what their slots want is made when the test says so, one copy at
+/// a time, with no thread and no clock to wait on.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct ByHand {
+    board: Board,
+}
+
+#[cfg(test)]
+impl ByHand {
+    /// A pass's whole list, as the chrome's host publishes it.
+    pub(crate) fn publish(&self, wants: Vec<Want>) {
+        self.board.list(wants);
+    }
+
+    /// The next copy made and handed over, as the worker does it: which.
+    /// None once nothing on the list is still to be made.
+    pub(crate) fn make_one(&self) -> Option<SharpKey> {
+        let want = self.board.next_want()?;
+        self.board.land(&want, sharpened(&want));
+        Some(want.key)
+    }
+
+    /// A copy waits for a pass to draw it.
+    pub(crate) fn has_news(&self) -> bool {
+        self.board.has_news()
+    }
+}
+
+#[cfg(test)]
+impl Sharpener for ByHand {
+    fn sharp(&self, ctx: &egui::Context, key: SharpKey) -> Option<egui::TextureHandle> {
+        Sharpener::sharp(&self.board, ctx, key)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -1239,5 +1510,233 @@ mod tests {
         assert_eq!(board.placed_rects(), (vec![beside, below], 3));
         board.begin_frame();
         assert_eq!(board.placed_rects(), (Vec::new(), 0));
+    }
+
+    // ── egui's sharper copies ───────────────────────────────────────────
+
+    /// A source that decodes to `side` pixels square.
+    fn png(side: u32) -> Arc<[u8]> {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(side, side, image::Rgb([90; 3])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        Arc::from(png.into_inner())
+    }
+
+    fn named(art: u64) -> SharpKey {
+        SharpKey { art, size: (4, 4) }
+    }
+
+    /// A slot that waits for `art`'s copy, and one that wears it.
+    fn waiting(art: u64) -> Want {
+        Want { key: named(art), source: Some(Arc::from([0u8].as_slice())), crisp: false }
+    }
+
+    fn worn(art: u64) -> Want {
+        Want { source: None, ..waiting(art) }
+    }
+
+    /// A pass whose slots want `arts`, as the faces run one: each looks for
+    /// its copy and lists it worn or still waited for, then the host
+    /// publishes the list. The arts whose copies it wore.
+    fn pass(board: &Board, ctx: &egui::Context, arts: &[u64]) -> Vec<u64> {
+        let wears: Vec<u64> = arts.iter().copied().filter(|art| Sharpener::sharp(board, ctx, named(*art)).is_some()).collect();
+        board.list(arts.iter().map(|art| if wears.contains(art) { worn(*art) } else { waiting(*art) }).collect());
+        wears
+    }
+
+    /// The worker's next copy, `side` pixels square whatever was asked for:
+    /// the art it is of.
+    fn make(board: &Board, side: usize) -> Option<u64> {
+        let want = board.next_want()?;
+        board.land(&want, Some(egui::ColorImage::filled([side, side], egui::Color32::GRAY)));
+        Some(want.key.art)
+    }
+
+    /// The list is the order the copies are made in, and the only thing that
+    /// asks: a page turned past leaves nothing to make, whether a copy of its
+    /// own had landed or is in the worker's hands as the page turns. Asked
+    /// one by one, the pages a held key flies past queued hundreds of decodes
+    /// ahead of the page it stopped on.
+    #[test]
+    fn a_page_turned_past_leaves_nothing_asked_or_held_for_it() {
+        let (board, ctx) = (Board::default(), egui::Context::default());
+        assert!(pass(&board, &ctx, &[1, 2, 3]).is_empty());
+        assert_eq!(make(&board, 4), Some(1));
+        assert!(board.has_news());
+        let in_hand = board.next_want().expect("the second card's");
+        assert_eq!(in_hand.key.art, 2);
+
+        assert!(pass(&board, &ctx, &[4, 5]).is_empty(), "the page turned");
+        assert!(!board.has_news(), "the first card's copy, which nobody draws");
+        board.land(&in_hand, Some(egui::ColorImage::filled([4, 4], egui::Color32::GRAY)));
+        assert!(!board.has_news(), "nor the one in hand as it turned");
+        assert_eq!(std::iter::from_fn(|| make(&board, 4)).collect::<Vec<_>>(), [4, 5], "the page on screen alone, in order");
+        assert_eq!(pass(&board, &ctx, &[4, 5]), [4, 5]);
+        assert!(board.store().kept.len() == 2 && board.store().landed.is_empty());
+    }
+
+    /// A copy that landed as a pass ran, after its slot had looked, is the
+    /// next frame's to draw: the list still waits for it, so it stays news,
+    /// and is not decoded twice. Taken for seen there, the card stayed
+    /// blurred until something else drew a frame.
+    #[test]
+    fn a_copy_that_lands_as_a_pass_runs_is_the_next_frames() {
+        let (board, ctx) = (Board::default(), egui::Context::default());
+        pass(&board, &ctx, &[1]);
+        // The next pass looks, the copy lands, and the list is published.
+        assert!(Sharpener::sharp(&board, &ctx, named(1)).is_none());
+        assert_eq!(make(&board, 4), Some(1));
+        assert!(!board.list(vec![waiting(1)]), "made: the worker is not woken for it");
+        assert!(board.has_news() && board.next_want().is_none());
+        assert_eq!(pass(&board, &ctx, &[1]), [1]);
+        assert!(!board.has_news());
+    }
+
+    /// With copies asked for, landed and in the worker's hands, the wall goes:
+    /// to another room or an album's page, whose pass wants none, or to the
+    /// mini player, whose drawn frame shows no chrome and publishes nothing.
+    /// After that frame nothing is news and nothing is left to make, so the
+    /// idle window draws no more. A frame whose face skipped its draw keeps
+    /// the list, since the wall is still on screen. One copy left on the lane
+    /// kept an idle window drawing until a wall was shown again.
+    #[test]
+    fn a_wall_that_goes_leaves_no_news_and_nothing_to_make() {
+        let grid = Rect::new(0, 0, 100, 30);
+        let ctx = egui::Context::default();
+        // A drawn frame: a pass of the chrome's that wants nothing, or none.
+        for mini in [false, true] {
+            let board = Board::default();
+            board.begin_frame();
+            board.chrome_drawn(grid, Paint::default());
+            pass(&board, &ctx, &[1, 2, 3]);
+            board.end_frame(true);
+            assert_eq!(make(&board, 4), Some(1));
+            let in_hand = board.next_want().expect("the second card's");
+
+            board.begin_frame();
+            board.end_frame(false);
+            assert!(board.has_news() && board.next_want().is_some(), "a skipped draw: the wall is still up");
+
+            board.begin_frame();
+            if !mini {
+                board.chrome_drawn(grid, Paint::default());
+                pass(&board, &ctx, &[]);
+            }
+            board.end_frame(true);
+            board.land(&in_hand, Some(egui::ColorImage::filled([4, 4], egui::Color32::GRAY)));
+            assert!(!board.has_news() && board.next_want().is_none(), "mini player {mini}");
+            assert!(board.store().kept.is_empty(), "mini player {mini}");
+        }
+    }
+
+    /// A page that weighs more than the bound keeps every copy it wants: each
+    /// is made once, then nothing is asked and nothing is news. Only what no
+    /// slot wants is bounded, by the weight and by as many as the largest
+    /// page holds, the longest unwanted going first. Evicted to the bound, a
+    /// large window's page at 200 % would throw out a copy on screen for the
+    /// next, and decode and draw for as long as it stood.
+    #[test]
+    fn a_page_over_the_bound_is_made_once_and_only_the_page_turned_from_is_bounded() {
+        let (board, ctx) = (Board::default(), egui::Context::default());
+        // 4 MB a copy: five of them are over the 16.
+        let side = 1024;
+        let first = [1, 2, 3, 4, 5];
+        pass(&board, &ctx, &first);
+        let made = || std::iter::from_fn(|| make(&board, side)).collect::<Vec<u64>>();
+        assert_eq!(made(), first);
+        assert_eq!(pass(&board, &ctx, &first), first);
+        for _ in 0..3 {
+            assert_eq!(pass(&board, &ctx, &first), first);
+            assert!(!board.has_news() && board.next_want().is_none(), "each was asked for once");
+        }
+
+        let second = [11, 12, 13, 14, 15];
+        pass(&board, &ctx, &second);
+        assert_eq!(made(), second);
+        assert_eq!(pass(&board, &ctx, &second), second);
+        let spare = |of: &[u64]| of.iter().filter(|art| board.store().kept.contains_key(&named(**art))).count();
+        assert_eq!((spare(&first), spare(&second)), (4, 5), "16 MB of the page turned from, and the page up whole");
+
+        // Small ones are bounded by their count: the page before the one
+        // turned from goes.
+        let (board, pages) = (Board::default(), [[1, 2, 3], [4, 5, 6], [7, 8, 9]]);
+        for page in pages {
+            pass(&board, &ctx, &page);
+            while make(&board, 4).is_some() {}
+            assert_eq!(pass(&board, &ctx, &page), page);
+        }
+        let spare = |of: &[u64]| of.iter().filter(|art| board.store().kept.contains_key(&named(**art))).count();
+        assert_eq!(pages.map(|page| spare(&page)), [0, 3, 3]);
+    }
+
+    /// Bytes that will not decode answer that there is no copy: the slot
+    /// keeps its thumbnail, no frame is owed for it, and they are not asked
+    /// for again while it stands there. Left unanswered, a bad cover would be
+    /// decoded at every turn of the worker's.
+    #[test]
+    fn a_source_that_will_not_decode_is_asked_once_and_is_no_news() {
+        let (board, ctx) = (Board::default(), egui::Context::default());
+        for _ in 0..3 {
+            assert!(pass(&board, &ctx, &[1, 2]).is_empty());
+        }
+        let want = board.next_want().expect("the first card's");
+        assert!(sharpened(&want).is_none(), "one byte is no picture");
+        board.land(&want, None);
+        assert!(!board.has_news());
+        assert_eq!(make(&board, 4), Some(2), "the next card's is made all the same");
+        for _ in 0..3 {
+            assert_eq!(pass(&board, &ctx, &[1, 2]), [2]);
+            assert!(board.next_want().is_none());
+        }
+    }
+
+    /// The board is where a landed copy waits, and the next drawn frame's
+    /// reason: the window draws for it though the player has nothing new. It
+    /// is no business of the post-processor's, whose own textures have their
+    /// lane and whose present a pass that painted anew asks for: on that
+    /// lane, a copy of an art the cells never drew was thrown away.
+    #[test]
+    fn a_landed_copy_is_news_to_the_board_and_not_the_post_processors() {
+        let (board, ctx) = (Board::default(), egui::Context::default());
+        pass(&board, &ctx, &[1]);
+        assert!(!board.has_news(), "asked for is no news");
+        make(&board, 4);
+        assert!(board.has_news());
+        assert!(board.lock().decoded.is_empty() && !board.chrome().is_news());
+    }
+
+    /// The worker on one turn of its own, run here to its end: a texture
+    /// asked for as it was woken is made, then the list's copies in order,
+    /// fitted to the slot and opaque as the thumbnail is. It rests once the
+    /// list is done, so it is woken again for the next list and not for the
+    /// same one. With the board gone, its window closed with asks out, it
+    /// ends with them unmade.
+    #[test]
+    fn the_worker_makes_the_list_in_order_beside_the_textures_and_ends_with_the_board() {
+        let board = Arc::new(Board::default());
+        let source = png(16);
+        let want = |art: u64| Want { key: SharpKey { art, size: (8, 8) }, source: Some(source.clone()), crisp: false };
+        let cover = || Ask::Cover(Request { art: 9, source: source.clone(), want: (4, 4), crisp: false });
+        let turn = |board: &Weak<Board>, asks: Vec<Ask>| {
+            let (tx, rx) = channel();
+            for ask in asks {
+                tx.send(ask).unwrap();
+            }
+            drop(tx);
+            work(board, &rx);
+        };
+        assert!(board.list(vec![want(1), want(2)]), "woken for the list");
+        assert!(!board.list(vec![want(1), want(2)]), "and once: it is at it");
+        turn(&Arc::downgrade(&board), vec![Ask::Sharp, cover()]);
+        assert_eq!(board.lock().decoded.iter().map(|px| (px.art, px.width)).collect::<Vec<_>>(), [(9, 4)]);
+        let landed: Vec<(u64, [usize; 2])> = board.store().landed.iter().map(|l| (l.key.art, l.image.size)).collect();
+        assert_eq!(landed, [(1, [8, 8]), (2, [8, 8])]);
+        assert!(board.store().landed.iter().all(|l| l.image.pixels.iter().all(|px| *px == egui::Color32::from_rgb(90, 90, 90))));
+        assert!(!board.list(vec![want(1), want(2)]), "nothing left to make");
+        assert!(board.list(vec![want(3)]), "woken again for another");
+
+        let gone = Arc::downgrade(&board);
+        drop(board);
+        turn(&gone, vec![Ask::Sharp, cover()]);
+        assert!(gone.upgrade().is_none());
     }
 }

@@ -15,18 +15,18 @@ use crate::gui::moods::{self, RoomMoods};
 use crate::gui::queue::tests::{gui_with, queued};
 use crate::gui::window::panel::Claims;
 use crate::gui::{
-    ARTISTS_NAV, Act, Faces, GENRES_NAV, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV, NAV as ROOMS, RATED_NAV, RECENT_NAV, RowVerb, SETTINGS_NAV,
-    SONIC_NAV, SettingsRoom, chrome, render,
+    ALBUMS_NAV, ARTISTS_NAV, Act, Faces, GENRES_NAV, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV, NAV as ROOMS, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV,
+    RowVerb, SEARCH_NAV, SETTINGS_NAV, SONIC_NAV, SettingsRoom, chrome, render,
 };
 use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
 use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
 /// Every part of the chrome egui's, the Library's frame among them, the
-/// room inside it where it has a face of its own (Files, and the list rooms
-/// at their lists, on the session's own server), the scrim under a modal
-/// that dims the window, and the modal layer: the track sheet and its
-/// layers, and the empty queue's Recently played list.
+/// room inside it where it has a face of its own (Files, the list rooms, and
+/// the walls and the album's page, on the session's own server), the scrim
+/// under a modal that dims the window, and the modal layer: the track sheet
+/// and its layers, and the empty queue's Recently played list.
 pub(crate) const FRAME: Faces =
     Faces { strip: true, bar: true, quick: true, middle: true, room: true, scrim: true, layers: true };
 
@@ -286,11 +286,11 @@ fn a_cells_room_inside_the_frame_is_drawn_and_claimed_as_before() {
 /// Files on the session's own server is a part of the frame where its room
 /// has an egui face: the room's columns from the row under the strip, where
 /// its line one reaches, to the bar; from the banner's row down under a pick,
-/// and wider with the queue folded. So are the six list rooms there, whatever
-/// their drill stands on but a wall or an album. A peer's Files and a peer's
-/// lists, every other room, and Files with the room's face off are none: the
-/// cells draw them. Claimed for a peer, egui would blank the read-only crumb
-/// and the copy marks it cannot draw yet.
+/// and wider with the queue folded. So are the six list rooms and the Albums
+/// room there. A peer's Files, its lists and its albums, every other room, and
+/// Files with the room's face off are none: the cells draw them. Claimed for
+/// a peer, egui would blank the read-only crumb and the copy marks it cannot
+/// draw yet.
 #[test]
 fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
     let _en = in_locale("en");
@@ -309,7 +309,7 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
 
     for (index, up) in ROOMS.iter().enumerate() {
         gui.active = index;
-        let own = index == FILES_NAV || LISTS.contains(&index);
+        let own = [FILES_NAV, ALBUMS_NAV].contains(&index) || LISTS.contains(&index);
         assert_eq!(room(&mut gui), own.then_some(ROOM), "{up:?}");
         gui.app.session.peer = Some((HOST.into(), 3));
         assert_eq!(room(&mut gui), None, "a peer's {up:?}");
@@ -321,75 +321,112 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
     assert_eq!(room(&mut gui), None, "the room's face off");
 }
 
-/// The six list rooms on the session's own server are a part of the frame
-/// at their lists, in Files' columns, while a list loads as once it has
-/// landed, and the cells draw and register nothing there; so are a genre's
-/// songs. An artist's wall and an album's page inside these rooms are the
-/// cells', and back out of them the list is the frame's again. With no
-/// session a room says what every room says then, so one whose drill was
-/// left on a wall is the frame's too, and so is one left nowhere, as a
-/// server switched while another screen stood leaves it. A peer's lists, and
-/// any with the room's face off, are the cells'. Claimed for a wall, egui
-/// would blank the cards it cannot draw.
+/// The six list rooms and the Albums room on the session's own server are a
+/// part of the frame wherever their drill stands, in Files' columns, and the
+/// cells draw and register nothing there: a list, while it loads as once it
+/// has landed, and a genre's songs by the list rooms' face; the Albums room's
+/// wall and an artist's by the wall's; an album opened from either by its
+/// page's. With no session a room says what every room says then, wherever
+/// its drill was left: a list room by the lists' face, the Albums room by the
+/// wall's. One left nowhere, as a server switched while another screen stood
+/// leaves it, is the frame's too. A peer's, and any with the room's face off,
+/// are the cells'. Read by the drill alone, a wall or an album left behind in
+/// another room (Search, Playlists) would be drawn over it.
 #[test]
-fn the_list_rooms_are_a_part_of_the_frame_at_their_lists_and_their_walls_are_the_cells() {
+fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_drilled() {
     let _en = in_locale("en");
-    let is_egui = |gui: &mut Gui, what: &str| -> bool {
+    let face_up = |gui: &mut Gui, what: &str| -> Option<Room> {
         let rows = draw(gui);
         let mark = gui.middle.mark.as_ref().expect("the frame's slot");
         let (part, face) = (mark.parts.room, mark.face);
         assert_eq!((part, mark.room.is_some()), (face.map(|_| ROOM), face.is_some()), "{what}: the part and the slot by the face");
         assert_eq!(blank(&rows, ROOM) && unregistered(gui, ROOM), face.is_some(), "{what}: the cells draw it, or egui does:\n{}", rows.join("\n"));
-        assert!(face.is_none_or(|face| face == Room::Lists), "{what}: by the list rooms' face");
-        face.is_some()
+        let drawn = view(gui).expect("the frame's view").room.map(|room| match room {
+            egui_view::RoomView::Files(_) => Room::Files,
+            egui_view::RoomView::Lists(_) => Room::Lists,
+            egui_view::RoomView::Wall(_) => Room::Wall,
+            egui_view::RoomView::Album(_) => Room::Album,
+        });
+        assert_eq!(drawn, face, "{what}: the view is its face's");
+        face
+    };
+    // The same drill on a peer's session, with the room's face off, with no
+    // session, and in a room that has no face.
+    let elsewhere = |gui: &mut Gui, what: &str, offline: Room| {
+        let up = gui.active;
+        gui.app.session.peer = Some((HOST.into(), 3));
+        assert_eq!(face_up(gui, what), None, "{what}: a peer's");
+        gui.app.session.peer = None;
+        gui.chrome.forced = Some(Faces { room: false, ..FRAME });
+        assert_eq!(face_up(gui, what), None, "{what}: with the room's face off");
+        gui.chrome.forced = Some(FRAME);
+        gui.app.connected = false;
+        assert_eq!(face_up(gui, what), Some(offline), "{what}: no session");
+        gui.app.connected = true;
+        for other in [SEARCH_NAV, PLAYLISTS_NAV] {
+            gui.active = other;
+            assert_eq!(face_up(gui, what), None, "{what}: left behind in {}", ROOMS[other].label());
+        }
+        gui.active = up;
     };
     for nav in LISTS {
         let what = ROOMS[nav].label();
         let mut gui = frame_gui(0);
         gui.act(Act::Nav(nav));
-        assert!(gui.app.library.loading && is_egui(&mut gui, &what), "{what}: while its list loads");
+        assert!(gui.app.library.loading, "{what}");
+        assert_eq!(face_up(&mut gui, &what), Some(Room::Lists), "{what}: while its list loads");
         land(&mut gui, listed(nav));
-        assert!(is_egui(&mut gui, &what), "{what}: its list landed");
-        gui.app.session.peer = Some((HOST.into(), 3));
-        assert!(!is_egui(&mut gui, &what), "{what}: a peer's");
-        gui.app.session.peer = None;
-        gui.chrome.forced = Some(Faces { room: false, ..FRAME });
-        assert!(!is_egui(&mut gui, &what), "{what}: with the room's face off");
+        assert_eq!(face_up(&mut gui, &what), Some(Room::Lists), "{what}: its list landed");
+        elsewhere(&mut gui, &what, Room::Lists);
     }
 
     // Into a genre, its songs on their way and landed, and out.
     let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
     gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
     assert!(matches!(gui.app.library_stack.here(), LibraryNode::Genre(..)), "inside a genre");
-    assert!(is_egui(&mut gui, "a genre"), "a genre's songs, on their way");
+    assert_eq!(face_up(&mut gui, "a genre"), Some(Room::Lists), "a genre's songs, on their way");
     land(&mut gui, songs(3));
-    assert!(is_egui(&mut gui, "a genre"), "and landed");
+    assert_eq!(face_up(&mut gui, "a genre"), Some(Room::Lists), "and landed");
     gui.act(Act::LibBack);
-    assert!(is_egui(&mut gui, "the genres again"));
+    assert_eq!(face_up(&mut gui, "the genres again"), Some(Room::Lists));
 
-    // Into an artist's wall, an album of it, and out.
-    let mut gui = list_gui(ARTISTS_NAV, listed(ARTISTS_NAV));
-    gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
-    assert!(matches!(gui.app.library_stack.here(), LibraryNode::Artist(_)), "on an artist's wall");
-    assert!(!is_egui(&mut gui, "a wall"), "the wall, its albums on their way");
-    land(&mut gui, LibraryData::Albums(vec![Album { name: Some("Dummy".into()), artist: Some("Artist 00".into()), ..Default::default() }]));
-    assert!(!is_egui(&mut gui, "a wall"), "and landed");
-    gui.app.connected = false;
-    assert!(is_egui(&mut gui, "no session"), "no session, the drill left on the wall");
-    gui.app.connected = true;
-    gui.act(Act::AlbCell(0));
-    land(&mut gui, songs(3));
-    assert!(matches!(gui.app.library_stack.here(), LibraryNode::Album { .. }), "inside the album");
-    assert!(!is_egui(&mut gui, "an album"), "the album's page");
-    gui.act(Act::LibBack);
-    gui.act(Act::LibBack);
-    assert!(is_egui(&mut gui, "the artists again"));
+    // Onto a wall, the Albums room's and an artist's, its albums on their way
+    // and landed; into an album of it; and out.
+    let albums = || {
+        let album = |name: &str| Album { name: Some(name.into()), artist: Some("Artist 00".into()), ..Default::default() };
+        LibraryData::Albums(vec![album("Dummy"), album("Third")])
+    };
+    for (nav, offline) in [(ALBUMS_NAV, Room::Wall), (ARTISTS_NAV, Room::Lists)] {
+        let what = ROOMS[nav].label();
+        let mut gui = frame_gui(0);
+        gui.act(Act::Nav(nav));
+        if nav == ARTISTS_NAV {
+            land(&mut gui, listed(nav));
+            gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+            assert!(matches!(gui.app.library_stack.here(), LibraryNode::Artist(_)), "on an artist's wall");
+        }
+        assert_eq!(face_up(&mut gui, &what), Some(Room::Wall), "{what}: the wall, its albums on their way");
+        land(&mut gui, albums());
+        assert_eq!(face_up(&mut gui, &what), Some(Room::Wall), "{what}: and landed");
+        elsewhere(&mut gui, &format!("{what}, its wall"), offline);
+
+        gui.act(Act::AlbCell(0));
+        assert!(matches!(gui.app.library_stack.here(), LibraryNode::Album { .. }), "{what}: inside the album");
+        assert_eq!(face_up(&mut gui, &what), Some(Room::Album), "{what}: an album, its songs on their way");
+        land(&mut gui, songs(3));
+        assert_eq!(face_up(&mut gui, &what), Some(Room::Album), "{what}: and landed");
+        elsewhere(&mut gui, &format!("{what}, an album"), offline);
+        gui.act(Act::LibBack);
+        assert_eq!(face_up(&mut gui, &what), Some(Room::Wall), "{what}: the wall again");
+    }
 
     // The drill left nowhere.
-    let mut gui = frame_gui(0);
-    gui.active = ARTISTS_NAV;
-    assert_eq!(gui.app.library_stack.here(), &LibraryNode::Root);
-    assert!(is_egui(&mut gui, "the drill nowhere"));
+    for (nav, face) in [(ARTISTS_NAV, Room::Lists), (ALBUMS_NAV, Room::Wall)] {
+        let mut gui = frame_gui(0);
+        gui.active = nav;
+        assert_eq!(gui.app.library_stack.here(), &LibraryNode::Root);
+        assert_eq!(face_up(&mut gui, "the drill nowhere"), Some(face));
+    }
 }
 
 /// Where egui draws Files, the cells draw nothing in the room's columns and

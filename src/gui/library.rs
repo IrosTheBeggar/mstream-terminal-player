@@ -5,11 +5,11 @@
 //! genre, Recent or Rated listing tracks the drilled album's way.
 //!
 //! The GUI's window draws these rooms' lists and a genre's songs with egui
-//! on the session's own server (`egui_view`, hosted by src/gui/middle.rs);
-//! the terminal, a peer's session, and the window's wall and album page are
-//! drawn here, in cells. What both faces read (the count, the strips, the
-//! window on the list, the empty words) is told once, in functions of its
-//! own.
+//! on the session's own server (`egui_view`, hosted by src/gui/middle.rs),
+//! and their walls and albums' pages by the Albums room's faces
+//! (src/gui/albums/egui_view.rs); the terminal and a peer's session are drawn
+//! here, in cells. What both faces read (the count, the strips, the window on
+//! the list, the empty words) is told once, in functions of its own.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -178,15 +178,16 @@ pub(super) fn window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 }
 
 /// Which strips stand between the controls and the list, whichever face
-/// draws them; none with no session up.
+/// draws them; none with no session up. The Albums room's wall reads its own
+/// (`albums::strips`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Strips {
     /// The standing moods' (clause 35), on the first line.
-    mood: bool,
+    pub mood: bool,
     /// The letters', over an alphabetical list of 25 drawn rows or more: a
     /// filter that narrows the list narrows its letters, and under 25 rows
     /// stands them down (clauses 10–12).
-    letters: bool,
+    pub letters: bool,
     /// How many lines egui's face keeps for them, standing or not, so that
     /// what comes and goes moves no row (Q-S4-2): one wherever either could
     /// stand, in a room that offers the mood Filters or over an alphabetical
@@ -206,15 +207,17 @@ pub(super) fn strips(gui: &Gui) -> Strips {
         mood,
         letters: alphabetical(gui) && drawn >= STRIP_MIN_ROWS,
         #[cfg(feature = "window")]
-        lines: strip_lines(gui, mood),
+        lines: strip_lines(mood, moods::offered_here(gui), if alphabetical(gui) { gui.app.library.counts().1 } else { 0 }),
     }
 }
 
-/// [`Strips::lines`], the moods' strip standing or not (`mood`).
+/// [`Strips::lines`] of a room that offers the mood Filters or not
+/// (`offered`), the moods' strip standing or not (`mood`), over `all` things
+/// in alphabetical order whatever a filter hides: none of any other order.
 #[cfg(feature = "window")]
-fn strip_lines(gui: &Gui, mood: bool) -> usize {
-    let lettered = alphabetical(gui) && gui.app.library.counts().1 >= STRIP_MIN_ROWS;
-    if mood && lettered { 2 } else { usize::from(lettered || moods::offered_here(gui)) }
+pub(super) fn strip_lines(mood: bool, offered: bool, all: usize) -> usize {
+    let lettered = all >= STRIP_MIN_ROWS;
+    if mood && lettered { 2 } else { usize::from(lettered || offered) }
 }
 
 /// What a list with no row says once its answer is in: that the server has
@@ -250,14 +253,6 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         return;
     }
     if wall_view(gui) {
-        // Another artist's wall starts on its own first page with the cursor
-        // stowed: the page and the cell were the last artist's.
-        if let LibraryNode::Artist(name) = gui.app.library_stack.here()
-            && gui.library.wall.of.as_deref() != Some(name.as_str())
-        {
-            let name = name.clone();
-            gui.library.wall = WallState { of: Some(name), ..WallState::default() };
-        }
         albums::draw(frame, gui, content);
         return;
     }
@@ -268,8 +263,10 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 /// m" while a filter narrows them, and none while it loads with nothing on
 /// screen. A room opened and a genre drilled into empty the pane before the
 /// reply, and "0 items" said the list was empty (Q-S4-1). A mood's re-ask
-/// leaves the old rows standing, and their count with them (clause 34).
-fn count(gui: &Gui) -> Option<String> {
+/// leaves the old rows standing, and their count with them (clause 34). An
+/// album's page, from a wall of these rooms or the Albums room's, counts its
+/// songs by the same rule.
+pub(super) fn count(gui: &Gui) -> Option<String> {
     if gui.app.library.loading && rows_of(&gui.app, at_root(gui)).1.is_empty() {
         return None;
     }
@@ -310,6 +307,7 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 lead: (0, 0),
                 subject: keep_doors::Subject::Title(&heading),
                 credit: None,
+                year: 0,
                 tail: if gui.app.session.peer.is_some() { cells(&tail) } else { 0 },
                 count: count.as_deref().map_or(0, cells),
                 inline: false,
@@ -484,11 +482,11 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     }
 }
 
-/// A filter left only the way out of a genre: `..` survives every filter,
-/// the way back and not a song, so without a word the lone row read as a
-/// list, as a folder's did (browser-top-bar clause 30). Never at a root,
-/// whose `..` is hidden: its list is empty then, and says so.
-fn nothing_matched(gui: &Gui) -> bool {
+/// A filter left only the way out of a genre, or of an album: `..` survives
+/// every filter, the way back and not a song, so without a word the lone row
+/// read as a list, as a folder's did (browser-top-bar clause 30). Never at a
+/// root, whose `..` is hidden: its list is empty then, and says so.
+pub(super) fn nothing_matched(gui: &Gui) -> bool {
     let pane = &gui.app.library;
     !at_root(gui) && !pane.filter.is_empty() && pane.counts().0 == 0 && !pane.entries.is_empty()
 }
@@ -505,8 +503,8 @@ fn nothing_matched(gui: &Gui) -> bool {
 /// another screen stood leaves it, reads as a room with nothing in it.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
-    use super::browse::egui_view::{Body, Controls, Rows};
-    use egui_view::{Head, Letters, ListsView, Way};
+    use super::browse::egui_view::{Body, Letters, Rows};
+    use egui_view::{Head, ListsView, Way};
     let name = super::NAV[gui.active].label();
     let Strips { mood, letters, lines } = slot.strips;
     let here = gui.app.library_stack.here();
@@ -519,15 +517,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
         LibraryNode::Genre(genre, _) => Way::Genre(genre),
         _ => Way::Root { opener: moods::offered_here(gui) },
     };
-    let pane = gui.app.pane();
-    let controls = Controls {
-        filter: &pane.filter,
-        live: gui.app.filtering && gui.browse_room(),
-        verbs: pane.has_tracks(),
-        switch: switch_on(gui),
-        // A modal holds the keys, and what the input method composes is its.
-        composition: if gui.modal_open() { "" } else { gui.ui.composition() },
-    };
+    let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), switch_on(gui));
     let (skip, rows) = rows_of(&gui.app, at_root(gui));
     let body = match slot.window {
         // A mood's re-ask leaves its list's rows standing until the answer
@@ -541,6 +531,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
+            songs: None,
             nothing_matched: nothing_matched(gui),
         }),
         None if gui.app.library.loading => Body::Listing,
@@ -589,9 +580,9 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             gui.library.view.reveal = true;
             // And the filter's prompt shuts, typed against the list left
             // (browser-top-bar clause 24; Q-S4-1): in these rooms, an
-            // artist's wall among them. The Albums room's album page goes
-            // back by this act too, and leaves its prompt as it was.
-            if is_room(gui) && gui.library_place() != before {
+            // artist's wall among them, and out of the Albums room's album,
+            // which goes back by this act too.
+            if gui.library_place() != before {
                 gui.app.filtering = false;
             }
         }
@@ -1036,11 +1027,11 @@ mod tests {
     /// prompt (Q-S4-1, browser-top-bar clause 24), as Files' does: with the
     /// prompt open, a press on a genre, on `..`, on an artist's name and on
     /// the way back each leave it shut, its value gone and line two at
-    /// rest. A track plays and leaves it as it was, and by keys Enter is the
-    /// prompt's own first. Playlists' back and the Albums room's way out of
-    /// an album, which are no list room's, leave it open still. Guards the
-    /// next `p` or `a` typed into a prompt left open, empty, on a list it
-    /// was never typed against.
+    /// rest, the Albums room's way out of an album among them. A track plays
+    /// and leaves it as it was, and by keys Enter is the prompt's own first.
+    /// Playlists' back, whose room is still to come, leaves it open. Guards
+    /// the next `p` or `a` typed into a prompt left open, empty, on a list
+    /// it was never typed against.
     #[test]
     fn a_press_into_a_genre_or_an_artist_or_back_out_closes_the_filter() {
         let _en = english();
@@ -1121,7 +1112,7 @@ mod tests {
         type_filter(&mut gui, "a");
         gui.act(Act::LibBack);
         assert_eq!(gui.app.library_stack.here(), &node, "out of the album");
-        assert!(gui.app.filtering, "the Albums room's way back leaves the prompt as it was");
+        shut(&mut gui, "a press on the Albums room's way back");
     }
 
     /// Enter with the cursor held brings it into view (Q-S4-1, the kit's
@@ -1525,10 +1516,12 @@ mod tests {
         // Opening the bucket asks for the artist's name-less album.
         gui.act(Act::PaneRow(List::Library, 2, RowVerb::Open));
         assert!(asked(&gui, &LibraryNode::Artist("Portishead".into())), "the artist opens again: {:?}", gui.pending);
-        land(&mut gui, LibraryNode::Artist("Portishead".into()), LibraryData::Albums(vec![album(None, "Portishead", None)]));
+        land(&mut gui, LibraryNode::Artist("Portishead".into()), LibraryData::Albums(vec![album(None, "Portishead", Some(1994))]));
         draw(&mut gui);
         gui.pending.clear();
         gui.act(Act::AlbCell(0));
+        // Nor with the card's year, were one ever listed: these are songs of
+        // no album, and the server would hold each to it.
         assert!(
             asked(&gui, &LibraryNode::album("", Some("Portishead".into()))),
             "the bucket asks with no album name: {:?} / here {:?}",

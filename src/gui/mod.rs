@@ -600,9 +600,10 @@ pub(crate) struct Faces {
     pub quick: bool,
     pub middle: bool,
     /// The room up has an egui face of its own inside the frame where it is
-    /// one that has (Files, src/gui/files.rs, and the six list rooms at
-    /// their lists, src/gui/library.rs, on the session's own server): the
-    /// cells mark its slot and draw nothing there. Never without `middle`.
+    /// one that has (on the session's own server: Files, src/gui/files.rs,
+    /// the six list rooms, src/gui/library.rs, and the walls and the album's
+    /// page, src/gui/albums.rs): the cells mark its slot and draw nothing
+    /// there. Never without `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
     /// The scrim over the whole window, strip and bar included, while a
@@ -1486,11 +1487,11 @@ impl Gui {
                         // filter's prompt, typed against the folder or the
                         // list left (browser-top-bar clause 24; Q-S2-5,
                         // Q-S4-1): by keys Enter is the prompt's own first.
-                        // A track plays and leaves it be, and so does every
-                        // row of a playlist or an album.
+                        // An album's `..` climbs too. A track plays and
+                        // leaves it be, and so does every row of a playlist.
                         let moved = match list {
                             List::Files => self.files_place() != folder,
-                            List::Library => self.library_place() != drill,
+                            List::Library | List::AlbumTracks => self.library_place() != drill,
                             _ => false,
                         };
                         if moved {
@@ -2559,6 +2560,24 @@ fn draw_marked_rows(
     pane: List,
     queue_plus: bool,
 ) {
+    draw_worded_rows(frame, ui, playing, rows, marks, list, selected, pane, queue_plus, None);
+}
+
+/// [`draw_marked_rows`] whose songs read as `album` says them, on an album's
+/// page; by their labels everywhere else.
+#[allow(clippy::too_many_arguments)]
+fn draw_worded_rows(
+    frame: &mut Frame,
+    ui: &mut Surface<Act>,
+    playing: Option<&str>,
+    rows: &[(usize, &Entry)],
+    marks: &[Option<crate::api::types::JobMark>],
+    list: Rect,
+    selected: Option<usize>,
+    pane: List,
+    queue_plus: bool,
+    album: Option<&albums::SongWords>,
+) {
     let tab = pane.tab().unwrap_or(Tab::Files);
     let row_act = |i: usize| Act::PaneRow(pane, i, RowVerb::Open);
     let queue_act = |i: usize| Act::PaneRow(pane, i, RowVerb::Queue);
@@ -2589,6 +2608,10 @@ fn draw_marked_rows(
                 } else if let Some(mark) = marks.get(row).copied().flatten() {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
+                let words = |frame: &mut Frame, room: usize| match album {
+                    Some(album) => album.put(frame, (list.x + 2, y), room, track, style, is_sel),
+                    None => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                };
                 // A right click opens the row's sheet (track-actions
                 // contract, entry point 1).
                 ui.context(rect, more_act(*index));
@@ -2602,7 +2625,7 @@ fn draw_marked_rows(
                         ("[+]", queue_act(*index), t!("gui.files.queue_tip")),
                         (if legacy_conhost() { "[.]" } else { "[⋯]" }, more_act(*index), t!("gui.act.more_tip")),
                     ];
-                    put(frame, list.x + 2, y, &bar::clip(label, name_width.saturating_sub(12)), style);
+                    words(frame, name_width.saturating_sub(12));
                     ui.click(rect, row_act(*index));
                     let mut x = rect.right() - 3;
                     for (glyph, act, tip) in verbs.into_iter().rev() {
@@ -2615,7 +2638,7 @@ fn draw_marked_rows(
                         x = x.saturating_sub(4);
                     }
                 } else {
-                    put(frame, list.x + 2, y, &bar::clip(label, name_width), style);
+                    words(frame, name_width);
                     let time = track.metadata.duration.map(bar::fmt_time).unwrap_or_default();
                     let tstyle = if is_sel { sel() } else { dim() };
                     put(frame, rect.right() - 1 - time.chars().count() as u16, y, &time, tstyle);

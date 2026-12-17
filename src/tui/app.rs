@@ -406,7 +406,8 @@ pub enum Entry {
 
 impl Entry {
     /// What this row is called. Also what a filter matches on: the thing you
-    /// can read on screen is the thing you would think to type.
+    /// can read on screen is the thing you would think to type. (An album on
+    /// the Albums list answers to its artist too: [`Pane::by_credit`].)
     pub fn label(&self) -> &str {
         match self {
             Entry::Parent => "..",
@@ -422,9 +423,16 @@ impl Entry {
 
     /// `needle` is already lowercase. `..` always survives: it is the way out
     /// of the directory, not a result in it, and filtering yourself into a
-    /// listing with no way back is a trap.
-    fn matches(&self, needle: &str) -> bool {
-        matches!(self, Entry::Parent) || self.label().to_lowercase().contains(needle)
+    /// listing with no way back is a trap. An album's row answers to the
+    /// credit its listing names only `by_credit` ([`Pane::by_credit`]).
+    fn matches(&self, needle: &str, by_credit: bool) -> bool {
+        match self {
+            Entry::Parent => true,
+            Entry::Node { label, node: LibraryNode::Album { album_artist, .. } } if by_credit => {
+                entries::album_matches(label, album_artist, needle)
+            }
+            _ => self.label().to_lowercase().contains(needle),
+        }
     }
 }
 
@@ -496,6 +504,11 @@ pub struct Pane {
     pub trail: Vec<Trail>,
     /// Text narrowing what is shown. Empty when everything is.
     pub filter: String,
+    /// The list is the library's albums, every artist's, so a filter finds an
+    /// album by its artist too (the owner's 2026-12-15 answer). On an
+    /// artist's own list his name is every album's, and would narrow nothing.
+    /// Told as each key is typed ([`App::handle_filter_action`]).
+    pub(crate) by_credit: bool,
     /// The list before the filter, kept so clearing it is instant and nothing
     /// has to be asked for again. `None` when nothing is hidden, so a pane
     /// with no filter — nearly always — holds one copy of its rows.
@@ -532,11 +545,13 @@ impl Pane {
         self.state.select(selected);
     }
 
-    /// Narrow to the rows whose name contains `filter`, ignoring case. An
-    /// empty filter puts everything back.
+    /// Narrow to the rows whose name contains `filter`, or whose album's
+    /// artist does where the list goes [`by_credit`](Pane::by_credit),
+    /// ignoring case. An empty filter puts everything back.
     pub fn apply_filter(&mut self, filter: String) {
         let needle = filter.trim().to_lowercase();
         let shown = self.filter.trim().to_lowercase();
+        let by_credit = self.by_credit;
         // A key that only adds to the needle can only take rows away: a name
         // holding the new needle holds the old one inside it, so the rows on
         // screen are the only candidates, and they narrow where they stand.
@@ -544,7 +559,7 @@ impl Pane {
         // ~2 ms a key at 5,000 tracks, ~10 at 30,000 (performance audit
         // #111). A widening edit still starts from the whole list.
         if self.unfiltered.is_some() && !shown.is_empty() && needle.contains(shown.as_str()) {
-            self.entries.retain(|entry| entry.matches(&needle));
+            self.entries.retain(|entry| entry.matches(&needle, by_credit));
             self.filter = filter;
             self.rest_cursor();
             return;
@@ -557,7 +572,7 @@ impl Pane {
         if needle.is_empty() {
             self.entries = all;
         } else {
-            self.entries = all.iter().filter(|entry| entry.matches(&needle)).cloned().collect();
+            self.entries = all.iter().filter(|entry| entry.matches(&needle, by_credit)).cloned().collect();
             self.unfiltered = Some(all);
         }
         self.rest_cursor();
@@ -601,6 +616,13 @@ impl Pane {
                 f(track);
             }
         }
+    }
+
+    /// The list whole, `..` and all, whatever the filter hides: what is said
+    /// of a listing rather than of the rows shown, so that a filter typed
+    /// over it changes nothing (the GUI's album page numbers its songs by it).
+    pub fn all(&self) -> &[Entry] {
+        self.unfiltered.as_deref().unwrap_or(&self.entries)
     }
 
     /// How many rows are on screen, and how many there would be with no
@@ -3410,7 +3432,10 @@ impl App {
             }
             _ => return None,
         }
-        self.pane_mut().apply_filter(text);
+        let by_credit = self.tab == Tab::Library && matches!(self.library_stack.here(), LibraryNode::Albums(_));
+        let pane = self.pane_mut();
+        pane.by_credit = by_credit;
+        pane.apply_filter(text);
         Some(Vec::new())
     }
 

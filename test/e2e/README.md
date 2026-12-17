@@ -20,6 +20,11 @@ run.sh):
 - **C** — quit before the login, reopen, finish: the boot-time seeding
   round-trip, asserted against the fake's real state (both folders
   survive, the user exists).
+- **C2** — the same reopen against a server that is slow to say which
+  folders it has (`FAKE_SLOW_DIRS=4`): the new folder is added and
+  Continue pressed before the answer. Both folders are there at the end,
+  the server's still `media` and the new one under a name of its own. (C
+  once ended with the new one alone, as `media`, on a busy runner.)
 - **D** — public mode (Ctrl+S → Go public anyway) still renders the
   Quick Connect code on Done.
 - **E** — click-to-rename via injected SGR mouse reports.

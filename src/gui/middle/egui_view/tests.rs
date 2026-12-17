@@ -24,11 +24,13 @@ fn button(pos: Pos2, button: PointerButton, pressed: bool) -> Event {
 }
 
 /// The frame's face over a window: where its cells are live, what is cut out
-/// of its parts, whether it lights, the banner's words, and egui's time.
+/// of its parts, whether it lights, whether its room is a wall, the banner's
+/// words, and egui's time.
 struct Rig {
     ctx: egui::Context,
     cells: Cells,
     parts: Parts,
+    wall: bool,
     live: Vec<egui::Rect>,
     holes: Vec<egui::Rect>,
     queue_holes: Vec<egui::Rect>,
@@ -53,7 +55,7 @@ impl Rig {
         let points = egui::Rect::from_min_size(Pos2::ZERO, vec2(800.0, 480.0));
         let cells = Cells { points, grid: Rect::new(0, 0, 100, 30), ppp: 1.0 };
         let live = parts.all().map(|part| cells.rect(part)).collect();
-        Rig { ctx, cells, parts, live, holes: Vec::new(), queue_holes: Vec::new(), lit: true, banner: None, key_hints: false, since_key: None, time: 0.0 }
+        Rig { ctx, cells, parts, wall: false, live, holes: Vec::new(), queue_holes: Vec::new(), lit: true, banner: None, key_hints: false, since_key: None, time: 0.0 }
     }
 
     /// A pass with no rooms on the nav and nothing on the queue's part: the
@@ -61,7 +63,10 @@ impl Rig {
     fn pass(&self, events: Vec<Event>) -> Shot {
         let pal = Pal::now();
         let lines = nav::Lines { lines: Vec::new(), rule: 2..25 };
-        let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), room: None, queue: None, key_hints: self.key_hints };
+        let body = albums::egui_view::WallBody::Loading;
+        let wall = albums::egui_view::WallFace { head: None, controls: None, lines: 0, mood: None, letters: None, body };
+        let room = self.wall.then_some(RoomView::Wall(wall));
+        let view = FrameView { parts: self.parts, nav: &lines, bar_top: 25, banner: self.banner.clone(), room, queue: None, key_hints: self.key_hints };
         let cx = FrameCtx {
             cells: self.cells,
             live: &self.live,
@@ -69,6 +74,7 @@ impl Rig {
             queue_holes: &self.queue_holes,
             lit: self.lit,
             since_key: self.since_key,
+            sharper: None,
             pal: &pal,
         };
         let mut shown = FrameShown::default();
@@ -183,6 +189,40 @@ fn each_part_stands_on_the_ground_of_its_own_cells() {
         assert_eq!(fills, expected.iter().map(|part| part.rect).collect::<Vec<_>>(), "banner {banner}, queue {queue}: the ground of each");
         let room = rig.cells.rect(Rect { x: 17, y: 2, width: 47, height: 23 });
         assert!(shot.full.shapes.iter().all(|clipped| !clipped.clip_rect.intersect(room).is_positive()), "nothing in the room");
+    }
+}
+
+/// While the room is a wall of covers its paint starts a column of cells
+/// before its part, over the air at the nav's right, where the tile round a
+/// card of the first column reaches: the room's ground is laid there, after
+/// the nav's, and the nav's hairline, half a column before it, still shows.
+/// Any other room keeps to its own columns. The frame's cells and its presses
+/// are the same either way: one on that column is the ground's. Clipped at
+/// the room's left, the tile's ring under the keyboard's cursor lost its
+/// side on every wall's first card.
+#[test]
+fn a_walls_paint_takes_the_air_column_at_its_left_and_the_hairline_shows() {
+    let pal = Pal::now();
+    let room = Rect { x: 17, y: 1, width: 47, height: 24 };
+    let parts = Parts { banner: None, room: Some(room), ..PARTS };
+    for wall in [false, true] {
+        let mut rig = Rig::new(parts);
+        rig.wall = wall;
+        let shot = rig.pass(Vec::new());
+        let nav = rig.cells.rect(PARTS.nav);
+        let painted = rig.cells.rect(if wall { Rect { x: 16, width: 48, ..room } } else { room });
+        assert_eq!(shot.shown.parts.iter().map(|part| part.rect).collect::<Vec<_>>(), [nav, painted, rig.cells.rect(PARTS.queue.unwrap())], "wall {wall}");
+        let ground = |clipped: &egui::epaint::ClippedShape| matches!(&clipped.shape, Shape::Rect(rect) if rect.fill == pal.ground && clipped.clip_rect == painted);
+        let rule = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+            Shape::LineSegment { points, stroke } if clipped.clip_rect == nav && stroke.color == pal.edge && points[0].x == points[1].x => Some(points[0].x),
+            _ => None,
+        };
+        let rules: Vec<f32> = shot.full.shapes.iter().filter_map(rule).collect();
+        assert!(shot.full.shapes.iter().any(ground), "wall {wall}: its ground");
+        assert!(matches!(rules[..], [x] if x + 0.5 <= painted.min.x), "wall {wall}: the nav's hairline stands clear of it: {rules:?}");
+
+        let at = rig.at(16, 12);
+        assert_eq!(rig.press(at).presses, [(at, None)], "wall {wall}: the air's press is the ground's");
     }
 }
 

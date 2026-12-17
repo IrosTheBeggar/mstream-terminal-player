@@ -1002,6 +1002,8 @@ pub(crate) enum Icon {
     Grip,
     /// Back: a chevron pointing left in a 10-point box, stroked 1.5.
     Back,
+    /// Forward, a pager's next page: back's mirror.
+    Forward,
     /// Play now, and line two's play: a solid triangle in a 10-point box,
     /// not the transport's play mark.
     Play,
@@ -1066,6 +1068,10 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
         // M6.5 1.5L3 5l3.5 3.5, in 10.
         Icon::Back => {
             painter.add(Shape::line(vec![q(6.5, 1.5), q(3.0, 5.0), q(6.5, 8.5)], Stroke::new(1.5, color)));
+        }
+        // M3.5 1.5L7 5 3.5 8.5, in 10.
+        Icon::Forward => {
+            painter.add(Shape::line(vec![q(3.5, 1.5), q(7.0, 5.0), q(3.5, 8.5)], Stroke::new(1.5, color)));
         }
         // M2.5 1.5l6 3.5-6 3.5z, in 10.
         Icon::Play => {
@@ -3481,16 +3487,45 @@ pub(crate) fn texture(
     crisp: bool,
     make: impl FnOnce() -> Option<egui::ColorImage>,
 ) -> Option<egui::TextureHandle> {
-    let kept: Option<(u64, Option<egui::TextureHandle>)> = ctx.data(|d| d.get_temp(id));
+    let kept: Option<KeptTexture> = ctx.data(|d| d.get_temp(id));
     if let Some((was, handle)) = kept
         && was == key
     {
         return handle;
     }
-    let options = if crisp { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
-    let handle = make().map(|image| ctx.load_texture(format!("picture {id:?}"), image, options));
+    let handle = make().map(|image| ctx.load_texture(format!("picture {id:?}"), image, sampling(crisp)));
     ctx.data_mut(|d| d.insert_temp(id, (key, handle.clone())));
     handle
+}
+
+/// What [`texture`] keeps under an id: the key of what it is of, and the
+/// texture, or that there is none to make.
+type KeptTexture = (u64, Option<egui::TextureHandle>);
+
+/// How a picture is sampled: by nearest neighbour while `crisp`, else
+/// smoothed.
+pub(crate) fn sampling(crisp: bool) -> egui::TextureOptions {
+    if crisp { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR }
+}
+
+/// The texture kept under `id` while it is of `key`, for one that may be
+/// made elsewhere ([`keep_texture`]): nothing is made here.
+pub(crate) fn kept_texture(ctx: &egui::Context, id: Id, key: u64) -> Option<egui::TextureHandle> {
+    let kept: Option<KeptTexture> = ctx.data(|d| d.get_temp(id));
+    kept.filter(|(was, _)| *was == key).and_then(|(_, handle)| handle)
+}
+
+/// `handle`, made elsewhere, kept under `id` as the picture of `key`, in
+/// the place of what was there, as [`texture`] keeps one it made.
+pub(crate) fn keep_texture(ctx: &egui::Context, id: Id, key: u64, handle: &egui::TextureHandle) {
+    let kept: KeptTexture = (key, Some(handle.clone()));
+    ctx.data_mut(|d| d.insert_temp(id, kept));
+}
+
+/// What is kept under `id` let go: a slot that is drawn no more would hold
+/// its texture for good otherwise.
+pub(crate) fn let_texture_go(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| d.remove::<KeptTexture>(id));
 }
 
 /// `texture` drawn whole in `rect`: as large as fits with its shape kept,
@@ -9618,11 +9653,11 @@ mod frame_pieces {
     }
 
     /// The Library's icons ink their boards' paths about the middle of their
-    /// boxes, inside them, each in its board's stroke: back's chevron and
-    /// play's solid triangle in 10 points, add next's double chevron in 12,
-    /// queue all's plus in 10 (the 12-point add stays the top bar's), the
-    /// folder's outline in 12 and the filter's magnifier in 12; at rest in
-    /// their tone, under the pointer in the text colour. A mark at a size
+    /// boxes, inside them, each in its board's stroke: back's chevron, forward
+    /// its mirror and play's solid triangle in 10 points, add next's double
+    /// chevron in 12, queue all's plus in 10 (the 12-point add stays the top
+    /// bar's), the folder's outline in 12 and the filter's magnifier in 12; at
+    /// rest in their tone, under the pointer in the text colour. A mark at a size
     /// scales its strokes with its paths: shuffle at line two's 12 points is
     /// stroked 1.2 and stays in its box, and every mark at 14 draws the
     /// transport's paths, whose own keep their 1.6. The crumb's step is a
@@ -9639,6 +9674,7 @@ mod frame_pieces {
         // spans, and its stroke, or none for a fill.
         let icons = [
             (Icon::Back, 10.0, vec![(span(3.0, 1.5, 6.5, 8.5), Some(1.5))]),
+            (Icon::Forward, 10.0, vec![(span(3.5, 1.5, 7.0, 8.5), Some(1.5))]),
             (Icon::Play, 10.0, vec![(span(2.5, 1.5, 8.5, 8.5), None)]),
             (Icon::AddNext, 12.0, vec![(span(2.5, 2.5, 6.0, 9.5), Some(1.5)), (span(6.5, 2.5, 10.0, 9.5), Some(1.5))]),
             (Icon::AddAll, 10.0, vec![(span(5.0, 1.0, 5.0, 9.0), Some(1.5)), (span(1.0, 5.0, 9.0, 5.0), Some(1.5))]),

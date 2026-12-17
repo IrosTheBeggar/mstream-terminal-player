@@ -22,7 +22,8 @@ use super::Parts;
 use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
 use crate::gui::browse::egui_view::{BrowseCx, BrowseShown};
-use crate::gui::{Act, chrome, files, library, nav, queue};
+use crate::gui::cover::egui_view::{Sharpener, Want};
+use crate::gui::{Act, albums, chrome, files, library, nav, queue};
 
 /// The size of the banner's words.
 const WORDS: f32 = 13.0;
@@ -55,14 +56,32 @@ pub(crate) enum RoomView<'a> {
     Files(files::egui_view::FilesView<'a>),
     /// A list room's, at its list or inside a genre.
     Lists(library::egui_view::ListsView<'a>),
+    /// A wall's of covers, the Albums room's or an artist's inside a list
+    /// room, whatever it has to show.
+    Wall(albums::egui_view::WallFace<'a>),
+    /// An album's page, opened from the Albums room's wall or an artist's.
+    Album(albums::egui_view::AlbumFace<'a>),
 }
 
 impl RoomView<'_> {
-    /// The room on `ui`, the child over its part of the frame.
-    fn show(&self, ui: &Ui, cx: &BrowseCx) -> BrowseShown {
+    /// The room on `ui`, the child over its part of the frame; a wall's
+    /// covers may find their sharper copies in `sharper`.
+    fn show(&self, ui: &Ui, cx: &BrowseCx, sharper: Option<&dyn Sharpener>) -> BrowseShown {
         match self {
             RoomView::Files(view) => files::egui_view::show(ui, view, cx),
             RoomView::Lists(view) => library::egui_view::show(ui, view, cx),
+            RoomView::Wall(view) => albums::egui_view::show_wall(ui, view, cx, sharper),
+            RoomView::Album(view) => albums::egui_view::show_album(ui, view, cx),
+        }
+    }
+}
+
+impl FrameView<'_> {
+    /// How many cards the frame draws, with a cover each: none but on a wall.
+    pub(crate) fn cards(&self) -> usize {
+        match &self.room {
+            Some(RoomView::Wall(wall)) => wall.cards(),
+            _ => 0,
         }
     }
 }
@@ -81,6 +100,8 @@ pub(crate) struct FrameCtx<'a> {
     pub lit: bool,
     /// The time since the last key, which hides a tooltip for the dwell.
     pub since_key: Option<Duration>,
+    /// Where a wall's cards find their covers' sharper copies.
+    pub sharper: Option<&'a dyn Sharpener>,
     pub pal: &'a Pal,
 }
 
@@ -111,11 +132,21 @@ pub(crate) struct FrameShown {
     pub recent_chip: Option<egui::Rect>,
     /// The open filter's caret foot in the room, while it is drawn.
     pub caret: Option<Pos2>,
+    /// The covers the room's slots want sharper, in the order they drew.
+    pub wants: Vec<Want>,
 }
 
 /// The frame on `ui`, the whole window: each part that stands, drawn by its
 /// face in its child, on the ground, in the cells' order: the nav, the
 /// banner, an egui room, the queue.
+///
+/// The tile round a wall's card reaches 6 points past it, and the first
+/// column's cards start at the room's left. So a wall's child is a column of
+/// cells wider there, over the air the nav keeps at its right, where the nav
+/// paints nothing but its ground and its hairline stands clear. It is in
+/// every state of a wall, so the paint does not shift as its list lands. The
+/// room's geometry, its claims and its part in cells stay the content's
+/// columns.
 pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
     let gate = Gate::of(ui, cx.live, cx.lit);
     let mut frame = Gathered::default();
@@ -130,12 +161,15 @@ pub(crate) fn show(ui: &mut Ui, view: &FrameView, cx: &FrameCtx) -> FrameShown {
         }
     }
     if let Some(cells) = view.parts.room {
-        let part = frame.part(ui, cx.cells, cells, cx.holes, "frame-room");
+        let air = u16::from(matches!(view.room, Some(RoomView::Wall(_)))).min(cells.x);
+        let painted = Rect { x: cells.x - air, width: cells.width + air, ..cells };
+        let part = frame.part(ui, cx.cells, painted, cx.holes, "frame-room");
         if let Some(room) = &view.room {
             let browse =
                 BrowseCx { cells: cx.cells, part: cells, gate: &gate, key_hints: view.key_hints, since_key: cx.since_key, pal: cx.pal };
-            let shown = room.show(&part, &browse);
+            let shown = room.show(&part, &browse, cx.sharper);
             frame.shown.caret = shown.caret;
+            frame.shown.wants = shown.wants;
             frame.add(Told {
                 press: shown.press,
                 context: shown.context,

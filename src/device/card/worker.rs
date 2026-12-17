@@ -180,6 +180,17 @@ pub(crate) trait Volumes: Send + Sync {
     /// it just now (one look at the volumes a job, not two); None for a
     /// refused one, or one whose path reaches another card now.
     fn open(&self, found: &Found) -> Option<Box<dyn CardWrite>>;
+    /// The card `found` names, opened as it is now, and as it was listed for
+    /// that: what a job does first. Where its serial comes between the look
+    /// and the opening, the listing without one names no card any more, so
+    /// one that had none is looked at once more.
+    fn open_now(&self, found: &Found) -> Option<(Box<dyn CardWrite>, Found)> {
+        let look = || {
+            let now = self.again(found)?;
+            self.open(&now).map(|card| (card, now))
+        };
+        look().or_else(|| if found.volume.serial.is_none() { look() } else { None })
+    }
     fn eject(&self, found: &Found) -> Result<(), String>;
 }
 
@@ -390,6 +401,30 @@ pub(crate) enum Cmd {
     LeaveOut { key: String, peer: u32 },
     /// Stop the run at its next save and end once nothing runs.
     Quit,
+}
+
+impl Cmd {
+    /// The card it is for, by the key it was sent under.
+    fn key_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Cmd::Servers(_) | Cmd::ShowHidden | Cmd::Quit => None,
+            Cmd::Look { key }
+            | Cmd::Fit { key, .. }
+            | Cmd::SetUp { key, .. }
+            | Cmd::Apply { key, .. }
+            | Cmd::Sync { key, .. }
+            | Cmd::DontWait { key }
+            | Cmd::Stop { key }
+            | Cmd::StopPause { key }
+            | Cmd::Plays { key }
+            | Cmd::Eject { key }
+            | Cmd::Hide { key }
+            | Cmd::NewIdentity { key }
+            | Cmd::GiveUp { key }
+            | Cmd::Dismiss { key }
+            | Cmd::LeaveOut { key, .. } => Some(key),
+        }
+    }
 }
 
 // ── What it says ────────────────────────────────────────────────────────────
@@ -1103,7 +1138,8 @@ struct Worker {
     queue: Vec<(String, Allow)>,
     quitting: bool,
     /// Each slot given a new key, from its old one: a job's or a sync's
-    /// answer under the old key reaches it ([`Event::Rekeyed`]).
+    /// answer, or a command, under the old key reaches it
+    /// ([`Event::Rekeyed`]).
     rekeyed: Vec<(String, String)>,
 }
 
@@ -1364,7 +1400,15 @@ impl Worker {
 
     // ── Commands ────────────────────────────────────────────────────────────
 
-    fn cmd(&mut self, cmd: Cmd) {
+    fn cmd(&mut self, mut cmd: Cmd) {
+        // Sent, or put off, under a key its card has had to give up since
+        // (its serial came): the command follows the card, or a press in
+        // that moment would be lost without a word.
+        if let Some(key) = cmd.key_mut()
+            && !self.slots.iter().any(|s| s.view.key == *key)
+        {
+            *key = rekeyed(&self.rekeyed, key);
+        }
         // A job on a card waits for the one under way on it, a sync's too.
         let job_key = match &cmd {
             Cmd::SetUp { key, .. }
@@ -1575,9 +1619,8 @@ impl Worker {
         spawn_caught(JOB_THREAD, move || {
             // The card as it is now: its free space at the job's start.
             let done = unbroken(job, || {
-                let now = volumes.again(&found);
-                match now.as_ref().and_then(|now| volumes.open(now).map(|card| (card, now))) {
-                    Some((card, now)) => work(&*card, now, &*home, link),
+                match volumes.open_now(&found) {
+                    Some((card, now)) => work(&*card, &now, &*home, link),
                     None => unopened(job),
                 }
             });
@@ -1659,8 +1702,7 @@ impl Worker {
         spawn_caught(FIT_THREAD, move || {
             // A fit that breaks says so, never "asking" for ever.
             let fit = || {
-                let now = volumes.again(&found);
-                match now.as_ref().and_then(|now| volumes.open(now).map(|card| (card, now))) {
+                match volumes.open_now(&found) {
                     Some((card, now)) => {
                         let ask = sync::Ask {
                             libraries: want.libraries.clone(),
@@ -2810,10 +2852,7 @@ fn run_sync(
     };
     // The card as it is now: another swapped in at that path is never
     // opened, and the plan's room is its free space now.
-    let Some(now) = volumes.again(found) else {
-        return failed("the volume can't be opened".into());
-    };
-    let Some(card) = volumes.open(&now) else {
+    let Some((card, now)) = volumes.open_now(found) else {
         return failed("the volume can't be opened".into());
     };
     let client = match link.client() {
