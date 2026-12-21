@@ -2099,9 +2099,12 @@ pub struct App {
     /// identity. It outlasts `tunnels`: what a tunnel let go meanwhile had
     /// still to say is no less the peer's ([`App::peer_bridge_at`]).
     peer_bridges: std::collections::BTreeMap<String, String>,
-    /// The guest token the last Connect over a peer's own tunnel carried,
-    /// and the peer: whose refusal that Connect's `NeedsLogin` is.
-    direct_guest: Option<(String, String)>,
+    /// The Connects still out over a peer's own tunnel, oldest first: the
+    /// peer, and the guest token each carried, whose refusal its
+    /// `NeedsLogin` is.
+    direct_guests: std::collections::VecDeque<(String, String)>,
+    /// Whether the session's own Connect, the last one out, is one of them.
+    connecting_direct: bool,
     /// The rooms' asks, for a guest ticket that lapses under them.
     room_asks: RoomAsks,
     /// Moves of a session's transport still out: the worker answers each with
@@ -2566,7 +2569,8 @@ impl App {
             direct: Default::default(),
             direct_offered: Default::default(),
             peer_bridges: Default::default(),
-            direct_guest: None,
+            direct_guests: Default::default(),
+            connecting_direct: false,
             room_asks: RoomAsks::default(),
             moves_out: 0,
             bundled_server: None,
@@ -3053,9 +3057,14 @@ impl App {
     }
 
     /// The same for a guest's 401: the rooms wait on for the renewal, and
-    /// Keep a copy asks the parent, of whom it says nothing.
+    /// Keep a copy asks the parent, of whom it says nothing. With no room
+    /// asking it may be the parent's own, to an ask of Keep's: that wait
+    /// ends, or nothing would end it.
     fn clear_pending_but_rooms(&mut self) {
         let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
+        if !waits.contains(&true) {
+            self.clear_keep_waits();
+        }
         self.clear_session_waits();
         for (tab, waits) in ASKING_ROOMS.into_iter().zip(waits) {
             self.pane_for_mut(tab).loading = waits;
@@ -6798,7 +6807,8 @@ impl App {
                 // (play-reporting contract, clause 8).
                 let connected = matches!(event, Event::Connected { .. });
                 let mut effects = self.consume_session(event);
-                if connected {
+                // Not for one overtaken, which seated nothing.
+                if connected && self.connected {
                     self.stats.retry_at = None;
                     self.stats.flush_wanted = true;
                     self.taste_reconnected();
@@ -7199,8 +7209,11 @@ impl App {
                 }
                 Vec::new()
             }
-            Event::RetargetFailed { identity, why } => {
+            Event::RetargetFailed { identity, why, refused } => {
                 self.moves_out = self.moves_out.saturating_sub(1);
+                if let Some(guest) = refused {
+                    self.refuse_at_the_move(&identity, &guest);
+                }
                 // The session keeps the transport it had; say why the move
                 // did not happen.
                 if crate::config::same_server(&identity, &self.session.server_id) {
@@ -7227,6 +7240,8 @@ impl App {
             Event::Error(e) => {
                 self.connecting = false;
                 self.connect.submitting = false;
+                // A Connect that failed is answered: the oldest out.
+                self.direct_guests.pop_front();
                 self.undo_browse();
                 // A mood re-ask this error answers will never land: the
                 // node goes back to the rows' own filter, so the strip names

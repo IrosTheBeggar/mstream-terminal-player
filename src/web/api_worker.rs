@@ -98,6 +98,7 @@ async fn handle(session: &Rc<RefCell<Option<Session>>>, cmd: ApiCmd) -> Option<E
         ApiCmd::Retarget { identity, .. } => Some(Event::RetargetFailed {
             identity,
             why: "the browser build has one server, the page's own".into(),
+            refused: None,
         }),
 
         ApiCmd::Browse(path) => {

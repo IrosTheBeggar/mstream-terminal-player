@@ -1117,7 +1117,8 @@ mod tests {
         let moved = gui.app.adopt_server(session, None);
         gui.pend(moved);
         let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-        apply(&mut gui, Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) });
+        let id = crate::config::peer_identity(HOST, B);
+        apply(&mut gui, Event::Connected { server: HOST.into(), id, username: None, token: None, ping: Box::new(ping) });
         answer_gate(&mut gui, &[]);
         gui.pending.clear();
         assert!(gui.app.keep_gate(), "the own server's gate, on its connected server");
@@ -2739,7 +2740,8 @@ mod tests {
             by(&mut gui);
             assert!(gui.app.capture.is_some());
             let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-            apply(&mut gui, Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) });
+            let id = crate::config::peer_identity(HOST, B);
+            apply(&mut gui, Event::Connected { server: HOST.into(), id, username: None, token: None, ping: Box::new(ping) });
             gui.reopen_room();
             assert_eq!((gui.active, gui.app.capture), (FILES_NAV, None));
             answer_gate(&mut gui, &[]);

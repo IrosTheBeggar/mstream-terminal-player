@@ -150,7 +150,8 @@ pub enum ApiCmd {
     /// clause 27).
     /// `identity` is what the session is filed under — the server's URL, or
     /// a tunnel's `mstream+iroh://` id when `server` is that tunnel's
-    /// loopback address — and comes back on [`Event::Connected`] unchanged.
+    /// loopback address — and comes back on [`Event::Connected`]: as it is,
+    /// or, where it is the parent's and `peer` is set, as that peer's.
     /// `local_token` rides every request to a loopback bridge as `__lt=…`,
     /// the shared tunnel client's gate against other local processes.
     Connect {
@@ -842,8 +843,9 @@ pub enum Event {
     DirectAccess { parent: String, id: i64, answer: crate::api::types::DirectAnswer },
     /// The session's client now speaks to `server` under the same identity.
     Retargeted { identity: String, server: String, token: Option<String> },
-    /// `server` did not answer; the session keeps the transport it had.
-    RetargetFailed { identity: String, why: String },
+    /// `server` did not answer, or answered with a 401 to `refused`, the
+    /// token the move carried; the session keeps the transport it had.
+    RetargetFailed { identity: String, why: String, refused: Option<String> },
     /// One source would not play — wrong format, gone from the server, or
     /// something this decoder doesn't speak. The rest of the queue is fine.
     /// Named for the same reason [`Event::TrackEnded`] is, and more urgently:
@@ -2597,9 +2599,14 @@ fn establish(
     // A peer refuses its guest the ping, through the proxy and over its own
     // tunnel alike; its layered `/api` answers.
     let ping = if browses_peer(id, c.peer()) { c.ping_via_info()? } else { c.ping()? };
+    // A sign-in is the parent's own, and what it opened may be its peer's.
+    let id = match c.peer() {
+        Some(row) if crate::config::peer_identity_parts(id).is_none() => crate::config::peer_identity(id, row),
+        _ => id.to_string(),
+    };
     let server = c.server();
     *client = Some(Arc::new(c));
-    Ok(Event::Connected { server, id: id.to_string(), username, token, ping: Box::new(ping) })
+    Ok(Event::Connected { server, id, username, token, ping: Box::new(ping) })
 }
 
 /// Whether a session browses a peer: through the parent's proxies, which
@@ -2691,13 +2698,16 @@ fn retarget(
     peer: Option<i64>,
     local_token: Option<String>,
 ) -> Event {
-    let failed = |why: String| Event::RetargetFailed { identity: identity.to_string(), why };
+    let failed = |e: ApiError| {
+        let refused = if matches!(e, ApiError::Unauthorized) { token.clone() } else { None };
+        Event::RetargetFailed { identity: identity.to_string(), why: e.to_string(), refused }
+    };
     let c = match Client::new_with(server, self_signed) {
         Ok(c) => aim_session(c.with_token(token.clone()), identity, peer).with_local_token(local_token),
-        Err(e) => return failed(e.to_string()),
+        Err(e) => return failed(e),
     };
     if let Err(e) = c.ping_via_info() {
-        return failed(e.to_string());
+        return failed(e);
     }
     let server = c.server();
     *client = Some(Arc::new(c));
@@ -6016,6 +6026,47 @@ mod tests {
         });
         let answer = connect(&mut None, &own, &own, None, false, None, None);
         assert!(matches!(answer, Some(Event::Connected { .. })), "one's own server: {answer:?}");
+    }
+
+    /// A sign-in that goes on browsing a connected server is the parent's,
+    /// and so was the identity it came back under, with the peer's libraries:
+    /// the App could not tell it from the parent's own Connect, answered
+    /// late. What comes back is the server browsed, by a password or without.
+    #[test]
+    fn a_sign_in_for_a_connected_server_comes_back_as_that_server() {
+        let attic = test_server(|path| match path {
+            "/api/v1/auth/login" => (Duration::ZERO, "200 OK", r#"{"token":"new","vpaths":["own"]}"#),
+            "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+            _ => (Duration::ZERO, "200 OK", r#"{"server":"6.28.0","user":{"vpaths":["peerlib"]}}"#),
+        });
+        let came_back = |answer: Option<Event>| match answer {
+            Some(Event::Connected { id, ping, .. }) => (id, ping.vpaths),
+            other => panic!("signed in: {other:?}"),
+        };
+        let peer = (crate::config::peer_identity(&attic, 3), vec!["peerlib".to_string()]);
+        let signed_in = login(&mut None, &attic, &attic, "paul", "pw", false, None, Some(3));
+        assert_eq!(came_back(signed_in), peer);
+        assert_eq!(came_back(connect(&mut None, &attic, &attic, None, false, Some(3), None)), peer, "with no accounts");
+        assert_eq!(came_back(connect(&mut None, &attic, &peer.0, None, false, Some(3), None)), peer, "named already");
+        // One's own is itself.
+        assert_eq!(came_back(login(&mut None, &attic, &attic, "paul", "pw", false, None, None)).0, attic);
+    }
+
+    /// A move the peer answers with a 401 names the token it refused, or a
+    /// ticket no peer takes would be carried to it for the rest of its life.
+    /// One that got no answer refused nothing.
+    #[test]
+    fn a_move_refused_names_the_token_it_carried() {
+        let wall = |status: &'static str| test_server(move |_| (Duration::ZERO, status, r#"{"error":"no"}"#));
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        for (status, expected) in [("401 Unauthorized", Some("guest")), ("502 Bad Gateway", None)] {
+            match retarget(&mut None, &wall(status), &peer, Some("guest".into()), false, None, None) {
+                Event::RetargetFailed { identity, refused, .. } => {
+                    assert_eq!((&identity, refused.as_deref()), (&peer, expected), "{status}");
+                }
+                other => panic!("{status}: {other:?}"),
+            }
+        }
     }
 
     #[test]

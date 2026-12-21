@@ -12337,11 +12337,11 @@ pub(crate) mod tests {
         let asked = gui.app.keep_connected();
         gui.pend(asked);
         land_gate(&mut gui, &listed, &view);
-        let session = Session { server: HOST.into(), server_id: peer_id, token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() };
+        let session = Session { server: HOST.into(), server_id: peer_id.clone(), token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() };
         let moved = gui.app.adopt_server(session, None);
         gui.pend(moved);
         let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-        apply(&mut gui, Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) });
+        apply(&mut gui, Event::Connected { server: HOST.into(), id: peer_id, username: None, token: None, ping: Box::new(ping) });
         land_gate(&mut gui, &listed, &view);
         gui.pending.clear();
         assert!(gui.app.keep_gate() && gui.app.session.peer.is_some(), "Stage Peer B, its own server's gate open");

@@ -1021,6 +1021,18 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
 pub(crate) fn observe(gui: &mut Gui, event: &Event) {
     match event {
         Event::Connected { id, .. } => {
+            // A dial's sign-in made while one of that server's own peers is
+            // browsed comes back as the peer: the dial's all the same.
+            let signing_in = gui.servers.form.as_ref().is_some_and(|f| f.session_login && f.submitting);
+            let of_the_dial = gui.servers.pending_dial.as_deref().is_some_and(|dial| {
+                dial == id
+                    || signing_in && config::peer_identity_parts(id).is_some_and(|(_, parent)| parent == dial)
+            });
+            // The parent's own answer, late, with a peer of its on the way:
+            // the App lets it go by, and the switch is still out.
+            if !of_the_dial && gui.app.overtaken(id) {
+                return;
+            }
             // The switch landed: its "reaching…" note has nothing more to say.
             if gui.servers.switching.take().is_some() {
                 gui.note = None;
@@ -1032,9 +1044,11 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             // seats from this event is the tunnel's, so the code goes in
             // now — nothing later knows it — and the old server's browse
             // state is shed the way a switch sheds it (the queue stays).
-            if gui.servers.pending_dial.as_deref() == Some(id.as_str()) {
+            if of_the_dial {
                 gui.servers.pending_dial = None;
                 gui.app.tunnel_hold = None;
+                // Asked last, whatever was on its way before it.
+                gui.app.connecting = false;
                 if let Some(code) = gui.servers.pending_code.take() {
                     gui.app.session.tunnel_code = Some(code);
                 }
@@ -3558,6 +3572,60 @@ mod tests {
         deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
         assert!(gui.servers.form.is_none(), "nor for a peer the session left");
         assert_eq!(gui.note.as_ref().map(|(text, _)| text.as_str()), Some("reaching office…"));
+    }
+
+    /// The parent's own answer, late, while its peer is on its way: it put
+    /// out the switch's note and marker, and the parent, asking for a sign-in
+    /// for the peer next, had no form opened: the player sat there with
+    /// nothing to press.
+    #[test]
+    fn a_parents_late_answer_does_not_end_the_switch_to_its_peer() {
+        let _en = english();
+        let ping = Box::default;
+        let (mut gui, pid) = reaching_a_peer_directly();
+        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: ATTIC.into(), username: None, token: None, ping: ping() });
+        assert_eq!(gui.servers.switching.as_deref(), Some(pid.as_str()));
+        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        assert_eq!(connects(&gui), [ATTIC]);
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into() });
+        assert_eq!(gui.servers.form.as_ref().map(|f| f.server.as_str()), Some(ATTIC));
+        // Signed in at another spelling of it: the switch is over, whatever
+        // name it comes back under.
+        let token = Some("new".into());
+        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: "http://10.0.0.5:3000".into(), username: Some("paul".into()), token, ping: ping() });
+        assert!(gui.servers.switching.is_none() && gui.servers.form.is_none());
+    }
+
+    /// A Quick Connect server's code pasted while one of its connected
+    /// servers is browsed, and the dial asked to sign in: the sign-in keeps
+    /// the peer, and comes back as the peer. The code is seated by it all the
+    /// same, or the dial would hang over every session after it.
+    #[test]
+    fn a_dials_sign_in_that_comes_back_as_a_peer_still_seats_the_code() {
+        let _en = english();
+        let (mut gui, _) = reaching_a_peer_directly();
+        let dial = crate::quickconnect::testing::sample_id();
+        let pid = config::peer_identity(&dial, 3);
+        gui.app.session.server_id = pid.clone();
+        gui.app.session.peer = Some((dial.clone(), 3));
+        gui.app.connecting = false;
+        gui.servers.switching = None;
+        gui.servers.pending_dial = Some(dial.clone());
+        gui.servers.pending_code = Some("mstr1:new".into());
+        gui.app.tunnel_hold = Some(dial.clone());
+        deliver(&mut gui, Event::TunnelUp { id: dial, local_url: "http://127.0.0.1:6000".into(), local_token: "lt".into() });
+        deliver(&mut gui, Event::NeedsLogin { server: "http://127.0.0.1:6000".into() });
+        {
+            let form = gui.servers.form.as_mut().expect("the dial's sign-in");
+            (form.username, form.password) = ("paul".into(), "pw".into());
+        }
+        gui.pending.clear();
+        submit_form(&mut gui);
+        assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Login { peer: Some(3), .. }))), "{:?}", gui.pending);
+        let (username, token) = (Some("paul".into()), Some("new".into()));
+        deliver(&mut gui, Event::Connected { server: "http://127.0.0.1:6000".into(), id: pid, username, token, ping: Box::default() });
+        assert!(gui.servers.pending_dial.is_none() && gui.app.tunnel_hold.is_none());
+        assert_eq!(gui.app.session.tunnel_code.as_deref(), Some("mstr1:new"));
     }
 
     #[test]

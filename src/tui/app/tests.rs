@@ -2491,6 +2491,209 @@ fn a_ticket_newer_than_the_connect_is_not_refused_with_it() {
     no_form(&app);
 }
 
+const OFFICE: &str = "http://office:3000";
+
+fn attic_session() -> Session {
+    Session { server: ATTIC.into(), server_id: ATTIC.into(), token: Some("at".into()), ..Default::default() }
+}
+
+fn office_session() -> Session {
+    Session { server: OFFICE.into(), server_id: OFFICE.into(), token: Some("ot".into()), ..Default::default() }
+}
+
+/// A Connect answered, as the worker says it: `id` is the server browsed.
+fn connected_to(server: &str, id: &str, token: &str) -> Event {
+    let ping = Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
+    Event::Connected { server: server.into(), id: id.into(), username: None, token: Some(token.into()), ping }
+}
+
+/// The user went on to another server before the peer's own tunnel answered,
+/// and that server did not: the late answer seated the peer as a server of
+/// one's own. It lost "read-only", its tunnel was wanted by nobody, and the
+/// guest token's 401 opened a sign-in at another operator's server. It is
+/// the peer it is, until the server picked answers.
+#[test]
+fn a_peer_answering_after_the_session_went_on_is_seated_as_the_peer() {
+    for (server, token) in [(NAS_BRIDGE, "guest-T1"), (ATTIC, "at")] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(office_session(), None);
+        app.apply_event(connected_to(server, &nas(), token));
+        app.apply_event(Event::Error("no answer".into()));
+        assert_eq!(app.session.peer, Some((ATTIC.to_string(), 3)), "{server}");
+        assert_eq!((app.session.server_id.clone(), app.session.server.as_str()), (nas(), server));
+        assert_eq!(app.capabilities, crate::api::types::Capabilities::default(), "{server}: pinned off");
+        assert_eq!(app.session_is_direct(), server == NAS_BRIDGE);
+        if server == NAS_BRIDGE {
+            assert!(app.tunnel_targets().contains(&nas()), "its tunnel is the session's");
+            app.apply_event(Event::Unauthorized);
+            assert!(app.connected);
+            no_form(&app);
+        }
+    }
+    // The server picked answers after all, and is no peer.
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    assert_eq!((app.session.server_id.as_str(), app.session.peer.clone()), (OFFICE, None));
+}
+
+/// The parent picked while its peer's Connect was out, both answering in
+/// their turn. Taken for the peer's own reconnect, the parent's answer left
+/// the peer's name over the parent's folders.
+#[test]
+fn a_parent_answering_after_its_peer_is_seated_as_itself() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(attic_session(), None);
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert_eq!((app.session.server_id.as_str(), app.session.peer.clone()), (ATTIC, None));
+    assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+}
+
+/// The parent was picked, and its peer before the parent had answered. The
+/// parent's late answer connected the peer's session at the parent's own
+/// address: its folders under the peer's name. And with a session connected,
+/// the peer's refusal of its ticket had nothing go on through the parent.
+#[test]
+fn a_parents_late_answer_does_not_stand_for_its_peers() {
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    app.adopt_server(attic_session(), None);
+    app.adopt_server(nas_session(), Some("music".into()));
+    let effects = app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert!(effects.is_empty(), "nothing is asked of attic for Nas: {effects:?}");
+    assert!(!app.connected && app.connecting, "Nas has not answered yet");
+    assert_eq!((app.session.server_id.clone(), app.session.peer.clone()), (nas(), Some((ATTIC.to_string(), 3))));
+
+    let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
+    assert_eq!(connects(&effects), through_attic());
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(app.connected);
+    assert_eq!(app.session.server_id, nas());
+}
+
+/// Two Connects over the peer's tunnel out at once: away and back before the
+/// first had answered. Each refusal had the parent asked, the second Connect
+/// landing on a room already in use and opening it anew.
+#[test]
+fn two_direct_connects_refused_go_through_the_parent_once() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)).len(), 1);
+    let refusal = || Event::NeedsLogin { server: NAS_BRIDGE.into() };
+    let effects = app.apply_event(refusal());
+    assert!(connects(&effects).is_empty(), "the second is still out: {effects:?}");
+    assert!(app.connecting);
+    assert_eq!(connects(&app.apply_event(refusal())), through_attic());
+
+    // Back at a peer whose ticket is known to be refused, the session goes
+    // through the parent at once: the first Connect's 401 has nothing to add.
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    app.direct.get_mut(&nas()).unwrap().refused = Some("mstrfedg1:T1".into());
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic());
+    assert!(connects(&app.apply_event(refusal())).is_empty(), "it is on its way through attic");
+
+    // One that failed is answered too, and is waited for no longer.
+    let mut app = reaching_nas_directly();
+    app.apply_event(Event::Error("no answer".into()));
+    assert_eq!(connects(&app.reconnect()).len(), 1);
+    assert_eq!(connects(&app.apply_event(refusal())), through_attic());
+}
+
+/// A newer ticket came between two Connects. The first one's refusal was
+/// charged to the second's token, the good one, and the session went through
+/// the parent while the peer had just let it in.
+#[test]
+fn a_refusal_is_the_oldest_connects_and_not_the_newest_ones() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    app.apply_event(granted("T2"));
+    let effects = app.adopt_server(nas_session(), None);
+    assert_eq!(connects(&effects), [(NAS_BRIDGE.to_string(), None, Some("guest-T2".to_string()))]);
+    let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
+    assert_eq!(app.direct[&nas()].refused, None, "nobody refused T2");
+    assert!(connects(&effects).is_empty(), "{effects:?}");
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T2"));
+    assert!(app.connected && app.session_is_direct());
+    // Both are answered: the next refusal is the next Connect's.
+    app.adopt_server(nas_session(), None);
+    let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
+    assert_eq!(connects(&effects), through_attic());
+}
+
+/// A refused ticket's tunnel is let go after its grace, off the list before
+/// the worker says it is closed. Asked of the list alone, the session was on
+/// no tunnel, and stayed at the closed port: every press a connection error,
+/// though the parent's proxies would have served.
+#[test]
+fn a_tunnel_let_go_under_a_refused_ticket_sends_the_session_to_the_parent() {
+    let to_attic = [(ATTIC.to_string(), Some("at".to_string()))];
+    let start = crate::clock::Instant::now();
+    let refused = || {
+        let mut app = reading_nas_directly();
+        open_a_folder(&mut app);
+        app.apply_event(Event::Unauthorized);
+        assert_eq!(direct_asks(&app.tick_at(start)), [(3, true)]);
+        app
+    };
+    let let_go = |app: &mut App| {
+        app.tick_at(start + secs(1));
+        let effects = app.tick_at(start + secs(12));
+        assert!(effects.contains(&Effect::Api(ApiCmd::TunnelClose { id: nas() })), "{effects:?}");
+    };
+
+    // attic failed the renewal, and the tunnel goes.
+    let mut app = refused();
+    let answer = crate::api::types::DirectAnswer::Failed("502 Bad Gateway".into());
+    app.apply_event(Event::DirectAccess { parent: ATTIC.into(), id: 3, answer });
+    let_go(&mut app);
+    assert_eq!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })), to_attic);
+    app.apply_event(moved_to_attic());
+    assert_eq!((app.session.server.as_str(), app.session_on_peer_bridge()), (ATTIC, false));
+
+    // attic is slow, and declines once the tunnel has gone: one move, which
+    // brings the folder.
+    for closed_first in [false, true] {
+        let mut app = refused();
+        let_go(&mut app);
+        let closed = Event::TunnelClosed { id: nas() };
+        let (first, second) = if closed_first { (closed, declined()) } else { (declined(), closed) };
+        assert_eq!(moves(&app.apply_event(first)), to_attic, "closed first: {closed_first}");
+        assert!(moves(&app.apply_event(second)).is_empty(), "closed first: {closed_first}: once");
+        assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), [ApiCmd::Browse("music/Air".into())]);
+    }
+
+    // Declined with the tunnel still up: its closing asks for no second move.
+    let mut app = refused();
+    assert_eq!(moves(&app.apply_event(declined())), to_attic);
+    assert!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })).is_empty());
+}
+
+/// A parent behind a pairing code asked for a sign-in, on the way to its
+/// peer. The session was filed under the parent from there on, and what the
+/// sign-in opened was another server: the folder one was in was gone.
+#[test]
+fn a_tunnelled_parents_sign_in_for_its_peer_leaves_the_session_the_peers() {
+    const LOCAL: &str = "http://127.0.0.1:7000";
+    let parent = crate::quickconnect::testing::sample_id();
+    let pid = crate::config::peer_identity(&parent, 3);
+    let mut app = federated_app();
+    app.apply_event(Event::TunnelUp { id: parent.clone(), local_url: LOCAL.into(), local_token: "lt".into() });
+    let peer = Some((parent.clone(), 3));
+    let tunnel_code = Some(crate::quickconnect::testing::sample_code());
+    let session = Session { server: parent, server_id: pid.clone(), tunnel_code, peer: peer.clone(), ..Default::default() };
+    app.adopt_server(session, Some("music/Air".into()));
+    assert!(app.connecting, "through the parent's tunnel");
+    app.apply_event(Event::NeedsLogin { server: LOCAL.into() });
+    assert_eq!((app.connect.server.as_str(), app.session.server_id.as_str()), (LOCAL, pid.as_str()));
+    app.apply_event(connected_to(LOCAL, &pid, "new"));
+    assert_eq!((app.session.server_id.as_str(), &app.session.peer), (pid.as_str(), &peer));
+    assert_eq!((app.path.as_str(), app.session.token.as_deref()), ("music/Air", Some("new")));
+}
+
 /// Seated on the peer's own tunnel, Files' opening folder answered.
 fn reading_nas_directly() -> App {
     let mut app = on_nas_directly();
@@ -2525,6 +2728,11 @@ fn moves(effects: &[Effect]) -> Vec<(String, Option<String>)> {
 /// The session's move answered: it reads over the peer's tunnel as `guest`.
 fn moved(guest: &str) -> Event {
     Event::Retargeted { identity: nas(), server: format!("{NAS_BRIDGE}/"), token: Some(guest.into()) }
+}
+
+/// The session's move, which the peer did not answer.
+fn not_moved() -> Event {
+    Event::RetargetFailed { identity: nas(), why: "timed out".into(), refused: None }
 }
 
 /// The session's move back to the parent's proxies, answered.
@@ -2886,7 +3094,7 @@ fn a_renewal_that_fails_ends_the_wait_as_an_error_does() {
         ("the same ticket", || vec![granted("T1")], "Couldn't renew access to Nas."),
         (
             "not moved",
-            || vec![granted("T2"), Event::RetargetFailed { identity: nas(), why: "timed out".into() }],
+            || vec![granted("T2"), not_moved()],
             "Nas: timed out — staying on the current path",
         ),
     ];
@@ -2931,13 +3139,43 @@ fn a_renewal_that_fails_ends_the_wait_as_an_error_does() {
 fn a_401_after_a_failed_move_moves_the_session_again() {
     let mut app = reading_nas_directly();
     app.apply_event(granted("T2"));
-    app.apply_event(Event::RetargetFailed { identity: nas(), why: "timed out".into() });
+    app.apply_event(not_moved());
     open_a_folder(&mut app);
     let effects = app.apply_event(Event::Unauthorized);
     assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))]);
     assert_eq!(app.direct[&nas()].refused, None);
     assert!(moves(&app.apply_event(Event::Unauthorized)).is_empty(), "the move is out");
     assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), [ApiCmd::Browse("music/Air".into())]);
+}
+
+/// The peer refused the new ticket at the move itself: its key replaced
+/// meanwhile. The ticket stood as good, so each press had its 401, the same
+/// move and the same refusal, and the parent was not asked for a better one
+/// before this one grew old, most of a day later. A press asks it; the App
+/// on its own asks no more often than after any refusal.
+#[test]
+fn a_ticket_refused_at_the_move_is_renewed_as_any_refused_one_is() {
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "401".into(), refused: Some("guest-T2".into()) });
+    assert_eq!((app.path.as_str(), app.files.loading), ("music", false), "the room is told");
+    assert_eq!(app.direct[&nas()].refused.as_deref(), Some("mstrfedg1:T2"));
+    assert!(direct_asks(&ticks(&mut app)).is_empty(), "the gap holds, or it would mint without end");
+
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    let effects = app.apply_event(Event::Unauthorized);
+    assert!(moves(&effects).is_empty(), "not to T2 again: {effects:?}");
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    app.apply_event(granted("T3"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T3"))), asked);
+
+    // A move to the parent's proxies refused says nothing of the guest's.
+    let mut app = reading_nas_directly();
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "401".into(), refused: Some("at".into()) });
+    assert_eq!(app.direct[&nas()].refused, None);
 }
 
 /// The 401 of a read still on the old ticket, with the new one in hand and
@@ -3038,20 +3276,56 @@ fn a_session_gone_elsewhere_or_connected_anew_asks_nothing_again() {
     }
 }
 
-/// Keep a copy asks the parent, of whom the peer's 401 says nothing: a start
-/// that was out went back to the choosing. What else asked the peer ends as
-/// it did.
-#[test]
-fn a_guests_401_ends_no_wait_of_keep_a_copys() {
-    let mut app = reading_nas_directly();
+/// The peer's folder window open and its start out, asked of the parent.
+fn a_copy_starting(app: &mut App) {
+    let folder = app.keep_folder("music/Air").expect("a folder of the peer's");
+    app.keep_open_off(folder);
+    app.keep.flow.as_mut().expect("its window").phase = super::keep::KeepPhase::Starting { ticket: 7 };
     app.keep.gate.asking = true;
+}
+
+/// Keep a copy asks the parent, of whom the peer's 401 to a room says
+/// nothing: a start that was out went back to the choosing. What else asked
+/// the peer ends as it did.
+#[test]
+fn a_guests_401_to_a_room_ends_no_wait_of_keep_a_copys() {
+    let mut app = reading_nas_directly();
+    a_copy_starting(&mut app);
     app.dj_panel.sample_pending = true;
+    open_a_folder(&mut app);
     app.apply_event(Event::Unauthorized);
+    assert_eq!(app.keep.flow.as_ref().unwrap().phase, super::keep::KeepPhase::Starting { ticket: 7 });
     assert!(app.keep.gate.asking);
     assert!(!app.dj_panel.sample_pending);
     // An error names nobody, and ends them all.
     app.apply_event(Event::Error("no answer".into()));
     assert!(!app.keep.gate.asking);
+}
+
+/// The parent's own token may be the dead one: its 401 to Keep a copy's
+/// start comes as a guest's does, and the window said "starting" until it
+/// was closed, no mark and no word coming either. With no room waiting the
+/// 401 may be Keep's, whose waits end; with one waiting, they end when the
+/// parent fails the renewal too.
+#[test]
+fn a_parents_401_leaves_no_wait_of_keep_a_copys_for_ever() {
+    let ended = |app: &App| {
+        app.keep.flow.as_ref().unwrap().phase == super::keep::KeepPhase::Choose && !app.keep.gate.asking
+    };
+    let mut app = reading_nas_directly();
+    a_copy_starting(&mut app);
+    app.apply_event(Event::Unauthorized);
+    assert!(ended(&app), "no room waited: {:?}", app.keep.flow);
+
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    a_copy_starting(&mut app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    assert!(!ended(&app));
+    let answer = crate::api::types::DirectAnswer::Failed("401 Unauthorized".into());
+    app.apply_event(Event::DirectAccess { parent: ATTIC.into(), id: 3, answer });
+    assert!(ended(&app), "attic answers nobody: {:?}", app.keep.flow);
 }
 
 /// A peer browsed through its parent has no guest ticket: a 401 is the
@@ -4270,7 +4544,7 @@ fn a_peer_session_stamps_its_rows_and_keeps_none_of_the_optional_features() {
     let ping = crate::api::types::Ping { discovery: true, discovery_path: true, ..Default::default() };
     app.apply_event(Event::Connected {
         server: "http://attic:3000".into(),
-        id: "http://attic:3000".into(),
+        id: "mstream+peer://3@http://attic:3000".into(),
         username: None,
         token: None,
         ping: Box::new(ping),
@@ -14978,12 +15252,12 @@ mod keep {
         app
     }
 
-    /// A move onto Stage Peer B: the switch, then the peer's `Connected`
-    /// (the worker answers with the parent's identity) — its effects.
+    /// A move onto Stage Peer B: the switch, then the peer's `Connected`,
+    /// under its own identity as the worker answers — its effects.
     fn onto_peer(app: &mut App) -> Vec<Effect> {
         app.adopt_server(Session { server: HOST.into(), server_id: peer_b(), token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() }, None);
         let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-        app.apply_event(Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) })
+        app.apply_event(Event::Connected { server: HOST.into(), id: peer_b(), username: None, token: None, ping: Box::new(ping) })
     }
 
     fn reach_of(effects: &[Effect]) -> Vec<Option<(String, Option<i64>)>> {

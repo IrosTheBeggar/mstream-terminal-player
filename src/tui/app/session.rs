@@ -120,6 +120,7 @@ impl App {
         // A peer whose own tunnel is up is browsed through it — plain
         // paths, the guest token — rather than through the parent's
         // proxies (contract clause 27).
+        self.connecting_direct = false;
         if let Some(effects) = self.connect_direct() {
             return effects;
         }
@@ -190,7 +191,8 @@ impl App {
             return None;
         }
         let guest = ticket.guest_token.clone();
-        self.direct_guest = Some((pid.clone(), guest.clone()));
+        self.direct_guests.push_back((pid.clone(), guest.clone()));
+        self.connecting_direct = true;
         self.connecting = true;
         Some(vec![Effect::Api(ApiCmd::Connect {
             server: local_url,
@@ -205,17 +207,29 @@ impl App {
     /// The Connect over `pid`'s own tunnel came back asking for a sign-in:
     /// the peer refused the guest token it carried. Nobody signs in there;
     /// the ticket is renewed through the parent, whose proxies take the
-    /// session meanwhile, where it is still that peer's (contract clause 27).
+    /// session meanwhile, where it is still that peer's (contract clause 27)
+    /// and waits for nothing newer: another Connect over the tunnel is out
+    /// where the session was left and taken up again before the first had
+    /// answered, or it is on its way through the parent already.
     fn direct_connect_refused(&mut self, pid: &str) -> Vec<Effect> {
-        if let Some((_, guest)) = self.direct_guest.take_if(|(asked, _)| crate::config::same_server(asked, pid)) {
+        if let Some(guest) = self.direct_connect_answered(pid) {
             self.refuse_ticket(pid, &guest);
         }
-        if self.connected || !crate::config::same_server(&self.session.server_id, pid) {
+        let newer = !self.connecting_direct
+            || self.direct_guests.iter().any(|(asked, _)| crate::config::same_server(asked, pid));
+        if newer || self.connected || !crate::config::same_server(&self.session.server_id, pid) {
             return Vec::new();
         }
         let what = self.server_name_of(pid);
         self.info(t!("conn.renewing", server = what));
         self.begin()
+    }
+
+    /// The guest token the oldest Connect still out over `pid`'s own tunnel
+    /// carried, now that it is answered: the worker answers them in order.
+    fn direct_connect_answered(&mut self, pid: &str) -> Option<String> {
+        let oldest = self.direct_guests.iter().position(|(asked, _)| crate::config::same_server(asked, pid))?;
+        self.direct_guests.remove(oldest).map(|(_, guest)| guest)
     }
 
     /// The peer's wall answered 401 to `guest`: its ticket is refused, and
@@ -233,6 +247,40 @@ impl App {
                 state.last_ask = None;
             }
         }
+    }
+
+    /// The peer's wall answered 401 to `guest` as the session was to move
+    /// onto it: refused like any other, but the next ask keeps its gap. Made
+    /// at once, it would have the parent mint without end for a peer that
+    /// takes none of them. The 401 of a press goes before the gap
+    /// ([`App::guest_lapsed`]).
+    pub(super) fn refuse_at_the_move(&mut self, pid: &str, guest: &str) {
+        if let Some(state) = self.direct.get_mut(pid)
+            && let Some(ticket) = state.ticket.as_ref().filter(|t| t.guest_token == guest)
+        {
+            state.refused = Some(ticket.ticket.clone());
+        }
+    }
+
+    /// Whether the session's reads went over `pid`'s own tunnel, now gone,
+    /// and nothing moves it yet. One let go under a refused ticket is off
+    /// `tunnels` before the worker says it is closed; the address the
+    /// session is still at tells.
+    fn left_behind_by(&self, pid: &str) -> bool {
+        self.connected
+            && self.session_on_peer_bridge()
+            && crate::config::same_server(pid, &self.session.server_id)
+            && (self.session_is_direct() || self.moves_out == 0)
+    }
+
+    /// Whether a Connected as `id` is the parent's own, picked before the
+    /// peer whose Connect is still out: what the session is, the peer's
+    /// answer says. The parent's sign-in for a peer comes back as the peer.
+    pub(crate) fn overtaken(&self, id: &str) -> bool {
+        self.connecting
+            && !self.connected
+            && !self.connect.submitting
+            && self.session.peer.as_ref().is_some_and(|(parent, _)| crate::config::same_server(parent, id))
     }
 
     /// Whether `tab`'s room waits for an answer: a search out waits in the
@@ -280,6 +328,14 @@ impl App {
         let pid = self.session.server_id.clone();
         if let Some(guest) = self.session.token.clone() {
             self.refuse_ticket(&pid, &guest);
+        }
+        // The one in hand may be a newer one, refused at the move itself: a
+        // press waits now, and asks for the next at once.
+        if let Some(state) = self.direct.get_mut(&pid)
+            && !state.asking
+            && state.ticket.as_ref().is_some_and(|t| state.refused.as_ref() == Some(&t.ticket))
+        {
+            state.last_ask = None;
         }
         let what = self.server_name_of(&pid);
         if self.room_asks.renewals >= RENEWALS_IN_A_ROW {
@@ -854,18 +910,26 @@ impl App {
     pub(super) fn consume_session(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Connected { server, id, username, token, ping } => {
+                if let Some(pid) = self.peer_bridge_at(&server).map(str::to_string) {
+                    self.direct_connect_answered(&pid);
+                }
+                if self.overtaken(&id) {
+                    return Vec::new();
+                }
                 // A Connected for a server this session was never seated on
                 // — a pasted code's dial answering while another server is
                 // up — is a fresh session: nothing of the old one's
                 // identity, token, name or place may carry over, or the old
                 // server's token rides every request to the new one (the
-                // review's token leak). A reconnect to the same identity,
-                // or to a peer's parent, keeps what it had.
+                // review's token leak). A reconnect to the same identity
+                // keeps what it had. A peer is seated as the peer its
+                // identity names: as a server of one's own it would lose
+                // its tunnel, and its 401 would ask for a password.
                 let fresh = !self.session.server_id.is_empty()
-                    && !crate::config::same_server(&id, &self.session.server_id)
-                    && !self.session.peer.as_ref().is_some_and(|(parent, _)| crate::config::same_server(parent, &id));
+                    && !crate::config::same_server(&id, &self.session.server_id);
                 if fresh {
-                    self.session.peer = None;
+                    self.session.peer =
+                        crate::config::peer_identity_parts(&id).map(|(row, parent)| (parent.to_string(), row));
                     self.session.server_id = id.clone();
                     self.session.token = None;
                     self.session.username = None;
@@ -885,11 +949,7 @@ impl App {
                 // nothing waits for a renewal any more.
                 self.room_asks = RoomAsks::default();
                 self.session.server = server;
-                // A peer session is filed under the peer's own identity; the
-                // worker answered with the parent's.
-                if self.session.peer.is_none() {
-                    self.session.server_id = id;
-                }
+                self.session.server_id = id;
                 // A tunnel the worker already held reports its path only on
                 // change, so the badge is seeded from what is known.
                 if let Some(super::TunnelState::Up { path, .. }) =
@@ -1035,10 +1095,13 @@ impl App {
                 // A tunnel that came up and was asked to sign in: the form
                 // carries the loopback address, a real, working endpoint for
                 // the sign-in about to happen; the identity is what the
-                // session is filed under.
+                // session is filed under. One made for a peer of that server
+                // stays the peer's: the sign-in comes back as the peer.
                 match self.tunnel_at(&server).map(|(id, _)| id.to_string()) {
                     Some(id) => {
-                        self.session.server_id = id;
+                        if self.peer_behind(&id).is_none() {
+                            self.session.server_id = id;
+                        }
                         self.info(t!("gui.srv.tunnel_signin"));
                     }
                     None => self.info(t!("gui.srv.sign_in")),
@@ -1173,8 +1236,7 @@ impl App {
                 Vec::new()
             }
             Event::TunnelClosed { id } => {
-                let was_direct = self.session_is_direct()
-                    && crate::config::same_server(&id, &self.session.server_id);
+                let left_behind = self.left_behind_by(&id);
                 let was_transport = id == self.session_transport();
                 self.tunnels.remove(&id);
                 if self.pending_tunnel.as_deref() == Some(id.as_str()) {
@@ -1186,7 +1248,7 @@ impl App {
                 }
                 // The browsed peer's own tunnel went: back through the
                 // parent's proxies, browse stack and all.
-                if was_direct && self.connected {
+                if left_behind {
                     return self.retarget_to_proxy().into_iter().collect();
                 }
                 Vec::new()
@@ -1302,13 +1364,12 @@ impl App {
                 state.denied = true;
                 state.ticket = None;
                 state.refused = None;
-                let was_direct = browsed && self.session_is_direct();
+                let left_behind = self.left_behind_by(&pid);
                 if self.tunnels.remove(&pid).is_some() {
                     self.tunnel_retry.remove(&pid);
                     effects.push(Effect::Api(ApiCmd::TunnelClose { id: pid.clone() }));
                 }
-                if was_direct
-                    && self.connected
+                if left_behind
                     && let Some(effect) = self.retarget_to_proxy()
                 {
                     effects.push(effect);
@@ -1324,8 +1385,15 @@ impl App {
                 let state = self.direct.entry(pid.clone()).or_default();
                 state.asking = false;
                 state.last_failure = Some(now);
+                // The 401 the ticket was refused for may have been the
+                // parent's own, to an ask of Keep a copy's: it answers
+                // nobody then, and Keep's waits end with the rooms'.
+                let refused = state.refused.is_some();
                 // As above: an ask from before the refusal does not settle it.
                 let answered = state.last_ask.is_some();
+                if browsed && refused && answered {
+                    self.clear_keep_waits();
+                }
                 if browsed && answered && !self.renewal_coming() {
                     self.end_lapsed_waits(&format!("{}: {why}", self.server_name_of(&pid)));
                 }
