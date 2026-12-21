@@ -266,7 +266,7 @@ fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: Optio
     if let Some(count) = count.filter(|_| plan.count) {
         put(frame, right_at(content, count), y, count, dim());
     }
-    if let Some(shown) = spot.shown.filter(|_| plan.spot) {
-        keep_doors::draw_spot(frame, gui, x + keep_doors::SPOT_GAP, y, &shown);
+    if let Some(shown) = spot.drawn().filter(|_| plan.spot) {
+        keep_doors::draw_spot(frame, gui, x + keep_doors::SPOT_GAP, y, shown);
     }
 }

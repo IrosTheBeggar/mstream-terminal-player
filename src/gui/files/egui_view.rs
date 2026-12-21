@@ -287,6 +287,7 @@ fn draw_door(pen: &mut Pen, door: &SpotWords, x: f32) {
         SpotTone::Accent => pal.accent,
         SpotTone::Ok => pal.ok,
         SpotTone::Gold => pal.gold,
+        SpotTone::Dim => pal.dim,
     };
     let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (tone, body(WORDS)) };
     let mid = pen.one();

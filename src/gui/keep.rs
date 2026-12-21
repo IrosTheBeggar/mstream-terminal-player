@@ -495,20 +495,29 @@ pub(crate) fn mark_style(mark: JobMark) -> Style {
     }
 }
 
-/// The tile's state word (clause 114) — the glyph in code, the word the
-/// locale's; "copying…" and "stopping…" carry none.
+/// A mark's words alone, the locale's: what egui says beside a mark it
+/// draws itself, and in a tooltip, which wears no glyph (the owner's ruling
+/// 7 of 2026-12-01).
+pub(crate) fn mark_said(mark: JobMark) -> String {
+    ell(&match mark {
+        JobMark::Waiting => t!("gui.discover.mark.waiting"),
+        JobMark::Copying => t!("gui.discover.mark.copying"),
+        JobMark::Stopping => t!("gui.discover.mark.stopping"),
+        JobMark::Kept => t!("gui.discover.mark.kept"),
+        JobMark::Yours => t!("gui.discover.mark.yours"),
+        JobMark::Failed => t!("gui.discover.mark.failed"),
+        JobMark::Stopped => t!("gui.discover.mark.stopped"),
+        JobMark::Refused => t!("gui.discover.mark.refused"),
+        JobMark::Cancelled => t!("gui.discover.mark.cancelled"),
+    })
+}
+
+/// The tile's state word (clause 114) — the glyph in code, then the word
+/// ([`mark_said`]); "copying…" and "stopping…" carry no glyph.
 pub(crate) fn mark_word(mark: JobMark) -> String {
-    let word = |key: &str| ell(&t!(key));
     match mark {
-        JobMark::Copying => word("gui.discover.mark.copying"),
-        JobMark::Stopping => word("gui.discover.mark.stopping"),
-        JobMark::Waiting => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.waiting")),
-        JobMark::Kept => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.kept")),
-        JobMark::Yours => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.yours")),
-        JobMark::Failed => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.failed")),
-        JobMark::Stopped => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.stopped")),
-        JobMark::Refused => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.refused")),
-        JobMark::Cancelled => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.cancelled")),
+        JobMark::Copying | JobMark::Stopping => mark_said(mark),
+        _ => format!("{} {}", mark_glyph(mark), mark_said(mark)),
     }
 }
 

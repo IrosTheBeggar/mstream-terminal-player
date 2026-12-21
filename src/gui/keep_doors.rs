@@ -24,6 +24,8 @@ use crate::tui::app::keep::{KeepTarget, KeepWatch, MarkAsk, MarksPage};
 use crate::tui::app::{App, Entry};
 use crate::tui::worker::LibraryNode;
 
+#[cfg(feature = "window")]
+use super::ytdl_here::{SpotTone, SpotWords};
 use super::{Act, DISCOVER_NAV, FILES_NAV, Gui, SEARCH_NAV, Screen, accent, albums, bright_bold, keep, put};
 
 // ── State ───────────────────────────────────────────────────────────────────
@@ -302,26 +304,47 @@ fn held_keeps(gui: &mut Gui) -> bool {
 
 // ── The header word and the state in its place (spec §4.1, §5.1) ───────────
 
-/// What stands 3 cells after a header line's left run: the word, or the
-/// page's copy state in the tile words — a button (`live`) while the gate
-/// lets its press open the window and nothing stands over the line, plain
-/// text otherwise.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct Spot {
-    pub text: String,
-    pub style: Style,
+/// What stands after a header line's left run: the word, or the page's copy
+/// state in its place — a button (`live`) while the gate lets its press open
+/// the window and nothing stands over the line, plain text otherwise. What
+/// it says, not how: each face puts it in its own words' ink and marks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Spot {
+    /// The state the page's own copy is in; `None` is the word.
+    pub mark: Option<JobMark>,
     pub live: bool,
 }
 
-/// A page's spot this frame: the cells its header line plans for — the
-/// word's or the state's whenever the page has a spot at all this visit,
-/// drawn or not — and what is drawn there, `None` while it is hidden (the
-/// line then stands as planned, its cells blank: nothing shifts as a row is
-/// picked up, spec §3.2).
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct PageSpot {
+impl Spot {
+    /// The cells' text: the word, or the state in the tile words.
+    fn text(&self) -> String {
+        self.mark.map_or_else(|| t!("gui.discover.keep.keep_word").to_string(), keep::mark_word)
+    }
+
+    /// The cells' ink at rest: the word's ACCENT, or the state's token.
+    fn style(&self) -> Style {
+        self.mark.map_or_else(accent, keep::mark_style)
+    }
+}
+
+/// A page's spot this frame: the one its header line plans for — the word
+/// or the state whenever the page has a spot at all this visit, drawn or
+/// not — and whether it is drawn. While it is not, the line stands as
+/// planned, its room blank: nothing shifts as a row is picked up (spec
+/// §3.2).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct PageSpot {
+    /// The planned spot's width in cells, 0 where the page has none.
     pub cells: u16,
-    pub shown: Option<Spot>,
+    pub planned: Option<Spot>,
+    pub shown: bool,
+}
+
+impl PageSpot {
+    /// The spot as the cells draw it: none while it only keeps its room.
+    pub(super) fn drawn(&self) -> Option<&Spot> {
+        self.planned.as_ref().filter(|_| self.shown)
+    }
 }
 
 /// The spot of the page on screen: the state whenever the page's own copy
@@ -335,7 +358,7 @@ pub(super) struct PageSpot {
 /// and takes no press (the owner's 2026-12-21 answer).
 pub(super) fn page_spot(gui: &mut Gui) -> PageSpot {
     if gui.screen != Screen::Library {
-        return PageSpot { cells: 0, shown: None };
+        return PageSpot::default();
     }
     let id = page_id(gui);
     gui.doors.spotted = true;
@@ -350,30 +373,52 @@ pub(super) fn page_spot(gui: &mut Gui) -> PageSpot {
     // say; what lies over the line only takes the press.
     let stands = opens || (latched(gui) && page_target(gui).is_some());
     let live = stands && !gui.line_dead();
-    let (spot, word) = match gui.app.keep_page_state().filter(|mark| *mark != JobMark::Cancelled) {
-        Some(mark) => (Some(Spot { text: keep::mark_word(mark), style: keep::mark_style(mark), live }), false),
-        None if stands => (Some(Spot { text: t!("gui.discover.keep.keep_word").to_string(), style: accent(), live }), true),
-        None => (None, false),
-    };
-    let hidden = word && (held(gui).is_some() || keys_elsewhere(gui));
-    PageSpot { cells: spot_cells(spot.as_ref()), shown: spot.filter(|_| !hidden) }
+    let mark = gui.app.keep_page_state().filter(|mark| *mark != JobMark::Cancelled);
+    let planned = (mark.is_some() || stands).then_some(Spot { mark, live });
+    let hidden = mark.is_none() && (held(gui).is_some() || keys_elsewhere(gui));
+    PageSpot {
+        cells: planned.map_or(0, |spot| cells(&spot.text())),
+        planned,
+        shown: planned.is_some() && !hidden,
+    }
 }
 
 /// The spot at (x, y): the word in the ACCENT (a state in its token),
 /// BRIGHT BOLD under the pointer while live; its cells a click that is `c`
 /// with the cursor stowed. No tooltip: the word says itself.
 pub(super) fn draw_spot(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, spot: &Spot) {
-    let rect = Rect { x, y, width: width(&spot.text) as u16, height: 1 };
+    let text = spot.text();
+    let rect = Rect { x, y, width: cells(&text), height: 1 };
     let hover = spot.live && gui.ui.hovers(rect);
-    put(frame, x, y, &spot.text, if hover { bright_bold() } else { spot.style });
+    put(frame, x, y, &text, if hover { bright_bold() } else { spot.style() });
     if spot.live {
         gui.ui.click(rect, Act::KeepWord);
     }
 }
 
-/// The spot's width in cells, for the give-way.
-fn spot_cells(spot: Option<&Spot>) -> u16 {
-    spot.map_or(0, |spot| width(&spot.text) as u16)
+/// A page's spot in the words egui draws, and whether it is drawn or only
+/// keeps its room. The check of a kept copy and of one already yours is
+/// egui's to draw, as the YouTube door's is; a failure leads with its "! ",
+/// as every gold line does (the owner's ruling 6 of 2026-12-01); the other
+/// states are their words alone. The press goes with `live`. `None` where
+/// the page has no spot.
+#[cfg(feature = "window")]
+#[allow(dead_code)] // used from commit 8
+pub(crate) fn spot_words(spot: &PageSpot) -> Option<(SpotWords, bool)> {
+    let Spot { mark, live } = spot.planned?;
+    let words = match mark {
+        None => t!("gui.discover.keep.keep_word").to_string(),
+        Some(mark @ (JobMark::Failed | JobMark::Stopped | JobMark::Refused)) => format!("! {}", keep::mark_said(mark)),
+        Some(mark) => keep::mark_said(mark),
+    };
+    let tone = match mark {
+        None | Some(JobMark::Copying) => SpotTone::Accent,
+        Some(JobMark::Kept) => SpotTone::Ok,
+        Some(JobMark::Failed | JobMark::Stopped | JobMark::Refused) => SpotTone::Gold,
+        Some(JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled) => SpotTone::Dim,
+    };
+    let ticked = matches!(mark, Some(JobMark::Kept | JobMark::Yours));
+    Some((SpotWords { words, tone, ticked, act: live.then_some(Act::KeepWord) }, spot.shown))
 }
 
 // ── The header line's give-way (spec §4.1.4) ────────────────────────────────
@@ -885,10 +930,14 @@ mod tests {
 
     use super::super::{ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, FILES_NAV, Gui, RECENT_NAV, SEARCH_NAV, Screen, render};
     use super::{Head, HeadPlan, Subject};
+    #[cfg(feature = "window")]
+    use super::{SpotTone, SpotWords, Style};
     use crate::api::types::{
-        Album, AlbumCredit, JobLookup, MoodFilter, Ping, PluginJob, PluginJobList, SearchResults, SearchTrack, Track, TrackMetadata,
+        Album, AlbumCredit, JobLookup, JobMark, MoodFilter, Ping, PluginJob, PluginJobList, SearchResults, SearchTrack, Track, TrackMetadata,
     };
     use crate::config::Config;
+    #[cfg(feature = "window")]
+    use crate::kit::theme::th;
     use crate::tui::app::keep::{KeepChoice, KeepFocus, KeepWatch};
     use crate::tui::app::{App, Effect, Entry, Focus, KnownServer, Origin, Queued, Session, Tab};
     use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
@@ -1349,6 +1398,10 @@ mod tests {
         (room.x..room.right()).map(|x| (x, buf[(x, room.y)].clone())).collect()
     }
 
+    /// What a test does to a player before it looks: goes to a page, opens
+    /// a dialog.
+    type Step = fn(&mut Gui);
+
     /// The one of [`over_a_page`] that needs the queue panel open: it hangs
     /// from the empty queue's own row.
     const RECENTLY_PLAYED: &str = "Recently played";
@@ -1356,7 +1409,7 @@ mod tests {
     /// Everything that can come up over a connected server's page, opened
     /// with the cursor stowed: a held row hides the word on its own and
     /// would prove nothing of the dialog.
-    fn over_a_page() -> Vec<(&'static str, fn(&mut Gui))> {
+    fn over_a_page() -> Vec<(&'static str, Step)> {
         use super::super::actions::SheetAction;
         use super::super::dj::{QuickAct, quick::QStop};
         fn sheet(gui: &mut Gui) {
@@ -1475,7 +1528,7 @@ mod tests {
             let counts = json!({ "scope": scope, "counts": { "total": 3, "copied": 3, "skipped": 0, "failed": 0 }, "stopped": null });
             job(60, key, Some(scope), "done", B, counts)
         };
-        let pages: [(&str, fn(&mut Gui), PluginJob); 3] = [
+        let pages: [(&str, Step, PluginJob); 3] = [
             ("a Files folder", bouk_folder, kept("folder:peerlib/boukmanflow", "folder")),
             (
                 "an album page",
@@ -2748,5 +2801,158 @@ mod tests {
                 assert_eq!(with.split(" · ").nth(enter + 1), Some(word.as_str()), "{code} {key}: {with}");
             }
         }
+    }
+
+    /// Every mark there is, and what its words are in English.
+    const MARKS: [(JobMark, &str); 9] = [
+        (JobMark::Waiting, "waiting"),
+        (JobMark::Copying, "copying…"),
+        (JobMark::Stopping, "stopping…"),
+        (JobMark::Kept, "kept"),
+        (JobMark::Yours, "yours"),
+        (JobMark::Failed, "failed"),
+        (JobMark::Stopped, "stopped"),
+        (JobMark::Refused, "refused"),
+        (JobMark::Cancelled, "cancelled"),
+    ];
+
+    /// A mark's words are the locale's alone, in every language: no tick,
+    /// clock, arrow, cross or "!" leads them, and the cells' word is the
+    /// glyph and those words. Guards a glyph said beside the mark egui
+    /// draws, or in a tooltip, and the two faces naming one state twice.
+    #[test]
+    fn a_marks_words_carry_no_glyph_and_the_cells_word_is_the_glyph_and_them() {
+        let Some(code) = crate::setup::tests::in_own_process(&LOCALES) else { return };
+        for (mark, english) in MARKS {
+            let said = super::keep::mark_said(mark);
+            if code == "en" {
+                assert_eq!(said, english, "{mark:?}");
+            }
+            assert!(said.chars().next().is_some_and(char::is_alphabetic), "{code} {mark:?}: {said:?}");
+            assert!(!said.contains("..."), "{code} {mark:?}: {said:?}");
+            let word = match mark {
+                JobMark::Copying | JobMark::Stopping => said,
+                _ => format!("{} {said}", super::keep::mark_glyph(mark)),
+            };
+            assert_eq!(super::keep::mark_word(mark), word, "{code} {mark:?}");
+        }
+    }
+
+    /// The Files folder's own copy, in the state `mark` names.
+    #[cfg(feature = "window")]
+    fn folder_job(mark: JobMark) -> PluginJob {
+        let done = |copied: i32, skipped: i32, stopped: Value| {
+            let counts = json!({ "total": 3, "copied": copied, "skipped": skipped, "failed": 0 });
+            json!({ "scope": "folder", "counts": counts, "stopped": stopped })
+        };
+        let (state, result) = match mark {
+            JobMark::Waiting => ("queued", Value::Null),
+            JobMark::Copying | JobMark::Stopping => ("running", Value::Null),
+            JobMark::Kept => ("done", done(3, 0, Value::Null)),
+            JobMark::Yours => ("done", done(0, 3, Value::Null)),
+            JobMark::Failed => ("failed", Value::Null),
+            JobMark::Stopped => ("done", done(1, 0, json!("quota"))),
+            JobMark::Refused => ("done", done(1, 0, json!("refused"))),
+            JobMark::Cancelled => ("cancelled", Value::Null),
+        };
+        let mut job = job(71, "folder:peerlib/boukmanflow", Some("folder"), state, B, result);
+        job.cancel_requested = mark == JobMark::Stopping;
+        job
+    }
+
+    /// The page's spot is one fact for both faces: for the word and for each
+    /// state a copy can be in, egui's words are what the cells put after
+    /// the crumb less the glyph, in the ink of the same token, and both take
+    /// the same press. A kept copy and one already yours are ticked, a
+    /// trouble leads with "! ", a cancelled copy leaves the word. Guards the
+    /// header saying one thing in the terminal and another in the window.
+    #[cfg(feature = "window")]
+    #[test]
+    fn the_page_spot_is_one_view_for_both_faces() {
+        let _guard = english();
+        for mark in std::iter::once(None).chain(MARKS.map(|(mark, _)| Some(mark))) {
+            let mut gui = peer_gui();
+            bouk_folder(&mut gui);
+            draw(&mut gui);
+            land_lookups(&mut gui, &mark.map(folder_job).into_iter().collect::<Vec<_>>());
+            let buf = buffer(&mut gui, 100, 30);
+            let page = super::page_spot(&mut gui);
+            let (spot, shown) = super::spot_words(&page).expect("the page has a spot");
+            // What stands: a cancelled copy leaves the word.
+            let mark = mark.filter(|mark| *mark != JobMark::Cancelled);
+            assert_eq!(page.planned.map(|spot| spot.mark), Some(mark));
+            assert!(shown, "{mark:?}");
+            let (words, tone, ticked, ink) = match mark {
+                None => ("keep a copy", SpotTone::Accent, false, super::accent()),
+                Some(JobMark::Waiting) => ("waiting", SpotTone::Dim, false, crate::kit::dim()),
+                Some(JobMark::Copying) => ("copying…", SpotTone::Accent, false, super::accent()),
+                Some(JobMark::Stopping) => ("stopping…", SpotTone::Dim, false, crate::kit::dim()),
+                Some(JobMark::Kept) => ("kept", SpotTone::Ok, true, Style::default().fg(th().ok)),
+                Some(JobMark::Yours) => ("yours", SpotTone::Dim, true, crate::kit::dim()),
+                Some(JobMark::Failed) => ("! failed", SpotTone::Gold, false, Style::default().fg(th().gold)),
+                Some(JobMark::Stopped) => ("! stopped", SpotTone::Gold, false, Style::default().fg(th().gold)),
+                Some(JobMark::Refused) => ("! refused", SpotTone::Gold, false, Style::default().fg(th().gold)),
+                Some(JobMark::Cancelled) => unreachable!(),
+            };
+            assert_eq!(spot, SpotWords { words: words.into(), tone, ticked, act: Some(Act::KeepWord) }, "{mark:?}");
+            // The cells of it, three past the crumb: "◂ Files ▸
+            // peerlib/Boukmanflow · read-only" x 17–57, the spot from 61.
+            let lead = match mark {
+                Some(JobMark::Waiting) => "◷ ",
+                Some(JobMark::Kept | JobMark::Yours) => "✓ ",
+                _ => "",
+            };
+            let text = format!("{lead}{words}");
+            assert_eq!(page.cells, super::cells(&text), "{mark:?}: the room it is planned");
+            let drawn: String = (61..61 + page.cells + 2).map(|x| buf[(x, 2)].symbol()).collect();
+            assert_eq!(drawn, format!("{text}  "), "{mark:?}");
+            for x in 61..61 + page.cells {
+                assert_eq!(Some(buf[(x, 2)].fg), ink.fg, "{mark:?} at {x}");
+                assert_eq!(gui.ui.hit(Position { x, y: 2 }), spot.act, "{mark:?} at {x}");
+            }
+        }
+    }
+
+    /// Where the word hides (a row held) its room is still planned, and a
+    /// state never hides; under a dialog both are drawn with no press; a
+    /// gate closed since before the visit leaves the state as plain words;
+    /// and a page that is no peer's folder has no spot at all. Guards egui's
+    /// header line jumping as a row is picked up, and a dead button.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_hidden_spot_keeps_its_room_and_one_with_no_press_says_so() {
+        let _guard = english();
+        let said = |gui: &mut Gui| {
+            draw(gui);
+            super::spot_words(&super::page_spot(gui)).map(|(spot, shown)| (spot.words, spot.act, shown))
+        };
+        let want = |words: &str, press: bool, shown: bool| Some((words.to_string(), press.then_some(Act::KeepWord), shown));
+        for (mark, words) in [(None, "keep a copy"), (Some(JobMark::Copying), "copying…")] {
+            let mut gui = peer_gui();
+            bouk_folder(&mut gui);
+            draw(&mut gui);
+            land_lookups(&mut gui, &mark.map(folder_job).into_iter().collect::<Vec<_>>());
+            assert_eq!(said(&mut gui), want(words, true, true), "at rest");
+            gui.device.quit_gate = true;
+            assert_eq!(said(&mut gui), want(words, false, true), "under the quit's gate");
+            gui.device.quit_gate = false;
+            gui.act(Act::SrvMenu);
+            assert_eq!(said(&mut gui), want(words, false, true), "under the server menu");
+            gui.servers.drop_open = false;
+            for _ in 0..3 {
+                key(&mut gui, KeyCode::Down);
+            }
+            assert!(super::held(&gui).is_some());
+            assert_eq!(said(&mut gui), want(words, true, mark.is_some()), "a row held");
+        }
+        let mut gui = peer_gui();
+        gui.app.keep.gate.plugins.as_mut().unwrap().jobs.allowed = false;
+        bouk_folder(&mut gui);
+        assert_eq!(said(&mut gui), None, "the gate closed, no copy");
+        land_lookups(&mut gui, &[folder_job(JobMark::Copying)]);
+        assert_eq!(said(&mut gui), want("copying…", false, true), "the gate closed");
+        let mut gui = own_gui();
+        bouk_folder(&mut gui);
+        assert_eq!(said(&mut gui), None, "your own server's folder");
     }
 }

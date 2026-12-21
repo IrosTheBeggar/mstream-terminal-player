@@ -370,6 +370,10 @@ pub(crate) enum SpotTone {
     Accent,
     Ok,
     Gold,
+    /// A copy that waits, stops, or is of what is already yours: Keep a
+    /// copy's word alone, in egui's words for it (`keep_doors::spot_words`).
+    #[cfg(feature = "window")]
+    Dim,
 }
 
 /// What the door's spot says, for either face to draw: its words (the "! "
@@ -440,6 +444,8 @@ pub(super) fn draw_line(frame: &mut Frame, gui: &mut Gui, content: Rect) -> bool
         SpotTone::Accent => accent(),
         SpotTone::Ok => Style::default().fg(th().ok),
         SpotTone::Gold => Style::default().fg(th().gold),
+        #[cfg(feature = "window")]
+        SpotTone::Dim => dim(),
     };
     // The count and where it starts; none while the folder lists.
     let count = super::files::count(gui).map(|count| (super::right_at(content, &count), count));
@@ -1283,6 +1289,8 @@ pub(crate) mod tests {
                 SpotTone::Accent => th().accent,
                 SpotTone::Ok => th().ok,
                 SpotTone::Gold => th().gold,
+                #[cfg(feature = "window")]
+                SpotTone::Dim => unreachable!("Keep a copy's, never the door's"),
             };
             for c in x..x + w {
                 assert_eq!(b[(c, 2)].fg, ink, "{word:?} in its tone");
