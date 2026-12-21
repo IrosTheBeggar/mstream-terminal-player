@@ -1071,6 +1071,16 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
                 local_token: Some(local_token.clone()),
             })]);
         }
+        // A peer's own tunnel refused its guest token: nobody signs in there,
+        // where a password would go to another operator's server. The App goes
+        // on through the parent (contract clause 27), and the switch with it.
+        Event::NeedsLogin { server } if gui.app.peer_bridge_at(server).is_some() => {
+            let peer = gui.app.peer_bridge_at(server).unwrap_or_default();
+            if gui.servers.switching.as_deref().is_some_and(|to| config::same_server(to, peer)) {
+                let note = t!("conn.renewing", server = gui.app.server_name_of(peer));
+                gui.note = Some((note.to_string(), false));
+            }
+        }
         Event::NeedsLogin { server }
             if gui.servers.switching.is_some()
                 || gui.servers.pending_dial.as_deref().is_some_and(|dial| {
@@ -1103,9 +1113,8 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         }
         // A direct peer's wall refusing its guest token is renewed through
         // the parent by the App (contract clause 27): no sign-in form aimed
-        // at the peer's own bridge, where a password would go to another
-        // operator's server.
-        Event::Unauthorized if gui.app.connected && !gui.app.session_is_direct() => {
+        // at the peer's own bridge, not even one just let go.
+        Event::Unauthorized if gui.app.connected && !gui.app.session_on_peer_bridge() => {
             // An established session went bad; offer the sign-in for the
             // server we were already on, the way the TUI does.
             gui.servers.form = Some(Form {
@@ -3427,6 +3436,118 @@ mod tests {
         assert!(form.session_login, "this sign-in rides the funnel, not a one-shot client");
         assert_eq!(form.username, "paul", "the saved entry prefills");
         assert_eq!(form.focus, 1, "straight to the username");
+    }
+
+    /// One event as the loop delivers it: the shell looks first, then the
+    /// App, whose asks go out.
+    fn deliver(gui: &mut Gui, event: Event) {
+        observe(gui, &event);
+        let effects = gui.app.apply_event(event);
+        gui.pend(effects);
+    }
+
+    const ATTIC: &str = "http://attic.local:3000";
+    const BRIDGE: &str = "http://127.0.0.1:5000";
+
+    /// Switching to Nas, a connected server of attic's whose own tunnel is
+    /// up: the Connect over it is out. With its identity.
+    fn reaching_a_peer_directly() -> (Gui, String) {
+        use crate::tui::app::{DirectState, KnownServer, Session};
+        let pid = config::peer_identity(ATTIC, 3);
+        let mut gui = two_server_gui();
+        let known = |id: &str, name: &str, peer| KnownServer {
+            id: id.into(),
+            name: name.into(),
+            token: Some("at".into()),
+            username: None,
+            self_signed: false,
+            peer,
+            pairing: None, dj: Default::default(),
+        };
+        gui.app.servers = vec![known(ATTIC, "attic", None), known(&pid, "Nas", Some((ATTIC.into(), 3)))];
+        gui.app.direct_offered.insert(ATTIC.into());
+        let ticket = crate::api::types::DirectTicket {
+            ticket: "mstrfedg1:T1".into(),
+            guest_token: "guest-T1".into(),
+            endpoint_id: None,
+            issued_at: None,
+            expires_at: None,
+        };
+        gui.app.direct.insert(pid.clone(), DirectState { ticket: Some(ticket), ..Default::default() });
+        deliver(&mut gui, Event::TunnelUp { id: pid.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+        let session = Session {
+            server: ATTIC.into(),
+            server_id: pid.clone(),
+            token: Some("at".into()),
+            peer: Some((ATTIC.into(), 3)),
+            ..Default::default()
+        };
+        let effects = gui.app.adopt_server(session, None);
+        gui.pend(effects);
+        gui.servers.switching = Some(pid.clone());
+        gui.note = Some(("reaching Nas…".into(), false));
+        assert_eq!(connects(&gui), [BRIDGE], "over its own tunnel");
+        gui.pending.clear();
+        (gui, pid)
+    }
+
+    /// The addresses the Connects waiting to go out are for.
+    fn connects(gui: &Gui) -> Vec<&str> {
+        gui.pending
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Api(ApiCmd::Connect { server, .. }) => Some(server.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The form this shell opens for a switch whose server asked for a
+    /// sign-in was opened for a peer's own tunnel too, at its loopback
+    /// address: a password typed there goes to another operator's server.
+    /// The App goes on through the parent, and the note says so meanwhile.
+    #[test]
+    fn a_peers_own_tunnel_asking_for_a_sign_in_opens_no_form() {
+        let _en = english();
+        let (mut gui, pid) = reaching_a_peer_directly();
+        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        assert!(gui.servers.form.is_none(), "no form at the peer's tunnel");
+        assert_eq!(connects(&gui), [ATTIC], "the session goes on through its parent");
+        assert_eq!(gui.servers.switching.as_deref(), Some(pid.as_str()), "the switch is still out");
+        assert_eq!(gui.note.as_ref().map(|(text, _)| text.as_str()), Some("Renewing access to Nas…"));
+        // The parent asking is the parent's own sign-in.
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into() });
+        assert_eq!(gui.servers.form.as_ref().map(|f| f.server.as_str()), Some(ATTIC));
+
+        // The tunnel let go before the answer landed: the address is no less
+        // the peer's.
+        let (mut gui, _) = reaching_a_peer_directly();
+        let declined = || {
+            let answer = crate::api::types::DirectAnswer::Denied("federation is off there".into());
+            Event::DirectAccess { parent: ATTIC.into(), id: 3, answer }
+        };
+        deliver(&mut gui, declined());
+        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        assert!(gui.servers.form.is_none(), "nor at one just let go");
+
+        // A session on it, let go: a second read's 401.
+        let (mut gui, pid) = reaching_a_peer_directly();
+        let ping = Box::default();
+        let token = Some("guest-T1".into());
+        deliver(&mut gui, Event::Connected { server: BRIDGE.into(), id: pid, username: None, token, ping });
+        deliver(&mut gui, declined());
+        deliver(&mut gui, Event::Unauthorized);
+        assert!(gui.servers.form.is_none() && gui.app.connected, "nor for a session on its way off it");
+
+        // The switch went elsewhere meanwhile: its own note stands.
+        let (mut gui, _) = reaching_a_peer_directly();
+        gui.servers.switching = Some("http://office.local:3000".into());
+        gui.note = Some(("reaching office…".into(), false));
+        let office = crate::tui::app::Session { server: "http://office.local:3000".into(), ..Default::default() };
+        gui.app.adopt_server(office, None);
+        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        assert!(gui.servers.form.is_none(), "nor for a peer the session left");
+        assert_eq!(gui.note.as_ref().map(|(text, _)| text.as_str()), Some("reaching office…"));
     }
 
     #[test]

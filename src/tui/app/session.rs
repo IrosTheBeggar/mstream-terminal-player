@@ -168,19 +168,29 @@ impl App {
     }
 
     /// The Connect for a peer session whose own tunnel is up and whose
-    /// guest ticket is in hand; `None` when it rides the parent instead.
-    /// The session keeps its parent's address until the tunnel has answered:
-    /// a Connect that fails leaves Try again one that outlives the tunnel.
+    /// guest ticket is good for all that is known of it; `None` when it
+    /// rides the parent instead: a ticket refused or run out would only be
+    /// answered with a 401, and the parent renews it meanwhile. The session
+    /// keeps its parent's address until the tunnel has answered: a Connect
+    /// that fails leaves Try again one that outlives the tunnel.
     fn connect_direct(&mut self) -> Option<Vec<Effect>> {
-        self.session.peer.as_ref()?;
+        let (parent, _) = self.session.peer.as_ref()?;
         let pid = self.session.server_id.clone();
+        if !self.direct_ready(&pid, parent) {
+            return None;
+        }
         let (local_url, local_token) = match self.tunnels.get(&pid) {
             Some(super::TunnelState::Up { local_url, local_token, .. }) => {
                 (local_url.clone(), local_token.clone())
             }
             _ => return None,
         };
-        let guest = self.direct_ticket(&pid)?.guest_token.clone();
+        let ticket = self.direct_ticket(&pid)?;
+        if ticket.expires_at.is_some_and(|expires| std::time::SystemTime::now() >= expires) {
+            return None;
+        }
+        let guest = ticket.guest_token.clone();
+        self.direct_guest = Some((pid.clone(), guest.clone()));
         self.connecting = true;
         Some(vec![Effect::Api(ApiCmd::Connect {
             server: local_url,
@@ -190,6 +200,34 @@ impl App {
             peer: None,
             local_token: Some(local_token),
         })])
+    }
+
+    /// The Connect over `pid`'s own tunnel came back asking for a sign-in:
+    /// the peer refused the guest token it carried. Nobody signs in there;
+    /// the ticket is renewed through the parent, whose proxies take the
+    /// session meanwhile, where it is still that peer's (contract clause 27).
+    fn direct_connect_refused(&mut self, pid: &str) -> Vec<Effect> {
+        if let Some((_, guest)) = self.direct_guest.take_if(|(asked, _)| crate::config::same_server(asked, pid)) {
+            self.refuse_ticket(pid, &guest);
+        }
+        if self.connected || !crate::config::same_server(&self.session.server_id, pid) {
+            return Vec::new();
+        }
+        let what = self.server_name_of(pid);
+        self.info(t!("conn.renewing", server = what));
+        self.begin()
+    }
+
+    /// The peer's wall answered 401 to `guest`: its ticket is refused, and
+    /// the next tick asks the parent for another. Nothing where the ticket
+    /// in hand is a newer one, which nobody refused.
+    fn refuse_ticket(&mut self, pid: &str, guest: &str) {
+        if let Some(state) = self.direct.get_mut(pid)
+            && let Some(ticket) = state.ticket.as_ref().filter(|t| t.guest_token == guest)
+        {
+            state.refused = Some(ticket.ticket.clone());
+            state.last_ask = None;
+        }
     }
 
     /// The session moving onto the browsed peer's own tunnel: the same
@@ -813,6 +851,9 @@ impl App {
                 Vec::new()
             }
             Event::NeedsLogin { server } => {
+                if let Some(pid) = self.peer_bridge_at(&server).map(str::to_string) {
+                    return self.direct_connect_refused(&pid);
+                }
                 // A reply from a connection attempt that has been overtaken —
                 // we already reached somewhere else. Applying it would drag a
                 // connected session back to a login form.
@@ -846,7 +887,7 @@ impl App {
                 // A direct peer's wall stopped honouring the guest token:
                 // renew it through the parent rather than asking anyone to
                 // sign in (contract clause 27).
-                if self.session_is_direct() {
+                if self.session_on_peer_bridge() {
                     let pid = self.session.server_id.clone();
                     let what = self.server_name_of(&pid);
                     if let Some(state) = self.direct.get_mut(&pid) {
@@ -882,6 +923,11 @@ impl App {
     pub(super) fn consume_tunnel(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::TunnelUp { id, local_url, local_token } => {
+                // The system may hand a port let go to any tunnel after it.
+                self.peer_bridges.retain(|_, url| !crate::config::same_server(url, &local_url));
+                if id.starts_with(crate::config::PEER_ID_PREFIX) {
+                    self.peer_bridges.insert(id.clone(), local_url.clone());
+                }
                 self.tunnels.insert(
                     id.clone(),
                     super::TunnelState::Up {

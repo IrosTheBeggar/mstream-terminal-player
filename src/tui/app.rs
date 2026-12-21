@@ -2072,6 +2072,13 @@ pub struct App {
     pub direct: std::collections::BTreeMap<String, DirectState>,
     /// The parents whose capability payload said `federationDirect`.
     pub direct_offered: std::collections::BTreeSet<String>,
+    /// The address each peer's own tunnel last came up at, by the peer's
+    /// identity. It outlasts `tunnels`: what a tunnel let go meanwhile had
+    /// still to say is no less the peer's ([`App::peer_bridge_at`]).
+    peer_bridges: std::collections::BTreeMap<String, String>,
+    /// The guest token the last Connect over a peer's own tunnel carried,
+    /// and the peer: whose refusal that Connect's `NeedsLogin` is.
+    direct_guest: Option<(String, String)>,
     /// Booted with `--bundled-server`: the installer's own server, which the
     /// servers room never offers to remove (contract clauses 50–58).
     pub bundled_server: Option<String>,
@@ -2530,6 +2537,8 @@ impl App {
             tunnel_wait: None,
             direct: Default::default(),
             direct_offered: Default::default(),
+            peer_bridges: Default::default(),
+            direct_guest: None,
             bundled_server: None,
             resume_queue: true,
             resume_spot: None,
@@ -4905,6 +4914,24 @@ impl App {
             }
             _ => None,
         })
+    }
+
+    /// The peer whose own tunnel answers at `base`, or did until it was let
+    /// go. A 401 from there is a guest token's, which the parent renews: no
+    /// sign-in belongs at it, where a password would go to another
+    /// operator's server (contract clause 27).
+    pub(crate) fn peer_bridge_at(&self, base: &str) -> Option<&str> {
+        if let Some((id, _)) = self.tunnel_at(base) {
+            return id.starts_with(crate::config::PEER_ID_PREFIX).then_some(id);
+        }
+        self.peer_bridges.iter().find(|(_, url)| crate::config::same_server(url, base)).map(|(id, _)| id.as_str())
+    }
+
+    /// Whether the session's own reads go to a peer's own tunnel: a direct
+    /// session ([`App::session_is_direct`]), and one whose tunnel was let go
+    /// while its move to the parent's proxies is still out.
+    pub(crate) fn session_on_peer_bridge(&self) -> bool {
+        self.session.peer.is_some() && self.peer_bridge_at(&self.session.server).is_some()
     }
 
     /// The loopback token the session's own requests carry, when its

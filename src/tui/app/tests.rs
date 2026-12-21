@@ -2368,6 +2368,127 @@ fn a_move_answered_while_a_connect_is_out_moves_nothing() {
     assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
 }
 
+fn declined() -> Event {
+    let answer = crate::api::types::DirectAnswer::Denied("federation is off there".into());
+    Event::DirectAccess { parent: ATTIC.into(), id: 3, answer }
+}
+
+/// The session seated on the peer's own tunnel.
+fn on_nas_directly() -> App {
+    let mut app = reaching_nas_directly();
+    app.apply_event(Event::Connected {
+        server: NAS_BRIDGE.into(),
+        id: nas(),
+        username: None,
+        token: Some("guest-T1".into()),
+        ping: Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() }),
+    });
+    assert!(app.session_is_direct());
+    app
+}
+
+/// Nothing of the connect form names the peer's bridge, and it is not up.
+fn no_form(app: &App) {
+    assert_eq!(app.connect.stage, ConnectStage::Choosing);
+    assert_eq!(app.connect.server, "", "a password would go to another operator's server");
+}
+
+/// Any ticket in hand was ridden, whatever was known of it: one the peer had
+/// refused, one past its day after a night asleep, one whose parent offers
+/// direct access no longer. Each got a 401 for its Connect. The parent's
+/// proxies serve until another ticket comes.
+#[test]
+fn a_guest_ticket_in_doubt_is_not_connected_with() {
+    let doubts: [(&str, fn(&mut App)); 4] = [
+        ("refused", |app| app.direct.get_mut(&nas()).unwrap().refused = Some("mstrfedg1:T1".into())),
+        ("expired", |app| app.direct.get_mut(&nas()).unwrap().ticket = Some(guest("T1", 86_400, 0))),
+        ("declined", |app| app.direct.get_mut(&nas()).unwrap().denied = true),
+        ("no longer offered", |app| app.direct_offered.clear()),
+    ];
+    for (what, doubt) in doubts {
+        let mut app = federated_app();
+        app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+        app.tunnels.insert(nas(), tunnel_up(NAS_BRIDGE));
+        doubt(&mut app);
+        assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic(), "{what}");
+    }
+}
+
+/// A peer's wall answers a guest token it stopped honouring with a 401, and a
+/// Connect's 401 reads as "sign in": the form opened at the loopback address
+/// of the peer's own tunnel, where a password would go to another operator's
+/// server. The ticket is refused, and the parent's proxies take the session.
+#[test]
+fn a_peers_own_tunnel_asking_for_a_sign_in_sends_the_session_through_its_parent() {
+    let _en = english();
+    let mut app = reaching_nas_directly();
+    let effects = app.apply_event(Event::NeedsLogin { server: format!("{NAS_BRIDGE}/") });
+    assert_eq!(connects(&effects), through_attic());
+    assert!(app.connecting);
+    no_form(&app);
+    assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some("Renewing access to Nas…"));
+    assert_eq!((app.session.server_id.clone(), app.session.peer.clone()), (nas(), Some((ATTIC.to_string(), 3))));
+    assert_eq!(direct_asks(&app.tick_at(crate::clock::Instant::now())), [(3, true)], "a re-mint, at once");
+    // The parent asking is another matter: its sign-in is its own.
+    app.apply_event(Event::NeedsLogin { server: ATTIC.into() });
+    assert_eq!((app.connect.stage, app.connect.server.as_str()), (ConnectStage::Direct, ATTIC));
+}
+
+/// The parent declined direct access while the Connect was out, so the
+/// tunnel is off the App's list before the peer's answer lands. Looked for
+/// there alone, the address was anybody's, and the form opened at it.
+#[test]
+fn a_peers_tunnel_already_let_go_still_opens_no_form() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(declined());
+    assert!(!app.tunnels.contains_key(&nas()));
+    let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
+    assert_eq!(connects(&effects), through_attic());
+    no_form(&app);
+
+    // The same of a session seated on it: the move to the proxies is out
+    // when a second read's 401 lands.
+    let mut app = on_nas_directly();
+    app.apply_event(Event::Unauthorized);
+    let effects = app.apply_event(declined());
+    assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Retarget { peer: Some(3), .. }))), "{effects:?}");
+    app.apply_event(Event::Unauthorized);
+    assert!(app.connected, "the session stands");
+    no_form(&app);
+}
+
+/// The session went to another server while the peer's Connect was out. Its
+/// 401 filed the peer's identity under that server and put the form at the
+/// peer's tunnel, over a Connect that was well on its way.
+#[test]
+fn a_peers_tunnel_asking_after_the_session_left_changes_nothing() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(Session { server: ATTIC.into(), server_id: ATTIC.into(), token: Some("at".into()), ..Default::default() }, None);
+    app.message = None;
+    let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(app.session.server_id, ATTIC);
+    assert!(app.connecting && app.message.is_none(), "{:?}", app.message);
+    no_form(&app);
+    assert!(app.direct[&nas()].refused.is_some(), "the peer did refuse it");
+}
+
+/// A new ticket came while the Connect with the old one was out: the 401 is
+/// the old one's. Refused along with it, a good ticket would sit unused
+/// until the parent had minted yet another.
+#[test]
+fn a_ticket_newer_than_the_connect_is_not_refused_with_it() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(granted("T2"));
+    let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
+    assert_eq!(app.direct[&nas()].refused, None);
+    assert_eq!(connects(&effects), [(NAS_BRIDGE.to_string(), None, Some("guest-T2".to_string()))], "asked with the new one");
+    // And refused in its turn, it is the parent's.
+    let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
+    assert_eq!(connects(&effects), through_attic());
+    no_form(&app);
+}
+
 #[test]
 fn a_401_on_a_direct_row_renews_the_ticket_and_plays_the_row_again_or_through_the_proxy() {
     let _en = english();
