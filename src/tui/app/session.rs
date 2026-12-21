@@ -9,7 +9,7 @@
 use crate::discovery::DiscoveredServer;
 use rust_i18n::t;
 
-use super::{Action, App, Effect, Tab};
+use super::{ASKING_ROOMS, Action, App, Effect, RENEWALS_IN_A_ROW, RoomAsks, SearchNode, Tab};
 use crate::tui::worker::{ApiCmd, AudioCmd, Event};
 
 /// Which server this session is talking to, as one value.
@@ -220,38 +220,203 @@ impl App {
 
     /// The peer's wall answered 401 to `guest`: its ticket is refused, and
     /// the next tick asks the parent for another. Nothing where the ticket
-    /// in hand is a newer one, which nobody refused.
+    /// in hand is a newer one, which nobody refused. One 401 comes for each
+    /// read that was out: with the ask for this very refusal out already, no
+    /// second one follows it.
     fn refuse_ticket(&mut self, pid: &str, guest: &str) {
         if let Some(state) = self.direct.get_mut(pid)
             && let Some(ticket) = state.ticket.as_ref().filter(|t| t.guest_token == guest)
         {
+            let known = state.asking && state.refused.as_ref() == Some(&ticket.ticket);
             state.refused = Some(ticket.ticket.clone());
-            state.last_ask = None;
+            if !known {
+                state.last_ask = None;
+            }
         }
+    }
+
+    /// Whether `tab`'s room waits for an answer: a search out waits in the
+    /// Search tab, whatever its pane says.
+    pub(super) fn room_waits(&self, tab: Tab) -> bool {
+        match tab {
+            Tab::Files => self.files.loading,
+            Tab::Library => self.library.loading,
+            Tab::Search => self.search.loading || self.search_out,
+            _ => false,
+        }
+    }
+
+    /// The rooms that wait for an answer to a token the session has left.
+    fn rooms_behind_the_move(&self) -> [bool; 3] {
+        std::array::from_fn(|room| {
+            self.connected
+                && self.room_waits(ASKING_ROOMS[room])
+                && self.room_asks.tokens[room] != self.session.token
+        })
+    }
+
+    /// Whether a 401 that comes now is a guest token's, which is renewed
+    /// through the parent and is no sign-in's (contract clause 27): the
+    /// session reads over the peer's own tunnel, or it has moved, and a room
+    /// still waits for an answer to the token from before.
+    pub(crate) fn guest_refused(&self) -> bool {
+        self.session.peer.is_some()
+            && (self.session_on_peer_bridge() || self.rooms_behind_the_move().contains(&true))
+    }
+
+    /// A guest token was refused: what the rooms wait for is asked again
+    /// once the session has a better one (contract clause 27). A 401 names no
+    /// ask, so where a room still waits on a token the session has left, it
+    /// is that room's, and the room is asked again at once.
+    fn guest_lapsed(&mut self) -> Vec<Effect> {
+        let behind = self.rooms_behind_the_move();
+        if behind.contains(&true) {
+            for room in 0..behind.len() {
+                self.room_asks.lapsed[room] |= behind[room];
+            }
+            return if self.moves_out > 0 { Vec::new() } else { self.ask_lapsed_rooms() };
+        }
+        self.room_asks.lapsed = ASKING_ROOMS.map(|tab| self.room_waits(tab));
+        let pid = self.session.server_id.clone();
+        if let Some(guest) = self.session.token.clone() {
+            self.refuse_ticket(&pid, &guest);
+        }
+        let what = self.server_name_of(&pid);
+        if self.room_asks.renewals >= RENEWALS_IN_A_ROW {
+            self.room_asks.renewals = 0;
+            if self.end_lapsed_waits(&t!("conn.not_renewed", server = what)) {
+                return Vec::new();
+            }
+        }
+        self.info(t!("conn.renewing", server = what));
+        if self.moves_out > 0 {
+            return Vec::new();
+        }
+        let Some((parent, _)) = self.session.peer.clone() else { return Vec::new() };
+        // The next tick asks for the ticket. With a good one in hand, its
+        // move failed: again. With none to be had, the parent's proxies.
+        let effect = if self.direct_ready(&pid, &parent) {
+            self.retarget_to_direct(&pid).or_else(|| self.retarget_to_proxy())
+        } else if self.ticket_due(&pid, &parent, std::time::SystemTime::now()) {
+            None
+        } else {
+            self.retarget_to_proxy()
+        };
+        effect.into_iter().collect()
+    }
+
+    /// The session has moved: what waited through the renewal is asked again,
+    /// and the line that said it was being renewed goes.
+    pub(super) fn access_renewed(&mut self) -> Vec<Effect> {
+        let renewing = t!("conn.renewing", server = self.server_name_of(&self.session.server_id));
+        if self.message.as_ref().is_some_and(|message| message.text == renewing) {
+            self.message = None;
+        }
+        let effects = self.ask_lapsed_rooms();
+        if !effects.is_empty() {
+            self.room_asks.renewals += 1;
+        }
+        effects
+    }
+
+    /// Each room that waits through a renewal asked for what it waits for,
+    /// once: where it is now, which is where the first ask was for.
+    fn ask_lapsed_rooms(&mut self) -> Vec<Effect> {
+        let lapsed = std::mem::take(&mut self.room_asks.lapsed);
+        ASKING_ROOMS
+            .into_iter()
+            .zip(lapsed)
+            .filter(|(tab, lapsed)| *lapsed && self.room_waits(*tab))
+            .filter_map(|(tab, _)| match tab {
+                Tab::Files => {
+                    let path = if self.opening { self.opening_path() } else { self.path.clone() };
+                    Some(Effect::Api(ApiCmd::Browse(path)))
+                }
+                Tab::Search if self.search_out => {
+                    let query = self.searched()?.to_string();
+                    Some(Effect::Api(ApiCmd::Search { query, generation: self.session_gen }))
+                }
+                Tab::Search => match self.search_node() {
+                    SearchNode::Library(node) => Some(self.ask_library(node.clone(), Tab::Search)),
+                    _ => None,
+                },
+                _ => Some(self.ask_library(self.library_node().clone(), Tab::Library)),
+            })
+            .collect()
+    }
+
+    /// Whether anything still out may renew the session's access: the
+    /// parent's answer, a move, or a tunnel on its way up.
+    pub(super) fn renewal_coming(&self) -> bool {
+        let Some((parent, _)) = &self.session.peer else { return false };
+        let pid = &self.session.server_id;
+        self.moves_out > 0
+            || self.direct.get(pid).is_some_and(|state| state.asking)
+            || [pid, parent].into_iter().any(|id| matches!(self.tunnels.get(id), Some(super::TunnelState::Dialling)))
+    }
+
+    /// No renewal: the rooms that waited for one end as they do when their
+    /// ask fails, and `why` is said. False where none waited.
+    pub(super) fn end_lapsed_waits(&mut self, why: &str) -> bool {
+        let lapsed = std::mem::take(&mut self.room_asks.lapsed);
+        let mut ended = false;
+        for (tab, lapsed) in ASKING_ROOMS.into_iter().zip(lapsed) {
+            if !lapsed || !self.room_waits(tab) {
+                continue;
+            }
+            ended = true;
+            self.pane_for_mut(tab).loading = false;
+            match tab {
+                Tab::Files => self.undo_browse(),
+                Tab::Search => self.search_out = false,
+                _ => self.put_back_moods(),
+            }
+        }
+        if ended {
+            self.error(why);
+        }
+        ended
+    }
+
+    /// Rooms that wait for a renewal nothing out will bring do not wait for
+    /// ever: the parent cannot be asked, or its answer led to no move.
+    pub(super) fn end_waits_for_no_renewal(&mut self) {
+        if self.room_asks.lapsed == [false; 3] || self.renewal_coming() {
+            return;
+        }
+        let Some((parent, _)) = self.session.peer.clone() else { return };
+        let why = match self.tunnels.get(&parent) {
+            Some(super::TunnelState::Down { why, .. }) => format!("{}: {why}", self.server_name_of(&parent)),
+            _ => t!("conn.not_renewed", server = self.server_name_of(&self.session.server_id)).to_string(),
+        };
+        self.end_lapsed_waits(&why);
     }
 
     /// The session moving onto the browsed peer's own tunnel: the same
     /// identity, a new address and token, nothing else (clause 27).
-    fn retarget_to_direct(&self, pid: &str) -> Option<Effect> {
+    fn retarget_to_direct(&mut self, pid: &str) -> Option<Effect> {
         let Some(super::TunnelState::Up { local_url, local_token, .. }) = self.tunnels.get(pid) else {
             return None;
         };
         let guest = self.direct_ticket(pid)?.guest_token.clone();
-        Some(Effect::Api(ApiCmd::Retarget {
+        let effect = Effect::Api(ApiCmd::Retarget {
             identity: pid.to_string(),
             server: local_url.clone(),
             token: Some(guest),
             self_signed: false,
             peer: None,
             local_token: Some(local_token.clone()),
-        }))
+        });
+        self.moves_out += 1;
+        Some(effect)
     }
 
     /// The session moving back onto the parent's proxies, however the
     /// parent is reached.
-    fn retarget_to_proxy(&self) -> Option<Effect> {
+    fn retarget_to_proxy(&mut self) -> Option<Effect> {
         let (parent, id) = self.session.peer.clone()?;
         let reach = self.reach(&super::Origin { server: parent, peer: None }).ok()?;
+        self.moves_out += 1;
         Some(Effect::Api(ApiCmd::Retarget {
             identity: self.session.server_id.clone(),
             server: reach.base,
@@ -440,6 +605,8 @@ impl App {
         self.search_stack = super::nav::Drill::new(super::SearchNode::Root);
         self.files.set(Vec::new());
         self.files.loading = true;
+        // What the rooms waited for through a lapse was the old server's.
+        self.room_asks = RoomAsks::default();
         // The album wall was the old server's too, and so were the
         // Artists and Genres lists.
         self.albums = None;
@@ -714,6 +881,9 @@ impl App {
                 self.connected = true;
                 self.connecting = false;
                 self.connect.submitting = false;
+                // It browses by itself, and a shell opens its rooms anew:
+                // nothing waits for a renewal any more.
+                self.room_asks = RoomAsks::default();
                 self.session.server = server;
                 // A peer session is filed under the peer's own identity; the
                 // worker answered with the parent's.
@@ -887,15 +1057,8 @@ impl App {
                 // A direct peer's wall stopped honouring the guest token:
                 // renew it through the parent rather than asking anyone to
                 // sign in (contract clause 27).
-                if self.session_on_peer_bridge() {
-                    let pid = self.session.server_id.clone();
-                    let what = self.server_name_of(&pid);
-                    if let Some(state) = self.direct.get_mut(&pid) {
-                        state.refused = state.ticket.as_ref().map(|t| t.ticket.clone());
-                        state.last_ask = None;
-                    }
-                    self.info(t!("conn.renewing", server = what));
-                    return Vec::new();
+                if self.guest_refused() {
+                    return self.guest_lapsed();
                 }
                 // An established session went bad. Offer the login form for
                 // the server we were already using rather than dumping the
@@ -1088,9 +1251,16 @@ impl App {
                 if !changed {
                     // The same ticket again — the parent's cache was not due
                     // for a re-mint. A refused one stays refused, and the gap
-                    // applies before the next ask.
+                    // applies before the next ask: the rooms that waited for
+                    // a new one are done, unless this was asked for before
+                    // the refusal, which the next tick asks about.
                     if state.refused.is_some() {
                         state.last_failure = Some(now);
+                        let answered = state.last_ask.is_some();
+                        if browsed && answered && !self.renewal_coming() {
+                            let why = t!("conn.not_renewed", server = self.server_name_of(&pid));
+                            self.end_lapsed_waits(&why);
+                        }
                     }
                     return effects;
                 }
@@ -1154,6 +1324,11 @@ impl App {
                 let state = self.direct.entry(pid.clone()).or_default();
                 state.asking = false;
                 state.last_failure = Some(now);
+                // As above: an ask from before the refusal does not settle it.
+                let answered = state.last_ask.is_some();
+                if browsed && answered && !self.renewal_coming() {
+                    self.end_lapsed_waits(&format!("{}: {why}", self.server_name_of(&pid)));
+                }
                 if let Some(wait) = self.tunnel_wait.as_ref().filter(|w| w.id == pid) {
                     let index = wait.index;
                     self.tunnel_wait = None;

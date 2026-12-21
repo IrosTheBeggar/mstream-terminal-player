@@ -90,6 +90,7 @@ conn:
   expired: "会话已过期 — 请重新登录"
   parked: "正在连接 %{server}…"
   renewing: "正在更新对 %{server} 的访问…"
+  not_renewed: "无法更新对 %{server} 的访问。"
   lost: "连接已断开 — 已暂停。恢复在线后继续。"
   back_online: "已恢复在线 — 继续播放"
 

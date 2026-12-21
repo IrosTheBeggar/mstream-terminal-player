@@ -90,6 +90,7 @@ conn:
   expired: "sessione scaduta — accedi di nuovo"
   parked: "Connessione a %{server}…"
   renewing: "Rinnovo dell'accesso a %{server}…"
+  not_renewed: "Impossibile rinnovare l'accesso a %{server}."
   lost: "Connessione persa — in pausa. Riprende quando torni online."
   back_online: "di nuovo online — riprendo"
 

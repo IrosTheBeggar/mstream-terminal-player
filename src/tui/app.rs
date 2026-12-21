@@ -1191,6 +1191,29 @@ pub struct DirectState {
     pub refused: Option<String>,
 }
 
+/// The rooms whose answers are the browsed server's: what one waits for when
+/// a guest ticket lapses is asked again (contract clause 27).
+const ASKING_ROOMS: [Tab; 3] = [Tab::Files, Tab::Library, Tab::Search];
+
+/// How often in a row the rooms are asked again after a renewal, with nothing
+/// answered between: a peer that takes each new ticket for the session's move
+/// and refuses it for the read would have its parent mint for ever.
+const RENEWALS_IN_A_ROW: u8 = 2;
+
+/// What is known of the rooms' asks when a 401 comes, which names none of
+/// them. By [`ASKING_ROOMS`]' order.
+#[derive(Debug, Clone, Default)]
+struct RoomAsks {
+    /// The token the session had as each room last asked: a 401 to one it
+    /// has left since is that ask's, and says nothing of the token it has.
+    tokens: [Option<String>; 3],
+    /// The rooms that wait through a renewal, to be asked again once the
+    /// session has moved. One counts only while its room still waits.
+    lapsed: [bool; 3],
+    /// Renewals the rooms were asked again after, with no answer since.
+    renewals: u8,
+}
+
 /// Whether a ticket is past the point of asking for the next one: expired,
 /// or more than [`DIRECT_REFRESH_AT`] of its life gone. A ticket with no
 /// readable times is never stale on its own — a refusal renews it.
@@ -2079,6 +2102,11 @@ pub struct App {
     /// The guest token the last Connect over a peer's own tunnel carried,
     /// and the peer: whose refusal that Connect's `NeedsLogin` is.
     direct_guest: Option<(String, String)>,
+    /// The rooms' asks, for a guest ticket that lapses under them.
+    room_asks: RoomAsks,
+    /// Moves of a session's transport still out: the worker answers each with
+    /// a `Retargeted` or a `RetargetFailed`.
+    moves_out: u32,
     /// Booted with `--bundled-server`: the installer's own server, which the
     /// servers room never offers to remove (contract clauses 50–58).
     pub bundled_server: Option<String>,
@@ -2539,6 +2567,8 @@ impl App {
             direct_offered: Default::default(),
             peer_bridges: Default::default(),
             direct_guest: None,
+            room_asks: RoomAsks::default(),
+            moves_out: 0,
             bundled_server: None,
             resume_queue: true,
             resume_spot: None,
@@ -2948,6 +2978,11 @@ impl App {
                 _ => continue,
             };
             self.pane_for_mut(tab).loading = true;
+            // What the room waited for before is behind it.
+            if let Some(room) = ASKING_ROOMS.iter().position(|asking| *asking == tab) {
+                self.room_asks.lapsed[room] = false;
+                self.room_asks.tokens[room] = self.session.token.clone();
+            }
         }
     }
 
@@ -3013,6 +3048,22 @@ impl App {
     /// nothing would otherwise stop the spinner. A stuck spinner is a worse
     /// lie than an empty list.
     fn clear_pending(&mut self) {
+        self.clear_session_waits();
+        self.clear_keep_waits();
+    }
+
+    /// The same for a guest's 401: the rooms wait on for the renewal, and
+    /// Keep a copy asks the parent, of whom it says nothing.
+    fn clear_pending_but_rooms(&mut self) {
+        let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
+        self.clear_session_waits();
+        for (tab, waits) in ASKING_ROOMS.into_iter().zip(waits) {
+            self.pane_for_mut(tab).loading = waits;
+        }
+    }
+
+    /// Every wait on the browsed server put out.
+    fn clear_session_waits(&mut self) {
         for tab in Tab::ALL {
             self.pane_for_mut(tab).loading = false;
         }
@@ -3036,7 +3087,6 @@ impl App {
         // The Discover room's probe and its parts, for the same reason —
         // and its plug-ins' asks.
         self.clear_taste_waits();
-        self.clear_keep_waits();
         // The Peer recs room's asking flags only: a door ask with no
         // session answers here, never on its own event.
         self.clear_peer_recs_waits();
@@ -5470,6 +5520,9 @@ impl App {
     pub fn tick_at(&mut self, now: crate::clock::Instant) -> Vec<Effect> {
         let mut effects = self.reconcile_direct(now);
         effects.extend(self.reconcile_tunnels(now));
+        // Behind the two that ask for a renewal: what neither did is not
+        // coming.
+        self.end_waits_for_no_renewal();
         effects.extend(self.probe_stall(now));
         effects.extend(self.stats_flush_due(now));
         // The Discover room's copies, polled while one is live and shown
@@ -6497,14 +6550,38 @@ impl App {
 
     // ── Worker events ───────────────────────────────────────────────────────
 
-    pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
-        // A 401 names no ask, so a search out may be the one it answers: it
-        // is over, or it would be waited for with nothing to come.
-        if matches!(event, Event::Unauthorized) {
-            self.search_out = false;
+    /// A browse that failed will never repaint the pane, so its navigation
+    /// must not stand: the path goes back and takes the phantom column with
+    /// it (see `browse_undo`).
+    ///
+    /// The rows come back too, off that same column — the way in emptied
+    /// the pane so the wait could show a spinner, and without this a failed
+    /// browse would leave the user staring at "(empty directory)" for a
+    /// folder that is not empty and is not even the one they are standing
+    /// in. The spinner is already out: whoever ends a wait does that first.
+    fn undo_browse(&mut self) {
+        if let Some((path, pushed)) = self.browse_undo.take() {
+            self.path = path;
+            if pushed && let Some(step) = self.files.trail.pop() {
+                self.files.entries = step.entries;
+                self.files.state.select(Some(step.chosen));
+            }
         }
-        if matches!(event, Event::Error(_) | Event::Unauthorized) {
-            self.clear_pending();
+    }
+
+    pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
+        match &event {
+            // A guest's is renewed, and what waits is asked again.
+            Event::Unauthorized if self.guest_refused() => self.clear_pending_but_rooms(),
+            // A 401 names no ask, so a search out may be the one it answers:
+            // it is over, or it would be waited for with nothing to come.
+            Event::Unauthorized => {
+                self.search_out = false;
+                self.clear_pending();
+            }
+            Event::Error(_) => self.clear_pending(),
+            Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. } => self.room_asks.renewals = 0,
+            _ => {}
         }
         // The queue moving on by itself: what it plays or stops is the App's
         // own advance, which leaves a preview press alone (`note_pending`):
@@ -7110,22 +7187,28 @@ impl App {
             Event::Reachable { server, reachable } => self.probe_answered(&server, reachable),
             Event::DirectAccess { parent, id, answer } => self.consume_direct(&parent, id, answer),
             Event::Retargeted { identity, server, token } => {
+                self.moves_out = self.moves_out.saturating_sub(1);
+                self.path_came_up();
                 // Not while a Connect is out: the move was asked before the
                 // session was left and taken up again, and the Connect says
                 // where it goes now.
                 if self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
+                    return self.access_renewed();
                 }
-                self.path_came_up();
                 Vec::new()
             }
             Event::RetargetFailed { identity, why } => {
+                self.moves_out = self.moves_out.saturating_sub(1);
                 // The session keeps the transport it had; say why the move
                 // did not happen.
                 if crate::config::same_server(&identity, &self.session.server_id) {
                     let what = self.server_name_of(&identity);
-                    self.info(format!("{what}: {why} — staying on the current path"));
+                    let says = format!("{what}: {why} — staying on the current path");
+                    if self.renewal_coming() || !self.end_lapsed_waits(&says) {
+                        self.info(says);
+                    }
                 }
                 Vec::new()
             }
@@ -7144,24 +7227,7 @@ impl App {
             Event::Error(e) => {
                 self.connecting = false;
                 self.connect.submitting = false;
-                // The browse this error answers will never repaint the pane,
-                // so its navigation must not stand: put the path back and
-                // take the phantom column with it (see `browse_undo`).
-                //
-                // The rows come back too, off that same column — the way in
-                // emptied the pane so the wait could show a spinner, and
-                // without this a failed browse would leave the user staring
-                // at "(empty directory)" for a folder that is not empty and
-                // is not even the one they are standing in.
-                if let Some((path, pushed)) = self.browse_undo.take() {
-                    self.path = path;
-                    // The spinner is already out: `clear_pending` runs ahead
-                    // of every error, for exactly this reason.
-                    if pushed && let Some(step) = self.files.trail.pop() {
-                        self.files.entries = step.entries;
-                        self.files.state.select(Some(step.chosen));
-                    }
-                }
+                self.undo_browse();
                 // A mood re-ask this error answers will never land: the
                 // node goes back to the rows' own filter, so the strip names
                 // what they carry and Done asks again.

@@ -2283,6 +2283,7 @@ fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in()
 
     app.apply_event(Event::Unauthorized);
     assert!(app.connected, "no sign-in form for a guest token");
+    assert!(app.files.loading, "the browser's first folder is still waited for");
     assert_eq!(app.direct.get(&nas()).and_then(|s| s.refused.clone()), Some("mstrfedg1:T1".into()));
     let now = crate::clock::Instant::now();
     assert_eq!(direct_asks(&app.tick_at(now)), vec![(3, true)]);
@@ -2487,6 +2488,592 @@ fn a_ticket_newer_than_the_connect_is_not_refused_with_it() {
     let effects = app.apply_event(Event::NeedsLogin { server: NAS_BRIDGE.into() });
     assert_eq!(connects(&effects), through_attic());
     no_form(&app);
+}
+
+/// Seated on the peer's own tunnel, Files' opening folder answered.
+fn reading_nas_directly() -> App {
+    let mut app = on_nas_directly();
+    app.apply_event(Event::Listing(Box::new(listing("music", &["Air", "Cassini"], &[]))));
+    assert!(!app.files.loading);
+    app.message = None;
+    app
+}
+
+/// What the rooms ask among `effects`.
+fn rooms_asked(effects: &[Effect]) -> Vec<ApiCmd> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(cmd @ (ApiCmd::Browse(_) | ApiCmd::Library { .. } | ApiCmd::Search { .. })) => Some(cmd.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The addresses and tokens the session is moved to among `effects`.
+fn moves(effects: &[Effect]) -> Vec<(String, Option<String>)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Retarget { server, token, .. }) => Some((server.clone(), token.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The session's move answered: it reads over the peer's tunnel as `guest`.
+fn moved(guest: &str) -> Event {
+    Event::Retargeted { identity: nas(), server: format!("{NAS_BRIDGE}/"), token: Some(guest.into()) }
+}
+
+/// The session's move back to the parent's proxies, answered.
+fn moved_to_attic() -> Event {
+    Event::Retargeted { identity: nas(), server: ATTIC.into(), token: Some("at".into()) }
+}
+
+fn ticks(app: &mut App) -> Vec<Effect> {
+    app.tick_at(crate::clock::Instant::now())
+}
+
+/// One press whose answer a room waits for, and how that answer fails.
+struct Wait {
+    what: &'static str,
+    press: fn(&mut App) -> Vec<Effect>,
+    fails: fn(&App) -> Event,
+}
+
+fn any_error(_: &App) -> Event {
+    Event::Error("no answer".into())
+}
+
+fn open_a_folder(app: &mut App) -> Vec<Effect> {
+    app.tab = Tab::Files;
+    app.focus = Focus::Browser;
+    app.files.state.select(Some(app.files.entries.iter().position(|e| e.label() == "Air").unwrap()));
+    app.handle_action(Action::Activate)
+}
+
+fn open_the_albums(app: &mut App) -> Vec<Effect> {
+    let effects = app.open_library_node(LibraryNode::Albums(crate::api::types::MoodFilter::NONE), true);
+    app.note_pending(&effects);
+    effects
+}
+
+/// The list answers, and its album is opened.
+fn open_an_album(app: &mut App) -> Vec<Effect> {
+    open_the_albums(app);
+    app.apply_event(Event::Library {
+        generation: app.session_gen(),
+        node: LibraryNode::Albums(crate::api::types::MoodFilter::NONE),
+        dest: Tab::Library,
+        data: LibraryData::Albums(vec![crate::api::types::Album { name: Some("Lumen".into()), ..Default::default() }]),
+    });
+    app.focus = Focus::Browser;
+    app.library.state.select(Some(1));
+    app.handle_action(Action::Activate)
+}
+
+fn search_moon(app: &mut App) -> Vec<Effect> {
+    searched(app, "moon")
+}
+
+/// The search answers, and its artist is opened out of the class.
+fn open_a_found_artist(app: &mut App) -> Vec<Effect> {
+    searched(app, "moon");
+    land_search(app, "moon", &["Moonstruck"]);
+    app.handle_action(Action::Activate);
+    app.handle_action(Action::Activate)
+}
+
+const WAITS: [Wait; 5] = [
+    Wait { what: "a folder", press: open_a_folder, fails: any_error },
+    Wait { what: "a list", press: open_the_albums, fails: any_error },
+    Wait { what: "an album", press: open_an_album, fails: any_error },
+    Wait {
+        what: "a search",
+        press: search_moon,
+        fails: |app| Event::SearchFailed { query: "moon".into(), generation: app.session_gen(), why: "no answer".into() },
+    },
+    Wait { what: "a found artist", press: open_a_found_artist, fails: any_error },
+];
+
+/// Where the three rooms stand: the place, the ways out, the rows, the
+/// waits, and how the search is.
+fn rooms(app: &App) -> String {
+    let pane = |pane: &Pane| {
+        let rows: Vec<&str> = pane.entries.iter().map(Entry::label).collect();
+        format!("{rows:?} out {} waits {}", pane.trail.len(), pane.loading)
+    };
+    format!(
+        "{} {}\n{:?} {}\n{:?} {:?} {}",
+        app.path,
+        pane(&app.files),
+        app.library_node(),
+        pane(&app.library),
+        app.search_phase(),
+        app.search_node(),
+        pane(&app.search)
+    )
+}
+
+/// A guest ticket that ran out while a room waited emptied the room: the 401
+/// put its wait out, so it said "(nothing here)", "Nothing here yet" or
+/// "Could not finish the search", and the renewal that came a moment later
+/// asked nothing. The room waits on, and is asked again once.
+#[test]
+fn a_room_waiting_when_the_guest_ticket_lapses_is_asked_again_once_renewed() {
+    let _en = english();
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        let asked = rooms_asked(&press(&mut app));
+        assert_eq!(asked.len(), 1, "{what}: {asked:?}");
+        let waiting = rooms(&app);
+
+        assert!(rooms_asked(&app.apply_event(Event::Unauthorized)).is_empty(), "{what}");
+        assert_eq!(rooms(&app), waiting, "{what}: it waits as it did");
+        assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some("Renewing access to Nas…"), "{what}");
+        assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)], "{what}");
+        assert!(ticks(&mut app).is_empty(), "{what}: the parent is asked once");
+        let effects = app.apply_event(granted("T2"));
+        assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))], "{what}");
+        assert!(rooms_asked(&effects).is_empty(), "{what}: not of the client that was refused");
+        assert_eq!(rooms(&app), waiting, "{what}");
+
+        assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), asked, "{what}: asked again");
+        assert_eq!(rooms(&app), waiting, "{what}");
+        assert!(app.message.is_none(), "{what}: renewed, and no longer said to be renewing: {:?}", app.message);
+        assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "{what}: once");
+        assert!(ticks(&mut app).is_empty(), "{what}");
+    }
+}
+
+/// The re-ask fails as the ask it repeats would have: a drill's way in is
+/// still undone, or it stood over an empty folder.
+#[test]
+fn a_room_asked_again_that_fails_ends_as_its_first_ask_would() {
+    for Wait { what, press, fails } in WAITS {
+        let mut plain = reading_nas_directly();
+        press(&mut plain);
+        let end = fails(&plain);
+        plain.apply_event(end);
+
+        let mut app = reading_nas_directly();
+        press(&mut app);
+        app.apply_event(Event::Unauthorized);
+        ticks(&mut app);
+        app.apply_event(granted("T2"));
+        app.apply_event(moved("guest-T2"));
+        let end = fails(&app);
+        app.apply_event(end);
+        assert_eq!(rooms(&app), rooms(&plain), "{what}");
+    }
+}
+
+/// The folder the browser opens at, whose answer says where it is: asked
+/// again as the opening it still is, or its answer would be taken for one of
+/// a folder left.
+#[test]
+fn a_lapse_as_the_browser_opens_asks_for_the_opening_folder_again() {
+    let mut app = on_nas_directly();
+    assert!(app.files.loading);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), [ApiCmd::Browse("music".into())]);
+    app.apply_event(Event::Listing(Box::new(listing("music/library", &["Air"], &[]))));
+    assert_eq!((app.path.as_str(), app.files.loading), ("music/library", false));
+}
+
+/// Three rooms waiting, and the 401 that comes for each: the parent is asked
+/// for one ticket, and each room asked again once.
+#[test]
+fn rooms_waiting_together_are_each_asked_again_and_the_parent_once() {
+    let mut app = reading_nas_directly();
+    let mut asked = rooms_asked(&open_a_folder(&mut app));
+    asked.extend(rooms_asked(&open_the_albums(&mut app)));
+    asked.extend(rooms_asked(&search_moon(&mut app)));
+    app.apply_event(Event::Unauthorized);
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    app.apply_event(Event::Unauthorized);
+    app.apply_event(Event::Unauthorized);
+    assert!(direct_asks(&ticks(&mut app)).is_empty(), "one ask is out for the ticket already");
+    app.apply_event(granted("T2"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), asked);
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+
+    // The one ask fails: that is the answer to all three, and none of the
+    // later 401s has the parent asked again for it.
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    open_the_albums(&mut app);
+    search_moon(&mut app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    app.apply_event(Event::Unauthorized);
+    app.apply_event(Event::Unauthorized);
+    let answer = crate::api::types::DirectAnswer::Failed("502 Bad Gateway".into());
+    app.apply_event(Event::DirectAccess { parent: ATTIC.into(), id: 3, answer });
+    assert!(!app.files.loading && !app.library.loading && !app.search.loading);
+    assert_eq!(app.search_phase(), SearchPhase::Failed);
+    assert!(direct_asks(&ticks(&mut app)).is_empty(), "the gap holds");
+}
+
+/// Nothing waited: the ticket is renewed, and no room is asked for what it
+/// already shows.
+#[test]
+fn a_lapse_with_nothing_out_asks_nothing_again() {
+    let mut app = reading_nas_directly();
+    let shown = rooms(&app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+    assert_eq!(rooms(&app), shown);
+}
+
+/// A room answered, left, or asked for something newer meanwhile is not
+/// asked for the old thing: Back out of the folder leaves nothing to ask for,
+/// and a newer press is its own ask.
+#[test]
+fn a_room_gone_on_meanwhile_is_not_asked_for_what_it_left() {
+    // Out of the folder by Back.
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(Event::Unauthorized);
+    app.handle_action(Action::Back);
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+    assert_eq!(app.path, "music");
+
+    // Answered after all: the 401 was another read's.
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(Event::Unauthorized);
+    app.apply_event(Event::Listing(Box::new(listing("music/Air", &[], &["a.mp3"]))));
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+
+    // Newer words, which wait behind the move and are answered after it.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(Event::Unauthorized);
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "the newer ask is out");
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!(app.search_phase(), SearchPhase::Landed);
+}
+
+/// A press while the ticket was being renewed went out with the old one, and
+/// its 401 may land on either side of the move. After it, it was taken for
+/// the new ticket's: a good ticket refused, and the parent, which hands the
+/// same one out for a while, had nothing better to give.
+#[test]
+fn a_newer_ask_refused_on_either_side_of_the_move_is_asked_again_once() {
+    // Before.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    searched(&mut app, "light");
+    app.apply_event(Event::Unauthorized);
+    assert!(ticks(&mut app).is_empty(), "the ticket is being renewed already");
+    app.apply_event(granted("T2"));
+    assert_eq!(app.apply_event(moved("guest-T2")), search_ask(&app, "light"));
+
+    // After.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    searched(&mut app, "light");
+    app.apply_event(granted("T2"));
+    app.apply_event(moved("guest-T2"));
+    assert_eq!(app.apply_event(Event::Unauthorized), search_ask(&app, "light"));
+    assert_eq!(app.direct[&nas()].refused, None, "the new ticket is good");
+    assert!(ticks(&mut app).is_empty());
+    assert_eq!(app.search_phase(), SearchPhase::Out);
+
+    // After a move to the parent's proxies, where a 401 asks for a sign-in.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    searched(&mut app, "light");
+    app.apply_event(declined());
+    app.apply_event(moved_to_attic());
+    assert_eq!(app.apply_event(Event::Unauthorized), search_ask(&app, "light"));
+    assert!(app.connected && app.session.token.is_some(), "attic refused nobody");
+    no_form(&app);
+    // The next is of the ask that went to attic: its own sign-in.
+    app.apply_event(Event::Unauthorized);
+    assert_eq!((app.connected, app.connect.server.as_str()), (false, ATTIC));
+}
+
+/// The new ticket refused in its turn, with the room still waiting.
+#[test]
+fn a_ticket_renewed_twice_asks_the_room_again_each_time() {
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        let asked = rooms_asked(&press(&mut app));
+        for next in ["T2", "T3"] {
+            app.apply_event(Event::Unauthorized);
+            assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)], "{what}: {next}");
+            app.apply_event(granted(next));
+            assert_eq!(rooms_asked(&app.apply_event(moved(&format!("guest-{next}")))), asked, "{what}: {next}");
+        }
+    }
+}
+
+/// A peer that takes every new ticket for the move and refuses it for the
+/// read would have its parent mint for as long as the room stood there.
+#[test]
+fn a_room_refused_with_every_new_ticket_is_not_asked_for_ever() {
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    let mut asks = 0;
+    for n in 2..12 {
+        app.apply_event(Event::Unauthorized);
+        ticks(&mut app);
+        app.apply_event(granted(&format!("T{n}")));
+        asks += rooms_asked(&app.apply_event(moved(&format!("guest-T{n}")))).len();
+        if !app.files.loading {
+            break;
+        }
+    }
+    assert_eq!(asks, 2);
+    assert_eq!((app.path.as_str(), app.files.loading), ("music", false), "it ends as a failed browse");
+    assert_eq!(app.message.as_ref().map(|m| m.kind), Some(MessageKind::Error));
+    assert_eq!(rooms_asked(&open_a_folder(&mut app)), [ApiCmd::Browse("music/Air".into())], "a press asks afresh");
+}
+
+/// The parent declines direct access instead of renewing it: its proxies
+/// take the session, and the room is asked again through them.
+#[test]
+fn a_renewal_declined_asks_the_room_again_through_the_parent() {
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        let asked = rooms_asked(&press(&mut app));
+        let waiting = rooms(&app);
+        app.apply_event(Event::Unauthorized);
+        ticks(&mut app);
+        let effects = app.apply_event(declined());
+        assert_eq!(moves(&effects), [(ATTIC.to_string(), Some("at".to_string()))], "{what}");
+        assert_eq!(rooms(&app), waiting, "{what}");
+        assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), asked, "{what}");
+        assert!(!app.session_is_direct() && app.connected, "{what}");
+        assert_eq!(rooms(&app), waiting, "{what}");
+    }
+}
+
+/// A wait for a renewal that does not come would have no end: "searching…"
+/// for as long as the room was open. Whichever way the renewal fails, the
+/// room ends as it does when its ask fails, and the next press asks again.
+#[test]
+fn a_renewal_that_fails_ends_the_wait_as_an_error_does() {
+    let _en = english();
+    let failures: [(&str, fn() -> Vec<Event>, &str); 3] = [
+        (
+            "failed",
+            || {
+                let answer = crate::api::types::DirectAnswer::Failed("502 Bad Gateway".into());
+                vec![Event::DirectAccess { parent: ATTIC.into(), id: 3, answer }]
+            },
+            "Nas: 502 Bad Gateway",
+        ),
+        ("the same ticket", || vec![granted("T1")], "Couldn't renew access to Nas."),
+        (
+            "not moved",
+            || vec![granted("T2"), Event::RetargetFailed { identity: nas(), why: "timed out".into() }],
+            "Nas: timed out — staying on the current path",
+        ),
+    ];
+    for (how, events, says) in failures {
+        for Wait { what, press, fails } in WAITS {
+            let mut plain = reading_nas_directly();
+            press(&mut plain);
+            let end = fails(&plain);
+            plain.apply_event(end);
+
+            let mut app = reading_nas_directly();
+            let asked = rooms_asked(&press(&mut app));
+            app.apply_event(Event::Unauthorized);
+            ticks(&mut app);
+            for event in events() {
+                app.apply_event(event);
+            }
+            assert_eq!(rooms(&app), rooms(&plain), "{what}, {how}");
+            let note = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+            assert_eq!(note, Some((says, MessageKind::Error)), "{what}, {how}");
+            assert!(app.connected, "{what}, {how}");
+
+            // The next press asks, and is renewed like the first.
+            assert_eq!(rooms_asked(&press(&mut app)), asked, "{what}, {how}");
+            app.apply_event(Event::Unauthorized);
+            let effects = ticks(&mut app);
+            if how == "not moved" {
+                assert!(direct_asks(&effects).is_empty(), "{what}: T2 is good, and in hand");
+            } else {
+                assert_eq!(direct_asks(&effects), [(3, true)], "{what}, {how}");
+                app.apply_event(granted("T3"));
+            }
+            assert_eq!(rooms_asked(&app.apply_event(moved("guest-T3"))), asked, "{what}, {how}");
+        }
+    }
+}
+
+/// A move that failed left the session on the ticket it had, and that
+/// ticket's next 401 found a newer one in hand, which nobody had refused and
+/// nothing moved the session onto.
+#[test]
+fn a_401_after_a_failed_move_moves_the_session_again() {
+    let mut app = reading_nas_directly();
+    app.apply_event(granted("T2"));
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "timed out".into() });
+    open_a_folder(&mut app);
+    let effects = app.apply_event(Event::Unauthorized);
+    assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))]);
+    assert_eq!(app.direct[&nas()].refused, None);
+    assert!(moves(&app.apply_event(Event::Unauthorized)).is_empty(), "the move is out");
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), [ApiCmd::Browse("music/Air".into())]);
+}
+
+/// The 401 of a read still on the old ticket, with the new one in hand and
+/// the move out: the new one was marked refused, and another asked for.
+#[test]
+fn a_401_refuses_the_ticket_the_session_reads_with_and_no_newer_one() {
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(granted("T2"));
+    let effects = app.apply_event(Event::Unauthorized);
+    assert!(moves(&effects).is_empty(), "the move is out already: {effects:?}");
+    assert_eq!(app.direct[&nas()].refused, None);
+    assert!(direct_asks(&ticks(&mut app)).is_empty());
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), [ApiCmd::Browse("music/Air".into())]);
+}
+
+/// An ask for the next ticket was out already, the old one near its end,
+/// when the 401 came. The parent may answer that ask with the same ticket,
+/// which says nothing of the refusal: it is asked again, for a new one,
+/// before the room gives up.
+#[test]
+fn an_ask_from_before_the_refusal_does_not_answer_for_it() {
+    let mut app = reading_nas_directly();
+    app.direct.get_mut(&nas()).unwrap().ticket = Some(guest("T1", 80_000, 6_400));
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, false)], "near its end");
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    app.apply_event(Event::Unauthorized);
+    app.apply_event(granted("T1"));
+    assert!(app.files.loading, "it waits on");
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)], "a new one is asked for");
+    app.apply_event(granted("T2"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), asked);
+}
+
+/// Nothing will renew it. The parent offers direct access no longer: its
+/// proxies take the session. Or the parent is a Quick Connect server whose
+/// own tunnel is down, so nobody can be asked: the wait is over.
+#[test]
+fn a_ticket_nothing_will_renew_leaves_no_room_waiting() {
+    let mut app = reading_nas_directly();
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    app.direct_offered.clear();
+    assert_eq!(moves(&app.apply_event(Event::Unauthorized)), [(ATTIC.to_string(), Some("at".to_string()))]);
+    ticks(&mut app);
+    assert!(app.files.loading, "the move is out");
+    assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), asked);
+
+    let mut app = reading_nas_directly();
+    let parent = format!("{}attic", crate::quickconnect::TUNNEL_ID_PREFIX);
+    let pid = crate::config::peer_identity(&parent, 3);
+    let state = app.direct.remove(&nas()).unwrap();
+    app.direct.insert(pid.clone(), state);
+    app.session.server_id = pid;
+    app.session.peer = Some((parent.clone(), 3));
+    app.direct_offered.insert(parent.clone());
+    app.tunnels.insert(parent, TunnelState::Down { rejected: true, why: "the code was turned off".into() });
+    open_a_folder(&mut app);
+    app.apply_event(Event::Unauthorized);
+    ticks(&mut app);
+    assert_eq!((app.path.as_str(), app.files.loading), ("music", false));
+    assert!(app.message.as_ref().unwrap().text.ends_with("the code was turned off"), "{:?}", app.message);
+}
+
+/// The session went elsewhere before the renewal came: what waited was the
+/// peer's, and is asked of nobody. Back at the peer, its Connected browses,
+/// and nothing is asked twice.
+#[test]
+fn a_session_gone_elsewhere_or_connected_anew_asks_nothing_again() {
+    let ping = || Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        press(&mut app);
+        app.apply_event(Event::Unauthorized);
+        ticks(&mut app);
+        let attic = Session { server: ATTIC.into(), server_id: ATTIC.into(), token: Some("at".into()), ..Default::default() };
+        app.adopt_server(attic, None);
+        assert!(moves(&app.apply_event(granted("T2"))).is_empty(), "{what}: not this session's");
+        app.apply_event(Event::Connected {
+            server: ATTIC.into(),
+            id: ATTIC.into(),
+            username: None,
+            token: Some("at".into()),
+            ping: ping(),
+        });
+        assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "{what}");
+        assert_eq!(app.session.server, ATTIC, "{what}");
+
+        app.adopt_server(nas_session(), Some("music".into()));
+        let effects = app.apply_event(Event::Connected {
+            server: NAS_BRIDGE.into(),
+            id: nas(),
+            username: None,
+            token: Some("guest-T2".into()),
+            ping: ping(),
+        });
+        assert_eq!(rooms_asked(&effects), [ApiCmd::Browse("music".into())], "{what}: the Connected's own");
+        assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "{what}");
+    }
+}
+
+/// Keep a copy asks the parent, of whom the peer's 401 says nothing: a start
+/// that was out went back to the choosing. What else asked the peer ends as
+/// it did.
+#[test]
+fn a_guests_401_ends_no_wait_of_keep_a_copys() {
+    let mut app = reading_nas_directly();
+    app.keep.gate.asking = true;
+    app.dj_panel.sample_pending = true;
+    app.apply_event(Event::Unauthorized);
+    assert!(app.keep.gate.asking);
+    assert!(!app.dj_panel.sample_pending);
+    // An error names nobody, and ends them all.
+    app.apply_event(Event::Error("no answer".into()));
+    assert!(!app.keep.gate.asking);
+}
+
+/// A peer browsed through its parent has no guest ticket: a 401 is the
+/// parent's session gone, its sign-in is offered, and nothing waits.
+#[test]
+fn a_401_of_a_peer_through_its_parent_is_still_the_parents() {
+    for Wait { what, press, .. } in WAITS {
+        let mut app = federated_app();
+        assert_eq!(connects(&app.adopt_server(nas_session(), Some("music".into()))), through_attic());
+        app.apply_event(Event::Connected {
+            server: ATTIC.into(),
+            id: nas(),
+            username: None,
+            token: Some("at".into()),
+            ping: Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() }),
+        });
+        app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
+        press(&mut app);
+        app.apply_event(Event::Unauthorized);
+        assert!(!app.connected, "{what}");
+        assert_eq!((app.connect.stage, app.connect.server.as_str()), (ConnectStage::Direct, ATTIC), "{what}");
+        assert!(!app.files.loading && !app.library.loading && !app.search.loading, "{what}");
+        assert_ne!(app.search_phase(), SearchPhase::Out, "{what}");
+    }
 }
 
 #[test]

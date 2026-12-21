@@ -90,6 +90,7 @@ conn:
   expired: "セッションが切れました — 再度サインインしてください"
   parked: "%{server} に接続中…"
   renewing: "%{server} へのアクセスを更新中…"
+  not_renewed: "%{server} へのアクセスを更新できませんでした。"
   lost: "接続が切れました — 一時停止中。オンラインに戻ると再開します。"
   back_online: "オンラインに戻りました — 再開します"
 

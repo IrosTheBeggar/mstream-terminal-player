@@ -1113,8 +1113,9 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         }
         // A direct peer's wall refusing its guest token is renewed through
         // the parent by the App (contract clause 27): no sign-in form aimed
-        // at the peer's own bridge, not even one just let go.
-        Event::Unauthorized if gui.app.connected && !gui.app.session_on_peer_bridge() => {
+        // at the peer's own bridge, not even one just let go, and none at the
+        // parent for a guest's 401 that lands after the move to its proxies.
+        Event::Unauthorized if gui.app.connected && !gui.app.guest_refused() => {
             // An established session went bad; offer the sign-in for the
             // server we were already on, the way the TUI does.
             gui.servers.form = Some(Form {
@@ -3538,6 +3539,15 @@ mod tests {
         deliver(&mut gui, declined());
         deliver(&mut gui, Event::Unauthorized);
         assert!(gui.servers.form.is_none() && gui.app.connected, "nor for a session on its way off it");
+
+        // And one moved to the parent's proxies, whose folder was asked over
+        // the tunnel while it was on its way.
+        let folder = gui.app.path.clone();
+        gui.pend(vec![Effect::Api(ApiCmd::Browse(folder))]);
+        let identity = gui.app.session.server_id.clone();
+        deliver(&mut gui, Event::Retargeted { identity, server: ATTIC.into(), token: Some("at".into()) });
+        deliver(&mut gui, Event::Unauthorized);
+        assert!(gui.servers.form.is_none() && gui.app.connected, "nor at the parent, for a guest's 401");
 
         // The switch went elsewhere meanwhile: its own note stands.
         let (mut gui, _) = reaching_a_peer_directly();
