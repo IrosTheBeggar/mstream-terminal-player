@@ -169,6 +169,8 @@ impl App {
 
     /// The Connect for a peer session whose own tunnel is up and whose
     /// guest ticket is in hand; `None` when it rides the parent instead.
+    /// The session keeps its parent's address until the tunnel has answered:
+    /// a Connect that fails leaves Try again one that outlives the tunnel.
     fn connect_direct(&mut self) -> Option<Vec<Effect>> {
         self.session.peer.as_ref()?;
         let pid = self.session.server_id.clone();
@@ -180,7 +182,6 @@ impl App {
         };
         let guest = self.direct_ticket(&pid)?.guest_token.clone();
         self.connecting = true;
-        self.session.server = local_url.clone();
         Some(vec![Effect::Api(ApiCmd::Connect {
             server: local_url,
             identity: pid,
@@ -837,6 +838,11 @@ impl App {
                 Vec::new()
             }
             Event::Unauthorized => {
+                // While a Connect is out nothing has been asked of the
+                // session it is for: the 401 is the last one's.
+                if self.connecting && !self.connected {
+                    return Vec::new();
+                }
                 // A direct peer's wall stopped honouring the guest token:
                 // renew it through the parent rather than asking anyone to
                 // sign in (contract clause 27).

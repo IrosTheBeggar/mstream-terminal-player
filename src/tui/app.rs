@@ -7083,7 +7083,10 @@ impl App {
             Event::Reachable { server, reachable } => self.probe_answered(&server, reachable),
             Event::DirectAccess { parent, id, answer } => self.consume_direct(&parent, id, answer),
             Event::Retargeted { identity, server, token } => {
-                if crate::config::same_server(&identity, &self.session.server_id) {
+                // Not while a Connect is out: the move was asked before the
+                // session was left and taken up again, and the Connect says
+                // where it goes now.
+                if self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
                 }

@@ -2292,6 +2292,82 @@ fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in()
     assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Retarget { token: Some(t), .. }) if t == "guest-T2")), "{effects:?}");
 }
 
+/// Browsing the peer: what a switch to it hands the App.
+fn nas_session() -> Session {
+    Session { server: ATTIC.into(), server_id: nas(), token: Some("at".into()), peer: Some((ATTIC.into(), 3)), ..Default::default() }
+}
+
+/// The peer's own tunnel up at port 5000, its ticket T1 in hand, and the
+/// session switched to it: the Connect over that tunnel is out.
+fn reaching_nas_directly() -> App {
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    let effects = app.adopt_server(nas_session(), Some("music".into()));
+    assert_eq!(connects(&effects), [(NAS_BRIDGE.to_string(), None, Some("guest-T1".to_string()))]);
+    app
+}
+
+const NAS_BRIDGE: &str = "http://127.0.0.1:5000";
+
+/// The Connects among `effects`: address, peer row id, token.
+fn connects(effects: &[Effect]) -> Vec<(String, Option<i64>, Option<String>)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Connect { server, peer, token, .. }) => Some((server.clone(), *peer, token.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The way through the parent's proxies, as [`connects`] tells it.
+fn through_attic() -> Vec<(String, Option<i64>, Option<String>)> {
+    vec![(ATTIC.to_string(), Some(3), Some("at".to_string()))]
+}
+
+/// A Connect over the peer's own tunnel wrote the tunnel's address into the
+/// session before anything had answered. When it failed and the tunnel then
+/// went, Try again asked that address, dead by now and with the parent's
+/// token, and said "offline" for as long as it was pressed.
+#[test]
+fn a_direct_connect_that_fails_leaves_the_session_at_its_parents_address() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(Event::Error("connection refused".into()));
+    assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+    assert!(!app.connecting);
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    assert_eq!(connects(&app.reconnect()), through_attic());
+}
+
+/// The session's address moves with the Connected alone, so a 401 of the
+/// server just left, landing while the Connect is out, would be read as the
+/// new session's: its parent's token dropped, "sign in again" said of a
+/// server nothing has asked yet. Read as the peer's own, as it was, it
+/// refused a good ticket.
+#[test]
+fn a_401_of_the_server_left_says_nothing_of_the_connect_that_is_out() {
+    let mut app = reaching_nas_directly();
+    app.message = None;
+    app.apply_event(Event::Unauthorized);
+    assert!(app.connecting, "the Connect is still out");
+    assert_eq!(app.session.token.as_deref(), Some("at"));
+    assert_eq!(app.connect.stage, ConnectStage::Choosing, "no form");
+    assert!(app.message.is_none(), "{:?}", app.message);
+    assert_eq!(app.direct.get(&nas()).and_then(|s| s.refused.clone()), None, "the ticket is good");
+}
+
+/// A move onto the peer's tunnel was out when the session went elsewhere and
+/// came back. Its answer, landing while the new Connect is out, put the
+/// tunnel's address and the guest token into a session that may never ride
+/// them: the same dead address for Try again.
+#[test]
+fn a_move_answered_while_a_connect_is_out_moves_nothing() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(Event::Retargeted { identity: nas(), server: format!("{NAS_BRIDGE}/"), token: Some("guest-T1".into()) });
+    assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+}
+
 #[test]
 fn a_401_on_a_direct_row_renews_the_ticket_and_plays_the_row_again_or_through_the_proxy() {
     let _en = english();
