@@ -1104,9 +1104,9 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
 }
 
 /// The marks that say how a copy stands, the Rows board's (Rows.dc.html, R4):
-/// what the cells say with "✓", "↓", "◷", "!" and "×", most of which the
-/// panel's faces have no glyph for. Which copy wears which, and in what ink,
-/// is its face's to say.
+/// what the cells say with "✓", "↓", "◷", "!" and "×", drawn, so that no
+/// face's want of a symbol shows a box. Which copy wears which, and in what
+/// ink, is its face's to say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CopyShape {
     /// It is there.
@@ -1147,9 +1147,10 @@ pub(crate) fn copy_mark(ui: &Ui, at: Pos2, shape: CopyShape, ink: Color32) {
             painter.circle_stroke(p(6.0, 6.0), 4.6 - stroke.width / 2.0, stroke);
             painter.add(Shape::line(vec![p(6.0, 3.4), p(6.0, 6.0), p(8.4, 6.0)], stroke));
         }
-        // M6 1.8v5.6, 1.9 wide, and a dot of 1.1. The bar is filled, for egui
-        // runs a stroke's soft end on by a pixel; and the dot stands at 10,
-        // the canvas's 9.8, so that at 100 % a dark row parts the two.
+        // M6 1.8v5.6, 1.9 wide, and a dot of 1.1. The bar is filled, to stand
+        // on whole pixels; at 100 % egui strokes so thin a box all the same,
+        // its soft end a pixel on, and the dot at 10, the canvas's 9.8, is
+        // what leaves a dark row between the two.
         CopyShape::Bang => {
             painter.rect_filled(Rect::from_min_max(p(5.05, 1.8), p(6.95, 7.4)), CornerRadius::ZERO, ink);
             painter.circle_filled(p(6.0, 10.0), 1.1, ink);
