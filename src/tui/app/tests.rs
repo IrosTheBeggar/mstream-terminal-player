@@ -2400,7 +2400,8 @@ fn no_form(app: &App) {
 /// proxies serve until another ticket comes.
 #[test]
 fn a_guest_ticket_in_doubt_is_not_connected_with() {
-    let doubts: [(&str, fn(&mut App)); 4] = [
+    type Doubt = fn(&mut App);
+    let doubts: [(&str, Doubt); 4] = [
         ("refused", |app| app.direct.get_mut(&nas()).unwrap().refused = Some("mstrfedg1:T1".into())),
         ("expired", |app| app.direct.get_mut(&nas()).unwrap().ticket = Some(guest("T1", 86_400, 0))),
         ("declined", |app| app.direct.get_mut(&nas()).unwrap().denied = true),
@@ -2872,7 +2873,8 @@ fn a_renewal_declined_asks_the_room_again_through_the_parent() {
 #[test]
 fn a_renewal_that_fails_ends_the_wait_as_an_error_does() {
     let _en = english();
-    let failures: [(&str, fn() -> Vec<Event>, &str); 3] = [
+    type Failure = fn() -> Vec<Event>;
+    let failures: [(&str, Failure, &str); 3] = [
         (
             "failed",
             || {

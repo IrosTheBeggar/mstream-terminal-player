@@ -271,8 +271,8 @@ impl App {
     fn guest_lapsed(&mut self) -> Vec<Effect> {
         let behind = self.rooms_behind_the_move();
         if behind.contains(&true) {
-            for room in 0..behind.len() {
-                self.room_asks.lapsed[room] |= behind[room];
+            for (lapsed, behind) in self.room_asks.lapsed.iter_mut().zip(behind) {
+                *lapsed |= behind;
             }
             return if self.moves_out > 0 { Vec::new() } else { self.ask_lapsed_rooms() };
         }
