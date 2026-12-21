@@ -254,16 +254,17 @@ the tips line names it), BRIGHT + BOLD under the pointer. It adds
 no cells to the room: no reserved space before it shows, nothing shifts
 when it does. Its click is the key with the room's cursor stowed, so it
 is drawn only while the cursor is stowed (a held row's key is the row's,
-named by the tips line instead), while the room has the keys (not the
-queue panel, not a filter taking text) and never under a modal or a
-dropdown — and the line is planned with its cells whenever the page has
-it this visit, so hiding it blanks those cells and moves nothing else.
-Once drawn it stays for the visit, whatever its right does meanwhile: a
-press then says why it no longer works. **Its state form**: where the
-thing the key acts on has a state of its own (a copy waiting, running,
-kept, failed), the state's words in their token stand in the word's
-cells instead, a button while the key's right holds (hover BRIGHT +
-BOLD, its click the key's) and plain text once it is gone. **Its
+named by the tips line instead) and while the room has the keys (not the
+queue panel, not a filter taking text) — and the line is planned with its
+cells whenever the page has it this visit, so hiding it blanks those
+cells and moves nothing else. Under a modal, a popup or the quit's gate it
+stays where it stood, at rest: no press, no light (since 2026-12-21; it
+was hidden there). Once drawn it stays for the visit, whatever its right
+does meanwhile: a press then says why it no longer works. **Its state
+form**: where the thing the key acts on has a state of its own (a copy
+waiting, running, kept, failed), the state's words in their token stand
+in the word's cells instead, a button while the key's right holds (hover
+BRIGHT + BOLD, its click the key's) and plain text once it is gone. **Its
 give-way**, while the line would leave fewer than 2 cells before the
 right-aligned part, each step only as far as needed: a trailing
 qualifier (" · read-only"), the count, the way back to its glyph (`◂`,

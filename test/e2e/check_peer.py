@@ -143,7 +143,7 @@ if leg == "files":
 │                                                 [ Add folder · 9 songs ] │
 ╰─╯
 """), "folder focus on the open folder (M5)")
-    need("mirror", "keep a copy" not in header("mirror"), "the word drawn under the window")
+    need("mirror", header("mirror") == header("word"), "the crumb and its word as they stood, under the window")
     live = window(frame("mirror-live"), "Keep a copy")
     need("mirror-live", any(l.startswith(" Copying") or l.startswith(" Waiting") for l in live), "the window follows the copy")
     need("mirror-live", " Into copies › Boukmanflow" in live, "its landing: the folder's own path (mirror)")
@@ -269,7 +269,7 @@ else:
     need("sheet", verbs == ["Play now", "Add next", "Add to end of queue", "Keep a copy…", "Song Info", "Remove from queue"],
          "the queue sheet's rows")
     need("sheet", not any("from Stage Peer B" in l for l in sheet[8:22]), "a badge on the queue sheet")
-    need("sheet", "keep a copy" not in sheet[2], "the header word drawn under the sheet")
+    need("sheet", "keep a copy" not in sheet[2], "the header word hidden while the queue holds the keys")
     same("queue-song", window(frame("queue-song"), "Keep a copy"), song, "the queue item's song window (§4.8, W10)")
     need("folded", header("folded") == "   Files       │ ◂ Albums  Borrowed Tapes — Boukmanflow · 2019   keep a copy             3 items",
          "the word back once the row is stowed")
@@ -288,7 +288,7 @@ else:
 │                                                  [ Add album · 3 songs ] │
 ╰─╯
 """), "album focus, Album chosen (M2)")
-    need("album", "keep a copy" not in header("album"), "the word drawn under the window")
+    need("album", header("album") == header("folded"), "the page's line and its word as they stood, under the window")
     # §5.1: copying…, then ✓ kept and the rows' ✓.
     need("album-live", header("album-live")[65:].split("   ")[0].strip() in ("◷ waiting", "copying…"),
          "the album's live state in the word's cells (x 65)")

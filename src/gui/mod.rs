@@ -4125,6 +4125,14 @@ impl Gui {
         self.modal_but_the_gate() || device::quit_gate_open(self)
     }
 
+    /// Whether something stands over the room's header line and takes the
+    /// press from the words on it: a modal, the quit's gate among them, or
+    /// the server menu. Such a word (Keep a copy's, the YouTube door's)
+    /// stays drawn, at rest, so the line does not jump as these come and go.
+    fn line_dead(&self) -> bool {
+        self.modal_open() || self.servers.drop_open
+    }
+
     /// Whether any modal but the quit's gate is up. The gate lays no guard:
     /// what is under it still takes its presses.
     fn modal_but_the_gate(&self) -> bool {

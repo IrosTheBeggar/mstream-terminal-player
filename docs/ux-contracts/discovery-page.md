@@ -2197,11 +2197,14 @@ screen names a choice, a place, a state or an action needed right there**
      its key works): the gate open for the scope; the subject known —
      an album page's credit known and agreeing, not the Singles page; a
      wall whose listing names credits, theirs ≥ 1, not Various Artists;
-     a folder two segments deep; the cursor stowed or on `..`; the keys
+     a folder two segments deep; the cursor stowed or on `..`; and the keys
      the room's — not the queue panel's, not the filter's while it takes
-     text; and nothing modal over the page — the track sheet, Keep a
-     copy, Where copies land, the chooser, Song Info, the server dropdown,
-     any kit modal. Never on the Albums wall, Recent, a genre's page or
+     text. **Under a dialog or a popup it stays where it stood, at rest**
+     — the track sheet, Song Info, Keep a copy, Where copies land, the
+     chooser, any kit modal, quick config, a list that hangs, the server
+     menu, the quit's gate: it takes no press and nothing lights it, and
+     it answers again once they are gone *(2026-12-21; it was hidden
+     there)*. Never on the Albums wall, Recent, a genre's page or
      Search: they are about many things. **Once drawn it stays for the
      visit** (until the room, its node or path, or the session changes,
      or a frame draws no page's line): a gate that closes meanwhile takes
@@ -2216,8 +2219,9 @@ screen names a choice, a place, a state or an action needed right there**
      wall's artist and only-missing copies; the folder's folder copy.
      Gate open it is a button — a click, or `c` stowed, opens the window
      on that copy; closed from the visit's start, plain text (closed
-     since, a button still, clause 153). Hidden under a modal, as the
-     word.
+     since, a button still, clause 153). It is never hidden: a held row
+     leaves it, and under a dialog or a popup it stands at rest and takes
+     no press, as the word does.
 155. **The header line gives way** (every header line on a connected
      server) to keep 2 cells free before its right-aligned count or
      pager, each step only as far as needed: " · read-only"; the count;
@@ -2234,11 +2238,11 @@ screen names a choice, a place, a state or an action needed right there**
      Search's place line, on any server (search-room.md clause 19;
      2026-12-17). **The line is
      planned with the spot's cells whenever the page has a spot this
-     visit, drawn or not**: a held row, a modal or the dropdown hides the
-     word, its cells blank, and nothing else on the line moves. It
-     replaces `clip_lead` on a connected
-     server's Files crumb, and the Artists, Genres and Recent headings
-     give way the same way, so none runs under the queue panel. At 47
+     visit, drawn or not**: a held row, or the keys elsewhere, hides the
+     word, its cells blank, and nothing else on the line moves; a dialog
+     or a popup moves nothing on it at all. It replaces `clip_lead` on a
+     connected server's Files crumb, and the Artists, Genres and Recent
+     headings give way the same way, so none runs under the queue panel. At 47
      cells (the queue open) every locale keeps its titles whole and the
      word drawn.
 156. **The album page names its credit** (the user's 2026-10-27 call)

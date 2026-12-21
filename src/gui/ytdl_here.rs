@@ -138,9 +138,9 @@ fn door_shown(gui: &Gui) -> bool {
 }
 
 /// The door works here: its word stands ([`door_shown`]) with nothing over
-/// it — no modal, the quit's gate among them, and no server menu.
+/// it ([`Gui::line_dead`]).
 pub(crate) fn door_live(gui: &Gui) -> bool {
-    door_shown(gui) && !gui.modal_open() && !gui.servers.drop_open
+    door_shown(gui) && !gui.line_dead()
 }
 
 pub(super) fn window_up(gui: &Gui) -> bool {

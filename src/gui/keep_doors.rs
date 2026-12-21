@@ -304,7 +304,8 @@ fn held_keeps(gui: &mut Gui) -> bool {
 
 /// What stands 3 cells after a header line's left run: the word, or the
 /// page's copy state in the tile words — a button (`live`) while the gate
-/// lets its press open the window, plain text once it does not.
+/// lets its press open the window and nothing stands over the line, plain
+/// text otherwise.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Spot {
     pub text: String,
@@ -316,7 +317,7 @@ pub(super) struct Spot {
 /// word's or the state's whenever the page has a spot at all this visit,
 /// drawn or not — and what is drawn there, `None` while it is hidden (the
 /// line then stands as planned, its cells blank: nothing shifts as a row is
-/// picked up or a modal opens, spec §3.2).
+/// picked up, spec §3.2).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PageSpot {
     pub cells: u16,
@@ -327,10 +328,11 @@ pub(super) struct PageSpot {
 /// has one, gate open or closed, cursor stowed or held; else the word,
 /// while `c` with the cursor stowed keeps the page — or kept it earlier
 /// this visit (spec §3.2: once drawn, it stays for the visit). A cancelled
-/// copy, or one with nothing to copy, leaves the word. Never drawn under a
-/// modal or the server dropdown; the word never while a row is held, the
-/// queue panel holds the keys or the filter takes text — where its key
-/// does not work (rule 9).
+/// copy, or one with nothing to copy, leaves the word. The word is not
+/// drawn while a row is held, the queue panel holds the keys or the filter
+/// takes text — where its key does not work (rule 9). Under a dialog or a
+/// popup ([`Gui::line_dead`]) it stands where it stood, as a state does,
+/// and takes no press (the owner's 2026-12-21 answer).
 pub(super) fn page_spot(gui: &mut Gui) -> PageSpot {
     if gui.screen != Screen::Library {
         return PageSpot { cells: 0, shown: None };
@@ -344,13 +346,16 @@ pub(super) fn page_spot(gui: &mut Gui) -> PageSpot {
     if opens {
         gui.doors.latched = id;
     }
-    let live = opens || (latched(gui) && page_target(gui).is_some());
+    // Whether the word stands, and a state is its button, is the page's to
+    // say; what lies over the line only takes the press.
+    let stands = opens || (latched(gui) && page_target(gui).is_some());
+    let live = stands && !gui.line_dead();
     let (spot, word) = match gui.app.keep_page_state().filter(|mark| *mark != JobMark::Cancelled) {
         Some(mark) => (Some(Spot { text: keep::mark_word(mark), style: keep::mark_style(mark), live }), false),
-        None if live => (Some(Spot { text: t!("gui.discover.keep.keep_word").to_string(), style: accent(), live: true }), true),
+        None if stands => (Some(Spot { text: t!("gui.discover.keep.keep_word").to_string(), style: accent(), live }), true),
         None => (None, false),
     };
-    let hidden = gui.modal_open() || gui.servers.drop_open || (word && (held(gui).is_some() || keys_elsewhere(gui)));
+    let hidden = word && (held(gui).is_some() || keys_elsewhere(gui));
     PageSpot { cells: spot_cells(spot.as_ref()), shown: spot.filter(|_| !hidden) }
 }
 
@@ -875,7 +880,7 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use ratatui::layout::Position;
+    use ratatui::layout::{Position, Rect};
     use serde_json::{Value, json};
 
     use super::super::{ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, FILES_NAV, Gui, RECENT_NAV, SEARCH_NAV, Screen, render};
@@ -1226,14 +1231,18 @@ mod tests {
         gui.act(Act::KeepWord);
         assert_eq!(focus(&gui), Some(KeepFocus::Album));
         assert_eq!(gui.app.keep_view().unwrap().choice, KeepChoice::Album);
-        // The window over the room hides the word (rule 9), the name stays.
+        // The window over the room leaves the line as it stood, the word
+        // taking no press (the owner's 2026-12-21 answer).
+        let line = shown[2].clone();
         let shown = draw(&mut gui);
-        assert!(shown[2].contains("Borrowed Tapes") && !shown[2].contains("keep a copy"), "{}", shown[2]);
+        assert_eq!(shown[2], line, "the line as it stood");
+        assert_ne!(gui.ui.hit(Position { x: 65, y: 2 }), Some(Act::KeepWord));
         assert!(shown.iter().any(|r| r.contains("╭─ Keep a copy ")), "the window, at the shell's level:\n{}", shown.join("\n"));
-        // Its keys are the window's: Esc closes it, the word returns.
+        // Its keys are the window's: Esc closes it, and the word answers.
         key(&mut gui, KeyCode::Esc);
         assert!(gui.app.keep.flow.is_none());
         assert!(draw(&mut gui)[2].contains("keep a copy"));
+        assert_eq!(gui.ui.hit(Position { x: 65, y: 2 }), Some(Act::KeepWord));
     }
 
     #[test]
@@ -1281,8 +1290,14 @@ mod tests {
         assert!(shown[2].contains("Borrowed Tapes — Boukmanflow") && !shown[2].contains("keep a copy"), "{}", shown[2]);
     }
 
+    /// A held song hides the word, since `c` keeps that song then; the way
+    /// out held is as good as stowed. The hand decides it alone: over the
+    /// held song the sheet and the server menu show no word, and over the
+    /// page with the cursor stowed both leave it standing. Guards a word
+    /// that names a key which would keep something else, and one that comes
+    /// back under a dialog though its row is still held.
     #[test]
-    fn the_word_hides_while_a_row_is_held_but_not_on_the_way_out_and_never_under_a_modal() {
+    fn the_word_hides_while_a_row_is_held_but_not_on_the_way_out_nor_for_what_is_over_the_page() {
         let _guard = english();
         let mut gui = peer_gui();
         album_page(&mut gui, tapes_node(AlbumCredit::Known("Boukmanflow".into())), tapes(Some("Boukmanflow")));
@@ -1301,17 +1316,272 @@ mod tests {
         key(&mut gui, KeyCode::Esc);
         key(&mut gui, KeyCode::Esc);
         assert!(draw(&mut gui)[2].contains("keep a copy"), "stowed again");
-        // The track sheet over the page: no word.
+        // A held song's sheet, then the server menu over the held song: the
+        // word is as gone as the row had it.
         key(&mut gui, KeyCode::Down);
         key(&mut gui, KeyCode::Down);
         key(&mut gui, KeyCode::Char('m'));
         assert!(gui.actions.sheet.is_some());
         assert!(!draw(&mut gui)[2].contains("keep a copy"));
-        // The server dropdown over it: no word either.
         key(&mut gui, KeyCode::Esc);
         gui.act(Act::SrvMenu);
-        assert!(gui.servers.drop_open);
+        assert!(gui.servers.drop_open && gui.albums.wall.tracks.held);
         assert!(!draw(&mut gui)[2].contains("keep a copy"));
+        gui.servers.drop_open = false;
+        // The cursor stowed, the playing card's sheet and the server menu:
+        // the word stands.
+        key(&mut gui, KeyCode::Esc);
+        assert!(!gui.albums.wall.tracks.held);
+        gui.app.now_playing = Some(tapes(Some("Boukmanflow"))[0].clone());
+        gui.act(Act::NowMore);
+        assert!(gui.actions.sheet.is_some());
+        assert!(draw(&mut gui)[2].contains("keep a copy"), "the sheet over a stowed page");
+        gui.actions.sheet = None;
+        gui.act(Act::SrvMenu);
+        assert!(gui.servers.drop_open);
+        // The menu hangs over the word's last cell.
+        assert!(draw(&mut gui)[2].contains("keep a cop"), "the server menu over a stowed page");
+    }
+
+    /// The header line as it is drawn, each cell with its colours and its
+    /// weight: the room's columns of row 2.
+    fn line_cells(buf: &Buffer, room: Rect) -> Vec<(u16, ratatui::buffer::Cell)> {
+        (room.x..room.right()).map(|x| (x, buf[(x, room.y)].clone())).collect()
+    }
+
+    /// The one of [`over_a_page`] that needs the queue panel open: it hangs
+    /// from the empty queue's own row.
+    const RECENTLY_PLAYED: &str = "Recently played";
+
+    /// Everything that can come up over a connected server's page, opened
+    /// with the cursor stowed: a held row hides the word on its own and
+    /// would prove nothing of the dialog.
+    fn over_a_page() -> Vec<(&'static str, fn(&mut Gui))> {
+        use super::super::actions::SheetAction;
+        use super::super::dj::{QuickAct, quick::QStop};
+        fn sheet(gui: &mut Gui) {
+            let mut mine = tapes(None)[2].clone();
+            mine.filepath = "music/host.mp3".into();
+            gui.app.now_playing = Some(mine);
+            gui.act(Act::NowMore);
+        }
+        // The page's window, and whether it is choosing: on a copy that
+        // ended through its `c choose again`, which an artist's window, of
+        // one choice, has not.
+        fn keep(gui: &mut Gui) -> bool {
+            gui.act(Act::KeepWord);
+            draw(gui);
+            if gui.app.keep_view().is_some_and(|view| view.choose_again()) {
+                key(gui, KeyCode::Char('c'));
+                draw(gui);
+            }
+            let stage = gui.app.keep_view().expect("the page's window").stage;
+            matches!(stage, crate::tui::app::keep::KeepStage::Choose { .. })
+        }
+        vec![
+            ("the track sheet", sheet),
+            ("its playlists", |gui| {
+                sheet(gui);
+                gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
+                assert!(gui.actions.picker.is_some());
+            }),
+            ("Song Info", |gui| {
+                sheet(gui);
+                gui.act(Act::SheetVerb(SheetAction::Info));
+                assert!(gui.actions.info);
+            }),
+            ("Keep a copy", |gui| {
+                gui.act(Act::KeepWord);
+                assert!(gui.app.keep.flow.is_some());
+            }),
+            ("Where copies land", |gui| {
+                if !keep(gui) {
+                    assert_eq!(gui.active, ARTISTS_NAV);
+                    return;
+                }
+                if gui.active == FILES_NAV {
+                    gui.app.keep_pick(KeepChoice::Folder(crate::tui::app::keep::FolderLanding::Tags));
+                }
+                super::keep::open_dest(gui);
+                assert!(gui.discover.keep.dest.is_some());
+            }),
+            ("the Into a folder chooser", |gui| {
+                // A folder's window alone has it: on the other pages this
+                // is Keep a copy again.
+                if keep(gui) && gui.active == FILES_NAV {
+                    gui.app.keep_pick(KeepChoice::Folder(crate::tui::app::keep::FolderLanding::Into));
+                    draw(gui);
+                    key(gui, KeyCode::Char('d'));
+                    assert!(gui.discover.keep.into.is_some());
+                }
+            }),
+            ("Copies", |gui| {
+                key(gui, KeyCode::Char('C'));
+                assert!(gui.discover.copies.is_some());
+            }),
+            ("quick config", |gui| {
+                gui.act(Act::DjQuick(QuickAct::Toggle));
+                assert!(gui.dj.quick.is_some());
+            }),
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(QuickAct::Press(QStop::Seeds)));
+                assert!(gui.dj.seeds.is_some());
+            }),
+            ("Smart filters", |gui| {
+                // The DJ plays from the user's own server meanwhile: a
+                // connected one takes no filters.
+                gui.app.dj_server = Some(HOST.into());
+                gui.app.dj_info = Some(crate::tui::worker::DjServerInfo {
+                    version: Some("6.33.1".into()),
+                    discovery: true,
+                    discovery_ready: Some(true),
+                    libraries: vec!["Music".into()],
+                    mood_filters: true,
+                    auto_dj: Some(1),
+                });
+                super::super::moods::open_for_dj(gui, false);
+                assert!(super::super::moods::dj_open(gui));
+            }),
+            ("Auto DJ's question", |gui| gui.app.dj_chooser = Some(Default::default())),
+            (RECENTLY_PLAYED, |gui| {
+                gui.app.dj_server = Some(HOST.into());
+                gui.app.dj_recent = Some((HOST.into(), Some(tapes(None))));
+                gui.act(Act::DjRecentOpen);
+            }),
+            ("the server menu", |gui| {
+                gui.act(Act::SrvMenu);
+                assert!(gui.servers.drop_open);
+            }),
+            ("a server's form", |gui| {
+                gui.act(Act::SrvAdd);
+            }),
+            ("the quit's gate", |gui| gui.device.quit_gate = true),
+        ]
+    }
+
+    /// Whatever comes up over a connected server's page leaves its header
+    /// line as it stood, cell for cell with its colours, outside the
+    /// dialog's own cells: the word, or the page's copy state in its place,
+    /// at rest. Nothing of it lights under the pointer and nothing of it
+    /// takes a press, and with the dialog gone it does both again (the
+    /// owner's 2026-12-21 answer; the YouTube door's rule). Guards the word
+    /// that vanished as a dialog opened and the state with it, a line laid
+    /// out anew without its spot, and a dead word that still lit or opened
+    /// a second window.
+    #[test]
+    fn the_word_and_the_state_stand_at_rest_under_every_dialog_and_popup() {
+        let _guard = english();
+        let kept = |key: &str, scope: &str| {
+            let counts = json!({ "scope": scope, "counts": { "total": 3, "copied": 3, "skipped": 0, "failed": 0 }, "stopped": null });
+            job(60, key, Some(scope), "done", B, counts)
+        };
+        let pages: [(&str, fn(&mut Gui), PluginJob); 3] = [
+            ("a Files folder", bouk_folder, kept("folder:peerlib/boukmanflow", "folder")),
+            (
+                "an album page",
+                |gui| album_page(gui, tapes_node(AlbumCredit::Known("Boukmanflow".into())), tapes(Some("Boukmanflow"))),
+                kept("album:boukmanflow|borrowed tapes", "album"),
+            ),
+            ("an artist's wall", |gui| artist_wall(gui, "Boukmanflow", bouk_wall()), kept("artist:boukmanflow", "artist")),
+        ];
+        let (mut seen, mut faults) = (std::collections::BTreeMap::new(), Vec::new());
+        for (page, arrive, copy) in &pages {
+            for (queue, copied) in [(false, false), (true, false), (false, true), (true, true)] {
+                for (what, up) in over_a_page().into_iter().filter(|(what, _)| queue || *what != RECENTLY_PLAYED) {
+                    let at = format!("{what} over {page}, queue {queue}, copied {copied}");
+                    let mut gui = peer_gui();
+                    gui.queue_open = queue;
+                    arrive(&mut gui);
+                    draw(&mut gui);
+                    land_lookups(&mut gui, if copied { std::slice::from_ref(copy) } else { &[] });
+                    let rest = buffer(&mut gui, 100, 30);
+                    let room = gui.room_rect();
+                    let stood = line_cells(&rest, room);
+                    let says = if copied { "✓ kept" } else { "keep a copy" };
+                    let line: String = stood.iter().map(|(_, cell)| cell.symbol()).collect();
+                    let from = line.chars().collect::<Vec<_>>().windows(says.chars().count()).position(|w| w.iter().collect::<String>() == says);
+                    let from = room.x + from.unwrap_or_else(|| panic!("{at}: {says:?} in {line:?}")) as u16;
+                    let spot = from..from + super::cells(says);
+                    // With nothing up it lights and takes the press.
+                    gui.ui.pointer = Some(Position { x: from + 1, y: room.y });
+                    let lit = line_cells(&buffer(&mut gui, 100, 30), room);
+                    assert_ne!(lit, stood, "{at}: lit with nothing up");
+                    assert_eq!(gui.ui.hit(Position { x: from + 1, y: room.y }), Some(Act::KeepWord), "{at}");
+
+                    gui.ui.pointer = None;
+                    up(&mut gui);
+                    gui.ui.pointer = Some(Position { x: from + 1, y: room.y });
+                    draw(&mut gui);
+                    let now = buffer(&mut gui, 100, 30);
+                    assert!(gui.modal_open() || gui.servers.drop_open, "{at}: it is up");
+                    let over = gui.ui.overlays_since(crate::kit::Mark::default()).to_vec();
+                    let covered = |x: u16| over.iter().any(|rect| rect.contains(Position { x, y: room.y }));
+                    let moved = stood.iter().zip(line_cells(&now, room)).find(|((x, was), (_, is))| !covered(*x) && was != is);
+                    if let Some(((x, was), (_, is))) = moved {
+                        let style = |cell: &ratatui::buffer::Cell| (cell.symbol().to_string(), cell.fg, cell.bg, cell.modifier);
+                        faults.push(format!("{at}: x {x} was {:?}, is {:?}: {}", style(was), style(&is), text_of(&now, room.y)));
+                    }
+                    if spot.clone().any(|x| !covered(x) && gui.ui.hit(Position { x, y: room.y }) == Some(Act::KeepWord)) {
+                        faults.push(format!("{at}: takes a press"));
+                    }
+                    if spot.clone().all(|x| !covered(x)) {
+                        *seen.entry(what).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
+        // The walk saw the spot itself, not only what lay over it.
+        for (what, _) in over_a_page() {
+            assert!(seen.contains_key(what), "{what} covered the spot every time: {seen:?}");
+        }
+    }
+
+    /// The dialog gone, the spot is what it was before it: a button again.
+    /// A gate that closed while Keep a copy stood leaves the word for the
+    /// visit, at rest under the window and answering once it is shut; a
+    /// state whose gate was closed from the visit's start is plain text
+    /// before, under and after. Guards a word that a dialog used up, and
+    /// one planned as gone because it was dead for a moment.
+    #[test]
+    fn a_dialog_takes_the_words_press_for_as_long_as_it_stands_and_no_longer() {
+        let _guard = english();
+        for (what, up) in over_a_page() {
+            let mut gui = peer_gui();
+            gui.queue_open = what == RECENTLY_PLAYED;
+            bouk_folder(&mut gui);
+            let line = draw(&mut gui)[2].clone();
+            let word = Position { x: super::cells(line.split("keep a copy").next().unwrap()) + 1, y: 2 };
+            assert_eq!(gui.ui.hit(word), Some(Act::KeepWord), "{what}: {line}");
+            up(&mut gui);
+            gui.app.keep.gate.view.as_mut().unwrap().destination = None;
+            draw(&mut gui);
+            assert!(gui.modal_open() || gui.servers.drop_open, "{what}: it is up");
+            assert_ne!(gui.ui.hit(word), Some(Act::KeepWord), "{what}");
+            gui.actions.sheet = None;
+            super::super::discover::close_all(&mut gui);
+            gui.app.keep.flow = None;
+            (gui.dj, gui.moods, gui.app.dj_chooser) = Default::default();
+            (gui.servers.drop_open, gui.servers.form) = (false, None);
+            gui.device.quit_gate = false;
+            assert!(!gui.modal_open(), "{what}: put away");
+            assert_eq!(cells(&draw(&mut gui), 2, 0, 64), cells(&[line], 0, 0, 64), "{what}: the word stayed for the visit");
+            assert_eq!(gui.ui.hit(word), Some(Act::KeepWord), "{what}: a button again");
+        }
+        // The gate closed before the visit: the state as plain text.
+        let word = Position { x: 62, y: 2 };
+        let mut gui = peer_gui();
+        gui.app.keep.gate.plugins.as_mut().unwrap().jobs.allowed = false;
+        bouk_folder(&mut gui);
+        draw(&mut gui);
+        let running = job(61, "folder:peerlib/boukmanflow", Some("folder"), "running", B, Value::Null);
+        land_lookups(&mut gui, &[running]);
+        let line = draw(&mut gui)[2].clone();
+        assert!(line.contains("read-only   copying…"), "{line}");
+        assert_eq!(gui.ui.hit(word), None);
+        gui.device.quit_gate = true;
+        assert_eq!(draw(&mut gui)[2], line);
+        assert_eq!(gui.ui.hit(word), None);
     }
 
     #[test]
@@ -1528,8 +1798,8 @@ mod tests {
         let _guard = english();
         let blank = |line: &str| line.replace("keep a copy", &" ".repeat(11));
         for queue in [true, false] {
-            // The album page: a row held, the track sheet, the server
-            // dropdown — the word goes, nothing else moves (spec §3.2).
+            // The album page: a row held, its track sheet over it — the word
+            // goes, nothing else moves (spec §3.2).
             let mut gui = peer_gui();
             gui.queue_open = queue;
             album_page(&mut gui, tapes_node(AlbumCredit::Known("Boukmanflow".into())), tapes(Some("Boukmanflow")));
@@ -1540,14 +1810,15 @@ mod tests {
             assert_eq!(room_line(&mut gui), blank(&stowed), "a row held, queue {queue}");
             key(&mut gui, KeyCode::Char('m'));
             assert!(gui.actions.sheet.is_some());
-            assert_eq!(room_line(&mut gui), blank(&stowed), "the sheet over it");
+            assert_eq!(room_line(&mut gui), blank(&stowed), "the held row's sheet over it");
             key(&mut gui, KeyCode::Esc);
             key(&mut gui, KeyCode::Esc);
             assert_eq!(room_line(&mut gui), stowed, "stowed again");
-            // The dropdown hangs over the line's right: its left as planned.
+            // The dropdown hangs over the line's right: its left as it stood,
+            // the word too (the owner's 2026-12-21 answer).
             gui.act(Act::SrvMenu);
             let left = |line: &str| line.chars().take(40).collect::<String>();
-            assert_eq!(left(&room_line(&mut gui)), left(&blank(&stowed)), "the dropdown over it");
+            assert_eq!(left(&room_line(&mut gui)), left(&stowed), "the dropdown over it");
             // The artist's wall: a card held.
             let mut gui = peer_gui();
             gui.queue_open = queue;
@@ -1568,7 +1839,7 @@ mod tests {
             assert_eq!(room_line(&mut gui).contains("read-only"), stowed.contains("read-only"), "queue {queue}");
             key(&mut gui, KeyCode::Char('c'));
             assert!(gui.app.keep.flow.is_some());
-            assert_eq!(room_line(&mut gui), blank(&stowed), "the window over it");
+            assert_eq!(room_line(&mut gui), blank(&stowed), "the held row's window over it");
         }
         // The 80-cell line, a row held: the word's cells blank, " · read-only"
         // whole before them.
