@@ -1124,7 +1124,6 @@ pub(crate) enum CopyShape {
 /// The copy's mark `shape` in `ink`, in a box of 12 points centred on `at`,
 /// its strokes heavier than an [`Icon`]'s: it stands where the cells draw
 /// theirs bold.
-#[allow(dead_code)] // used from commit 6
 pub(crate) fn copy_mark(ui: &Ui, at: Pos2, shape: CopyShape, ink: Color32) {
     let o = at - vec2(6.0, 6.0);
     let p = |x: f32, y: f32| o + vec2(x, y);
@@ -5331,6 +5330,17 @@ impl<'a> Gate<'a> {
     /// A control in `rect` that senses the click, where some of it is live;
     /// nothing where none of it is, and its face draws it at rest.
     pub(crate) fn sense(&self, ui: &Ui, rect: Rect, id: Id) -> Option<Response> {
+        self.sensed(ui, rect, id, Sense::click())
+    }
+
+    /// [`Gate::sense`] for a part of a control that is none itself and only
+    /// has a tooltip of its own: it senses the hover alone, so what lies under
+    /// it is hovered with it and takes the press.
+    pub(crate) fn sense_hover(&self, ui: &Ui, rect: Rect, id: Id) -> Option<Response> {
+        self.sensed(ui, rect, id, Sense::hover())
+    }
+
+    fn sensed(&self, ui: &Ui, rect: Rect, id: Id, sense: Sense) -> Option<Response> {
         if !self.live.iter().any(|live| live.intersect(rect).is_positive()) {
             return None;
         }
@@ -5341,7 +5351,7 @@ impl<'a> Gate<'a> {
         if self.under.is_some_and(|at| within(rect, at) && !stood_there(at)) {
             self.fresh.set(true);
         }
-        Some(ui.interact(rect, id, Sense::click()))
+        Some(ui.interact(rect, id, sense))
     }
 
     /// Whether a control came up under the pointer in this pass, or moved
@@ -5628,6 +5638,11 @@ impl RowLook {
     /// whether the pointer or a press was on it.
     pub(crate) fn verb_id(&self, j: usize) -> Id {
         verb_id(self.id, self.slot, j)
+    }
+
+    /// The id of the mark in the row's lead, by its slot too.
+    pub(crate) fn mark_id(&self) -> Id {
+        self.id.with(("mark", self.slot))
     }
 }
 
@@ -11787,8 +11802,8 @@ pub(crate) mod raster {
         // On the edge from `a` to `b`: the triangle's own where the edge is
         // its top or runs down its left.
         let owns = |a: [f64; 2], b: [f64; 2]| (a[1] == b[1] && b[0] > a[0]) || b[1] < a[1];
-        for corners in mesh.indices.chunks_exact(3) {
-            let mut v: [&Vertex; 3] = [0, 1, 2].map(|k| &mesh.vertices[corners[k] as usize]);
+        for corners in mesh.indices.as_chunks::<3>().0 {
+            let mut v: [&Vertex; 3] = corners.map(|k| &mesh.vertices[k as usize]);
             let at = |v: &Vertex| [f64::from(v.pos.x * ppp), f64::from(v.pos.y * ppp)];
             let mut area = side(at(v[0]), at(v[1]), at(v[2]));
             if area < 0.0 {

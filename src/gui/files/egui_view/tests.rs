@@ -947,6 +947,7 @@ impl Listed {
             playing: self.playing.as_deref(),
             verbs: self.verbs,
             words: None,
+            marks: Vec::new(),
             nothing_matched: self.nothing_matched,
         };
         FilesView { body: Body::Rows(rows), ..self.lines.view() }

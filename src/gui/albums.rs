@@ -952,6 +952,7 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: Some(RowWords::Songs(song_words(gui))),
+            marks: Vec::new(),
             nothing_matched: super::library::nothing_matched(gui),
         }),
         None if pane.loading => Body::Listing,

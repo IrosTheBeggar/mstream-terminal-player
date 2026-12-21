@@ -56,7 +56,7 @@ use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
     self, CopyShape, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
 };
-use crate::gui::{Act, List, RowVerb, bar, keep_doors, library, servers};
+use crate::gui::{Act, List, RowVerb, bar, keep, keep_doors, library, servers};
 use crate::kit::STRIP_BUCKETS;
 use crate::tui::app::{Entry, Tab};
 use crate::tui::worker::LibraryNode;
@@ -232,6 +232,10 @@ pub(crate) struct Rows<'a> {
     /// What the rows say where it is not their labels: an album's songs, or
     /// Search's hits, worded for the rows on view alone, the top one first.
     pub words: Option<RowWords<'a>>,
+    /// How the copies of the rows on view stand, the top one's first, where
+    /// they are a connected server's (`keep_doors::row_marks`): what each
+    /// wears in its lead. None at all on your own server.
+    pub marks: Vec<Option<JobMark>>,
     /// Only `..` is there, where a filter stands or types, or in Search what
     /// was opened came and holds nothing: the empty words go on the row under
     /// it.
@@ -375,7 +379,6 @@ fn numbered(entry: &Entry) -> Option<(&str, &str)> {
 /// The mark a copy that stands at `mark` wears, the cells' glyph for it
 /// (`keep::mark_glyph`) as a shape: one coming over and one that stops wear
 /// the same arrow, and their inks tell them apart ([`job_ink`]).
-#[allow(dead_code)] // used from commit 6
 pub(crate) fn job_shape(mark: JobMark) -> CopyShape {
     match mark {
         JobMark::Kept | JobMark::Yours => CopyShape::Check,
@@ -823,7 +826,8 @@ impl Pen<'_> {
     /// The row `look` of `rows`. Its spot first, where it was sensed, then
     /// its verbs': a dump names the verb on a verb's cells and the row on
     /// the rest of it (D-S2-27). The lead: the playing track's triangle in
-    /// the ok green, a folder's outline dim, else nothing. The name 24 in:
+    /// the ok green, else the row's copy's mark ([`Rows::marks`]), else a
+    /// folder's outline dim, else nothing. The name 24 in:
     /// `..` dim, the playing track in the ok green, the rest in the text
     /// colour, and under the pointer or the cursor in the text colour and
     /// the semibold, the playing one in the green still (D-S2-14, D-S2-31).
@@ -867,6 +871,8 @@ impl Pen<'_> {
             // The triangle's ink runs from 2.5 before `at` to 3.5 after:
             // its middle on the slot's.
             studio::pointer(ui, lead - vec2(0.5, 0.0), pal.ok);
+        } else if let Some(mark) = rows.marks.get(look.slot).copied().flatten() {
+            self.lead_mark(look, lead, mark);
         } else if let Entry::Dir { .. } = entry {
             studio::icon(ui, lead, Icon::Folder, pal.dim);
         }
@@ -936,6 +942,22 @@ impl Pen<'_> {
         } else if let Some(tail) = detail.or(Some(&time).filter(|time| !time.is_empty()).map(String::as_str)) {
             let at = pos2(rect.max.x - IN, figures);
             studio::text(ui, at, tail, mono(FIGURES), pal.dim, rect.width(), Align2::RIGHT_CENTER);
+        }
+    }
+
+    /// The mark of a copy that stands at `mark` in the row's lead, on the
+    /// middle `at` of its slot: in its token however the row stands, under
+    /// the cursor's ring and the pointer too, where the cells paint theirs in
+    /// the selection's colours (Rows.dc.html, R4). It is no control: the row
+    /// under it lights and takes the press. The slot has a tooltip, the
+    /// mark's words alone, with no glyph and no key.
+    fn lead_mark(&mut self, look: &RowLook, at: Pos2, mark: JobMark) {
+        let (ui, cx) = (self.ui, self.cx);
+        studio::copy_mark(ui, at, job_shape(mark), job_ink(mark, cx.pal));
+        let slot = look.rect.with_max_x(look.rect.min.x + LEAD);
+        let response = cx.gate.sense_hover(ui, slot, look.mark_id());
+        if let Some(response) = response.filter(|response| cx.gate.hot(Some(response))) {
+            self.tipped(studio::tip_under(&response, &keep::mark_said(mark), cx.since_key, cx.pal));
         }
     }
 

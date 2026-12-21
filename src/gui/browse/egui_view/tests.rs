@@ -682,6 +682,232 @@ fn a_copys_mark_and_its_ink_tell_what_the_cells_glyph_and_token_tell() {
     }
 }
 
+/// Row `k`'s lead slot, in a room that keeps two lines for strips.
+fn lead(k: usize) -> egui::Rect {
+    egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, low_row(k))
+}
+
+/// What a pass painted in row `k`'s lead, and not what fills the row.
+fn led(shot: &Shot, k: usize) -> Vec<Shape> {
+    let inside = |shape: &&Shape| lead(k).contains_rect(shape.visual_bounding_rect());
+    shot.full.shapes.iter().map(|clipped| &clipped.shape).filter(inside).cloned().collect()
+}
+
+/// What `draw` alone paints on the middle of row `k`'s lead.
+fn alone(k: usize, draw: impl Fn(&Ui, Pos2)) -> Vec<Shape> {
+    let shot = Rig::new().drawn_by(Vec::new(), |ui, _| {
+        draw(ui, lead(k).center());
+        BrowseShown::default()
+    });
+    led(&shot, k)
+}
+
+/// The mark alone of a copy that stands at `mark`, on row `k`.
+fn worn(k: usize, mark: JobMark) -> Vec<Shape> {
+    alone(k, |ui, at| studio::copy_mark(ui, at, job_shape(mark), job_ink(mark, &Pal::now())))
+}
+
+/// Nine songs, and nine folders, a row for each of [`MARKS`].
+fn songs_and_folders() -> [(&'static str, &'static [Entry]); 2] {
+    let folder = |k: usize| Entry::Dir { label: format!("Demos {k}"), path: format!("music/Demos {k}") };
+    [("a song", kept((0..9).map(|k| file(&format!("{k}.mp3"))).collect())), ("a folder", kept((0..9).map(folder).collect()))]
+}
+
+/// `entries` on view in Files, from the top, each with the mark of its place.
+fn marked(entries: &'static [Entry]) -> Rows<'static> {
+    let marks = MARKS.map(Some).to_vec();
+    Rows { list: List::Files, words: None, marks, ..hits(entries, Places::After(0), Vec::new()) }
+}
+
+/// A row leads with its copy's mark, on the middle of its lead's 20 points,
+/// in its own token however the row stands: at rest, under the cursor's
+/// ring, and with the pointer on its name or on the mark, where the row
+/// lights and the mark does not. A folder with one has no outline under it;
+/// the playing song's triangle stands in any mark's place; and a row whose
+/// copy says nothing leads as it always did. The marks are the rows' on view,
+/// not the list's. Guards a mark over a folder's outline, one that takes the
+/// text colour with its row, and the marks of a list scrolled down worn a
+/// page too high.
+#[test]
+fn a_row_leads_with_its_copys_mark_in_its_token_however_it_stands() {
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    for (what, entries) in songs_and_folders() {
+        for (k, mark) in MARKS.into_iter().enumerate() {
+            let own = worn(k, mark);
+            assert!(!own.is_empty(), "{mark:?}: it is drawn");
+            let (on_name, on_mark) = (pos2(LEFT + 60.0, low_row(k).center()), lead(k).center());
+            for (cursor, at, lit) in [(None, AWAY, false), (Some(k), AWAY, true), (None, on_name, true), (None, on_mark, true), (Some(k), on_mark, true)] {
+                let rows = || Rows { cursor, ..marked(entries) };
+                let _ = listed(&mut rig, vec![moved(at)], &rows);
+                let shot = listed(&mut rig, Vec::new(), &rows);
+                let what = format!("{what}, {mark:?}, the cursor {cursor:?}, the pointer at {at:?}");
+                assert_eq!(led(&shot, k), own, "{what}");
+                assert_eq!(shot.fills(pal.raised).iter().any(|rect| rect.contains(on_name)), lit, "{what}: the row's own light");
+            }
+        }
+        let outline = |k: usize| if what == "a folder" { alone(k, |ui, at| studio::icon(ui, at, Icon::Folder, Pal::now().dim)) } else { Vec::new() };
+        let _ = listed(&mut rig, vec![moved(AWAY)], &|| marked(entries));
+        for (marks, says) in [(Vec::new(), "none at all"), (vec![Some(JobMark::Kept), None], "none here"), (vec![Some(JobMark::Kept)], "fewer than the rows")] {
+            let shot = listed(&mut rig, Vec::new(), &|| Rows { marks: marks.clone(), ..marked(entries) });
+            assert_eq!(led(&shot, 1), outline(1), "{what}: {says}");
+        }
+        let shot = listed(&mut rig, Vec::new(), &|| Rows { first: 3, visible: 2, marks: vec![Some(JobMark::Failed), None], ..marked(entries) });
+        assert_eq!((led(&shot, 0), led(&shot, 1)), (worn(0, JobMark::Failed), outline(1)), "{what}: the rows on view");
+    }
+    let [(_, songs), _] = songs_and_folders();
+    let shot = listed(&mut rig, Vec::new(), &|| Rows { playing: Some("3.mp3"), ..marked(songs) });
+    let triangle = alone(3, |ui, at| studio::pointer(ui, at - vec2(0.5, 0.0), Pal::now().ok));
+    assert_eq!((led(&shot, 3), led(&shot, 2)), (triangle, worn(2, MARKS[2])), "the playing song's triangle, and no mark");
+}
+
+/// The pointer on a mark hangs its words after the dwell, alone: no glyph
+/// before them, and no key after them while key hints are on. The tooltip
+/// hangs 4 under the row on the middle of the lead, not of the row. The mark
+/// is no control: the row under it stays lit, with the hand and a song's
+/// verbs, a press there opens it as one on its name does, a right press opens
+/// a song's sheet, and the dumps list the controls they list with no mark.
+/// Guards the cells' "× cancelled", and a mark that takes its row's press.
+#[test]
+fn a_marks_tooltip_is_its_words_alone_and_its_row_works_under_it() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let said = ["waiting", "copying\u{2026}", "stopping\u{2026}", "kept", "yours", "failed", "stopped", "refused", "cancelled"];
+    let mut rig = Rig::new();
+    for (what, entries) in songs_and_folders() {
+        let rows = || marked(entries);
+        for (k, (mark, words)) in MARKS.into_iter().zip(said).enumerate() {
+            let what = format!("{what}, {mark:?}");
+            let at = lead(k).center();
+            for hints in [false, true] {
+                rig.key_hints = hints;
+                let _ = listed(&mut rig, vec![moved(AWAY)], &rows);
+                let _ = listed(&mut rig, vec![moved(at)], &rows);
+                let shot = listed(&mut rig, Vec::new(), &rows);
+                assert!(shot.tip().is_none() && shot.out.wake.is_some(), "{what}: the dwell first, and the pass it asks for");
+                rig.dwell();
+                let shot = listed(&mut rig, Vec::new(), &rows);
+                assert_eq!(shot.tip().as_deref(), Some(words), "{what}, key hints {hints}");
+                let tip = shot.out.tip.expect("its box");
+                assert!(near(tip.min.y, low_row(k).max + 4.0) && (tip.center().x - at.x).abs() <= 1.0, "{what}: under the lead: {tip:?}");
+            }
+            let shot = listed(&mut rig, Vec::new(), &rows);
+            let name = &shot.line(low_row(k))[0];
+            assert!(shot.hand() && name.font == strong(13.0), "{what}: the row lit under it: {name:?}");
+            assert!(shot.fills(pal.raised).contains(&egui::Rect::from_x_y_ranges(LEFT..=ROWS_END, low_row(k))), "{what}: and raised");
+            let bare = listed(&mut rig, Vec::new(), &|| Rows { marks: Vec::new(), ..rows() });
+            assert_eq!(shot.out.spots, bare.out.spots, "{what}: the controls listed, its verbs among them");
+            let _ = listed(&mut rig, Vec::new(), &rows);
+            let shot = listed(&mut rig, vec![button(at, true)], &rows);
+            assert_eq!(shot.presses, [(at, Act::PaneRow(List::Files, k, RowVerb::Open))], "{what}: a press opens the row");
+            let _ = listed(&mut rig, vec![button(at, false)], &rows);
+            let shot = listed(&mut rig, vec![right(at, true)], &rows);
+            let sheet = what.starts_with("a song").then_some((at, Act::More(Tab::Files, k)));
+            assert_eq!(shot.contexts, sheet.into_iter().collect::<Vec<_>>(), "{what}: a right press");
+            let _ = listed(&mut rig, vec![right(at, false)], &rows);
+        }
+    }
+}
+
+/// A tooltip hangs from a mark that is drawn, and that the pointer works.
+/// None on the playing song's row, whose triangle stands in the mark's
+/// place, nor on a row with no mark. None under a dialog or a popup, though
+/// it stand elsewhere: the track sheet, the server menu, quick config; and
+/// none where a layer of the cells' lies over the lead, though the rest of
+/// the row is its own. Under the quit's gate the rows work, and it hangs as
+/// ever. The mark is drawn under every one of them. egui alone hovers through
+/// all of these: without the gate the tooltip came up over the dialog.
+#[test]
+fn a_marks_tooltip_hangs_only_where_the_pointer_works_the_mark() {
+    let _en = crate::setup::tests::in_locale("en");
+    let [(_, songs), _] = songs_and_folders();
+    let at = lead(3).center();
+    // What hangs after the dwell with the pointer on the fourth row's lead,
+    // or is still to come.
+    let hangs = |rig: &mut Rig, rows: &dyn Fn() -> Rows<'static>| {
+        let _ = listed(rig, vec![moved(at)], rows);
+        let _ = listed(rig, Vec::new(), rows);
+        rig.dwell();
+        let shot = listed(rig, Vec::new(), rows);
+        assert!(shot.tip().is_none() || shot.out.wake.is_none());
+        (shot.tip().or(shot.out.wake.map(|_| "to come".into())), led(&shot, 3))
+    };
+    let own = worn(3, JobMark::Kept);
+    let rows = || marked(songs);
+    assert_eq!(hangs(&mut Rig::new(), &rows), (Some("kept".into()), own.clone()));
+    assert_eq!(hangs(&mut Rig::new(), &|| Rows { playing: Some("3.mp3"), ..rows() }).0, None, "the playing song's");
+    assert_eq!(hangs(&mut Rig::new(), &|| Rows { marks: vec![Some(JobMark::Kept); 3], ..rows() }).0, None, "a row with no mark");
+
+    type Up = fn(&mut Gui);
+    let states: [(&str, Up, bool); 5] = [
+        ("nothing up", |_| {}, true),
+        ("the quit's gate", |gui| gui.device.quit_gate = true, true),
+        ("the track sheet", |gui| {
+            gui.act(Act::NowMore);
+        }, false),
+        ("the server menu", |gui| {
+            gui.act(Act::SrvMenu);
+        }, false),
+        ("quick config", |gui| {
+            gui.act(Act::DjQuick(crate::gui::dj::QuickAct::Toggle));
+        }, false),
+    ];
+    for (what, up, works) in states {
+        let mut rig = Rig::new();
+        let mut gui = middle::tests::frame_gui(3);
+        gui.queue_open = true;
+        gui.app.now_playing = songs.first().and_then(|song| match song {
+            Entry::Track { track, .. } => Some((**track).clone()),
+            _ => None,
+        });
+        gui.ui.pointer = Some(rig.cells.under(at));
+        up(&mut gui);
+        drawn(&mut gui);
+        assert_eq!(gui.modal_open() || gui.servers.drop_open, what != "nothing up", "{what} is up");
+        hosted(&mut rig, &gui);
+        assert_eq!(hangs(&mut rig, &rows), (works.then(|| "kept".into()), own.clone()), "{what}");
+    }
+
+    // A layer over the leads, and one that leaves the right of them.
+    for (from, works) in [(LEFT + 20.0, false), (LEFT + 12.0, false), (LEFT + 8.0, true)] {
+        let mut rig = Rig::new();
+        rig.live = Some(vec![egui::Rect::from_min_max(pos2(from, 0.0), pos2(ROWS_END, 480.0))]);
+        assert_eq!(hangs(&mut rig, &rows), (works.then(|| "kept".into()), own.clone()), "the cells' up to {from}");
+    }
+}
+
+/// A mark that lands under a pointer at rest on its row's lead, as the
+/// server's answer does, asks for the pass that hovers it, and its tooltip
+/// comes a dwell later with no move. As the copy goes on the tooltip says how
+/// it stands now, at once, and it goes with the mark. One that lands beside
+/// the pointer asks for nothing. Guards a tooltip that never came until the
+/// hand moved.
+#[test]
+fn a_mark_that_lands_under_a_still_pointer_has_its_tooltip() {
+    let _en = crate::setup::tests::in_locale("en");
+    let [(_, songs), _] = songs_and_folders();
+    let wearing = |mark: Option<JobMark>| move || Rows { marks: vec![mark; 9], ..marked(songs) };
+    let mut rig = Rig::new();
+    for _ in 0..2 {
+        let _ = listed(&mut rig, vec![moved(lead(2).center())], &wearing(None));
+    }
+    let shot = listed(&mut rig, Vec::new(), &wearing(None));
+    assert!(!shot.fresh && shot.out.wake.is_none(), "no mark: nothing owed");
+    assert!(listed(&mut rig, Vec::new(), &wearing(Some(JobMark::Copying))).fresh, "it landed there");
+    let shot = listed(&mut rig, Vec::new(), &wearing(Some(JobMark::Copying)));
+    assert_eq!((shot.fresh, shot.out.wake), (false, Some(crate::kit::TIP_DELAY)), "its dwell begun");
+    rig.dwell();
+    for (mark, words) in [(Some(JobMark::Copying), Some("copying\u{2026}")), (Some(JobMark::Kept), Some("kept")), (None, None)] {
+        assert_eq!(listed(&mut rig, Vec::new(), &wearing(mark)).tip().as_deref(), words, "{mark:?}");
+    }
+
+    for _ in 0..2 {
+        let _ = listed(&mut rig, vec![moved(pos2(LEFT + 60.0, low_row(2).center()))], &wearing(None));
+    }
+    let shot = listed(&mut rig, Vec::new(), &wearing(Some(JobMark::Copying)));
+    assert!(!shot.fresh && shot.out.wake.is_none(), "the pointer on the name: nothing owed");
+}
+
 // ── Rows by a map, and rows with words of their own ────────────────────────
 
 /// Row `k`'s line in a room that keeps two lines for strips.
@@ -713,7 +939,8 @@ fn hits(entries: &'static [Entry], places: Places, said: Vec<RowSaid<'static>>) 
         Places::At(places) => places.len(),
     };
     let words = Some(RowWords::Said(said));
-    Rows { list: List::Search, entries, places, first: 0, visible, cursor: None, playing: None, verbs: true, words, nothing_matched: false }
+    let marks = Vec::new();
+    Rows { list: List::Search, entries, places, first: 0, visible, cursor: None, playing: None, verbs: true, words, marks, nothing_matched: false }
 }
 
 fn said(name: &'static str, aside: Option<Aside>, detail: Option<&str>) -> RowSaid<'static> {
