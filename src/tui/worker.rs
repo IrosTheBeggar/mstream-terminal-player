@@ -2594,21 +2594,29 @@ fn establish(
     username: Option<String>,
     token: Option<String>,
 ) -> Result<Event, ApiError> {
-    // A peer answers no ping through the proxy; its layered `/api` does.
-    let ping = if c.peer().is_some() { c.ping_via_info()? } else { c.ping()? };
+    // A peer refuses its guest the ping, through the proxy and over its own
+    // tunnel alike; its layered `/api` answers.
+    let ping = if browses_peer(id, c.peer()) { c.ping_via_info()? } else { c.ping()? };
     let server = c.server();
     *client = Some(Arc::new(c));
     Ok(Event::Connected { server, id: id.to_string(), username, token, ping: Box::new(ping) })
 }
 
+/// Whether a session browses a peer: through the parent's proxies, which
+/// `peer` says — a sign-in's `identity` is then the parent's — or over the
+/// peer's own tunnel, whose Connect carries no `peer` and which its
+/// `identity` alone tells.
+#[cfg(not(target_arch = "wasm32"))]
+fn browses_peer(identity: &str, peer: Option<i64>) -> bool {
+    peer.is_some() || crate::config::peer_identity_parts(identity).is_some()
+}
+
 /// The session's client aimed at what `identity` names: through the
-/// parent's proxies for `peer`, and — for a peer session, the one over the
-/// peer's own tunnel included, whose Connect carries no `peer` — asking the
+/// parent's proxies for `peer`, and, for any peer session, asking the
 /// peer's compressed covers, as [`client_for`] does for a peer's row.
 #[cfg(not(target_arch = "wasm32"))]
 fn aim_session(c: Client, identity: &str, peer: Option<i64>) -> Client {
-    let is_peer = peer.is_some() || crate::config::peer_identity_parts(identity).is_some();
-    c.with_peer(peer).with_compressed_art(is_peer)
+    c.with_peer(peer).with_compressed_art(browses_peer(identity, peer))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -5970,6 +5978,44 @@ mod tests {
         assert_eq!(names, ["cover", "connected", "listing"], "{order:?}");
         assert!(order[0].1 < Duration::from_millis(1000), "the other server's cover did not wait: {order:?}");
         assert!(order[1].1 >= Duration::from_millis(1400), "the ping really hung: {order:?}");
+    }
+
+    /// A connected server over its own tunnel is connected to with the guest
+    /// token in the ordinary slot and no `peer` to rewrite paths by. Its wall
+    /// refuses a guest `/api/v1/ping` (mStream's federation allowlist), and
+    /// asked that, going back to a server whose tunnel was still up was read
+    /// as "offline", for as many presses of Try again as it got. What a guest
+    /// may ask is the layered `GET /api`. A server of one's own is still
+    /// asked for its ping.
+    #[test]
+    fn a_connected_server_over_its_own_tunnel_is_reached_by_what_a_guest_may_ask() {
+        // The bridge's own token rides behind the path.
+        let bridge = test_server(|path| match path.split('?').next().unwrap() {
+            "/api/" => (
+                Duration::ZERO,
+                "200 OK",
+                r#"{"server":"6.28.0","user":{"vpaths":["peerlib"]},"features":{"transcode":false}}"#,
+            ),
+            _ => (Duration::ZERO, "403 Forbidden", r#"{"error":"Route not available over federation"}"#),
+        });
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        let mut client = None;
+        let answer = connect(&mut client, &bridge, &peer, Some("guest".into()), false, None, Some("lt".into()));
+        match answer {
+            Some(Event::Connected { id, token, ping, .. }) => {
+                assert_eq!((id, token.as_deref()), (peer, Some("guest")));
+                assert_eq!(ping.vpaths, ["peerlib"]);
+            }
+            other => panic!("a guest is let in: {other:?}"),
+        }
+        assert!(client.is_some_and(|c| c.peer().is_none()), "its own paths, not the parent's proxies");
+
+        let own = test_server(|path| match path {
+            "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+            _ => (Duration::ZERO, "404 Not Found", "{}"),
+        });
+        let answer = connect(&mut None, &own, &own, None, false, None, None);
+        assert!(matches!(answer, Some(Event::Connected { .. })), "one's own server: {answer:?}");
     }
 
     #[test]
