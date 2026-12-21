@@ -1636,6 +1636,83 @@ mod tests {
         gui.device.quit_gate = true;
         assert_eq!(draw(&mut gui)[2], line);
         assert_eq!(gui.ui.hit(word), None);
+
+        // The gate opens under the sheet, the page come to before its
+        // answer: the word comes up at rest. Closed again under it, it has
+        // stood this visit: it stays, and the sheet gone it answers.
+        let mut gui = peer_gui();
+        let open = |gui: &mut Gui, on: bool| gui.app.keep.gate.plugins.as_mut().unwrap().jobs.allowed = on;
+        open(&mut gui, false);
+        bouk_folder(&mut gui);
+        assert!(!draw(&mut gui)[2].contains("keep a copy"));
+        gui.app.now_playing = Some(tapes(None)[0].clone());
+        gui.act(Act::NowMore);
+        for on in [true, false] {
+            open(&mut gui, on);
+            assert!(draw(&mut gui)[2].contains("read-only   keep a copy"), "the gate open: {on}");
+            assert_ne!(gui.ui.hit(word), Some(Act::KeepWord), "the gate open: {on}");
+        }
+        gui.actions.sheet = None;
+        assert!(draw(&mut gui)[2].contains("keep a copy"));
+        assert_eq!(gui.ui.hit(word), Some(Act::KeepWord));
+
+        // A copy's state lands under the page's own window: said at once, and
+        // a button once the window is shut.
+        let mut gui = peer_gui();
+        bouk_folder(&mut gui);
+        draw(&mut gui);
+        gui.act(Act::KeepWord);
+        draw(&mut gui);
+        land_lookups(&mut gui, &[job(61, "folder:peerlib/boukmanflow", Some("folder"), "running", B, Value::Null)]);
+        let line = draw(&mut gui)[2].clone();
+        assert!(gui.app.keep.flow.is_some() && line.contains("read-only   copying…"), "{line}");
+        assert_ne!(gui.ui.hit(word), Some(Act::KeepWord));
+        key(&mut gui, KeyCode::Esc);
+        assert!(gui.app.keep.flow.is_none());
+        assert_eq!(draw(&mut gui)[2], line);
+        assert_eq!(gui.ui.hit(word), Some(Act::KeepWord));
+    }
+
+    /// A popup whose left border falls on the second cell of a wide glyph of
+    /// the header line, and the terminal draws the glyph and never the
+    /// border: the server menu lost a piece of its side to the word, which
+    /// used to be gone while the menu was open. The menu's own side is walked
+    /// over the line by a server's name one letter longer each time; the
+    /// line is walked under what does not move, by the page's.
+    #[test]
+    fn a_popups_side_is_whole_over_the_wide_words_of_the_header_line() {
+        let Some(code) = crate::setup::tests::in_own_process(&["ja", "zh"]) else { return };
+        let (mut faults, mut met) = (Vec::new(), std::collections::BTreeSet::new());
+        for (what, up) in over_a_page() {
+            let menu = what == "the server menu";
+            for pad in 0..if menu { 44 } else { 12 } {
+                let mut gui = peer_gui();
+                gui.queue_open = true;
+                let path = format!("peerlib/Boukmanflow{}", "o".repeat(if menu { 0 } else { pad }));
+                files_at(&mut gui, &path, vec![Entry::Parent, dir(&format!("{path}/Borrowed Tapes"))]);
+                let url = format!("http://{}:3000", "h".repeat(pad + 1));
+                gui.config.servers.push(crate::config::ServerEntry { url, ..Default::default() });
+                let rest = buffer(&mut gui, 100, 30);
+                let y = gui.room_rect().y;
+                up(&mut gui);
+                draw(&mut gui);
+                let now = buffer(&mut gui, 100, 30);
+                for rect in gui.ui.windows_since(crate::kit::Mark::default()) {
+                    if !(rect.top()..rect.bottom()).contains(&y) || rect.x == 0 {
+                        continue;
+                    }
+                    let wide = |buf: &Buffer| crate::kit::width(buf[(rect.x - 1, y)].symbol()) > 1;
+                    if wide(&rest) {
+                        met.insert(what);
+                    }
+                    if wide(&now) {
+                        faults.push(format!("{code}: {what}, {pad} letters more: {}", text_of(&now, y)));
+                    }
+                }
+            }
+        }
+        assert!(met.contains("the server menu"), "{code}: the walk met none of it: {met:?}");
+        assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
     }
 
     #[test]
@@ -1927,6 +2004,27 @@ mod tests {
         // The filter taking text: `c` is a letter of it — no word.
         gui.app.filtering = true;
         assert!(!room_line(&mut gui).contains("keep a copy"));
+        gui.app.filtering = false;
+        // The state of the page's own copy names no key: it stands, a button,
+        // wherever the keys are and whatever row is held.
+        land_lookups(&mut gui, &[job(62, "album:boukmanflow|borrowed tapes", Some("album"), "running", B, Value::Null)]);
+        let copying = room_line(&mut gui);
+        let at = copying.split("copying…").next().map(super::cells).unwrap();
+        assert!(copying.contains("copying…"), "{copying}");
+        let elsewhere: [(&str, Step); 3] = [
+            ("the queue's keys", |gui| gui.app.focus = Focus::Queue),
+            ("the filter", |gui| gui.app.filtering = true),
+            ("a song held", |gui| {
+                gui.app.library.state.select(Some(1));
+                gui.albums.wall.tracks.held = true;
+            }),
+        ];
+        for (what, go) in elsewhere {
+            (gui.app.focus, gui.app.filtering) = (Focus::Browser, false);
+            go(&mut gui);
+            assert_eq!(room_line(&mut gui), copying, "{what}");
+            assert_eq!(gui.ui.hit(Position { x: 17 + at + 1, y: 2 }), Some(Act::KeepWord), "{what}");
+        }
     }
 
     #[test]

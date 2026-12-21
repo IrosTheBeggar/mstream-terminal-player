@@ -1637,6 +1637,7 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         .border_style(dim());
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
+    super::keep::clear_spill(frame, rect);
 
     let marker = super::forward_glyph();
     let star = super::star_glyph();
