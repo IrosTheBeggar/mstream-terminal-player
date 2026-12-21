@@ -639,6 +639,49 @@ fn a_way_backs_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
     }
 }
 
+// ── Keep a copy's marks ────────────────────────────────────────────────────
+
+/// Everything a copy can stand at.
+const MARKS: [JobMark; 9] = [
+    JobMark::Waiting,
+    JobMark::Copying,
+    JobMark::Stopping,
+    JobMark::Kept,
+    JobMark::Yours,
+    JobMark::Failed,
+    JobMark::Stopped,
+    JobMark::Refused,
+    JobMark::Cancelled,
+];
+
+/// Each way a copy stands has its mark and its ink, and by the two egui tells
+/// apart what the cells do by their glyph and its token, and nothing more:
+/// one coming over, in the accent, from one that stops, dim. Guards a mark
+/// added to one face alone, or in another token there.
+#[test]
+fn a_copys_mark_and_its_ink_tell_what_the_cells_glyph_and_token_tell() {
+    use crate::gui::keep::{mark_glyph, mark_style};
+    let pal = Pal::now();
+    let of = |mark| (job_shape(mark), job_ink(mark, &pal));
+    let want = [
+        (CopyShape::Clock, pal.dim),
+        (CopyShape::Down, pal.accent),
+        (CopyShape::Down, pal.dim),
+        (CopyShape::Check, pal.ok),
+        (CopyShape::Check, pal.dim),
+        (CopyShape::Bang, pal.gold),
+        (CopyShape::Bang, pal.gold),
+        (CopyShape::Bang, pal.gold),
+        (CopyShape::Cross, pal.dim),
+    ];
+    assert_eq!(MARKS.map(of), want);
+    for (one, other) in MARKS.iter().flat_map(|one| MARKS.iter().map(move |other| (*one, *other))) {
+        let (a, b) = (of(one), of(other));
+        assert_eq!(a.0 == b.0, mark_glyph(one) == mark_glyph(other), "{one:?} and {other:?}: the mark");
+        assert_eq!(a.1 == b.1, mark_style(one) == mark_style(other), "{one:?} and {other:?}: the ink");
+    }
+}
+
 // ── Rows by a map, and rows with words of their own ────────────────────────
 
 /// Row `k`'s line in a room that keeps two lines for strips.

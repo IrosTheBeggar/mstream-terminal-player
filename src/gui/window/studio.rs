@@ -1103,6 +1103,66 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
     }
 }
 
+/// The marks that say how a copy stands, the Rows board's (Rows.dc.html, R4):
+/// what the cells say with "✓", "↓", "◷", "!" and "×", most of which the
+/// panel's faces have no glyph for. Which copy wears which, and in what ink,
+/// is its face's to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyShape {
+    /// It is there.
+    Check,
+    /// It is coming over: an arrow down.
+    Down,
+    /// It waits its turn: a clock.
+    Clock,
+    /// It went wrong: an exclamation mark.
+    Bang,
+    /// It was called off.
+    Cross,
+}
+
+/// The copy's mark `shape` in `ink`, in a box of 12 points centred on `at`,
+/// its strokes heavier than an [`Icon`]'s: it stands where the cells draw
+/// theirs bold.
+#[allow(dead_code)] // used from commit 6
+pub(crate) fn copy_mark(ui: &Ui, at: Pos2, shape: CopyShape, ink: Color32) {
+    let o = at - vec2(6.0, 6.0);
+    let p = |x: f32, y: f32| o + vec2(x, y);
+    let painter = ui.painter();
+    match shape {
+        // M2.2 6.3l2.6 2.6L9.8 3.6.
+        CopyShape::Check => {
+            painter.add(Shape::line(vec![p(2.2, 6.3), p(4.8, 8.9), p(9.8, 3.6)], Stroke::new(1.8, ink)));
+        }
+        // M6 1.5v8M2.5 6.2L6 9.7l3.5-3.5. The shaft is a path too: egui moves
+        // a line of its own onto whole pixels, off the middle of its head.
+        CopyShape::Down => {
+            let stroke = Stroke::new(1.7, ink);
+            painter.add(Shape::line(vec![p(6.0, 1.5), p(6.0, 9.5)], stroke));
+            painter.add(Shape::line(vec![p(2.5, 6.2), p(6.0, 9.7), p(9.5, 6.2)], stroke));
+        }
+        // A ring of 4.6 at 6,6 and M6 3.4V6h2.4. egui strokes a ring outside
+        // its radius, the canvas half either side of it.
+        CopyShape::Clock => {
+            let stroke = Stroke::new(1.5, ink);
+            painter.circle_stroke(p(6.0, 6.0), 4.6 - stroke.width / 2.0, stroke);
+            painter.add(Shape::line(vec![p(6.0, 3.4), p(6.0, 6.0), p(8.4, 6.0)], stroke));
+        }
+        // M6 1.8v5.6, 1.9 wide, and a dot of 1.1. The bar is filled, for egui
+        // runs a stroke's soft end on by a pixel; and the dot stands at 10,
+        // the canvas's 9.8, so that at 100 % a dark row parts the two.
+        CopyShape::Bang => {
+            painter.rect_filled(Rect::from_min_max(p(5.05, 1.8), p(6.95, 7.4)), CornerRadius::ZERO, ink);
+            painter.circle_filled(p(6.0, 10.0), 1.1, ink);
+        }
+        // M3.4 3.4l5.2 5.2M8.6 3.4l-5.2 5.2.
+        CopyShape::Cross => {
+            painter.line_segment([p(3.4, 3.4), p(8.6, 8.6)], Stroke::new(1.7, ink));
+            painter.line_segment([p(8.6, 3.4), p(3.4, 8.6)], Stroke::new(1.7, ink));
+        }
+    }
+}
+
 // ── Meters ────────────────────────────────────────────────────────────────
 
 /// An LED meter standing on `base`, centred on `cx`: `lit` segments of
@@ -11674,5 +11734,198 @@ mod frame_pieces {
                 assert!(shown.targets[4].0.max.x <= 376.0, "{what}: in its 368 points: {:?}", shown.targets);
             }
         }
+    }
+}
+
+/// What a pass paints, pixel by pixel, as the window's GPU fills it: for a
+/// test of what is seen, where the shapes alone do not tell. A stroke's soft
+/// edge and a small dot's come of egui's tessellator, past the box its points
+/// span.
+#[cfg(test)]
+pub(crate) mod raster {
+    use egui::epaint::{Mesh, Primitive, Vertex};
+
+    use super::*;
+
+    /// A window's pixels, from its top left, each its red, green and blue
+    /// from nothing to 1.
+    pub(crate) struct Picture {
+        pub(crate) wide: usize,
+        pub(crate) high: usize,
+        pub(crate) pixels: Vec<[f32; 3]>,
+    }
+
+    impl Picture {
+        pub(crate) fn at(&self, x: usize, y: usize) -> [f32; 3] {
+            self.pixels[y * self.wide + x]
+        }
+    }
+
+    /// The pass `out` of `ctx`, over a window `size` points large and filled
+    /// with `ground`. Every pixel is taken at its middle, a triangle's edge
+    /// is one triangle's alone, and what is painted goes over what is there
+    /// in egui's own colours, as its shader mixes them. A cover is left out:
+    /// only the fonts' texture is read.
+    pub(crate) fn picture(ctx: &egui::Context, out: egui::FullOutput, size: Vec2, ground: Color32) -> Picture {
+        let ppp = out.pixels_per_point;
+        let (wide, high) = ((size.x * ppp).round() as usize, (size.y * ppp).round() as usize);
+        let part = |c: u8| f32::from(c) / 255.0;
+        let mut picture = Picture { wide, high, pixels: vec![[part(ground.r()), part(ground.g()), part(ground.b())]; wide * high] };
+        let atlas = ctx.fonts(|fonts| fonts.image());
+        for job in ctx.tessellate(out.shapes, ppp) {
+            let Primitive::Mesh(mesh) = &job.primitive else { continue };
+            if mesh.texture_id == egui::TextureId::default() {
+                fill(&mut picture, mesh, job.clip_rect, ppp, &atlas);
+            }
+        }
+        picture
+    }
+
+    /// `mesh` over `picture`, inside `clip`.
+    fn fill(picture: &mut Picture, mesh: &Mesh, clip: Rect, ppp: f32, atlas: &egui::ColorImage) {
+        let side = |a: [f64; 2], b: [f64; 2], p: [f64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        // On the edge from `a` to `b`: the triangle's own where the edge is
+        // its top or runs down its left.
+        let owns = |a: [f64; 2], b: [f64; 2]| (a[1] == b[1] && b[0] > a[0]) || b[1] < a[1];
+        for corners in mesh.indices.chunks_exact(3) {
+            let mut v: [&Vertex; 3] = [0, 1, 2].map(|k| &mesh.vertices[corners[k] as usize]);
+            let at = |v: &Vertex| [f64::from(v.pos.x * ppp), f64::from(v.pos.y * ppp)];
+            let mut area = side(at(v[0]), at(v[1]), at(v[2]));
+            if area < 0.0 {
+                v.swap(1, 2);
+                area = -area;
+            }
+            if area <= 0.0 {
+                continue;
+            }
+            let [a, b, c] = v.map(at);
+            let span = |k: usize, low: f32, high: f32, most: usize| {
+                let least = a[k].min(b[k]).min(c[k]).max(f64::from(low * ppp).round());
+                let last = a[k].max(b[k]).max(c[k]).min(f64::from(high * ppp).round());
+                (least.floor().max(0.0) as usize)..(last.ceil().max(0.0) as usize).min(most)
+            };
+            let (left, right) = ((clip.min.x * ppp).round() as usize, (clip.max.x * ppp).round() as usize);
+            let (top, foot) = ((clip.min.y * ppp).round() as usize, (clip.max.y * ppp).round() as usize);
+            for y in span(1, clip.min.y, clip.max.y, picture.high).filter(|y| (top..foot).contains(y)) {
+                for x in span(0, clip.min.x, clip.max.x, picture.wide).filter(|x| (left..right).contains(x)) {
+                    let p = [x as f64 + 0.5, y as f64 + 0.5];
+                    let shares = [side(b, c, p), side(c, a, p), side(a, b, p)];
+                    let edges = [owns(b, c), owns(c, a), owns(a, b)];
+                    if shares.iter().zip(edges).any(|(share, own)| *share < 0.0 || (*share == 0.0 && !own)) {
+                        continue;
+                    }
+                    let share = shares.map(|share| (share / area) as f32);
+                    let mix = |of: &dyn Fn(&Vertex) -> f32| (0..3).map(|k| share[k] * of(v[k])).sum::<f32>();
+                    let texel = sample(atlas, mix(&|v| v.uv.x), mix(&|v| v.uv.y));
+                    let ink = [0, 1, 2, 3].map(|k| mix(&|v| f32::from(v.color.to_array()[k]) / 255.0) * texel[k]);
+                    let under = &mut picture.pixels[y * picture.wide + x];
+                    for k in 0..3 {
+                        under[k] = ink[k] + under[k] * (1.0 - ink[3]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The fonts' texture at `u`, `v`, between its four nearest texels.
+    fn sample(atlas: &egui::ColorImage, u: f32, v: f32) -> [f32; 4] {
+        let [wide, high] = atlas.size;
+        let (x, y) = (u * wide as f32 - 0.5, v * high as f32 - 0.5);
+        let texel = |dx: usize, dy: usize| {
+            let near = |at: f32, by: usize, most: usize| (at.floor().max(0.0) as usize + by).min(most - 1);
+            atlas.pixels[near(y, dy, high) * wide + near(x, dx, wide)].to_array().map(|c| f32::from(c) / 255.0)
+        };
+        let (fx, fy) = ((x - x.floor()) * f32::from(x >= 0.0), (y - y.floor()) * f32::from(y >= 0.0));
+        let texels = [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)];
+        [0, 1, 2, 3].map(|k| texels.iter().map(|(dx, dy, share)| texel(*dx, *dy)[k] * share).sum())
+    }
+}
+
+/// Keep a copy's marks, as they are seen.
+#[cfg(test)]
+mod copy_marks {
+    use super::raster::{Picture, picture};
+    use super::*;
+
+    const SHAPES: [CopyShape; 5] = [CopyShape::Check, CopyShape::Down, CopyShape::Clock, CopyShape::Bang, CopyShape::Cross];
+    const SCREEN: Vec2 = vec2(40.0, 40.0);
+
+    /// `draw`'s paint in white on black, in a window of [`SCREEN`] at `ppp`
+    /// pixels a point.
+    fn seen(ppp: f32, mut draw: impl FnMut(&Ui)) -> Picture {
+        let ctx = egui::Context::default();
+        super::super::panel::fonts(&ctx);
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+        let mut out = ctx.run_ui(input, |ui| draw(ui));
+        out.textures_delta.clear();
+        assert_eq!(out.pixels_per_point, ppp);
+        picture(&ctx, out, SCREEN, Color32::BLACK)
+    }
+
+    /// Each mark keeps its ink, soft edges and all, inside its box of 12
+    /// points at every scale, on the middle of whole points and beside it,
+    /// so a row's lead of 20 holds it and nothing beside it is touched; and
+    /// it is bold: some of it is lit whole. Guards a ring stroked outside its
+    /// radius, as egui strokes one, which ran over the box's edge.
+    #[test]
+    fn a_copys_mark_keeps_its_ink_inside_its_twelve_points() {
+        for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            for at in [pos2(20.0, 20.0), pos2(20.3, 19.6)] {
+                let own = Rect::from_center_size(at, vec2(12.0, 12.0));
+                for shape in SHAPES {
+                    let shot = seen(ppp, |ui| copy_mark(ui, at, shape, Color32::WHITE));
+                    let mut most = 0.0_f32;
+                    for (x, y) in (0..shot.high).flat_map(|y| (0..shot.wide).map(move |x| (x, y))) {
+                        let [lit, ..] = shot.at(x, y);
+                        most = most.max(lit);
+                        let pixel = Rect::from_min_size(pos2(x as f32, y as f32) / ppp, Vec2::splat(1.0 / ppp));
+                        assert!(lit < 0.004 || pixel.intersect(own).is_positive(), "{shape:?} at {ppp}, {at:?}: {lit} at {pixel:?}, out of {own:?}");
+                    }
+                    assert!(most > 0.95, "{shape:?} at {ppp}, {at:?}: nowhere lit whole: {most}");
+                }
+            }
+        }
+    }
+
+    /// The exclamation mark reads as a bar and a dot at 100 %, where a pixel
+    /// is a point: between the two a whole row of pixels is all but dark, a
+    /// fifth lit at the most. Guards the dot where the board has it, whose
+    /// soft edge greyed that row and drew the mark into one stick.
+    #[test]
+    fn the_exclamation_mark_keeps_its_dot_apart() {
+        let shot = seen(1.0, |ui| copy_mark(ui, pos2(20.0, 20.0), CopyShape::Bang, Color32::WHITE));
+        let rows: Vec<f32> = (14..26).map(|y| (0..shot.wide).map(|x| shot.at(x, y)[0]).fold(0.0, f32::max)).collect();
+        let lit = |rows: &[f32]| rows.iter().any(|row| *row > 0.8);
+        let apart = (1..rows.len() - 1).any(|k| rows[k] < 0.2 && lit(&rows[..k]) && lit(&rows[k + 1..]));
+        assert!(apart, "the bar, a gap, the dot, from the box's top: {rows:?}");
+    }
+
+    /// The arrow, the exclamation mark and the cross are the same either side
+    /// of their middle at every scale. Guards the arrow's shaft drawn as a
+    /// line of its own, which egui moves onto whole pixels: at 150 % it stood
+    /// half a pixel to the right of its head.
+    #[test]
+    fn the_even_marks_are_even_at_every_scale() {
+        for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            for shape in [CopyShape::Down, CopyShape::Bang, CopyShape::Cross] {
+                let shot = seen(ppp, |ui| copy_mark(ui, pos2(20.0, 20.0), shape, Color32::WHITE));
+                for (x, y) in (0..shot.high).flat_map(|y| (0..shot.wide / 2).map(move |x| (x, y))) {
+                    let (one, other) = (shot.at(x, y)[0], shot.at(shot.wide - 1 - x, y)[0]);
+                    assert!((one - other).abs() < 0.02, "{shape:?} at {ppp}: {one} and {other} at {x}, {y} and across");
+                }
+            }
+        }
+    }
+
+    /// The clock's ring stands on the board's circle, half its stroke either
+    /// side of 4.6 points, and its hands meet at its middle.
+    #[test]
+    fn the_clocks_ring_stands_on_its_circle() {
+        let shot = seen(3.0, |ui| copy_mark(ui, pos2(20.0, 20.0), CopyShape::Clock, Color32::WHITE));
+        // Along the row left of its middle, which no hand is on.
+        let lit = |r: f32| shot.at(((20.0 - r) * 3.0).floor() as usize, 60)[0];
+        assert!(lit(4.6) > 0.95 && lit(3.2) < 0.05 && lit(5.8) < 0.05, "{:?}", [3.2, 4.6, 5.8].map(lit));
+        assert!(shot.at(60, 60)[0] > 0.95, "its hands at its middle");
     }
 }

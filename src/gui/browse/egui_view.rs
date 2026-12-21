@@ -46,7 +46,7 @@ use egui::{Align, Align2, Color32, FontId, Id, Pos2, Rangef, Response, Stroke, S
 use ratatui::layout::Rect;
 use rust_i18n::t;
 
-use crate::api::types::GenreSource;
+use crate::api::types::{GenreSource, JobMark};
 use crate::gui::albums::AlbumHead;
 use crate::gui::cover::egui_view::Want;
 use crate::gui::keep_doors::LADDER;
@@ -54,7 +54,7 @@ use crate::gui::moods::{MoodAct, StripPart};
 use crate::gui::search::{Aside, RowWords, tells};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
-    self, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
+    self, CopyShape, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
 };
 use crate::gui::{Act, List, RowVerb, bar, keep_doors, library, servers};
 use crate::kit::STRIP_BUCKETS;
@@ -370,6 +370,32 @@ fn numbered(entry: &Entry) -> Option<(&str, &str)> {
     let Entry::Node { label, node: LibraryNode::Genre(name, _) } = entry else { return None };
     let number = label.strip_prefix(name.as_str())?.strip_prefix(' ')?;
     Some((name, number))
+}
+
+/// The mark a copy that stands at `mark` wears, the cells' glyph for it
+/// (`keep::mark_glyph`) as a shape: one coming over and one that stops wear
+/// the same arrow, and their inks tell them apart ([`job_ink`]).
+#[allow(dead_code)] // used from commit 6
+pub(crate) fn job_shape(mark: JobMark) -> CopyShape {
+    match mark {
+        JobMark::Kept | JobMark::Yours => CopyShape::Check,
+        JobMark::Copying | JobMark::Stopping => CopyShape::Down,
+        JobMark::Waiting => CopyShape::Clock,
+        JobMark::Failed | JobMark::Stopped | JobMark::Refused => CopyShape::Bang,
+        JobMark::Cancelled => CopyShape::Cross,
+    }
+}
+
+/// The ink of a copy that stands at `mark`, its mark's and its word's, the
+/// cells' tokens (`keep::mark_style`): a live copy in the accent, kept ok,
+/// the troubled gold, the rest dim.
+pub(crate) fn job_ink(mark: JobMark, pal: &Pal) -> Color32 {
+    match mark {
+        JobMark::Copying => pal.accent,
+        JobMark::Kept => pal.ok,
+        JobMark::Failed | JobMark::Stopped | JobMark::Refused => pal.gold,
+        JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled => pal.dim,
+    }
 }
 
 /// How wide `name`, a row's or a way back's, stands at the most, lit or at
