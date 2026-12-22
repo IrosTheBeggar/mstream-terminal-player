@@ -2128,7 +2128,9 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
         // own line stands.
         pick_keys(pick)
     } else if gui.screen == Screen::NowPlaying {
-        t!("gui.tips.now")
+        // The digits pick the tabs that stand, and Lyrics and Similar come
+        // and go.
+        t!("gui.tips.now", n = gui.app.now_tabs().len())
     } else if gui.screen == Screen::Stats {
         under_a_pick(gui, stats::tips(gui), usize::from(area.width.saturating_sub(2)))
     } else if gui.screen == Screen::Admin {
@@ -6456,6 +6458,25 @@ mod tests {
         assert_eq!(gui.app.now_tab(), NowTab::Visualizer);
         super::handle_key(&mut gui, KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE));
         assert_eq!(gui.app.now_tab(), NowTab::AutoDj);
+    }
+
+    /// Now Playing's tips name as many tabs as stand: three without lyrics
+    /// or Similar, four with one of them, five with both. They named five
+    /// whatever stood, and the digits past the last tab did nothing.
+    #[test]
+    fn now_playings_tips_count_the_tabs_that_stand() {
+        let _en = crate::setup::tests::in_locale("en");
+        for (lyrics, similar, tabs) in [(false, false, 3), (true, false, 4), (false, true, 4), (true, true, 5)] {
+            let mut gui = browsing_gui();
+            gui.config.gui.key_hints = true;
+            let mut playing = track("music/a.mp3", "Night Drive", 252.0);
+            playing.metadata.has_lyrics = lyrics;
+            gui.app.now_playing = Some(playing);
+            gui.app.capabilities.discovery = similar;
+            gui.act(Act::Screen(Screen::NowPlaying));
+            let footer = draw(&mut gui).pop().expect("the footer's row");
+            assert!(footer.trim_start().starts_with(&format!("1-{tabs} tabs")), "lyrics {lyrics}, Similar {similar}: {footer}");
+        }
     }
 
     #[test]

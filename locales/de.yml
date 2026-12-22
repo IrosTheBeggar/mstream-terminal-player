@@ -2447,7 +2447,7 @@ gui:
     files: "↑↓ Zeile · Enter öffnen · h zurück · a einreihen · Tab Warteschl. · Space Pause · f Filter · q Ende"
     rows: "↑ ↓ Zeilen · ← → ändern · Enter umschalten · Esc fertig · 1-8 Bereiche · q beenden"
     base: "1-8 Bereiche · Tab Warteschl. · Space Pause · D Auto DJ · G Entdecken · T Stats · M Admin · q Ende"
-    now: "1-5 Tabs · ↑ ↓ Liste · Enter Play · Space Pause · -/+ Lautstärke · m Aktionen · 0 Bibliothek"
+    now: "1-%{n} Tabs · ↑ ↓ Liste · Enter Play · Space Pause · -/+ Lautstärke · m Aktionen · 0 Bibliothek"
     stats_back: "Esc Bibliothek"
     servers: "↑ ↓ Zeilen · Enter wechseln · e bearbeiten · d Standard · p koppeln · x entfernen · Esc zurück"
     servers_bundled: "↑ ↓ Zeilen · Enter wechseln · e bearbeiten · d Standard · p koppeln · Esc zurück"

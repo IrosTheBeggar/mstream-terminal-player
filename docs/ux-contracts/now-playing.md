@@ -108,7 +108,8 @@ pointer needs to drive the view: the transport under the cover.
    under `[gui] key_hints`); the view's own hint row is not drawn. Its
    left half carries the screen's note instead, its right the modes. With
    a pick armed the line stays the screen's *(2026-12-22)*: Enter plays
-   here, and answers a pick on the Library alone.
+   here, and answers a pick on the Library alone. It names the digits of
+   the tabs that stand, "1-3", "1-4" or "1-5 tabs" *(2026-12-22)*.
 10. **The visualizer asks for thirty frames a second** while it moves
     (`App::drawing_audio`); every other tab idles at the poll. So does
     this one while the window is too small for the screens and the mini
@@ -257,3 +258,7 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   the screen's, "Enter picks" among them, which Enter does not do here.
   Esc is the pick's now, after the Auto-DJ tab's modes, and the line is
   the screen's own.
+- **2026-12-22, later — The footer counts the tabs** (clause 9). It said
+  "1-5 tabs" whatever stood, but Lyrics is there only for a track that
+  has them and Similar only where the server offers it. With three tabs
+  up, `4` and `5` do nothing, and the line no longer names them.

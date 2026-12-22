@@ -2447,7 +2447,7 @@ gui:
     files: "↑ ↓ ligne · Enter ouvrir · h retour · a en file · Tab file · Espace pause · f filtre · q quitter"
     rows: "↑ ↓ lignes · ← → régler · Enter basculer · Esc fini · 1-8 sections · q quitter"
     base: "1-8 sections · Tab file · Space lecture · D Auto DJ · G découvrir · T stats · M admin · q quitter"
-    now: "1-5 onglets · ↑ ↓ liste · Entrée lire · Espace pause · -/+ volume · m actions · 0 bibliothèque"
+    now: "1-%{n} onglets · ↑ ↓ liste · Entrée lire · Espace pause · -/+ volume · m actions · 0 bibliothèque"
     stats_back: "Échap bibliothèque"
     servers: "↑ ↓ lignes · Enter changer · e modifier · d défaut · p appairer · x retirer · Esc retour"
     servers_bundled: "↑ ↓ lignes · Enter changer · e modifier · d défaut · p appairer · Esc retour"

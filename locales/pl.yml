@@ -2447,7 +2447,7 @@ gui:
     files: "↑ ↓ ruch · Enter otwórz · h wstecz · a kolejka · Tab kolejka · Space pauza · f filtr · q wyjdź"
     rows: "↑ ↓ wiersze · ← → zmień · Enter przełącz · Esc gotowe · 1-8 sekcje · q wyjdź"
     base: "1-8 sekcje · Tab kolejka · Space pauza · D Auto DJ · G odkrywaj · T statystyki · M admin · q wyjdź"
-    now: "1-5 karty · ↑ ↓ lista · Enter odtwórz · Spacja pauza · -/+ głośność · m akcje · 0 biblioteka"
+    now: "1-%{n} karty · ↑ ↓ lista · Enter odtwórz · Spacja pauza · -/+ głośność · m akcje · 0 biblioteka"
     stats_back: "Esc biblioteka"
     servers: "↑ ↓ wiersze · Enter przełącz · e edytuj · d domyślny · p paruj · x usuń · Esc wstecz"
     servers_bundled: "↑ ↓ wiersze · Enter przełącz · e edytuj · d domyślny · p paruj · Esc wstecz"
