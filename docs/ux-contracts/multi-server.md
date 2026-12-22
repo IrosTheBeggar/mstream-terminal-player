@@ -1517,3 +1517,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
   again by Quick Connect. The code's window no longer says to copy the code
   below, where a small window has cut it. And a sign-in that was refused is
   told in the reader's language.
+- **2026-12-22 — A page stays in sight under the servers' dialogs** (entry
+  point 3, clause 12). The add form blanked an egui page while it was up:
+  `[+]` pressed on Stats, on the MP3 Player or on Admin left a bare ground
+  round it. (A server's QR code and the questions of Manage servers stand
+  over the Library alone.) The page is drawn round the form now, under the
+  one scrim, and hears none of the pointer. A field open on it rests while
+  the form is up, so one caret shows, where the letters go; under the
+  picker, which egui draws over the page, it stays as it is. Whether
+  egui's picker may float over a page is still the owner's to say.

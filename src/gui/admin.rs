@@ -596,9 +596,9 @@ fn under_modal(lay: &Layout, log_on: bool) -> Vec<Rect> {
 /// The GUI's cells beside the room that read as under its modal's scrim
 /// this frame ([`under_modal`]): while egui draws the room (`by_egui`) and
 /// its modal is up, but none under a GUI modal that dims the window. The
-/// page stands down under that one, and the chrome's scrim is the only one
-/// over them (D-S3-34): dimmed for the room's as well, they read darker
-/// than the room beside them.
+/// room's modal lays no scrim under that one (`studio::Above`), and the
+/// chrome's is the only one over them and the room alike (D-S3-34): dimmed
+/// for the room's as well, they read darker than the room beside them.
 #[cfg(feature = "window")]
 fn beside_modal(gui: &Gui, by_egui: bool, modal: bool, lay: &Layout, log_on: bool) -> Vec<Rect> {
     if by_egui && modal && !gui.dims_the_window() { under_modal(lay, log_on) } else { Vec::new() }
@@ -706,10 +706,11 @@ fn egui_frame(gui: &mut Gui, grid: Rect, lay: &Layout, look: Option<&Look>, room
     let Some(parts) = egui_parts(lay, face, look.is_some()) else { return ByEgui::default() };
     // A GUI modal or the server menu owns the pointer, and nothing egui
     // draws shows the hand or lights under it, as `pointer` has the cells
-    // let go of the pointer: over the region the panel stands down and
-    // egui hears no more of the pointer, so what egui last hovered would
-    // show the hand over the GUI's own for as long as it is up. Under a
-    // room's modal the log neither lights nor takes the pointer (clause 18).
+    // let go of the pointer. The room stays in sight round a modal in cells,
+    // and its egui is told that the pointer is gone (window/panel.rs), but
+    // only after this frame's draw: until its next pass, what it last
+    // hovered would show the hand over the GUI's own. Under a room's modal
+    // the log neither lights nor takes the pointer (clause 18).
     let gui_owns_pointer = gui.modal_open() || gui.servers.drop_open;
     let key_hints = gui.config.gui.key_hints;
     let above = gui.above_the_page();
@@ -1720,7 +1721,7 @@ mod tests {
     /// Under a GUI modal that dims the window, opened over a room's own
     /// modal (the servers' form, which the strip's [+] opens, over the Users
     /// room's add form), none of the GUI's cells beside the room is noted
-    /// for the room's scrim: the page stands down under the GUI's modal, and
+    /// for the room's scrim: the room's modal lays none under the GUI's, and
     /// the chrome's scrim is the only one over them (D-S3-34). Noted as well,
     /// the room's first row and the gutter were dimmed twice and read darker
     /// than the room beside them. Under the room's modal alone they are

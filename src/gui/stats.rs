@@ -106,7 +106,8 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
     let view = Rect { y: view.y + 1, height: view.height.saturating_sub(1), ..view };
     gui.stats.top = view.y;
     // In a window of its own the page is drawn by egui over these cells,
-    // which stay blank (window/panel.rs); keys still reach it as below.
+    // which stay blank (window/panel.rs), and stays in sight round whatever
+    // of the GUI's the cells draw over it; keys still reach it as below.
     #[cfg(feature = "window")]
     {
         gui.stats.egui_hand = false;

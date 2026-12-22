@@ -1805,10 +1805,17 @@ comes from the cache, or a download, beside them.
     whole tab in cells, as clauses 1–67 tell it. A GUI overlay in cells
     over the region — a GUI modal, a cells tooltip such as the pick
     banner's [X], and with the chrome in cells the server menu and the
-    strip's tooltips — stands it down while it is up, as on the other egui
-    pages. The chrome's own server menu and the strip's tooltips float
-    over the page instead, which stays drawn beneath them; while the menu
-    is up the page hears none of the pointer.
+    strip's tooltips — leaves the page in sight, cut round it, as on the
+    other egui pages *(2026-12-22; the page went blank before)*. A write's
+    percentage and a sync's count go on under it. The page hears none of
+    the pointer while the overlay is up, beside the quit gate's box too,
+    where the rest of the window answers (clause 57); a button held down on
+    the page as it comes stays the page's until the hand lets go. Under a
+    GUI modal that dims the window a gate or a sheet of the page's lays no
+    scrim of its own, and under any GUI modal the page's open field rests,
+    with no caret, until the modal goes. The chrome's own server menu and
+    the strip's tooltips float over the page, which stays drawn beneath
+    them; while the menu is up the page hears none of the pointer.
 69. **The model stays the model.** Keys never reach egui: the page's
     keymap still moves the view, opens Details, answers the gates, walks
     the sheets' stops and edits their fields (clause 12), and egui draws
@@ -3718,3 +3725,12 @@ setting no locale, prints in English.
   at its end while the pointer is on the box in its line. Whether the gate
   holds the whole window, as a dialog does, is still the owner's to say
   (library-shell.md, open question 5).
+- **2026-12-22 — The page stays in sight under a dialog (clause 68).** The
+  servers' form, the quit's gate during a sync, or the tooltip of a pick's
+  [X] blanked the egui page while it was up, so the gate that asks whether
+  to stop a sync hid the sync itself, all but the percentage on the tab.
+  The page is drawn round them now, quiet, and what moves on it
+  moves on. Its own gates and sheets lay no second scrim under
+  a modal that dims the window, and a path being typed shows no
+  caret of its own there. Whether the chrome's popups may
+  float over the page is still the owner's to say.

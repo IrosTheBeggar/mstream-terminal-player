@@ -76,7 +76,9 @@ federated peer's parent serves it as it serves the queue.
    release of a press that began on the page, which stay the page's there
    (a thumb dragged to the top overshoots onto them). A GUI modal (the
    add-server form, the server menu, a torrent dialog) owns the pointer
-   whole while open, as elsewhere.
+   whole while open, as elsewhere. The page stays in sight round it and
+   goes on. Where the modal dims the window, the page's question over a
+   play lays no scrim of its own *(2026-12-22)*.
 6. **The footer** shows the page's hint line — the keys that work now, in
    the page's order — with "Esc library" after it while nothing on the
    page is selected or open. With a pick armed the part that names Esc
@@ -261,3 +263,9 @@ the no-session sentence; `gui.tips.base` names `T` (and `M`, since
   And the footer offered the pick's "Enter picks", which the page does not
   hear. Esc is the modal's, then the pick's, and the page's hint stands
   with its part on Esc told as it is.
+- **2026-12-22 — The page under a dialog (clause 5).** In the desktop
+  window the page was a blank field while a dialog stood over it. It stays
+  in sight round the dialog now. Its question over a play laid
+  a shade of its own whatever stood over it, and in sight under
+  the window's scrim the page would have been darker than
+  the window round it: it lays the kit's scrim, and none under that one.

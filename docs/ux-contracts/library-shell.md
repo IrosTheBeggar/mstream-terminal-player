@@ -911,6 +911,9 @@ to every room and the list about to play stay where they are.
       quit's gate, the modal's own tooltip). A modal that clears its room's
       width on its rows (docs/ui-kit.md, Modal) stands in its window, the
       cleared ground dimmed beside it.
+    - **One scrim**: a page that egui draws (Stats, the MP3 Player, Admin)
+      stays in sight under it, cut round a modal of the cells', and a modal
+      of the page's own lays none while this one is up *(2026-12-22)*.
     - **Spared**: the window's last row while it carries the quit's
       countdown, or the tips, which then name the modal's keys (with key
       hints on, and always on the MP3 Player tab); and Peer recs' clip
@@ -1371,7 +1374,10 @@ search-room.md's.
   the scrim is cut round: `Surface::windows_since` the mark, a band
   given as its window (`Surface::overlay_banded`), Peer recs' band row
   (`PeerRecsUi.band_row`, noted as the room draws) and the last row.
-  `chrome::draw` paints it, a part of the whole window.
+  `chrome::draw` paints it, a part of the whole window. A page that egui
+  draws hears of it from its host (`Gui::above_the_page`), so that its own
+  modal lays none, and the window's post-processor cuts the page round
+  what the cells stacked on it (`Paint::holes`).
 - **The modal layer**: its slots stand where the cells would draw it,
   `actions::sheet_slot` among the modals and `dj::recent_slot` among the
   DJ's layers. Each keeps the cells' draw's duties (the sheet's
@@ -2636,3 +2642,12 @@ the other contracts are the chrome plan's.
   Left as it is: a folder, or a mood, asked for twice before anything came.
   The first of the two to fail ends the wait, though the other may still
   answer; the folder is shown then, where nothing was pressed meanwhile.
+- **2026-12-22 — A page stays in sight under a dialog** (clause 18). A
+  dialog or a tooltip of the cells' blanked the whole of an egui
+  page that it touched, on Stats, the MP3 Player and Admin, and the scrim
+  dimmed bare ground. The page is cut round it now, as this frame always
+  was, and hears none of the pointer while it is up. Two of the entries
+  before said otherwise: the one on the scrim, of the page under every
+  modal, and the one on the track sheet, of the modals that are still the
+  cells'. Whether the chrome's popups may float over a page is still the
+  owner's to say (open question 6).
