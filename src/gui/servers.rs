@@ -17,12 +17,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use rust_i18n::t;
 
 use crate::api::{ApiError, Client};
 use crate::config::{self, Config};
+use crate::input::typed_letter;
 use crate::kit::{dim, modal_frame_on, modal_close, tall_button, tall_secondary};
 use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::worker::{ApiCmd, Event};
@@ -2022,9 +2023,11 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
                         form.code.pop();
                     }
                 }
-                KeyCode::Char(c) => {
+                KeyCode::Char(_) => {
                     // Typing anywhere means "I have a code", the TUI's rule.
-                    if let Some(form) = gui.servers.form.as_mut() {
+                    if let Some(c) = typed_letter(key)
+                        && let Some(form) = gui.servers.form.as_mut()
+                    {
                         form.row = form.paste_row();
                         form.code.push(c);
                     }
@@ -2054,8 +2057,9 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
                         value.pop();
                     }
                 }
-                KeyCode::Char(c) => {
-                    if let Some(form) = gui.servers.form.as_mut()
+                KeyCode::Char(_) => {
+                    if let Some(c) = typed_letter(key)
+                        && let Some(form) = gui.servers.form.as_mut()
                         && let Some(value) = form.value_mut()
                     {
                         value.push(c);
@@ -2777,11 +2781,18 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         .title(ratatui::text::Span::styled(t!("gui.srv.form_code").to_string(), dim()));
     let body = block.inner(rect);
     frame.render_widget(block, rect);
-    if on_paste {
+    // The letters are the code's from any row, and so is a paste: the window
+    // hands one only to a field that has said where its caret is, and starts
+    // an input method there, whose words show here as they are composed.
+    if !submitting && (on_paste || !gui.ui.composition().is_empty()) {
         let cursor = code.chars().count();
         super::text_field(frame, &mut gui.ui, body.x + 1, body.y, &code, cursor, body.width.saturating_sub(2), Style::default());
     } else {
-        put(frame, body.x + 1, body.y, &super::bar::clip(&code, body.width as usize - 2), dim());
+        let shown = super::bar::clip(&code, body.width as usize - 2);
+        put(frame, body.x + 1, body.y, &shown, dim());
+        if !submitting {
+            gui.ui.note_caret(Position { x: body.x + 1 + crate::kit::width(&shown) as u16, y: body.y });
+        }
     }
     gui.ui.click(rect, Act::FormFocus(found.len()));
 
@@ -3171,6 +3182,17 @@ mod tests {
         );
         gui.app.connected = true;
         gui
+    }
+
+    /// `count` servers found on this network: srv1, srv2 and on.
+    fn found(count: usize) -> Vec<crate::discovery::DiscoveredServer> {
+        let server = |i: usize| crate::discovery::DiscoveredServer {
+            name: format!("srv{i}"),
+            base_url: format!("http://10.0.0.{i}:3000"),
+            version: None,
+            quick_connect: false,
+        };
+        (1..=count).map(server).collect()
     }
 
     fn draw(gui: &mut Gui) -> Vec<String> {
@@ -3616,6 +3638,70 @@ mod tests {
         let form = gui.servers.form.as_ref().unwrap();
         assert_eq!(form.stage, FormStage::Direct);
         assert_eq!(form.server, "http://192.168.1.71:3999");
+    }
+
+    /// Ctrl+V typed a "v" where the paste found no field, and any other
+    /// letter with Ctrl its own: at the end of a password, unseen. AltGr
+    /// comes as Ctrl and Alt, and types.
+    #[test]
+    fn ctrl_with_a_letter_types_nothing_and_altgr_types() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(0));
+        gui.act(Act::FormFocus(2));
+        for (letter, held) in [('a', KeyModifiers::NONE), ('v', KeyModifiers::CONTROL), ('@', altgr), ('B', KeyModifiers::SHIFT)] {
+            handle_key(&mut gui, KeyEvent::new(KeyCode::Char(letter), held));
+        }
+        assert_eq!(gui.servers.form.as_ref().unwrap().password, "a@B");
+
+        gui.act(Act::FormBack);
+        gui.act(Act::FormMethod(1));
+        gui.servers.form.as_mut().unwrap().found = found(1);
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL));
+        let form = gui.servers.form.as_ref().unwrap();
+        assert!(form.code.is_empty() && form.row == 0, "nor does it take the cursor to the code");
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Char('m'), altgr));
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.code.as_str(), form.row), ("m", 1));
+    }
+
+    /// The window hands a paste to a field that has said where its caret is,
+    /// and with the cursor on a server that was found none had: the code
+    /// went nowhere, and Ctrl+V typed its "v" there.
+    #[test]
+    fn a_paste_goes_to_the_code_from_a_found_servers_row() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        draw(&mut gui);
+        assert_eq!(gui.ui.caret_at(), None, "the first page has no field");
+        gui.act(Act::FormMethod(1));
+        gui.servers.form.as_mut().unwrap().found = found(2);
+        let caret = |gui: &mut Gui| {
+            draw(gui);
+            let card = gui.ui.clicks.iter().find(|(_, act)| *act == Act::FormFocus(2)).map(|(rect, _)| *rect);
+            let at = gui.ui.caret_at().expect("the code's caret");
+            assert!(card.is_some_and(|card| card.contains(at)), "{at:?} in {card:?}");
+            at
+        };
+        let start = caret(&mut gui);
+        assert_eq!(gui.servers.form.as_ref().unwrap().row, 0);
+        // As the window types what the clipboard has (src/gui/window/input.rs).
+        for letter in "mstr1:abc".chars() {
+            handle_key(&mut gui, KeyEvent::from(KeyCode::Char(letter)));
+        }
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.code.as_str(), form.row), ("mstr1:abc", 2));
+        // Up from there, the next one goes on where this one ends.
+        handle_key(&mut gui, KeyEvent::from(KeyCode::Up));
+        assert_eq!(gui.servers.form.as_ref().unwrap().row, 1);
+        assert_eq!(caret(&mut gui).x, start.x + 9);
+        // What an input method composes shows there before it is typed.
+        gui.ui.set_composition("xyz");
+        assert!(draw(&mut gui).join("\n").contains("mstr1:abcxyz"));
     }
 
     #[test]

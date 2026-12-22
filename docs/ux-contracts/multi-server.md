@@ -122,6 +122,9 @@ parent changes a peer's label only.
    pasted code that is called off opens nothing, however far it had got: the
    server that was browsed is browsed still, and nothing is saved
    *(2026-12-22)*.
+   On the Quick Connect page the letters are the code's, and take the cursor
+   to it, on whichever row it stands; so is a paste. In no field of these
+   forms does Ctrl with a letter type it; AltGr does *(2026-12-22)*.
 6. **Adding — the connect check, in order.** Ping the origin (5 s). A 200
    saves the entry with no token. Otherwise, public access on → "Could not
    reach server. If it requires login, turn off "Public access" and add
@@ -1409,3 +1412,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
   as it is:** the file is not cleaned later on, once it can be read, and a
   server's address edited meanwhile leaves its token under the old one,
   unsaid.
+- **2026-12-22 — The servers' windows, their keys and their words** (clause
+  5). In the desktop window a paste with the cursor on a server that was
+  found went nowhere, for no field had said that it had the keys, and Ctrl+V
+  typed a "v" there instead. So did Ctrl with any letter, at the end of a
+  password unseen. A code pasted there goes to the code's field now, and
+  Ctrl with a letter types nothing.
