@@ -639,9 +639,9 @@ pub(crate) struct Wizard {
     pub note: Option<(String, bool)>,
     busy: Option<String>,
     queued: Option<Op>,
-    /// An op is running on the worker; further queues wait (completions
-    /// supersede each other instead).
-    in_flight: bool,
+    /// The op that is running on the worker; further queues wait
+    /// (completions supersede each other instead).
+    sent: Option<Op>,
     pending_complete: Option<String>,
     last_poll: Instant,
     /// Scan reports in a row that said everything is idle; from
@@ -709,7 +709,7 @@ impl Wizard {
             note: None,
             busy: None,
             queued: None,
-            in_flight: false,
+            sent: None,
             pending_complete: None,
             last_poll: Instant::now(),
             idle_polls: 0,
@@ -733,7 +733,8 @@ impl Wizard {
     /// Takes back an op that still waits behind the one that is out, its
     /// busy note with it, when `which` says it is no longer wanted. Of the
     /// Folders screen these can wait a while: the first answer is slow on a
-    /// busy server, and the screen can be used before it comes.
+    /// busy server, and the screen can be used before it comes. The login
+    /// waits behind a look at the scan.
     fn withdraw(&mut self, which: fn(&Op) -> bool) {
         if self.queued.as_ref().is_some_and(which) {
             self.queued = None;
@@ -872,6 +873,13 @@ impl Wizard {
 
     fn act(&mut self, act: Act) -> Option<Outcome> {
         match act {
+            // The login is on its way: the server makes it whatever is
+            // pressed here, and its answer goes on to Done. Gone back or
+            // public meanwhile, that answer would take the screen and the
+            // choice away again; and a second Create would be sent where
+            // the first one's answer is that it failed.
+            Act::CreateAdmin | Act::BackToExtras | Act::SkipLogin | Act::SkipConfirm
+                if self.sent == Some(Op::CreateAdmin) => {}
             Act::RenameFolder(i) => {
                 // Clicking the chip that's already being edited must not
                 // clobber the draft.
@@ -929,7 +937,12 @@ impl Wizard {
                 self.screen = Screen::Folders;
                 self.note = None;
             }
-            Act::SkipLogin => self.modal = Modal::SkipWarning,
+            Act::SkipLogin => {
+                // Taken back as the question opens: gone to the server under
+                // it, a login would be made while its answer is no.
+                self.withdraw(|op| *op == Op::CreateAdmin);
+                self.modal = Modal::SkipWarning;
+            }
             Act::SkipCancel => self.modal = Modal::None,
             Act::SkipConfirm => {
                 self.modal = Modal::None;
@@ -944,6 +957,7 @@ impl Wizard {
                 }
             }
             Act::BackToExtras => {
+                self.withdraw(|op| *op == Op::CreateAdmin);
                 self.screen = Screen::Extras;
                 self.note = None;
             }
@@ -1183,7 +1197,7 @@ impl Wizard {
         self.screen != Screen::Folders
             && !self.standalone
             && self.queued.is_none()
-            && !self.in_flight
+            && self.sent.is_none()
             && self.last_poll.elapsed() >= every
     }
 
@@ -1210,7 +1224,7 @@ impl Wizard {
                 self.checks_out += 1;
             }
         }
-        if self.in_flight {
+        if self.sent.is_some() {
             // A newer completion wish supersedes a stale one; anything else
             // waits its turn behind the running op.
             match self.queued.take() {
@@ -1225,6 +1239,7 @@ impl Wizard {
             return;
         }
         let Some(op) = self.queued.take() else { return };
+        self.sent = Some(op.clone());
         // Snapshot whatever the op needs — the worker never sees the Wizard.
         let job = match op {
             Op::CommitFolders => Job::Folders(
@@ -1244,9 +1259,8 @@ impl Wizard {
             ),
             other => Job::Plain(other),
         };
-        self.in_flight = true;
         if to_worker.send((self.client.clone(), job)).is_err() {
-            self.in_flight = false;
+            self.sent = None;
             self.note = Some((t!("note.worker_gone").to_string(), true));
         }
     }
@@ -1258,7 +1272,12 @@ impl Wizard {
         if matches!(done, Done::Validated { .. }) {
             self.checks_out = self.checks_out.saturating_sub(1);
         } else {
-            self.in_flight = false;
+            self.sent = None;
+            // One list answers a Continue pressed twice: asked again, its
+            // answer took away what was said to the first.
+            if matches!(done, Done::Ping(Ok(_))) && self.queued == Some(Op::Ping) {
+                self.queued = None;
+            }
             // An op already waiting (a Continue pressed before the boot
             // ping answered) goes next, its busy note still up. The listing
             // the typing asked for, which has none, waits behind it.
@@ -1444,6 +1463,10 @@ impl Wizard {
             }
             Done::AdminCreated(Ok(token)) => {
                 self.public = false;
+                // The question whether to go without a login is answered.
+                if self.modal == Modal::SkipWarning {
+                    self.modal = Modal::None;
+                }
                 // Creating the first user closed the open-admin window; swap
                 // in a token-carrying client so the rest of the wizard (and
                 // any job the worker gets from now on) stays authorized.
@@ -2195,7 +2218,7 @@ where
         }
         wizard.dirty = true;
     }
-    wizard.flight.track(wizard.in_flight);
+    wizard.flight.track(wizard.sent.is_some());
 
     let mut hand = None;
     if !wizard.gate || wizard.dirty || wizard.ui.stale() || wizard.drawn.elapsed() >= REDRAW_ANYWAY {
@@ -2210,7 +2233,7 @@ where
         wizard.checks.arm();
     }
     wizard.dispatch_queued(to_worker);
-    wizard.flight.track(wizard.in_flight);
+    wizard.flight.track(wizard.sent.is_some());
 
     // The hand cursor follows whether the pointer is over anything
     // clickable in the frame just drawn: what the draw said, or the cells'.
@@ -3989,7 +4012,7 @@ pub(crate) mod tests {
         wizard.dispatch_queued(&tx);
         wizard.act(Act::ContinueFolders);
         wizard.apply(Done::Validated { path: "/srv/new".to_string(), check: FolderCheck::Ok, canonical: None });
-        assert!(wizard.in_flight && wizard.busy.is_some(), "the first answer is still to come");
+        assert!(wizard.sent == Some(Op::Ping) && wizard.busy.is_some(), "the first answer is still to come");
         wizard.dispatch_queued(&tx);
         assert!(batches(&rx).is_empty());
     }
@@ -4356,9 +4379,12 @@ pub(crate) mod tests {
         wizard.act(Act::SkipConfirm);
         assert!(wizard.public);
         assert_eq!(wizard.screen, Screen::Done, "skip finishes the flow");
-        // …and creating the admin instead would have ended public mode.
+        // …and creating the admin instead would have ended public mode, and
+        // the question about it.
+        wizard.modal = Modal::SkipWarning;
         wizard.apply(Done::AdminCreated(Ok("tok".to_string())));
         assert!(!wizard.public, "an account ends public mode");
+        assert_eq!(wizard.modal, Modal::None, "there is nothing left to ask");
         assert_eq!(wizard.screen, Screen::Done);
         // The session write landed INSIDE the scratch — the tripwire for
         // the guard above ever being removed.
@@ -4436,6 +4462,75 @@ pub(crate) mod tests {
         wizard.act(Act::SkipConfirm);
         assert_eq!(wizard.screen, Screen::Done, "login is the last step — skip completes");
         assert!(wizard.public);
+    }
+
+    /// A wizard on the login screen, its form filled in, with the op `out`
+    /// on its way to the worker, and Create pressed.
+    #[allow(clippy::type_complexity)]
+    fn creating(out: Option<Op>) -> (Wizard, Sender<(Arc<Client>, Job)>, Receiver<(Arc<Client>, Job)>) {
+        let mut wizard = Wizard::new(Client::new("http://127.0.0.1:9").expect("client"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        wizard.screen = Screen::Login;
+        (wizard.username, wizard.password, wizard.confirm) = ("anna".into(), "hunter2".into(), "hunter2".into());
+        if let Some(op) = out {
+            wizard.queue(op, "");
+            wizard.dispatch_queued(&tx);
+        }
+        wizard.act(Act::CreateAdmin);
+        wizard.dispatch_queued(&tx);
+        (wizard, tx, rx)
+    }
+
+    /// How many logins went to the worker since the last look.
+    fn logins(jobs: &Receiver<(Arc<Client>, Job)>) -> usize {
+        jobs.try_iter().filter(|(_, job)| matches!(job, Job::Admin { .. })).count()
+    }
+
+    /// The login on its way to the server, Back and Skip do nothing: the
+    /// server makes it whatever is pressed, and its answer goes on to Done.
+    /// It took the screen from under someone who had gone back to add a
+    /// folder, which was never sent, and turned public mode off again.
+    /// Nor does a second Create wait behind the first: where the first one
+    /// failed, that answer sent it by itself.
+    #[test]
+    fn while_the_login_is_on_its_way_back_skip_and_create_do_nothing() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        for act in [Act::BackToExtras, Act::SkipLogin, Act::SkipConfirm, Act::CreateAdmin] {
+            let (mut wizard, tx, rx) = creating(None);
+            assert_eq!(logins(&rx), 1);
+            wizard.act(act.clone());
+            assert_eq!((wizard.screen, &wizard.modal, wizard.public), (Screen::Login, &Modal::None, false), "{act:?}");
+            assert_eq!(wizard.busy.as_deref(), Some(&*t!("busy.creating_login")), "{act:?}");
+            wizard.dispatch_queued(&tx);
+            wizard.apply(Done::AdminCreated(Err(ApiError::Network("timed out".into()))));
+            wizard.dispatch_queued(&tx);
+            assert_eq!(logins(&rx), 0, "{act:?}: not made a second time");
+            assert!(wizard.busy.is_none() && wizard.note.as_ref().is_some_and(|(_, err)| *err), "{act:?}: the failure stands");
+            // And then they are what they were.
+            wizard.act(Act::BackToExtras);
+            assert_eq!(wizard.screen, Screen::Extras, "{act:?}");
+        }
+    }
+
+    /// A login that still waits for its turn, behind a look at the scan, is
+    /// taken back by Back, and by Skip as its question opens: nothing was
+    /// sent yet, and what was asked for last is what counts. It went all the
+    /// same, and its answer took the screen.
+    #[test]
+    fn a_login_that_waits_its_turn_is_taken_back_by_back_and_by_skip() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        for (act, screen, modal) in
+            [(Act::BackToExtras, Screen::Extras, Modal::None), (Act::SkipLogin, Screen::Login, Modal::SkipWarning)]
+        {
+            let (mut wizard, tx, rx) = creating(Some(Op::PollProgress));
+            assert_eq!((logins(&rx), wizard.queued.clone()), (0, Some(Op::CreateAdmin)), "it waits");
+            wizard.act(act.clone());
+            assert_eq!((wizard.screen, &wizard.modal), (screen, &modal), "{act:?}");
+            assert!(wizard.busy.is_none(), "{act:?}: nothing is being made");
+            wizard.apply(Done::Progress(Ok(ProgressReport::Idle)));
+            wizard.dispatch_queued(&tx);
+            assert_eq!(logins(&rx), 0, "{act:?}");
+        }
     }
 
     #[test]
