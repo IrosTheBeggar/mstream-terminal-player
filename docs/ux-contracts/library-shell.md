@@ -37,6 +37,11 @@ to every room and the list about to play stay where they are.
   Settings' line and the foot of the queue stand a row higher.
 - **A short window**: the nav's rooms rise, so that Settings stays alone on
   its row (clause 3), and the queue shows fewer rows (clause 4).
+- **Another server**: the room that is up opens afresh on it. A room left
+  under Stats, Now Playing, Admin or the MP3 Player does so as the Library
+  comes back, by whatever door, and once; the Library never comes over
+  another screen for it. Where the same server came back nothing is asked
+  again. A room the new session has not gives way to Files *(2026-12-22)*.
 - **A peer's session**: the nav leaves out the rooms a peer has not
   (library-rooms.md clause 37). What the others say there besides, their
   read-only, Keep a copy's word and the copies' marks and states, is in
@@ -2258,7 +2263,7 @@ the other contracts are the chrome plan's.
     - a server switched while another screen is up leaves the room with no
       drill: back on the Library it reads as an empty room, "Nothing here
       yet", and asks the new server nothing until its nav row is pressed,
-      in both faces;
+      in both faces *(no longer: 2026-12-22)*;
     - the album's page and Playlists still count `0 items` while they
       load, until their own changes *(the album's page no longer does: the
       next entry)*.
@@ -2532,3 +2537,13 @@ the other contracts are the chrome plan's.
   Player, put that tab away and showed the Library, with nothing opened. It
   asks now whether the nav has the room, as its row does, before anything
   moves.
+- **2026-12-22 — A room asks the server it comes back to** (States & flows,
+  "Another server"; library-rooms.md, peer-recommendations.md §1.1.8). A
+  session that landed while Stats or Now Playing was up opened no room, and
+  what brought the Library back opened none either: Artists read "Nothing
+  here yet" until its nav row was pressed, and Playlists stayed up on a
+  peer, which has none. The room is opened now, before it is drawn. Peer
+  recs had a cure of its own, which drew the room empty first, and Search
+  one for its box; the first is gone, the second stands. A room the new
+  server has not gives way to Files by the nav's own rule, so Sonic path
+  does too, which stayed up with no row of its own.

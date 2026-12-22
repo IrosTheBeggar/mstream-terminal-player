@@ -354,19 +354,11 @@ pub(crate) fn settle(gui: &mut Gui) {
 /// anything else is Away. The sheet and the bar's modals are drawn over the room, so they are
 /// not a cover. A note the previews owe is worded at the bar's note, dim.
 ///
-/// What this changes comes after the frame drew, so a fresh visit, a watch that moved (what it
-/// starts or ends) and a note owe the next frame (`Gui::hot`): no pass draws every frame for the
-/// room's sake (`moving`), and the gated pass would leave them unseen until news came.
+/// What this changes comes after the frame drew, so a watch that moved (what it starts or ends)
+/// and a note owe the next frame (`Gui::hot`): no pass draws every frame for the room's sake
+/// (`moving`), and the gated pass would leave them unseen until news came.
 pub(crate) fn frame_tick(gui: &mut Gui) {
     let drawn = std::mem::take(&mut gui.peer_recs.drawn);
-    let mut owed = false;
-    // Drawn over a closed visit: a server switch whose `Connected` landed off the Library, where
-    // `reopen_room` passes the room by. The room on screen is a fresh visit on this session
-    // (peer-recs contract §1.1.8). A visit kept under another screen is still open, and stands.
-    if drawn && gui.active == ROOM_NAV && !gui.app.peer_recs_visit_open() && gate(&gui.app) {
-        reopen(gui);
-        owed = true;
-    }
     let state = if drawn {
         PeerRecsWatch::Shown
     } else if gui.active == ROOM_NAV || picking(&gui.app) {
@@ -374,7 +366,7 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
     } else {
         PeerRecsWatch::Away
     };
-    owed |= gui.app.peer_recs.watch != state;
+    let mut owed = gui.app.peer_recs.watch != state;
     watch(gui, state);
     if let Some(PreviewNote::NoPreview) = gui.app.peer_recs_take_note() {
         gui.note = Some((t!("gui.peer_recs.no_preview").to_string(), false));

@@ -286,11 +286,6 @@ impl App {
         self.peer_recs.visit
     }
 
-    /// A visit is open: the room's asks may go.
-    pub fn peer_recs_visit_open(&self) -> bool {
-        self.peer_recs.open
-    }
-
     /// The gate's preview plug-in (peer-recommendations plan §5.5): the
     /// first listed that resolves previews, no fall-through.
     pub fn peer_recs_provider(&self) -> Option<&str> {

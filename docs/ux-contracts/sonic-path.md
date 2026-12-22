@@ -20,8 +20,10 @@ result *is* the queue.
 
 1. **Main navigation** — shown only when the server's ping advertises
    `discoveryPathAvailable`; the entry disappears again when a later ping
-   drops the flag. Opens on the setup stage, keeping any endpoints already
-   picked this session (re-entry continuity).
+   drops the flag. Where the session goes to a server without it, the
+   room, if it is up, gives way to Files *(2026-12-22; library-shell.md)*.
+   Opens on the setup stage, keeping any endpoints already picked this
+   session (re-entry continuity).
 2. **Discover's "Play a path to…"** — start is the Discover seed, the user
    picks only the destination; the screen opens directly on results and
    builds immediately (`autoBuild`).

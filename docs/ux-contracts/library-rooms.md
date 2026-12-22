@@ -48,7 +48,9 @@ click or Enter; every step up is Back — `◂` in the header, `h`,
 Backspace, Esc — and the parent comes back with its cursor where it was.
 The three rooms share the App's one Library pane, so choosing a library
 row starts that row's list afresh, as the record's drawer entries do;
-coming back to a room opens its root list again. Loading reads
+coming back to a room opens its root list again, and so does another
+server, as it answers or, with another screen up then, as the Library
+comes back *(2026-12-22; library-shell.md)*. Loading reads
 "listing…"; an empty answer reads "Nothing here yet"; a filter that
 matches nothing keeps the bar contract's rule (the way back is one key).
 
@@ -821,7 +823,7 @@ the settings, nor up on your own server or on another, and is up again there.
     short of its word; and a kept filter of more than about 17 letters
     runs under the switch at 47 cells. In both faces, a server switched
     while another screen is up leaves the room empty, asking nothing, until
-    its nav row is pressed.
+    its nav row is pressed *(no longer: 2026-12-22, below)*.
   - **Left for the owner**, in both faces: the mood strip's clear, and a
     press on an album's card on an artist's wall, leave the filter's prompt
     open where it stood open (browser-top-bar.md clause 24) *(the card's
@@ -902,3 +904,7 @@ the settings, nor up on your own server or on another, and is up again there.
   asked: a kind saved for each server would be a setting nobody asked for.
   A connected server goes by its parent's address, so where that is edited
   meanwhile its Genres open on your own kind again.
+- **2026-12-22, later — A room left under another screen asks the server the
+  session went to**, once, as the Library comes back, in both faces
+  (States & flows; library-shell.md's log of the same day). It stood empty
+  until its nav row was pressed.
