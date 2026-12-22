@@ -604,7 +604,7 @@ already exists (`gui.srv.*`).
 | Server URL / Quick Connect (the add tabs) | addServerTabUrl / addServerTabQuickConnect | gui.srv.method_direct / method_qc |
 | Show pairing code | irohShowPairingCode | gui.srv.act_qr |
 | Direct / Relay | irohPathDirect / irohPathRelay | — |
-| Server pairing changed — re-pair to reconnect. / Re-pair | irohBannerRepair / irohRepairAction | gui.srv.no_code (partial) |
+| Server pairing changed — re-pair to reconnect. / Re-pair | irohBannerRepair / irohRepairAction | gui.srv.no_code, on the note line, which has room for what to do alone: "add it again: Quick Connect" |
 | Server v{version} / Server version unknown | serverVersionLabel / serverVersionUnknown | (Manage shows a live version) |
 | via {parent} | serverPickerVia | — |
 | No longer shared by {parent} | federatedNoLongerListed | gui.srv.no_longer_shared (the peer's row; behind "{peer}: " on the note line, clause 23) |
@@ -1446,3 +1446,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
   and why. A sign-in that could not be kept as its server was added or
   edited was said and written over in the same moment, by "saved" or
   "reaching". It is said after that.
+  The footer named the form's keys under every one of these windows; the
+  chooser, the Quick Connect page, the question and the pairing code's window
+  have their own, and a form on its way names Esc alone. A server whose
+  pairing code is gone was said to be mended
+  in the classic player, and cut off before that: the line says to add it
+  again by Quick Connect. The code's window no longer says to copy the code
+  below, where a small window has cut it. And a sign-in that was refused is
+  told in the reader's language.

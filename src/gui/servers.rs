@@ -586,6 +586,12 @@ fn drop_dial(gui: &mut Gui) {
     }
 }
 
+/// What to do where a server's pairing code is gone: words short enough for
+/// the note line whole.
+fn no_code() -> String {
+    t!("gui.srv.no_code", quick = t!("gui.srv.method_qc")).to_string()
+}
+
 fn open_qr(gui: &mut Gui, index: usize) {
     let Some(entry) = gui.config.servers.get(index) else { return };
     let url = entry.url.clone();
@@ -594,7 +600,7 @@ fn open_qr(gui: &mut Gui, index: usize) {
         .ok()
         .and_then(|credentials| config::pairing_for(&credentials, &url));
     let Some(code) = code else {
-        gui.note = Some((t!("gui.srv.no_code").to_string(), true));
+        gui.note = Some((no_code(), true));
         return;
     };
     let qr = Qr {
@@ -975,7 +981,7 @@ fn session_of(gui: &mut Gui, entry: &config::ServerEntry) -> Option<crate::tui::
     let token = config::token_for(&credentials, &reach.url);
     let (server, tunnel_code) = if crate::quickconnect::is_tunnel_id(&reach.url) {
         let Some(code) = config::pairing_for(&credentials, &reach.url) else {
-            gui.note = Some((t!("gui.srv.no_code").to_string(), true));
+            gui.note = Some((no_code(), true));
             return None;
         };
         (String::new(), Some(code))
@@ -2026,6 +2032,28 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The keys of the servers window that is up, for the footer.
+pub(crate) fn tips(gui: &Gui) -> std::borrow::Cow<'static, str> {
+    if gui.servers.qr.is_some() {
+        return t!("gui.tips.srv_qr");
+    }
+    if let Some(url) = &gui.servers.confirm {
+        // By the word that its answer has.
+        let peer = gui.config.servers.iter().any(|e| e.peer.is_some() && config::same_server(&e.url, url));
+        let verb = if peer { t!("gui.srv.act_forget") } else { t!("gui.srv.act_remove") };
+        return t!("gui.tips.srv_confirm", verb = verb);
+    }
+    // On its way a form has the one key too, whichever page it is on.
+    if gui.servers.sending() {
+        return t!("gui.tips.srv_qr");
+    }
+    match gui.servers.form.as_ref().map(|form| form.stage) {
+        Some(FormStage::Choosing) => t!("gui.tips.srv_choose"),
+        Some(FormStage::QuickConnect) => t!("gui.tips.srv_quick"),
+        Some(FormStage::Direct) | None => t!("gui.tips.form"),
+    }
 }
 
 /// The servers side of the key handler: Some(quit) when a servers surface
@@ -6911,6 +6939,55 @@ mod tests {
         }
     }
 
+    /// One line, of the form's fields, stood under every window of the
+    /// servers, whose keys are others. And what a lost pairing code said was
+    /// cut in the note line before it came to what to do.
+    #[test]
+    fn each_servers_window_names_its_own_keys_and_the_words_fit_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let mut gui = two_server_gui();
+        let peer = config::PeerEntry { parent: ATTIC.into(), id: 3, name: "Nas".into(), missing: true, hidden: false };
+        gui.config.servers.push(ServerEntry { url: config::peer_identity(ATTIC, 3), peer: Some(peer), ..Default::default() });
+        let mut lines = Vec::new();
+        for (act, key) in [
+            (Act::SrvAdd, "srv_choose"),
+            (Act::FormMethod(1), "srv_quick"),
+            (Act::SrvEdit(ATTIC.into()), "form"),
+            (Act::FormCancel, ""),
+            (Act::SrvRemove("http://office.local:3000".into()), "srv_confirm"),
+        ] {
+            gui.act(act);
+            if !key.is_empty() {
+                lines.push((key, tips(&gui).into_owned()));
+            }
+        }
+        assert!(lines[3].1.contains(&*t!("gui.srv.act_remove")), "{code}: {lines:?}");
+        gui.act(Act::SrvRemove(config::peer_identity(ATTIC, 3)));
+        let forget = tips(&gui).into_owned();
+        assert!(forget.contains(&*t!("gui.srv.act_forget")), "{code}: {forget}");
+        gui.act(Act::SrvConfirm(false));
+        // A form that was sent has the keys of the code's window: Esc.
+        let sent = [FormStage::Direct, FormStage::QuickConnect].map(|stage| {
+            open_add(&mut gui);
+            let form = gui.servers.form.as_mut().unwrap();
+            (form.stage, form.submitting) = (stage, true);
+            tips(&gui).into_owned()
+        });
+        gui.act(Act::FormCancel);
+        gui.servers.qr = Some(Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Barn".into() });
+        lines.push(("srv_qr", tips(&gui).into_owned()));
+        assert!(sent.iter().all(|line| *line == lines[4].1), "{code}: {sent:?}");
+        let room = usize::from(super::super::MIN_W) - 1;
+        for (i, (key, line)) in lines.iter().enumerate() {
+            assert!(!line.contains("gui.") && crate::kit::width(line) <= room, "{code}, {key}: {line}");
+            assert!(lines[..i].iter().all(|(_, other)| other != line), "{code}: {key} says what another says: {line}");
+        }
+        // The bar has 30 cells for a note, two of them the "! ".
+        let gone = no_code();
+        assert!(gone.contains(&*t!("gui.srv.method_qc")) && crate::kit::width(&gone) <= 28, "{code}: {gone}");
+    }
+
     /// A parent that is a Quick Connect server whose code is gone cannot be
     /// gone to. The line says that, and is not written over by the next frame
     /// or by the reason the session was to leave.
@@ -6938,14 +7015,14 @@ mod tests {
         for _ in 0..2 {
             next_frame(&mut gui);
             assert_eq!(gui.app.session.server_id, pid);
-            assert_eq!(gui.note, Some((t!("gui.srv.no_code").to_string(), true)));
+            assert_eq!(gui.note, Some((no_code(), true)));
         }
         // Hidden, it stays there too, for the same reason.
         gui.note = None;
         let at = saved_at(&gui, &pid);
         set_hidden(&mut gui, at, true);
         assert_eq!(gui.app.session.server_id, pid);
-        assert_eq!(said(&gui), Some(&*t!("gui.srv.no_code")));
+        assert_eq!(said(&gui), Some(no_code().as_str()));
     }
 
     /// attic, its connected server Nas, the Quick Connect server barn and

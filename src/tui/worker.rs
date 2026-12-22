@@ -2835,7 +2835,7 @@ fn login(
     let token = match c.login(username, password) {
         Ok(resp) => resp.token,
         Err(ApiError::Unauthorized) => {
-            return Some(failed("login failed — check the username and password".into()));
+            return Some(failed(rust_i18n::t!("gui.srv.bad_login").to_string()));
         }
         Err(e) => return Some(failed(e.to_string())),
     };
@@ -6302,6 +6302,20 @@ mod tests {
         // Through the parent the peer is named already.
         let peer = crate::config::peer_identity(nobody, 3);
         assert_eq!(named(connect(&mut None, nobody, &peer, None, false, Some(3), None)), peer);
+    }
+
+    /// A sign-in that the server refused was told in English whatever the
+    /// player's language is: the form shows what the worker said.
+    #[test]
+    fn a_refused_sign_in_is_told_in_the_players_language() {
+        let Some(_) = crate::setup::tests::in_own_process(&["de"]) else { return };
+        let wall = test_server(|_| (Duration::ZERO, "401 Unauthorized", r#"{"error":"Authentication Error"}"#));
+        let said = match login(&mut None, &wall, &wall, "sam", "pw", false, None, None) {
+            Some(Event::ConnectFailed { why, .. }) => why,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(said, rust_i18n::t!("gui.srv.bad_login", locale = "de"));
+        assert_ne!(said, rust_i18n::t!("gui.srv.bad_login", locale = "en"), "German has words of its own for it");
     }
 
     /// A move the peer answers with a 401 names the token it refused, or a

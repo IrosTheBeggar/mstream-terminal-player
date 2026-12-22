@@ -2142,7 +2142,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     } else if let Some(tip) = dj::tips(gui) {
         std::borrow::Cow::from(tip)
     } else if gui.servers.modal_open() {
-        t!("gui.tips.form")
+        servers::tips(gui)
     } else if gui.torrent.modal_open() {
         std::borrow::Cow::from(torrent::tips(gui))
     } else if ytdl::modal_open(gui) {
@@ -10359,7 +10359,7 @@ mod tests {
         go(&mut gui, Screen::Library);
         assert_eq!(footer(&mut gui), t!("gui.tips.dj_pick"));
         gui.act(Act::SrvAdd);
-        assert_eq!(footer(&mut gui), t!("gui.tips.form"), "the servers' form's");
+        assert_eq!(footer(&mut gui), t!("gui.tips.srv_choose"), "the servers' form's");
         esc(&mut gui);
         // No room for the pick's part: Esc is not named, for what it would
         // say is no longer so.
