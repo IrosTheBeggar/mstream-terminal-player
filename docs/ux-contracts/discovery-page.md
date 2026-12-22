@@ -760,8 +760,8 @@ answer and the visit (the session generation, clause 31).
     A failed A fails B too (B waited on it, clause 30); Try again asks
     both.
     The server's own words (a status code among them) are the line's
-    tooltip, never on the page; a wait an error cleared reads "no answer"
-    there.
+    tooltip, never on the page; a wait that ended with the session reads
+    "no answer" there. Another request's failure ends none *(2026-12-22)*.
 
 ### The floor
 
@@ -2372,9 +2372,9 @@ screen names a choice, a place, a state or an action needed right there**
      than those. One that this client's list never held, cleared in the
      webapp, keeps its mark until Clear finished is answered here or the
      page is opened anew. The opener's row is asked again too once its
-     window closes, and a lookup an error dropped (any failed request
-     clears every wait, but a 401 that ends no session), its rows first on
-     the next frame. Where your own server refuses its sign-in
+     window closes, and a lookup that a 401 dropped as it ended the session,
+     its rows first once signed in again; no other request's failure drops
+     one *(2026-12-22)*. Where your own server refuses its sign-in
      while a connected one is browsed over its own tunnel (multi-server.md
      clause 27), that is the lookup's answer: its rows stand as they were,
      with no mark where none had come, and that lookup is not made again

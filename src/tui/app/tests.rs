@@ -119,6 +119,22 @@ fn folder_ask(app: &App, path: impl Into<String>) -> ApiCmd {
     ApiCmd::Browse { path: path.into(), generation: app.session_gen() }
 }
 
+/// `ask` fails, as the worker says it of one whose own answer cannot.
+fn came_to_nothing(ask: ApiCmd) -> Event {
+    Event::Failed { ask: Box::new(ask), why: "no answer".into() }
+}
+
+/// The folder at `path`, asked of the session's server, does not come.
+fn folder_failed(app: &App, path: impl Into<String>) -> Event {
+    came_to_nothing(folder_ask(app, path))
+}
+
+/// The list of `node`, asked of the session's server for `dest`, does not
+/// come.
+fn list_failed(app: &App, node: LibraryNode, dest: Tab) -> Event {
+    came_to_nothing(ApiCmd::Library { node, dest, generation: app.session_gen() })
+}
+
 #[test]
 fn listing_becomes_entries_with_qualified_paths() {
     let entries = entries_from_listing(&listing("/lib/Artist/", &["Album"], &["song.mp3"]), "");
@@ -912,7 +928,7 @@ fn a_failed_browse_takes_its_column_back_with_it() {
 
         assert!(app.files.entries.is_empty() && app.files.loading, "waiting, not showing stale rows");
 
-        app.apply_event(Event::Error("tunnel died".into()));
+        app.apply_event(folder_failed(&app, "library/Air"));
         assert_eq!(app.path, "", "the failed browse walks its path back");
         assert!(app.files.trail.is_empty(), "and takes its column with it");
         // The rows come back off that column: the way in emptied the pane so
@@ -2594,7 +2610,9 @@ fn back_holds_while_a_servers_first_folder_is_being_opened() {
     app.adopt_server(nas_session(), Some("music/Gone".into()));
     app.apply_event(connected_to(ATTIC, &nas(), "at"));
     app.handle_action(Action::Back);
-    app.apply_event(Event::Error("not found".into()));
+    app.message = None;
+    app.apply_event(folder_failed(&app, "music/Gone"));
+    assert!(app.files.loading && app.message.is_none(), "the one above is on its way");
     app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
     assert_eq!((app.path.as_str(), app.files.entries.is_empty()), ("music", false));
 
@@ -2610,13 +2628,12 @@ fn back_holds_while_a_servers_first_folder_is_being_opened() {
 
     // Where an error had said that it did not come, Back asks for the top,
     // the one library there is: its list stood under that library's name
-    // after one step in and one out. The first folder is not thrown away
-    // either, where the error was another ask's.
+    // after one step in and one out.
     let mut app = federated_app();
     app.adopt_server(nas_session(), None);
     app.apply_event(connected_to(ATTIC, &nas(), "at"));
     assert!(!app.files_has_back());
-    app.apply_event(Event::Error("not found".into()));
+    app.apply_event(folder_failed(&app, crate::api::BEST_START));
     app.connected = false;
     assert!(!app.files_has_back(), "nobody is there to ask");
     app.connected = true;
@@ -2641,8 +2658,8 @@ fn back_holds_while_a_servers_first_folder_is_being_opened() {
     // Where that did not come either, the library itself is asked for.
     let mut app = federated_app();
     app.adopt_server(nas_session(), Some("/".into()));
-    app.apply_event(connected_to(ATTIC, &nas(), "at"));
-    app.apply_event(Event::Error("not found".into()));
+    let first = rooms_asked(&app.apply_event(connected_to(ATTIC, &nas(), "at"))).pop().expect("its first folder");
+    app.apply_event(came_to_nothing(first));
     assert!(app.files_has_back());
     assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music")]);
 }
@@ -2661,23 +2678,23 @@ fn a_back_that_fails_leaves_the_folder_it_was_pressed_in() {
         assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music/Air")]);
         app
     };
-    let failed = |app: &mut App| {
-        app.apply_event(Event::Error("no answer".into()));
+    let failed = |app: &mut App, above: &str| {
+        app.apply_event(folder_failed(app, above));
         let rows: Vec<&str> = app.files.entries.iter().filter(|e| matches!(e, Entry::Dir { .. })).map(Entry::label).collect();
         assert_eq!((app.path.as_str(), rows, app.files.trail.len()), ("music/Air/Live", vec!["Moon"], 0));
         assert!(!app.files.loading && app.files.filter.is_empty() && app.files.unfiltered.is_none());
     };
     let mut app = back();
     assert!(app.files.entries.is_empty());
-    failed(&mut app);
+    failed(&mut app, "music/Air");
     // It was pressed twice, with nothing answered in between.
     let mut app = back();
     assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music")]);
-    failed(&mut app);
+    failed(&mut app, "music");
     // A filter was typed meanwhile, against nothing: it hid the rows.
     let mut app = back();
     app.files.apply_filter("air".into());
-    failed(&mut app);
+    failed(&mut app, "music/Air");
     // Answered, it stands whatever fails later.
     let mut app = back();
     app.apply_event(listed(&app, listing("music/Air", &["Live"], &[])));
@@ -2698,12 +2715,14 @@ fn back_climbs_out_of_a_folder_that_is_gone_with_the_one_above() {
         app.apply_event(connected_to(ATTIC, &nas(), "at"));
         if jumped {
             app.apply_event(listed(&app, listing("music", &["Air"], &[])));
-            assert_eq!(rooms_asked(&app.jump_to_folder("music/Old/Live".into())), [folder_ask(&app, "music/Old/Live")]);
+            let effects = app.jump_to_folder("music/Old/Live".into());
+            app.note_pending(&effects);
+            assert_eq!(rooms_asked(&effects), [folder_ask(&app, "music/Old/Live")]);
         }
-        app.apply_event(Event::Error("not found".into()));
+        app.apply_event(folder_failed(&app, "music/Old/Live"));
         for above in ["music/Old", "music", "music"] {
             assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, above)], "jumped: {jumped}");
-            app.apply_event(Event::Error("not found".into()));
+            app.apply_event(folder_failed(&app, above));
             assert!(app.path == "music/Old" && app.files_has_back() && !app.files.loading, "{:?}", app.path);
         }
         app.handle_action(Action::Back);
@@ -2730,7 +2749,7 @@ fn back_goes_on_past_a_folder_above_that_does_not_come() {
     let mut app = opened();
     let fails = |app: &mut App, above: &str| {
         assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(app, above)]);
-        app.apply_event(Event::Error("not found".into()));
+        app.apply_event(folder_failed(app, above));
         assert_eq!((app.path.as_str(), labels(app)), ("music/Band/Old/Live", vec!["..", "Moon"]));
     };
     for above in ["music/Band/Old", "music/Band/Old", "music/Band", "music/Band", "music", "music", "music"] {
@@ -2741,7 +2760,7 @@ fn back_goes_on_past_a_folder_above_that_does_not_come() {
     // and once it came Back starts anew.
     app.files.state.select(Some(1));
     app.handle_action(Action::Activate);
-    app.apply_event(Event::Error("not found".into()));
+    app.apply_event(folder_failed(&app, "music/Band/Old/Live/Moon"));
     fails(&mut app, "music/Band/Old");
     fails(&mut app, "music/Band/Old");
     app.handle_action(Action::Activate);
@@ -2749,8 +2768,8 @@ fn back_goes_on_past_a_folder_above_that_does_not_come() {
     assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty() && app.path == "music/Band/Old/Live");
     fails(&mut app, "music/Band/Old");
     fails(&mut app, "music/Band/Old");
-    // It came after all, too late to be shown: the errors were another ask's,
-    // and it is there. Nor is it gone for the next account, which may see it.
+    // It came after all, for an ask of before and too late to be shown: it is
+    // there. Nor is it gone for the next account, which may see it.
     app.handle_action(Action::Down);
     comes(&mut app, "music/Band/Old", &["Live"]);
     assert_eq!((app.path.as_str(), labels(&app)), ("music/Band/Old/Live", vec!["..", "Moon"]));
@@ -2824,13 +2843,13 @@ fn the_list_of_the_libraries_never_stands_under_the_name_of_one() {
                 comes(&mut app, "music/Air", &["Moon"]);
             }
             app.apply_event(refused_to("at"));
-            app.apply_event(connected_seeing(&["music"]));
+            let opening = rooms_asked(&app.apply_event(connected_seeing(&["music"]))).pop().expect("its folder");
             // The folder is on its way still, or it failed, or it came.
             match came {
                 None => Vec::new(),
                 Some(true) if inside => comes(&mut app, "music/Air", &["Moon"]),
                 Some(true) if row == "music" => comes(&mut app, row, &["Air"]),
-                Some(_) => app.apply_event(Event::Error("not found".into())),
+                Some(_) => app.apply_event(came_to_nothing(opening)),
             };
             let at_its_top = row == "music" && !inside;
             assert_eq!(app.files_has_back(), !at_its_top, "{row}, inside: {inside}, came: {came:?}");
@@ -2855,8 +2874,8 @@ fn the_list_of_the_libraries_never_stands_under_the_name_of_one() {
     assert!(back(&mut app).is_empty());
     assert_eq!(shown(&app), (String::new(), "music podcasts".into(), false));
     // Two all along. The folder that was on its way as it signed in anew was
-    // put back by another read's error, and lands after a key: the column it
-    // was opened from went with the error.
+    // asked for twice. The first ask failed and put it back, and the second
+    // lands after a key: the column it was opened from went with the first.
     let mut app = federated_app();
     app.adopt_server(nas_session(), None);
     app.apply_event(connected_seeing(&["music", "podcasts"]));
@@ -2866,17 +2885,18 @@ fn the_list_of_the_libraries_never_stands_under_the_name_of_one() {
     open(&mut app, "Air", "music/Air");
     app.apply_event(refused_to("at"));
     app.apply_event(connected_seeing(&["music", "podcasts"]));
-    app.apply_event(Event::Error("no such playlist".into()));
+    app.apply_event(folder_failed(&app, "music/Air"));
     app.handle_action(Action::Down);
     comes(&mut app, "music/Air", &["Moon"]);
     assert_eq!(shown(&app), ("music/Air".into(), ".. Moon".into(), true));
     assert_eq!(back(&mut app), [folder_ask(&app, "music")], "asked for, and not the list in its place");
 }
 
-/// An error says nothing of what failed. Any other read's put the way into a
-/// folder back, or a Back, and the folder was thrown away as it came.
+/// A folder asked for twice may come although the first ask failed. That had
+/// put the way into it back, or a Back, and the folder was thrown away as it
+/// came.
 #[test]
-fn a_folder_is_shown_although_another_reads_error_had_put_the_way_there_back() {
+fn a_folder_is_shown_although_its_first_asks_failure_had_put_the_way_there_back() {
     let comes = |app: &mut App, path: &str, rows: &[&str]| {
         app.apply_event(listed(app, listing(path, rows, &[])));
     };
@@ -2892,14 +2912,14 @@ fn a_folder_is_shown_although_another_reads_error_had_put_the_way_there_back() {
         assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [folder_ask(app, format!("music/Air/{row}"))]);
     };
     let shown = |app: &App| (app.path.clone(), labels(app).join(" "), app.files.trail.len());
-    let failed = |app: &mut App| {
-        app.apply_event(Event::Error("no such playlist".into()));
+    let failed = |app: &mut App, folder: &str| {
+        app.apply_event(folder_failed(app, folder));
         assert_eq!(shown(app), ("music/Air".into(), ".. Live Moon".into(), 0));
     };
     // Further in, and Back is answered from the column.
     let mut app = opened();
     open(&mut app, "Moon");
-    failed(&mut app);
+    failed(&mut app, "music/Air/Moon");
     comes(&mut app, "music/Air/Moon", &["Deep"]);
     assert_eq!(shown(&app), ("music/Air/Moon".into(), ".. Deep".into(), 1));
     app.handle_action(Action::Back);
@@ -2907,7 +2927,7 @@ fn a_folder_is_shown_although_another_reads_error_had_put_the_way_there_back() {
     // Further out.
     let mut app = opened();
     app.handle_action(Action::Back);
-    failed(&mut app);
+    failed(&mut app, "music");
     comes(&mut app, "music", &["Air"]);
     assert_eq!(shown(&app), ("music".into(), "Air".into(), 0));
     // Signed in to the server again as it was on its way.
@@ -2915,7 +2935,7 @@ fn a_folder_is_shown_although_another_reads_error_had_put_the_way_there_back() {
     open(&mut app, "Moon");
     app.apply_event(refused_to("at"));
     app.apply_event(connected_to(ATTIC, &nas(), "at"));
-    failed(&mut app);
+    failed(&mut app, "music/Air/Moon");
     comes(&mut app, "music/Air/Moon", &["Deep"]);
     assert_eq!(shown(&app), ("music/Air/Moon".into(), ".. Deep".into(), 1));
     // Not once the rows that were put back are in use, or something else was
@@ -2923,7 +2943,7 @@ fn a_folder_is_shown_although_another_reads_error_had_put_the_way_there_back() {
     for walked in [true, false] {
         let mut app = opened();
         open(&mut app, "Moon");
-        failed(&mut app);
+        failed(&mut app, "music/Air/Moon");
         if walked {
             app.handle_action(Action::Down);
         } else {
@@ -2985,9 +3005,11 @@ fn a_jump_to_a_folder_stands_whatever_files_was_at() {
     let mut app = federated_app();
     app.apply_event(listed(&app, listing("music", &["Air"], &[])));
     open_a_folder(&mut app);
-    assert_eq!(rooms_asked(&app.jump_to_folder("music/Moon".into())), [folder_ask(&app, "music/Moon")]);
-    app.apply_event(Event::Error("not found".into()));
-    assert_eq!(app.path, "music/Moon");
+    let effects = app.jump_to_folder("music/Moon".into());
+    app.note_pending(&effects);
+    assert_eq!(rooms_asked(&effects), [folder_ask(&app, "music/Moon")]);
+    app.apply_event(folder_failed(&app, "music/Moon"));
+    assert_eq!((app.path.as_str(), app.files.loading), ("music/Moon", false));
 
     let mut app = federated_app();
     app.adopt_server(nas_session(), None);
@@ -2998,6 +3020,231 @@ fn a_jump_to_a_folder_stands_whatever_files_was_at() {
     assert!(app.files.loading && app.path == "music/Moon", "{:?}", app.path);
     app.apply_event(listed(&app, listing("music/Moon", &["Deep"], &[])));
     assert_eq!((app.path.as_str(), labels(&app)), ("music/Moon", vec!["..", "Deep"]));
+}
+
+/// A playlist that the server would not rename.
+fn not_renamed() -> Event {
+    came_to_nothing(ApiCmd::RenamePlaylist { from: "Road".into(), to: "Night".into() })
+}
+
+/// Any error ended every wait there was. A seek refused, or a playlist not
+/// renamed, put back the way into the folder that was on its way: the press
+/// on its row was lost.
+#[test]
+fn a_folder_on_its_way_outlasts_whatever_else_goes_wrong() {
+    let mut app = federated_app();
+    app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+    open_a_folder(&mut app);
+    for (event, says) in [(Event::Error("cannot seek".into()), "cannot seek"), (not_renamed(), "no answer")] {
+        app.apply_event(event);
+        let said = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+        assert_eq!(said, Some((says, MessageKind::Error)), "it is said all the same");
+        assert!(app.files.loading && app.path == "music/Air", "{says}: {:?}", app.path);
+    }
+    app.apply_event(listed(&app, listing("music/Air", &["Moon"], &[])));
+    assert_eq!((app.path.as_str(), labels(&app), app.files.trail.len()), ("music/Air", vec!["..", "Moon"], 1));
+}
+
+/// Two servers have a "music" each, and a list of albums. What the one that
+/// was left did not answer ended the waits for the next one's, by the same
+/// name, and was said over it.
+#[test]
+fn what_the_server_left_did_not_answer_ends_no_wait_of_the_next_ones() {
+    let albums = LibraryNode::Albums(crate::api::types::MoodFilter::NONE);
+    let mut app = federated_app();
+    let late = [folder_failed(&app, "music"), list_failed(&app, albums.clone(), Tab::Library)];
+    app.adopt_server(nas_session(), Some("music".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    open_the_albums(&mut app);
+    app.message = None;
+    for failure in late {
+        let what = format!("{failure:?}");
+        app.apply_event(failure);
+        assert!(app.files.loading && app.library.loading && app.message.is_none(), "{what}: {:?}", app.message);
+    }
+    // Its own end them.
+    app.apply_event(folder_failed(&app, "music"));
+    assert!(!app.files.loading && app.library.loading);
+    app.apply_event(list_failed(&app, albums, Tab::Library));
+    assert!(!app.library.loading);
+}
+
+/// One mood was chosen, and another before that one's list had come. The
+/// first one's failure put the choice back to what the rows had been asked
+/// under, and the list of the second was thrown away as it came.
+#[test]
+fn a_mood_that_fails_leaves_the_one_chosen_after_it() {
+    use crate::api::types::{MoodFilter, MoodLevel, MoodScale};
+    let relaxed = MoodFilter::NONE.press(MoodScale::Energy, "relaxed");
+    let strict = relaxed.with_level(MoodLevel::Strict);
+    let mut app = connected_app();
+    let _ = app.open_library_node(LibraryNode::Rated(MoodFilter::NONE), true);
+    let generation = app.session_gen();
+    let land = |app: &mut App, moods: MoodFilter, data: LibraryData| {
+        app.apply_event(Event::Library { generation, dest: Tab::Library, node: LibraryNode::Rated(moods), data })
+    };
+    land(&mut app, MoodFilter::NONE, LibraryData::Tracks(vec![track("demo/a.mp3")]));
+    for moods in [relaxed, strict] {
+        let effects = app.switch_moods(moods);
+        app.note_pending(&effects);
+    }
+    app.apply_event(list_failed(&app, LibraryNode::Rated(relaxed), Tab::Library));
+    assert_eq!(app.library_node(), &LibraryNode::Rated(strict));
+    assert!(app.library.loading && app.mood_ask_out() && !app.moods_put_back && app.message.is_none());
+    land(&mut app, strict, LibraryData::Songs(mood_songs(&[("demo/Host.mp3", Some(0.865))])));
+    assert_eq!((song_rows(&app.library), app.library.loading), (vec!["Host".to_string()], false));
+}
+
+/// The same artist is on its way in the Search tab and in the Library. One
+/// ask's failure ended both waits, and the other room said "(nothing here)"
+/// until its rows came.
+#[test]
+fn an_artist_out_in_two_rooms_fails_in_the_one_it_was_asked_for() {
+    for library_fails in [true, false] {
+        let mut app = federated_app();
+        open_a_found_artist(&mut app);
+        let SearchNode::Library(artist) = app.search_node().clone() else { panic!("no artist was opened") };
+        let effects = app.open_library_node(artist, true);
+        app.note_pending(&effects);
+        let failure = if library_fails { library_failed(&app) } else { found_artist_failed(&app) };
+        app.apply_event(failure);
+        assert_eq!((app.library.loading, app.search.loading), (!library_fails, library_fails));
+    }
+}
+
+/// A list left before it had come failed, and that was said over the one
+/// opened since. Nobody waits for it. A playlist that was not saved is said
+/// always: it is not there, and no room shows that.
+#[test]
+fn a_list_since_left_fails_in_silence_and_a_playlist_not_saved_never_does() {
+    use crate::api::types::MoodFilter;
+    let mut app = connected_app();
+    open_the_albums(&mut app);
+    let effects = app.open_library_node(LibraryNode::Recent(MoodFilter::NONE), true);
+    app.note_pending(&effects);
+    app.apply_event(list_failed(&app, LibraryNode::Albums(MoodFilter::NONE), Tab::Library));
+    assert!(app.library.loading && app.message.is_none(), "{:?}", app.message);
+    app.apply_event(came_to_nothing(ApiCmd::SavePlaylist { name: "Road".into(), files: vec!["a".into()] }));
+    assert_eq!(app.message.as_ref().map(|m| (m.text.as_str(), m.kind)), Some(("no answer", MessageKind::Error)));
+}
+
+/// A genre was on its way as another room was opened from what is in hand.
+/// What the genre then came to was dropped, as it has to be, and "loading
+/// Ambient…" stood over the other room's rows until something else was said.
+#[test]
+fn no_line_says_loading_over_a_list_that_was_in_hand() {
+    let genres = LibraryNode::Genres(GenreSource::Tag);
+    for (wall, fails) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut app = connected_app();
+        open_an_album(&mut app);
+        let effects = app.open_library_node(genres.clone(), true);
+        app.note_pending(&effects);
+        let ambient = crate::api::types::Genre { name: "Ambient".into(), track_count: None };
+        app.apply_event(Event::Library {
+            generation: app.session_gen(),
+            node: genres.clone(),
+            dest: Tab::Library,
+            data: LibraryData::Genres(GenreList { genres: vec![ambient], ..Default::default() }),
+        });
+        app.library.state.select(app.library.entries.iter().position(|e| matches!(e, Entry::Node { .. })));
+        app.handle_action(Action::Activate);
+        let genre = app.library_node().clone();
+        assert!(app.message.as_ref().is_some_and(|m| m.text.starts_with("loading Ambient")), "{:?}", app.message);
+        if wall {
+            app.seat_albums_from_cache();
+        } else {
+            assert!(app.open_library_node(genres.clone(), true).is_empty(), "nothing is asked");
+        }
+        let left = if fails {
+            list_failed(&app, genre, Tab::Library)
+        } else {
+            let data = LibraryData::Tracks(vec![track("a")]);
+            Event::Library { generation: app.session_gen(), node: genre, dest: Tab::Library, data }
+        };
+        app.apply_event(left);
+        assert!(app.message.is_none(), "wall: {wall}, fails: {fails}: {:?}", app.message);
+        assert!(!app.library.loading);
+    }
+}
+
+/// The folder of a server that never came stood as "listing…", with nothing
+/// asked: where its tunnel did not open or closed again, and where the code
+/// that opens it was gone.
+#[test]
+fn a_server_no_tunnel_leads_to_leaves_no_folder_loading() {
+    let not_opened = Event::TunnelFailed { id: FARAWAY.into(), rejected: false, why: "no answer".into() };
+    let ends = [
+        ("no code", None, None),
+        ("not opened", Some("mstr1:far"), Some(not_opened)),
+        ("closed", Some("mstr1:far"), Some(Event::TunnelClosed { id: FARAWAY.into() })),
+    ];
+    for (how, code, end) in ends {
+        let mut app = connected_app();
+        let tunnel_code = code.map(str::to_string);
+        app.adopt_server(Session { server_id: FARAWAY.into(), tunnel_code, ..Default::default() }, None);
+        if let Some(end) = end {
+            assert!(app.files.loading && app.connecting, "{how}: it is waited for");
+            app.apply_event(end);
+        }
+        assert!(!app.files.loading && !app.connecting, "{how}");
+    }
+}
+
+/// A path from "a" to "b" on its way.
+fn plotting() -> App {
+    let mut app = connected_app();
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
+    assert!(!app.build_sonic_path().is_empty() && app.sonic.pending);
+    app
+}
+
+/// The path said that none was found while it was still being plotted, for
+/// another pair's had failed. An end changed meanwhile left "plotting…" for
+/// good, as the answer was one to drop. One that was cleared is no other end.
+#[test]
+fn a_path_waits_for_its_own_answer_and_for_no_other() {
+    let road = |app: &App, end: &str| {
+        came_to_nothing(ApiCmd::Journey { start: "a".into(), end: end.into(), length: app.sonic.length })
+    };
+    let mut app = plotting();
+    app.apply_event(road(&app, "c"));
+    assert!(app.sonic.pending && app.message.is_none(), "{:?}", app.message);
+    app.apply_event(road(&app, "b"));
+    assert!(!app.sonic.pending && app.message.is_some());
+
+    let mut app = plotting();
+    app.sonic.set_side(SonicSide::End, None);
+    app.apply_event(road(&app, "b"));
+    assert!(!app.sonic.pending, "cleared");
+
+    let mut app = plotting();
+    app.capture_sonic_side(SonicSide::End, track("c"));
+    assert!(!app.sonic.pending, "changed");
+}
+
+/// Why there is no path is asked of the server, and any error at all took
+/// that for unanswered: the reason was dropped as it came.
+#[test]
+fn why_there_is_no_path_is_waited_for_whatever_else_goes_wrong() {
+    let asking = || {
+        let mut app = plotting();
+        app.apply_event(Event::Journey {
+            stops: Vec::new(),
+            note: None,
+            length: app.sonic.length,
+            issue: crate::tui::worker::JourneyIssue::Disabled,
+        });
+        assert!(app.sonic.probe);
+        app
+    };
+    let mut app = asking();
+    app.apply_event(not_renamed());
+    app.apply_event(Event::DiscoveryProbe { available: true, taste: false });
+    assert_eq!(app.sonic.empty, SonicEmpty::ScanPending);
+    let mut app = asking();
+    app.apply_event(came_to_nothing(ApiCmd::DiscoveryProbe));
+    assert!(!app.sonic.probe, "its own failure ends it");
 }
 
 /// Any error ended the wait for the server picked, a cover's that would not
@@ -3700,8 +3947,13 @@ struct Wait {
     fails: fn(&App) -> Event,
 }
 
-fn any_error(_: &App) -> Event {
-    Event::Error("no answer".into())
+fn library_failed(app: &App) -> Event {
+    list_failed(app, app.library_node().clone(), Tab::Library)
+}
+
+fn found_artist_failed(app: &App) -> Event {
+    let SearchNode::Library(node) = app.search_node() else { panic!("no artist was opened") };
+    list_failed(app, node.clone(), Tab::Search)
 }
 
 fn open_a_folder(app: &mut App) -> Vec<Effect> {
@@ -3744,15 +3996,15 @@ fn open_a_found_artist(app: &mut App) -> Vec<Effect> {
 }
 
 const WAITS: [Wait; 5] = [
-    Wait { what: "a folder", press: open_a_folder, fails: any_error },
-    Wait { what: "a list", press: open_the_albums, fails: any_error },
-    Wait { what: "an album", press: open_an_album, fails: any_error },
+    Wait { what: "a folder", press: open_a_folder, fails: |app| folder_failed(app, "music/Air") },
+    Wait { what: "a list", press: open_the_albums, fails: library_failed },
+    Wait { what: "an album", press: open_an_album, fails: library_failed },
     Wait {
         what: "a search",
         press: search_moon,
         fails: |app| search_failed(app, "moon", app.search_seq),
     },
-    Wait { what: "a found artist", press: open_a_found_artist, fails: any_error },
+    Wait { what: "a found artist", press: open_a_found_artist, fails: found_artist_failed },
 ];
 
 /// Where the three rooms stand: the place, the ways out, the rows, the
@@ -4758,9 +5010,9 @@ fn a_guests_401_to_a_room_ends_no_wait_of_keep_a_copys() {
     assert_eq!(app.keep.flow.as_ref().unwrap().phase, super::keep::KeepPhase::Starting { ticket: 7 });
     assert!(app.keep.gate.asking);
     assert!(!app.dj_panel.sample_pending);
-    // An error names nobody, and ends them all.
+    // Nor does an error, which names no ask.
     app.apply_event(Event::Error("no answer".into()));
-    assert!(!app.keep.gate.asking);
+    assert!(app.keep.gate.asking);
 }
 
 /// Keep a copy's window says that its start was refused with a 401.
@@ -6305,9 +6557,9 @@ fn a_request_that_fails_is_no_longer_pending() {
     let mut app = connected_app();
     app.select_tab(1);
     app.handle_action(Action::Activate);
-    // Nothing calls `Pane::set` on the way out of an error, so this is the
+    // Nothing calls `Pane::set` on the way out of a failure, so this is the
     // one path that would otherwise spin forever.
-    app.apply_event(Event::Error("nope".into()));
+    app.apply_event(library_failed(&app));
     assert!(!app.library.loading);
 }
 
@@ -6816,10 +7068,12 @@ fn a_failed_mood_ask_puts_the_list_back_and_the_same_filter_asks_again() {
         app.apply_event(Event::Library { generation, dest: Tab::Library, node: LibraryNode::Rated(moods), data })
     };
     land(&mut app, MoodFilter::NONE, LibraryData::Tracks(vec![track("demo/a.mp3")]));
-    assert_eq!(app.switch_moods(relaxed).len(), 1);
+    let effects = app.switch_moods(relaxed);
+    app.note_pending(&effects);
+    assert_eq!(effects.len(), 1);
     assert!(app.mood_ask_out());
     // A server that refuses it: the node goes back to the rows' own filter.
-    app.apply_event(Event::Error("\"threshold\" is not allowed".into()));
+    app.apply_event(list_failed(&app, LibraryNode::Rated(relaxed), Tab::Library));
     assert_eq!(app.library_node(), &LibraryNode::Rated(MoodFilter::NONE));
     assert!(app.moods_put_back && !app.mood_ask_out());
     assert_eq!(song_rows(&app.library), ["a"]);
@@ -7816,7 +8070,8 @@ fn the_path_says_what_it_is_doing_and_why_it_came_back_empty() {
     on_sonic_row(&mut app, SonicRow::Regenerate);
     app.handle_action(Action::Activate);
     assert!(app.sonic.pending);
-    app.apply_event(Event::Error("the server hung up".into()));
+    let road = ApiCmd::Journey { start: "from".into(), end: "to".into(), length: app.sonic.length };
+    app.apply_event(came_to_nothing(road));
     assert!(!app.sonic.pending);
     assert!(!status(&app).unwrap().contains("plotting"));
 }
@@ -8058,24 +8313,26 @@ fn a_failure_of_an_older_ask_of_the_same_words_leaves_the_newest_out() {
     }
 }
 
-/// Any pane's error puts out every pane's wait. With the list emptied as a
+/// Any pane's error put out every pane's wait. With the list emptied as a
 /// search is asked, that left the classic player saying "type a query and
 /// press Enter" over a search still on its way.
 #[test]
-fn another_panes_error_leaves_a_search_out_and_its_spinner_turning() {
+fn another_panes_failure_leaves_a_search_out_and_its_spinner_turning() {
     let mut app = connected_app();
+    open_the_albums(&mut app);
     searched(&mut app, "moon");
-    app.library.loading = true;
-    app.apply_event(Event::Error("the library did not answer".into()));
+    app.apply_event(library_failed(&app));
     assert!(!app.library.loading);
     assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
     land_search(&mut app, "moon", &["Moonstruck"]);
     assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
-    // Landed, the pane's wait is a drill's, and an error ends it as ever.
+    // Landed, the pane's wait is a drill's, and ends with that one's.
     app.handle_action(Action::Activate);
     app.handle_action(Action::Activate);
     assert!(app.search.loading, "an artist on his way");
-    app.apply_event(Event::Error("the artist did not answer".into()));
+    app.apply_event(Event::Error("couldn't rename Road: gone".into()));
+    assert!(app.search.loading, "still on the way");
+    app.apply_event(found_artist_failed(&app));
     assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
 }
 
@@ -8586,12 +8843,10 @@ fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
 
 #[test]
 fn a_wait_nothing_will_answer_is_given_up_on() {
-    // Every "waiting" flag in the player has to be cleared by the error
-    // funnel as well as by its own reply, because the reply is exactly what
-    // an error means you will not get. The Auto-DJ sample's was missed: it
-    // lost its reset when the panel stopped being a modal that could be
-    // closed, and it cannot be retried while its flag is still up. (The
-    // full-screen Discover panel fails under its own name.)
+    use crate::tui::worker::{DjFailure, DjNote};
+    // The Auto-DJ sample cannot be asked for again while its flag is up,
+    // and the panel, no modal any more, is never closed: a preview that
+    // failed has to say so in its own answer.
     let mut app = connected_app();
     app.replace_queue(vec![track("first")]);
     app.play_index(0);
@@ -8603,13 +8858,22 @@ fn a_wait_nothing_will_answer_is_given_up_on() {
     app.handle_action(Action::Activate);
     assert!(app.dj_panel.sample_pending);
 
-    app.apply_event(Event::Error("the server hung up".into()));
+    app.apply_event(Event::Error("cannot seek".into()));
+    assert!(app.dj_panel.sample_pending, "what else goes wrong is not its answer");
+    app.apply_event(Event::AutoDjSample {
+        tracks: Vec::new(),
+        pool: None,
+        note: Some(DjNote::PreviewFailed(DjFailure::Network("the server hung up".into()))),
+    });
 
     assert!(!app.dj_panel.sample_pending, "the sample row is askable again");
 
     // Asking again is the point of clearing it.
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sample).unwrap();
     assert!(!app.handle_action(Action::Activate).is_empty(), "the sample can be re-asked");
+    assert!(app.dj_panel.sample_pending);
+    app.apply_event(refused(&app));
+    assert!(!app.dj_panel.sample_pending, "a 401 is no answer of its own, and ends the session it was asked in");
 }
 
 #[test]
@@ -13821,7 +14085,9 @@ fn a_forbidden_answer_reprobes_once_and_latches_off_or_scan_pending() {
     let effects = app.taste_open();
     let (main, generation, _) = taste_ask(&effects, TastePart::Main);
     app.apply_event(Event::Taste { seq: main, generation, part: TastePart::Main, answer: Err(TasteFailure::Forbidden) });
-    app.apply_event(Event::Error("could not reach server".into()));
+    app.apply_event(Event::Error("cannot seek".into()));
+    assert_eq!(app.taste.latch, TasteLatch::Probing, "another thing's failure is not its");
+    app.apply_event(came_to_nothing(ApiCmd::DiscoveryProbe));
     assert_eq!(app.taste.latch, TasteLatch::Clear);
 
     // The sonic room's probe is its own: an unasked one moves nothing here.
@@ -14159,24 +14425,21 @@ fn the_remembered_tab_reads_its_two_words_and_nothing_else() {
 }
 
 #[test]
-fn an_error_ends_every_taste_wait_so_the_room_asks_again() {
-    for signed_out in [true, false] {
-        let mut app = taste_app();
-        let event = if signed_out { refused(&app) } else { Event::Error("not connected to a server".into()) };
-        let effects = app.taste_open();
-        let (main, generation, _) = taste_ask(&effects, TastePart::Main);
-        app.apply_event(event);
-        assert!(!app.taste.asking(), "no part left saying asking…");
-        assert!(app.taste.library.failed.is_some() && app.taste.peers.failed.is_some(), "Try again is offered (clause 83)");
-        // A re-login to the same server resets nothing (session.rs: not a
-        // fresh server); the next visit asks.
-        app.connected = true;
-        assert_eq!(taste_asks(&app.taste_open()).len(), 1, "the room asks again on its own");
-        // An old reply that lands after all is dropped by its seq, not
-        // mistaken for the new ask's.
-        app.apply_event(Event::Taste { seq: main, generation, part: TastePart::Main, answer: Ok(Box::new(taste_main())) });
-        assert!(app.taste.library.pending, "the newer ask still waits");
-    }
+fn a_session_gone_bad_ends_every_taste_wait_so_the_room_asks_again() {
+    let mut app = taste_app();
+    let effects = app.taste_open();
+    let (main, generation, _) = taste_ask(&effects, TastePart::Main);
+    app.apply_event(refused(&app));
+    assert!(!app.taste.asking(), "no part left saying asking…");
+    assert!(app.taste.library.failed.is_some() && app.taste.peers.failed.is_some(), "Try again is offered (clause 83)");
+    // A re-login to the same server resets nothing (session.rs: not a
+    // fresh server); the next visit asks.
+    app.connected = true;
+    assert_eq!(taste_asks(&app.taste_open()).len(), 1, "the room asks again on its own");
+    // An old reply that lands after all is dropped by its seq, not
+    // mistaken for the new ask's.
+    app.apply_event(Event::Taste { seq: main, generation, part: TastePart::Main, answer: Ok(Box::new(taste_main())) });
+    assert!(app.taste.library.pending, "the newer ask still waits");
 }
 
 #[test]
@@ -14440,11 +14703,11 @@ fn the_window_shown_is_the_one_asked_while_it_is_out() {
     assert_eq!(main.window, Some(30));
     assert!(app.set_taste_window(30).is_empty(), "the window shown again changes nothing");
 
-    // An error ends the wait with 7 still asked and 30 still drawn: picking
+    // A 401 ends the wait with 7 still asked and 30 still drawn: picking
     // 30 is asked, so the room, the ask and `[gui]` cannot part ways.
     let mut app = answered_taste();
     taste_ask(&app.set_taste_window(7), TastePart::Main);
-    app.apply_event(Event::Error("could not reach server".into()));
+    app.apply_event(refused(&app));
     app.connected = true;
     assert_eq!(app.taste.shown_window(), Some(30));
     let (_, _, main) = taste_ask(&app.set_taste_window(30), TastePart::Main);
@@ -16101,15 +16364,15 @@ mod keep {
         app.shed_server_state();
         assert!(app.keep_gate() && app.keep.flow.is_none());
         assert!(app.keep.book.jobs.contains_key(&7) || app.copies_rows().is_empty());
-        // An error clears every wait: no start stays "starting…".
+        // A session gone bad clears every wait: no start stays "starting…".
         let (mut app, effects) = ready_room();
         answer_lookup(&mut app, &effects, &[]);
         open_late(&mut app);
         app.keep_start();
-        app.apply_event(Event::Error("could not reach server".into()));
+        app.apply_event(refused(&app));
         assert_eq!(app.keep.flow.as_ref().unwrap().phase, KeepPhase::Choose);
-        // A 401 clears no wait: a gate ask out when the session went bad
-        // would hold every later visit's back, so a reconnect lets it go.
+        // A gate ask out when the session went bad would hold every later
+        // visit's back: it is let go.
         let mut app = plugin_app();
         app.taste_open();
         assert!(app.keep_ask_gate().is_empty(), "one gate ask at a time");
@@ -17045,7 +17308,7 @@ mod keep {
     }
 
     #[test]
-    fn a_lookup_an_error_dropped_is_asked_again_and_its_late_answer_fills_nothing() {
+    fn a_lookup_a_401_dropped_is_asked_again_and_its_late_answer_fills_nothing() {
         let mut app = peer_app();
         let generation = app.session_gen();
         let tracks: Vec<Track> = (0..3).map(|i| peer_track(&format!("Boukmanflow/Borrowed Tapes/{i}.mp3"), &format!("Song {i}"), "Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"))).collect();
@@ -17053,9 +17316,13 @@ mod keep {
         let page = MarksPage::Library(app.library_stack.here().clone());
         let asks: Vec<MarkAsk> = std::iter::once(MarkAsk::AlbumPage).chain(tracks.iter().map(MarkAsk::Song)).collect();
         let (seq, recs) = lookups(&app.keep_marks_ask(&page, &asks)).pop().unwrap();
-        // Any request failing (a cover, say) clears every wait: the page's
-        // rows are asked again, first, on the next frame.
+        // Any request failing (a cover, say) leaves it out. The session gone
+        // bad ends it: once signed in anew the page's rows are asked again,
+        // first, on the next frame.
         app.apply_event(Event::Error("cover gone".into()));
+        assert!(lookups(&app.keep_marks_ask(&page, &asks)).is_empty(), "it is out still");
+        app.apply_event(refused(&app));
+        app.connected = true;
         let (again, recs_again) = lookups(&app.keep_marks_ask(&page, &asks)).pop().expect("asked again");
         assert_eq!(recs_again, recs);
         let kept = copy_job(62, "text:song 1", None, "done", B, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }));

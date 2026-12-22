@@ -150,6 +150,9 @@ carries the config flag, the route carries the data — so:
 41. Transport/server errors are **transient**: "No matches found." with
     Retry. (The record notes: don't blame the library for a build the
     server never attempted — but it accepts the generic message + Retry.)
+    Only this path's own failure is one *(2026-12-22)*: another request's,
+    or that of a path between other ends, leaves the build or the asking for
+    a reason (clause 40) on its way.
 42. Per-end **not-analyzed**: name the end that's waiting ("The
     starting song hasn't been analyzed yet — wait for the discovery scan or
     pick another." / same for destination), no retry button — the fix is

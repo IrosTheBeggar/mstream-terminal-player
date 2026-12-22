@@ -1957,8 +1957,8 @@ mod tests {
         let t1 = t0 + Duration::from_secs(16);
         app.tick_at(t1);
         assert_eq!(polls(&app.tick_at(t1 + Duration::from_secs(15))), vec![3]);
-        // A dropped socket's error clears the wait; the cadence goes on.
-        app.apply_event(Event::Error("socket dropped".into()));
+        // The next one fails too, and the cadence goes on.
+        land(&mut app, PeerRecsEvent::Peers { poll: 3, answer: Err(PeersFailure::Failed) });
         let t2 = t1 + Duration::from_secs(16);
         app.tick_at(t2);
         assert_eq!(polls(&app.tick_at(t2 + Duration::from_secs(15))), vec![4]);
@@ -2358,8 +2358,14 @@ mod tests {
         assert_eq!(app.peer_recs.taste.latch, TasteLatch::Off);
     }
 
+    /// A playlist's rename that failed let go of every wait there was, the
+    /// room's too, though its answers were on their way.
     #[test]
-    fn an_unrelated_error_clears_only_the_asking_flags() {
+    fn an_unrelated_failure_leaves_the_room_as_it_was() {
+        let rename = || Event::Failed {
+            ask: Box::new(ApiCmd::RenamePlaylist { from: "Road".into(), to: "Night".into() }),
+            why: "rename failed".into(),
+        };
         let mut app = ready();
         playing(&mut app, 1);
         let (seq, _) = one_taste(&app.peer_recs_select(Some(KITCHEN.to_string())));
@@ -2367,17 +2373,17 @@ mod tests {
         let t0 = Instant::now();
         app.tick_at(t0);
         assert_eq!(polls(&app.tick_at(t0 + Duration::from_secs(15))), vec![2]);
-        app.apply_event(Event::Error("rename failed".into()));
-        assert!(!app.peer_recs_asking(), "the next ask can go");
+        app.apply_event(rename());
+        assert!(app.peer_recs_asking(), "the answer is on its way");
         assert_eq!(app.peer_recs_visit(), visit);
         assert!(app.peer_recs_clip_live(), "no clip ends");
         assert_eq!(app.peer_recs_leads().len(), 12, "the answer on screen stands");
-        // The late answers still land.
+        // The answers land.
         answer(&mut app, seq, "taste_kitchen");
         assert_eq!(app.peer_recs_leads().len(), 5);
         peers(&mut app, 2, "peers_admin_add_states");
         assert_eq!(tab_kind(&app, LIGHTHOUSE), Some(rules::StripKind::NoRoom));
-        // A sheet's start out across the error: its late answer lands too.
+        // A sheet's start is out across it, and its answer lands too.
         app.peer_recs_sheet_open(0);
         let start = cmds(&app.peer_recs_get_it(0))
             .into_iter()
@@ -2386,7 +2392,7 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        app.apply_event(Event::Error("rename failed".into()));
+        app.apply_event(rename());
         let started = JobStarted { job: job(9, "running"), created: true };
         land(&mut app, PeerRecsEvent::Started { seq: start, answer: Ok(Box::new(started)) });
         let mark = app.peer_recs_get_it_rows()[0].mark.clone();

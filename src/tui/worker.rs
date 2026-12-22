@@ -1075,6 +1075,12 @@ pub enum Event {
     Aside(Option<crate::player::AsideStatus>),
     /// One clip's end: every ticket sent gets exactly one.
     AsideEnded(crate::player::AsideEnded),
+    /// `ask` came to nothing, and why: every read and write whose own answer
+    /// cannot say so ([`named`]). The App ends the wait that was for it, and
+    /// no other.
+    Failed { ask: Box<ApiCmd>, why: String },
+    /// Something went wrong that answers no ask, a seek refused: a note, and
+    /// the end of no wait.
     Error(String),
 }
 
@@ -1792,23 +1798,20 @@ pub(crate) fn track_info_event(filepath: String, result: Result<Track, ApiError>
     Event::TrackInfo { filepath, track: result.ok().map(Box::new) }
 }
 
-/// What a search's ask came to, as the App hears it. Put over the whole ask,
-/// so no way of failing is missed: a server that refused it or could not be
-/// reached, and no session to ask through, which is said before the search
-/// is even looked at.
-pub(crate) fn search_event(answered: Event, query: String, seq: u64, generation: u64) -> Event {
-    match answered {
-        Event::Error(why) => Event::SearchFailed { query, seq, generation, why },
-        answered => answered,
-    }
-}
-
-/// The same for the Now Playing panel's look: its failure says which look
-/// it was.
-fn discover_event(answered: Event, seed: String, generation: u64) -> Event {
-    match answered {
-        Event::Error(why) => Event::DiscoverFailed { seed, generation, why },
-        answered => answered,
+/// What `ask` came to, as the App hears it: an error says what failed. Put
+/// over the whole ask, so no way of failing is missed: a server that refused
+/// it or could not be reached, and no session to ask through. A search and
+/// the Now Playing panel's look have a failure of their own.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn named(answered: Event, ask: ApiCmd) -> Event {
+    let why = match answered {
+        Event::Error(why) => why,
+        answered => return answered,
+    };
+    match ask {
+        ApiCmd::Search { query, seq, generation } => Event::SearchFailed { query, seq, generation, why },
+        ApiCmd::Discover { seed, generation } => Event::DiscoverFailed { seed: seed.filepath, generation, why },
+        ask => Event::Failed { ask: Box::new(ask), why },
     }
 }
 
@@ -2351,26 +2354,18 @@ fn spawn_art_runner(lane: Lane, events: Sender<Event>) {
     }
 }
 
-/// One read, answered, and a search's or a look's under its own name
-/// whichever way it failed ([`search_event`], [`discover_event`]).
+/// One read, answered, and under its own name whichever way it failed
+/// ([`named`]).
 #[cfg(not(target_arch = "wasm32"))]
 fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
-    match &cmd {
-        ApiCmd::Search { query, seq, generation } => {
-            let (query, seq, generation) = (query.clone(), *seq, *generation);
-            search_event(answer_read(client, cmd), query, seq, generation)
-        }
-        ApiCmd::Discover { seed, generation } => {
-            let (seed, generation) = (seed.filepath.clone(), *generation);
-            discover_event(answer_read(client, cmd), seed, generation)
-        }
-        _ => answer_read(client, cmd),
-    }
+    let ask = cmd.clone();
+    named(answer_read(client, cmd), ask)
 }
 
 /// What an ask comes to with no session to put it to, and no server of its
 /// own to reach. One whose answer can say that it failed says so in that, as
-/// where its server fails it; of any other this is the error.
+/// where its server fails it. Any other is an error, and [`named`] says of
+/// which ask.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn unasked(cmd: ApiCmd) -> Event {
     let why = "not connected to a server".to_string();
@@ -5272,9 +5267,10 @@ mod tests {
         let (mut app, cmd) = asked();
         app.apply_event(answer(Some(&c), cmd));
         assert_eq!(app.search_phase(), SearchPhase::Landed);
-        let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 7, 4);
+        let search = || ApiCmd::Search { query: "moon".into(), seq: 7, generation: 4 };
+        let shaped = named(Event::Error("not connected to a server".into()), search());
         assert!(matches!(shaped, Event::SearchFailed { seq: 7, generation: 4, .. }), "{shaped:?}");
-        let refused = search_event(Event::Unauthorized { token: None }, "moon".into(), 7, 4);
+        let refused = named(Event::Unauthorized { token: None }, search());
         assert!(matches!(refused, Event::Unauthorized { .. }), "{refused:?}");
     }
 
@@ -6890,8 +6886,9 @@ mod tests {
             assert_eq!(running.folder(), "barn", "the {time} time");
         }
         running.ask(seat_at("http://nobody.local:3000"));
-        running.ask(ApiCmd::Browse { path: "music".into(), generation: 0 });
-        assert!(matches!(running.answer(), Event::Error(_)));
+        let folder = ApiCmd::Browse { path: "music".into(), generation: 0 };
+        running.ask(folder.clone());
+        assert!(matches!(running.answer(), Event::Failed { ask, .. } if *ask == folder));
         running.end();
     }
 

@@ -3551,7 +3551,7 @@ where
         // tick, and its bar moves a cell in a tenth of the clip.
         let repeat = matches!(&ev, Event::Status(status) if *status == gui.app.status);
         let clip = matches!(ev, Event::Aside(_)).then(|| peer_recs::clip_face(gui));
-        // A folder that another request's error had put back, there after all:
+        // A folder that another ask's failure had put back, there after all:
         // it opens at its top, as by a press.
         let place = matches!(ev, Event::Listing { .. }).then(|| gui.files_place());
         let effects = gui.app.apply_event(ev);
@@ -8238,9 +8238,10 @@ mod tests {
         (rows, api_rx.try_iter().collect())
     }
 
-    /// Another request's error puts the rows of before back, and the folder
-    /// opened from them is there a moment after: no press had it scrolled to
-    /// its top, and its first rows and the cursor were out of view.
+    /// A folder asked for twice: the first ask fails, which puts the rows of
+    /// before back, and the folder opened from them is there a moment after.
+    /// No press had it scrolled to its top, and its first rows and the cursor
+    /// were out of view.
     #[test]
     fn a_folder_that_comes_late_opens_at_its_top() {
         use crate::api::types::{DirEntry, DirListing};
@@ -8259,7 +8260,8 @@ mod tests {
         frame_with(&mut gui, Vec::new());
         handle_key(&mut gui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(gui.app.path, "music/Folder 50");
-        let rows = frame_with(&mut gui, vec![Event::Error("no such playlist".into())]);
+        let ask = Box::new(ApiCmd::Browse { path: "music/Folder 50".into(), generation });
+        let rows = frame_with(&mut gui, vec![Event::Failed { ask, why: "no answer".into() }]);
         assert!(gui.app.path == "music" && rows.iter().any(|row| row.contains("Folder 50")), "{rows:#?}");
         let rows = frame_with(&mut gui, vec![listing("music/Folder 50", "Inner")]);
         assert!(rows.iter().any(|row| row.contains("Inner 00")), "{rows:#?}");
@@ -8283,7 +8285,8 @@ mod tests {
             let row = gui.app.files.entries.iter().position(|e| e.label() == "Folder 3").unwrap();
             gui.act(Act::PaneRow(List::Files, row, RowVerb::Open));
             assert_eq!(gui.app.path, "music/Folder 3");
-            frame_with(&mut gui, vec![Event::Error("no such playlist".into())]);
+            let ask = Box::new(ApiCmd::Browse { path: "music/Folder 3".into(), generation });
+            frame_with(&mut gui, vec![Event::Failed { ask, why: "no answer".into() }]);
             assert_eq!(gui.app.path, "music");
             let what = format!("{used:?}");
             let stays = used.is_some();

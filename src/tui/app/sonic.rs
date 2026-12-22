@@ -523,6 +523,8 @@ impl App {
         // A path drawn between the old ends is not a path between these.
         if self.sonic.view == SonicView::Results {
             self.sonic.view = SonicView::Setup;
+            // Nor is one on its way: it is dropped as it lands.
+            self.sonic.pending = false;
             self.sonic.stops.clear();
             self.sonic.fetched = false;
             self.sonic.note = None;
@@ -588,6 +590,37 @@ impl App {
         self.sonic_pane.state.select(Some(0));
         self.refresh_sonic_rows();
         Vec::new()
+    }
+
+    /// The path from `start` to `end` came to nothing. True where it was the
+    /// one waited for; an end cleared since is no other end.
+    pub(super) fn journey_failed(&mut self, start: &str, end: &str, length: u32) -> bool {
+        let still = |side: &Option<Track>, asked: &str| side.as_ref().is_none_or(|track| track.filepath == asked);
+        let waited = self.sonic.pending
+            && self.sonic.length == length
+            && still(&self.sonic.start, start)
+            && still(&self.sonic.end, end);
+        if waited {
+            self.sonic.pending = false;
+            self.sonic.fetched = true;
+            self.refresh_sonic_rows();
+        }
+        waited
+    }
+
+    /// The probe came to nothing, and says nothing of why there is no path.
+    /// The Discover room asks the same of a 403, and is let ask again. True
+    /// where either waited for it.
+    pub(super) fn discovery_probe_failed(&mut self) -> bool {
+        let path = std::mem::take(&mut self.sonic.probe);
+        if path {
+            self.refresh_sonic_rows();
+        }
+        let room = self.taste.latch == super::taste::TasteLatch::Probing;
+        if room {
+            self.taste.latch = super::taste::TasteLatch::Clear;
+        }
+        path || room
     }
 
     /// The probe's verdict. A flag still on means the scan simply hasn't

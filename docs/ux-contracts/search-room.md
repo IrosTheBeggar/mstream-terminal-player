@@ -618,7 +618,8 @@ search ("Filenames", "20 matches") are English too, and its own.
       the token is renewed: the room says it failed, and nothing asks again
       *(2026-12-22: no longer; that day's entry)*;
     - an artist or an album on its way whose wait another room's failure
-      ended says "(nothing here)" until it comes;
+      ended says "(nothing here)" until it comes *(2026-12-22: no longer;
+      library-shell.md, States & flows, "Something failed")*;
     - of "moon", "light" and "moon" again asked in a row, a failure of the
       first is taken for the third's until that one lands *(2026-12-22: no
       longer; that day's entry on failures)*;

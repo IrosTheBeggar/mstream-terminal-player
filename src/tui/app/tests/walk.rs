@@ -670,7 +670,7 @@ impl World {
             ApiCmd::AlbumCredit { seq, generation, .. } => {
                 Event::AlbumCredit { seq: *seq, generation: *generation, rows: None, refused: None }
             }
-            _ => Event::Error(why.into()),
+            _ => crate::tui::worker::named(Event::Error(why.into()), cmd.clone()),
         };
         let Some(caller) = caller else { return Said { event: failed("not connected to a server"), refused: None } };
         if let ApiCmd::DirectAccess { parent, id, refresh, .. } = cmd {

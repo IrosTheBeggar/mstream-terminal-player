@@ -1105,12 +1105,13 @@ additions to drawn idioms. Revisit if discussion disagrees.
     but its own. And where a sign-in sees other libraries than the last one
     did, none of the folders walked through before is kept as the way back:
     each is asked for anew.
-  - **A folder that came late was thrown away.** An error does not say what
-    failed. Any other request's put the way into a folder back, and that
-    folder's rows, there a moment after, were let go by: they are shown now,
-    a Back's too, unless a key or a row was pressed since. And a row of the
-    folder one was in, opened just after a new sign-in there, was left again
-    as that folder's own rows came anew.
+  - **A folder that came late was thrown away.** An error did not say what
+    had failed (it does since later this day: library-shell.md clause 44).
+    Any other request's put the way into a folder back, and that folder's
+    rows, there a moment after, were let go by: they are shown now, a Back's
+    too, unless a key or a row was pressed since. And a row of the folder one
+    was in, opened just after a new sign-in there, was left again as that
+    folder's own rows came anew.
   - **A pairing code was lost** (clause 2), the one way to its server and an
     admin's to hand out. A Quick Connect server that opened by its answer
     alone (left for another before it had answered, or its code taken back)

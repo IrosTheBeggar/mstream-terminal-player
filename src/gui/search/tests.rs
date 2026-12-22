@@ -1488,6 +1488,13 @@ pub(crate) fn open(gui: &mut Gui, index: usize) {
     gui.act(Act::PaneRow(List::Search, index, RowVerb::Open));
 }
 
+/// The artist or the album being opened does not come.
+pub(crate) fn fail_drill(gui: &mut Gui) {
+    let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("nothing was opened") };
+    let ask = Box::new(ApiCmd::Library { node, dest: Tab::Search, generation: gui.app.session_gen() });
+    gui.app.apply_event(Event::Failed { ask, why: "server error 500".into() });
+}
+
 /// The artist or the album being opened answers with `data`.
 pub(crate) fn land_drill(gui: &mut Gui, data: LibraryData) {
     let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("nothing was opened") };
@@ -1669,7 +1676,7 @@ fn the_way_back_is_one_button_that_always_stands() {
     let button = "\u{25c2} Artists".chars().count() as u16;
     for fails in [false, true] {
         if fails {
-            gui.app.apply_event(Event::Error("server error 500".into()));
+            fail_drill(&mut gui);
         }
         gui.ui.pointer = None;
         let there = buffer(&mut gui);
@@ -1923,6 +1930,8 @@ fn a_list_with_no_row_says_which_empty_it_is() {
     open(&mut gui, 1);
     assert_eq!(said(&mut gui), ("listing…".into(), theme.accent));
     gui.app.apply_event(Event::Error("server error 500".into()));
+    assert_eq!(said(&mut gui), ("listing…".into(), theme.accent), "nor is it the artist's");
+    fail_drill(&mut gui);
     assert_eq!(said(&mut gui), ("(nothing here)".into(), theme.dim));
     assert_eq!(row(&mut gui, PLACE), "\u{25c2} Artists \u{25b8} Artist 00", "and no count of what did not come");
 

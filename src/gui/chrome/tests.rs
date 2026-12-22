@@ -3161,7 +3161,7 @@ fn searchs_controls_are_the_cells_controls_state_by_state() {
     };
     let lost = |gui: &mut Gui| {
         searches::open(gui, 1);
-        gui.app.apply_event(News::Error("server error 500".into()));
+        searches::fail_drill(gui);
     };
     // What stands, the Gui it stands in, and the pane's entry the pointer is
     // on.
@@ -3560,7 +3560,7 @@ fn searchs_keys_and_presses_do_in_egui_what_they_do_in_cells() {
         ("Enter opens him", Do::Key(Enter), |g| depth(g) == 2 && asked(g) == 1),
         ("h out while he is on his way", Do::Key(Char('h')), |g| depth(g) == 1 && at(g) == Some(1)),
         ("a press opens him again", open(1), |g| depth(g) == 2 && g.app.search.loading),
-        ("he does not come", Do::Comes(|g| heard(g, News::Error("server error 500".into()))), |g| g.app.search.entries.is_empty() && !g.app.search.loading),
+        ("he does not come", Do::Comes(searches::fail_drill), |g| g.app.search.entries.is_empty() && !g.app.search.loading),
         ("the way back stands", Do::Press(Act::SearchBack), |g| depth(g) == 1),
         ("his albums come", Do::Comes(his_albums), |g| depth(g) == 2 && g.app.search.entries.len() == 4),
         ("one of them opened", open(2), |g| depth(g) == 3 && asked(g) == 1),

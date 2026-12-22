@@ -2068,7 +2068,7 @@ pub struct App {
     pub(crate) song_ranks: Option<HashMap<String, (u32, u32)>>,
     /// A mood re-ask still out ([`Self::switch_moods`]): the node the rows
     /// on screen were answered under, and the node asked for. Cleared by
-    /// the answer that lands and by a fresh room; consumed by an error, or
+    /// the answer that lands and by a fresh room; consumed by its failure, or
     /// by a drill from the rows still standing, which put the node back
     /// ([`Self::put_back_moods`]) — so Done with the same choice asks again,
     /// and Back finds those rows under their own filter.
@@ -2867,9 +2867,10 @@ impl App {
         self.files_further_out() || !self.files.trail.is_empty()
     }
 
-    /// A request that failed answers nothing, so nothing calls `Pane::set` and
-    /// nothing would otherwise stop the spinner. A stuck spinner is a worse
-    /// lie than an empty list.
+    /// Every wait there is, put out: the session is over, or did not come, and
+    /// nothing asked of it is answered now. A request that fails ends its own
+    /// alone ([`Self::ask_failed`]). A stuck spinner is a worse lie than an
+    /// empty list.
     fn clear_pending(&mut self) {
         self.clear_session_waits();
         self.clear_keep_waits();
@@ -2912,17 +2913,14 @@ impl App {
         // The Discover room's probe and its parts, for the same reason —
         // and its plug-ins' asks.
         self.clear_taste_waits();
-        // The Peer recs room's asking flags only: a door ask with no
-        // session answers here, never on its own event.
+        // The Peer recs room's asking flags only.
         self.clear_peer_recs_waits();
         // Not the full-screen Discover panel's: its look fails under its
         // own name (`Event::DiscoverFailed`), and another ask's failure
         // says nothing of an answer still to come.
         //
-        // The Auto-DJ sample's, though. It used to be a modal, and closing the
-        // modal dropped the panel and this flag with it; as a tab the panel
-        // outlives every request, so one failed sample disabled the row for
-        // the rest of the session.
+        // The Auto-DJ sample's, though: a 401 to it is not its own answer,
+        // and its row stays off for as long as this is up.
         self.dj_panel.sample_pending = false;
     }
 
@@ -5413,11 +5411,21 @@ impl App {
         // A root list the session holds is seated from it: a fresh drill,
         // no request (performance audit #99).
         if fresh && let Some(data) = self.root_list(&node) {
+            self.take_loading_down();
             self.library.set(entries::entries_from_library(data));
             return Vec::new();
         }
         self.library.set(Vec::new());
         vec![self.ask_library(node, Tab::Library)]
+    }
+
+    /// The line that says that a list is loading, taken down where another is
+    /// seated from what is in hand: its answer is dropped now, and its failure
+    /// says nothing, so nothing else would. An error stays.
+    fn take_loading_down(&mut self) {
+        if self.library.loading && matches!(self.message, Some(Message { kind: MessageKind::Info, .. })) {
+            self.message = None;
+        }
     }
 
     /// The session's copy of a room's root list, when it has one — Artists
@@ -5544,6 +5552,7 @@ impl App {
         self.library.trail.clear();
         self.mood_undo = None;
         self.library_stack.enter(LibraryNode::Albums(self.albums_moods));
+        self.take_loading_down();
         self.library.set(entries::entries_from_library(LibraryData::Albums(albums)));
     }
 
@@ -5807,7 +5816,6 @@ impl App {
                 }
                 self.clear_pending_but_rooms(token);
             }
-            Event::Error(_) => self.clear_pending(),
             // An answer of the server left says nothing of this one's ticket.
             Event::Listing { generation, .. } | Event::Library { generation, .. } | Event::SearchResults { generation, .. }
                 if *generation == self.session_gen =>
@@ -6059,7 +6067,7 @@ impl App {
                     return Vec::new();
                 }
                 let path = listing.path.trim_matches('/');
-                // One walked back from by an error that was not its own.
+                // One walked back from as another ask for it failed.
                 let late = self.browse_undone.take_if(|last| !last.used && last.asked == path && last.at == self.path);
                 if let Some(last) = late {
                     // Further in, the folder it was opened from is a column.
@@ -6471,14 +6479,13 @@ impl App {
             // Whether a pasted code is still wanted the shell knows, which
             // hands on what is in it (`Event::undialled`).
             Event::Dialled { .. } => Vec::new(),
-            // It names no ask, and ends no wait for a server: a Connect that
-            // fails says so itself (`Event::ConnectFailed`).
+            Event::Failed { ask, why } => {
+                self.ask_failed(*ask, why);
+                Vec::new()
+            }
+            // It names no ask, and ends no wait: what fails says so itself
+            // (`Event::Failed`, `Event::ConnectFailed`).
             Event::Error(e) => {
-                self.undo_browse();
-                // A mood re-ask this error answers will never land: the
-                // node goes back to the rows' own filter, so the strip names
-                // what they carry and Done asks again.
-                self.put_back_moods();
                 self.error(e);
                 Vec::new()
             }
@@ -6617,7 +6624,7 @@ mod peer_recs_wiring {
                 _ => None,
             })
             .expect("the visit polls the shelf");
-        // Another pane's wait, which an `Event::Error` would end.
+        // Another pane's wait.
         app.files.loading = true;
         land(&mut app, generation, PeerRecsEvent::Peers { poll, answer: Ok(Box::new(fixtures::peers("peers_admin"))) });
         assert!(app.peer_recs_strip().drawn, "the room took its strip");
@@ -6632,10 +6639,9 @@ mod peer_recs_wiring {
             .expect("R1");
         land(&mut app, generation, PeerRecsEvent::Taste { seq, answer: Err(RecsFailure::Failed) });
         assert_eq!(app.peer_recs_pane(), peer_recs::rules::RecsPane::TryAgain);
-        assert!(app.files.loading, "the room's failure is not an error");
-        // Whereas an error is everyone's.
-        app.apply_event(Event::Error("boom".into()));
-        assert!(!app.files.loading);
+        assert!(app.files.loading, "the room's failure is not the folder's");
+        let said = app.message.as_ref().map(|message| message.kind);
+        assert_ne!(said, Some(MessageKind::Error), "it says so in the room: {:?}", app.message);
     }
 }
 
