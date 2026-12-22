@@ -1,10 +1,9 @@
 //! The list rooms drawn by egui in the GUI's own window, a part of the
 //! Library's frame, which the chrome hosts (src/gui/middle.rs): Artists,
-//! Genres, Recent, Rated, Last played and Most played on the session's own
-//! server, each at its list, and a genre's songs. An artist's wall and an
-//! album's page inside these rooms are the walls' faces' to draw
-//! (src/gui/albums/egui_view.rs), and every one of them on a peer's session
-//! stays the cells'.
+//! Genres, Recent, Rated, Last played and Most played, each at its list, and a
+//! genre's songs, on the session's own server and on a peer's. An artist's
+//! wall and an album's page inside these rooms are the walls' faces' to draw
+//! (src/gui/albums/egui_view.rs).
 //!
 //! What every browse room draws alike is in a module of their own
 //! (src/gui/browse/egui_view.rs): the room's geometry, the pen, the count,

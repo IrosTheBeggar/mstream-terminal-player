@@ -2113,7 +2113,7 @@ fn every_language_lays_the_frame_out_inside_its_parts_at_every_size() {
 
 // ── The rooms drawn by egui: Files, the lists, the walls, albums, Search ───
 
-/// The room in cells inside the egui frame, as a peer's is drawn: the
+/// The room in cells inside the egui frame, which only a test asks for: the
 /// oracle a room's face is held to, control for control.
 const CELLS_ROOM: Faces = Faces { room: false, ..FRAME };
 
@@ -5621,8 +5621,7 @@ fn a_marks_tooltip_hangs_from_its_row_and_the_pass_that_brings_it_is_asked_for()
 }
 
 /// Without a panel the six list rooms, a genre's songs and forty artists
-/// under their letters are the cells' as a terminal draws them, by the same
-/// draw that a peer's session keeps inside the egui frame: no slot of the
+/// under their letters are the cells' as a terminal draws them: no slot of the
 /// frame's and nothing the chrome claims, the room's columns letter for
 /// letter what the cells draw there with the frame in egui and the room in
 /// cells, and each press and right press there the same. With the room's

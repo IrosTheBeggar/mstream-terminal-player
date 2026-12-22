@@ -4,12 +4,12 @@
 //! as a wall of its albums (the Albums room's wall, generalized), and a
 //! genre, Recent or Rated listing tracks the drilled album's way.
 //!
-//! The GUI's window draws these rooms' lists and a genre's songs with egui
-//! on the session's own server (`egui_view`, hosted by src/gui/middle.rs),
+//! The GUI's window draws these rooms' lists and a genre's songs with egui,
+//! whoever's server is browsed (`egui_view`, hosted by src/gui/middle.rs),
 //! and their walls and albums' pages by the Albums room's faces
-//! (src/gui/albums/egui_view.rs); the terminal and a peer's session are drawn
-//! here, in cells. What both faces read (the count, the strips, the window on
-//! the list, the empty words) is told once, in functions of its own.
+//! (src/gui/albums/egui_view.rs); the terminal's are drawn here, in cells.
+//! What both faces read (the count, the strips, the window on the list, the
+//! empty words) is told once, in functions of its own.
 
 use std::collections::HashMap;
 
@@ -130,8 +130,7 @@ fn wall_view(gui: &Gui) -> bool {
 
 /// Whether the room up is one of the six and shows a list, its own or a
 /// genre's songs, or with no session what a room says then, wherever the
-/// drill was left: what egui's face draws of these rooms on the session's
-/// own server (`middle::mark`).
+/// drill was left: what egui's face draws of these rooms (`middle::mark`).
 #[cfg(feature = "window")]
 pub(super) fn is_list(gui: &Gui) -> bool {
     is_room(gui) && (!gui.app.connected || !wall_view(gui))

@@ -1,14 +1,12 @@
 //! The Library's frame drawn by egui in the GUI's window: the nav column, an
 //! armed pick's banner on the row under the strip, and the queue panel, round
 //! the room. A room with a face of its own is a part of the frame too, drawn
-//! by egui: Files (src/gui/files/egui_view.rs), whoever's server is browsed;
-//! and on the session's own server the six list rooms, Artists to Most
-//! played, at their lists and inside a genre
-//! (src/gui/library/egui_view.rs); the walls of covers, the Albums
+//! by egui, whoever's server is browsed: Files (src/gui/files/egui_view.rs);
+//! the six list rooms, Artists to Most played, at their lists and inside a
+//! genre (src/gui/library/egui_view.rs); the walls of covers, the Albums
 //! room's and an artist's inside a list room, with the album's page opened
 //! from either (src/gui/albums/egui_view.rs); and Search, wherever its own
-//! drill stands (src/gui/search/egui_view.rs). A peer's other rooms, until
-//! their faces are whole ([`PEER_ROOMS_ON`]), and every other room the cells
+//! drill stands (src/gui/search/egui_view.rs). Every other room the cells
 //! draw as they always have. It is a part of the chrome's pass
 //! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
 //! the cells' own draw.
@@ -50,12 +48,6 @@ pub(crate) mod egui_view;
 /// smallest window that draws the screens.
 const LIST_W: u16 = 31;
 const LIST_SONGS: u16 = 5;
-
-/// Whether egui draws a peer's rooms besides Files in the running window: not
-/// until each has all it says there, the copies' marks, the page's spot and
-/// the read-only. The tests open them by forcing the faces
-/// (`ChromeUi::forced`).
-const PEER_ROOMS_ON: bool = false;
 
 /// The frame's state on the Gui.
 #[derive(Default)]
@@ -199,23 +191,18 @@ pub(crate) struct RoomSlot {
     pub spot: Option<keep_doors::PageSpot>,
 }
 
-/// The face that draws the room up, where it has one (`Faces.room`): Files',
-/// whoever's the server. On the session's own server also Search's, wherever
-/// its drill stands; the list rooms' at a list; a wall's or an album's page's,
-/// in the Albums room or on a list room's drill. With no session a room says
-/// what every room says then, wherever its drill was left, a list room by the
-/// list rooms' face and the Albums room by the wall's. A peer's other rooms are
-/// the cells' until their faces are on ([`peer_rooms_on`]), and every other
-/// room is.
+/// The face that draws the room up, where it has one (`Faces.room`), whoever's
+/// the server: Files'; Search's, wherever its drill stands; the list rooms' at
+/// a list; a wall's or an album's page's, in the Albums room or on a list
+/// room's drill. With no session a room says what every room says then,
+/// wherever its drill was left, a list room by the list rooms' face and the
+/// Albums room by the wall's. Every other room is the cells'.
 fn face_of(gui: &Gui) -> Option<Room> {
     if !gui.faces.room {
         return None;
     }
     if gui.active == FILES_NAV {
         return Some(Room::Files);
-    }
-    if gui.app.session.peer.is_some() && !peer_rooms_on(gui) {
-        return None;
     }
     if gui.active == SEARCH_NAV {
         return Some(Room::Search);
@@ -227,17 +214,6 @@ fn face_of(gui: &Gui) -> Option<Room> {
         return Some(Room::Album);
     }
     (gui.active == ALBUMS_NAV || albums::wall_up(gui)).then_some(Room::Wall)
-}
-
-/// Whether a peer's rooms besides Files have egui faces ([`PEER_ROOMS_ON`]), or
-/// a test forces the faces.
-#[cfg_attr(not(test), allow(unused_variables))]
-fn peer_rooms_on(gui: &Gui) -> bool {
-    #[cfg(test)]
-    if gui.chrome.forced.is_some() {
-        return true;
-    }
-    PEER_ROOMS_ON
 }
 
 /// The part of a window `area` big that a room egui draws stands in: the

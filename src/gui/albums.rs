@@ -8,11 +8,11 @@
 //! there, measured by the tests at the bottom of this file.
 //!
 //! The GUI's window draws the wall, an artist's and an album's page with
-//! egui on the session's own server (`egui_view`, hosted by
-//! src/gui/middle.rs); the terminal and a peer's session are drawn here, in
-//! cells. What both faces go by is told once, in functions of its own: how
-//! many cards a page holds ([`grid`]), a card's words and a song's, and what
-//! a frame does besides its paint.
+//! egui, whoever's server is browsed (`egui_view`, hosted by
+//! src/gui/middle.rs); the terminal's are drawn here, in cells. What both
+//! faces go by is told once, in functions of its own: how many cards a page
+//! holds ([`grid`]), a card's words and a song's, and what a frame does
+//! besides its paint.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;

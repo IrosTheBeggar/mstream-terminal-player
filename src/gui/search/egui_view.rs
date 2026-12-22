@@ -1,7 +1,6 @@
 //! The Search room drawn by egui in the GUI's own window, a part of the
 //! Library's frame, which the chrome hosts (src/gui/middle.rs): Search on the
-//! session's own server, wherever its drill stands. A peer's Search stays the
-//! cells'.
+//! session's own server and on a peer's, wherever its drill stands.
 //!
 //! The room has no line one and no line two (the Search board). From the top
 //! of its first row stand the query's field, the class chips and the line

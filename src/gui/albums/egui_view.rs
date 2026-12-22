@@ -2,7 +2,7 @@
 //! window, parts of the Library's frame, which the chrome hosts
 //! (src/gui/middle.rs): the Albums room's wall, an artist's wall inside a
 //! list room, and an album's page opened from either, on the session's own
-//! server. A peer's session keeps all three in cells.
+//! server and on a peer's.
 //!
 //! What every browse room draws alike is in a module of their own
 //! (src/gui/browse/egui_view.rs): the room's geometry, the way back, how a
