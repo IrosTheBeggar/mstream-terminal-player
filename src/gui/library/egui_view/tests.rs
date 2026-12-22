@@ -8,8 +8,9 @@ use egui::{FontId, PointerButton, Pos2, Rangef, Stroke};
 use super::*;
 use crate::api::types::{Genre, GenreList, GenreSource, GenreSources, MoodFilter, MoodLevel, MoodScale, Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
+use crate::gui::keep_doors::tests::{job, land_lookups, own_gui, peer_gui, tapes};
 use crate::gui::middle::egui_view::RoomView;
-use crate::gui::middle::tests::{LISTS, artists, draw_at, frame_gui, genres, land, list_gui, relaxed, songs};
+use crate::gui::middle::tests::{FRAME, LISTS, artists, draw_at, frame_gui, genres, land, list_gui, listed, relaxed, songs};
 use crate::gui::moods::{self, MoodAct, RoomMoods};
 use crate::gui::window::studio::Pal;
 use crate::gui::{ARTISTS_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV, NAV, RATED_NAV, RECENT_NAV, RowVerb, discover, middle};
@@ -246,6 +247,63 @@ fn a_peers_list_says_read_only_after_its_name_and_drops_it_before_its_count() {
     }
     steps.dedup();
     assert_eq!(steps, [(true, true, true), (false, true, true), (false, false, true), (false, false, false)]);
+}
+
+/// Whose server a list room is on: how a Gui of it is made, and whether it is
+/// a peer's.
+type Whose = (fn() -> Gui, bool);
+
+/// A peer's, and your own.
+const WHOSE: [Whose; 2] = [(peer_gui, true), (own_gui, false)];
+
+/// The room at nav row `nav` of a server `up` makes, its list on its way, the
+/// queue open.
+fn asked_on(up: fn() -> Gui, nav: usize) -> Gui {
+    let mut gui = up();
+    gui.chrome.forced = Some(FRAME);
+    gui.queue_open = true;
+    gui.act(Act::Nav(nav));
+    gui
+}
+
+/// The three lists a peer has, Artists, Genres and Recent, say read-only
+/// after their name: while the list is on its way, once it is there, and
+/// beside a filter's "n of m". A genre's songs do not, whose line names the
+/// genre; nor does any of them on your own server. Guards a list of a peer's
+/// that does not say it takes nothing (multi-server clause 26), and one of
+/// your own that does.
+#[test]
+fn a_peers_lists_say_read_only_and_a_genre_and_your_own_do_not() {
+    let _en = in_locale("en");
+    let tail = keep_doors::read_only_tail();
+    let mut rig = Rig::new();
+    let mut line = |gui: &mut Gui| -> Vec<String> {
+        drawn(gui);
+        rig.rest(&room(gui), AWAY).line(ONE).into_iter().map(|text| text.words).collect()
+    };
+    for (up, peers) in WHOSE {
+        for nav in [ARTISTS_NAV, GENRES_NAV, RECENT_NAV] {
+            let name = NAV[nav].label();
+            let what = format!("{name}, a peer's {peers}");
+            let says = |count: Option<&str>| -> Vec<String> {
+                [Some(name.clone()), peers.then(|| tail.clone()), count.map(str::to_string)].into_iter().flatten().collect()
+            };
+            let mut gui = asked_on(up, nav);
+            assert_eq!(line(&mut gui), says(None), "{what}: on its way");
+            land(&mut gui, listed(nav));
+            assert_eq!(line(&mut gui), says(Some(if nav == GENRES_NAV { "2 items" } else { "3 items" })), "{what}: landed");
+            if nav == ARTISTS_NAV {
+                gui.app.library.apply_filter("art".into());
+                assert_eq!(line(&mut gui), says(Some("1 of 3")), "{what}: a filter's");
+            }
+            if nav == GENRES_NAV {
+                gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+                assert_eq!(line(&mut gui), ["Genres", "ambient"], "{what}: a genre, on its way");
+                land(&mut gui, songs(3));
+                assert_eq!(line(&mut gui), ["Genres", "ambient", "3 items"], "{what}: and landed");
+            }
+        }
+    }
 }
 
 /// The count is never dropped for the opener, and never meets it (clause
@@ -1056,6 +1114,70 @@ fn a_press_acts_on_the_row_that_was_on_screen_and_is_lost_when_the_list_changed(
         let wants = if kept { vec![(at, opens(k + 1))] } else { Vec::new() };
         assert_eq!(heard.0, wants, "a mood's answer, the song in row {k} still there: {kept}");
     }
+}
+
+/// On a peer a song that has a copy wears the copy's mark in its lead, in
+/// Recent, whose `..` is hidden, and inside a genre, whose `..` leads: that
+/// song's row and no other, with the mark's words alone for its tooltip and no
+/// glyph before them. An artist's row and a genre's wear none. On your own
+/// server nothing is asked of the copies and no row wears one. Guards a mark
+/// one row off by the hidden way out, a glyph said twice, and your own list
+/// asking for the copies of its own songs.
+#[test]
+fn a_peers_song_wears_its_copys_mark_in_recent_and_inside_a_genre() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let kept = [job(57, "text:late train verse", None, "done", 1, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }))];
+    for (up, peers) in WHOSE {
+        for (nav, first) in [(RECENT_NAV, 0), (GENRES_NAV, 1)] {
+            let what = format!("{}, a peer's {peers}", NAV[nav].label());
+            let mut rig = Rig::new();
+            let mut gui = asked_on(up, nav);
+            if nav == GENRES_NAV {
+                land(&mut gui, listed(nav));
+                drawn(&mut gui);
+                assert!(land_lookups(&mut gui, &kept).is_empty(), "{what}: no song, nothing asked");
+                let shot = rig.rest(&room(&gui), AWAY);
+                assert!((0..2).all(|k| shot.inked_in(lead(k)).is_empty()), "{what}: no mark on a genre's row");
+                gui.act(opens(1));
+            }
+            land(&mut gui, LibraryData::Tracks(tapes(None)));
+            drawn(&mut gui);
+            assert_eq!(land_lookups(&mut gui, &kept).len(), if peers { 3 } else { 0 }, "{what}: its songs asked for");
+            drawn(&mut gui);
+            let view = room(&gui);
+            let shot = rig.rest(&view, AWAY);
+            assert!(row(first + 1).contains(shot.text("Boukmanflow - Late Train Verse").rect.center().y), "{what}: the second song");
+            for k in 0..first + 3 {
+                let mark = shot.inked_in(lead(k));
+                assert_eq!(!mark.is_empty(), peers && k == first + 1, "{what}: row {k}'s mark: {mark:?}");
+                assert!(mark.iter().all(|(.., ink)| *ink == pal.ok), "{what}: kept, in the ok green: {mark:?}");
+            }
+            let _ = rig.rest(&view, lead(first + 1).center());
+            rig.dwell();
+            assert_eq!(rig.pass(&view, Vec::new()).tip().as_deref(), peers.then_some("kept"), "{what}: its tooltip");
+        }
+    }
+}
+
+/// The marks are those of the rows on view, however far the list is scrolled:
+/// in a peer's Recent of forty songs, scrolled ten down, the one that is kept
+/// wears its mark where it stands. Guards marks told from the list's top, a
+/// song's worn by the row it scrolled to.
+#[test]
+fn a_scrolled_lists_marks_are_its_rows_on_view() {
+    let _en = in_locale("en");
+    let kept = [job(57, "text:song 21", None, "done", 1, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }))];
+    let mut gui = asked_on(peer_gui, RECENT_NAV);
+    land(&mut gui, songs(40));
+    gui.library.view.scroll = 10;
+    drawn(&mut gui);
+    assert!(!land_lookups(&mut gui, &kept).is_empty(), "its songs asked for");
+    drawn(&mut gui);
+    let shot = Rig::new().pass(&room(&gui), Vec::new());
+    assert!(row(0).contains(shot.text("Song 10").rect.center().y), "from the eleventh");
+    let marked: Vec<usize> = (0..16).filter(|k| !shot.inked_in(lead(*k)).is_empty()).collect();
+    assert_eq!(marked, [11], "Song 21's row, and no other");
 }
 
 // ── With no list ───────────────────────────────────────────────────────────

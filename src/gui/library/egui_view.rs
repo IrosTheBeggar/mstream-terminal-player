@@ -13,10 +13,11 @@
 //! a room says with none. What is here is the list rooms' own: line one.
 //!
 //! Line one is the room's name, the mood Filters' opener where the room
-//! offers them, and the count (the Lists and Artists boards); inside a
-//! genre it is the way back to the genres and the genre's name, as the
-//! Artists board's wall head stands (D-S4-6). What lights under the pointer
-//! is measured in the semibold it lights in, so nothing moves then.
+//! offers them, or a peer's read-only in its place, and the count (the Lists
+//! and Artists boards); inside a genre it is the way back to the genres and
+//! the genre's name, as the Artists board's wall head stands (D-S4-6). What
+//! lights under the pointer is measured in the semibold it lights in, so
+//! nothing moves then.
 
 use egui::{Align2, Id, Ui, pos2};
 use rust_i18n::t;

@@ -510,7 +510,10 @@ pub(super) fn nothing_matched(gui: &Gui) -> bool {
 /// with nothing on screen, that; with nothing to draw, the empty words; else
 /// the rows on view. Anywhere but inside a genre line one is the room's
 /// own, as the cells' is: a drill left nowhere, as a server switched while
-/// another screen stood leaves it, reads as a room with nothing in it.
+/// another screen stood leaves it, reads as a room with nothing in it. On a
+/// peer the room's own line says read-only after its name (multi-server
+/// clause 26), a genre's does not, and the songs on view wear their copies'
+/// marks, read off the App's holder.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::ListsView<'a> {
     use super::browse::egui_view::{Body, Letters, Places, Rows};
@@ -519,13 +522,14 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
     let Strips { mood, letters, lines } = slot.strips;
     let here = gui.app.library_stack.here();
     let place = keep_doors::sig(|hasher| keep_doors::hash_node(here, hasher));
+    let peers = gui.app.session.peer.is_some();
     if !gui.app.connected {
         let body = Body::Disconnected(super::servers::disconnected_view(gui));
         return ListsView { name, head: None, controls: None, lines, mood: None, letters: None, place, body };
     }
     let way = match here {
         LibraryNode::Genre(genre, _) => Way::Genre(genre),
-        _ => Way::Root { opener: moods::offered_here(gui), tail: false },
+        _ => Way::Root { opener: moods::offered_here(gui), tail: peers },
     };
     let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), switch_on(gui));
     let (skip, rows) = rows_of(&gui.app, at_root(gui));
@@ -542,7 +546,12 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: None,
-            marks: Vec::new(),
+            marks: if peers {
+                let on_view: Vec<_> = rows.iter().enumerate().skip(first).take(visible).collect();
+                keep_doors::row_marks(&gui.app, &on_view, false)
+            } else {
+                Vec::new()
+            },
             nothing_matched: nothing_matched(gui),
         }),
         None if gui.app.library.loading => Body::Listing,
