@@ -5993,6 +5993,7 @@ impl App {
             event @ (Event::Connected { .. }
             | Event::ServersDiscovered(_)
             | Event::NeedsLogin { .. }
+            | Event::ConnectFailed { .. }
             | Event::Unauthorized { .. }) => {
                 // A connect is when owed plays can go out again
                 // (play-reporting contract, clause 8).

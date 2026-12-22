@@ -1028,6 +1028,16 @@ impl App {
                 });
                 Vec::new()
             }
+            // Of a server left before it answered: nobody waits for it.
+            Event::ConnectFailed { id, .. } if self.overtaken(&id) => Vec::new(),
+            Event::ConnectFailed { why, .. } => {
+                self.connecting = false;
+                self.clear_pending();
+                self.undo_browse();
+                self.put_back_moods();
+                self.error(why);
+                Vec::new()
+            }
             Event::Unauthorized { token } => {
                 // With no session up there is none to end: the 401 is the
                 // last one's.
@@ -1048,7 +1058,7 @@ impl App {
                 self.error(t!("conn.expired"));
                 Vec::new()
             }
-            // The caller matches exactly the four arms above.
+            // The caller matches exactly the events above.
             _ => Vec::new(),
         }
     }

@@ -548,8 +548,8 @@ impl World {
                 let caller = Caller { base: server.clone(), token: token.clone(), peer, local: local_token };
                 match self.ask(&caller) {
                     Ok(site) => self.established(caller, identity, None, token, site),
-                    Err(No::Refused(_)) => Event::NeedsLogin { server, id: identity, token },
-                    Err(No::Down) => Event::Error("could not reach server".into()),
+                    Err(No::Refused(_)) => Event::NeedsLogin { server, id: browsed_as(identity, peer), token },
+                    Err(No::Down) => connect_failed(identity, peer),
                 }
             }
             ApiCmd::Login { server, identity, peer, local_token, .. } => {
@@ -561,7 +561,7 @@ impl World {
                 let caller = Caller { base: server, token: Some(token.clone()), peer, local: local_token };
                 match self.ask(&caller) {
                     Ok(site) => self.established(caller, identity, Some("paul".into()), Some(token), site),
-                    _ => Event::Error("could not reach server".into()),
+                    _ => connect_failed(identity, peer),
                 }
             }
             ApiCmd::Retarget { identity, session, .. } if self.whose.as_ref() != Some(&session) => {
@@ -589,10 +589,7 @@ impl World {
     }
 
     fn established(&mut self, caller: Caller, id: String, username: Option<String>, token: Option<String>, site: usize) -> Event {
-        let id = match caller.peer {
-            Some(row) if crate::config::peer_identity_parts(&id).is_none() => crate::config::peer_identity(&id, row),
-            _ => id,
-        };
+        let id = browsed_as(id, caller.peer);
         let server = caller.base.clone();
         self.client = Some(caller);
         self.whose = Some(id.clone());
@@ -777,7 +774,7 @@ impl World {
             Event::NeedsLogin { token, .. } if self.app.guest_turned_away(token) => return,
             Event::NeedsLogin { server, id, token } if sent || self.app.wants_sign_in(id, token) => Some(server.clone()),
             Event::Unauthorized { token } if self.app.signed_out_by(token) => Some(self.app.session.server.clone()),
-            Event::Error(_) => {
+            Event::Error(_) | Event::ConnectFailed { .. } => {
                 self.form.iter_mut().for_each(|form| form.submitting = false);
                 return;
             }
@@ -805,7 +802,7 @@ impl World {
         let doubted: Vec<Option<String>> =
             self.sites.iter().map(|s| self.app.direct.get(&s.id).and_then(|d| d.refused.clone())).collect();
         let dialled = matches!(event, Event::TunnelFailed { .. } | Event::TunnelStatus { .. }) && !self.strict;
-        let still_out = matches!(event, Event::Error(_)) && !self.strict && self.connects_out() > 0;
+        let still_out = matches!(event, Event::Error(_) | Event::ConnectFailed { .. }) && !self.strict && self.connects_out() > 0;
         let waits = (self.app.connecting, self.form.as_ref().is_some_and(|form| form.submitting));
         let connect = if self.pasted { self.of_the_paste(&event) } else { None };
         self.observe(&event);
@@ -980,7 +977,7 @@ impl World {
             }
             // It asks for a sign-in after all, and the form is put away.
             Event::NeedsLogin { id, .. } | Event::TunnelFailed { id, .. } if *id == paired => {}
-            Event::Error(_) if self.connects_out() == 0 => {}
+            Event::Error(_) | Event::ConnectFailed { .. } if self.connects_out() == 0 => {}
             _ => return None,
         }
         self.pasted = false;
@@ -1395,6 +1392,18 @@ impl Caller {
             local: reach.local_token.clone(),
         }
     }
+}
+
+/// Whom a Connect or a sign-in is for (`worker::browsed_as`).
+fn browsed_as(identity: String, peer: Option<i64>) -> String {
+    match peer {
+        Some(row) if crate::config::peer_identity_parts(&identity).is_none() => crate::config::peer_identity(&identity, row),
+        _ => identity,
+    }
+}
+
+fn connect_failed(identity: String, peer: Option<i64>) -> Event {
+    Event::ConnectFailed { id: browsed_as(identity, peer), why: "could not reach server".into() }
 }
 
 /// Which of the rooms `cmd` is an ask of, by [`ASKING_ROOMS`]' order.

@@ -1625,7 +1625,7 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             }
         }
         // Whose this is it does not say.
-        Event::Error(message) => {
+        Event::Error(message) | Event::ConnectFailed { why: message, .. } => {
             switch_failed(gui);
             // Set free by one before it, the form does not take this one: it is
             // said on the line, which asked for the sign-in over it. It can be

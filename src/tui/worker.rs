@@ -862,6 +862,11 @@ pub enum Event {
     /// which carried `token`, is answered so. Distinct from
     /// [`Event::Unauthorized`], which means an established session went bad.
     NeedsLogin { server: String, id: String, token: Option<String> },
+    /// The Connect or the sign-in for `id` came to nothing: its server did
+    /// not answer, or took no such password. It names the server as its
+    /// [`Event::Connected`] would have. An [`Event::Error`] names none, for
+    /// it can be any read's.
+    ConnectFailed { id: String, why: String },
     Listing(Box<DirListing>),
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
@@ -2732,9 +2737,10 @@ fn connect(
     peer: Option<i64>,
     local_token: Option<String>,
 ) -> Option<Event> {
+    let failed = |why: ApiError| Event::ConnectFailed { id: browsed_as(id, peer), why: why.to_string() };
     let c = match Client::new_with(server, self_signed) {
         Ok(c) => aim_session(c.with_token(token.clone()), id, peer).with_local_token(local_token),
-        Err(e) => return Some(Event::Error(e.to_string())),
+        Err(e) => return Some(failed(e)),
     };
     // Taken before the client moves; it is the address that was reached,
     // which is not always the string that was asked for.
@@ -2744,7 +2750,7 @@ fn connect(
         // Reaching the server and being asked to sign in is a normal outcome
         // of picking one, not an authorization failure.
         Err(ApiError::Unauthorized) => Some(Event::NeedsLogin { server: reached, id: browsed_as(id, peer), token }),
-        Err(e) => Some(Event::Error(e.to_string())),
+        Err(e) => Some(failed(e)),
     }
 }
 
@@ -2759,16 +2765,17 @@ fn login(
     local_token: Option<String>,
     peer: Option<i64>,
 ) -> Option<Event> {
+    let failed = |why: String| Event::ConnectFailed { id: browsed_as(id, peer), why };
     let mut c = match Client::new_with(server, self_signed) {
         Ok(c) => c.with_local_token(local_token),
-        Err(e) => return Some(Event::Error(e.to_string())),
+        Err(e) => return Some(failed(e.to_string())),
     };
     let token = match c.login(username, password) {
         Ok(resp) => resp.token,
         Err(ApiError::Unauthorized) => {
-            return Some(Event::Error("login failed — check the username and password".into()));
+            return Some(failed("login failed — check the username and password".into()));
         }
-        Err(e) => return Some(Event::Error(e.to_string())),
+        Err(e) => return Some(failed(e.to_string())),
     };
     // The sign-in was the parent's own route; the session it opens browses
     // the peer through the parent's proxies, exactly as before the token
@@ -2777,7 +2784,7 @@ fn login(
     let c = aim_session(c, id, peer);
     match establish(client, c, id, Some(username.to_string()), Some(token)) {
         Ok(event) => Some(event),
-        Err(e) => Some(Event::Error(e.to_string())),
+        Err(e) => Some(failed(e.to_string())),
     }
 }
 
@@ -5760,7 +5767,7 @@ mod tests {
             local_token: None,
         })
         .unwrap();
-        let connected = wait("Connected", &|e| matches!(e, Event::Connected { .. } | Event::NeedsLogin { .. } | Event::Error(_)));
+        let connected = wait("Connected", &|e| matches!(e, Event::Connected { .. } | Event::NeedsLogin { .. } | Event::ConnectFailed { .. }));
         let Event::Connected { ping, .. } = connected else { panic!("the rig's parent must be public: {connected:?}") };
         assert!(ping.federation_direct, "the parent offers direct access");
         assert!(ping.federation_browse);
@@ -6200,6 +6207,39 @@ mod tests {
         assert_eq!(came_back(connect(&mut None, &attic, &peer.0, None, false, Some(3), None)), peer, "named already");
         // One's own is itself.
         assert_eq!(came_back(login(&mut None, &attic, &attic, "paul", "pw", false, None, None)).0, attic);
+    }
+
+    /// A Connect or a sign-in that failed said why and no more, as any read
+    /// that failed does: whose wait was over nobody could tell, and a cover
+    /// that would not load ended it. Each way that one fails names its server
+    /// as its Connected would have: an address nothing can be asked at,
+    /// nobody there, a password that is refused, and a sign-in whose first
+    /// ask is. One made at the parent for a connected server names that.
+    #[test]
+    fn a_connect_or_a_sign_in_that_fails_names_the_server_it_was_for() {
+        let nobody = "http://127.0.0.1:1";
+        let wrong = test_server(|_| (Duration::ZERO, "401 Unauthorized", r#"{"error":"no"}"#));
+        let halfway = test_server(|path| match path {
+            "/api/v1/auth/login" => (Duration::ZERO, "200 OK", r#"{"token":"new","vpaths":["own"]}"#),
+            _ => (Duration::ZERO, "500 Internal Server Error", r#"{"error":"no"}"#),
+        });
+        let named = |answer: Option<Event>| match answer {
+            Some(Event::ConnectFailed { id, why }) if !why.is_empty() => id,
+            other => panic!("it says that it failed: {other:?}"),
+        };
+        for peer in [None, Some(3)] {
+            for server in ["not an address", halfway.as_str()] {
+                let was_for = browsed_as(server, peer);
+                assert_eq!(named(connect(&mut None, server, server, None, false, peer, None)), was_for);
+            }
+            for server in ["not an address", wrong.as_str(), halfway.as_str()] {
+                let was_for = browsed_as(server, peer);
+                assert_eq!(named(login(&mut None, server, server, "paul", "pw", false, None, peer)), was_for);
+            }
+        }
+        // Through the parent the peer is named already.
+        let peer = crate::config::peer_identity(nobody, 3);
+        assert_eq!(named(connect(&mut None, nobody, &peer, None, false, Some(3), None)), peer);
     }
 
     /// A move the peer answers with a 401 names the token it refused, or a
