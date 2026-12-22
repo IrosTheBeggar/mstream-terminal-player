@@ -747,11 +747,12 @@ from under the hand pressing it as the ninth page turns to the tenth.
 An album on a wall: its cover, its name, and a line under that, DIM. On a
 connected server an album that has a copy says how it stands in that line's
 place, in the state's own ink (docs/ux-contracts/discovery-page.md clause
-162): in cells the word behind its glyph (`keep::mark_word`), in the
-selection's colours on the keyboard's card; in the desktop window as on a
-page's line one (2026-12-22; `keep_doors::mark_words`, `spot_look`), "! "
-before a trouble and the kit's check of 10 points, 6 clear, before kept and
-yours, its ink kept however the card stands. It is no control. In cells the
+162): in cells the word behind its glyph, which "copying…" and "stopping…"
+have none of (`keep::mark_word`), in the selection's colours on the
+keyboard's card; in the desktop window as on a page's line one (2026-12-22;
+`keep_doors::mark_words`, `spot_look`), "! " before a trouble and the kit's
+check of 10 points, 6 clear, before kept and yours, its ink kept however the
+card stands. It is no control. In cells the
 cover is 12 by 6 and the cards stand 2 columns and a row apart, the name
 BRIGHT + BOLD under the pointer. In the desktop window (2026-12-15) the
 cover is 96 points square with corners of 3, a hairline in the strong edge
