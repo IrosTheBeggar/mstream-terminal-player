@@ -146,10 +146,10 @@ struct Tunnel {
     status: crate::quickconnect::TunnelStatus,
 }
 
-/// The window's sign-in form, as `gui::servers` keeps it for a session: where
-/// it stands, and whether what was typed there is out.
+/// The window's sign-in form, as `gui::servers` keeps it for a session: whose
+/// account it is for, and whether what was typed there is out.
 struct Form {
-    server: String,
+    account: String,
     submitting: bool,
 }
 
@@ -770,8 +770,8 @@ impl World {
         let opened = match event {
             Event::Connected { id, .. } if !self.app.overtaken(id) => None,
             Event::NeedsLogin { token, .. } if self.app.guest_turned_away(token) => return,
-            Event::NeedsLogin { server, id, token } if sent || self.app.wants_sign_in(id, token) => Some(server.clone()),
-            Event::Unauthorized { token } if self.app.signed_out_by(token) => Some(self.app.session.server.clone()),
+            Event::NeedsLogin { id, token, .. } if sent || self.app.wants_sign_in(id, token) => Some(self.app.keep_session_owner()),
+            Event::Unauthorized { token } if self.app.signed_out_by(token) => Some(self.app.keep_session_owner()),
             Event::ConnectFailed { id, .. } => {
                 if crate::config::account_of(id) == self.app.keep_session_owner() {
                     self.form.iter_mut().for_each(|form| form.submitting = false);
@@ -780,7 +780,7 @@ impl World {
             }
             _ => return,
         };
-        self.form = opened.map(|server| Form { server, submitting: false });
+        self.form = opened.map(|account| Form { account, submitting: false });
     }
 
     fn land(&mut self) {
@@ -1015,12 +1015,14 @@ impl World {
         self.send(effects, true);
     }
 
-    fn sign_in(&mut self) {
-        let Some(form) = self.form.as_mut().filter(|form| !form.submitting) else { return };
+    /// False where nothing was sent: the tunnel to its server is down.
+    fn sign_in(&mut self) -> bool {
+        let Some(form) = self.form.as_mut().filter(|form| !form.submitting) else { return false };
+        let Some(login) = signing_in(&self.app, &form.account) else { return false };
         form.submitting = true;
         self.app.signing_in = true;
-        let effect = Effect::Api(signing_in(&self.app, &form.server));
-        self.send(vec![effect], true);
+        self.send(vec![Effect::Api(login)], true);
+        true
     }
 
     fn step(&mut self, step: Step) {
@@ -1061,7 +1063,9 @@ impl World {
                 let effects = self.app.reconnect();
                 self.send(effects, true);
             }
-            Step::SignIn => self.sign_in(),
+            Step::SignIn => {
+                self.sign_in();
+            }
             Step::Queue => self.app.push_queue(track("music/queued.mp3")),
             Step::Unqueue => {
                 // Its word about the queue would hide what was last said of
@@ -1161,9 +1165,9 @@ impl World {
             return self.fail("another server's pairing code", self.sites[me].name);
         }
         if let Some(form) = &self.form {
-            let at = self.owner(&form.server);
+            let at = self.owner(&form.account);
             if at.is_none_or(|at| self.sites[at].parent.is_some()) || (!self.app.connected && at != Some(own)) {
-                let what = format!("{} for {}", form.server, self.sites[me].name);
+                let what = format!("{} for {}", form.account, self.sites[me].name);
                 return self.fail("a sign-in form at the wrong server", what);
             }
         }
@@ -1376,8 +1380,7 @@ impl World {
                 }
                 in_vain = true;
                 continue;
-            } else if self.form.is_some() {
-                self.sign_in();
+            } else if self.sign_in() {
                 self.step(Step::Settle);
                 in_vain = !self.app.connected;
                 continue;

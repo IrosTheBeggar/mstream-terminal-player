@@ -151,7 +151,11 @@ parent changes a peer's label only.
    comes up in the place of another, by its answer alone, has the trust its
    own entry has, a connected one its parent's, and one reached through a
    tunnel none. One that is not saved keeps what its sign-in was sent with
-   (2026-12-22).*
+   (2026-12-22).* *The sign-in this surface asks for names the server whose
+   account it wants, as the list does: a connected one's parent, never a
+   port on this computer. What is typed goes where that server stands as it
+   is sent. While its tunnel is down nothing is sent: the form says that it
+   is offline, and the password is typed again (2026-12-22).*
 9. **Each entry shows its server's version** when known ("Server
    v{version}", else "Server version unknown"), and a Quick Connect entry
    that is current shows its path — Direct or Relay — while connected.
@@ -1311,3 +1315,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
   offline if it fails too: it was the one left that opened then. What a
   pasted code's server says goes to its form alone; the browsed one's line
   said it as well.
+- **2026-12-22 — A sign-in goes where its server stands** (clause 8). The
+  form kept the address that had asked, and for a Quick Connect server that
+  is a port on this computer. A tunnel that dropped and came back while the
+  password was typed had another by then, and the first could be another
+  server's tunnel: that server was sent the password. With the tunnel still
+  down it went to a port that anything may have taken. The form holds the
+  server now, and its address is looked up as it is sent. It also showed
+  that port as the server's name.

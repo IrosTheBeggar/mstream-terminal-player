@@ -2120,9 +2120,10 @@ fn on_nas_directly() -> App {
     app
 }
 
-/// Where the window's sign-in form opens on `event`: the shell looks at each
-/// before the App has it (`gui::servers::observe`), and asks the App whether a
-/// sign-in is wanted. Then the App has it.
+/// Who asked, by its address, where the window's sign-in form opens on
+/// `event`: the shell looks at each before the App has it
+/// (`gui::servers::observe`), and asks the App whether a sign-in is wanted.
+/// Then the App has it.
 fn form_after(app: &mut App, event: Event) -> Option<String> {
     let at = match &event {
         Event::NeedsLogin { token, .. } if app.guest_turned_away(token) => None,
@@ -2141,23 +2142,19 @@ fn no_form(app: &App) {
 }
 
 /// The sign-in the window's form sends for a session (`gui::servers::submit_form`):
-/// what was typed goes to `server`, under the identity of what answers there,
-/// and names the peer it is made for.
-fn signing_in(app: &App, server: &str) -> ApiCmd {
-    let (identity, local_token) = match app.tunnel_at(server) {
-        Some((id, token)) => (id.to_string(), Some(token.to_string())),
-        None => (server.to_string(), None),
-    };
-    let peer = app.peer_behind(&identity);
-    ApiCmd::Login {
-        server: server.into(),
-        identity,
+/// what was typed goes where the account's server stands now, under its
+/// identity, and names the peer it is made for. None while its tunnel is down.
+fn signing_in(app: &App, account: &str) -> Option<ApiCmd> {
+    let (server, local_token) = app.sign_in_address(account)?;
+    Some(ApiCmd::Login {
+        server,
+        identity: account.into(),
         username: "paul".into(),
         password: "pw".into(),
         self_signed: false,
         local_token,
-        peer,
-    }
+        peer: app.peer_behind(account),
+    })
 }
 
 /// Any ticket in hand was ridden, whatever was known of it: one the peer had
@@ -3407,7 +3404,10 @@ fn a_tunnelled_parents_sign_in_for_its_peer_leaves_the_session_the_peers() {
     assert_eq!((form.as_deref(), app.session.server_id.as_str()), (Some(LOCAL), pid.as_str()));
     let parent = app.session.peer.as_ref().map(|(parent, _)| parent.clone()).unwrap();
     assert!(
-        matches!(signing_in(&app, LOCAL), ApiCmd::Login { identity, peer: Some(3), local_token: Some(_), .. } if identity == parent),
+        matches!(
+            signing_in(&app, &app.keep_session_owner()),
+            Some(ApiCmd::Login { server, identity, peer: Some(3), local_token: Some(_), .. }) if server == LOCAL && identity == parent
+        ),
         "the sign-in is the parent's, and is made for the peer"
     );
     app.apply_event(connected_to(LOCAL, &pid, "new"));

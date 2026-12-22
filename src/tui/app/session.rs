@@ -719,6 +719,24 @@ impl App {
             .map(|(_, id)| *id)
     }
 
+    /// Where a sign-in with an account of the server `account` goes now, and
+    /// the loopback token that opens that way: the address the server goes
+    /// by, or the bridge of its tunnel. None while the tunnel is not up. To
+    /// be asked as the sign-in is sent: the port a tunnel had when its server
+    /// asked can be another server's a moment later, and the password would
+    /// be that one's to read.
+    pub(crate) fn sign_in_address(&self, account: &str) -> Option<(String, Option<String>)> {
+        if !crate::quickconnect::is_tunnel_id(account) {
+            return Some((account.to_string(), None));
+        }
+        match self.tunnels.get(account) {
+            Some(super::TunnelState::Up { local_url, local_token, .. }) => {
+                Some((local_url.clone(), Some(local_token.clone())))
+            }
+            _ => None,
+        }
+    }
+
     /// Point the session at another saved server and reconnect — the GUI's
     /// server switch. The same door as [`App::begin`], with the teardown a
     /// mid-session change needs first.
