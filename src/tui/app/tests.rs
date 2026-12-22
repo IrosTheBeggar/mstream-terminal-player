@@ -6,6 +6,8 @@ use crate::api::types::{
     AlbumCredit, DirEntry, FileEntry, FileMetadata, GenreList, GenreSources, SearchResults, TrackMetadata,
 };
 
+mod walk;
+
 /// English words under assertion: the locale lock, and English pinned —
 /// the locale is process-wide, and the tests that switch it hold the
 /// lock while they draw in another language.
