@@ -833,6 +833,26 @@ impl Wizard {
         sync_names(&mut self.folders, &self.on_server);
     }
 
+    /// What was done to one of the folders in `committed`, each (name, path)
+    /// as it was sent, while they were on their way, and does not hold: one
+    /// taken off the list is on the server all the same, one renamed has the
+    /// name it was sent by. In words that name it, since the screen has gone
+    /// on from its row by then; the first taken off, else the first renamed.
+    /// A name that only followed the list is nobody's loss.
+    fn overtaken(&self, committed: &[(String, String)]) -> Option<String> {
+        let mut renamed = None;
+        for (name, path) in committed {
+            match self.folders.iter().find(|f| f.path == *path) {
+                None => return Some(t!("note.committed_remove", name = name).to_string()),
+                Some(row) if row.named_by_user && row.name != *name => {
+                    renamed = renamed.or_else(|| Some(t!("note.committed_renamed", name = name).to_string()));
+                }
+                Some(_) => {}
+            }
+        }
+        renamed
+    }
+
     /// Recompute which folders sit INSIDE another chosen folder, from
     /// canonical paths — run whenever a validation lands or a row goes.
     fn recheck_nesting(&mut self) {
@@ -1482,11 +1502,12 @@ impl Wizard {
             Done::FoldersCommitted { committed, error } => {
                 // New folders are new files to scan: the poll is brisk again.
                 self.idle_polls = 0;
+                let overtaken = self.overtaken(&committed);
                 self.seed_folders(committed);
                 match error {
                     Some((name, e)) => self.fail(&t!("note.could_not_add", name = name), e),
                     None => {
-                        self.note = None;
+                        self.note = overtaken.map(|words| (words, false));
                         // A folder added while these were on their way, or
                         // one about to be picked or typed now, is this
                         // screen's to send yet; and a name being typed here
@@ -4026,6 +4047,46 @@ pub(crate) mod tests {
             wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
             assert_eq!(wizard.screen, Screen::Extras, "{next:?}: nothing more to send");
         }
+    }
+
+    /// A folder renamed, or taken off the list, while it was on its way is
+    /// on the server as it was sent, and that is said, by name, for the
+    /// screen goes on without its row: the wizard put back what it had been
+    /// told without a word. The one taken off is said first. A name that
+    /// changed with the list alone (`media` once there is a second folder)
+    /// was nobody's wish, and going back to it is not news.
+    #[test]
+    fn what_was_changed_on_its_way_to_the_server_is_said_not_to_hold() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let both = || Done::FoldersCommitted { committed: vec![pair("a", "/srv/a"), pair("b", "/srv/b")], error: None };
+        let renamed = (t!("note.committed_renamed", name = "a").to_string(), false);
+        let removed = (t!("note.committed_remove", name = "b").to_string(), false);
+        for (remove, said) in [(false, renamed), (true, removed)] {
+            let (mut wizard, tx, rx) = asking();
+            wizard.apply(Done::Ping(Ok(Vec::new())));
+            wizard.add_folder("/srv/a".to_string());
+            wizard.add_folder("/srv/b".to_string());
+            wizard.act(Act::ContinueFolders);
+            assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("a", "/srv/a"), pair("b", "/srv/b")]]);
+            wizard.act(Act::RenameFolder(0));
+            type_keys(&mut wizard, &tx, "x\r");
+            if remove {
+                wizard.act(Act::RemoveAt(1));
+            }
+            wizard.apply(both());
+            assert_eq!(rows(&wizard), [("a", "/srv/a", true), ("b", "/srv/b", true)], "as they were sent");
+            assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, Some(said)));
+        }
+
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.add_folder("/srv/a".to_string());
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media", "/srv/a")]]);
+        wizard.add_folder("/srv/b".to_string());
+        assert_eq!(wizard.folders[0].name, "a", "not alone any more");
+        wizard.apply(Done::FoldersCommitted { committed: vec![pair("media", "/srv/a")], error: None });
+        assert_eq!(wizard.note, None);
     }
 
     /// A folder added and one removed before the next frame: the row the

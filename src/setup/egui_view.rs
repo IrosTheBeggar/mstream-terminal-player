@@ -582,7 +582,7 @@ mod tests {
 
     use super::*;
     use crate::api::Client;
-    use crate::setup::tests::LOCALE_LOCK;
+    use crate::setup::tests::{LOCALE_LOCK, in_own_process};
     use crate::setup::{Op, handle_key};
 
     /// The boards' page, in points.
@@ -833,6 +833,28 @@ mod tests {
         let (out, _) = probe.settle(&mut wizard);
         let words = drawn(&out);
         assert!(has(&words, "opening the folder picker…") && !has(&words, "that folder is already in the list"), "busy wins: {words:?}");
+    }
+
+    /// The folders' notes that tell the user what to do have it in their
+    /// second half, so they stand whole on the status line in every
+    /// language, on a page of the cells' usual 100 by 30: in the cells' one
+    /// row, two cells of margin at each side, and in the window's face.
+    #[test]
+    fn the_folders_notes_stand_whole_on_the_status_line_in_every_language() {
+        let codes = LANGS.map(|(code, _)| code);
+        let Some(code) = in_own_process(&codes) else { return };
+        let probe = Probe::new(vec2(100.0 * 8.0, 30.0 * 16.0));
+        for note in [t!("note.committed_renamed", name = "music").to_string()] {
+            assert!(crate::kit::width(&note) <= 100 - 4, "{code}: {} cells: {note}", crate::kit::width(&note));
+            let mut wizard = wizard();
+            wizard.note = Some((note.clone(), true));
+            let (out, _) = probe.settle(&mut wizard);
+            let line = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text() == note => Some(text.galley.clone()),
+                _ => None,
+            });
+            assert!(!line.expect("the note drawn").elided, "{code}: cut short: {note}");
+        }
     }
 
     #[test]

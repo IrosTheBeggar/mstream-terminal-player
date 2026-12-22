@@ -17,6 +17,7 @@ note:
   folder_dup: "essa pasta já está na lista"
   committed_rename: "já está no servidor — renomeie no painel de administração"
   committed_remove: "%{name} já estava no servidor — remova no painel de administração"
+  committed_renamed: "%{name} já estava no servidor — o nome não pode ser alterado depois"
   need_folder: "adicione pelo menos uma pasta primeiro"
   worker_gone: "a thread de trabalho sumiu — reinicie o assistente"
   no_picker: "sem seletor nativo aqui (%{why}) — navegando no servidor"
