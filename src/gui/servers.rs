@@ -83,6 +83,10 @@ pub(crate) struct Form {
     pub row: usize,
     /// Servers found on this network, for the Quick Connect page.
     pub found: Vec<crate::discovery::DiscoveredServer>,
+    /// The first of them on the page, which has room for [`FOUND_ROWS`], and
+    /// whether the cursor is owed a look since a key moved it.
+    pub scroll: usize,
+    pub reveal: bool,
     pub searching: bool,
     /// The identity being edited, when this is an edit rather than an add.
     pub editing: Option<String>,
@@ -106,6 +110,9 @@ pub(crate) struct Form {
     pub locked_url: bool,
 }
 
+/// The servers found that the Quick Connect page shows at a time.
+const FOUND_ROWS: usize = 4;
+
 impl Form {
     pub(crate) const FIELDS: usize = 5;
 
@@ -122,6 +129,8 @@ impl Form {
             code: String::new(),
             row: 0,
             found: Vec::new(),
+            scroll: 0,
+            reveal: false,
             searching: false,
             editing: None,
             submitting: false,
@@ -158,6 +167,11 @@ impl Form {
     /// The paste-a-code row sits after any discovered servers.
     fn paste_row(&self) -> usize {
         self.found.len()
+    }
+
+    /// Whether the wheel has left the found server that is lit off the page.
+    fn row_unseen(&self) -> bool {
+        self.row < self.found.len() && !(self.scroll..self.scroll + FOUND_ROWS).contains(&self.row)
     }
 
     /// Whether field `i` takes part in the focus cycle right now.
@@ -480,6 +494,7 @@ fn open_quick_connect(gui: &mut Gui) {
         form.searching = true;
         form.found.clear();
         form.row = 0;
+        form.scroll = 0;
     }
     gui.pend(vec![Effect::Discover]);
 }
@@ -2008,15 +2023,21 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
             },
             FormStage::QuickConnect => match key.code {
                 KeyCode::Esc => form_back(gui),
-                KeyCode::Enter => submit_form(gui),
+                KeyCode::Enter => match gui.servers.form.as_mut() {
+                    // A key acts on what is seen: the first shows the row.
+                    Some(form) if form.row_unseen() => form.reveal = true,
+                    _ => submit_form(gui),
+                },
                 KeyCode::Up => {
                     if let Some(form) = gui.servers.form.as_mut() {
                         form.row = form.row.saturating_sub(1);
+                        form.reveal = true;
                     }
                 }
                 KeyCode::Down | KeyCode::Tab => {
                     if let Some(form) = gui.servers.form.as_mut() {
                         form.row = (form.row + 1).min(form.paste_row());
+                        form.reveal = true;
                     }
                 }
                 KeyCode::Backspace => {
@@ -2719,11 +2740,18 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     put(frame, inner.x + 1, inner.y, &t!("gui.srv.form_qc"), bright_bold());
     modal_close(frame, &mut gui.ui, inner, Act::FormCancel);
 
-    let (found, row, searching, code, submitting, error) = {
-        let Some(form) = gui.servers.form.as_ref() else { return };
+    let (found, row, scroll, searching, code, submitting, error) = {
+        let Some(form) = gui.servers.form.as_mut() else { return };
+        // The list follows the cursor that a key moved, and the wheel. On
+        // the code's row below them, it shows the last of them.
+        if std::mem::take(&mut form.reveal) {
+            form.scroll = form.scroll.clamp((form.row + 1).saturating_sub(FOUND_ROWS), form.row);
+        }
+        form.scroll = form.scroll.min(form.found.len().saturating_sub(FOUND_ROWS));
         (
             form.found.clone(),
             form.row,
+            form.scroll,
             form.searching,
             form.code.clone(),
             form.submitting,
@@ -2738,8 +2766,8 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     } else if found.is_empty() {
         put(frame, inner.x + 2, list_y, &t!("gui.srv.none_found"), dim());
     }
-    for (i, server) in found.iter().take(4).enumerate() {
-        let y = list_y + i as u16;
+    for (i, server) in found.iter().enumerate().skip(scroll).take(FOUND_ROWS) {
+        let y = list_y + (i - scroll) as u16;
         let rect = Rect { x: inner.x + 1, y, width: inner.width.saturating_sub(2), height: 1 };
         let selected = row == i;
         let hover = gui.ui.hovers(rect);
@@ -3139,6 +3167,17 @@ fn draw_qr(frame: &mut Frame, gui: &mut Gui, area: Rect) {
 pub(crate) fn wheel(gui: &mut Gui, delta: i32) {
     let last = gui.config.servers.len() as i64; // the add row
     gui.servers.scroll = (gui.servers.scroll as i64 + i64::from(delta)).clamp(0, last) as usize;
+}
+
+/// The wheel over the Quick Connect page turns the servers found, where they
+/// are more than it shows. Whether that page is up.
+pub(crate) fn wheel_found(gui: &mut Gui, delta: i32) -> bool {
+    let Some(form) = gui.servers.form.as_mut().filter(|form| form.stage == FormStage::QuickConnect) else {
+        return false;
+    };
+    let last = form.found.len().saturating_sub(FOUND_ROWS) as i64;
+    form.scroll = (form.scroll as i64 + i64::from(delta)).clamp(0, last) as usize;
+    true
 }
 
 /// The wheel over the open header dropdown.
@@ -3706,6 +3745,45 @@ mod tests {
         // What an input method composes shows there before it is typed.
         gui.ui.set_composition("xyz");
         assert!(draw(&mut gui).join("\n").contains("mstr1:abcxyz"));
+    }
+
+    /// The page has four rows for the servers found, and drew the first four:
+    /// the cursor went on to a fifth unseen, and Enter there picked it.
+    #[test]
+    fn the_servers_found_follow_the_cursor_and_the_wheel() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(1));
+        gui.servers.form.as_mut().unwrap().found = found(6);
+        // The servers that the page shows, by the press each takes.
+        let shown = |gui: &mut Gui| {
+            let page = draw(gui).join("\n");
+            let picks: Vec<usize> = gui.ui.clicks.iter().filter_map(|(_, act)| if let Act::FormPick(i) = act { Some(*i) } else { None }).collect();
+            assert!(picks.iter().all(|i| page.contains(&format!("srv{} — http://10.0.0.{}:3000", i + 1, i + 1))), "{picks:?}: {page}");
+            picks
+        };
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::from(code));
+        assert_eq!(shown(&mut gui), [0, 1, 2, 3]);
+        for _ in 0..4 {
+            press(&mut gui, KeyCode::Down);
+        }
+        assert_eq!(shown(&mut gui), [1, 2, 3, 4], "the fifth is on the page as the cursor is");
+        // The wheel turns the list and leaves the cursor.
+        let at = Position { x: 50, y: 14 };
+        gui.wheel(at, -3);
+        assert_eq!(shown(&mut gui), [0, 1, 2, 3]);
+        assert_eq!(gui.servers.form.as_ref().unwrap().row, 4);
+        // Enter shows the server that is lit, and then takes it.
+        press(&mut gui, KeyCode::Enter);
+        assert_eq!(gui.servers.form.as_ref().unwrap().stage, FormStage::QuickConnect);
+        assert_eq!(shown(&mut gui), [1, 2, 3, 4]);
+        gui.wheel(at, 9);
+        assert_eq!(shown(&mut gui), [2, 3, 4, 5], "no further than the last");
+        press(&mut gui, KeyCode::Enter);
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.stage, form.server.as_str()), (FormStage::Direct, "http://10.0.0.5:3000"));
     }
 
     #[test]

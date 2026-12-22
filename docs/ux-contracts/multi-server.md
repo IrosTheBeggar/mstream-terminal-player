@@ -125,6 +125,9 @@ parent changes a peer's label only.
    On the Quick Connect page the letters are the code's, and take the cursor
    to it, on whichever row it stands; so is a paste. In no field of these
    forms does Ctrl with a letter type it; AltGr does *(2026-12-22)*.
+   The page shows four of the servers found, and the rest by the arrows and
+   the wheel. Enter on one that the wheel has left off the page shows it;
+   the next Enter takes it *(2026-12-22)*.
 6. **Adding — the connect check, in order.** Ping the origin (5 s). A 200
    saves the entry with no token. Otherwise, public access on → "Could not
    reach server. If it requires login, turn off "Public access" and add
@@ -1426,3 +1429,6 @@ additions to drawn idioms. Revisit if discussion disagrees.
   first, in a red frame with a cross, and Enter did nothing there. It is a
   gate like the others now, with Keep first and lit. Of a peer it asks "Forget",
   the word that its row has.
+  Of the servers found on the network a fifth was never drawn, though the
+  cursor went to it and Enter took it. The list follows the cursor and the
+  wheel.

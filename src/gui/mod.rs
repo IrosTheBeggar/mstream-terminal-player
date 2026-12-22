@@ -4524,6 +4524,10 @@ impl Gui {
                 return;
             }
         }
+        // The Quick Connect page's servers found.
+        if servers::wheel_found(self, delta) {
+            return;
+        }
         // Add torrent's typed picker scrolls its suggestions under the
         // wheel, a modal like the DJ's layers.
         if self.torrent.picker.is_some() {
