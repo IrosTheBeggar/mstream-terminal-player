@@ -350,6 +350,16 @@ fn list_marks(gui: &mut Gui, (skip, first, visible): (usize, usize, usize)) {
     });
 }
 
+/// What the cells do on a peer besides paint, where egui draws the list: the
+/// marks asked of the songs in the slot's `window` on the rows drawn. With
+/// none on view nothing is asked, and the last list's marks go, as in cells.
+#[cfg(feature = "window")]
+pub(super) fn duties(gui: &mut Gui, window: Option<(usize, usize)>) {
+    let Some((first, visible)) = window else { return };
+    let (skip, _) = rows_of(&gui.app, at_root(gui));
+    list_marks(gui, (skip, first, visible));
+}
+
 /// The Genres list's Tags · Generated · Both (clauses 25–29), right-aligned
 /// on the controls line where a list of tracks wears its verbs — a list of
 /// genres has none: the kind on screen in the ok colour, the others dim,

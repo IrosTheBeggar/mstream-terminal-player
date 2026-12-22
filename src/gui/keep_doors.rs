@@ -1135,7 +1135,7 @@ pub(crate) mod tests {
         gui
     }
 
-    fn song(file: &str, title: &str, credit: Option<&str>) -> Track {
+    pub(crate) fn song(file: &str, title: &str, credit: Option<&str>) -> Track {
         Track {
             filepath: format!("peerlib/Boukmanflow/Borrowed Tapes/{file}"),
             metadata: TrackMetadata {
@@ -1158,12 +1158,12 @@ pub(crate) mod tests {
         ]
     }
 
-    fn tapes_node(credit: AlbumCredit) -> LibraryNode {
+    pub(crate) fn tapes_node(credit: AlbumCredit) -> LibraryNode {
         LibraryNode::Album { name: "Borrowed Tapes".into(), artist: None, album_artist: credit, year: Some(2019), compilation: false }
     }
 
     /// The Albums room on an album page, its songs landed.
-    fn album_page(gui: &mut Gui, node: LibraryNode, tracks: Vec<Track>) {
+    pub(crate) fn album_page(gui: &mut Gui, node: LibraryNode, tracks: Vec<Track>) {
         gui.active = ALBUMS_NAV;
         let asked = gui.app.open_library_node(node.clone(), true);
         gui.pend(asked);
@@ -1171,7 +1171,7 @@ pub(crate) mod tests {
         apply(gui, Event::Library { generation, dest: Tab::Library, node, data: LibraryData::Tracks(tracks) });
     }
 
-    fn card(name: Option<&str>, credit: Value, year: i32, compilation: bool) -> Album {
+    pub(crate) fn card(name: Option<&str>, credit: Value, year: i32, compilation: bool) -> Album {
         serde_json::from_value(json!({ "name": name, "year": year, "album_artist": credit, "compilation": compilation,
             "artists": ["Boukmanflow"] }))
         .unwrap()
@@ -1179,7 +1179,7 @@ pub(crate) mod tests {
 
     /// Boukmanflow's wall on Stage Peer B (spec §2): three of his, the
     /// compilation he appears on.
-    fn bouk_wall() -> Vec<Album> {
+    pub(crate) fn bouk_wall() -> Vec<Album> {
         vec![
             card(Some("Borrowed Tapes"), json!("Boukmanflow"), 2019, false),
             card(Some("Harbour Lights"), json!("Boukmanflow"), 2021, false),
@@ -1189,7 +1189,7 @@ pub(crate) mod tests {
     }
 
     /// The Artists room on an artist's wall, its listing landed.
-    fn artist_wall(gui: &mut Gui, artist: &str, albums: Vec<Album>) {
+    pub(crate) fn artist_wall(gui: &mut Gui, artist: &str, albums: Vec<Album>) {
         gui.active = ARTISTS_NAV;
         let asked = gui.app.open_library_node(LibraryNode::Artist(artist.into()), true);
         gui.pend(asked);
@@ -3199,6 +3199,118 @@ pub(crate) mod tests {
         }
         spots.dedup();
         assert_eq!(spots, ["keep a copy", "kept", "keep a copy", "kept"], "what the walk met");
+    }
+
+    /// The same two players in a peer's other rooms, each drawn by the cells
+    /// in one and by egui in the other: Recent, a genre, the Albums room's
+    /// wall, a search's songs, an artist's wall and an album's page, each on
+    /// its way and landed, with a song and a card held, with the gate closed
+    /// and with the session lost and back. After every step the copies stand
+    /// alike: the same things looked up in the same order, a page's own copy
+    /// first, the same poll and visit, and the same spot, on the album's page
+    /// and the artist's wall alone. An album's page says how its own copy
+    /// stands from the frame after it is told, and never how the wall before
+    /// it stood. Both walls hold fewer albums than either face's page, whose
+    /// cards differ in number. Guards a room that asks for no marks, asks for
+    /// them while its cells would not, or settles a spot its page does not
+    /// have.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_peers_other_rooms_drawn_by_egui_ask_and_keep_what_the_cells_do() {
+        use super::super::GENRES_NAV;
+        use crate::api::types::GenreSource;
+        use crate::gui::middle::tests::FRAME;
+        /// The room at `nav` drilled to `node`, which loads.
+        fn asks(gui: &mut Gui, nav: usize, node: LibraryNode) {
+            gui.active = nav;
+            let asked = gui.app.open_library_node(node, true);
+            gui.pend(asked);
+        }
+        /// What the drill asked for lands.
+        fn lands(gui: &mut Gui, data: LibraryData) {
+            let (generation, node) = (gui.app.session_gen(), gui.app.library_stack.here().clone());
+            apply(gui, Event::Library { generation, dest: Tab::Library, node, data });
+        }
+        /// "late" searched, its two songs landed and opened.
+        fn searched(gui: &mut Gui) {
+            gui.act(Act::Nav(SEARCH_NAV));
+            for c in "late".chars() {
+                key(gui, KeyCode::Char(c));
+            }
+            key(gui, KeyCode::Enter);
+            let hit = |track: &Track| SearchTrack {
+                name: track.metadata.title.clone().unwrap_or_default(),
+                filepath: track.filepath.clone(),
+                metadata: track.metadata.clone(),
+                ..Default::default()
+            };
+            let results = Box::new(SearchResults { title: tapes(None)[1..].iter().map(hit).collect(), ..Default::default() });
+            let generation = gui.app.session_gen();
+            apply(gui, Event::SearchResults { query: "late".into(), results, generation });
+            key(gui, KeyCode::Enter);
+        }
+        let _guard = english();
+        let mut pair = [None, Some(FRAME)].map(|faces| {
+            let mut gui = peer_gui();
+            gui.chrome.forced = faces;
+            gui
+        });
+        let jobs = [
+            job(50, "album:boukmanflow|borrowed tapes", Some("album"), "running", B, Value::Null),
+            job(73, "text:late train verse", None, "done", C, json!({ "copied": { "filepath": "copies/x.mp3" } })),
+        ];
+        // What it is, what brings it, and whether it has rows to look up.
+        let walk: [(&str, Step, bool); 17] = [
+            ("Recent, on its way", |gui| {
+                gui.act(Act::Nav(RECENT_NAV));
+            }, false),
+            ("Recent", |gui| lands(gui, LibraryData::Tracks(tapes(None))), true),
+            ("a song held", |gui| key(gui, KeyCode::Down), false),
+            ("a genre, on its way", |gui| asks(gui, GENRES_NAV, LibraryNode::Genre("Boom Bap".into(), GenreSource::default())), false),
+            ("a genre", |gui| lands(gui, LibraryData::Tracks(tapes(None))), true),
+            ("the Albums wall, on its way", |gui| {
+                gui.act(Act::Nav(ALBUMS_NAV));
+            }, false),
+            ("the Albums wall", |gui| lands(gui, LibraryData::Albums(bouk_wall())), true),
+            ("a search's songs", searched, true),
+            ("an artist's wall, on its way", |gui| asks(gui, ARTISTS_NAV, LibraryNode::Artist("Boukmanflow".into())), true),
+            ("an artist's wall", |gui| lands(gui, LibraryData::Albums(bouk_wall())), true),
+            ("a card held", |gui| key(gui, KeyCode::Down), false),
+            ("an album, on its way", |gui| asks(gui, ALBUMS_NAV, tapes_node(AlbumCredit::Known("Boukmanflow".into()))), true),
+            ("an album", |gui| lands(gui, LibraryData::Tracks(tapes(Some("Boukmanflow")))), true),
+            ("its gate closed", |gui| gui.app.keep.gate.view.as_mut().unwrap().destination = None, false),
+            ("no session", |gui| gui.app.connected = false, false),
+            ("the session again", |gui| gui.app.connected = true, false),
+            ("a room with no copies", |gui| {
+                gui.act(Act::Nav(super::super::DJ_NAV));
+            }, false),
+        ];
+        let mut spots = Vec::new();
+        for (what, step, looks) in walk {
+            for landed in [false, true] {
+                let what = format!("{what}, its marks landed {landed}");
+                let mut facts = Vec::new();
+                for gui in &mut pair {
+                    if !landed {
+                        step(gui);
+                    }
+                    facts.push(stood(gui, (100, 30), &jobs));
+                }
+                let egui = facts.pop().unwrap();
+                assert_eq!(Some(&egui), facts.last(), "{what}: egui's, and the cells'");
+                assert!(!looks || landed || !egui.recs.is_empty(), "{what}: it looks something up");
+                let slot = pair[1].middle.mark.as_ref().and_then(|mark| mark.room.as_ref());
+                assert_eq!(slot.is_some(), pair[1].active != super::super::DJ_NAV, "{what}: egui draws it");
+                let wall = slot.and_then(|slot| slot.wall.as_ref());
+                assert!(wall.is_none_or(|page| page.visible.len() == bouk_wall().len()), "{what}: every album on the page");
+                let says = egui.spot.as_ref().and_then(super::spot_words).map(|(spot, _)| spot.words);
+                let page = what.starts_with("an ") || what.starts_with("a card") || what.starts_with("its gate") || what.starts_with("the session");
+                assert!(page || says.is_none(), "{what}: no page, no spot: {says:?}");
+                spots.extend(says);
+            }
+        }
+        spots.dedup();
+        assert_eq!(spots[..2], ["keep a copy", "copying\u{2026}"], "the artist's wall's word, then the album's copy: {spots:?}");
     }
 
     /// A peer's folder left and come back to, by the ways that open no other

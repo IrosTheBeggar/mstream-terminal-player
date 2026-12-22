@@ -5155,15 +5155,14 @@ fn the_window_keeps_the_terminals_search_without_the_panel() {
     }
 }
 
-/// With every face of the window's on, a peer's Search is the cells' still,
-/// inside the egui frame: no room part, no slot and no view of it, its card,
-/// chips, place line and rows drawn and registered by the cells, the chrome
-/// claiming the nav and the queue alone, and none of egui's controls over
-/// them. Its open box is the kit's, with the caret that blinks. The keys and
-/// the presses are the walk's, whose cells these are. Guards a peer's Search
-/// left blank, or drawn without the copy marks egui has no way to draw yet.
+/// With every face of the window's on, a peer's Search is egui's, as one's own
+/// is: a part of the frame between the nav and the queue, claimed with them,
+/// with its slot and its view, and the cells draw and register nothing there;
+/// its card, its chips, its way back and its rows are controls of the pass. Its
+/// open box is egui's field, whose caret is steady, and no blink is owed for
+/// it. Guards a peer's Search left blank, or drawn by the two of them.
 #[test]
-fn a_peers_search_stays_the_cells_inside_the_window() {
+fn a_peers_search_is_egui_inside_the_window_with_its_faces_on() {
     let _en = crate::setup::tests::in_locale("en");
     let peers = |mut gui: Gui| {
         gui.app.session.peer = Some(("http://host:3000".into(), 3));
@@ -5172,25 +5171,22 @@ fn a_peers_search_stays_the_cells_inside_the_window() {
     let (stage, mut gui) = (Stage::new(), peers(search_drill(2, |_| {})));
     let rows = draw(&mut gui);
     let mark = gui.middle.mark.as_ref().expect("the frame's slot");
-    assert_eq!((mark.parts.room, mark.face, mark.room.is_none()), (None, None, true), "no room part, no face, no slot");
-    assert!(middle::view(&gui).is_some_and(|view| view.room.is_none()), "nor a room's view");
-    assert_eq!(gui.chrome.claims.context, [NAV, QUEUE], "the frame's parts alone");
-    let room = gui.room_rect();
-    let says = |y: u16| rows[usize::from(room.y + y)].chars().skip(usize::from(room.x)).take(usize::from(room.width)).collect::<String>();
-    assert!(says(1).contains("moon") && says(3).starts_with("Artists  Albums"), "{:?} {:?}", says(1), says(3));
-    assert!(says(4).contains("Titles") && says(7).contains("Vela - Song 00"), "{:?} {:?}", says(4), says(7));
-    let hit = |x: u16, y: u16| gui.ui.hit(Position { x: room.x + x, y: room.y + y });
-    assert_eq!((hit(4, 1), hit(1, 3), hit(1, 4)), (Some(Act::EditQuery), Some(Act::Chip(0)), Some(Act::SearchBack)));
-    assert_eq!(hit(4, 7), Some(Act::PaneRow(List::Search, 1, RowVerb::Open)));
+    assert_eq!((mark.parts.room, mark.face, mark.room.is_some()), (Some(ROOM), Some(middle::Room::Search), true), "a part, its face, its slot");
+    assert!(middle::view(&gui).is_some_and(|view| view.room.is_some()), "and its view");
+    assert_eq!(gui.chrome.claims.context, [NAV, ROOM, QUEUE], "claimed with the frame's others");
+    let says = |y: usize| rows[y].chars().skip(usize::from(ROOM.x)).take(usize::from(ROOM.width)).collect::<String>();
+    assert!((1..25).all(|y| says(y).trim().is_empty()), "nothing of the cells':\n{}", rows.join("\n"));
+    assert!(gui.room_rect().positions().all(|at| gui.ui.hit(at).is_none() && gui.ui.hit_context(at).is_none()), "nor a press");
     let spots = stage.pass(&gui, Vec::new()).spots;
-    let over = |(rect, _): &&(egui::Rect, Act)| stage.cells.rect(room).intersects(*rect);
-    assert_eq!(spots.iter().filter(over).count(), 0, "none of egui's over them: {spots:?}");
+    for act in [Act::EditQuery, Act::Chip(0), Act::SearchBack, Act::PaneRow(List::Search, 1, RowVerb::Open)] {
+        assert!(spots.iter().any(|(_, does)| *does == act), "{act:?} is egui's: {spots:?}");
+    }
 
     let mut gui = peers(search_gui([2, 3, 30, 2, 2]));
     searches::type_search(&mut gui, "light");
     draw(&mut gui);
-    assert!(gui.ui.caret_at().is_some() && gui.ui.caret_next_flip().is_some(), "the kit's field");
-    assert_eq!(stage.pass(&gui, Vec::new()).caret, None, "and no egui field");
+    assert!(gui.ui.caret_at().is_some() && gui.ui.caret_next_flip().is_none(), "the slot notes the box's caret, and owes no blink");
+    assert!(stage.pass(&gui, Vec::new()).caret.is_some(), "egui's field");
 }
 
 /// `gui`'s room without a panel: the cells', its `first` row or card and the

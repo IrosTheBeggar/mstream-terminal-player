@@ -1059,6 +1059,16 @@ fn wall_marks(gui: &mut Gui, visible: &[usize]) {
     });
 }
 
+/// What the cells do on a peer besides paint, where egui draws the wall: its
+/// marks asked, `visible` the cards of its page by their places on the list,
+/// none while the list has not landed or a filter leaves none; and then an
+/// artist's wall's spot, which reads them. The Albums room's has none.
+#[cfg(feature = "window")]
+pub(super) fn wall_duties(gui: &mut Gui, visible: &[usize]) -> Option<keep_doors::PageSpot> {
+    wall_marks(gui, visible);
+    (!on_root_wall(gui)).then(|| keep_doors::page_spot(gui))
+}
+
 pub(crate) fn draw_wall(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let Some(WallPage { grid, all, total, page, pages, visible, letters }) = wall_slot(gui) else {
         wall_marks(gui, &[]);
@@ -1268,6 +1278,15 @@ fn tracks_marks(gui: &mut Gui, (first, visible): (usize, usize)) {
         let rows: Vec<(usize, &crate::tui::app::Entry)> = app.library.entries.iter().enumerate().skip(near.start).take(near.len()).collect();
         keep_doors::list_rows(&rows, false)
     });
+}
+
+/// What the cells do on a peer besides paint, where egui draws the album's
+/// page: its marks asked, over the slot's `window` on its rows or with none on
+/// view, and then the page's spot, which reads them.
+#[cfg(feature = "window")]
+pub(super) fn page_duties(gui: &mut Gui, window: Option<(usize, usize)>) -> keep_doors::PageSpot {
+    tracks_marks(gui, window.unwrap_or_default());
+    keep_doors::page_spot(gui)
 }
 
 pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect) {

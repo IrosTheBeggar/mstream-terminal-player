@@ -969,5 +969,15 @@ fn marks(gui: &mut Gui, indices: &[usize]) {
     keep_doors::ask(gui, page, keep_doors::Own::None, rows_sig, |app| keep_doors::list_rows(&rows_of(app, indices), false));
 }
 
+/// What the cells do on a peer besides paint, where egui draws the room: the
+/// marks asked of the block of hits that holds those in the slot's `window` on
+/// the rows shown. With none on view nothing is asked, as in cells.
+#[cfg(feature = "window")]
+pub(super) fn duties(gui: &mut Gui, window: Option<(usize, usize)>) {
+    let Some((first, visible)) = window else { return };
+    let rows = shown(gui);
+    marks(gui, &rows[keep_doors::near(first, visible, rows.len())]);
+}
+
 #[cfg(test)]
 pub(super) mod tests;

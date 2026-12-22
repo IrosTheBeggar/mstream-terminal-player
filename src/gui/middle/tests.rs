@@ -287,12 +287,12 @@ fn a_cells_room_inside_the_frame_is_drawn_and_claimed_as_before() {
 /// has an egui face: the room's columns from the row under the strip, where
 /// its line one reaches, to the bar; from the banner's row down under a pick,
 /// and wider with the queue folded. So are the six list rooms, the Albums
-/// room and Search there, and a peer's Files. A peer's lists, its albums and
-/// its Search, every other room, and Files with the room's face off are none:
-/// the cells draw them. Claimed for a peer, egui would blank the read-only
-/// line and the copy marks of a page it cannot draw yet.
+/// room and Search there, and every one of them on a peer, their faces on.
+/// Every other room, and Files with the room's face off, are none, whoever's
+/// the server: the cells draw them. Guards a room of a peer's left out of the
+/// frame that its own server's is in.
 #[test]
-fn files_is_a_part_of_the_frame_on_the_own_server_and_on_a_peer_whose_other_rooms_are_not() {
+fn the_rooms_with_a_face_are_a_part_of_the_frame_on_the_own_server_and_on_a_peer() {
     let _en = in_locale("en");
     let room = |gui: &mut Gui| -> Option<Rect> {
         draw(gui);
@@ -312,7 +312,7 @@ fn files_is_a_part_of_the_frame_on_the_own_server_and_on_a_peer_whose_other_room
         let own = [FILES_NAV, ALBUMS_NAV, SEARCH_NAV].contains(&index) || LISTS.contains(&index);
         assert_eq!(room(&mut gui), own.then_some(ROOM), "{up:?}");
         gui.app.session.peer = Some((HOST.into(), 3));
-        assert_eq!(room(&mut gui), (index == FILES_NAV).then_some(ROOM), "a peer's {up:?}");
+        assert_eq!(room(&mut gui), own.then_some(ROOM), "a peer's {up:?}");
         gui.app.session.peer = None;
     }
     gui.active = FILES_NAV;
@@ -331,8 +331,8 @@ fn files_is_a_part_of_the_frame_on_the_own_server_and_on_a_peer_whose_other_room
 /// page's. With no session a room says what every room says then, wherever
 /// its drill was left: a list room by the lists' face, the Albums room by the
 /// wall's. One left nowhere, as a server switched while another screen stood
-/// leaves it, is the frame's too. A peer's, and any with the room's face off,
-/// are the cells'. Search is its own face's, whatever the Library's drill
+/// leaves it, is the frame's too. A peer's are the same faces', and any with
+/// the room's face off are the cells'. Search is its own face's, whatever the Library's drill
 /// stands on. Read by the drill alone, a wall or an album left behind in
 /// another room (Search, Playlists) would be drawn over it.
 #[test]
@@ -358,8 +358,9 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
     // session, in a room with a face of its own, and in one that has none.
     let elsewhere = |gui: &mut Gui, what: &str, offline: Room| {
         let up = gui.active;
+        let own = face_up(gui, what);
         gui.app.session.peer = Some((HOST.into(), 3));
-        assert_eq!(face_up(gui, what), None, "{what}: a peer's");
+        assert_eq!((face_up(gui, what), own.is_some()), (own, true), "{what}: a peer's, as one's own");
         gui.app.session.peer = None;
         gui.chrome.forced = Some(Faces { room: false, ..FRAME });
         assert_eq!(face_up(gui, what), None, "{what}: with the room's face off");
