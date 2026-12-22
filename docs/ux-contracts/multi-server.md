@@ -120,7 +120,9 @@ parent changes a peer's label only.
    deviations log — but never at a peer's own tunnel (clause 27), nor over
    what is open: a form being filled in, the question before a server is
    removed, a pairing code's window. The room says then that the server is
-   offline, and Try again asks for the sign-in (2026-12-22).*
+   offline, and Try again asks for the sign-in. So it does once the form
+   was put away: it stays away, whatever is refused after that, until Try
+   again or a pick asks (2026-12-22).*
 9. **Each entry shows its server's version** when known ("Server
    v{version}", else "Server version unknown"), and a Quick Connect entry
    that is current shows its path — Direct or Relay — while connected.
@@ -947,9 +949,15 @@ additions to drawn idioms. Revisit if discussion disagrees.
     above: until that came, with Play taking them unseen, and for good where
     it did not. They are let go of as Back goes now, and where the one above
     does not come Back is undone, as any folder that will not open is. Where
-    the folder left had never come either there is nothing to go back to:
-    Back stands, the next press goes further up, and at the top it asks for
-    the top again.
+    the folder left had never come either there is nothing to go back to,
+    and Back stands. Either way the next press goes on past the folder that
+    did not come, which can be gone for good, and at the top it asks for the
+    top again.
+  - **The list of the libraries stood under the name of one.** A server with
+    one library has no way back to that list: it opened there at a saved
+    `/`, and Back out of the library put the list under the library's name.
+    So did Back out of a library that a new sign-in did not see any more,
+    where that left one. The list has no name but its own.
   - **A folder that came late was thrown away.** An error does not say what
     failed. Any other request's put the way into a folder back, and that
     folder's rows, there a moment after, were let go by: they are shown now,
@@ -980,10 +988,13 @@ additions to drawn idioms. Revisit if discussion disagrees.
     Add a server, half filled in, and it opened over the question before a
     server is removed, which went on taking the keys: a "y" in the name was
     its Yes. It opens over neither now (clause 8), nor by itself for a server
-    just removed or a peer of its, or once it was put away with its ask still
-    out. Put away, it left "this server needs a sign-in" over whatever the
-    status line had to say next. And its address, drawn as fixed, took what
-    was typed; it takes nothing.
+    just removed or a peer of its, or once it was put away: more than one
+    ask can be out then, and each is refused. Such a refusal also came in
+    the place of the form whose password was on its way, and nothing was
+    said of that. Nor was a password refused after another request had
+    failed: the status line went on saying "this server needs a sign-in",
+    as it did over all that came next once the form was put away. And the
+    form's address, drawn as fixed, took what was typed; it takes nothing.
   - **An Add or an Edit that was called off went on** (clause 7). Its answer
     was the next form's: the error stood there, and where it went well what
     had been typed was gone, and the server was added and opened. It is let
@@ -1078,6 +1089,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
     answers, and a server left may open meanwhile;
   - a server picked, left for another and picked again before it has
     answered opens twice, with the other in between;
+  - a Quick Connect server left while it was being dialled, and picked again
+    before that dial has given up: as it does, up to half a minute later, it
+    takes the tunnel of the second one down. Everything asked of the server
+    fails then, until it and its peers have been left for ten seconds;
   - a listing asked of the last server can land in the next one's room;
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
