@@ -184,9 +184,6 @@ struct World {
     /// last ask went with, where it is the one the App had.
     asks: [u32; 3],
     asked_with: [Option<Option<String>>; 3],
-    /// Going back past what is remembered, the path is ahead of the rows
-    /// until a folder answers, and stays so where none does.
-    ahead: bool,
     /// The asks of the parents, the moves and the lookups of a page's marks,
     /// since the quiet began.
     renewals: u32,
@@ -277,7 +274,6 @@ impl World {
             pasted: false,
             asks: [0; 3],
             asked_with: [None, None, None],
-            ahead: false,
             renewals: 0,
             moves: 0,
             lookups: 0,
@@ -741,7 +737,6 @@ impl World {
             return;
         }
         self.tell(|| format!("  lands {event:?}"));
-        self.ahead &= !matches!(event, Event::Listing(_));
         let anew = matches!(event, Event::Connected { .. });
         match &event {
             Event::RetargetFailed { identity, .. } if *identity == self.app.session.server_id => {
@@ -989,7 +984,6 @@ impl World {
                 self.app.end_query_edit();
                 if self.app.connected {
                     let effects = self.app.handle_action(Action::Back);
-                    self.ahead |= !effects.is_empty();
                     self.send(effects, true);
                 }
             }
@@ -1140,8 +1134,10 @@ impl World {
             Entry::Track { track, .. } => track.filepath.rsplit_once('/').map(|(head, _)| head.to_string()),
             _ => None,
         };
+        // Back past what is remembered has the path ahead of the rows, until
+        // the folder it asked for comes or does not.
         if !app.opening
-            && !self.ahead
+            && !app.files.loading
             && let Some(folder) = app.files.entries.iter().filter_map(inside).find(|folder| *folder != app.path)
         {
             let what = format!("{folder:?} at {:?}", app.path);

@@ -2426,7 +2426,8 @@ pub struct App {
     /// that never changed — and every retry of the click stacked another
     /// copy. Cleared by the listing that answers; consumed by the error
     /// that doesn't. A late success for an undone path is dropped by the
-    /// listing handler's own path guard.
+    /// listing handler's own path guard. Back arms it as well where no column
+    /// is behind it: the rows are the folder's it left, until the next come.
     browse_undo: Option<(String, bool)>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
@@ -3809,8 +3810,11 @@ impl App {
             Entry::Parent => self.go_back(),
             Entry::Dir { path, .. } => {
                 let pushed = self.push_trail();
-                let prev = std::mem::replace(&mut self.path, path.clone());
-                self.browse_undo = Some((prev, pushed));
+                let left = std::mem::replace(&mut self.path, path.clone());
+                // Pressed before a Back was answered, it is a row of the
+                // folder that one left: the way back is to there.
+                let left = self.browse_undo.take().map_or(left, |(from, _)| from);
+                self.browse_undo = Some((left, pushed));
                 // Empty it, so what shows while the reply is out is this
                 // folder's spinner and not the last folder's contents. The
                 // trail column beside it has already moved, so leaving the
@@ -3991,12 +3995,16 @@ impl App {
                 if !self.path.is_empty() {
                     self.opening = false;
                 }
-                self.path = parent.clone();
+                let left = std::mem::replace(&mut self.path, parent.clone());
+                let left = self.browse_undo.take().map_or(left, |(from, _)| from);
                 // Going out is answered from the trail; if this refresh
                 // fails, path and pane still agree on the parent. Nothing
                 // to walk back — and an undo left armed here would fire on
-                // some later unrelated error and yank the path deeper.
-                self.browse_undo = None;
+                // some later unrelated error and yank the path deeper. With
+                // no column behind, the server is asked, and what is shown
+                // meanwhile, if anything, is the folder left.
+                let shown = !self.files.entries.is_empty() || !self.files.loading;
+                self.browse_undo = (self.files.trail.is_empty() && shown).then_some((left, false));
                 vec![Effect::Api(ApiCmd::Browse(parent))]
             }
             Tab::Search => {

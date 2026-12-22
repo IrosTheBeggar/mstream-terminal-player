@@ -2713,6 +2713,15 @@ fn back_holds_while_a_servers_first_folder_is_being_opened() {
     app.apply_event(Event::Listing(Box::new(listing("music", &["Air", "Cassini"], &[]))));
     assert!(!app.files.loading && app.path == "music");
 
+    // Nor does the first folder's own failure undo it.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music/Gone".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.handle_action(Action::Back);
+    app.apply_event(Event::Error("not found".into()));
+    app.apply_event(Event::Listing(Box::new(listing("music", &["Air", "Cassini"], &[]))));
+    assert_eq!((app.path.as_str(), app.files.entries.is_empty()), ("music", false));
+
     // With no folder named yet, the one that comes is taken: of a server of
     // one library it is that, and nothing above it is worth showing.
     let mut app = federated_app();
@@ -2722,6 +2731,46 @@ fn back_holds_while_a_servers_first_folder_is_being_opened() {
     app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
     app.apply_event(Event::Listing(Box::new(listing("", &["music"], &[]))));
     assert!(!app.files.loading && app.path == "music", "{:?}", app.path);
+}
+
+/// Back out of the folder a server was opened in has no column to show: that
+/// folder's rows stay until the one above comes. Where that failed, or a row
+/// still shown was opened meanwhile and that failed, they stayed for good,
+/// under the name of the folder above.
+#[test]
+fn a_back_that_fails_leaves_the_folder_it_was_pressed_in() {
+    let back = || {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), Some("music/Air/Live".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        app.apply_event(Event::Listing(Box::new(listing("music/Air/Live", &["Moon"], &[]))));
+        assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music/Air".into())]);
+        app
+    };
+    let failed = |app: &mut App| {
+        app.apply_event(Event::Error("no answer".into()));
+        let rows: Vec<&str> = app.files.entries.iter().filter(|e| matches!(e, Entry::Dir { .. })).map(Entry::label).collect();
+        assert_eq!((app.path.as_str(), rows, app.files.trail.len()), ("music/Air/Live", vec!["Moon"], 0));
+        assert!(!app.files.loading);
+    };
+    let mut app = back();
+    failed(&mut app);
+    // It was pressed twice, with nothing answered in between.
+    let mut app = back();
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music".into())]);
+    failed(&mut app);
+    // A row was opened, and the folder above came too late to be shown.
+    let mut app = back();
+    let row = app.files.entries.iter().position(|e| matches!(e, Entry::Dir { .. }));
+    app.files.state.select(row);
+    assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [ApiCmd::Browse("music/Air/Live/Moon".into())]);
+    app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Live"], &[]))));
+    failed(&mut app);
+    // Answered, it stands whatever fails later.
+    let mut app = back();
+    app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Live"], &[]))));
+    app.apply_event(Event::Error("a cover failed".into()));
+    assert_eq!(app.path, "music/Air");
 }
 
 /// An error clears the Connect that is out, any read's: a peer's late answer
