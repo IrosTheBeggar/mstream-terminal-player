@@ -889,10 +889,12 @@ pub(super) fn album_slot(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 /// first on its way line one is the name, an artist's after the way back to
 /// him, and nothing else stands over the words that say so, no line two and
 /// no strip (library-rooms clause 38); their lines are kept as they would be.
-/// With no card to show, the words for that.
+/// With no card to show, the words for that. On a peer an artist's line one
+/// has the spot the slot settled, which is none for the Albums room, and with
+/// his list on its way only says how a copy stands.
 #[cfg(feature = "window")]
 pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> egui_view::WallFace<'a> {
-    use super::browse::egui_view::Letters;
+    use super::browse::egui_view::{HeadSpot, Letters};
     use egui_view::{Cards, WallBody};
     let Strips { mood, lines, .. } = slot.strips;
     let page = slot.wall.as_ref();
@@ -900,6 +902,7 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
     let head = gui.app.connected.then(|| egui_view::WallHead {
         artist,
         count: page.map(|page| wall_count(gui, page.all)),
+        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(egui_view::ARTIST_KEEP, spot)),
         opener: page.is_some() && super::moods::offered_here(gui),
         pager: page.filter(|page| page.total > 0).map(|page| (page.page + 1, page.pages)),
     });

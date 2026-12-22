@@ -1269,7 +1269,7 @@ fn no_figure_of_a_walls_count_is_drawn_in_part_in_any_language() {
             .flat_map(|(count, pager)| [false, true].map(|opener| (count, pager, opener)))
         {
             let what = format!("{locale}, queue open {open}, {count:?}, {pager:?}, the opener {opener}");
-            let shot = rig.rest(&headed(WallHead { artist: None, count: Some(count.clone()), opener, pager }), AWAY);
+            let shot = rig.rest(&headed(WallHead { artist: None, count: Some(count.clone()), spot: None, opener, pager }), AWAY);
             let pager_at = pager.map(|(_, pages)| right - 56.0 - rig.width(&format!("{pages}/{pages}"), mono(12.0)));
             let edge = pager_at.map_or(f32::INFINITY, |at| at - 24.0).min(right - 116.0);
             assert_eq!(shot.spot(&FILTERS).is_some(), opener, "{what}");
@@ -1301,7 +1301,9 @@ fn no_figure_of_a_walls_count_is_drawn_in_part_in_any_language() {
 /// of room before the pager it gives way in the cells' order: the count, the
 /// way back to its chevron with the pointer, then his name is cut with an
 /// ellipsis, 16 before the pager, or 8 in from the room's right where a filter
-/// left nothing to page. Guards an artist's name drawn under the pager.
+/// left nothing to page. A peer's spot stands through all of them, and goes
+/// after them, in the cells' order too. Guards an artist's name drawn under
+/// the pager.
 #[test]
 fn an_artists_line_one_is_the_way_back_his_name_the_count_and_the_pager() {
     let _en = in_locale("en");
@@ -1344,20 +1346,168 @@ fn an_artists_line_one_is_the_way_back_his_name_the_count_and_the_pager() {
     let shot = rig.rest(&wall_of(&gui), AWAY);
     assert!(!shot.has("1/1") && near(shot.text(long).wrap, (END - AFTER_BACK).floor()), "no card to page: {:?}", shot.line(ONE));
 
-    let in_cells = (10..=100).rev().map(|width| {
-        let head = keep_doors::Head::artist_wall(width, "◂ Artists", "▸ ", long, Some("6 albums"), 7, 0);
-        let plan = keep_doors::fit(&head);
-        Told { count: plan.count, year: false, word: !plan.short, credit: None, name: plan.subject == long }
-    });
-    let in_points = rig.measure(|ui| {
-        let count = studio::runs_width(ui, &studio::figured("6 albums", &[], body(13.0), mono(12.0), egui::Color32::WHITE)) + 16.0;
-        let wide = studio::width_of(ui, long, strong(13.0));
-        let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count, tail: 0.0, spot: 0.0 };
-        (80..=800).rev().map(|room| fit(ui, &line(room), false)).map(|stands| Told { count: stands.count, year: stands.year, word: !stands.short, credit: None, name: wide <= stands.room }).collect::<Vec<_>>()
-    });
-    let (cells, points) = (steps(in_cells), steps(in_points.into_iter()));
-    assert!(points == cells && cells.len() == 4, "the points' steps {points:?}, the cells' {cells:?}");
+    // On your own server, and on a peer with the word: whether that stands,
+    // and the rest.
+    for (word, count) in [(None, 4), (Some(keeps(None)), 5)] {
+        let in_cells = (10..=120).rev().map(|width| {
+            let spot = word.as_ref().map_or(0, |word| word.words.len() as u16);
+            let head = keep_doors::Head::artist_wall(width, "◂ Artists", "▸ ", long, Some("6 albums"), 7, spot);
+            let plan = keep_doors::fit(&head);
+            (plan.spot, Told { count: plan.count, year: false, word: !plan.short, credit: None, name: plan.subject == long })
+        });
+        let in_points = rig.measure(|ui| {
+            let count = studio::runs_width(ui, &studio::figured("6 albums", &[], body(13.0), mono(12.0), egui::Color32::WHITE)) + 16.0;
+            let wide = studio::width_of(ui, long, strong(13.0));
+            let spot = word.clone().map_or(0.0, |word| SPOT_GAP + HeadSpot::keep(ARTIST_KEEP, (word, true)).room(ui));
+            let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count, tail: 0.0, spot };
+            let told = |stands: Stands| (stands.spot, Told { count: stands.count, year: stands.year, word: !stands.short, credit: None, name: wide <= stands.room });
+            (80..=900).rev().map(|room| told(fit(ui, &line(room), false))).collect::<Vec<_>>()
+        });
+        let mut cells: Vec<(bool, Told)> = in_cells.collect();
+        let mut points = in_points;
+        cells.dedup();
+        points.dedup();
+        assert!(points == cells && cells.len() == count, "the points' steps {points:?}, the cells' {cells:?}");
+    }
 }
+
+// ── An artist's wall on a peer ─────────────────────────────────────────────
+
+/// Boukmanflow's wall, its four albums landed, three of them Boukmanflow's own.
+fn boukmanflows(gui: &mut Gui) {
+    copies::artist_wall(gui, "Boukmanflow", copies::bouk_wall());
+}
+
+/// The key of the copies of all of Boukmanflow's.
+const ALL_OF_IT: &str = "artist:boukmanflow";
+
+/// On a peer's artist's wall Keep a copy's word stands 24 after the count, or
+/// in its place how the copy of all the artist made stands, said as an album's
+/// page says it; a cancelled one leaves the word. It is a button that does
+/// Keep a copy, and the pager stays at the room's right. While a card is held
+/// the word goes, a state stays, and nothing else on the line moves. In a room
+/// wide enough for all of it in any face. Guards the spot in the count's place
+/// or over the pager, and how one album stands said of them all.
+#[test]
+fn a_peers_artist_says_keep_a_copy_or_how_the_copy_stands_after_the_count() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::sized(160, 30, true);
+    let baseline = rig.baseline(ONE);
+    let one_album = copy(JobMark::Waiting, "album", BORROWED);
+    for state in std::iter::once(None).chain(copies::MARKS.map(Some)) {
+        let of_all = state.map(|(mark, _)| copy(mark, "artist", ALL_OF_IT));
+        let jobs: Vec<PluginJob> = of_all.into_iter().chain([one_album.clone()]).collect();
+        let mut gui = peers(&boukmanflows, &jobs);
+        let state = state.filter(|(mark, _)| *mark != JobMark::Cancelled);
+        let (said, ink, indent) = state.map_or_else(|| ("keep a copy".into(), pal.accent, 0.0), |(mark, word)| said_of(mark, word, &pal));
+        let rest = rig.rest(&wall_of(&gui), AWAY);
+        assert_eq!(line_one(&rest), ["Artists", "Boukmanflow", "4 albums", said.as_str(), "1/1"], "{said}");
+        let (name, count) = (rest.text("Boukmanflow"), rest.text("4 albums"));
+        let word = rest.line(ONE).swap_remove(3);
+        let own = rest.spot(&Act::KeepWord).unwrap_or_else(|| panic!("{said}: a button"));
+        assert!(near(count.rect.min.x, name.rect.max.x + 16.0) && near(own.min.x, count.rect.max.x + 24.0), "{said}: 24 after the count: {own:?}, {count:?}");
+        assert!(near(word.rect.min.x, own.min.x + indent) && near(word.baseline, baseline) && word.ink == ink && !word.cut, "{said}: {word:?}");
+        assert_eq!(rig.press(&wall_of(&gui), own.center()).presses, [(own.center(), Act::KeepWord)], "{said}: its press");
+
+        gui.library.wall.held = true;
+        drawn(&mut gui);
+        let held = rig.rest(&wall_of(&gui), AWAY);
+        let others = |shot: &Shot| {
+            let mut line = shot.line(ONE);
+            line.retain(|text| text.words != said);
+            line.into_iter().map(|text| (text.words, text.rect)).collect::<Vec<_>>()
+        };
+        assert_eq!(line_one(&held).contains(&said), state.is_some(), "{said}: with a card held");
+        assert_eq!(others(&held), others(&rest), "{said}: and the rest of the line where it was");
+    }
+}
+
+/// No word stands where Keep a copy has nothing to copy: on Various Artists'
+/// wall, on one of an artist who is only on others' albums, and on your own
+/// server. The Albums room's wall has none on a peer either, nor says there
+/// that it is read-only. Guards a word whose press would open nothing.
+#[test]
+fn a_wall_with_nothing_of_its_artists_own_has_no_word() {
+    let _en = in_locale("en");
+    let mut rig = Rig::sized(160, 30, true);
+    let sampler = || copies::bouk_wall().split_off(3);
+    for artist in ["Various Artists", "Lantern Choir"] {
+        let gui = peers(&|gui| copies::artist_wall(gui, artist, sampler()), &[]);
+        assert_eq!(line_one(&rig.rest(&wall_of(&gui), AWAY)), ["Artists", artist, "1 album", "1/1"]);
+    }
+    let mut own = copies::own_gui();
+    boukmanflows(&mut own);
+    let own = shown(own);
+    assert_eq!(line_one(&rig.rest(&wall_of(&own), AWAY)), ["Artists", "Boukmanflow", "4 albums", "1/1"], "your own");
+    let root = peers(&all_albums, &[]);
+    assert_eq!(line_one(&rig.rest(&wall_of(&root), AWAY)), ["Albums", "4 albums", "1/1"], "the Albums room's");
+}
+
+/// The Albums room on its wall, Boukmanflow's four albums landed.
+fn all_albums(gui: &mut Gui) {
+    gui.act(Act::Nav(ALBUMS_NAV));
+    land(gui, LibraryData::Albums(copies::bouk_wall()));
+}
+
+/// As a copy of all an artist made waits, comes over and is kept, line one of
+/// the wall stands as it did with the word, in every language and however
+/// little of it there is room for ([`holds_still`]); and the widest of what
+/// stands there ends 16 before the pager at the nearest, as whatever ends the
+/// line there does. Guards the count coming back as a copy starts, and a word
+/// drawn into the pager's arrow.
+#[test]
+fn a_copy_that_starts_and_is_kept_leaves_an_artists_line_one_where_the_word_had_it() {
+    let Some(locale) = in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let mut rig = Rig::sized(160, 30, true);
+    let count = discover::plural("gui.alb.count", 4);
+    let wall = |spot: HeadSpot| headed(WallHead { artist: Some("Boukmanflow"), count: Some(count.clone()), spot: Some(spot), opener: false, pager: Some((1, 1)) });
+    let stood = holds_still(&mut rig, locale, &wall);
+    assert!(stood.len() >= 4, "{locale}: the pieces beside the word gave way: {stood:?}");
+    // How wide a spot stands, and how far before the pager: its figures, and
+    // before them its arrow in back's slot.
+    let mut stands = |spot: &SpotWords, width: u16| {
+        rig.part.width = width;
+        let shot = rig.pass(&wall(HeadSpot::keep(ARTIST_KEEP, (spot.clone(), true))), Vec::new());
+        let own = shot.spot(&Act::KeepWord)?;
+        Some((own.width(), shot.text("1/1").rect.min.x - PAGER_GAP - BACK - own.max.x))
+    };
+    // The word, or a state of the copy where that is the wider one: so it is in
+    // a face that draws a box for each letter of Chinese.
+    let marks = copies::MARKS.into_iter().map(|(mark, _)| Some(mark)).filter(|mark| *mark != Some(JobMark::Cancelled));
+    let spots = std::iter::once(None).chain(marks).map(keeps);
+    let wide: Vec<(f32, SpotWords)> = spots.map(|spot| (stands(&spot, 90).expect("room for it").0, spot)).collect();
+    let (_, widest) = wide.iter().max_by(|a, b| a.0.total_cmp(&b.0)).expect("the word");
+    let nearest = (30..=90).filter_map(|width| stands(widest, width)).map(|(_, before)| before).fold(f32::INFINITY, f32::min);
+    assert!((16.0 - 0.01..16.0 + 8.0).contains(&nearest), "{locale}: 16 before the pager, a column's width over at the most: {nearest}, {widest:?}");
+}
+
+/// A press is the spot's it was aimed at: one on Keep a copy's word of an
+/// album's page, heard by the pass that drew an artist's wall in its place,
+/// opens nothing, nor does one on the wall's heard by the page. The two words
+/// lie over one another here. Guards a press meant for one album that takes
+/// all the artist made.
+#[test]
+fn a_press_aimed_at_an_albums_word_is_never_the_artists() {
+    let _en = in_locale("en");
+    let short = LibraryNode::Album { name: "EP".into(), artist: None, album_artist: AlbumCredit::Known("Boukmanflow".into()), year: Some(2019), compilation: false };
+    let album = peers(&|gui| copies::album_page(gui, short.clone(), copies::tapes(Some("Boukmanflow"))), &[]);
+    let artist = peers(&boukmanflows, &[]);
+    let views = [up(&album), up(&artist)];
+    let mut rig = Rig::sized(160, 30, true);
+    let boxes = [0, 1].map(|k| rig.pass(&views[k], Vec::new()).spot(&Act::KeepWord).expect("the word"));
+    let both = boxes[0].intersect(boxes[1]);
+    assert!(both.is_positive(), "{boxes:?}");
+    let at = both.center();
+    for (from, to) in [(0, 1), (1, 0)] {
+        let _ = rig.rest(&views[from], at);
+        let shot = rig.pass(&views[to], vec![button(at, true), button(at, false)]);
+        assert!(shot.presses.is_empty(), "nobody's: {:?}", shot.presses);
+        assert_eq!(rig.press(&views[to], at).presses, [(at, Act::KeepWord)], "and the next is its own");
+    }
+}
+
+// ── A wall's strips and its cards ──────────────────────────────────────────
 
 /// The Albums room's wall stands its strips on the lines kept for them: the
 /// letters on the first over 25 albums or more, and a line lower while the

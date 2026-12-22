@@ -37,8 +37,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{AlbumHead, Grid, card_lines};
 use crate::api::types::Album;
 use crate::gui::browse::egui_view::{
-    APART, BACK, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, HeadSpot, IN, Letters, Line, Pen, STEP, WORDS, WayBack, album_line,
-    aside, back_and_name, fit, geom, lead, opener, runs_from, strips,
+    APART, BACK, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, HeadSpot, IN, Letters, Line, Pen, SPOT_GAP, STEP, WORDS, WayBack,
+    album_line, aside, back_and_name, draw_spot, fit, geom, lead, opener, runs_from, strips,
 };
 use crate::gui::cover::egui_view::{Sharpener, keep_slots, sharp_picture};
 use crate::gui::moods::StripPart;
@@ -160,6 +160,9 @@ fn way_out<'a>(pen: &Pen, room: &str, word: &'a str, stepped: bool) -> WayBack<'
 /// other's.
 const WALL: &str = "library-wall";
 const ARTIST_WALL: &str = "library-artist-wall";
+/// The artist's wall's name for Keep a copy's word ([`HeadSpot::keep`]); the
+/// Albums room's has none.
+pub(crate) const ARTIST_KEEP: &str = "library-artist-wall-keep";
 /// How far in from the room's right the mood Filters' opener ends, clear of a
 /// pager of two digits a side; and the room it leaves before a wider pager,
 /// which pulls it along (Albums.dc.html, LINE ONE; the cells' 13 and 3).
@@ -274,8 +277,13 @@ pub(crate) struct WallHead<'a> {
     pub artist: Option<&'a str>,
     /// `n albums`, or `n of m` while a filter narrows them
     /// (`albums::wall_count`); none while the list is first on its way, when
-    /// nothing else stands on the line either.
+    /// nothing else stands on the line either but a copy's state.
     pub count: Option<String>,
+    /// Keep a copy's word on a peer's artist's wall, or how the copy of all they
+    /// made stands; None on one's own server, on the Albums room's wall, and
+    /// for an artist with nothing of their own to copy. While the list is on its
+    /// way there is no word yet, but how a copy stands is said.
+    pub spot: Option<HeadSpot>,
     /// The mood Filters are offered here (`moods::offered_here`).
     pub opener: bool,
     /// The page up, from 1, and of how many, while there is a card to page.
@@ -338,10 +346,11 @@ fn root_head(pen: &mut Pen, head: &WallHead) {
 
 /// Line one of an artist's wall (clause 7): the way back to the artists, the
 /// small pointer, the artist in the semibold and the text colour, the count
-/// 16 after his name, and the pager at the right. Short of room before the
-/// pager it gives way as an album's does ([`fit`]): the count, then the way
-/// back to its chevron, its word and the pointer going together, then his
-/// name is cut. It has no opener.
+/// 16 after the name, on a peer the spot 24 after that ([`draw_spot`]), and
+/// the pager at the right, 16 clear. Short of room before the pager it gives
+/// way as an album's does ([`fit`]): the count, then the way back to its
+/// chevron, its word and the pointer going together, then the name is cut,
+/// and only then does the spot go. It has no opener.
 fn artist_head(pen: &mut Pen, artist: &str, head: &WallHead) {
     let ui = pen.ui;
     let (back, name) = (t!("gui.nav.artists"), studio::one_line(artist));
@@ -355,13 +364,17 @@ fn artist_head(pen: &mut Pen, artist: &str, head: &WallHead) {
         year: 0.0,
         count: count.as_ref().map_or(0.0, |runs| APART + studio::runs_width(ui, runs)),
         tail: 0.0,
-        spot: 0.0,
+        spot: head.spot.as_ref().map_or(0.0, |spot| SPOT_GAP + spot.room(ui)),
     };
     let stands = fit(ui, &line, false);
     let way = way_out(pen, ARTIST_WALL, &back, true);
-    let end = back_and_name(pen, &way, &line, &stands);
+    let mut end = back_and_name(pen, &way, &line, &stands);
     if let Some(runs) = count.filter(|_| stands.count) {
         runs_from(pen, way.on, end + APART, &runs);
+        end += line.count;
+    }
+    if let Some(spot) = head.spot.as_ref().filter(|_| stands.spot) {
+        draw_spot(pen, spot, end + SPOT_GAP);
     }
 }
 
