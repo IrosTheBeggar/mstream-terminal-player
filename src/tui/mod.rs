@@ -1102,7 +1102,7 @@ fn listed(config: &config::Config, id: &str) -> bool {
 /// Whether `id` was taken off the saved list in this run, and is not on it
 /// again. Nothing that is saved by the way puts it back.
 #[cfg(not(target_arch = "wasm32"))]
-fn taken_off(app: &App, config: &config::Config, id: &str) -> bool {
+pub(crate) fn taken_off(app: &App, config: &config::Config, id: &str) -> bool {
     !listed(config, id) && app.unlisted.iter().any(|gone| config::same_server(gone, id))
 }
 
