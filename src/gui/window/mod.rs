@@ -1387,12 +1387,13 @@ impl App {
     }
 
     /// An input method's composition, to the kit to draw in the focused
-    /// field, and said on stderr once per change for whoever is watching.
+    /// field. That it changed is said on stderr for whoever is watching, and
+    /// how long it is; what it says never, for the field may be a password's.
     fn set_preedit(&mut self, text: &str) {
         if text == self.preedit {
             return;
         }
-        eprintln!("gui --window: preedit {text:?}");
+        eprintln!("{}", preedit_line(text));
         self.preedit.clear();
         self.preedit.push_str(text);
         self.face.set_composition(text);
@@ -1761,8 +1762,8 @@ impl App {
             None => "unknown",
         };
         text.push_str(&format!(
-            "-- pointer {},{} at {:.1},{:.1} px; surface {}×{} px; cursor {}; preedit {:?}; \
-             held {:?}; ime {}; minimised {minimised}; covers {covers}; last press {}\n",
+            "-- pointer {},{} at {:.1},{:.1} px; surface {}×{} px; cursor {}; {}; \
+             minimised {minimised}; covers {covers}; last press {}\n",
             pointer.0,
             pointer.1,
             pixel.0,
@@ -1770,13 +1771,7 @@ impl App {
             surface.0,
             surface.1,
             if self.hand { "hand" } else { "default" },
-            self.preedit,
-            self.translator.held(),
-            match (self.ime_allowed, self.ime_area) {
-                (false, _) => "off".to_string(),
-                (true, None) => "on".to_string(),
-                (true, Some(((x, y), (w, h)))) => format!("on at {x},{y} px, {w}×{h}"),
-            },
+            dumped_input(&self.preedit, self.translator.held(), self.ime_allowed, self.ime_area),
             self.last_press.as_deref().unwrap_or("none"),
         ));
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -1880,6 +1875,31 @@ impl App {
         eprintln!("gui --window: {e}");
         self.exit_code = end_unopened(event_loop);
     }
+}
+
+/// A composition as it is printed: its length, and never what it says.
+fn composed(text: &str) -> String {
+    match text.chars().count() {
+        0 => "none".into(),
+        1 => "1 letter".into(),
+        n => format!("{n} letters"),
+    }
+}
+
+/// What is said on stderr as a composition changes.
+fn preedit_line(text: &str) -> String {
+    format!("gui --window: preedit {}", composed(text))
+}
+
+/// What a script's dump says of the input: a composition, the buttons held,
+/// and the input method, with the caret it was told of.
+fn dumped_input(preedit: &str, held: &[input::Button], ime: bool, caret: Option<((u32, u32), (u32, u32))>) -> String {
+    let ime = match (ime, caret) {
+        (false, _) => "off".to_string(),
+        (true, None) => "on".to_string(),
+        (true, Some(((x, y), (w, h)))) => format!("on at {x},{y} px, {w}×{h}"),
+    };
+    format!("preedit {}; held {held:?}; ime {ime}", composed(preedit))
 }
 
 /// The few calls on winit's loop that ending a failed opening takes, as a
@@ -3120,6 +3140,17 @@ mod tests {
         assert!(goes_on(&event_loop, Turn::Build), "the build's turn goes on");
         assert!(goes_on(&event_loop, Turn::Frames), "the frames' turn goes on");
         assert!(!event_loop.exiting.get(), "and neither asks for an exit");
+    }
+
+    /// What an input method composes was printed, and dumped by a script, as
+    /// it was typed: a password's letters too. Both are asked for as they are
+    /// printed.
+    #[test]
+    fn a_composition_is_printed_by_its_length_alone() {
+        for (text, said) in [("", "none"), ("p", "1 letter"), ("にほ", "2 letters"), ("hunter2", "7 letters")] {
+            assert_eq!(preedit_line(text), format!("gui --window: preedit {said}"));
+            assert_eq!(dumped_input(text, &[], false, None), format!("preedit {said}; held []; ime off"));
+        }
     }
 
     /// The X11 keyboard probe: a line only on an X11 session whose loader
