@@ -2368,6 +2368,34 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
     }
 }
 
+/// What an ask comes to with no session to put it to, and no server of its
+/// own to reach. One whose answer can say that it failed says so in that, as
+/// where its server fails it; of any other this is the error.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn unasked(cmd: ApiCmd) -> Event {
+    let why = "not connected to a server".to_string();
+    match cmd {
+        // Nobody's word that there is none: it is asked for again.
+        ApiCmd::AlbumArt { file, small, .. } => Event::AlbumArt { file, art: None, settled: false, small },
+        ApiCmd::Waveform { filepath, origin, .. } => Event::Waveform { filepath, origin, bars: None, settled: false },
+        ApiCmd::RateSong { filepath, rating, seq, .. } => rated_event(filepath, rating, seq, Err(ApiError::Config(why))),
+        ApiCmd::AddToPlaylist { playlist, .. } => added_to_playlist_event(playlist, Err(ApiError::Config(why))),
+        ApiCmd::TrackInfo { filepath, .. } => track_info_event(filepath, Err(ApiError::Config(why))),
+        ApiCmd::PlaylistNames { .. } => playlist_names_event(Err(ApiError::Config(why))),
+        ApiCmd::DjRecent { identity, .. } => dj_recent_event(identity, Err(ApiError::Config(why))),
+        ApiCmd::Genres { .. } | ApiCmd::DjGenres { .. } => Event::GenresFailed(why),
+        ApiCmd::DjProbe { identity, .. } => Event::DjProbed { identity, info: None },
+        // The cursor goes back as it came: no pick has moved it.
+        ApiCmd::AutoDj(request) => {
+            pick_event(Picked::failed(request.ask.ignore_list.clone(), DjFailure::Network(why)), &request)
+        }
+        ApiCmd::AutoDjSample { .. } => {
+            Event::AutoDjSample { tracks: Vec::new(), pool: None, note: Some(DjNote::PreviewFailed(DjFailure::Network(why))) }
+        }
+        _ => Event::Error(why),
+    }
+}
+
 /// The read itself. Failures map onto events here: only 401 means the
 /// session is no good; 403 is a permission or feature-flag answer that
 /// shouldn't bounce the user to a login form.
@@ -2413,7 +2441,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
     let c = match (own.as_deref(), client) {
         (Some(own), _) => own,
         (None, Some(session)) => session,
-        (None, None) => return Event::Error("not connected to a server".into()),
+        (None, None) => return unasked(cmd),
     };
     let answered = match cmd {
         ApiCmd::Browse { path, generation } => {
@@ -5285,6 +5313,71 @@ mod tests {
         assert!(heard.try_recv().is_err(), "once");
         drop(read_job(None, events, ApiCmd::Browse { path: "music".into(), generation: 0 }));
         assert!(heard.try_recv().is_err(), "a folder's is not a search's");
+    }
+
+    /// What was asked with no session to ask came back as an error that said
+    /// nothing of what had failed. The stars given stood though nothing had
+    /// taken them, Preview did nothing when pressed again, and for a queue's
+    /// covers alone the bar said "not connected to a server" over the reason.
+    /// Each answers as it does where its server fails it.
+    #[test]
+    fn what_is_asked_with_no_session_answers_as_itself() {
+        use crate::tui::app::{App, Effect};
+        const WHY: &str = "not connected to a server";
+        const HOST: &str = "http://host:3000";
+        let mut app = App::new(Some(HOST.into()), Some("tok".into()), None);
+        app.connected = true;
+        let preview = |app: &mut App| {
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.sample_dj()) else { panic!("one ask") };
+            cmd
+        };
+        let sample = preview(&mut app);
+        let ApiCmd::AutoDjSample { request, .. } = &sample else { panic!("{sample:?}") };
+        let mut turn = request.clone();
+        (turn.epoch, turn.ask.ignore_list) = (9, vec![4]);
+        let song = || "lib/a.mp3".to_string();
+        type Says = fn(&Event) -> bool;
+        let asks: [(ApiCmd, Says); 11] = [
+            (ApiCmd::AlbumArt { file: "a.jpg".into(), reach: None, small: true }, |answer| {
+                matches!(answer, Event::AlbumArt { file, art: None, settled: false, small: true } if file == "a.jpg")
+            }),
+            (ApiCmd::Waveform { filepath: song(), origin: app.origin(), reach: None }, |answer| {
+                matches!(answer, Event::Waveform { filepath, origin, bars: None, settled: false }
+                    if filepath == "lib/a.mp3" && origin.server == HOST)
+            }),
+            (ApiCmd::RateSong { filepath: song(), rating: Some(8), seq: 3, reach: None }, |answer| {
+                matches!(answer, Event::Rated { filepath, rating: Some(8), seq: 3, error: Some(why) }
+                    if filepath == "lib/a.mp3" && why == WHY)
+            }),
+            (ApiCmd::AddToPlaylist { playlist: "mix".into(), song: song(), reach: None }, |answer| {
+                matches!(answer, Event::AddedToPlaylist { playlist, error: Some(why) } if playlist == "mix" && why == WHY)
+            }),
+            (ApiCmd::TrackInfo { filepath: song(), reach: None }, |answer| {
+                matches!(answer, Event::TrackInfo { filepath, track: None } if filepath == "lib/a.mp3")
+            }),
+            (ApiCmd::PlaylistNames { reach: None }, |answer| matches!(answer, Event::PlaylistNames { names: None })),
+            (ApiCmd::DjRecent { identity: HOST.into(), reach: None }, |answer| {
+                matches!(answer, Event::DjRecent { identity, tracks } if identity == HOST && tracks.is_empty())
+            }),
+            (ApiCmd::Genres { reach: None }, |answer| matches!(answer, Event::GenresFailed(why) if why == WHY)),
+            (ApiCmd::DjGenres { reach: None, source: GenreSource::Tag }, |answer| {
+                matches!(answer, Event::GenresFailed(why) if why == WHY)
+            }),
+            (ApiCmd::DjProbe { identity: HOST.into(), reach: None }, |answer| {
+                matches!(answer, Event::DjProbed { identity, info: None } if identity == HOST)
+            }),
+            (ApiCmd::AutoDj(turn), |answer| {
+                matches!(answer, Event::AutoDjPick { epoch: 9, songs, ignore_list, failure: Some(DjFailure::Network(why)), .. }
+                    if songs.is_empty() && ignore_list[..] == [4] && why == WHY)
+            }),
+        ];
+        for (cmd, as_itself) in asks {
+            let asked = format!("{cmd:?}");
+            let answered = answer(None, cmd);
+            assert!(as_itself(&answered), "{asked}: {answered:?}");
+        }
+        app.apply_event(answer(None, sample));
+        preview(&mut app);
     }
 
     /// The Similar tab's look names itself by every way it can fail, so it is

@@ -720,6 +720,8 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     so the three differ — a pick's badge, title, artist and length a row —
     with the pool they were drawn from as the foot's note ("{n} tracks in
     the sonic pool"). How a setting gets judged before it is committed to.
+    A preview that could not be made says so and why, and Preview picks can
+    be pressed again, with no session up too *(2026-12-22)*.
 54. **The floor** *(rewritten 2026-11-17)*: the room's rows always stand
     whole, with no scroll bar. What the height affords beyond them comes
     back in one order, each whole or not at all, a later one taken where
@@ -2704,3 +2706,8 @@ where this player differs, the build settled it so:
   unseen, and the music played on. Space alone ticks now, and a pause is
   the music's. Next and previous, which all of these and the skip-word
   field dropped, are the queue's likewise.
+- **2026-12-22 — A preview or a turn with no session says so itself**
+  (clauses 33 and 53). Asked before a session was up, either came back as an
+  error that belonged to nobody. A preview now ends as any that fails, in its
+  own words, and a turn is owed, as after any network failure. "Could not
+  load genres" (clause 48) is said there too.

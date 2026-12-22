@@ -141,7 +141,8 @@ drags it; `clear` empties the queue and ends playback.
 11. **Optimistic, with a revert**: the row, the queue's copy of the track,
     the search's hits of it *(2026-12-17: a class opened again showed the
     old rating)* and the sheet change at once; the write goes to the track's own
-    server (multi-server clause 31); a refusal puts the previous value
+    server (multi-server clause 31); a refusal, or no session yet to write
+    it through *(2026-12-22)*, puts the previous value
     back and says "Could not save rating" — unless a newer change has
     since gone out, in which case the newer one stands (the record's
     latest-tap-wins).
@@ -610,3 +611,13 @@ while the queue has focus and stop when a browse click takes it back;
   library-shell.md clauses 33 and 41, search-room.md clause 35): Recent's,
   a genre's, an album's and Search's, with the verbs, the sheet and the
   mark the entry above gives Files'.
+- **2026-12-22 — A write with no session to go through fails as itself**
+  (clauses 11–13). Before a session was up, stars given to a song of its
+  server stood on the row though nothing had taken them, and the bar said
+  "not connected to a server". They go back now, and "Could not save rating"
+  is said. An add to a playlist says that it could not be made, the picker
+  that the names could not be listed, and Song info shows what the row
+  knew and no line in the bar. Where the tunnel of its server is down nothing
+  is asked: the stars stay as they were, and the line at the bottom says that
+  the server is offline, as it does when the song's sheet opens
+  (multi-server.md clause 31).
