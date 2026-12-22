@@ -122,6 +122,57 @@ impl App {
             && ends.is_none_or(|ends| std::time::SystemTime::now() < ends)
     }
 
+    /// Whether the session is still at the port of a peer's tunnel that was
+    /// let go: nothing answers there, or another server whose tunnel was
+    /// handed the port since.
+    pub(super) fn at_a_port_let_go(&self) -> bool {
+        if self.session.peer.is_none() || self.session_is_direct() {
+            return false;
+        }
+        let anothers = |(id, _): (&str, &str)| !crate::config::same_server(id, self.session_transport());
+        self.session_on_peer_bridge() || self.tunnel_at(&self.session.server).is_some_and(anothers)
+    }
+
+    /// Once a tick: the move that a peer's session is due, asked of where it
+    /// stands and not of what went wrong (contract clause 27). At a port let
+    /// go it goes to the peer's own tunnel, where that is open, or to the
+    /// parent's proxies; at the proxies, to the peer's own tunnel. The events
+    /// that open or shut a way move it as they come: this makes the move that
+    /// failed, or had nowhere to go yet, again. One that failed waits for its
+    /// rung of the tunnels' ladder, one that could not be sent for the next
+    /// tick.
+    pub(super) fn move_when_due(&mut self, now: crate::clock::Instant) -> Option<Effect> {
+        let own_way = self.own_way_open();
+        let due = self.connected && (self.at_a_port_let_go() || own_way && !self.session_is_direct());
+        if !due {
+            self.move_retry = None;
+            return None;
+        }
+        let waits = self
+            .move_retry
+            .as_ref()
+            .is_some_and(|retry| now.duration_since(retry.failed_at) < super::tunnel_retry_delay(retry.failures));
+        if waits || self.moves_out > 0 {
+            return None;
+        }
+        if own_way {
+            let pid = self.session.server_id.clone();
+            self.retarget_to_direct(&pid)
+        } else {
+            self.retarget_to_proxy()
+        }
+    }
+
+    /// A move of the session's failed: one more rung before the next. Whether
+    /// it is the first since the session last moved.
+    pub(super) fn move_failed(&mut self) -> bool {
+        let failed_at = crate::clock::Instant::now();
+        let retry = self.move_retry.get_or_insert(super::TunnelRetry { failed_at, failures: 0 });
+        retry.failures += 1;
+        retry.failed_at = failed_at;
+        retry.failures == 1
+    }
+
     /// The Connect for a peer session over the peer's own tunnel; `None`
     /// when it rides the parent instead ([`App::own_way_open`]). The session
     /// keeps its parent's address until the tunnel has answered: a Connect
@@ -670,6 +721,7 @@ impl App {
                 self.unpaired.clear();
                 self.connected = true;
                 self.connecting = false;
+                self.move_retry = None;
                 self.session.server = server;
                 self.session.server_id = id;
                 let just_signed_in = username.is_some() && token.is_some();

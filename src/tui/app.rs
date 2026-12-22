@@ -1115,7 +1115,8 @@ pub(crate) fn ticket_stale(ticket: &crate::api::types::DirectTicket, now: std::t
 }
 
 /// A tunnel's failed dials, for the ladder — and a cover's or a shape's
-/// failed fetches, spaced by the same rungs.
+/// failed fetches, and the moves of a peer's session, spaced by the same
+/// rungs.
 #[derive(Debug, Clone)]
 pub struct TunnelRetry {
     pub failed_at: crate::clock::Instant,
@@ -1948,6 +1949,10 @@ pub struct App {
     /// Moves of a session's transport still out: the worker answers each with
     /// a `Retargeted` or a `RetargetFailed`.
     moves_out: u32,
+    /// The failures of the move that the session is due, for the ladder it is
+    /// made again by ([`App::move_when_due`]). None once it has moved, or is
+    /// due none.
+    move_retry: Option<TunnelRetry>,
     /// The name the session's Connected came under. The worker knows the
     /// session by it, whatever its server was renamed to since.
     seated_as: String,
@@ -2375,6 +2380,7 @@ impl App {
             connecting_direct: None,
             room_asks: RoomAsks::default(),
             moves_out: 0,
+            move_retry: None,
             seated_as: String::new(),
             unpaired: String::new(),
             unlisted: Default::default(),
@@ -4621,8 +4627,10 @@ impl App {
     pub fn tick_at(&mut self, now: crate::clock::Instant) -> Vec<Effect> {
         let mut effects = self.reconcile_direct(now);
         effects.extend(self.reconcile_tunnels(now));
-        // Behind the two that ask for a renewal: what neither did is not
-        // coming.
+        // Behind the tunnels: one just let go is what it moves away from.
+        effects.extend(self.move_when_due(now));
+        // Behind the three that bring a renewal: what none of them did is
+        // not coming.
         self.end_waits_for_no_renewal();
         effects.extend(self.probe_stall(now));
         effects.extend(self.stats_flush_due(now));
@@ -6259,6 +6267,7 @@ impl App {
                 if self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
+                    self.move_retry = None;
                     return self.access_renewed();
                 }
                 Vec::new()
@@ -6275,12 +6284,14 @@ impl App {
                     self.refuse_ticket(&identity, &guest, false);
                 }
                 // The session keeps the transport it had; say why the move
-                // did not happen. A room that waited for it is told the
-                // reason alone: where it stays is what refused it.
-                if crate::config::same_server(&identity, &self.session.server_id)
-                    && (self.renewal_coming() || !self.end_lapsed_waits(&says))
-                {
-                    self.info(format!("{what}: {why} — staying on the current path"));
+                // did not happen, the first time. A room that waited for it is
+                // told the reason alone: where it stays is what refused it.
+                if crate::config::same_server(&identity, &self.session.server_id) {
+                    let first = self.move_failed();
+                    let told = !self.renewal_coming() && self.end_lapsed_waits(&says);
+                    if first && !told {
+                        self.info(format!("{what}: {why} — staying on the current path"));
+                    }
                 }
                 Vec::new()
             }

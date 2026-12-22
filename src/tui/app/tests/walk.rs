@@ -856,7 +856,7 @@ impl World {
         self.send(effects, false);
     }
 
-    /// Two answers read the clock themselves, which stands still here.
+    /// Some answers read the clock themselves, which stands still here.
     fn stamp(&mut self) {
         let (began, now) = (self.began, self.now);
         let real = |at: &mut Instant| {
@@ -868,7 +868,7 @@ impl World {
             state.last_failure.iter_mut().for_each(real);
             state.fetched_at.iter_mut().for_each(real);
         }
-        self.app.tunnel_retry.values_mut().for_each(|retry| real(&mut retry.failed_at));
+        self.app.tunnel_retry.values_mut().chain(&mut self.app.move_retry).for_each(|retry| real(&mut retry.failed_at));
     }
 
     fn wait(&mut self, millis: u64) {
