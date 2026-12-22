@@ -3044,13 +3044,8 @@ fn show_in_folder(gui: &mut Gui, i: usize) {
     let Some((folder, name)) = path.trim_matches('/').rsplit_once('/') else { return };
     let (folder, name) = (folder.to_string(), name.to_string());
     gui.act(Act::Nav(super::FILES_NAV));
-    gui.app.tab = Tab::Files;
-    gui.app.path = folder.clone();
-    // A jump, not a step in: the columns walked to before are no way back
-    // from here — Back asks for the parent instead.
-    gui.app.files.trail.clear();
-    gui.app.files.set(Vec::new());
-    gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::Browse(folder.clone()))]);
+    let effects = gui.app.jump_to_folder(folder.clone());
+    gui.pend(effects);
     gui.ytdl.seat = Some((folder, name));
 }
 

@@ -2722,21 +2722,30 @@ fn back_holds_while_a_servers_first_folder_is_being_opened() {
     app.apply_event(Event::Listing(Box::new(listing("music", &["Air", "Cassini"], &[]))));
     assert_eq!((app.path.as_str(), app.files.entries.is_empty()), ("music", false));
 
-    // With no folder named yet, the one that comes is taken: of a server of
-    // one library it is that, and nothing above it is worth showing.
+    // With no folder named yet there is nothing above. The list of libraries
+    // was asked for, and where that came first it stood under the name of the
+    // only one there is.
     let mut app = federated_app();
     app.adopt_server(nas_session(), None);
     app.apply_event(connected_to(ATTIC, &nas(), "at"));
-    app.handle_action(Action::Back);
+    assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty());
     app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
-    app.apply_event(Event::Listing(Box::new(listing("", &["music"], &[]))));
     assert!(!app.files.loading && app.path == "music", "{:?}", app.path);
+
+    // Where it did not come, that list is the one way on.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.apply_event(Event::Error("not found".into()));
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse(String::new())]);
+    app.apply_event(Event::Listing(Box::new(listing("", &["music"], &[]))));
+    assert_eq!(labels(&app), ["music"]);
 }
 
-/// Back out of the folder a server was opened in has no column to show: that
-/// folder's rows stay until the one above comes. Where that failed, or a row
-/// still shown was opened meanwhile and that failed, they stayed for good,
-/// under the name of the folder above.
+/// Back out of the folder a server was opened in has no column to show. Where
+/// the folder above did not come, the rows of the one left stood under its
+/// name for good. They are back then, under their own. While it is on its way
+/// there are none: the window said "listing…", and Play took them unseen.
 #[test]
 fn a_back_that_fails_leaves_the_folder_it_was_pressed_in() {
     let back = || {
@@ -2751,26 +2760,115 @@ fn a_back_that_fails_leaves_the_folder_it_was_pressed_in() {
         app.apply_event(Event::Error("no answer".into()));
         let rows: Vec<&str> = app.files.entries.iter().filter(|e| matches!(e, Entry::Dir { .. })).map(Entry::label).collect();
         assert_eq!((app.path.as_str(), rows, app.files.trail.len()), ("music/Air/Live", vec!["Moon"], 0));
-        assert!(!app.files.loading);
+        assert!(!app.files.loading && app.files.filter.is_empty() && app.files.unfiltered.is_none());
     };
     let mut app = back();
+    assert!(app.files.entries.is_empty());
     failed(&mut app);
     // It was pressed twice, with nothing answered in between.
     let mut app = back();
     assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music".into())]);
     failed(&mut app);
-    // A row was opened, and the folder above came too late to be shown.
+    // A filter was typed meanwhile, against nothing: it hid the rows.
     let mut app = back();
-    let row = app.files.entries.iter().position(|e| matches!(e, Entry::Dir { .. }));
-    app.files.state.select(row);
-    assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [ApiCmd::Browse("music/Air/Live/Moon".into())]);
-    app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Live"], &[]))));
+    app.files.apply_filter("air".into());
     failed(&mut app);
     // Answered, it stands whatever fails later.
     let mut app = back();
     app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Live"], &[]))));
     app.apply_event(Event::Error("a cover failed".into()));
     assert_eq!(app.path, "music/Air");
+}
+
+/// The folder a server was left in can be gone by the next visit, and the one
+/// above it as well. Back was undone as that failed, though nothing of the
+/// first had ever been shown: it asked for it again with every press, and no
+/// other way led out of there.
+#[test]
+fn back_climbs_out_of_a_folder_that_is_gone_with_the_one_above() {
+    for jumped in [false, true] {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), (!jumped).then(|| "music/Old/Live".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        if jumped {
+            app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
+            assert_eq!(rooms_asked(&app.jump_to_folder("music/Old/Live".into())), [ApiCmd::Browse("music/Old/Live".into())]);
+        }
+        app.apply_event(Event::Error("not found".into()));
+        for above in ["music/Old", "music"] {
+            assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse(above.into())], "jumped: {jumped}");
+            app.apply_event(Event::Error("not found".into()));
+            assert_eq!(app.path, above);
+        }
+    }
+}
+
+/// An error says nothing of what failed. Any other read's put the way into a
+/// folder back, or a Back, and the folder was thrown away as it came.
+#[test]
+fn a_folder_is_shown_although_another_reads_error_had_put_the_way_there_back() {
+    let comes = |app: &mut App, path: &str, rows: &[&str]| {
+        app.apply_event(Event::Listing(Box::new(listing(path, rows, &[]))));
+    };
+    let opened = || {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), Some("music/Air".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        comes(&mut app, "music/Air", &["Live", "Moon"]);
+        app
+    };
+    let open = |app: &mut App, row: &str| {
+        app.files.state.select(app.files.entries.iter().position(|e| e.label() == row));
+        assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [ApiCmd::Browse(format!("music/Air/{row}"))]);
+    };
+    let shown = |app: &App| (app.path.clone(), labels(app).join(" "), app.files.trail.len());
+    let failed = |app: &mut App| {
+        app.apply_event(Event::Error("no such playlist".into()));
+        assert_eq!(shown(app), ("music/Air".into(), ".. Live Moon".into(), 0));
+    };
+    // Further in, and Back is answered from the column.
+    let mut app = opened();
+    open(&mut app, "Moon");
+    failed(&mut app);
+    comes(&mut app, "music/Air/Moon", &["Deep"]);
+    assert_eq!(shown(&app), ("music/Air/Moon".into(), ".. Deep".into(), 1));
+    app.handle_action(Action::Back);
+    assert_eq!(shown(&app), ("music/Air".into(), ".. Live Moon".into(), 0));
+    // Further out.
+    let mut app = opened();
+    app.handle_action(Action::Back);
+    failed(&mut app);
+    comes(&mut app, "music", &["Air"]);
+    assert_eq!(shown(&app), ("music".into(), "Air".into(), 0));
+    // Not once something else was opened, though that is left again.
+    let mut app = opened();
+    open(&mut app, "Moon");
+    failed(&mut app);
+    open(&mut app, "Live");
+    app.handle_action(Action::Back);
+    comes(&mut app, "music/Air/Moon", &["Deep"]);
+    assert_eq!(shown(&app), ("music/Air".into(), ".. Live Moon".into(), 0));
+}
+
+/// Signed in to the same server again, the rows are the ones of before until
+/// its folder has been listed anew. One of theirs that was opened meanwhile
+/// was left again as that came, and Back then showed them under the name of
+/// the folder above.
+#[test]
+fn a_row_opened_before_its_folder_is_listed_again_stays_open() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music/Air".into()));
+    for _ in 0..2 {
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        if app.files.entries.is_empty() {
+            app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Moon"], &[]))));
+        }
+    }
+    app.files.state.select(Some(1));
+    assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [ApiCmd::Browse("music/Air/Moon".into())]);
+    app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Moon"], &[]))));
+    app.apply_event(Event::Listing(Box::new(listing("music/Air/Moon", &["Deep"], &[]))));
+    assert_eq!((app.path.as_str(), labels(&app), app.files.trail.len()), ("music/Air/Moon", vec!["..", "Deep"], 1));
 }
 
 /// An error clears the Connect that is out, any read's: a peer's late answer

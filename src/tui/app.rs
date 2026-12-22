@@ -566,6 +566,25 @@ impl Pane {
         self.loading = false;
     }
 
+    /// The listing, taken off the pane as a column keeps it: whole, not the
+    /// narrowed view of it. A filter is a way of finding one row, and once it
+    /// has been found the rest of the folder is the context worth having —
+    /// which also means coming back out is a list with nothing hidden and no
+    /// filter left over to explain. `None` where there is no row at all.
+    fn lift(&mut self) -> Option<Trail> {
+        let chosen = self.state.selected().unwrap_or(0);
+        let shown = std::mem::take(&mut self.entries);
+        let (entries, chosen) = match self.unfiltered.take() {
+            Some(all) => {
+                let row = shown.get(chosen).and_then(|picked| all.iter().position(|entry| entry == picked));
+                (all, row.unwrap_or(0))
+            }
+            None => (shown, chosen),
+        };
+        self.filter.clear();
+        (!entries.is_empty()).then_some(Trail { entries, chosen })
+    }
+
     /// Put the cursor on the first row worth being on: not "..", so entering
     /// a folder and pressing Enter doesn't just walk back out of it.
     fn rest_cursor(&mut self) {
@@ -2420,15 +2439,18 @@ pub struct App {
     /// beside the session name. None outside tunnel sessions.
     pub tunnel_path: Option<crate::quickconnect::TunnelPath>,
     /// How to walk the file browser back if the Browse in flight fails: the
-    /// path the click replaced, and whether it pushed a trail column on the
-    /// way in. A tunnel that flakes mid-browse otherwise left the navigation
-    /// standing — path one level deep, a phantom column beside a listing
-    /// that never changed — and every retry of the click stacked another
-    /// copy. Cleared by the listing that answers; consumed by the error
-    /// that doesn't. A late success for an undone path is dropped by the
-    /// listing handler's own path guard. Back arms it as well where no column
-    /// is behind it: the rows are the folder's it left, until the next come.
-    browse_undo: Option<(String, bool)>,
+    /// path it replaced, and that folder's rows where they are not the last
+    /// of the trail's columns, as the way in leaves them. A tunnel that
+    /// flakes mid-browse otherwise left the navigation standing — path one
+    /// level deep, a phantom column beside a listing that never changed —
+    /// and every retry of the click stacked another copy. Cleared by the
+    /// listing that answers; consumed by the error that doesn't. Back arms it
+    /// where no column is behind it, and keeps the rows it leaves here.
+    browse_undo: Option<(String, Option<Trail>)>,
+    /// The folder last walked back from, and the one that led to. An error
+    /// names no ask, so it may have been another's: the folder comes then,
+    /// and is taken if nothing was pressed in between.
+    browse_undone: Option<(String, String)>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
     /// position heard is stale while a seek is in flight: status refreshes a
@@ -2674,6 +2696,7 @@ impl App {
             probing: None,
             stall: None,
             browse_undo: None,
+            browse_undone: None,
             log_write: crate::logging::writing(),
             log_level: crate::logging::level(),
             log_write_touched: false,
@@ -3809,12 +3832,12 @@ impl App {
         match entry {
             Entry::Parent => self.go_back(),
             Entry::Dir { path, .. } => {
-                let pushed = self.push_trail();
+                self.push_trail();
                 let left = std::mem::replace(&mut self.path, path.clone());
-                // Pressed before a Back was answered, it is a row of the
-                // folder that one left: the way back is to there.
-                let left = self.browse_undo.take().map_or(left, |(from, _)| from);
-                self.browse_undo = Some((left, pushed));
+                self.browse_undo = Some((left, None));
+                // The server's first folder is not taken after this: asked
+                // for again by a sign-in, it can be on its way still.
+                self.opening = false;
                 // Empty it, so what shows while the reply is out is this
                 // folder's spinner and not the last folder's contents. The
                 // trail column beside it has already moved, so leaving the
@@ -3909,28 +3932,10 @@ impl App {
     /// the column rather than being copied for a pane about to drop them — a
     /// deep copy of every row on every drill, 2-5 ms at 20,000 (performance
     /// audit #112). The pane stands empty, unfiltered, until that `set`.
-    fn push_trail(&mut self) -> bool {
+    fn push_trail(&mut self) {
         let pane = self.pane_mut();
-        if pane.entries.is_empty() {
-            return false;
-        }
-        let chosen = pane.state.selected().unwrap_or(0);
-        let shown = std::mem::take(&mut pane.entries);
-        // The column behind keeps the whole listing, not the narrowed view of
-        // it. A filter is a way of finding one row, and once it has been found
-        // the rest of the folder is the context worth having — which also
-        // means coming back out is a list with nothing hidden and no filter
-        // left over to explain.
-        let (entries, chosen) = match pane.unfiltered.take() {
-            Some(all) => {
-                let row = shown.get(chosen).and_then(|picked| all.iter().position(|entry| entry == picked));
-                (all, row.unwrap_or(0))
-            }
-            None => (shown, chosen),
-        };
-        pane.filter.clear();
-        pane.trail.push(Trail { entries, chosen });
-        true
+        let left = pane.lift();
+        pane.trail.extend(left);
     }
 
     fn go_back(&mut self) -> Vec<Effect> {
@@ -3976,13 +3981,30 @@ impl App {
         Vec::new()
     }
 
+    /// Files on `folder` from elsewhere: a jump, not a step in. The columns
+    /// walked to before are no way back from there: Back asks for the folder
+    /// above instead.
+    pub(crate) fn jump_to_folder(&mut self, folder: String) -> Vec<Effect> {
+        self.tab = Tab::Files;
+        self.path = folder.clone();
+        self.files.trail.clear();
+        self.files.set(Vec::new());
+        self.opening = false;
+        self.browse_undo = None;
+        self.browse_undone = None;
+        vec![Effect::Api(ApiCmd::Browse(folder))]
+    }
+
     /// Move the position one level out, returning what the old way of getting
     /// there would have cost. `None` means there was nowhere to go, which is
     /// what stops [`App::go_back`] restoring a column it never left.
     fn step_out(&mut self) -> Option<Vec<Effect>> {
         Some(match self.tab {
             Tab::Files => {
-                if self.at_browser_root() {
+                // With no folder named, the server's first one is still to
+                // come: nothing is further out yet. Where it did not, the
+                // libraries are asked for.
+                if self.at_browser_root() || self.path.is_empty() && self.files.loading {
                     return None;
                 }
                 let parent = match self.path.rsplit_once('/') {
@@ -3990,21 +4012,24 @@ impl App {
                     None => String::new(),
                 };
                 // The server's first folder may still be on its way: taken
-                // after this, it undid the press. Not where no folder is
-                // named yet: this then goes on from the one that comes.
-                if !self.path.is_empty() {
-                    self.opening = false;
-                }
+                // after this, it undid the press.
+                self.opening = false;
                 let left = std::mem::replace(&mut self.path, parent.clone());
-                let left = self.browse_undo.take().map_or(left, |(from, _)| from);
                 // Going out is answered from the trail; if this refresh
                 // fails, path and pane still agree on the parent. Nothing
                 // to walk back — and an undo left armed here would fire on
                 // some later unrelated error and yank the path deeper. With
-                // no column behind, the server is asked, and what is shown
-                // meanwhile, if anything, is the folder left.
-                let shown = !self.files.entries.is_empty() || !self.files.loading;
-                self.browse_undo = (self.files.trail.is_empty() && shown).then_some((left, false));
+                // no column behind, the server is asked, and the rows left
+                // are kept by for where it has no such folder. Pressed again
+                // before it answers, those are the first one's; and a folder
+                // that never came has none, or Back would lead to it again
+                // for as long as the one above is gone with it.
+                self.browse_undone = None;
+                let undo = self.browse_undo.take();
+                if self.files.trail.is_empty() {
+                    self.browse_undo = undo.or_else(|| self.files.lift().map(|rows| (left, Some(rows))));
+                    self.files.set(Vec::new());
+                }
                 vec![Effect::Api(ApiCmd::Browse(parent))]
             }
             Tab::Search => {
@@ -6587,14 +6612,17 @@ impl App {
     /// the pane so the wait could show a spinner, and without this a failed
     /// browse would leave the user staring at "(empty directory)" for a
     /// folder that is not empty and is not even the one they are standing
-    /// in. The spinner is already out: whoever ends a wait does that first.
+    /// in. A filter typed meanwhile was typed against nothing, and goes. The
+    /// spinner is already out: whoever ends a wait does that first.
     fn undo_browse(&mut self) {
-        if let Some((path, pushed)) = self.browse_undo.take() {
-            self.path = path;
-            if pushed && let Some(step) = self.files.trail.pop() {
-                self.files.entries = step.entries;
-                self.files.state.select(Some(step.chosen));
-            }
+        let Some((path, held)) = self.browse_undo.take() else { return };
+        let asked = std::mem::replace(&mut self.path, path.clone());
+        self.browse_undone = Some((asked, path));
+        if let Some(step) = held.or_else(|| self.files.trail.pop()) {
+            self.files.filter.clear();
+            self.files.unfiltered = None;
+            self.files.entries = step.entries;
+            self.files.state.select(Some(step.chosen));
         }
     }
 
@@ -6861,10 +6889,18 @@ impl App {
                 // that, because going back is answered from the trail rather
                 // than by asking again.
                 if !self.opening && path != self.path {
-                    return Vec::new();
+                    // But for one walked back by an error that was not its own.
+                    let undone = self.browse_undone.take_if(|(asked, at)| asked == path && *at == self.path);
+                    let Some((_, at)) = undone else { return Vec::new() };
+                    // Further in, the folder it was opened from is a column.
+                    if path.starts_with(&at) {
+                        let left = self.files.lift();
+                        self.files.trail.extend(left);
+                    }
                 }
                 self.opening = false;
                 self.browse_undo = None;
+                self.browse_undone = None;
                 self.path = path.to_string();
                 let root = self.browser_root().to_string();
                 self.files.set(entries_from_listing(&listing, &root));

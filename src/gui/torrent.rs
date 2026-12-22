@@ -61,8 +61,8 @@ use crate::api::types::{
 };
 use crate::kit::theme::{legacy_conhost, th};
 use crate::kit::{ListView, dim, scroll_list, table_view, width};
-use crate::tui::app::{Focus, Tab};
-use crate::tui::worker::{ApiCmd, Event};
+use crate::tui::app::Focus;
+use crate::tui::worker::Event;
 
 use super::keep::{self, crumb_sep};
 use super::opener::{HandOff, open_target};
@@ -1499,16 +1499,12 @@ fn keep_receipt(gui: &mut Gui, receipt: Receipt) {
     save_receipts(gui);
 }
 
-/// A row's folder, opened in Files: a jump, as Add from YouTube's Show in
-/// folder is — the columns walked to before are no way back from there.
+/// A row's folder, opened in Files, as Add from YouTube's Show in folder is.
 fn open_receipt(gui: &mut Gui, i: usize) {
     let Some(folder) = gui.torrent.receipts.get(i).map(Receipt::folder).filter(|f| !f.is_empty()) else { return };
     gui.act(Act::Nav(super::FILES_NAV));
-    gui.app.tab = Tab::Files;
-    gui.app.path = folder.clone();
-    gui.app.files.trail.clear();
-    gui.app.files.set(Vec::new());
-    gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::Browse(folder))]);
+    let effects = gui.app.jump_to_folder(folder);
+    gui.pend(effects);
 }
 
 // ── Paste ───────────────────────────────────────────────────────────────────

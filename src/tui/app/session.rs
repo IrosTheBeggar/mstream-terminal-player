@@ -680,6 +680,7 @@ impl App {
         self.path.clear();
         self.files.trail.clear();
         self.browse_undo = None;
+        self.browse_undone = None;
         self.files.loading = true;
         // What the rooms waited for through a lapse was the old server's.
         self.room_asks = RoomAsks::default();
