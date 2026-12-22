@@ -429,7 +429,7 @@ impl World {
                     self.say(self.tunnel_up(id, port));
                 } else if !slot.dialling {
                     slot.dialling = true;
-                    self.dials.push((id, credential));
+                    self.dials.push((id, credential.reveal().to_string()));
                 }
             }
             ApiCmd::TunnelClose { id } => {
@@ -439,7 +439,7 @@ impl World {
             ApiCmd::TunnelCredential { id, credential } => {
                 match self.slots.get_mut(&id).and_then(|slot| slot.tunnel.as_mut()) {
                     Some(tunnel) => {
-                        tunnel.credential = credential;
+                        tunnel.credential = credential.reveal().to_string();
                         if tunnel.status == crate::quickconnect::TunnelStatus::Rejected {
                             self.redial(&id);
                         }
@@ -927,7 +927,7 @@ impl World {
         self.sites[PAIRED].takes.insert(String::new());
         let id = self.sites[PAIRED].id.clone();
         self.app.tunnel_hold = Some(id.clone());
-        self.take(ApiCmd::TunnelOpen { id, credential: crate::quickconnect::testing::sample_code() });
+        self.take(ApiCmd::TunnelOpen { id, credential: crate::quickconnect::testing::sample_code().into() });
     }
 
     /// What the window makes of `event` before the App hears it, as

@@ -423,7 +423,7 @@ impl App {
             _ => {
                 self.pending_tunnel = Some(transport.to_string());
                 self.tunnels.insert(transport.to_string(), super::TunnelState::Dialling);
-                vec![Effect::Api(ApiCmd::TunnelOpen { id: transport.to_string(), credential })]
+                vec![Effect::Api(ApiCmd::TunnelOpen { id: transport.to_string(), credential: credential.into() })]
             }
         }
     }
@@ -1042,7 +1042,7 @@ impl App {
                     Some(super::TunnelState::Up { .. }) => {
                         effects.push(Effect::Api(ApiCmd::TunnelCredential {
                             id: pid.clone(),
-                            credential: ticket.ticket.clone(),
+                            credential: ticket.ticket.as_str().into(),
                         }));
                         if browsed
                             && self.connected

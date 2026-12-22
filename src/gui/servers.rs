@@ -829,7 +829,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             // Held up until its Connected seats the session: a sign-in typed
             // on it can take longer than the idle release grace.
             gui.app.tunnel_hold = Some(id.clone());
-            gui.pend(vec![Effect::Api(ApiCmd::TunnelOpen { id, credential: code })]);
+            gui.pend(vec![Effect::Api(ApiCmd::TunnelOpen { id, credential: code.into() })]);
             return;
         }
         Some((FormStage::Direct, false)) => {}
@@ -901,7 +901,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         let effect = if public {
             Effect::Api(ApiCmd::Connect { server, identity, token: None, self_signed, peer, local_token })
         } else {
-            Effect::Api(ApiCmd::Login { server, identity, username, password, self_signed, local_token, peer })
+            Effect::Api(ApiCmd::Login { server, identity, username, password: password.into(), self_signed, local_token, peer })
         };
         if let Some(form) = gui.servers.form.as_mut() {
             form.submitting = true;
@@ -3125,7 +3125,7 @@ mod tests {
         assert!(
             gui.pending.iter().any(|e| matches!(
                 e,
-                Effect::Api(ApiCmd::TunnelOpen { id: opened, credential }) if *opened == id && *credential == code
+                Effect::Api(ApiCmd::TunnelOpen { id: opened, credential }) if *opened == id && credential.reveal() == code
             )),
             "the dial rode the funnel: {:?}",
             gui.pending

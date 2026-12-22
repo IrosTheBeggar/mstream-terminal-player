@@ -133,6 +133,36 @@ pub enum ReportOutcome {
     Kept(String),
 }
 
+/// A password or a pairing code on its way to the worker. It is printed as
+/// `***`: a command is whole in a test that fails, and wherever else one is
+/// ever printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+impl From<String> for Secret {
+    fn from(said: String) -> Self {
+        Secret(said)
+    }
+}
+
+impl From<&str> for Secret {
+    fn from(said: &str) -> Self {
+        Secret(said.into())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApiCmd {
     /// A batch of finished plays for the server `reach` names — a row's
@@ -166,7 +196,7 @@ pub enum ApiCmd {
         server: String,
         identity: String,
         username: String,
-        password: String,
+        password: Secret,
         self_signed: bool,
         local_token: Option<String>,
         /// A peer's session signing back in: the sign-in itself goes to the
@@ -181,7 +211,7 @@ pub enum ApiCmd {
     /// `id` is up or dialling, but where the server refused the code it is up
     /// with: that dials again with this one. Answers [`Event::TunnelUp`] or
     /// [`Event::TunnelFailed`].
-    TunnelOpen { id: String, credential: String },
+    TunnelOpen { id: String, credential: Secret },
     /// Drop the tunnel under `id`; answers [`Event::TunnelClosed`]. Sent by
     /// the queue's release policy (contract clause 38's grace).
     TunnelClose { id: String },
@@ -189,7 +219,7 @@ pub enum ApiCmd {
     /// same URLs: a refreshed guest ticket, or a new pairing code for the
     /// same server. Silent when it takes; [`Event::TunnelFailed`] when not.
     /// Sent by the guest-ticket refresh (contract clause 27).
-    TunnelCredential { id: String, credential: String },
+    TunnelCredential { id: String, credential: Secret },
     /// Ask `parent` — reached as `reach` says — for direct access to its
     /// peer `id` (contract clause 27): a guest ticket, or its refusal.
     /// `refresh` asks for a re-mint of a token the peer refused.
@@ -1637,7 +1667,7 @@ fn api_loop(rx: &Receiver<ApiCmd>, events: &Sender<Event>) {
                 tracing::info!("tunnel {}: closing — nothing references it", tunnel_log_name(&id));
                 Some(close_tunnel(&tunnels, id))
             }
-            ApiCmd::TunnelCredential { id, credential } => swap_credential(&tunnels, id, &credential),
+            ApiCmd::TunnelCredential { id, credential } => swap_credential(&tunnels, id, credential.reveal()),
             ApiCmd::ArtWithdraw { file } => {
                 // The session first, then the lanes: the order the change
                 // thread holds them in as it hands a held cover on, so the
@@ -1939,7 +1969,7 @@ fn run_change(client: &mut Option<Arc<Client>>, cmd: ApiCmd) -> Option<Event> {
             connect(client, &server, &identity, token, self_signed, peer, local_token)
         }
         ApiCmd::Login { server, identity, username, password, self_signed, local_token, peer } => {
-            login(client, &server, &identity, &username, &password, self_signed, local_token, peer)
+            login(client, &server, &identity, &username, password.reveal(), self_signed, local_token, peer)
         }
         ApiCmd::Retarget { identity, server, token, self_signed, peer, local_token, .. } => {
             Some(retarget(client, &server, &identity, token, self_signed, peer, local_token))
@@ -2413,7 +2443,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
 /// thread answers `TunnelUp` or `TunnelFailed`. A close that lands while the
 /// dial is out wins: the tunnel is shut down as soon as it arrives.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, events: Sender<Event>) {
+fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: Secret, events: Sender<Event>) {
     {
         let mut table = lock(tunnels);
         let slot = table.slots.entry(id.clone()).or_default();
@@ -2423,7 +2453,7 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, event
             // that runs, or is on its way back, keeps the code it was let in
             // with.
             if tunnel.status() == iroh_tunnel::STATUS_REJECTED {
-                let tried = crate::runtime::handle().and_then(|rt| tunnel.set_credential(&credential, rt).map_err(|e| e.to_string()));
+                let tried = crate::runtime::handle().and_then(|rt| tunnel.set_credential(credential.reveal(), rt).map_err(|e| e.to_string()));
                 if let Err(why) = tried {
                     let _ = events.send(Event::TunnelFailed { id, rejected: false, why });
                     return;
@@ -2445,7 +2475,7 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, event
     }
     let tunnels = Arc::clone(tunnels);
     let _ = thread::Builder::new().name("mstream-tunnel-dial".into()).spawn(move || {
-        let dialled = match crate::runtime::block_on(iroh_tunnel::connect_tunnel(&credential, 0)) {
+        let dialled = match crate::runtime::block_on(iroh_tunnel::connect_tunnel(credential.reveal(), 0)) {
             Ok(dialled) => dialled,
             Err(why) => Err(iroh_tunnel::DialError::Local(why)),
         };
@@ -3730,6 +3760,30 @@ pub(crate) fn journey_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A command prints whole, and with it went the password typed, or the
+    /// code that opens a server.
+    #[test]
+    fn a_command_prints_no_password_and_no_code() {
+        let (server, id) = ("http://attic.local:3000".to_string(), "mstream+iroh://abc".to_string());
+        let commands = [
+            ApiCmd::Login {
+                server: server.clone(),
+                identity: server,
+                username: "alice".into(),
+                password: "hush \"hush\"".into(),
+                self_signed: false,
+                local_token: None,
+                peer: None,
+            },
+            ApiCmd::TunnelOpen { id: id.clone(), credential: "mstr1:hush".into() },
+            ApiCmd::TunnelCredential { id, credential: "mstrfedg1:hush".into() },
+        ];
+        for command in commands {
+            let printed = format!("{command:?}");
+            assert!(printed.contains("***") && !printed.contains("hush"), "{printed}");
+        }
+    }
 
     // ── The Discover room's plug-ins (discovery-page clauses 100–149) ──────
 

@@ -555,7 +555,7 @@ mod tests {
         let id = parse_code(&code([1u8; 32])).unwrap().server_id();
         let (events_tx, events) = std::sync::mpsc::channel();
         let api = spawn_api(events_tx);
-        let open = |credential: String| api.send(ApiCmd::TunnelOpen { id: id.clone(), credential }).unwrap();
+        let open = |code: String| api.send(ApiCmd::TunnelOpen { id: id.clone(), credential: code.into() }).unwrap();
         let next = |what: &str, wanted: &dyn Fn(&Event) -> bool| {
             let deadline = Instant::now() + Duration::from_secs(60);
             loop {
