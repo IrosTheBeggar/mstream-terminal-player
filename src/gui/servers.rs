@@ -235,6 +235,14 @@ pub(crate) struct HandOver {
     says: Option<String>,
 }
 
+/// A sign-in that a server asked for by itself, until it can open ([`settle`]).
+struct Owed {
+    /// Whose account signs in.
+    account: String,
+    /// The session had been up, and what the App says of its end stands.
+    ran_out: bool,
+}
+
 pub(crate) struct ServersUi {
     /// The header dropdown is open.
     pub drop_open: bool,
@@ -275,6 +283,9 @@ pub(crate) struct ServersUi {
     /// server again. More than one ask can be out as one is, and its tunnel
     /// is dialled again for as long as it is the session's.
     called_off: Option<String>,
+    /// The sign-in that waits for the user's hands. One at a time: the last
+    /// asked.
+    owed: Option<Owed>,
     /// The session leaves a connected server that is no longer listed as it
     /// was, once the user's hands are free ([`hand_over`]).
     handing_over: Option<HandOver>,
@@ -306,6 +317,7 @@ impl ServersUi {
             dial_asks: Vec::new(),
             let_go_of: Vec::new(),
             called_off: None,
+            owed: None,
             handing_over: None,
             after: None,
             asks: 0,
@@ -507,6 +519,8 @@ fn form_back(gui: &mut Gui) {
 /// sign-in, over all that is said next.
 fn close_form(gui: &mut Gui) {
     if let Some(account) = gui.servers.form.take().and_then(|form| form.account) {
+        // One that waited behind it was for the same.
+        gui.servers.owed.take_if(|owed| config::same_server(&owed.account, &account));
         gui.servers.called_off = Some(account);
         gui.note = None;
     }
@@ -835,6 +849,9 @@ fn remove_server(gui: &mut Gui, index: usize) {
         if gui.servers.switching.as_ref().is_some_and(gone) {
             gui.servers.switching = None;
         }
+        if gui.servers.owed.as_ref().is_some_and(|owed| gone(&owed.account)) {
+            owes_nothing(gui);
+        }
         let Some(credentials) = &credentials else {
             // Said above; the entry is gone all the same.
             return;
@@ -958,7 +975,10 @@ fn adopt(gui: &mut Gui, entry: &config::ServerEntry, chosen: crate::tui::app::Se
 fn wait_for(gui: &mut Gui, id: String) {
     gui.servers.switching = Some(id);
     gui.servers.called_off = None;
+    owes_nothing(gui);
     gui.servers.after = None;
+    // This press asks for the sign-in that may come of it.
+    gui.pressed_at = None;
 }
 
 /// The outgoing session's place is worth keeping before it is replaced.
@@ -1500,10 +1520,80 @@ fn can_be_a_dials(event: &Event) -> Option<&str> {
     }
 }
 
+/// The form to sign in with `account`: with the name and the trust that are
+/// saved of its server. The session has them of one that is not saved.
+fn sign_in_form(gui: &Gui, account: String) -> Form {
+    let entry = gui.config.servers.iter().find(|s| config::same_server(&s.url, &account));
+    let session = config::same_server(&account, &gui.app.keep_session_owner()).then_some(&gui.app.session);
+    let username = entry.and_then(|e| e.username.clone()).or_else(|| session.and_then(|s| s.username.clone()));
+    let self_signed = entry.map_or(session.is_some_and(|s| s.self_signed), |e| e.self_signed);
+    Form::sign_in(account, username, self_signed)
+}
+
+/// The session's server wants the sign-in of `account`, and nobody pressed
+/// for its form: that is owed until [`settle`] opens it. Nothing else is
+/// waited for meanwhile, and the line at the bottom has nothing newer.
+fn owe(gui: &mut Gui, account: String, ran_out: bool) {
+    gui.servers.switching = None;
+    gui.servers.owed = Some(Owed { account, ran_out });
+    gui.note = None;
+}
+
+/// The sign-in that waited is wanted no longer: neither the shell nor the App
+/// asks for it at the bottom. True where one of them did.
+fn owes_nothing(gui: &mut Gui) -> bool {
+    gui.servers.owed = None;
+    let asks = [t!("gui.srv.sign_in"), t!("gui.srv.tunnel_signin")];
+    let note = gui.note.take_if(|(said, _)| *said == asks[0]);
+    let message = gui.app.message.take_if(|said| asks.iter().any(|ask| *ask == said.text));
+    note.is_some() || message.is_some()
+}
+
+/// What the tips' row of a page says that has no line for notes, while a
+/// sign-in waits for the user's hands.
+pub(crate) fn waits(gui: &Gui) -> Option<String> {
+    gui.servers.owed.as_ref().map(|_| t!("gui.srv.sign_in").to_string())
+}
+
+/// How long the hands rest before a sign-in opens by itself: with the field or
+/// the window that had the keys gone, more of them can be on their way to it.
+const AT_REST: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Last in a pass, before it draws: the sign-in that is owed opens as the
+/// user's hands are free, and the line at the bottom says until then that one waits
+/// (contract clause 8). Gone is one whose server the session has left, or
+/// asks again, or has signed in to since. True where something changed.
+pub(crate) fn settle(gui: &mut Gui) -> bool {
+    let Some(owed) = &gui.servers.owed else { return false };
+    let app = &gui.app;
+    let stands = !(app.connected || app.connecting || app.signing_in)
+        && config::same_server(&owed.account, &app.keep_session_owner());
+    let asks = t!("gui.srv.sign_in").to_string();
+    let pressing = gui.pressed_at.is_some_and(|at| at.elapsed() < AT_REST);
+    if stands && (!gui.free_for_a_window() || pressing || gui.typing_words()) {
+        let says = gui.note.is_none();
+        if says {
+            gui.note = Some((asks, false));
+        }
+        return says;
+    }
+    if !stands {
+        return owes_nothing(gui);
+    }
+    let Some(owed) = gui.servers.owed.take() else { return false };
+    let form = sign_in_form(gui, owed.account);
+    show_form(gui, form);
+    if !owed.ran_out {
+        gui.note = Some((asks, false));
+    }
+    true
+}
+
 /// Watch the worker's session events go by, BEFORE the App applies them:
-/// a server that asks for a sign-in opens the form. Each answers what asked
-/// it and nothing else, by the server it names: the pasted code's dial, the
-/// switch, or the sign-in that the form has sent (contract clause 13).
+/// a server that asks for a sign-in has its form owed ([`settle`]), a pasted
+/// code's at once. Each answers what asked it and nothing else, by the server
+/// it names: the pasted code's dial, the switch, or the sign-in that the form
+/// has sent (contract clause 13).
 ///
 /// False for one that nobody after this is to have: the answer of a server
 /// left before it came or of a dial called off, and what a dial's says to its
@@ -1643,19 +1733,14 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) -> bool {
             let asks = if of_the_dial { config::account_of(id).to_string() } else { gui.app.keep_session_owner() };
             if !of_the_dial && !of_the_form {
                 let called_off = gui.servers.called_off.as_ref().is_some_and(|away| config::same_server(away, &asks));
-                if called_off || !gui.app.wants_sign_in(id, token) {
-                    return true;
-                }
-                // It takes the place of no form that is being filled in and of
-                // no question, whose keys it would not get; and one just taken
-                // off the list does not ask by itself. The room says that it
-                // is offline then, and Try again asks for the sign-in.
+                // One just taken off the list does not ask by itself.
                 let taken_off = gui.servers.switching.is_none() && crate::tui::taken_off(&gui.app, &gui.config, &asks);
-                if gui.servers.modal_open() || taken_off {
-                    switch_failed(gui);
-                    return true;
+                if !called_off && !taken_off && gui.app.wants_sign_in(id, token) {
+                    owe(gui, asks, false);
                 }
+                return true;
             }
+            // From here on in the place of the form that asked, where it stands.
             if !of_the_dial {
                 // Answered: once the form is put away, nothing waits.
                 gui.servers.switching = None;
@@ -1663,9 +1748,7 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) -> bool {
             // A fresh dial's code is seated by the Connected the sign-in ends
             // in — its pending marker stays armed until then — never now,
             // into the session that is still another server's.
-            let entry = gui.config.servers.iter().find(|s| config::same_server(&s.url, &asks));
-            let (username, self_signed) = (entry.and_then(|e| e.username.clone()), entry.is_some_and(|e| e.self_signed));
-            let mut form = Form::sign_in(asks, username, self_signed);
+            let mut form = sign_in_form(gui, asks);
             // Its own ask, sent without a password: what was typed stays, and
             // what was said of the address is not said again. Taken here, a
             // dial's form becomes its sign-in where it stands: it is not put
@@ -1682,16 +1765,14 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) -> bool {
         // the parent by the App (contract clause 27): no sign-in form aimed
         // at the peer's own bridge, not even one just let go, and none at the
         // parent for a guest's 401 that lands after the move to its proxies.
-        Event::Unauthorized { token } if gui.app.signed_out_by(token) && !gui.servers.modal_open() => {
-            // One taken off the list does not ask by itself.
-            if crate::tui::taken_off(&gui.app, &gui.config, &gui.app.keep_session_owner()) {
-                return true;
+        Event::Unauthorized { token } if gui.app.signed_out_by(token) => {
+            // An established session went bad: the sign-in is offered for the
+            // server we were already on. One taken off the list does not ask
+            // by itself.
+            let account = gui.app.keep_session_owner();
+            if !crate::tui::taken_off(&gui.app, &gui.config, &account) {
+                owe(gui, account, true);
             }
-            // An established session went bad; offer the sign-in for the
-            // server we were already on, the way the TUI does.
-            let session = &gui.app.session;
-            let form = Form::sign_in(gui.app.keep_session_owner(), session.username.clone(), session.self_signed);
-            show_form(gui, form);
         }
         // Of the pasted code's server, of the one a switch waits for, or of
         // the one that the form's sign-in goes through. Any other's is no news
@@ -5007,8 +5088,10 @@ mod tests {
 
     /// A sign-in takes the place of no form that is being filled in, and
     /// opens over no question: the keys went on to that, and a "y" in the
-    /// name was its Yes. It is asked for with Try again then, or where the
-    /// session had run out.
+    /// name was its Yes. It waits, by a switch, by Try again or where the
+    /// session had run out; the line at the bottom says so, in the place of
+    /// "reaching…"; and it opens as what was up is closed. It took a press on
+    /// Try again before, and nothing said what for.
     #[test]
     fn a_sign_in_waits_for_what_is_open() {
         let _en = english();
@@ -5018,29 +5101,75 @@ mod tests {
         let open_code = |gui: &mut Gui| {
             gui.servers.qr = Some(Qr { code: "mstr1:c".into(), lines: Vec::new(), art: None, label: "barn".into() });
         };
-        for (what, open) in [("add", open_add as fn(&mut Gui)), ("remove", open_remove), ("code", open_code)] {
+        type Opens = fn(&mut Gui);
+        let cases: [(&str, Opens, Act); 4] = [
+            ("add", open_add, Act::FormCancel),
+            ("remove", open_remove, Act::SrvConfirm(false)),
+            ("code", open_code, Act::QrClose),
+            ("menu", |gui| gui.servers.drop_open = true, Act::SrvCloseDrop),
+        ];
+        for (what, open, close) in cases {
             for ran_out in [false, true] {
                 let what = format!("{what}, ran out: {ran_out}");
-                let asks = || Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None };
                 let mut gui = two_server_gui();
                 gui.app.connected = ran_out;
+                gui.servers.switching = (!ran_out).then(|| ATTIC.to_string());
+                gui.note = Some(("reaching attic.local…".into(), false));
                 open(&mut gui);
-                deliver(&mut gui, if ran_out { Event::Unauthorized { token: None } } else { asks() });
-                assert!(gui.servers.modal_open() && !signs_in_at(&gui, ATTIC) && !gui.app.connected, "{what}");
-                (gui.servers.form, gui.servers.confirm, gui.servers.qr) = (None, None, None);
-                gui.act(Act::SrvRetry);
-                deliver(&mut gui, asks());
-                assert!(signs_in_at(&gui, ATTIC), "{what}");
+                deliver(&mut gui, if ran_out { Event::Unauthorized { token: None } } else { attics() });
+                assert!(gui.servers.modal_open() || gui.servers.drop_open, "{what}");
+                assert!(!signs_in_at(&gui, ATTIC) && !gui.app.connected && gui.servers.switching.is_none(), "{what}");
+                assert_eq!(said(&gui), Some("this server needs a sign-in"), "{what}");
+                gui.act(close.clone());
+                assert!(settle(&mut gui) && signs_in_at(&gui, ATTIC) && !gui.servers.drop_open, "{what}");
+                assert!(!settle(&mut gui), "{what}: once");
             }
         }
-        // Nor does a switch, which is over then.
-        let mut gui = two_server_gui();
-        gui.app.connected = false;
-        gui.servers.switching = Some(ATTIC.into());
-        gui.note = Some(("reaching attic.local…".into(), false));
-        open_add(&mut gui);
-        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
-        assert!(!signs_in_at(&gui, ATTIC) && gui.servers.switching.is_none() && gui.note.is_none());
+    }
+
+    /// attic asks for a sign-in, to a Connect without a token.
+    fn attics() -> Event {
+        Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None }
+    }
+
+    /// The sign-in that waits is let go of with what asked for it: another
+    /// server is picked, this one is asked again, or let the session in, or
+    /// was taken off the list from the very window that held the form back.
+    /// It would come up for a server that was left.
+    #[test]
+    fn a_sign_in_that_waits_goes_with_what_asked_for_it() {
+        let _en = english();
+        let scratch = Scratch::new("gui-owed-sign-in");
+        let _ = &scratch;
+        type Does = fn(&mut Gui);
+        let ways: [(&str, Does); 4] = [
+            ("another is picked", |gui| switch_to(gui, 1)),
+            ("tried again", |gui| {
+                gui.act(Act::SrvRetry);
+            }),
+            ("it lets the session in", |gui| {
+                let (server, id) = (ATTIC.to_string(), ATTIC.to_string());
+                deliver(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+            }),
+            ("removed", |gui| {
+                gui.act(Act::SrvRemove(ATTIC.into()));
+                gui.act(Act::SrvConfirm(true));
+            }),
+        ];
+        for (what, way) in ways {
+            let mut gui = two_server_gui();
+            config::save(&gui.config).unwrap();
+            gui.config_ok = true;
+            gui.app.connected = false;
+            open_add(&mut gui);
+            deliver(&mut gui, attics());
+            assert!(gui.servers.owed.is_some(), "{what}");
+            gui.act(Act::FormCancel);
+            way(&mut gui);
+            settle(&mut gui);
+            assert!(gui.servers.form.is_none() && gui.servers.owed.is_none(), "{what}");
+            assert_ne!(said(&gui), Some("this server needs a sign-in"), "{what}");
+        }
     }
 
     /// A server taken off the list as it was being reached, or a peer of it,
@@ -5382,7 +5511,7 @@ mod tests {
         let mut gui = two_server_gui();
         gui.app.connected = false;
         gui.servers.switching = Some("http://attic.local:3000".into());
-        observe(&mut gui, &Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+        deliver(&mut gui, attics());
         let form = gui.servers.form.as_ref().expect("the form opened");
         assert!(form.signs_in(), "this sign-in rides the funnel, not a one-shot client");
         assert_eq!(form.username, "paul", "the saved entry prefills");
@@ -5390,13 +5519,14 @@ mod tests {
     }
 
     /// One event as the loop delivers it: the shell looks first, then the
-    /// App, whose asks go out, unless the shell keeps it.
+    /// App, whose asks go out, unless the shell keeps it; and a sign-in that
+    /// is owed opens where it can.
     fn deliver(gui: &mut Gui, event: Event) {
-        if !observe(gui, &event) {
-            return;
+        if observe(gui, &event) {
+            let effects = gui.app.apply_event(event);
+            gui.pend(effects);
         }
-        let effects = gui.app.apply_event(event);
-        gui.pend(effects);
+        settle(gui);
     }
 
     /// The Connect or the sign-in for `id` came to nothing.

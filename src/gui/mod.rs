@@ -637,6 +637,10 @@ pub(crate) struct Gui {
     /// state — ↓ picks it up, Esc stows it).
     cursor: Option<usize>,
     queue_open: bool,
+    /// When a key or a button was last pressed, but for the press that picked a
+    /// server: a sign-in that opens by itself waits for the hands to rest
+    /// ([`servers::settle`]).
+    pressed_at: Option<Instant>,
     /// One line above the bar: (text, is_error). Gui-local; the App's own
     /// message shows when this is empty.
     note: Option<(String, bool)>,
@@ -786,6 +790,7 @@ impl Gui {
             room_gen: None,
             cursor: None,
             queue_open: true,
+            pressed_at: None,
             note: None,
             demo: None,
             demo_paused: false,
@@ -1617,6 +1622,12 @@ impl Gui {
         }
     }
 
+    /// A key or a button was pressed: what opens by itself waits for the hands
+    /// ([`servers::settle`]).
+    fn pressed(&mut self) {
+        self.pressed_at = Some(Instant::now());
+    }
+
     /// The note to show and its tone: the shell's own first (dim, or the
     /// gold for an error), else the App's words in their kind's — busy in
     /// the accent and a landing in the ok green among them (the kit's
@@ -1668,6 +1679,13 @@ fn demo_now() -> Now {
         key: Some("8A".to_string()),
         bpm: Some(120),
     }
+}
+
+/// Whether the tips' row says what waits: the Stats page and the MP3 Player
+/// tab have no line for notes. Not over the warning of a write, nor over the
+/// keys of a window of the GUI's that is up.
+fn page_says_it(gui: &Gui) -> bool {
+    matches!(gui.screen, Screen::Stats | Screen::Device) && !device::writing(gui) && !gui.modal_open()
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
@@ -2104,6 +2122,8 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     // any screen (clause 57).
     let tips = if device::quit_gate_open(gui) {
         std::borrow::Cow::from(device::quit_tips())
+    } else if let Some(waits) = servers::waits(gui).filter(|_| page_says_it(gui)) {
+        std::borrow::Cow::from(waits)
     } else if gui.screen == Screen::Device && (device::writing(gui) || !gui.modal_open()) {
         std::borrow::Cow::from(device::tips(gui))
     } else if let Some(tip) = field_tips(gui) {
@@ -3529,6 +3549,9 @@ where
         control::pump(gui, rx);
         ctx.dirty = true;
     }
+    // Last, whatever came or was let go above: a sign-in that waits opens
+    // where nothing stands in its way.
+    ctx.dirty |= servers::settle(gui);
 
     // A SaveSession about to be dispatched writes the config behind
     // this copy's back — a Quick Connect add mints a whole new entry
@@ -3652,6 +3675,7 @@ where
 fn input(gui: &mut Gui, ctx: &mut Ctx, event: TermEvent) -> Flow {
     match event {
         TermEvent::Key(key) if key.kind == KeyEventKind::Press => {
+            gui.pressed();
             gui.ui.dismiss_tooltip();
             // The chrome's tooltips likewise keep away for the dwell.
             #[cfg(feature = "window")]
@@ -3677,6 +3701,9 @@ fn input(gui: &mut Gui, ctx: &mut Ctx, event: TermEvent) -> Flow {
             }
         }
         TermEvent::Mouse(mouse) => {
+            if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                gui.pressed();
+            }
             let at = Position { x: mouse.column, y: mouse.row };
             // Apple Terminal's release echo — the second click pair its
             // physical release sends after every click — is dropped whole,
@@ -4315,11 +4342,50 @@ impl Gui {
         }
     }
 
+    /// Whether a window may open that nobody has just asked for (multi-server
+    /// contract, clause 8): there is none up that hears the keys, no menu of
+    /// the servers, no gate before the quit, no dialog of the page's and no
+    /// picker lent to Now Playing; no write on the MP3 Player tab has the
+    /// keys; and it would be drawn, as in the mini player it is not.
+    fn free_for_a_window(&self) -> bool {
+        !(self.window_here()
+            || self.servers.drop_open
+            || device::quit_gate_open(self)
+            || self.page_modal_up()
+            || self.lent_picker_up()
+            || device::writing(self)
+            || self.device.mini)
+    }
+
     /// Whether one of Auto DJ's pickers is up on Now Playing, which borrows
     /// them: no window of the GUI's, and it has the keys.
     fn lent_picker_up(&self) -> bool {
         let panel = &self.app.dj_panel;
         self.screen == Screen::NowPlaying && (panel.sources.is_some() || panel.genres.is_some())
+    }
+
+    /// Whether the field with the keys has words in it: a window that opens
+    /// by itself would take the next ones. The last frame's caret tells that a
+    /// field has them, and not the mode, which can outlast the session whose
+    /// rows were being narrowed. A field of the page's, on Admin and on the MP3
+    /// Player tab, gives its place and not its words, and Now Playing's word
+    /// field only the words.
+    fn typing_words(&self) -> bool {
+        if self.screen == Screen::NowPlaying {
+            return self.app.dj_keyword.as_ref().is_some_and(|word| !word.is_empty());
+        }
+        if self.ui.caret_at().is_none() {
+            return false;
+        }
+        match (self.screen, self.active) {
+            (Screen::Library, SEARCH_NAV) => search::box_open(self) && !self.app.query.is_empty(),
+            (Screen::Library, YOUTUBE_NAV) => !self.ytdl.draft.link.value().is_empty(),
+            (Screen::Library, TORRENT_NAV) => !self.torrent.magnet.value().is_empty(),
+            (Screen::Library, _) => {
+                self.app.filtering && self.browse_room() && !self.app.pane_for(self.browse_tab()).filter.is_empty()
+            }
+            _ => true,
+        }
     }
 
     /// Whether the screen's own has Esc before an armed pick: Now Playing's
@@ -9969,6 +10035,161 @@ mod tests {
             device::drawn_as_mini(&mut gui, false);
             esc(&mut gui);
             assert!(!up(&gui), "{window}: Esc closes it");
+        }
+    }
+
+    /// What comes by itself opens over no window that is up, on any screen: the
+    /// keys meant for the one went to the other. Nor under the quit's gate, nor
+    /// in the mini player, where nobody would see it.
+    #[test]
+    fn no_window_opens_by_itself_while_one_is_up() {
+        let _en = crate::setup::tests::in_locale("en");
+        for (window, opens) in windows_of_every_screen().into_iter().chain(windows_of_the_library()).chain(windows_that_are_no_modals()) {
+            let mut gui = six_tools_gui();
+            gui.active = FILES_NAV;
+            assert!(gui.free_for_a_window(), "{window} is to come");
+            opens(&mut gui);
+            assert!(!gui.free_for_a_window(), "{window} is up");
+            esc(&mut gui);
+            assert!(gui.free_for_a_window(), "{window} is closed");
+        }
+        let mut gui = six_tools_gui();
+        gui.active = FILES_NAV;
+        gui.device.quit_gate = true;
+        assert!(!gui.free_for_a_window(), "the quit's gate");
+        gui.device.quit_gate = false;
+        draw_sized(&mut gui, 70, 20);
+        assert!(!gui.free_for_a_window(), "the mini player");
+        draw(&mut gui);
+        assert!(gui.free_for_a_window(), "grown back");
+    }
+
+    /// A session that ran out as a word was being typed brought its sign-in up
+    /// over it, and the next letters went into the account's name. The sign-in
+    /// waits for the word, and the line at the bottom says so: in a room's
+    /// field, and in Now Playing's, which does not say where its caret is. A
+    /// field that has the keys and no word holds nothing back.
+    #[test]
+    fn a_sign_in_waits_for_the_word_that_is_being_typed() {
+        let _en = crate::setup::tests::in_locale("en");
+        type Types = fn(&mut Gui, &str);
+        let fields: [(&str, Opens, Types); 2] = [
+            (
+                "YouTube's link",
+                |gui| {
+                    gui.act(Act::Nav(YOUTUBE_NAV));
+                },
+                |gui, words| gui.ytdl.draft.link = tui_input::Input::new(words.to_string()),
+            ),
+            (
+                "Now Playing's word",
+                |gui| {
+                    gui.act(Act::Screen(Screen::NowPlaying));
+                },
+                |gui, words| gui.app.dj_keyword = Some(words.to_string()),
+            ),
+        ];
+        for (field, opens, types) in fields {
+            for words in ["", "moon"] {
+                let mut gui = every_room_gui();
+                opens(&mut gui);
+                types(&mut gui, words);
+                draw(&mut gui);
+                let token = gui.app.session.token.clone();
+                frame_with(&mut gui, vec![Event::Unauthorized { token }]);
+                assert_eq!(gui.servers.form.is_some(), words.is_empty(), "{field}: {words:?}");
+                if words.is_empty() {
+                    continue;
+                }
+                frame_with(&mut gui, Vec::new());
+                assert!(gui.servers.form.is_none(), "{field}: it is there still, with no session");
+                assert_eq!(gui.note().map(|(text, _)| text).as_deref(), Some("this server needs a sign-in"), "{field}");
+                types(&mut gui, "");
+                frame_with(&mut gui, Vec::new());
+                assert!(gui.servers.form.is_some(), "{field}: the word is done with");
+            }
+        }
+    }
+
+    /// The session ran out: every request of it is refused.
+    fn runs_out(gui: &Gui) -> Event {
+        Event::Unauthorized { token: gui.app.session.token.clone() }
+    }
+
+    /// The word sent, or the window closed, more letters can be on their way
+    /// there all the same: they went into the account's name. The sign-in opens
+    /// once the hands have rested for a moment, and the pointer may move.
+    #[test]
+    fn a_sign_in_waits_until_the_hands_rest() {
+        let _en = crate::setup::tests::in_locale("en");
+        let hands: [(&str, Opens); 2] = [
+            ("a key", |gui| {
+                let mut ctx = quiet_ctx(gui);
+                input(gui, &mut ctx, TermEvent::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+            }),
+            ("a press", |gui| press_at(gui, 50, 15)),
+        ];
+        for (what, by) in hands {
+            let mut gui = every_room_gui();
+            draw(&mut gui);
+            by(&mut gui);
+            let refused = runs_out(&gui);
+            frame_with(&mut gui, vec![refused]);
+            assert!(gui.servers.form.is_none(), "{what} a moment ago");
+            assert_eq!(gui.note().map(|(text, _)| text).as_deref(), Some("this server needs a sign-in"), "{what}");
+            gui.pressed_at = gui.pressed_at.map(|at| at - Duration::from_secs(1));
+            pointer_at(&mut gui, MouseEventKind::Moved, 40, 12);
+            frame_with(&mut gui, Vec::new());
+            assert!(gui.servers.form.is_some(), "{what}, and a second of rest");
+        }
+        // A server picked by the press before asks for it by that.
+        let mut gui = every_room_gui();
+        press_at(&mut gui, 50, 15);
+        gui.config.servers = vec![config::ServerEntry { url: "http://host.invalid:3000".into(), ..Default::default() }];
+        servers::switch_to(&mut gui, 0);
+        let (server, token) = (gui.app.session.server_id.clone(), gui.app.session.token.clone());
+        frame_with(&mut gui, vec![Event::NeedsLogin { server: server.clone(), id: server, token }]);
+        assert!(gui.servers.form.is_some(), "picked");
+    }
+
+    /// The Stats page and the MP3 Player tab have no line for what is said, and
+    /// nothing said there that a sign-in waits. The line of their keys says it.
+    #[test]
+    fn a_page_says_in_its_line_of_keys_that_a_sign_in_waits() {
+        let _en = crate::setup::tests::in_locale("en");
+        for screen in [Screen::Stats, Screen::Device] {
+            let mut gui = every_room_gui();
+            gui.config.gui.key_hints = true;
+            go(&mut gui, screen);
+            gui.pressed();
+            let refused = runs_out(&gui);
+            let last = frame_with(&mut gui, vec![refused]).pop().unwrap();
+            assert_eq!(last.trim(), "this server needs a sign-in", "{screen:?}");
+            gui.pressed_at = None;
+            let last = frame_with(&mut gui, Vec::new()).pop().unwrap();
+            assert!(gui.servers.form.is_some() && !last.contains("needs a sign-in"), "{screen:?}: {last}");
+        }
+    }
+
+    /// Any Connected had the page and the room that are up opened afresh, and
+    /// what stood on them went. Not one that nobody waits for: a server's that
+    /// was left before it answered.
+    #[test]
+    fn an_answer_that_nobody_waits_for_leaves_the_page_as_it_is() {
+        let _en = crate::setup::tests::in_locale("en");
+        let answers = || {
+            let barn = || "http://barn.invalid:3000".to_string();
+            let left = || Event::Connected { server: barn(), id: barn(), username: None, token: None, ping: Box::default() };
+            vec![left()]
+        };
+        for screen in [Screen::Stats, Screen::Admin] {
+            let mut gui = every_room_gui();
+            go(&mut gui, screen);
+            // Opened afresh, they would be back.
+            (gui.stats.page, gui.admin.room) = (None, None);
+            let (_, asked) = pass_with(&mut gui, answers());
+            assert!(gui.stats.page.is_none() && gui.admin.room.is_none(), "{screen:?}");
+            assert!(asked.is_empty() && gui.app.session.server_id.contains("host.invalid"), "{screen:?}: {asked:?}");
         }
     }
 

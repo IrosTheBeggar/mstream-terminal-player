@@ -1635,7 +1635,7 @@ gui:
     public_auth: "questo server chiede l'accesso — togli la spunta a Server pubblico"
     bad_login: "accesso non riuscito — controlla utente e password"
     plain_http: "%{server} è http in chiaro — la password attraverserebbe internet non cifrata. Enter di nuovo per inviarla comunque."
-    sign_in: "questo server richiede l'accesso"
+    sign_in: "il server richiede l'accesso"
     tunnel_signin: "tunnel aperto — accedi per continuare"
     no_code: "il codice di associazione di questo server è andato perso — incollalo di nuovo nel player classico"
     remove_title: "RIMUOVI SERVER"

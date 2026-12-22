@@ -1635,7 +1635,7 @@ gui:
     public_auth: "ce serveur demande une connexion — décochez Serveur public"
     bad_login: "échec de la connexion — vérifiez l'utilisateur et le mot de passe"
     plain_http: "%{server} est en http simple — le mot de passe traverserait internet en clair. Enter à nouveau pour l'envoyer quand même."
-    sign_in: "ce serveur demande une connexion"
+    sign_in: "le serveur veut une connexion"
     tunnel_signin: "tunnel ouvert — connectez-vous pour continuer"
     no_code: "le code d'appairage de ce serveur a disparu — collez-le à nouveau dans le lecteur classique"
     remove_title: "RETIRER LE SERVEUR"

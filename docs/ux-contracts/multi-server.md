@@ -144,12 +144,20 @@ parent changes a peer's label only.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
-   deviations log — but never at a peer's own tunnel (clause 27), nor over
-   what is open: a form being filled in, the question before a server is
-   removed, a pairing code's window. The room says then that the server is
-   offline, and Try again asks for the sign-in. So it does once the form
-   was put away: it stays away, whatever is refused after that, until Try
-   again or a pick asks (2026-12-22).* The trust in a self-signed
+   deviations log — but never at a peer's own tunnel (clause 27), and the
+   form opens by itself only where the user's hands are free. While a
+   window, the list of the servers or the question before a quit is up,
+   the MP3 Player tab writes, the mini player is drawn or a word stands in
+   the field that has the keys, the line at the bottom says "this server
+   needs a sign-in". The form opens as that is done with and no key or
+   button was pressed for a second, but after a pick or Try again at once.
+   A field without a word holds nothing back, save on Admin and the MP3
+   Player tab, where any field with the keys does. The Stats page and the MP3
+   Player tab have no such line: that of their keys says it there. It is let
+   go of where the server is asked
+   again, is left or is removed. Once the form was put away it stays away,
+   whatever is refused after that, until Try again or a pick asks
+   (2026-12-22).* The trust in a self-signed
    certificate belongs to the entry as well: *on this surface a server that
    comes up in the place of another, by its answer alone, has the trust its
    own entry has, a connected one its parent's, and one reached through a
@@ -1087,7 +1095,7 @@ additions to drawn idioms. Revisit if discussion disagrees.
     with all that had been typed. The other way about it took the place of
     Add a server, half filled in, and it opened over the question before a
     server is removed, which went on taking the keys: a "y" in the name was
-    its Yes. It opens over neither now (clause 8), nor by itself for a server
+    its Yes. It waits for both now (clause 8), and does not open for a server
     just removed or a peer of its, or once it was put away: more than one
     ask can be out then, and each is refused. Such a refusal also came in
     the place of the form whose password was on its way, and nothing was
@@ -1341,3 +1349,21 @@ additions to drawn idioms. Revisit if discussion disagrees.
   other is still being reached waits for that answer, and what was asked
   before Cancel is asked of the other one: the room says that it failed, or
   is opened again.
+- **2026-12-22 — A sign-in that waits is said, and opens by itself** (clauses
+  8 and 51). A server that asked for one while a form, a question or a
+  pairing code's window was up was called offline, and nothing said why; its
+  form opened by Try again alone. Over the list of the servers, a dialog of
+  the Admin room's or a word that was being typed it opened at once, and
+  took the next letters into the account's name; and during a write on the
+  MP3 Player tab, or in the mini player, it opened where no key worked it or
+  nobody saw it. It waits for all of these, one at a time, and then for a
+  second without a press, for the next letters can be on their way as a field
+  goes. The line at the bottom says that it waits, and on the Stats page and
+  the MP3 Player tab the line of the keys does. **Left as it is:** the room
+  itself says "is offline" of such a server still, with Try again, which
+  brings the form up (clause 13). The filter of a room and Search's box go
+  with the session itself, so what is being typed there holds the form back
+  for that second only. The Stats page with
+  its key hints off has no line at all, nor has the mini player: nothing is
+  said there of a sign-in that waits. Nor is it on the MP3 Player tab during a
+  write, whose line warns of that.

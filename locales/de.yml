@@ -1635,7 +1635,7 @@ gui:
     public_auth: "dieser Server verlangt eine Anmeldung — Öffentlicher Server abwählen"
     bad_login: "Anmeldung fehlgeschlagen — Benutzername und Passwort prüfen"
     plain_http: "%{server} ist reines http — das Passwort ginge unverschlüsselt durchs Internet. Enter erneut, um es trotzdem zu senden."
-    sign_in: "dieser Server braucht eine Anmeldung"
+    sign_in: "Server braucht eine Anmeldung"
     tunnel_signin: "Tunnel offen — zum Fortfahren anmelden"
     no_code: "der Kopplungscode für diesen Server fehlt — im klassischen Player neu einfügen"
     remove_title: "SERVER ENTFERNEN"

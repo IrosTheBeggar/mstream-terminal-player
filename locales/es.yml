@@ -1635,7 +1635,7 @@ gui:
     public_auth: "este servidor pide iniciar sesión — desmarca Servidor público"
     bad_login: "no se pudo iniciar sesión — revisa el usuario y la contraseña"
     plain_http: "%{server} es http plano — la contraseña cruzaría internet sin cifrar. Enter otra vez para enviarla igualmente."
-    sign_in: "este servidor necesita iniciar sesión"
+    sign_in: "hay que iniciar sesión"
     tunnel_signin: "túnel abierto — inicia sesión para continuar"
     no_code: "el código de emparejamiento de este servidor se ha perdido — pégalo de nuevo en el reproductor clásico"
     remove_title: "QUITAR SERVIDOR"

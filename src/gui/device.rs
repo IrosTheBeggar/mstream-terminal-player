@@ -1339,6 +1339,7 @@ mod tests {
         assert!(ends(&gui).sent().is_empty(), "and none of them reached the worker");
         assert!(!super::super::vizwin::is_open(&gui), "V opened nothing");
         assert_eq!(gui.queue_open, queue_open, "Tab toggled nothing");
+        assert!(!gui.free_for_a_window(), "and none opens by itself, whose keys it would hold");
 
         // The page's own `d` still works.
         press(&mut gui, KeyCode::Char('d'));
