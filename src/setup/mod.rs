@@ -643,6 +643,10 @@ pub(crate) struct Wizard {
     /// (completions supersede each other instead).
     sent: Option<Op>,
     pending_complete: Option<String>,
+    /// The folder browser is wanted: a listing asked for opens it, or shows
+    /// the next folder in it. Not once it was closed or left for a path
+    /// typed, whatever is still to come ([`Wizard::stop_browsing`]).
+    browsing: bool,
     last_poll: Instant,
     /// Scan reports in a row that said everything is idle; from
     /// [`IDLE_REPORTS`] on the poll backs off, until a commit gives the
@@ -711,6 +715,7 @@ impl Wizard {
             queued: None,
             sent: None,
             pending_complete: None,
+            browsing: false,
             last_poll: Instant::now(),
             idle_polls: 0,
             tscroll: 0,
@@ -740,6 +745,20 @@ impl Wizard {
             self.queued = None;
             self.busy = None;
         }
+    }
+
+    /// Asks for a folder's listing, for the folder browser.
+    fn browse(&mut self, op: Op) {
+        self.queue(op, t!("busy.listing"));
+        self.browsing = true;
+    }
+
+    /// The folder browser is wanted no more. A listing that waits is taken
+    /// back, and what one that is out brings is let go when it comes: on a
+    /// slow disk it opened the browser again after Esc.
+    fn stop_browsing(&mut self) {
+        self.browsing = false;
+        self.withdraw(|op| matches!(op, Op::OpenBrowser(_) | Op::BrowseTo(_)));
     }
 
     // ── Folder naming rules ─────────────────────────────────────────────────
@@ -903,6 +922,7 @@ impl Wizard {
             Act::BrowseNative => self.queue(Op::PickNative, "opening the folder picker…"),
             Act::TypePath => {
                 self.withdraw(Op::is_of_the_folders);
+                self.stop_browsing();
                 self.modal = Modal::PathEntry(PathDraft::default());
                 self.refresh_completion();
             }
@@ -994,14 +1014,14 @@ impl Wizard {
                 if let Modal::Browser(b) = &self.modal {
                     if let Some(dir) = b.dirs.get(b.sel) {
                         let to = join_server_path(&b.path, dir);
-                        self.queue(Op::BrowseTo(to), t!("busy.listing"));
+                        self.browse(Op::BrowseTo(to));
                     }
                 }
             }
             Act::BrowseUp => {
                 if let Modal::Browser(b) = &self.modal {
                     if let Some(parent) = parent_server_path(&b.path) {
-                        self.queue(Op::BrowseTo(parent), t!("busy.listing"));
+                        self.browse(Op::BrowseTo(parent));
                     }
                 }
             }
@@ -1009,10 +1029,14 @@ impl Wizard {
                 if let Modal::Browser(b) = &self.modal {
                     let path = b.path.clone();
                     self.modal = Modal::None;
+                    self.stop_browsing();
                     self.add_folder(path);
                 }
             }
-            Act::BrowseCancel => self.modal = Modal::None,
+            Act::BrowseCancel => {
+                self.modal = Modal::None;
+                self.stop_browsing();
+            }
             Act::PathSuggest(i) => self.accept_suggestion(i),
             Act::OpenAppStore => self.open_link(&t!("done.label_appstore"), APP_STORE_URL),
             Act::OpenPlayStore => self.open_link(&t!("done.label_play"), PLAY_STORE_URL),
@@ -1323,8 +1347,10 @@ impl Wizard {
                     false,
                 ));
                 let start = local_home().unwrap_or_else(|| "/".to_string());
-                self.queue(Op::OpenBrowser(start), t!("busy.listing"));
+                self.browse(Op::OpenBrowser(start));
             }
+            // Nobody waits for it now; a refusal is no news then either.
+            Done::Browsed(_) if !self.browsing => {}
             Done::Browsed(Ok(listing)) => {
                 self.modal = Modal::Browser(Browse {
                     path: listing.path,
@@ -2530,7 +2556,8 @@ fn handle_key(wizard: &mut Wizard, key: KeyEvent) -> Option<Outcome> {
         Screen::Folders => match code {
             // ↑/↓ are the ONLY way a row gets highlighted: the first
             // press picks up the cursor (↓ from the top, ↑ from the
-            // bottom), Esc puts it away again.
+            // bottom), Esc puts it away again, and a folder browser that is
+            // still to come with it.
             KeyCode::Up => {
                 let n = wizard.folders.len();
                 if n > 0 {
@@ -2547,6 +2574,7 @@ fn handle_key(wizard: &mut Wizard, key: KeyEvent) -> Option<Outcome> {
             }
             KeyCode::Esc => {
                 wizard.sel = None;
+                wizard.stop_browsing();
                 None
             }
             KeyCode::Enter => match wizard.sel {
@@ -4001,6 +4029,53 @@ pub(crate) mod tests {
             let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).expect("terminal");
             terminal.draw(|frame| cells::render(frame, &mut wizard)).expect("a frame");
         }
+    }
+
+    /// A folder's listing that comes once the browser was closed, by Esc, by
+    /// its close or its add, or left for a path typed, opens nothing, and a
+    /// refusal says nothing: on a slow disk the browser came up again under
+    /// the hand. So too where the first listing is called off before the
+    /// browser is up. One that is waited for is shown.
+    #[test]
+    fn a_listing_nobody_waits_for_any_more_opens_nothing_and_says_nothing() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let listing = |path: &str| {
+            let dirs = vec![crate::api::types::DirEntry { name: "Music".to_string() }];
+            crate::api::types::DirListing { path: path.to_string(), directories: dirs, files: Vec::new() }
+        };
+        let esc = |w: &mut Wizard| {
+            handle_key(w, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        };
+        type Close<'a> = &'a dyn Fn(&mut Wizard);
+        let act = |act: Act| move |w: &mut Wizard| assert!(w.act(act.clone()).is_none());
+        let (cancel, add, typed) = (act(Act::BrowseCancel), act(Act::BrowseAdd), act(Act::TypePath));
+        let closes: [(&str, Close); 4] =
+            [("Esc", &esc), ("close", &cancel), ("add", &add), ("a path typed", &typed)];
+        for (how, close) in closes {
+            for late in [Ok(listing("/home/anna/Music")), Err("EIO".to_string())] {
+                let (mut wizard, tx, _rx) = asking();
+                wizard.apply(Done::Ping(Ok(Vec::new())));
+                wizard.browse(Op::OpenBrowser("/home/anna".to_string()));
+                wizard.dispatch_queued(&tx);
+                wizard.apply(Done::Browsed(Ok(listing("/home/anna"))));
+                assert!(matches!(&wizard.modal, Modal::Browser(b) if b.path == "/home/anna"), "waited for: shown");
+                wizard.act(Act::BrowseEnter);
+                wizard.dispatch_queued(&tx);
+                close(&mut wizard);
+                let (modal, note) = (wizard.modal.clone(), wizard.note.clone());
+                assert!(!matches!(modal, Modal::Browser(_)), "{how}");
+                wizard.apply(Done::Browsed(late));
+                assert_eq!((&wizard.modal, &wizard.note), (&modal, &note), "{how}");
+            }
+        }
+
+        let (mut wizard, tx, _rx) = asking();
+        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.browse(Op::OpenBrowser("/home/anna".to_string()));
+        wizard.dispatch_queued(&tx);
+        esc(&mut wizard);
+        wizard.apply(Done::Browsed(Ok(listing("/home/anna"))));
+        assert_eq!(wizard.modal, Modal::None, "called off before it was up");
     }
 
     /// A folder's check comes beside the call that is out, not as its

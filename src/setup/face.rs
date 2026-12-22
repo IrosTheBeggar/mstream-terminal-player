@@ -323,6 +323,7 @@ impl WizardFace {
             directories: vec![crate::api::types::DirEntry { name: "Albums".to_string() }],
             files: Vec::new(),
         };
+        self.wizard.browsing = true;
         self.wizard.apply(Done::Browsed(Ok(listing)));
         assert!(matches!(self.wizard.modal, super::Modal::Browser(_)));
     }
