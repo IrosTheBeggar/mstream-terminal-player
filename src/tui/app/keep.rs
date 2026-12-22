@@ -3022,7 +3022,10 @@ impl App {
         let Some(ask) = self.keep_shelf.credit.take_if(|ask| ask.seq == seq && ask.generation == generation) else {
             return Vec::new();
         };
-        if refused.is_some() && !ask.again && self.library_stack.wants(&ask.node) {
+        if !self.album_page_up(&ask.node) {
+            return Vec::new();
+        }
+        if refused.is_some() && !ask.again {
             if refused != self.session.token {
                 return vec![self.album_credit_ask(ask.node, ask.artist, true)];
             }
@@ -3043,7 +3046,15 @@ impl App {
     /// again, for the page it was asked for.
     pub(super) fn album_credit_renewed(&mut self) -> Option<Effect> {
         let ask = self.keep_shelf.credit.take_if(|ask| ask.waits)?;
-        self.library_stack.wants(&ask.node).then(|| self.album_credit_ask(ask.node, ask.artist, true))
+        self.album_page_up(&ask.node).then(|| self.album_credit_ask(ask.node, ask.artist, true))
+    }
+
+    /// Whether the album page `node` is up, its tracks landed. One opened
+    /// again waits for them under the node it was asked by, which a credit
+    /// stored meanwhile would make another: they were let go by, and the page
+    /// waited for ever. Its tracks ask for its credit anew.
+    fn album_page_up(&self, node: &LibraryNode) -> bool {
+        self.library_stack.wants(node) && !self.library.loading
     }
 
     /// Nothing renews the session's access: a credit that waited for it is

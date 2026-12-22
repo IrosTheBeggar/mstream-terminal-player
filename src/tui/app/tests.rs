@@ -3763,40 +3763,58 @@ fn only_renewals_without_an_answer_between_them_are_counted() {
     (2..6).for_each(&mut lapse);
 }
 
+/// An ask for an album's credit: its number, its session's, and the artist.
+type CreditAsked = (u64, u64, String);
+
+fn credit_asks(effects: &[Effect]) -> Vec<CreditAsked> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::AlbumCredit { seq, generation, artist }) => Some((*seq, *generation, artist.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The album asked for as `node` answers with one song of Vela's, which names
+/// no credit.
+fn lumen_lands(app: &mut App, node: &LibraryNode) -> Vec<Effect> {
+    let (generation, node) = (app.session_gen(), node.clone());
+    let data = LibraryData::Tracks(vec![track_by("music/Lumen/01.mp3", "Vela")]);
+    app.apply_event(Event::Library { generation, node, dest: Tab::Library, data })
+}
+
+fn it_is_velas(ask: &CreditAsked) -> Event {
+    let row = crate::api::types::ArtistAlbumRow {
+        name: Some("Lumen".into()),
+        album_artist: Some("Vela".into()),
+        credit_listed: true,
+        ..Default::default()
+    };
+    Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: Some(vec![row]), refused: None }
+}
+
+fn credit_refused_to(ask: &CreditAsked, token: &str) -> Event {
+    Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: None, refused: Some(token.into()) }
+}
+
 /// A 401 to an album's credit was "no rows": the page had no credit, and
 /// with it no word and no marks, until the album was left and opened again.
 /// It is asked once more, once access is renewed or at once where it was
 /// refused to a token the session has left, and counts as no room's renewal.
 #[test]
 fn an_albums_credit_refused_to_a_guest_is_asked_once_more() {
-    let asks = |effects: &[Effect]| {
-        let credit = |e: &Effect| match e {
-            Effect::Api(ApiCmd::AlbumCredit { seq, generation, artist }) => Some((*seq, *generation, artist.clone())),
-            _ => None,
-        };
-        effects.iter().filter_map(credit).collect::<Vec<_>>()
-    };
     let on_an_album = || {
         let mut app = reading_nas_directly();
         open_an_album(&mut app);
-        let (generation, node) = (app.session_gen(), app.library_node().clone());
-        let data = LibraryData::Tracks(vec![track_by("music/Lumen/01.mp3", "Vela")]);
-        let asked = asks(&app.apply_event(Event::Library { generation, node, dest: Tab::Library, data }));
+        let node = app.library_node().clone();
+        let asked = credit_asks(&lumen_lands(&mut app, &node));
         assert_eq!(asked.len(), 1);
         (app, asked[0].clone())
     };
-    let refused_to = |ask: &(u64, u64, String), token: &str| {
-        Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: None, refused: Some(token.into()) }
-    };
-    let names_vela = |app: &mut App, ask: &(u64, u64, String)| {
+    let names_vela = |app: &mut App, ask: &CreditAsked| {
         assert_eq!(ask.2, "Vela");
-        let row = crate::api::types::ArtistAlbumRow {
-            name: Some("Lumen".into()),
-            album_artist: Some("Vela".into()),
-            credit_listed: true,
-            ..Default::default()
-        };
-        app.apply_event(Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: Some(vec![row]), refused: None });
+        app.apply_event(it_is_velas(ask));
         assert_eq!(app.album_credit_words().as_deref(), Some("Vela"));
         assert_eq!(app.room_asks.renewals, 0, "the rooms have theirs yet");
     };
@@ -3804,11 +3822,11 @@ fn an_albums_credit_refused_to_a_guest_is_asked_once_more() {
     // Renewed.
     let renewed = || {
         let (mut app, first) = on_an_album();
-        assert!(asks(&app.apply_event(refused_to(&first, "guest-T1"))).is_empty(), "not with that token");
+        assert!(credit_asks(&app.apply_event(credit_refused_to(&first, "guest-T1"))).is_empty(), "not with that token");
         assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
         assert!(app.album_credit_resolving());
         app.apply_event(granted("T2"));
-        let again = asks(&app.apply_event(moved("guest-T2")));
+        let again = credit_asks(&app.apply_event(moved("guest-T2")));
         assert_eq!(again.len(), 1);
         (app, again[0].clone())
     };
@@ -3817,31 +3835,67 @@ fn an_albums_credit_refused_to_a_guest_is_asked_once_more() {
 
     // Refused to the next one too: that is its answer.
     let (mut app, again) = renewed();
-    assert!(app.apply_event(refused_to(&again, "guest-T2")).is_empty(), "no third time");
+    assert!(app.apply_event(credit_refused_to(&again, "guest-T2")).is_empty(), "no third time");
     assert!(!app.album_credit_resolving() && app.connected);
 
     // The session had moved before the old token's refusal came.
     let (mut app, first) = on_an_album();
     app.apply_event(granted("T2"));
-    assert!(asks(&app.apply_event(moved("guest-T2"))).is_empty(), "it is out");
-    let again = asks(&app.apply_event(refused_to(&first, "guest-T1")));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty(), "it is out");
+    let again = credit_asks(&app.apply_event(credit_refused_to(&first, "guest-T1")));
     assert_eq!(again.len(), 1);
     names_vela(&mut app, &again[0]);
 
     // The renewal does not come: the page's marks wait for nothing.
     let (mut app, first) = on_an_album();
-    app.apply_event(refused_to(&first, "guest-T1"));
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
     ticks(&mut app);
     app.apply_event(not_granted());
     assert!(!app.album_credit_resolving());
 
     // The page was left meanwhile.
     let (mut app, first) = on_an_album();
-    app.apply_event(refused_to(&first, "guest-T1"));
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
     open_the_albums(&mut app);
     ticks(&mut app);
     app.apply_event(granted("T2"));
-    assert!(asks(&app.apply_event(moved("guest-T2"))).is_empty());
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty());
+}
+
+/// An album left and opened again while its credit was still being asked: the
+/// answer was put on the page that waited for its tracks, and those, asked for
+/// without a credit, were taken for another page's. "Loading" stood until the
+/// album was left. A renewal asks for both at once, and either may be first.
+#[test]
+fn an_album_opened_again_takes_its_tracks_before_its_credit() {
+    let on_lumen = || {
+        let mut app = reading_nas_directly();
+        open_an_album(&mut app);
+        let node = app.library_node().clone();
+        let asked = credit_asks(&lumen_lands(&mut app, &node)).remove(0);
+        (app, node, asked)
+    };
+    let open_again = |app: &mut App, node: &LibraryNode| {
+        open_the_albums(app);
+        let effects = app.open_library_node(node.clone(), true);
+        app.note_pending(&effects);
+        assert!(app.library.loading);
+    };
+    let (mut app, node, first) = on_lumen();
+    open_again(&mut app, &node);
+    app.apply_event(it_is_velas(&first));
+    let anew = credit_asks(&lumen_lands(&mut app, &node)).remove(0);
+    assert!(!app.library.loading && matches!(app.library.entries.last(), Some(Entry::Track { .. })));
+    app.apply_event(it_is_velas(&anew));
+    assert_eq!(app.album_credit_words().as_deref(), Some("Vela"));
+
+    let (mut app, node, first) = on_lumen();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    open_again(&mut app, &node);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty(), "its tracks first");
+    assert_eq!(credit_asks(&lumen_lands(&mut app, &node)).len(), 1);
 }
 
 /// Nothing will renew it. The parent offers direct access no longer: its
