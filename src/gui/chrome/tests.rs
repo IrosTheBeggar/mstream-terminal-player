@@ -3628,7 +3628,8 @@ impl PeersWalk {
         // chip the cells have none, and with a wide UI face (Linux's DejaVu
         // Sans) the points have none at rest.
         let shuffles = |acts: &[Act]| acts.contains(&Act::BarShuffle);
-        let given_way = !self.whole && shuffles(&shown) != shuffles(&oracle);
+        let in_egui = shuffles(&shown);
+        let given_way = !self.whole && in_egui != shuffles(&oracle);
         if given_way {
             for acts in [&mut shown, &mut oracle] {
                 acts.retain(|act| *act != Act::BarShuffle);
@@ -3646,8 +3647,9 @@ impl PeersWalk {
             oracle.one = says.one.clone();
         }
         if given_way {
-            let one_of_the_other = says.two.starts_with(&oracle.two) || oracle.two.starts_with(&says.two);
-            assert!(one_of_the_other, "{step}: line two, {:?} and {:?}", says.two, oracle.two);
+            // Its word is all that the one has and the other has not.
+            let (more, less) = if in_egui { (&says.two, &oracle.two) } else { (&oracle.two, &says.two) };
+            assert_eq!(more.replacen(&plain(&rust_i18n::t!("gui.shuffle_word")), "", 1), *less, "{step}: line two less Shuffle, then without");
             oracle.two = says.two.clone();
         }
         // A server that would not answer is told on one line, cut in cells.
