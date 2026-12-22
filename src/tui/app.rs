@@ -530,6 +530,8 @@ pub struct Trail {
 struct Undone {
     asked: String,
     at: String,
+    /// It has not come from there twice in a row.
+    twice: bool,
     /// The rows that were put back have been used.
     used: bool,
 }
@@ -2466,7 +2468,7 @@ pub struct App {
     /// The folder last walked back from. An error names no ask, so it may
     /// have been another's: the folder comes then, and is taken unless an
     /// action used the rows that were put back. Where it was Back that asked,
-    /// the next one goes on from there ([`App::back_from`]).
+    /// the next one starts from it ([`App::folder_above`]).
     browse_undone: Option<Undone>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
@@ -3102,12 +3104,20 @@ impl App {
         !self.at_browser_root() && (named || none_came())
     }
 
-    /// The folder that Back leads out of: the one Files is in, or the one
-    /// further out that Back last asked for from there in vain. That can be
-    /// gone for good: asked for again at every press, it led nowhere.
-    fn back_from(&self) -> &str {
+    /// The folder that Back asks for: the one above the folder Files is in.
+    /// Where Back asked from there in vain it is that one once more, for the
+    /// line may have failed and not the folder; and the one above it after
+    /// that, for it can be gone for good: asked for at every press, it let
+    /// nobody out.
+    fn folder_above(&self) -> String {
         let last = self.browse_undone.as_ref().filter(|last| last.at == self.path && !last.asked.starts_with(&last.at));
-        last.map_or(&self.path, |last| &last.asked).trim_matches('/')
+        let from = match last {
+            Some(last) if !last.twice => return last.asked.clone(),
+            Some(last) => &last.asked,
+            None => &self.path,
+        };
+        let above = from.trim_matches('/').rsplit_once('/').map(|(above, _)| above);
+        above.unwrap_or(self.browser_root()).to_string()
     }
 
     /// Whether Files' back has somewhere to go: a folder below the browse
@@ -3995,6 +4005,14 @@ impl App {
             // for, and refusing to pop left it on screen for the rest of
             // the session. Drain it instead.
             if let Some(step) = self.pane_mut().trail.pop() {
+                // A server's one library, opened from the list of them and
+                // still on its way: that list does not go by its name.
+                if self.tab == Tab::Files
+                    && let Some((left, _)) = self.browse_undo.take()
+                {
+                    self.path = left;
+                    self.opening = false;
+                }
                 let pane = self.pane_mut();
                 pane.filter.clear();
                 pane.unfiltered = None;
@@ -4046,13 +4064,7 @@ impl App {
                 if !self.files_further_out() {
                     return None;
                 }
-                let parent = match self.back_from().rsplit_once('/') {
-                    Some((head, _)) => head.to_string(),
-                    // The column behind a library is the list of them, and no
-                    // folder of the one that a new sign-in may have left.
-                    None if !self.files.trail.is_empty() => String::new(),
-                    None => self.browser_root().to_string(),
-                };
+                let parent = self.folder_above();
                 // The server's first folder may still be on its way: taken
                 // after this, it undid the press.
                 self.opening = false;
@@ -6664,7 +6676,8 @@ impl App {
     fn undo_browse(&mut self) {
         let Some((path, held)) = self.browse_undo.take() else { return };
         let asked = std::mem::replace(&mut self.path, path.clone());
-        self.browse_undone = Some(Undone { asked, at: path, used: false });
+        let twice = self.browse_undone.as_ref().is_some_and(|last| last.asked == asked && last.at == path);
+        self.browse_undone = Some(Undone { asked, at: path, twice, used: false });
         if let Some(step) = held.or_else(|| self.files.trail.pop()) {
             self.files.filter.clear();
             self.files.unfiltered = None;
@@ -6943,7 +6956,9 @@ impl App {
                     // after them, while the trail beside it still describes the
                     // way to where the user actually is — and nothing
                     // afterwards repairs that, because going back is answered
-                    // from the trail rather than by asking again.
+                    // from the trail rather than by asking again. It is there
+                    // all the same, and Back does not go past it.
+                    self.browse_undone.take_if(|last| last.asked == path);
                     return Vec::new();
                 }
                 self.opening = false;

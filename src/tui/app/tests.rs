@@ -2532,6 +2532,14 @@ fn connected_to(server: &str, id: &str, token: &str) -> Event {
     Event::Connected { server: server.into(), id: id.into(), username: None, token: Some(token.into()), ping }
 }
 
+/// Nas' answer to an account that sees `libraries` there.
+fn connected_seeing(libraries: &[&str]) -> Event {
+    let mut answer = connected_to(ATTIC, &nas(), "at");
+    let Event::Connected { ping, .. } = &mut answer else { unreachable!() };
+    ping.vpaths = libraries.iter().map(|name| name.to_string()).collect();
+    answer
+}
+
 /// The user went on to another server before the first had answered: the late
 /// answer seated the first one all the same, its folder asked for and its
 /// waits begun, under a Connect still out for the second. A tunnel that
@@ -2839,20 +2847,21 @@ fn back_climbs_out_of_a_folder_that_is_gone_with_the_one_above() {
 /// With rows to go back to, Back was undone wherever the folder above did not
 /// come, and the next press asked for that one again: where it is gone for
 /// good, or the account signed in now does not see it, none led out of there.
-/// The next goes on from the one that did not come.
+/// It is asked for once more, for the line may have failed, and the press
+/// after that goes on from there.
 #[test]
 fn back_goes_on_past_a_folder_above_that_does_not_come() {
     let mut app = federated_app();
-    app.adopt_server(nas_session(), Some("music/Old/Live".into()));
+    app.adopt_server(nas_session(), Some("music/Band/Old/Live".into()));
     app.apply_event(connected_to(ATTIC, &nas(), "at"));
     let comes = |app: &mut App, path: &str, rows: &[&str]| app.apply_event(Event::Listing(Box::new(listing(path, rows, &[]))));
-    comes(&mut app, "music/Old/Live", &["Moon"]);
+    comes(&mut app, "music/Band/Old/Live", &["Moon"]);
     let fails = |app: &mut App, above: &str| {
         assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse(above.into())]);
         app.apply_event(Event::Error("not found".into()));
-        assert_eq!((app.path.as_str(), labels(app)), ("music/Old/Live", vec!["..", "Moon"]));
+        assert_eq!((app.path.as_str(), labels(app)), ("music/Band/Old/Live", vec!["..", "Moon"]));
     };
-    for above in ["music/Old", "music", "music"] {
+    for above in ["music/Band/Old", "music/Band/Old", "music/Band", "music/Band", "music", "music", "music"] {
         fails(&mut app, above);
         app.handle_action(Action::Down);
     }
@@ -2861,63 +2870,98 @@ fn back_goes_on_past_a_folder_above_that_does_not_come() {
     app.files.state.select(Some(1));
     app.handle_action(Action::Activate);
     app.apply_event(Event::Error("not found".into()));
-    fails(&mut app, "music/Old");
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
     app.handle_action(Action::Activate);
-    comes(&mut app, "music/Old/Live/Moon", &["Deep"]);
-    assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty() && app.path == "music/Old/Live");
-    fails(&mut app, "music/Old");
-    app.handle_action(Action::Back);
-    comes(&mut app, "music", &["Air"]);
-    assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music", vec!["Air"], false));
+    comes(&mut app, "music/Band/Old/Live/Moon", &["Deep"]);
+    assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty() && app.path == "music/Band/Old/Live");
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
+    // It came after all, too late to be shown: the errors were another ask's,
+    // and it is there. Nor is it gone for the next account, which may see it.
+    app.handle_action(Action::Down);
+    comes(&mut app, "music/Band/Old", &["Live"]);
+    assert_eq!((app.path.as_str(), labels(&app)), ("music/Band/Old/Live", vec!["..", "Moon"]));
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music/Band".into())]);
+    comes(&mut app, "music/Band", &["Old"]);
+    assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music/Band", vec!["..", "Old"], true));
 }
 
-/// The list of the libraries stood under the name of a server's only one, Back
-/// from there or from one that a new sign-in does not see any more. It has a
-/// name of its own, and is behind no library that is the only one.
+/// The list of the libraries stood under the name of a server's only one: Back
+/// from there, and from any folder where the account signed in next sees that
+/// one alone. It has a name of its own, and is behind no library that is the
+/// only one. What another account was shown is not the way back.
 #[test]
 fn the_list_of_the_libraries_never_stands_under_the_name_of_one() {
     let comes = |app: &mut App, path: &str, rows: &[&str]| app.apply_event(Event::Listing(Box::new(listing(path, rows, &[]))));
-    let open = |app: &mut App, row: &str| {
+    let open = |app: &mut App, row: &str, path: &str| {
         app.files.state.select(app.files.entries.iter().position(|e| e.label() == row));
-        assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [ApiCmd::Browse(row.into())]);
+        assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [ApiCmd::Browse(path.into())]);
     };
+    let back = |app: &mut App| rooms_asked(&app.handle_action(Action::Back));
     let shown = |app: &App| (app.path.clone(), labels(app).join(" "), app.files_has_back());
-    // One library, and its list opened by a saved `/`.
+    let at_the_only_one = || ("music".to_string(), "Air".to_string(), false);
+    // One library, and its list opened by a saved `/`. Back before the
+    // library has come leads to that list again, and stays there.
     let mut app = federated_app();
     app.adopt_server(nas_session(), Some("/".into()));
     app.apply_event(connected_to(ATTIC, &nas(), "at"));
     comes(&mut app, "/", &["music"]);
-    open(&mut app, "music");
-    comes(&mut app, "music", &["Air"]);
-    assert_eq!(shown(&app), ("music".into(), "Air".into(), false));
-    assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty());
-    assert_eq!(shown(&app), ("music".into(), "Air".into(), false));
-    // Two, and the account that signs in next sees one of them.
-    for row in ["podcasts", "music"] {
-        let mut app = federated_app();
-        app.adopt_server(nas_session(), None);
-        let mut two = connected_to(ATTIC, &nas(), "at");
-        let Event::Connected { ping, .. } = &mut two else { unreachable!() };
-        ping.vpaths.push("podcasts".into());
-        app.apply_event(two);
-        comes(&mut app, "", &["music", "podcasts"]);
-        open(&mut app, row);
-        comes(&mut app, row, &["Air"]);
-        assert_eq!(shown(&app), (row.into(), ".. Air".into(), true));
-        app.apply_event(refused_to("at"));
-        app.apply_event(connected_to(ATTIC, &nas(), "at"));
-        if row == "music" {
-            comes(&mut app, row, &["Air"]);
-            assert_eq!(shown(&app), (row.into(), "Air".into(), false));
-            continue;
+    for signed_in_anew in [false, true] {
+        open(&mut app, "music", "music");
+        if signed_in_anew {
+            app.apply_event(refused_to("at"));
+            app.apply_event(connected_to(ATTIC, &nas(), "at"));
         }
-        app.apply_event(Event::Error("not found".into()));
-        assert_eq!(shown(&app), (row.into(), ".. Air".into(), true));
-        assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty());
-        assert_eq!(shown(&app), (String::new(), "music podcasts".into(), false));
-        open(&mut app, "music");
-        comes(&mut app, "music", &["Air"]);
-        assert_eq!(shown(&app), ("music".into(), "Air".into(), false));
+        assert!(back(&mut app).is_empty());
+        for _ in 0..2 {
+            assert_eq!(shown(&app), (String::new(), "music".into(), false), "signed in anew: {signed_in_anew}");
+            comes(&mut app, "music", &["Air"]);
+        }
+    }
+    open(&mut app, "music", "music");
+    comes(&mut app, "music", &["Air"]);
+    assert_eq!(shown(&app), at_the_only_one());
+    assert!(back(&mut app).is_empty());
+    assert_eq!(shown(&app), at_the_only_one());
+    // Two, and the account that signs in next sees one of them: from its top,
+    // from a folder in it, and from the other one, which it does not see.
+    for (row, inside) in [("music", false), ("music", true), ("podcasts", false)] {
+        for came in [None, Some(false), Some(true)] {
+            let mut app = federated_app();
+            app.adopt_server(nas_session(), None);
+            app.apply_event(connected_seeing(&["music", "podcasts"]));
+            comes(&mut app, "", &["music", "podcasts"]);
+            open(&mut app, row, row);
+            comes(&mut app, row, &["Air"]);
+            assert_eq!(shown(&app), (row.into(), ".. Air".into(), true));
+            if inside {
+                open(&mut app, "Air", "music/Air");
+                comes(&mut app, "music/Air", &["Moon"]);
+            }
+            app.apply_event(refused_to("at"));
+            app.apply_event(connected_seeing(&["music"]));
+            // The folder is on its way still, or it failed, or it came.
+            match came {
+                None => Vec::new(),
+                Some(true) if inside => comes(&mut app, "music/Air", &["Moon"]),
+                Some(true) if row == "music" => comes(&mut app, row, &["Air"]),
+                Some(_) => app.apply_event(Event::Error("not found".into())),
+            };
+            let at_its_top = row == "music" && !inside;
+            assert_eq!(app.files_has_back(), !at_its_top, "{row}, inside: {inside}, came: {came:?}");
+            let asked = if at_its_top { vec![] } else { vec![ApiCmd::Browse("music".into())] };
+            assert_eq!(back(&mut app), asked, "{row}, inside: {inside}, came: {came:?}");
+            comes(&mut app, "music", &["Air"]);
+            assert_eq!(shown(&app), at_the_only_one());
+            assert!(back(&mut app).is_empty());
+            assert_eq!(shown(&app), at_the_only_one());
+        }
     }
 }
 

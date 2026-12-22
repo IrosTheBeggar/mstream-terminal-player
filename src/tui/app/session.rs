@@ -1026,7 +1026,15 @@ impl App {
                 if !self.tab.available(self.capabilities) {
                     self.tab = Tab::Files;
                 }
-                self.libraries = ping.vpaths.clone();
+                // Other libraries than before: the columns on the way back are
+                // what the last account saw, and one of them is the list of
+                // its libraries. What is behind is asked for anew.
+                if self.libraries != ping.vpaths {
+                    self.libraries = ping.vpaths.clone();
+                    self.files.trail.clear();
+                    self.browse_undo = None;
+                    self.browse_undone = None;
+                }
                 // Cover filenames only mean anything to the server that
                 // minted them; a reconnect may be a different server. The
                 // order goes with the map: a name left behind in it would

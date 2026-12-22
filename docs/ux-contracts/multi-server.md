@@ -948,16 +948,20 @@ additions to drawn idioms. Revisit if discussion disagrees.
     answered. Pressed later, its rows were kept under the name of the folder
     above: until that came, with Play taking them unseen, and for good where
     it did not. They are let go of as Back goes now, and where the one above
-    does not come Back is undone, as any folder that will not open is. Where
-    the folder left had never come either there is nothing to go back to,
-    and Back stands. Either way the next press goes on past the folder that
-    did not come, which can be gone for good, and at the top it asks for the
-    top again.
+    does not come Back is undone, as any folder that will not open is. The
+    next press asks for that one again, for the line may have failed and not
+    the folder; where it has not come twice, for it can be gone for good, the
+    press after goes on past it. Where the folder left had never come either
+    there is nothing to go back to: Back stands, and the next press goes on
+    from there. At the top it asks for the top again.
   - **The list of the libraries stood under the name of one.** A server with
     one library has no way back to that list: it opened there at a saved
-    `/`, and Back out of the library put the list under the library's name.
-    So did Back out of a library that a new sign-in did not see any more,
-    where that left one. The list has no name but its own.
+    `/`, and Back out of the library, on its way still or listed, put the
+    list under the library's name. So did Back, from any folder, where the
+    account that signed in next saw one library alone. The list has no name
+    but its own. And where a sign-in sees other libraries than the last one
+    did, none of the folders walked through before is kept as the way back:
+    each is asked for anew.
   - **A folder that came late was thrown away.** An error does not say what
     failed. Any other request's put the way into a folder back, and that
     folder's rows, there a moment after, were let go by: they are shown now,
