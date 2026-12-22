@@ -287,6 +287,9 @@ pub struct Surface<A> {
     pub pointer: Option<Position>,
     /// The tip target the pointer is resting on, and since when.
     dwell: Option<(Rect, String, Instant)>,
+    /// The frame last drawn showed a ripe tooltip of a target it no longer
+    /// has ([`Surface::dwell_tick`]): the next one takes it down.
+    tip_gone: bool,
     bars: Vec<BarReg<A>>,
     /// An active thumb drag: index into this frame's `bars`.
     drag: Option<usize>,
@@ -395,6 +398,7 @@ impl<A> Default for Surface<A> {
             tips: Vec::new(),
             pointer: None,
             dwell: None,
+            tip_gone: false,
             bars: Vec::new(),
             drag: None,
             regions: Vec::new(),
@@ -433,6 +437,7 @@ impl<A: Clone> Surface<A> {
         self.banded.clear();
         self.clear_registries();
         self.cleared = 0;
+        self.tip_gone = false;
         self.drawn_at = Some(Instant::now());
     }
 
@@ -493,14 +498,14 @@ impl<A: Clone> Surface<A> {
 
     /// Whether the last frame is out of date on time alone, with nothing
     /// having happened: the caret it drew has blinked since, a tooltip has
-    /// ripened since, or an overlay came or went in it — the frame after
-    /// one repaints the pictures beneath it (see `overlays`). A loop that
-    /// skips unchanged frames draws when this says so (performance audit
-    /// #102); anything else that changes a frame is an input, an answer or
-    /// a timer of the loop's own.
+    /// ripened since or lost its target in it, or an overlay came or went
+    /// in it — the frame after one repaints the pictures beneath it (see
+    /// `overlays`). A loop that skips unchanged frames draws when this says
+    /// so (performance audit #102); anything else that changes a frame is
+    /// an input, an answer or a timer of the loop's own.
     pub fn stale(&self) -> bool {
         let Some(drawn) = self.drawn_at else { return true };
-        if self.overlays != self.covered {
+        if self.tip_gone || self.overlays != self.covered {
             return true;
         }
         let now = Instant::now();
@@ -951,6 +956,7 @@ impl<A: Clone> Surface<A> {
     /// moment the pointer leaves. Call once per event-loop pass, after
     /// the frame was drawn.
     pub fn dwell_tick(&mut self) {
+        let shown = self.ripe_tooltip().map(|(rect, _)| rect);
         let tip = self
             .pointer
             .and_then(|p| self.tips.iter().find(|(rect, _)| rect.contains(p)).cloned());
@@ -961,12 +967,16 @@ impl<A: Clone> Surface<A> {
             (Some((rect, text)), _) => Some((rect, text, Instant::now())),
             (None, _) => None,
         };
+        self.tip_gone = shown.is_some_and(|was| self.dwell.as_ref().is_none_or(|(rect, _, _)| *rect != was));
     }
 
-    /// The tooltip to draw this frame, if the dwell has matured.
+    /// The tooltip to draw this frame, if the dwell has matured and the
+    /// pointer still rests on its target: the dwell is advanced after the
+    /// frame, so the frame a move draws would show the tip it just left.
     pub fn ripe_tooltip(&self) -> Option<(Rect, &str)> {
         let (rect, text, since) = self.dwell.as_ref()?;
-        (since.elapsed() >= TIP_DELAY).then_some((*rect, text.as_str()))
+        let resting = self.pointer.is_some_and(|p| rect.contains(p));
+        (resting && since.elapsed() >= TIP_DELAY).then_some((*rect, text.as_str()))
     }
 
     /// Typing dismisses a tooltip (the dwell re-arms if the pointer just
@@ -2612,6 +2622,62 @@ mod tests {
         assert!(s.stale(), "it just left: the pictures beneath come back next frame");
         s.begin_frame();
         assert!(!s.stale());
+    }
+
+    /// A tooltip "hides the instant the pointer leaves" (ui-kit.md,
+    /// Tooltip). The dwell is advanced after the frame, so the frame a move
+    /// draws holds back the tip the pointer just left; and where the page
+    /// turned under a pointer at rest, the frame that showed a tip of
+    /// something it no longer has is out of date at once. A loop that skips
+    /// unchanged frames left either one standing for up to a second.
+    #[test]
+    fn a_tooltip_goes_with_the_pointer_and_with_its_target() {
+        let tip = Rect { x: 1, y: 1, width: 4, height: 1 };
+        let ripe = || {
+            let mut s: Surface<i32> = Surface::new();
+            s.begin_frame();
+            s.tip(tip, "a tip");
+            s.pointer = Some(Position { x: 2, y: 1 });
+            s.dwell_tick();
+            s.dwell_backdate(TIP_DELAY);
+            s.begin_frame();
+            s.tip(tip, "a tip");
+            assert!(s.ripe_tooltip().is_some(), "ripe, and drawn");
+            s.dwell_tick();
+            assert!(!s.stale(), "it stands as long as the pointer does");
+            s
+        };
+        // Moved within the target: it stays.
+        let mut s = ripe();
+        s.motion(Position { x: 4, y: 1 });
+        assert!(s.ripe_tooltip().is_some());
+        // Moved off it: the frame that move draws is without it, and owes
+        // no other.
+        s.motion(Position { x: 5, y: 1 });
+        s.begin_frame();
+        s.tip(tip, "a tip");
+        assert!(s.ripe_tooltip().is_none(), "the pointer has left");
+        s.dwell_tick();
+        assert!(!s.stale(), "nothing to take down");
+        // Moved onto another target: the new one's dwell starts over.
+        let mut s = ripe();
+        let other = Rect { x: 9, y: 1, width: 4, height: 1 };
+        s.motion(Position { x: 10, y: 1 });
+        s.begin_frame();
+        s.tip(tip, "a tip");
+        s.tip(other, "another");
+        assert!(s.ripe_tooltip().is_none());
+        s.dwell_tick();
+        assert!(s.ripe_tooltip().is_none() && !s.stale());
+        // The target gone from under a pointer that never moved.
+        let mut s = ripe();
+        s.begin_frame();
+        s.dwell_tick();
+        assert!(s.ripe_tooltip().is_none());
+        assert!(s.stale(), "that frame may have shown it: the next takes it down");
+        s.begin_frame();
+        s.dwell_tick();
+        assert!(!s.stale(), "once");
     }
 
     #[test]
