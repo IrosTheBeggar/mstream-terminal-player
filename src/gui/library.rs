@@ -11,6 +11,8 @@
 //! here, in cells. What both faces read (the count, the strips, the window on
 //! the list, the empty words) is told once, in functions of its own.
 
+use std::collections::HashMap;
+
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -43,6 +45,10 @@ pub(crate) mod egui_view;
 pub(crate) struct LibraryUi {
     pub view: ListView,
     pub wall: WallState,
+    /// The kind of genre chosen on each connected server, by its identity
+    /// (`Session.server_id`), until the player quits: what a guest chooses
+    /// there is no setting of the user's own.
+    peer_kinds: HashMap<String, GenreSource>,
 }
 
 impl LibraryUi {
@@ -78,7 +84,7 @@ pub(crate) fn open(gui: &mut Gui, root: LibraryNode) {
     // Fresh, and with the cursor stowed (the kit's list-cursor law).
     gui.library.view.stow();
     gui.library.wall = WallState::default();
-    // The Genres room opens on the kind it was left on (clause 26), the
+    // The Genres room opens on the kind it was left on there (clause 26), the
     // Artists, Recent and Rated rooms under their mood filters where the
     // server offers them (clause 30) — and a song list in its Sort's order.
     let root = match root {
@@ -98,9 +104,13 @@ pub(crate) fn open(gui: &mut Gui, root: LibraryNode) {
     gui.pend(effects);
 }
 
-/// The kind `[gui] genre_source` keeps — tags when it keeps none.
+/// The kind the Genres room opens on: on a connected server the one chosen
+/// there since the start, where one was; else the one `[gui] genre_source`
+/// keeps, tags when it keeps none.
 fn remembered_source(gui: &Gui) -> GenreSource {
-    GenreSource::from_name(gui.config.gui.genre_source.as_deref())
+    let session = &gui.app.session;
+    let there = session.peer.as_ref().and_then(|_| gui.library.peer_kinds.get(&session.server_id).copied());
+    there.unwrap_or_else(|| GenreSource::from_name(gui.config.gui.genre_source.as_deref()))
 }
 
 /// The kind the Genres switch lights, when the switch is offered: the
@@ -613,10 +623,13 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
 }
 
 /// A kind chosen on the Genres switch (clause 27): kept in `[gui]
-/// genre_source`, and the list asked again in place — the kind already on
-/// screen asks nothing.
+/// genre_source` — on a connected server, for that server alone and only in
+/// memory — and the list asked again in place. The kind already on screen
+/// asks nothing.
 fn switch_source(gui: &mut Gui, source: GenreSource) {
-    if gui.config.gui.genre_source.as_deref() != Some(source.as_str()) {
+    if gui.app.session.peer.is_some() {
+        gui.library.peer_kinds.insert(gui.app.session.server_id.clone(), source);
+    } else if gui.config.gui.genre_source.as_deref() != Some(source.as_str()) {
         gui.config.gui.genre_source = Some(source.as_str().to_string());
         gui.save_now();
     }
@@ -716,10 +729,10 @@ mod tests {
         RowVerb, render,
     };
     use crate::api::types::{
-        Album, Genre, GenreList, GenreSource, GenreSources, MoodFilter, MoodLevel, MoodScale, MoodSong, MoodSort, Track,
+        Album, Genre, GenreList, GenreSource, GenreSources, MoodFilter, MoodLevel, MoodScale, MoodSong, MoodSort, Ping, Track,
     };
     use crate::config::Config;
-    use crate::tui::app::{App, Effect, Tab};
+    use crate::tui::app::{App, Effect, Session, Tab};
     use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
     /// English words under assertion: the locale lock, and English pinned —
@@ -1279,6 +1292,57 @@ mod tests {
         gui.act(Act::Nav(GENRES_NAV));
         assert_eq!(gui.app.library_stack.here(), &LibraryNode::Genres(GenreSource::Model));
         assert!(!asked(&gui, &LibraryNode::Genres(GenreSource::Model)), "seated from the session's copy");
+    }
+
+    /// The session moves to the peer `peer` of the server, or back to the
+    /// server itself, and the room up asks it, as a switch does.
+    fn moved(gui: &mut Gui, peer: Option<i64>) {
+        const HOST: &str = "http://host:3000";
+        let id = peer.map_or(HOST.to_string(), |row| crate::config::peer_identity(HOST, row));
+        let session = Session {
+            server: HOST.into(),
+            server_id: id.clone(),
+            token: Some("tok".into()),
+            peer: peer.map(|row| (HOST.to_string(), row)),
+            ..Default::default()
+        };
+        let effects = gui.app.adopt_server(session, None);
+        gui.pend(effects);
+        let effects = gui.app.apply_event(Event::Connected { server: HOST.into(), id, username: None, token: None, ping: Box::new(Ping::default()) });
+        gui.pend(effects);
+        assert!(gui.app.connected, "the server answered");
+        gui.reopen_room();
+    }
+
+    /// The kind chosen on a connected server's Genres switch is that server's
+    /// for as long as the player runs: nothing is written to the settings,
+    /// your own server opens on its own kind after it, another peer on yours
+    /// too, and the peer itself on its own again. The switch lights by the
+    /// same, in both faces. Guards a press on a friend's server that changed
+    /// the kind your own opens on, for good.
+    #[test]
+    fn a_kind_chosen_on_a_peer_stays_that_peers_and_out_of_the_settings() {
+        let _en = english();
+        let up = |gui: &Gui| gui.app.library_stack.here().clone();
+        let mut gui = genres_gui();
+        gui.act(Act::GenreSource(GenreSource::Both));
+        assert_eq!(gui.config.gui.genre_source.as_deref(), Some("both"), "your own, kept in the settings");
+
+        moved(&mut gui, Some(3));
+        assert_eq!(up(&gui), LibraryNode::Genres(GenreSource::Both), "a peer nothing was chosen on opens on yours");
+        land(&mut gui, LibraryNode::Genres(GenreSource::Both), genre_list(GenreSource::Both, &[("ambient", 4)]));
+        gui.act(Act::GenreSource(GenreSource::Model));
+        assert_eq!(up(&gui), LibraryNode::Genres(GenreSource::Model), "asked again in place");
+        assert_eq!(super::switch_on(&gui), Some(GenreSource::Model), "and lit");
+        assert_eq!(gui.config.gui.genre_source.as_deref(), Some("both"), "the settings as they were");
+
+        moved(&mut gui, None);
+        assert_eq!(up(&gui), LibraryNode::Genres(GenreSource::Both), "your own on its own kind");
+        moved(&mut gui, Some(4));
+        assert_eq!(up(&gui), LibraryNode::Genres(GenreSource::Both), "nor is it another peer's");
+        moved(&mut gui, Some(3));
+        assert_eq!(up(&gui), LibraryNode::Genres(GenreSource::Model), "the peer's is still up");
+        assert_eq!(gui.config.gui.genre_source.as_deref(), Some("both"));
     }
 
     #[test]
