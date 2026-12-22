@@ -269,7 +269,7 @@ fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name: &str) {
     let rows: Vec<(usize, &Entry)> =
         entries.iter().enumerate().skip(first).take(visible).collect();
     let len = entries.len();
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
+    let playing = gui.app.playing_here();
     super::draw_pane_rows(
         frame,
         &mut gui.ui,
@@ -592,7 +592,7 @@ mod tests {
     use super::*;
     use crate::api::types::{PlaylistSummary, Track, TrackMetadata};
     use crate::config::Config;
-    use crate::tui::app::{App, Effect};
+    use crate::tui::app::{App, Effect, Origin, Queued};
     use crate::tui::app::Tab;
     use crate::tui::worker::{Event, LibraryData};
     use ratatui::Terminal;
@@ -893,6 +893,40 @@ mod tests {
         assert!(text.contains("▸ play"), "tracks make the verbs real:\n{text}");
         super::super::handle_key(&mut gui, KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
         assert_eq!(gui.app.queue.items.len(), 2, "A queues the playlist");
+    }
+
+    /// A playlist's song leads with the triangle while it plays from this
+    /// server, and not while another server's song of that path plays, which
+    /// is another recording. Guards a list that marks a song nobody hears.
+    #[test]
+    fn a_playlists_song_is_marked_by_this_servers_own_alone() {
+        let _en = english();
+        let mut gui = pl_gui(&["Morning"]);
+        gui.app.session.server = "http://home:3000".into();
+        gui.act(Act::PlRow(1));
+        let title = Some("First Light".to_string());
+        let song = Track { filepath: "lib/one.mp3".into(), metadata: TrackMetadata { title, ..TrackMetadata::default() } };
+        let effects = gui.app.apply_event(Event::Library {
+            generation: gui.app.session_gen(),
+            node: LibraryNode::Playlist("Morning".into()),
+            dest: Tab::Library,
+            data: LibraryData::Tracks(vec![song.clone()]),
+        });
+        gui.pend(effects);
+        // The bar and the queue name what plays by its file, the list alone
+        // by its title.
+        let track = Track { metadata: TrackMetadata::default(), ..song };
+        for (server, marked) in [("http://home:3000", true), ("http://office:3000", false)] {
+            let origin = Origin { server: server.into(), peer: None };
+            gui.app.queue.replace(vec![Queued { origin, dj: None, track: track.clone() }]);
+            gui.app.queue.current = Some(0);
+            gui.app.now_playing = Some(track.clone());
+            let rows = draw(&mut gui);
+            let row = rows.iter().find(|row| row.contains("First Light")).expect("its row");
+            // The room's columns: the nav's own triangle may be on this line.
+            let row: String = row.chars().skip(17).collect();
+            assert_eq!(row.contains(crate::gui::forward_glyph()), marked, "while {server}'s plays: {row:?}");
+        }
     }
 
     #[test]

@@ -457,7 +457,9 @@ to every room and the list about to play stay where they are.
       come within 16 points of the filter, shuffle goes, then queue all;
       play stays.
 15. **The rows.** 20 points tall from the room's left. A lead slot of 20
-    points: the playing track's triangle in the ok green; else, on a
+    points: the playing track's triangle in the ok green, where it plays
+    from the server browsed *(2026-12-22)*: another server's song of the
+    same path is another recording, and marks no row here; else, on a
     connected server, the mark of the row's copy where it has one
     *(2026-12-22)*; else a folder's outline, dim; else nothing. The name
     24 points in, 13 points: `..` dim at rest, the others in the text
@@ -2455,7 +2457,8 @@ the other contracts are the chrome plan's.
     - the playing triangle is told by the path alone, in both faces and in
       every room but Discover, which asks for the server too: a connected
       server's song with the path of the one that plays from another server
-      leads with the triangle, in place of its copy's mark.
+      leads with the triangle, in place of its copy's mark *(until later
+      the same day: this log's entry on the playing song)*.
   - **What a guest's lapsed ticket does to a folder that lists**, in both
     faces, is multi-server.md clause 27's, and its log's of the same day.
 - **2026-12-22 — A title in any script, on every page and in the cells'
@@ -2547,3 +2550,13 @@ the other contracts are the chrome plan's.
   one for its box; the first is gone, the second stands. A room the new
   server has not gives way to Files by the nav's own rule, so Sonic path
   does too, which stayed up with no row of its own.
+- **2026-12-22 — The playing song knows its server** (clause 15;
+  discovery-page.md clause 55). The triangle, the green and the semibold
+  went by the song's path alone, in Files, the lists, the albums' pages and
+  Search, in both faces, and in the playlists, which are the cells'. With
+  two servers that have a song under one path, a row was marked for a song
+  that nobody heard, and on a connected server its copy's mark gave way for
+  it. The queue's row that plays says which server the song is from. Where
+  the queue has no such row, the path alone still tells. Discover told a
+  connected server's songs from your own already, and now another saved
+  server's too.

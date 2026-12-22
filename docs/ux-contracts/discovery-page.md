@@ -619,7 +619,10 @@ answer and the visit (the session generation, clause 31).
     TRACK · ARTIST · LENGTH and the Connected servers table TRACK · ARTIST
     · LENGTH. Widths are cells (`kit::width`; a CJK title is two cells a
     glyph).
-55. **The playing track's row is marked** as in every room. On a
+55. **The playing track's row is marked** as in every room, where the
+    track plays from that row's own server: a library row by this server's
+    song alone, a connected server's row by that server's (another saved
+    server's song of the path marks neither, since 2026-12-22). On a
     connected server's row the same two-cell LEAD also carries its copy's
     mark (clause 113, 2026-10-19); the playing `▸` wins the cell.
 56. **A row names its seed**: a Library or Connected servers row whose

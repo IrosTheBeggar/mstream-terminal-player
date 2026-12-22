@@ -3984,6 +3984,78 @@ fn peers_listing(gui: &mut Gui, path: &str, dirs: &[&str], songs: &[Track]) {
     heard(gui, News::Listing(Box::new(DirListing { path: format!("/{path}/"), directories, files: songs.iter().map(file).collect() })));
 }
 
+/// A song that plays from another server leads no row of the server browsed
+/// that has its path, in Files, a list, an album and Search, and in Files on a
+/// connected server, whose parent is another server too, and so is a second one
+/// of the same parent: in egui and in cells. The connected server's row says
+/// there how its copy stands. The browsed server's own song of the path leads
+/// with the triangle, and so does one that no row of the queue tells the server
+/// of. Guards the triangle and the green on a song that nobody hears, and a
+/// peer's mark of a copy given up for them.
+#[test]
+fn a_song_of_another_server_marks_no_row_of_its_path() {
+    use crate::tui::app::{Origin, Queued};
+    let _en = crate::setup::tests::in_locale("en");
+    let files = |mut gui: Gui| {
+        let rows = keeping::tapes(None).iter().map(keeping::file_row).collect::<Vec<_>>();
+        keeping::files_at(&mut gui, "peerlib/Boukmanflow/Borrowed Tapes", std::iter::once(Entry::Parent).chain(rows).collect());
+        gui
+    };
+    let recent = || {
+        let mut gui = keeping::own_gui();
+        gui.act(Act::Nav(RECENT_NAV));
+        land(&mut gui, LibraryData::Tracks(keeping::tapes(None)));
+        gui
+    };
+    let album = || {
+        let mut gui = keeping::own_gui();
+        let credit = AlbumCredit::Known("Boukmanflow".into());
+        keeping::album_page(&mut gui, keeping::tapes_node(credit), keeping::tapes(Some("Boukmanflow")));
+        gui
+    };
+    let search = || {
+        let mut gui = searches::landed([1, 1, 3, 2, 0]);
+        searches::open(&mut gui, 2);
+        gui
+    };
+    let tape = keeping::tapes(None)[0].filepath.clone();
+    let rooms: [(&str, &str, &dyn Fn() -> Gui); 5] = [
+        ("Files", &tape, &|| files(keeping::own_gui())),
+        ("a peer's Files", &tape, &|| files(keeping::peer_gui())),
+        ("Recent", &tape, &recent),
+        ("an album", &tape, &album),
+        ("Search", "music/Vela/Song 00.mp3", &search),
+    ];
+    for (room, path, up) in rooms {
+        for (face, faces) in [("egui", FRAME), ("cells", CELLS_ROOM)] {
+            let mut player = Player::of(up(), faces, Stage::new());
+            player.point(player.off());
+            while !keeping::land_lookups(&mut player.gui, &marked_jobs(None)).is_empty() {
+                player.point(player.off());
+            }
+            let here = player.gui.app.origin();
+            let other = |peer: Option<i64>| Origin { server: here.server.clone(), peer };
+            let next_door = if here.peer.is_some() { other(None) } else { other(Some(2)) };
+            let office = Origin { server: "http://office:3000".into(), ..here.clone() };
+            for (origin, marked) in [(None, 1), (Some(here.clone()), 1), (Some(next_door), 0), (Some(other(Some(99))), 0), (Some(office), 0)] {
+                let what = format!("{room}, in {face}, while {path} plays from {origin:?}");
+                let track = Track { filepath: path.into(), metadata: Default::default() };
+                let queue = &mut player.gui.app.queue;
+                queue.clear();
+                if let Some(origin) = origin {
+                    queue.push(Queued { origin, dj: None, track: track.clone() });
+                    queue.current = Some(0);
+                }
+                player.gui.app.now_playing = Some(track);
+                let leads = player.row_leads();
+                let count = |glyph: &str| leads.iter().filter(|lead| *lead == glyph).count();
+                assert_eq!(count("\u{25b8}"), marked, "{what}: {leads:?}");
+                assert_eq!(count("\u{2713}"), usize::from(here.peer.is_some() && marked == 0), "{what}, its copy kept: {leads:?}");
+            }
+        }
+    }
+}
+
 /// Every state a peer's Files has, walked by the same keys, presses and
 /// answers in two players side by side, egui's Files and the cells': the top
 /// of a peer with two libraries, a library's top, a folder with Keep a copy's

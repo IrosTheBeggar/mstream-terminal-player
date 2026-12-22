@@ -1373,11 +1373,14 @@ fn sounds_like(app: &App, hash: Option<&str>) -> Option<String> {
 fn cells(app: &App, line: Line) -> Option<Cells> {
     let taste = &app.taste;
     // The playing track by its path AND its source (clause 55): a connected
-    // server's "Music/x.mp3" is not the library's song of that path. The
-    // queue's current row says which peer, if any, it streams from.
-    let playing_peer = app.queue.current.and_then(|i| app.queue.items.get(i)).map(|q| q.origin.peer);
+    // server's "Music/x.mp3" is not the library's song of that path, nor is
+    // another server's own. The queue's current row says which server, and
+    // which peer of it if any, it streams from.
+    let from = app.queue.current.and_then(|i| app.queue.items.get(i)).map(|q| &q.origin);
+    let server = app.origin().server;
     let playing = |path: &str, peer: Option<i64>| {
-        app.now_playing.as_ref().is_some_and(|t| t.filepath == path) && playing_peer.is_none_or(|p| p == peer)
+        app.now_playing.as_ref().is_some_and(|t| t.filepath == path)
+            && from.is_none_or(|from| from.peer == peer && crate::config::same_server(&from.server, &server))
     };
     let time = |seconds: Option<f64>| seconds.filter(|s| *s > 0.0).map(super::bar::fmt_time);
     let or_dash = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(dash()).to_string();
@@ -2745,10 +2748,10 @@ mod tests {
     use super::super::{Act, DISCOVER_NAV, FILES_NAV, Gui, List, RowVerb, Screen, render};
     use super::taste_bar::BarAct;
     use super::{DiscAct, Line, Wants, age_words, columns, layout, lines};
-    use crate::api::types::{Capabilities, TasteResponse};
+    use crate::api::types::{Capabilities, TasteResponse, Track};
     use crate::config::Config;
     use crate::kit::theme::th;
-    use crate::tui::app::{App, Effect, TasteLatch, TasteTab};
+    use crate::tui::app::{App, Effect, Origin, Queued, TasteLatch, TasteTab};
     use crate::tui::worker::{ApiCmd, Event, TasteFailure, TastePart};
 
     const HOST: &str = "http://host:3000";
@@ -5463,6 +5466,40 @@ mod tests {
         assert_eq!(library[..2], [Line::Album(0), Line::Song(0)]);
         let servers = lines(&app, TasteTab::Servers);
         assert_eq!(servers, vec![Line::Peer { group: 0, row: 0 }, Line::Peer { group: 0, row: 1 }], "no unreachable, no mismatched");
+    }
+
+    /// The song that plays marks a row of the server it plays from: the
+    /// library's own, or a connected server's. The same path on another
+    /// server is another recording, and marks neither. With no row in the
+    /// queue to say where it plays from, the path alone tells. Guards the
+    /// triangle on a song of the browsed server while another saved server's
+    /// plays, which the peer alone did not tell apart.
+    #[test]
+    fn a_row_is_marked_by_a_song_of_its_own_server_alone() {
+        let mut gui = answered_gui();
+        let mine = gui.app.taste.library.data.as_ref().expect("the library's part").tracks[0].filepath.clone();
+        let sams = gui.app.taste.peer_row(0, 0).and_then(|(_, lead)| lead.filepath.clone()).expect("a file");
+        let from = |server: &str, peer: Option<i64>| Some(Origin { server: server.into(), peer });
+        let office = "http://office:3000";
+        for (line, path, origin, marked) in [
+            (Line::Song(0), &mine, None, true),
+            (Line::Song(0), &mine, from(HOST, None), true),
+            (Line::Song(0), &mine, from(HOST, Some(7)), false),
+            (Line::Song(0), &mine, from(office, None), false),
+            (Line::Peer { group: 0, row: 0 }, &sams, from(HOST, Some(7)), true),
+            (Line::Peer { group: 0, row: 0 }, &sams, from(HOST, None), false),
+            (Line::Peer { group: 0, row: 0 }, &sams, from(office, Some(7)), false),
+        ] {
+            let what = format!("{line:?} while {path} plays from {origin:?}");
+            let track = Track { filepath: path.clone(), metadata: Default::default() };
+            gui.app.queue.clear();
+            if let Some(origin) = origin {
+                gui.app.queue.push(Queued { origin, dj: None, track: track.clone() });
+                gui.app.queue.current = Some(0);
+            }
+            gui.app.now_playing = Some(track);
+            assert_eq!(super::cells(&gui.app, line).expect("the row").playing, marked, "{what}");
+        }
     }
 
     /// The cell a glyph stands in, by the buffer (a wide glyph's second

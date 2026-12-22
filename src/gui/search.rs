@@ -597,7 +597,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
                 visible,
                 cursor: cursor.and_then(|at| rows.iter().position(|row| *row == at)),
                 places: Places::At(rows),
-                playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+                playing: gui.app.playing_here(),
                 verbs: gui.app.capture.is_none(),
                 words: Some(row_words(&gui.app, &on_view)),
                 marks: keep_doors::row_marks(&gui.app, &on_view, false),
@@ -856,7 +856,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let rows: Vec<(usize, &Entry)> =
         visible_rows[first..first + visible].iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
     let marks = keep_doors::row_marks(&gui.app, &rows, false);
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
+    let playing = gui.app.playing_here();
     let words = row_words(&gui.app, &rows);
     draw_worded_rows(
         frame,

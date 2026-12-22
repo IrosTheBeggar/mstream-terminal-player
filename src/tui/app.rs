@@ -3764,6 +3764,15 @@ impl App {
             .is_some_and(|item| !self.is_session_origin(&item.origin))
     }
 
+    /// The path of what is playing, where the rows of the server browsed may
+    /// wear it. None while the playing row is another server's: a song of
+    /// that path here is another recording. With no row current the queue
+    /// cannot say whose it is, and the path alone tells.
+    pub(crate) fn playing_here(&self) -> Option<&str> {
+        let track = self.now_playing.as_ref()?;
+        (!self.playing_elsewhere()).then_some(track.filepath.as_str())
+    }
+
     /// The neighbour under the cursor, when that panel is what is up.
     fn now_discover_selected(&self) -> Option<Track> {
         if !self.on_now_discover() {

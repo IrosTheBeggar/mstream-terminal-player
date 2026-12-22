@@ -237,7 +237,7 @@ pub(crate) struct Rows<'a> {
     pub visible: usize,
     /// The keyboard's cursor, only while it holds it (`ListView::shown`).
     pub cursor: Option<usize>,
-    /// The playing track's file.
+    /// The playing track's file, where it plays from this server.
     pub playing: Option<&'a str>,
     /// No pick is armed: a track under the pointer offers its verbs.
     pub verbs: bool,

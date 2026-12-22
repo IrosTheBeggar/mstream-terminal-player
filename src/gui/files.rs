@@ -67,7 +67,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let len = entries.len();
     let rows: Vec<(usize, &Entry)> =
         entries.iter().enumerate().skip(first).take(visible).collect();
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
+    let playing = gui.app.playing_here();
     // A connected server's folder rows wear their folder copies, its file
     // rows their songs' (keep-a-copy spec §5.4; the user's 2026-10-27 call).
     let marks = keep_doors::row_marks(&gui.app, &rows, true);
@@ -195,7 +195,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             first,
             visible,
             cursor: gui.files_view.shown(files.state.selected()),
-            playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+            playing: gui.app.playing_here(),
             verbs: gui.app.capture.is_none(),
             words: None,
             marks: if gui.app.session.peer.is_some() {
