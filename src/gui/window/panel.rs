@@ -1882,6 +1882,20 @@ mod tests {
         assert!(named(vec![(face, 0)]).is_empty(), "the language's own, opened already");
     }
 
+    /// The language's own face is looked for in every file the cells look
+    /// for its script's in. Fedora keeps Noto's in a folder that only the
+    /// cells knew: the visualizer's controls, which ask no other face, spoke
+    /// English there to a Japanese or Chinese player whose system had one.
+    #[test]
+    fn the_languages_own_face_is_looked_for_wherever_the_cells_look() {
+        for (script, list) in super::super::script_faces().into_iter().filter(|(script, _)| *script != "ko") {
+            let own = crate::viz_window::overlay::cjk_faces(script);
+            for (path, family) in list {
+                assert!(own.iter().any(|(known, _)| *known == path), "{script}: {family} in {}", path.display());
+            }
+        }
+    }
+
     /// Whether two faces borrow one copy of the same bytes.
     fn one_copy(a: &FontData, b: &FontData) -> bool {
         let (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Borrowed(b)) = (&a.font, &b.font) else { return false };

@@ -219,6 +219,7 @@ pub(crate) fn cjk_faces(lang: &str) -> Vec<(PathBuf, u32)> {
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
         ];
         let fallback = [
             ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0),
