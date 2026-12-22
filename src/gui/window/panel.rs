@@ -377,8 +377,8 @@ impl Panel {
         live.window = Some(window);
         let lang = rust_i18n::locale().to_string();
         let _ = std::thread::Builder::new().name("window-faces".into()).spawn(move || {
-            // The chrome's, which hold every face of the page's.
-            let _ = definitions(&lang, true);
+            // Both layers' are the same.
+            let _ = definitions(&lang);
         });
     }
 
@@ -598,7 +598,7 @@ impl Panel {
         let mut live = self.lock();
         let Live { page, chrome, window, screen, claims: kept, grid_held, cursor, left, areas, .. } = &mut *live;
         if !chrome.fonts_set {
-            fonts_for_titles(&chrome.ctx);
+            fonts(&chrome.ctx);
             chrome.fonts_set = true;
         }
         let (Some(state), Some(window)) = (chrome.state.as_mut(), window.clone()) else { return None };
@@ -1176,56 +1176,57 @@ impl Painter {
     }
 }
 
-/// The panel's faces: the system's UI face where it has one — Segoe UI on
-/// Windows, San Francisco on a Mac, DejaVu or Noto elsewhere — so a page
-/// reads as the platform's, with egui's own Ubuntu Light and Hack behind
-/// it, and the system's CJK face for Japanese and Chinese (as the
-/// visualizer's controls borrow it), behind the monospace too, where the
-/// server's log sets file names in any script. [`STRONG`] is the semibold
-/// face, or the regular where there is none, and the CJK face's bold where
-/// the system keeps one ([`heavier`]). Each borrowed face is checked
-/// the way egui will read it, since egui panics on one it cannot parse. A
-/// page's tests lay it out with the same.
+/// The faces of both layers, the page's and the chrome's: the system's UI
+/// face where it has one — Segoe UI on Windows, San Francisco on a Mac,
+/// DejaVu or Noto elsewhere — so they read as the platform's, with egui's
+/// own Ubuntu Light and Hack behind it, and the system's CJK face for
+/// Japanese and Chinese (as the visualizer's controls borrow it). Behind
+/// those, in every language, symbols, kana, hanzi and hangul: the cells'
+/// two symbol faces, then one face for each other script in the cells'
+/// order (`script_fallbacks`), found by family in the cells' own lists and
+/// mapped, not read. A title, an artist's name or a file's is in whatever
+/// script it was written in, not the one the player speaks, and has the
+/// symbols it was written with (☯, ★). They stand behind the monospace too,
+/// where the server's log sets file names in any script. [`STRONG`] is the
+/// semibold face, or the regular where there is none, and each CJK face's
+/// bold where the system keeps one ([`heavier`]). Each borrowed face is
+/// checked the way egui will read it, since egui panics on one it cannot
+/// parse. The tests of both layers lay them out with the same.
 pub(crate) fn fonts(ctx: &egui::Context) {
-    install_fonts(ctx, &rust_i18n::locale(), false);
+    install_fonts(ctx, &rust_i18n::locale());
 }
 
-/// The chrome's faces: [`fonts`]' and, behind them, symbols, kana, hanzi and
-/// hangul in every language: the language's own script as [`fonts`] sets it
-/// (Japanese's and Chinese's), the cells' two symbol faces, then one face
-/// for each other script in the cells' order (`script_fallbacks`), found by
-/// family in the cells' own lists and mapped, not read. The bar's card and
-/// the Library's frame set titles in whatever script they were tagged in,
-/// not the one the player speaks, and with the symbols they were tagged
-/// with (☯, ★). The chrome's tests lay it out with the same.
+/// [`fonts`], by the name the chrome's tests know them by: the titles were
+/// the chrome's alone once, and so were the other scripts' faces.
+#[cfg(test)]
 pub(crate) fn fonts_for_titles(ctx: &egui::Context) {
-    install_fonts(ctx, &rust_i18n::locale(), true);
+    fonts(ctx);
 }
 
-/// [`fonts`] with a CJK face behind the others whatever the language: for
-/// a page that names languages in their own scripts and may switch to one
-/// of them while it is up (the setup wizard's chip and list name 日本語 and
-/// 中文 in every language, as the window's cells do with their own
+/// [`fonts`] with a CJK face for the language's own whatever the language:
+/// for a page that names languages in their own scripts and may switch to
+/// one of them while it is up (the setup wizard's chip and list name 日本語
+/// and 中文 in every language, as the window's cells do with their own
 /// fallbacks). The Chinese face in Chinese, else the Japanese one, whose
-/// Han draws Chinese's name too.
+/// Han draws Chinese's name too. The other scripts' stand behind it as
+/// everywhere, since a folder is named in any.
 pub(crate) fn fonts_every_script(ctx: &egui::Context) {
     let lang = if &*rust_i18n::locale() == "zh" { "zh" } else { "ja" };
-    install_fonts(ctx, lang, false);
+    install_fonts(ctx, lang);
 }
 
-/// The faces [`fonts`] describes, with the CJK one for `lang` where it has
-/// one; with the symbols' and the other scripts' behind it for the `titles`
-/// ([`fonts_for_titles`]).
-fn install_fonts(ctx: &egui::Context, lang: &str, titles: bool) {
-    ctx.set_fonts(definitions(lang, titles));
+/// The faces [`fonts`] describes, with the CJK one for `lang` as the
+/// language's own where it has one.
+fn install_fonts(ctx: &egui::Context, lang: &str) {
+    ctx.set_fonts(definitions(lang));
 }
 
 /// [`install_fonts`]'s faces as egui is given them: the system's borrowed
 /// from the shared copy read once for the process ([`readable`]), the
-/// titles' other scripts' from the one map of each ([`mapped`]), their
-/// symbols' from the binary and from the map the cells hold
-/// (`symbol_face`), so the page's context and the chrome's, and a page's
-/// faces set again, hold one copy of each between them. The semibold asks
+/// other scripts' from the one map of each ([`mapped`]), the symbols' from
+/// the binary and from the map the cells hold (`symbol_face`), so the
+/// page's context and the chrome's, and a page's faces set again, hold one
+/// copy of each between them. The semibold asks
 /// the faces the UI face does, each CJK face's bold (mapped, [`heavier`])
 /// just ahead of it where the system keeps one and its semibold is heavier
 /// than its UI face (not on a Mac, whose is SF at its default): a semibold
@@ -1233,7 +1234,7 @@ fn install_fonts(ctx: &egui::Context, lang: &str, titles: bool) {
 /// in the regular beside semibold Latin, and what a bold lacks from its
 /// own script's regular before any other script's face, so Han keeps the
 /// script's forms whichever of the bolds the system has.
-fn definitions(lang: &str, titles: bool) -> FontDefinitions {
+fn definitions(lang: &str) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     fonts.font_data.insert("Ubuntu-Light".into(), Arc::new(FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT)));
     fonts.font_data.insert("Hack".into(), Arc::new(FontData::from_static(epaint_default_fonts::HACK_REGULAR)));
@@ -1265,7 +1266,7 @@ fn definitions(lang: &str, titles: bool) -> FontDefinitions {
         let heft = |name: &String| fonts.font_data.get(name).and_then(|face| weight_of(face));
         heft(&bold[0]) > heft(&proportional[0])
     };
-    for Behind { name, mut face, sample, heavier } in faces_behind(lang, titles) {
+    for Behind { name, mut face, sample, heavier } in faces_behind(lang) {
         // The bold in the semibold alone, set down on the semibold's own
         // capitals, as the regular is on the UI face's.
         if let Some(mut heavier) = heavier.filter(|_| bolder) {
@@ -1289,15 +1290,15 @@ fn definitions(lang: &str, titles: bool) -> FontDefinitions {
 /// The faces behind the UI face and egui's own, in the order egui asks
 /// them, each by its name and the letters its ink is measured on
 /// ([`script_drop`]): the language's own CJK face where it has one, read
-/// ([`readable`]), and for the `titles` what the cells ask behind Hack, in
-/// the cells' order: the bundled symbol face, the system's
-/// (`symbol_face`), and one for each of their other scripts
-/// (`script_faces`, [`mapped_faces`]). The language's own is looked up by
-/// family among these only where its face is missing: a family finds another
-/// face of the same file, on Windows Yu Gothic UI's Semilight and YaHei UI,
-/// where the panel sets Japanese in Yu Gothic and Chinese in YaHei. Each
-/// CJK face with its bold where the system keeps one ([`heavier`]).
-fn faces_behind(lang: &str, titles: bool) -> Vec<Behind> {
+/// ([`readable`]), then what the cells ask behind Hack, in the cells'
+/// order: the bundled symbol face, the system's (`symbol_face`), and one
+/// for each of their other scripts (`script_faces`, [`mapped_faces`]). The
+/// language's own is looked up by family among these only where its face is
+/// missing: a family finds another face of the same file, on Windows Yu
+/// Gothic UI's Semilight and YaHei UI, where the panel sets Japanese in Yu
+/// Gothic and Chinese in YaHei. Each CJK face with its bold where the
+/// system keeps one ([`heavier`]).
+fn faces_behind(lang: &str) -> Vec<Behind> {
     let mut behind = Vec::new();
     let mut opened = Vec::new();
     let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| Some((readable(&path, index)?, path)));
@@ -1306,18 +1307,16 @@ fn faces_behind(lang: &str, titles: bool) -> Vec<Behind> {
         opened.push((path, face.index));
         behind.push(Behind { name: "system-cjk".to_string(), face, sample: IDEOGRAPHS, heavier });
     }
-    if titles {
-        let own = !behind.is_empty();
-        behind.push(Behind::symbols("symbols", FontData::from_static(super::SYMBOLS)));
-        if let Some((path, bytes)) = super::symbol_face() {
-            opened.push((path, 0));
-            behind.push(Behind::symbols("system-symbols", FontData::from_static(bytes)));
-        }
-        let mut scripts = Vec::from(super::script_faces());
-        scripts.sort_by_key(|(script, _)| *script != lang);
-        scripts.retain(|(script, _)| !own || *script != lang);
-        behind.extend(mapped_faces(scripts, opened));
+    let own = !behind.is_empty();
+    behind.push(Behind::symbols("symbols", FontData::from_static(super::SYMBOLS)));
+    if let Some((path, bytes)) = super::symbol_face() {
+        opened.push((path, 0));
+        behind.push(Behind::symbols("system-symbols", FontData::from_static(bytes)));
     }
+    let mut scripts = Vec::from(super::script_faces());
+    scripts.sort_by_key(|(script, _)| *script != lang);
+    scripts.retain(|(script, _)| !own || *script != lang);
+    behind.extend(mapped_faces(scripts, opened));
     behind
 }
 
@@ -1633,15 +1632,14 @@ mod tests {
         strong.unwrap_or_else(ui_face)
     }
 
-    /// `sample`'s ink, in the faces for `lang` (the chrome's with `titles`,
-    /// else a page's), stands centred on the capitals of the UI face,
-    /// regular and semibold, and as far off the monospace's as the two
-    /// faces' capitals stand off their lines' middles.
-    fn stands_centred(lang: &str, titles: bool, sample: &str) {
+    /// `sample`'s ink, in the faces for `lang`, stands centred on the
+    /// capitals of the UI face, regular and semibold, and as far off the
+    /// monospace's as the two faces' capitals stand off their lines' middles.
+    fn stands_centred(lang: &str, sample: &str) {
         let (words, hack) = (ui_face(), FontData::from_static(epaint_default_fonts::HACK_REGULAR));
         let share = ink_under_middle(&words, "H").expect("the UI face's capitals") - ink_under_middle(&hack, "H").expect("Hack's capitals");
         let ctx = egui::Context::default();
-        install_fonts(&ctx, lang, titles);
+        install_fonts(&ctx, lang);
         ctx.set_pixels_per_point(FINE);
         ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
         let mut out = ctx.run_ui(Default::default(), |ui| {
@@ -1673,6 +1671,28 @@ mod tests {
         sample.chars().all(|c| first(c) == Some(face)).then_some(face.as_str())
     }
 
+    /// Words in each script the system has a face for, by the script. No
+    /// space among them: egui counts a letter of the face its own box comes
+    /// from, Hack's, as missing.
+    fn words_in_the_scripts_here() -> Vec<(&'static str, &'static str)> {
+        let kept = |list: &[(PathBuf, &'static str)]| {
+            list.iter().any(|(path, family)| super::super::map_font(path).is_some_and(|bytes| super::super::face_of(bytes, family).is_some()))
+        };
+        let scripts = super::super::script_faces().into_iter().filter(|(_, list)| kept(list));
+        scripts
+            .map(|(script, _)| match script {
+                "ja" => (script, "かなカナ日本語"),
+                "zh" => (script, "中文汉语"),
+                _ => (script, HANGUL),
+            })
+            .collect()
+    }
+
+    /// The UI face, its semibold and the monospace.
+    fn families() -> [egui::FontId; 3] {
+        [egui::FontId::proportional(13.0), egui::FontId::new(13.0, FontFamily::Name(STRONG.into())), egui::FontId::monospace(13.0)]
+    }
+
     /// A CJK name stands centred on the capitals of a Latin one beside it,
     /// whichever CJK face the system lends (Yu Gothic for Japanese, YaHei
     /// for Chinese on Windows), as the language list's rows set 日本語 and
@@ -1685,50 +1705,46 @@ mod tests {
     /// two faces' capitals stand off their lines' middles, read off their
     /// own outlines and metrics, within the same quarter of a point — about
     /// a twelfth of the size under them in Segoe UI, a seventh over them in
-    /// a face as short over its baseline as Calibri. On a page and on the
-    /// chrome alike; and on an English chrome, in the face the cells find
-    /// for the script (Yu Gothic UI on Windows). A system with no CJK face
-    /// has nothing to check.
+    /// a face as short over its baseline as Calibri. And in English, in the
+    /// face the cells find for the script (Yu Gothic UI on Windows). A system
+    /// with no CJK face has nothing to check.
     #[test]
     fn a_cjk_name_stands_centred_on_the_capitals_beside_it() {
         for lang in ["ja", "zh"] {
             if !crate::viz_window::overlay::cjk_faces(lang).into_iter().any(|(path, index)| readable(&path, index).is_some()) {
                 continue;
             }
-            for titles in [false, true] {
-                stands_centred(lang, titles, IDEOGRAPHS);
-            }
+            stands_centred(lang, IDEOGRAPHS);
         }
-        if drawn_in(&definitions("en", true), &FontFamily::Proportional, IDEOGRAPHS) == Some("script-ja") {
-            stands_centred("en", true, IDEOGRAPHS);
+        if drawn_in(&definitions("en"), &FontFamily::Proportional, IDEOGRAPHS) == Some("script-ja") {
+            stands_centred("en", IDEOGRAPHS);
         }
     }
 
-    /// A hangul name stands centred on the capitals beside it on the chrome,
-    /// whatever its language, as a CJK name does: in every face within the
-    /// same quarter of a point, the Korean face set down by its own
-    /// syllables. With no share Malgun Gothic's would ride a third of a
-    /// point over Segoe UI's capitals at 14 points and half a point at 22,
-    /// and stand a point under Arial's. A system with no Korean face, or
-    /// with another script's that draws hangul before it, has nothing to
-    /// check.
+    /// A hangul name stands centred on the capitals beside it, whatever the
+    /// language, as a CJK name does: in every face within the same quarter
+    /// of a point, the Korean face set down by its own syllables. With no
+    /// share Malgun Gothic's would ride a third of a point over Segoe UI's
+    /// capitals at 14 points and half a point at 22, and stand a point under
+    /// Arial's. A system with no Korean face, or with another script's that
+    /// draws hangul before it, has nothing to check.
     #[test]
     fn a_hangul_name_stands_centred_on_the_capitals_beside_it() {
         for lang in ["en", "ja", "zh"] {
-            if drawn_in(&definitions(lang, true), &FontFamily::Proportional, HANGUL) == Some("script-ko") {
-                stands_centred(lang, true, HANGUL);
+            if drawn_in(&definitions(lang), &FontFamily::Proportional, HANGUL) == Some("script-ko") {
+                stands_centred(lang, HANGUL);
             }
         }
     }
 
-    /// Each script's face among the titles' is set down by the ink of its
+    /// Each script's face behind the UI face is set down by the ink of its
     /// own letters, never by another's share, and the symbol faces by their
     /// star's: the Chinese one too, which draws only what the Japanese one
     /// before it lacks and so stands in no line the centring tests measure.
     /// Each script's bold the same, under the semibold's capitals.
     #[test]
-    fn each_of_the_titles_faces_is_set_down_by_its_own_letters() {
-        let chrome = definitions("en", true);
+    fn each_face_behind_is_set_down_by_its_own_letters() {
+        let fonts = definitions("en");
         let capitals = ink_under_middle(&ui_face(), "H").expect("the UI face's capitals");
         let strong = ink_under_middle(&strong_ui_face(), "H").expect("the semibold's capitals");
         let faces = [
@@ -1742,26 +1758,26 @@ mod tests {
             ("script-ko-strong", HANGUL, strong),
         ];
         for (name, sample, capitals) in faces {
-            let Some(face) = chrome.font_data.get(name) else { continue };
+            let Some(face) = fonts.font_data.get(name) else { continue };
             let drop = ink_under_middle(face, sample).map_or(0.0, |ink| capitals - ink);
             assert_eq!(face.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{name}");
         }
-        assert!(ink_under_middle(&chrome.font_data["symbols"], STAR).is_some(), "the bundled face has the star");
+        assert!(ink_under_middle(&fonts.font_data["symbols"], STAR).is_some(), "the bundled face has the star");
     }
 
-    /// The chrome draws the symbols a title may carry wherever the cells do:
+    /// Both layers draw the symbols a title may carry wherever the cells do:
     /// what the bundled symbol face has, and what the system's has, in the UI
     /// face, its semibold and the monospace alike. A system with no symbol
     /// face has the first alone.
     #[test]
-    fn the_chrome_draws_the_symbols_that_the_cells_draw() {
+    fn egui_draws_the_symbols_that_the_cells_draw() {
         use skrifa::MetadataProvider;
         // Read off the faces: egui counts a glyph of the face its own box
         // comes from as missing, which may be the UI face.
         let has = |face: &FontData, c: char| {
             skrifa::FontRef::from_index(&face.font, face.index).is_ok_and(|face| face.charmap().map(c).is_some_and(|glyph| glyph != skrifa::GlyphId::NOTDEF))
         };
-        let chrome = definitions("en", true);
+        let fonts = definitions("en");
         let mut wanted: Vec<char> = super::super::BEYOND_HACK.chars().collect();
         if let Some((path, bytes)) = super::super::symbol_face() {
             // A yin and yang, a moon, a star, two hearts, a skull, a cross.
@@ -1773,49 +1789,76 @@ mod tests {
         }
         for family in [FontFamily::Proportional, FontFamily::Name(STRONG.into()), FontFamily::Monospace] {
             for c in &wanted {
-                assert!(chrome.families[&family].iter().any(|name| has(&chrome.font_data[name], *c)), "{family:?}: {c:?}");
+                assert!(fonts.families[&family].iter().any(|name| has(&fonts.font_data[name], *c)), "{family:?}: {c:?}");
             }
         }
     }
 
-    /// An English chrome sets a title's kana, hanzi and hangul, every script
-    /// the cells find a face of the system's for, behind the UI face, its
-    /// semibold and the monospace alike, where it drew a box for each
-    /// letter; and its own words stand as a page's, as tall and as wide,
-    /// since the faces behind serve only what the ones before them lack. A
-    /// system with no such face has no letters to check.
+    /// A title, an artist's name or a file's is in whatever script it was
+    /// written in, on a page as on the chrome: an English player's page has
+    /// a face for each script the cells find one of the system's for, in
+    /// the UI face, its semibold and the monospace alike, where Stats, Admin
+    /// and the MP3 tab drew a box for each letter. The page holds the
+    /// chrome's very faces. A system with no such face has no letters to
+    /// check.
     #[test]
-    fn an_english_chrome_sets_kana_hanzi_and_hangul_beside_its_words() {
+    fn a_page_draws_a_title_in_any_script() {
         let _en = crate::setup::tests::in_locale("en");
-        let context = |install: fn(&egui::Context)| {
+        let panel = Panel::new(Arc::new(Board::default()));
+        let screen = Rect::new(0, 0, 100, 30);
+        assert!(panel.show(screen, screen, &mut |_| {}).is_none(), "no window, no pass");
+        assert!(panel.show_chrome(screen, Claims::default(), &[], &mut |_, _| (Vec::new(), None)).is_none(), "nor one of the chrome's");
+        let live = panel.lock();
+        for layer in [&live.page, &live.chrome] {
+            // egui takes the faces it is given as a pass begins.
+            layer.ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        }
+        for (script, words) in words_in_the_scripts_here() {
+            for font in &families() {
+                assert!(live.page.ctx.fonts_mut(|fonts| fonts.has_glyphs(font, words)), "{script} in {font:?}: {words}");
+            }
+        }
+        let faces = |layer: &Layer| -> Vec<String> { layer.ctx.fonts(|fonts| fonts.definitions().font_data.keys().cloned().collect()) };
+        assert_eq!(faces(&live.page), faces(&live.chrome), "the chrome's very faces");
+    }
+
+    /// A folder is named in any script, and the setup wizard lists the
+    /// folders of the machine it stands on: in English it draws hanzi and
+    /// hangul beside the kana that its list of languages brought.
+    #[test]
+    fn the_wizard_draws_a_folder_named_in_any_script() {
+        let _en = crate::setup::tests::in_locale("en");
+        let ctx = egui::Context::default();
+        fonts_every_script(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        for (script, words) in words_in_the_scripts_here() {
+            for font in &families() {
+                assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(font, words)), "{script} in {font:?}: {words}");
+            }
+        }
+    }
+
+    /// The player's own words stand as they did before the faces for the
+    /// other scripts came behind them, as tall and as wide: a face behind
+    /// serves only what the ones before it lack.
+    #[test]
+    fn the_faces_behind_leave_the_players_own_words_as_they_were() {
+        let context = |fonts: FontDefinitions| {
             let ctx = egui::Context::default();
-            install(&ctx);
+            ctx.set_fonts(fonts);
             ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
             ctx
         };
-        let (page, chrome) = (context(fonts), context(fonts_for_titles));
-        let faces = [egui::FontId::proportional(13.0), egui::FontId::new(13.0, FontFamily::Name(STRONG.into())), egui::FontId::monospace(13.0)];
-        for (script, list) in super::super::script_faces() {
-            let found = list.iter().any(|(path, family)| super::super::map_font(path).is_some_and(|bytes| super::super::face_of(bytes, family).is_some()));
-            if !found {
-                continue;
-            }
-            // No space among them: egui counts a letter of the face its
-            // own box comes from, Hack's, as missing.
-            let words = match script {
-                "ja" => "かなカナ日本語",
-                "zh" => "中文汉语",
-                _ => HANGUL,
-            };
-            for font in &faces {
-                assert!(chrome.fonts_mut(|fonts| fonts.has_glyphs(font, words)), "{script} in {font:?}: {words}");
-            }
+        let mut before = definitions("en");
+        for faces in before.families.values_mut() {
+            faces.retain(|name| ["system-ui", "system-ui-strong", "Ubuntu-Light", "Hack"].contains(&name.as_str()));
         }
-        for font in &faces {
+        let (before, now) = (context(before), context(definitions("en")));
+        for font in &families() {
             let set = |ctx: &egui::Context| {
                 ctx.fonts_mut(|fonts| (fonts.row_height(font), fonts.layout_no_wrap("Library: Auto DJ 47:13".to_string(), font.clone(), egui::Color32::WHITE).size()))
             };
-            assert_eq!(set(&chrome), set(&page), "{font:?}: its own words stand as a page's");
+            assert_eq!(set(&now), set(&before), "{font:?}");
         }
     }
 
@@ -1845,32 +1888,29 @@ mod tests {
         std::ptr::eq(*a, *b)
     }
 
-    /// The pages' faces (Stats, the MP3 tab, Admin: [`fonts`]) are as they
-    /// were, and so is the chrome's own script. A page asks the UI face,
+    /// The order the faces are asked in, in each language: the UI face,
     /// egui's own and, in Japanese and Chinese alone, the CJK face at the
-    /// path and index `cjk_faces` names, set down as far as it was; never a
-    /// face of the titles', in any language, nor does the wizard. The
-    /// chrome asks the very faces a page does first, in a page's order, and
-    /// the titles' after them in the cells' (the two symbol faces, then
+    /// path and index `cjk_faces` names, set down by its own ink; then the
+    /// other scripts' in the cells' order (the two symbol faces, then
     /// Japanese, Chinese, Korean: the first draws the ideographs they
-    /// share), its own script's face never among those: by family Japanese
+    /// share), the language's own never among those: by family Japanese
     /// would have turned to Yu Gothic UI's Semilight and Chinese to YaHei UI
-    /// on Windows, where the strip and the bar's card are set in Yu Gothic
-    /// and YaHei. The semibold's CJK bolds aside, which
+    /// on Windows, where both layers are set in Yu Gothic and YaHei. The
+    /// semibold's CJK bolds aside, which
     /// `the_semibold_asks_each_cjk_faces_bold_just_ahead_of_it` checks.
     #[test]
-    fn the_pages_faces_and_the_chromes_own_script_are_as_they_were() {
+    fn the_languages_own_script_is_asked_first_and_the_others_behind_it() {
         let (regular, strong) = system_ui_faces();
         let found = |paths: Vec<PathBuf>| paths.iter().any(|path| readable(path, 0).is_some());
         let (regular, strong) = (found(regular), found(strong));
         for lang in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
-            let (page, chrome) = (definitions(lang, false), definitions(lang, true));
+            let fonts = definitions(lang);
             let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| readable(&path, index));
             let asked = |faces: &[(&'static str, bool)]| -> Vec<&'static str> { faces.iter().filter(|(_, found)| *found).map(|(name, _)| *name).collect() };
             let behind = [("Ubuntu-Light", true), ("Hack", true), ("system-cjk", own.is_some())];
             let mut scripts = ["ja", "zh", "ko"];
             scripts.sort_by_key(|script| *script != lang);
-            let scripts = scripts.iter().map(|script| format!("script-{script}")).filter(|name| chrome.font_data.contains_key(name));
+            let scripts = scripts.iter().map(|script| format!("script-{script}")).filter(|name| fonts.font_data.contains_key(name));
             let symbols = [("symbols", true), ("system-symbols", super::super::symbol_face().is_some())];
             let behind_them: Vec<String> = asked(&symbols).into_iter().map(String::from).chain(scripts).collect();
             for (family, want) in [
@@ -1879,27 +1919,19 @@ mod tests {
                 (FontFamily::Monospace, asked(&[("Hack", true), ("Ubuntu-Light", true), ("system-cjk", own.is_some())])),
             ] {
                 let cjk_bold = |name: &&String| name.ends_with("-strong") && *name != "system-ui-strong";
-                let without = |fonts: &FontDefinitions| -> Vec<String> { fonts.families[&family].iter().filter(|name| !cjk_bold(name)).cloned().collect() };
-                assert_eq!(without(&page), want, "{lang} {family:?}: a page's faces");
-                let chrome_asks = without(&chrome);
-                let (first, titles) = chrome_asks.split_at(want.len());
-                assert_eq!(first, &want[..], "{lang} {family:?}: the chrome asks a page's first");
-                assert_eq!(titles, &behind_them[..], "{lang} {family:?}: then the titles', in the cells' order");
-            }
-            let a_titles = |name: &String| name.starts_with("script-") || name.ends_with("symbols");
-            assert!(!page.font_data.keys().any(a_titles), "{lang}: no title's face on a page");
-            for (name, face) in &page.font_data {
-                let same = &chrome.font_data[name];
-                assert!(one_copy(face, same) && (face.index, &face.tweak) == (same.index, &same.tweak), "{lang} {name}: the chrome's as a page's");
+                let asked: Vec<String> = fonts.families[&family].iter().filter(|name| !cjk_bold(name)).cloned().collect();
+                let (first, others) = asked.split_at(want.len());
+                assert_eq!(first, &want[..], "{lang} {family:?}: the UI face, egui's own and the language's");
+                assert_eq!(others, &behind_them[..], "{lang} {family:?}: then the others', in the cells' order");
             }
             let Some(own) = own else { continue };
             assert!(matches!(lang, "ja" | "zh"), "{lang} borrows no CJK face");
-            let cjk = &chrome.font_data["system-cjk"];
+            let cjk = &fonts.font_data["system-cjk"];
             assert!(one_copy(cjk, &own) && cjk.index == own.index, "{lang}: the face at cjk_faces' path and index");
             let (capitals, ink) = (ink_under_middle(&ui_face(), "H"), ink_under_middle(&own, IDEOGRAPHS));
             let drop = capitals.zip(ink).map_or(0.0, |(capitals, ink)| capitals - ink);
-            assert_eq!(cjk.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang}: set down as far as it was");
-            assert!(!chrome.font_data.contains_key(&format!("script-{lang}")), "{lang}: its own script is not asked by family too");
+            assert_eq!(cjk.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang}: set down by its own ink");
+            assert!(!fonts.font_data.contains_key(&format!("script-{lang}")), "{lang}: its own script is not asked by family too");
         }
         let _en = crate::setup::tests::in_locale("en");
         let installed = |install: fn(&egui::Context)| -> Vec<String> {
@@ -1909,9 +1941,8 @@ mod tests {
             ctx.fonts(|fonts| fonts.definitions().font_data.keys().cloned().collect())
         };
         let named = |fonts: FontDefinitions| -> Vec<String> { fonts.font_data.into_keys().collect() };
-        assert_eq!(installed(fonts), named(definitions("en", false)), "a page's");
-        assert_eq!(installed(fonts_every_script), named(definitions("ja", false)), "the wizard's");
-        assert_eq!(installed(fonts_for_titles), named(definitions("en", true)), "the chrome's");
+        assert_eq!(installed(fonts), named(definitions("en")), "a page's and the chrome's");
+        assert_eq!(installed(fonts_every_script), named(definitions("ja")), "the wizard's");
     }
 
     /// The semibold sets kana, hanzi and hangul in the CJK faces' bolds
@@ -1926,7 +1957,7 @@ mod tests {
     /// semibold's capitals, and draws what its regular draws in the UI
     /// face. On Windows, where the bolds are kept beside the regulars, the
     /// language's own face takes Yu Gothic's and YaHei's Bold and the
-    /// titles' Yu Gothic UI's Semibold, nearer than its Bold to the 600 of
+    /// others' Yu Gothic UI's Semibold, nearer than its Bold to the 600 of
     /// Segoe UI's, YaHei UI's Bold and Malgun Gothic's.
     #[test]
     fn the_semibold_asks_each_cjk_faces_bold_just_ahead_of_it() {
@@ -1936,43 +1967,41 @@ mod tests {
         let capitals = ink_under_middle(&strong_ui_face(), "H").expect("the semibold's capitals");
         let bold_of = |name: &str| format!("{name}-strong");
         for lang in ["en", "ja", "zh"] {
-            for titles in [false, true] {
-                let fonts = definitions(lang, titles);
-                let regular = &fonts.families[&FontFamily::Proportional];
-                let mut want: Vec<String> = Vec::new();
-                if !regular.iter().any(|name| name == "system-ui") && fonts.font_data.contains_key("system-ui-strong") {
-                    want.push("system-ui-strong".into());
+            let fonts = definitions(lang);
+            let regular = &fonts.families[&FontFamily::Proportional];
+            let mut want: Vec<String> = Vec::new();
+            if !regular.iter().any(|name| name == "system-ui") && fonts.font_data.contains_key("system-ui-strong") {
+                want.push("system-ui-strong".into());
+            }
+            for name in regular {
+                if fonts.font_data.contains_key(&bold_of(name)) {
+                    want.push(bold_of(name));
                 }
-                for name in regular {
-                    if fonts.font_data.contains_key(&bold_of(name)) {
-                        want.push(bold_of(name));
-                    }
-                    want.push(name.clone());
-                }
-                assert_eq!(fonts.families[&strong], want, "{lang} titles {titles}: each bold just ahead of its own regular");
-                assert!(!fonts.families[&FontFamily::Monospace].iter().any(|name| name.ends_with("-strong")), "{lang} titles {titles}: the monospace asks no bold");
-                // None beside a semibold no heavier than the UI face, as a
-                // Mac's SF is at its default.
-                let heft = |family: &FontFamily| weight_of(&fonts.font_data[&fonts.families[family][0]]);
-                if heft(&strong) <= heft(&FontFamily::Proportional) {
-                    let bolds: Vec<&String> = fonts.families[&strong].iter().filter(|name| name.ends_with("-strong") && *name != "system-ui-strong").collect();
-                    assert!(bolds.is_empty(), "{lang} titles {titles}: a bold beside a semibold no heavier than the UI face: {bolds:?}");
-                }
-                for name in regular.iter().filter(|name| name.starts_with("system-cjk") || name.starts_with("script-")) {
-                    let Some(heavy) = fonts.font_data.get(&bold_of(name)) else { continue };
-                    let (family, weight) = read(heavy).expect("a face egui reads");
-                    let (own, light) = read(&fonts.font_data[name]).expect("a face egui reads");
-                    assert!(family.is_some() && family == own && weight > light, "{lang} {name}: {family:?} {weight} is not a bold of {own:?} {light}");
-                    let sample = if name == "script-ko" { HANGUL } else { IDEOGRAPHS };
-                    let drop = ink_under_middle(heavy, sample).map_or(0.0, |ink| capitals - ink);
-                    assert_eq!(heavy.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang} {name}: set down on the semibold's capitals");
-                }
-                for sample in [IDEOGRAPHS, "かなカナ", HANGUL] {
-                    let Some(face) = drawn_in(&fonts, &FontFamily::Proportional, sample) else { continue };
-                    let heavy = bold_of(face);
-                    let want = if fonts.font_data.contains_key(&heavy) { heavy.as_str() } else { face };
-                    assert_eq!(drawn_in(&fonts, &strong, sample), Some(want), "{lang} titles {titles}: the semibold's {sample}");
-                }
+                want.push(name.clone());
+            }
+            assert_eq!(fonts.families[&strong], want, "{lang}: each bold just ahead of its own regular");
+            assert!(!fonts.families[&FontFamily::Monospace].iter().any(|name| name.ends_with("-strong")), "{lang}: the monospace asks no bold");
+            // None beside a semibold no heavier than the UI face, as a
+            // Mac's SF is at its default.
+            let heft = |family: &FontFamily| weight_of(&fonts.font_data[&fonts.families[family][0]]);
+            if heft(&strong) <= heft(&FontFamily::Proportional) {
+                let bolds: Vec<&String> = fonts.families[&strong].iter().filter(|name| name.ends_with("-strong") && *name != "system-ui-strong").collect();
+                assert!(bolds.is_empty(), "{lang}: a bold beside a semibold no heavier than the UI face: {bolds:?}");
+            }
+            for name in regular.iter().filter(|name| name.starts_with("system-cjk") || name.starts_with("script-")) {
+                let Some(heavy) = fonts.font_data.get(&bold_of(name)) else { continue };
+                let (family, weight) = read(heavy).expect("a face egui reads");
+                let (own, light) = read(&fonts.font_data[name]).expect("a face egui reads");
+                assert!(family.is_some() && family == own && weight > light, "{lang} {name}: {family:?} {weight} is not a bold of {own:?} {light}");
+                let sample = if name == "script-ko" { HANGUL } else { IDEOGRAPHS };
+                let drop = ink_under_middle(heavy, sample).map_or(0.0, |ink| capitals - ink);
+                assert_eq!(heavy.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang} {name}: set down on the semibold's capitals");
+            }
+            for sample in [IDEOGRAPHS, "かなカナ", HANGUL] {
+                let Some(face) = drawn_in(&fonts, &FontFamily::Proportional, sample) else { continue };
+                let heavy = bold_of(face);
+                let want = if fonts.font_data.contains_key(&heavy) { heavy.as_str() } else { face };
+                assert_eq!(drawn_in(&fonts, &strong, sample), Some(want), "{lang}: the semibold's {sample}");
             }
         }
         if !cfg!(windows) {
@@ -1986,13 +2015,13 @@ mod tests {
             let heft = |name: &str| fonts.font_data.get(name).and_then(|face| weight_of(face));
             heft("system-ui-strong") > heft("system-ui")
         };
-        let (ja, zh, chrome) = (definitions("ja", false), definitions("zh", false), definitions("en", true));
+        let (ja, zh, en) = (definitions("ja"), definitions("zh"), definitions("en"));
         for (fonts, name, files, weight) in [
             (&ja, "system-cjk-strong", ["YuGothR.ttc", "YuGothB.ttc"], 700.0),
             (&zh, "system-cjk-strong", ["msyh.ttc", "msyhbd.ttc"], 700.0),
-            (&chrome, "script-ja-strong", ["YuGothR.ttc", "YuGothB.ttc"], 600.0),
-            (&chrome, "script-zh-strong", ["msyh.ttc", "msyhbd.ttc"], 700.0),
-            (&chrome, "script-ko-strong", ["malgun.ttf", "malgunbd.ttf"], 700.0),
+            (&en, "script-ja-strong", ["YuGothR.ttc", "YuGothB.ttc"], 600.0),
+            (&en, "script-zh-strong", ["msyh.ttc", "msyhbd.ttc"], 700.0),
+            (&en, "script-ko-strong", ["malgun.ttf", "malgunbd.ttf"], 700.0),
         ] {
             let asked = fonts.font_data.get(name).map(|face| read(face).expect("a face egui reads").1);
             assert_eq!(asked, (kept(files) && bolder(fonts)).then_some(weight), "{name}: {} beside {}", files[1], files[0]);
@@ -2656,16 +2685,15 @@ mod tests {
         assert_eq!(Cells::opening(odd).cell(), egui::vec2(8.0, 16.0), "8 by 16 points a cell, whatever the grid");
     }
 
-    /// Two contexts' faces, and a page's set again, borrow one copy of
-    /// each face's bytes; two chromes', one map of each of the titles'.
+    /// Two contexts' faces, the page's and the chrome's, and a page's set
+    /// again borrow one copy of each face's bytes, and one map of each of
+    /// the other scripts'.
     #[test]
     fn every_context_borrows_one_copy_of_each_face() {
-        for titles in [false, true] {
-            let (one, two) = (definitions("ja", titles), definitions("ja", titles));
-            assert_eq!(one.font_data.len(), two.font_data.len());
-            for (name, data) in &one.font_data {
-                assert!(one_copy(data, &two.font_data[name]), "{name} is borrowed, one copy, never owned");
-            }
+        let (one, two) = (definitions("ja"), definitions("ja"));
+        assert_eq!(one.font_data.len(), two.font_data.len());
+        for (name, data) in &one.font_data {
+            assert!(one_copy(data, &two.font_data[name]), "{name} is borrowed, one copy, never owned");
         }
     }
 }
