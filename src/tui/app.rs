@@ -1204,8 +1204,8 @@ const RENEWALS_IN_A_ROW: u8 = 2;
 /// refused and no ask. By [`ASKING_ROOMS`]' order.
 #[derive(Debug, Clone, Default)]
 struct RoomAsks {
-    /// The token each room last asked with: a 401 to one the session has
-    /// left since is that ask's.
+    /// The token the session had as each room last asked: with another since,
+    /// a 401 to one it has left may be that ask's.
     tokens: [Option<String>; 3],
     /// The rooms that wait through a renewal, to be asked again once the
     /// session has moved. One counts only while its room still waits.
@@ -4977,9 +4977,7 @@ impl App {
     /// it, where a password would go to another operator's server (contract
     /// clause 27).
     pub(crate) fn session_on_peer_bridge(&self) -> bool {
-        self.session_is_direct()
-            || self.session.peer.is_some()
-                && self.peer_bridges.values().any(|url| crate::config::same_server(url, &self.session.server))
+        self.peer_bridges.values().any(|url| crate::config::same_server(url, &self.session.server))
     }
 
     /// The loopback token the session's own requests carry, when its
@@ -7202,7 +7200,7 @@ impl App {
             Event::RetargetFailed { identity, why, refused } => {
                 self.moves_out = self.moves_out.saturating_sub(1);
                 if let Some(guest) = refused {
-                    self.refuse_at_the_move(&identity, &guest);
+                    self.refuse_ticket(&identity, &guest, false);
                 }
                 // The session keeps the transport it had; say why the move
                 // did not happen.

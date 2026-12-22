@@ -203,12 +203,12 @@ impl App {
         })])
     }
 
-    /// Whether a `NeedsLogin` for `id` is the peer's own, to the guest token
-    /// `token` that the session's Connect over its tunnel carried. Nobody
-    /// signs in there: a password would go to another operator's server
-    /// (contract clause 27).
-    pub(crate) fn guest_turned_away(&self, id: &str, token: &Option<String>) -> bool {
-        !self.connected && self.is_picked(id) && token.is_some() && *token == self.connecting_direct
+    /// Whether a `NeedsLogin` is the peer's own, to the guest token `token`
+    /// that the session's Connect over its tunnel carried. Nobody signs in
+    /// there: a password would go to another operator's server (contract
+    /// clause 27).
+    pub(crate) fn guest_turned_away(&self, token: &Option<String>) -> bool {
+        !self.connected && token.is_some() && *token == self.connecting_direct
     }
 
     /// Whether a `NeedsLogin` for `id` asks the user to sign in: it answers
@@ -225,33 +225,24 @@ impl App {
         crate::config::same_server(id, &self.identity_or_server())
     }
 
-    /// The peer's wall answered 401 to `guest`: its ticket is refused, and
-    /// the next tick asks the parent for another. Nothing where the ticket
-    /// in hand is a newer one, which nobody refused. One 401 comes for each
-    /// read that was out: with the ask for this very refusal out already, no
-    /// second one follows it.
-    fn refuse_ticket(&mut self, pid: &str, guest: &str) {
-        if let Some(state) = self.direct.get_mut(pid)
-            && let Some(ticket) = state.ticket.as_ref().filter(|t| t.guest_token == guest)
-        {
-            let known = state.asking && state.refused.as_ref() == Some(&ticket.ticket);
+    /// The peer's wall answered 401 to `guest`: its ticket is refused, where
+    /// that is the one in hand and no newer one, which nobody refused.
+    ///
+    /// `waited` for, the next tick asks the parent for another where the one
+    /// in hand is refused, now or before; but one 401 comes for each read
+    /// that was out, and with the ask for that very refusal out already no
+    /// second one follows it. Refused as the session was to move onto it, it
+    /// keeps the gap: asked at once, the parent would mint without end for a
+    /// peer that takes none of them.
+    pub(super) fn refuse_ticket(&mut self, pid: &str, guest: &str, waited: bool) {
+        let Some(state) = self.direct.get_mut(pid) else { return };
+        let Some(ticket) = &state.ticket else { return };
+        let before = state.refused.as_ref() == Some(&ticket.ticket);
+        if ticket.guest_token == guest {
             state.refused = Some(ticket.ticket.clone());
-            if !known {
-                state.last_ask = None;
-            }
         }
-    }
-
-    /// The peer's wall answered 401 to `guest` as the session was to move
-    /// onto it: refused like any other, but the next ask keeps its gap. Made
-    /// at once, it would have the parent mint without end for a peer that
-    /// takes none of them. The 401 of a press goes before the gap
-    /// ([`App::guest_lapsed`]).
-    pub(super) fn refuse_at_the_move(&mut self, pid: &str, guest: &str) {
-        if let Some(state) = self.direct.get_mut(pid)
-            && let Some(ticket) = state.ticket.as_ref().filter(|t| t.guest_token == guest)
-        {
-            state.refused = Some(ticket.ticket.clone());
+        if waited && !(before && state.asking) {
+            state.last_ask = None;
         }
     }
 
@@ -260,8 +251,7 @@ impl App {
     /// `tunnels` before the worker says it is closed; the address the
     /// session is still at tells.
     fn left_behind_by(&self, pid: &str) -> bool {
-        self.connected
-            && self.session_on_peer_bridge()
+        self.session_on_peer_bridge()
             && crate::config::same_server(pid, &self.session.server_id)
             && (self.session_is_direct() || self.moves_out == 0)
     }
@@ -270,7 +260,7 @@ impl App {
     /// the Connect of the one picked since is still out, and what the session
     /// is, its answer says. A sign-in may come back under another name.
     pub(crate) fn overtaken(&self, id: &str) -> bool {
-        self.connecting && !self.connected && !self.connect.submitting && !self.is_picked(id)
+        self.connecting && !self.connect.submitting && !self.is_picked(id)
     }
 
     /// Whether `tab`'s room waits for an answer: a search out waits in the
@@ -294,13 +284,14 @@ impl App {
 
     /// A token the session does not have was refused: one it has left, or
     /// another server's. It is as good as it was, and only the rooms that
-    /// still wait on that very token are asked again, with the one it has.
-    fn refused_behind(&mut self, token: &Option<String>) -> Vec<Effect> {
-        // Its own refused too, or a move out: they are asked once it moves.
-        let renewing =
-            self.moves_out > 0 || ASKING_ROOMS.into_iter().zip(self.room_asks.lapsed).any(|(tab, lapsed)| lapsed && self.room_waits(tab));
-        for (room, tab) in ASKING_ROOMS.into_iter().enumerate() {
-            self.room_asks.lapsed[room] |= self.room_waits(tab) && self.room_asks.tokens[room] == *token;
+    /// wait on one it has left are asked again, with the one it has. Which
+    /// that was the room does not know for sure: the worker may have moved
+    /// before it said so.
+    fn refused_behind(&mut self) -> Vec<Effect> {
+        // Its own refused too: they are asked once it is renewed.
+        let renewing = self.room_asks.lapsed.contains(&true);
+        for (lapsed, token) in self.room_asks.lapsed.iter_mut().zip(&self.room_asks.tokens) {
+            *lapsed |= *token != self.session.token;
         }
         if renewing { Vec::new() } else { self.ask_lapsed_rooms() }
     }
@@ -311,22 +302,11 @@ impl App {
         self.room_asks.lapsed = ASKING_ROOMS.map(|tab| self.room_waits(tab));
         let pid = self.session.server_id.clone();
         if let Some(guest) = self.session.token.clone() {
-            self.refuse_ticket(&pid, &guest);
-        }
-        // The one in hand may be a newer one, refused at the move itself: a
-        // press waits now, and asks for the next at once.
-        if let Some(state) = self.direct.get_mut(&pid)
-            && !state.asking
-            && state.ticket.as_ref().is_some_and(|t| state.refused.as_ref() == Some(&t.ticket))
-        {
-            state.last_ask = None;
+            self.refuse_ticket(&pid, &guest, true);
         }
         let what = self.server_name_of(&pid);
-        if self.room_asks.renewals >= RENEWALS_IN_A_ROW {
-            self.room_asks.renewals = 0;
-            if self.end_lapsed_waits(&t!("conn.not_renewed", server = what)) {
-                return Vec::new();
-            }
+        if self.room_asks.renewals >= RENEWALS_IN_A_ROW && self.end_lapsed_waits(&t!("conn.not_renewed", server = what)) {
+            return Vec::new();
         }
         self.info(t!("conn.renewing", server = what));
         if self.moves_out > 0 {
@@ -334,9 +314,10 @@ impl App {
         }
         let Some((parent, _)) = self.session.peer.clone() else { return Vec::new() };
         // The next tick asks for the ticket. With a good one in hand, its
-        // move failed: again. With none to be had, the parent's proxies.
+        // move failed: again, or its tunnel is on its way up, and moves the
+        // session itself. With none to be had, the parent's proxies.
         let effect = if self.direct_ready(&pid, &parent) {
-            self.retarget_to_direct(&pid).or_else(|| self.retarget_to_proxy())
+            self.retarget_to_direct(&pid)
         } else if self.ticket_due(&pid, &parent, std::time::SystemTime::now()) {
             None
         } else {
@@ -413,6 +394,8 @@ impl App {
             }
         }
         if ended {
+            // The next press has its renewals before it.
+            self.room_asks.renewals = 0;
             self.error(why);
         }
         ended
@@ -926,9 +909,6 @@ impl App {
                 self.connected = true;
                 self.connecting = false;
                 self.connect.submitting = false;
-                // It browses by itself, and a shell opens its rooms anew:
-                // nothing waits for a renewal any more.
-                self.room_asks = RoomAsks::default();
                 self.session.server = server;
                 self.session.server_id = id;
                 // A tunnel the worker already held reports its path only on
@@ -1064,11 +1044,11 @@ impl App {
             Event::NeedsLogin { server, id, token } => {
                 // A peer's ticket, whoever is browsed by now.
                 if let Some(token) = &token {
-                    self.refuse_ticket(&id, token);
+                    self.refuse_ticket(&id, token, true);
                 }
                 // The parent renews it, and its proxies take the session
                 // meanwhile (contract clause 27).
-                if self.guest_turned_away(&id, &token) {
+                if self.guest_turned_away(&token) {
                     let what = self.server_name_of(&id);
                     self.info(t!("conn.renewing", server = what));
                     return self.begin();
@@ -1105,7 +1085,7 @@ impl App {
                     // A direct peer's wall stopped honouring the guest token:
                     // renew it through the parent rather than asking anyone
                     // to sign in (contract clause 27).
-                    return if token == self.session.token { self.guest_lapsed() } else { self.refused_behind(&token) };
+                    return if token == self.session.token { self.guest_lapsed() } else { self.refused_behind() };
                 }
                 // An established session went bad. Offer the login form for
                 // the server we were already using rather than dumping the
@@ -1297,16 +1277,11 @@ impl App {
                 if !changed {
                     // The same ticket again — the parent's cache was not due
                     // for a re-mint. A refused one stays refused, and the gap
-                    // applies before the next ask: the rooms that waited for
-                    // a new one are done, unless this was asked for before
-                    // the refusal, which the next tick asks about.
+                    // applies before the next ask: the next tick ends the
+                    // rooms' wait for a new one, or asks for it, where this
+                    // was asked for before the refusal.
                     if state.refused.is_some() {
                         state.last_failure = Some(now);
-                        let answered = state.last_ask.is_some();
-                        if browsed && answered && !self.renewal_coming() {
-                            let why = t!("conn.not_renewed", server = self.server_name_of(&pid));
-                            self.end_lapsed_waits(&why);
-                        }
                     }
                     return effects;
                 }
@@ -1369,7 +1344,8 @@ impl App {
                 let state = self.direct.entry(pid.clone()).or_default();
                 state.asking = false;
                 state.last_failure = Some(now);
-                // As above: an ask from before the refusal does not settle it.
+                // The rooms that waited are told why, where nothing else out
+                // may renew it, and this was asked for since the refusal.
                 let answered = state.last_ask.is_some();
                 if browsed && answered && !self.renewal_coming() {
                     self.end_lapsed_waits(&format!("{}: {why}", self.server_name_of(&pid)));

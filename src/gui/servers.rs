@@ -1088,7 +1088,7 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // A peer's own tunnel refused its guest token: nobody signs in there,
         // where a password would go to another operator's server. The App goes
         // on through the parent (contract clause 27), and the switch with it.
-        Event::NeedsLogin { id, token, .. } if gui.app.guest_turned_away(id, token) => {
+        Event::NeedsLogin { id, token, .. } if gui.app.guest_turned_away(token) => {
             if gui.servers.switching.is_some() {
                 let note = t!("conn.renewing", server = gui.app.server_name_of(id));
                 gui.note = Some((note.to_string(), false));
