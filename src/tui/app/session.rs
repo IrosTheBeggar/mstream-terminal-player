@@ -544,11 +544,12 @@ impl App {
     /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the
     /// lane's marks of them (decision 39).
     ///
-    /// True where the caller has to connect the session anew. Its Connect is
-    /// still out, asked under the name it had: the answer is nobody's now,
-    /// and nothing waits for it. Or it is read over the peer's own tunnel,
-    /// which goes by the old name and is let go with it; or a move onto that
-    /// or off it is still out, whose answer names the old one too.
+    /// True where the caller has to connect the session anew. None is up: it
+    /// did not answer at the old address, or its Connect is still out, asked
+    /// under the name it had, whose answer is nobody's now, and nothing waits
+    /// for it. Or it is read over the peer's own tunnel, which goes by the
+    /// old name and is let go with it; or a move onto that or off it is still
+    /// out, whose answer names the old one too.
     pub(crate) fn rename_server(&mut self, old: &str, new: &str) -> bool {
         let picked = self.session.server_id.clone();
         let rename = |id: &mut String| {
@@ -607,9 +608,9 @@ impl App {
             }
         }
         let renamed = self.session.server_id != picked;
-        let overtaken = renamed && self.connecting;
-        self.connecting &= !overtaken;
-        overtaken || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
+        let down = renamed && !self.connected;
+        self.connecting &= !down;
+        down || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
     }
 
     /// The peer a sign-in at `identity` is for: the session's own, when

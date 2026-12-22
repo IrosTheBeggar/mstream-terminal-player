@@ -194,8 +194,9 @@ pub(crate) struct ServersUi {
     /// The header dropdown's first shown row, for the same reason.
     pub drop_scroll: usize,
     pub form: Option<Form>,
-    /// Remove confirmation, by index into the saved list.
-    pub confirm: Option<usize>,
+    /// Remove confirmation, by the server's identity: a session saved while
+    /// the question stands puts its server first in the list.
+    pub confirm: Option<String>,
     pub qr: Option<Qr>,
     /// A switch in flight: the identity being adopted, for routing
     /// NeedsLogin into the form.
@@ -385,13 +386,20 @@ fn form_back(gui: &mut Gui) {
     };
     if close {
         gui.servers.form = None;
-        gui.servers.pending_code = None;
-        gui.servers.pending_dial = None;
+        drop_dial(gui);
     } else if let Some(form) = gui.servers.form.as_mut() {
         form.stage = FormStage::Choosing;
         form.error = None;
         form.focus = 0;
     }
+}
+
+/// A dial walked away from must not ambush a later connect, and its tunnel
+/// is not held any longer.
+fn drop_dial(gui: &mut Gui) {
+    gui.servers.pending_code = None;
+    gui.servers.pending_dial = None;
+    gui.app.tunnel_hold = None;
 }
 
 fn open_qr(gui: &mut Gui, index: usize) {
@@ -544,6 +552,7 @@ fn remove_server(gui: &mut Gui, index: usize) {
         None => config.servers.retain(|e| !config::same_server(&e.url, &url)),
     });
     if saved {
+        gui.app.unlisted.insert(url.clone());
         let Some(credentials) = &credentials else {
             // Said above; the entry is gone all the same.
             return;
@@ -661,15 +670,37 @@ fn at_the_top(gui: &mut Gui) {
 
 /// The edit just saved renamed the session's server, and it has to be
 /// connected anew (`App::rename_server`): it is asked as it is saved now, at
-/// its new address, with the token and the trust the edit left it. One that
-/// is up, over a tunnel that goes by the old name, keeps its folder.
+/// its new address, with the token and the trust the edit left it, and opens
+/// in the folder it is in.
 fn connect_renamed(gui: &mut Gui) {
     keep_place(gui);
     gui.app.connected = false;
-    let picked = gui.app.session.server_id.clone();
+    let (picked, folder) = (gui.app.session.server_id.clone(), gui.app.path.clone());
     if let Some(index) = gui.config.servers.iter().position(|s| config::same_server(&s.url, &picked)) {
         switch_to(gui, index);
+        gui.app.path = folder;
     }
+}
+
+/// The edit just saved is of the session's server, or its peer's parent, with
+/// no session up: it is asked again, with the token and the trust it has now.
+/// The session kept the old ones, and Try again and every song from there
+/// went with those.
+fn ask_as_saved(gui: &mut Gui, url: &str) {
+    let session = &gui.app.session;
+    let asked = session.peer.as_ref().map_or(session.server_id.as_str(), |(parent, _)| parent.as_str());
+    if gui.app.connected || !config::same_server(asked, url) {
+        return;
+    }
+    let Some(saved) = gui.app.servers.iter().find(|s| config::same_server(&s.id, url)).cloned() else { return };
+    if session.token == saved.token && session.self_signed == saved.self_signed {
+        return;
+    }
+    let session = &mut gui.app.session;
+    (session.token, session.username, session.self_signed) = (saved.token, saved.username, saved.self_signed);
+    // One still out goes with the old ones, and its answer is let go by.
+    gui.app.connecting = false;
+    retry(gui);
 }
 
 /// The room's "Try again": the same server, asked once more — the switch's
@@ -865,6 +896,8 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             gui.servers.form = None;
             if anew {
                 connect_renamed(gui);
+            } else {
+                ask_as_saved(gui, &new_url);
             }
             if gui.settings_room == Some(SettingsRoom::Servers) {
                 probe_version(gui, new_url.clone(), new_url, self_signed);
@@ -1042,6 +1075,8 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         gui.note = Some((t!("gui.srv.saved", server = shown).to_string(), false));
         if anew {
             connect_renamed(gui);
+        } else {
+            ask_as_saved(gui, &url);
         }
     }
     if gui.settings_room == Some(SettingsRoom::Servers) {
@@ -1217,9 +1252,7 @@ fn dial_failed(gui: &mut Gui, message: &str) {
         form.error = Some(message.to_string());
     }
     if dialling {
-        gui.app.tunnel_hold = None;
-        gui.servers.pending_code = None;
-        gui.servers.pending_dial = None;
+        drop_dial(gui);
     }
 }
 
@@ -1247,12 +1280,13 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             if gui.config.servers.get(*i).is_some_and(|e| is_bundled(gui, &e.url)) {
                 gui.note = Some((t!("gui.srv.bundled_note").to_string(), false));
             } else {
-                gui.servers.confirm = Some(*i);
+                gui.servers.confirm = gui.config.servers.get(*i).map(|e| e.url.clone());
             }
         }
         Act::SrvConfirm(yes) => {
-            if let Some(index) = gui.servers.confirm.take()
+            if let Some(url) = gui.servers.confirm.take()
                 && *yes
+                && let Some(index) = gui.config.servers.iter().position(|e| config::same_server(&e.url, &url))
             {
                 remove_server(gui, index);
             }
@@ -1299,11 +1333,7 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         Act::FormSubmit => submit_form(gui),
         Act::FormCancel => {
             gui.servers.form = None;
-            // A dial walked away from must not ambush a later connect, and
-            // its tunnel is not held any longer.
-            gui.servers.pending_code = None;
-            gui.servers.pending_dial = None;
-            gui.app.tunnel_hold = None;
+            drop_dial(gui);
         }
         Act::QrClose => gui.servers.qr = None,
         Act::Guard => {}
@@ -1346,8 +1376,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
         if submitting {
             if key.code == KeyCode::Esc && !session_login {
                 gui.servers.form = None;
-                gui.servers.pending_code = None;
-                gui.servers.pending_dial = None;
+                drop_dial(gui);
             }
             return Some(false);
         }
@@ -1986,8 +2015,8 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
 pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if gui.servers.form.is_some() {
         draw_form(frame, gui, area);
-    } else if let Some(index) = gui.servers.confirm {
-        draw_confirm(frame, gui, area, index);
+    } else if let Some(url) = gui.servers.confirm.clone() {
+        draw_confirm(frame, gui, area, &url);
     } else if gui.servers.qr.is_some() {
         draw_qr(frame, gui, area);
     }
@@ -2353,15 +2382,14 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     tall_secondary(frame, &mut gui.ui, beside, &back_label, back_act);
 }
 
-fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, index: usize) {
+fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, url: &str) {
     gui.ui.click(area, Act::Guard);
-    let Some(entry) = gui.config.servers.get(index) else {
+    let Some(entry) = gui.config.servers.iter().find(|e| config::same_server(&e.url, url)) else {
         gui.servers.confirm = None;
         return;
     };
-    let url = entry.url.clone();
     let shown = config::display_name(entry);
-    let tunnel = crate::quickconnect::is_tunnel_id(&url);
+    let tunnel = crate::quickconnect::is_tunnel_id(url);
     let inner = modal_frame_on(frame, &mut gui.ui, area, 56, if tunnel { 11 } else { 9 }, th().danger);
     put(frame, inner.x + 1, inner.y, &t!("gui.srv.remove_title"), bright_bold());
     modal_close(frame, &mut gui.ui, inner, Act::SrvConfirm(false));
@@ -3093,6 +3121,12 @@ mod tests {
         assert!(gui.servers.pending_dial.is_none());
         assert!(gui.app.session.tunnel_code.is_none(), "the session never felt it");
         assert_eq!(gui.app.session.server_id, "http://attic.local:3000", "still home");
+
+        // Esc while it dials: nothing of it is held on to.
+        submit_form(&mut gui);
+        assert!(gui.app.tunnel_hold.is_some());
+        handle_key(&mut gui, ratatui::crossterm::event::KeyEvent::from(ratatui::crossterm::event::KeyCode::Esc));
+        assert!(gui.servers.form.is_none() && gui.servers.pending_dial.is_none() && gui.app.tunnel_hold.is_none());
     }
 
     #[test]
@@ -3357,16 +3391,19 @@ mod tests {
     /// A server slow to answer, whose address is edited meanwhile: what it
     /// was asked under the old name was nobody's answer by then, and the
     /// rooms said "reaching…" for as long as they were open, with no Try
-    /// again. It is asked at the new address, with the token it has there,
-    /// by either way an edit is saved, for itself or for a peer of its.
+    /// again. And one that did not answer, its address put right, was tried
+    /// again at the old one. It is asked at the new address, with the token
+    /// it has there, by either way an edit is saved, for itself or for a peer
+    /// of its.
     #[test]
-    fn a_server_whose_address_is_edited_while_it_is_on_its_way_is_asked_at_the_new_one() {
+    fn a_server_whose_address_is_edited_before_it_has_answered_is_asked_at_the_new_one() {
         let _en = english();
         let scratch = Scratch::new("gui-edit-reaching");
         let _ = &scratch;
         let (old, new) = ("http://attic.local:3000", "http://attic.lan:3000");
-        for (of_a_peer, signed_in) in [(false, false), (true, false), (false, true), (true, true)] {
-            let what = format!("a peer's: {of_a_peer}, with a password: {signed_in}");
+        for case in 0..8 {
+            let [of_a_peer, signed_in, offline] = [1, 2, 4].map(|bit| case & bit != 0);
+            let what = format!("a peer's: {of_a_peer}, with a password: {signed_in}, offline: {offline}");
             let mut config = Config::default();
             let mut shed = entry(&config::peer_identity(old, 7), None);
             shed.peer = Some(config::PeerEntry { parent: old.into(), id: 7, name: "Shed".into(), missing: false, hidden: false });
@@ -3378,6 +3415,10 @@ mod tests {
             let mut gui = Gui::new(config, true, App::new(None, None, None));
             switch_to(&mut gui, usize::from(of_a_peer));
             assert_eq!(connects(&gui), [old], "{what}");
+            if offline {
+                deliver(&mut gui, Event::Error("no answer".into()));
+                gui.app.path = "music/Air".into();
+            }
             gui.pending.clear();
 
             open_edit(&mut gui, 0);
@@ -3398,6 +3439,7 @@ mod tests {
             }
 
             assert_eq!(connects(&gui), [new], "{what}");
+            assert_eq!(gui.app.path, if offline { "music/Air" } else { "" }, "{what}");
             let token = if signed_in { "jwt2" } else { "jwt" };
             assert_eq!(gui.app.session.token.as_deref(), Some(token), "{what}");
             let id = if of_a_peer { config::peer_identity(new, 7) } else { new.to_string() };
@@ -3412,6 +3454,72 @@ mod tests {
             deliver(&mut gui, answered(new, &id));
             assert!(gui.app.connected && gui.servers.switching.is_none(), "{what}");
             assert_eq!(gui.app.session.server_id, id, "{what}");
+        }
+    }
+
+    /// A server that signed the user out, or whose certificate is not
+    /// trusted, is put right in Manage Servers. That was saved, and the
+    /// session kept what it had: Try again asked for the password just typed,
+    /// and every song queued from there was skipped. It is asked again with
+    /// what it has now, for itself or for a peer of its.
+    #[test]
+    fn a_server_edited_while_no_session_is_up_is_asked_with_what_it_has_now() {
+        let _en = english();
+        let scratch = Scratch::new("gui-edit-signed-out");
+        let _ = &scratch;
+        let asked = |gui: &mut Gui| -> Vec<(Option<String>, bool)> {
+            let connects = |effect: Effect| match effect {
+                Effect::Api(ApiCmd::Connect { token, self_signed, .. }) => Some((token, self_signed)),
+                _ => None,
+            };
+            std::mem::take(&mut gui.pending).into_iter().filter_map(connects).collect()
+        };
+        let signs_in = |gui: &mut Gui, token: &str| {
+            let (url, username, token) = (ATTIC.to_string(), Some("paul".to_string()), Some(token.to_string()));
+            apply_outcome(gui, Outcome { url, username, token, self_signed: false, switch: false, editing: Some(ATTIC.into()), result: Ok(()) });
+        };
+        for (of_a_peer, still_out) in [(false, false), (false, true), (true, false), (true, true)] {
+            let what = format!("a peer's: {of_a_peer}, still out: {still_out}");
+            let id = if of_a_peer { config::peer_identity(ATTIC, 7) } else { ATTIC.to_string() };
+            let mut shed = entry(&config::peer_identity(ATTIC, 7), None);
+            shed.peer = Some(config::PeerEntry { parent: ATTIC.into(), id: 7, name: "Shed".into(), missing: false, hidden: false });
+            let config = Config { servers: vec![entry(ATTIC, Some("paul")), shed], ..Default::default() };
+            config::save(&config).unwrap();
+            let mut credentials = config::Credentials::default();
+            config::store_token(&mut credentials, ATTIC, Some("old".into()));
+            config::save_credentials(&credentials).unwrap();
+            let mut gui = Gui::new(config, true, App::new(None, None, None));
+            switch_to(&mut gui, usize::from(of_a_peer));
+            assert_eq!(asked(&mut gui), [(Some("old".into()), false)], "{what}");
+            let turned_away = || Event::NeedsLogin { server: ATTIC.into(), id: id.clone(), token: Some("old".into()) };
+            if !still_out {
+                deliver(&mut gui, turned_away());
+                gui.act(Act::FormCancel);
+            }
+
+            signs_in(&mut gui, "new");
+            assert_eq!(asked(&mut gui), [(Some("new".into()), false)], "{what}");
+            assert_eq!(gui.servers.switching.as_deref(), Some(id.as_str()), "{what}");
+            if still_out {
+                deliver(&mut gui, turned_away());
+                assert!(gui.servers.form.is_none() && gui.app.connecting, "{what}: that was the old one's");
+            }
+            // An edit that types no password: its certificate is trusted now,
+            // and then nothing it is asked with has changed.
+            for (self_signed, asks) in [(true, vec![(Some("new".to_string()), true)]), (true, Vec::new())] {
+                let row = gui.config.servers.iter().position(|s| s.url == ATTIC).unwrap();
+                open_edit(&mut gui, row);
+                gui.servers.form.as_mut().unwrap().self_signed = self_signed;
+                submit_form(&mut gui);
+                assert_eq!(asked(&mut gui), asks, "{what}");
+            }
+            // One that is up goes on with what it has: a refusal of that is
+            // known by it.
+            deliver(&mut gui, Event::Connected { server: ATTIC.into(), id, username: None, token: None, ping: Box::default() });
+            gui.pending.clear();
+            signs_in(&mut gui, "newer");
+            assert!(gui.app.connected && asked(&mut gui).is_empty(), "{what}");
+            assert_eq!(gui.app.session.token.as_deref(), Some("new"), "{what}");
         }
     }
 
@@ -3493,7 +3601,7 @@ mod tests {
         // Remove the tunnel: confirm, and the pairing code goes with it.
         gui.servers.cursor = 1;
         gui.act(Act::SrvRemove(1));
-        assert_eq!(gui.servers.confirm, Some(1));
+        assert_eq!(gui.servers.confirm.as_deref(), Some("mstream+iroh://endpointabcdef123456"));
         let all = draw(&mut gui).join("\n");
         // Wrapped across the modal's width, so ask for a stable fragment.
         assert!(all.contains("pairing code"), "removal says what a tunnel loses");
@@ -3505,6 +3613,60 @@ mod tests {
             None,
             "removing a server is the one flow that drops its code"
         );
+    }
+
+    /// The question kept the number of a row, and a session saved while it
+    /// stood puts its server first in the list: it named the server above
+    /// then, and Yes removed that one, with its token and its pairing code.
+    #[test]
+    fn the_remove_question_stays_with_its_server_as_the_list_changes() {
+        let _en = english();
+        let scratch = Scratch::new("gui-remove-order");
+        let _ = &scratch;
+        let [attic, barn, office] = ["http://attic.local:3000", "http://barn.local:3000", "http://office.local:3000"];
+        let config = Config { servers: [attic, barn, office].map(|url| entry(url, None)).to_vec(), ..Default::default() };
+        config::save(&config).unwrap();
+        let mut gui = Gui::new(config, true, App::new(None, None, None));
+        let asks = |gui: &mut Gui, name: &str| draw(gui).join("\n").contains(&*t!("gui.srv.remove_body", server = name));
+        gui.act(Act::SrvRemove(1));
+        assert!(asks(&mut gui, barn));
+        config::touch_server(&mut gui.config, office, None);
+        config::save(&gui.config).unwrap();
+        assert!(asks(&mut gui, barn));
+        gui.act(Act::SrvConfirm(true));
+        let left: Vec<&str> = gui.config.servers.iter().map(|s| s.url.as_str()).collect();
+        assert_eq!(left, [office, attic]);
+        // Gone by itself, it is asked about no longer.
+        gui.act(Act::SrvRemove(1));
+        gui.config.servers.pop();
+        draw(&mut gui);
+        assert!(gui.servers.confirm.is_none());
+    }
+
+    /// Removed while it was browsed, a server was in the list again with the
+    /// next switch, or as the player closed.
+    #[test]
+    fn a_server_removed_while_it_is_browsed_is_not_listed_again() {
+        let _en = english();
+        let scratch = Scratch::new("gui-remove-browsed");
+        let _ = &scratch;
+        let [attic, office] = [ATTIC, "http://office.local:3000"];
+        let config = Config { servers: [attic, office].map(|url| entry(url, None)).to_vec(), ..Default::default() };
+        config::save(&config).unwrap();
+        let mut gui = Gui::new(config, true, App::new(None, None, None));
+        let answered = |gui: &mut Gui, id: &str| {
+            let (server, id) = (id.to_string(), id.to_string());
+            deliver(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+        };
+        switch_to(&mut gui, 0);
+        answered(&mut gui, attic);
+        gui.act(Act::SrvRemove(0));
+        gui.act(Act::SrvConfirm(true));
+        assert!(gui.app.connected && gui.app.session.server_id == attic, "it plays on");
+        answered(&mut gui, office);
+        assert_eq!(gui.app.session.server_id, office);
+        let listed: Vec<String> = config::load().unwrap().servers.into_iter().map(|s| s.url).collect();
+        assert_eq!(listed, [office]);
     }
 
     #[test]
@@ -3536,7 +3698,7 @@ mod tests {
         let text = draw(&mut gui).join("\n");
         assert!(text.contains(&t!("gui.srv.act_remove").to_string()), "{text}");
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
-        assert_eq!(gui.servers.confirm, Some(1));
+        assert_eq!(gui.servers.confirm.as_deref(), Some("http://office.local:3000"));
         gui.act(Act::SrvConfirm(false));
 
         // Editing the bundled entry: the URL field is locked and skipped.
@@ -3644,7 +3806,7 @@ mod tests {
         let text = draw(&mut gui).join("\n");
         assert!(text.contains("no longer shared by"), "{text}");
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
-        assert_eq!(gui.servers.confirm, Some(at));
+        assert_eq!(gui.servers.confirm.as_ref(), Some(&gui.config.servers[at].url));
         gui.act(Act::SrvConfirm(true));
         assert_eq!(gui.config.servers.len(), 2, "forgotten");
     }

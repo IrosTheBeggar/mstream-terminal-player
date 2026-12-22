@@ -824,14 +824,17 @@ pub(crate) fn remember(app: &App) {
     adopt_log_level(&mut config, &app);
     // Keyed on the identity, never the endpoint: a tunnel session's loopback
     // port is meaningless by the next run.
-    // A tunnel identity removed from the list is not put back by
-    // remembering where it was: the entry would come back without its
-    // pairing code, become the launch server, and fail every launch.
-    let saved = config.servers.iter().any(|s| config::same_server(&s.url, &app.session.server_id));
-    let resurrects_tunnel = !saved && crate::quickconnect::is_tunnel_id(&app.session.server_id);
-    if !app.session.server_id.is_empty() && !resurrects_tunnel {
-        config::touch_server(&mut config, &app.session.server_id, app.session.username.clone());
-        config::set_last_path(&mut config, &app.session.server_id, &app.path);
+    // A server taken off the list is not put back by remembering where it
+    // was. Nor is a tunnel's identity, which would come back without its
+    // pairing code, become the launch server, and fail every launch; nor a
+    // peer's, which is its parent's to list and no address by itself.
+    let id = app.session.server_id.as_str();
+    let taken_off = app.unlisted.iter().any(|gone| config::same_server(gone, id));
+    let resurrects = !listed(&config, id)
+        && (taken_off || crate::quickconnect::is_tunnel_id(id) || id.starts_with(config::PEER_ID_PREFIX));
+    if !id.is_empty() && !resurrects {
+        config::touch_server(&mut config, id, app.session.username.clone());
+        config::set_last_path(&mut config, id, &app.path);
     }
     if let Err(e) = config::save(&config) {
         eprintln!("warning: could not save settings: {e}");
@@ -1871,6 +1874,29 @@ mod tests {
         remember(&app);
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.contains("music/Artist"), "got: {saved}");
+    }
+
+    /// A server taken off the list was put back as the player closed, for the
+    /// session was still on it: first in the list, so the next launch opened
+    /// it, and without its token. A peer's name on its own opened nothing.
+    #[test]
+    fn a_server_taken_off_the_list_stays_off_it_as_its_place_is_kept() {
+        let scratch = crate::config::testing::Scratch::new("remember-unlisted");
+        let _ = &scratch;
+        let (attic, office) = ("http://attic:3000", "http://office:3000");
+        let listed_after = |id: &str, unlisted: &[&str]| {
+            let config = config::Config { servers: vec![config::ServerEntry { url: office.into(), ..Default::default() }], ..Default::default() };
+            config::save(&config).unwrap();
+            let mut app = App::new(None, None, None);
+            app.session.server_id = id.into();
+            app.unlisted = unlisted.iter().map(|gone| gone.to_string()).collect();
+            remember(&app);
+            config::load().unwrap().servers.into_iter().map(|s| s.url).collect::<Vec<_>>()
+        };
+        assert_eq!(listed_after(attic, &[]), [attic, office], "one given on the command line is saved");
+        assert_eq!(listed_after(attic, &[attic]), [office]);
+        assert_eq!(listed_after(&config::peer_identity(attic, 7), &[attic]), [office]);
+        assert_eq!(listed_after(office, &[office]), [office], "added again since");
     }
 
     #[test]

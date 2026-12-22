@@ -4184,6 +4184,9 @@ fn a_server_renamed_while_it_is_on_its_way_waits_for_nobody() {
         assert!(app.rename_server(ATTIC, "http://attic.lan:3000"));
         assert!(!app.connecting, "nothing it could be answered with is taken for it");
         assert_eq!(app.reconnect().len(), 1, "and it can be tried again");
+        // Nor did it answer where it was: that is not the place to ask.
+        app.apply_event(Event::Error("no answer".into()));
+        assert!(app.rename_server("http://attic.lan:3000", ATTIC));
     }
     // Another's name, and one that is up, are no news to a Connect.
     let mut app = federated_app();

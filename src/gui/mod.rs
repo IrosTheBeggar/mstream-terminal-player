@@ -8087,7 +8087,7 @@ mod tests {
                 seat(gui, Screen::Admin, FILES_NAV);
                 gui.act(Act::SrvAdd);
             }, true),
-            ("a server's remove confirm", |gui| gui.servers.confirm = Some(0), true),
+            ("a server's remove confirm", |gui| gui.servers.confirm = Some("http://host:3000".into()), true),
             ("a server's QR", |gui| {
                 gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
             }, true),

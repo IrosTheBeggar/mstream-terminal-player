@@ -2113,6 +2113,9 @@ pub struct App {
     /// The server whose pairing code was found gone ([`App::begin`]). The
     /// session names none from then on, and what it still holds is that one's.
     unpaired: String,
+    /// The servers taken off the saved list in this run. The session stays on
+    /// one that it was on, and as its place is kept it is not listed again.
+    pub(crate) unlisted: std::collections::BTreeSet<String>,
     /// The folder the next session seated opens at, where the shell knows
     /// one: it reads the saved places, and says so just before the App hears
     /// of a server it did not pick.
@@ -2581,6 +2584,7 @@ impl App {
             moves_out: 0,
             seated_as: String::new(),
             unpaired: String::new(),
+            unlisted: Default::default(),
             opens_at: None,
             bundled_server: None,
             resume_queue: true,

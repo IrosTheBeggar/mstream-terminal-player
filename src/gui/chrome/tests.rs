@@ -6178,7 +6178,7 @@ fn a_press_under_the_scrim_is_the_cells_modals_as_ruling_3_says() {
         }),
         ("a server's remove confirm", |gui| {
             gui.config.servers.push(ServerEntry { url: "http://host:3000".into(), ..Default::default() });
-            gui.servers.confirm = Some(0);
+            gui.servers.confirm = Some("http://host:3000".into());
         }),
         ("a server's QR", |gui| {
             gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
