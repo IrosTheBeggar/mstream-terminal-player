@@ -10,9 +10,9 @@ use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event as TermEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::*;
-use crate::api::types::{Album, DirListing, FileEntry, FileMetadata, GenreSource, JobMark, MoodFilter, PluginJob, Track, TrackMetadata};
+use crate::api::types::{Album, AlbumCredit, DirListing, FileEntry, FileMetadata, GenreSource, JobMark, MoodFilter, PluginJob, Track, TrackMetadata};
 use crate::config::{Config, ServerEntry};
-use crate::gui::browse::egui_view::Geom;
+use crate::gui::browse::egui_view::{Geom, HeadSpot, Places, Rows};
 use crate::gui::keep_doors::tests as keeping;
 use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, LISTS, artists, files_view, frame_gui, genres, land, list_gui, listed, openers_gui, relaxed, songs};
 use crate::gui::moods::MoodAct;
@@ -2489,8 +2489,7 @@ fn the_rooms_controls_are_the_cells_controls_state_by_state() {
     }
 }
 
-/// Files on a peer at the page `arrive` goes to, egui's, `jobs` known of its
-/// copies.
+/// A peer at the page `arrive` goes to, egui's, `jobs` known of its copies.
 fn peers_gui(arrive: impl Fn(&mut Gui), jobs: &[PluginJob]) -> Gui {
     let mut gui = keeping::peer_gui();
     gui.chrome.forced = Some(FRAME);
@@ -2520,6 +2519,126 @@ fn marked_jobs(own: Option<JobMark>) -> Vec<PluginJob> {
     ];
     jobs.extend(own.map(keeping::folder_job));
     jobs
+}
+
+/// A page of a peer's that its copies show on.
+#[derive(Clone, Copy)]
+struct PeersPage {
+    what: &'static str,
+    /// The way there, all of it landed.
+    up: keeping::Step,
+    /// What the page's own copy is of, its scope and its key, where line one
+    /// has a spot for Keep a copy's word or for how that copy stands.
+    own: Option<(&'static str, &'static str)>,
+}
+
+/// One of each kind: a folder, an album, an artist's wall, and the lists whose
+/// songs alone have copies, Recent's, a genre's and a search's.
+fn peers_pages() -> [PeersPage; 6] {
+    [
+        PeersPage { what: "a folder", up: marked_folder, own: Some(("folder", "folder:peerlib/boukmanflow")) },
+        PeersPage {
+            what: "an album",
+            up: |gui| keeping::album_page(gui, keeping::tapes_node(AlbumCredit::Known("Boukmanflow".into())), keeping::tapes(Some("Boukmanflow"))),
+            own: Some(("album", "album:boukmanflow|borrowed tapes")),
+        },
+        PeersPage {
+            what: "an artist's wall",
+            up: |gui| keeping::artist_wall(gui, "Boukmanflow", keeping::bouk_wall()),
+            own: Some(("artist", "artist:boukmanflow")),
+        },
+        PeersPage {
+            what: "Recent",
+            up: |gui| {
+                gui.act(Act::Nav(RECENT_NAV));
+                land(gui, LibraryData::Tracks(keeping::tapes(None)));
+            },
+            own: None,
+        },
+        PeersPage {
+            what: "a genre",
+            up: |gui| {
+                gui.active = GENRES_NAV;
+                let asked = gui.app.open_library_node(LibraryNode::Genre("Boom Bap".into(), GenreSource::default()), true);
+                gui.pend(asked);
+                land(gui, LibraryData::Tracks(keeping::tapes(None)));
+            },
+            own: None,
+        },
+        PeersPage {
+            what: "a search's titles",
+            up: |gui| {
+                searches::type_search(gui, "moon");
+                searches::key(gui, KeyCode::Enter);
+                searches::land(gui, "moon", searches::hits([1, 1, 3, 2, 0]));
+                searches::open(gui, 2);
+            },
+            own: None,
+        },
+    ]
+}
+
+/// The copy under `key` of all that `scope` names, standing at `mark`.
+fn copy_of(scope: &str, key: &str, mark: JobMark) -> PluginJob {
+    let mut job = keeping::folder_job(mark);
+    (job.key, job.params.scope) = (Some(key.into()), Some(scope.into()));
+    job
+}
+
+/// What is known of the copies of what stands on [`peers_pages`]: those of
+/// [`marked_jobs`], one of an album on its way, one of a song found waiting,
+/// and `own` of the page's.
+fn peers_jobs(page: &PeersPage, own: Option<JobMark>) -> Vec<PluginJob> {
+    let none = serde_json::Value::Null;
+    let mut jobs = marked_jobs(None);
+    jobs.push(keeping::job(76, "album:boukmanflow|harbour lights", Some("album"), "running", 1, none.clone()));
+    jobs.push(keeping::job(77, "text:song 01", None, "queued", 1, none));
+    jobs.extend(page.own.zip(own).map(|((scope, key), mark)| copy_of(scope, key, mark)));
+    jobs
+}
+
+/// The rows of the list egui draws, while the room up has some.
+fn rows_up(gui: &Gui) -> Option<Rows<'_>> {
+    use crate::gui::browse::egui_view::Body;
+    use crate::gui::middle::egui_view::RoomView;
+    use crate::gui::search::egui_view::Body as Found;
+    let body = match middle::view(gui)?.room? {
+        RoomView::Files(view) => view.body,
+        RoomView::Lists(view) => view.body,
+        RoomView::Album(view) => view.body,
+        RoomView::Search(view) => {
+            let Found::Rows(rows, _) = view.body else { return None };
+            return Some(rows);
+        }
+        RoomView::Wall(_) => return None,
+    };
+    let Body::Rows(rows) = body else { return None };
+    Some(rows)
+}
+
+/// How the copies of the rows on view, or of a wall's cards, stand, as egui
+/// draws them.
+fn marks_up(gui: &Gui) -> Vec<Option<JobMark>> {
+    use crate::gui::albums::egui_view::WallBody;
+    use crate::gui::middle::egui_view::RoomView;
+    match middle::view(gui).and_then(|view| view.room) {
+        Some(RoomView::Wall(view)) => match view.body {
+            WallBody::Cards(cards) => cards.marks,
+            _ => Vec::new(),
+        },
+        _ => rows_up(gui).map(|rows| rows.marks).unwrap_or_default(),
+    }
+}
+
+/// The spot of the page up, as egui draws it.
+fn spot_up(gui: &Gui) -> Option<HeadSpot> {
+    use crate::gui::middle::egui_view::RoomView;
+    match middle::view(gui)?.room? {
+        RoomView::Files(view) => view.head?.spot,
+        RoomView::Album(view) => view.spot,
+        RoomView::Wall(view) => view.head?.spot,
+        _ => None,
+    }
 }
 
 /// A peer's Files, drawn by egui, offers the controls the cells' offers, state
@@ -3091,14 +3210,22 @@ fn searchs_controls_are_the_cells_controls_state_by_state() {
 
 /// One of the two players a walk drives side by side, through Search
 /// ([`searchs_keys_and_presses_do_in_egui_what_they_do_in_cells`]) or a
-/// peer's Files ([`a_peers_files_keys_and_presses_do_in_egui_what_they_do_in_cells`]):
-/// its Gui, the passes over its window, the loop its input goes through, and
-/// the list of the room walked.
+/// peer's rooms ([`PeersWalk`]): its Gui, the passes over its window, the loop
+/// its input goes through, and what a test leaves out of what it draws.
 struct Player {
     stage: Stage,
     gui: Gui,
     ctx: crate::gui::Ctx,
-    list: List,
+    without: Option<Without>,
+}
+
+/// What a peer's page can be drawn without, to see that the walk tells it.
+#[derive(Clone, Copy, Debug)]
+enum Without {
+    /// How its rows' or its cards' copies stand.
+    Marks,
+    /// Keep a copy's word on line one, or how the page's own copy stands.
+    Spot,
 }
 
 /// What the room says of itself, its letters and figures alone: the faces set
@@ -3115,16 +3242,16 @@ struct Says {
 impl Player {
     /// In Search, on the user's own server.
     fn new(faces: Faces) -> Player {
-        let mut player = Player::of(searches::stage(), faces, Stage::new(), List::Search);
+        let mut player = Player::of(searches::stage(), faces, Stage::new());
         player.gui.pending.clear();
         player
     }
 
-    /// `gui` on `stage`, the room `list` is in walked.
-    fn of(mut gui: Gui, faces: Faces, stage: Stage, list: List) -> Player {
+    /// `gui` on `stage`.
+    fn of(mut gui: Gui, faces: Faces, stage: Stage) -> Player {
         gui.chrome.forced = Some(faces);
         let ctx = crate::gui::tests::quiet_ctx(&gui);
-        let mut player = Player { stage, gui, ctx, list };
+        let mut player = Player { stage, gui, ctx, without: None };
         player.point(player.off());
         player
     }
@@ -3140,7 +3267,10 @@ impl Player {
             Do::Key(code) => self.hears(TermEvent::Key(KeyEvent::new(*code, KeyModifiers::NONE))),
             Do::Type(words) => words.chars().for_each(|c| self.hears(TermEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)))),
             Do::Press(act) => self.press(act, MouseButton::Left, step),
-            Do::Context(index) => self.press(&Act::PaneRow(self.list, *index, RowVerb::Open), MouseButton::Right, step),
+            Do::Context(index) => {
+                let list = self.gui.room_list().expect("a list up");
+                self.press(&Act::PaneRow(list, *index, RowVerb::Open), MouseButton::Right, step);
+            }
             Do::Wheel => self.mouse(MouseEventKind::ScrollDown, egui::pos2(300.0, 200.0)),
             Do::Comes(comes) => comes(&mut self.gui),
         }
@@ -3190,9 +3320,10 @@ impl Player {
             let stands = player.controls().into_iter().rev().find(|(_, does)| does == act);
             stands.unwrap_or_else(|| panic!("{what}: {act:?} stands: {:?}", player.controls())).0.center()
         };
-        // A song's verbs stand only while the pointer is on its row.
-        if let Some(index) = entry_of(act) {
-            let name = middle(self, &Act::PaneRow(self.list, index, RowVerb::Open));
+        // A song's verbs stand only while the pointer is on its row. A wall's
+        // cards have none.
+        if let Some((index, list)) = entry_of(act).zip(self.gui.room_list()) {
+            let name = middle(self, &Act::PaneRow(list, index, RowVerb::Open));
             self.point(name);
         }
         let at = middle(self, act);
@@ -3206,18 +3337,34 @@ impl Player {
         }
     }
 
-    /// What the room says, the pointer off it.
+    /// One frame of the window, its rows, less what the player is `without`.
+    fn drawn(&mut self) -> Vec<String> {
+        let grid = self.stage.cells.grid;
+        let rows = draw_at(&mut self.gui, grid.width, grid.height);
+        match self.without {
+            Some(Without::Marks) => self.gui.app.keep_marks_drop(),
+            Some(Without::Spot) => {
+                let slot = self.gui.middle.mark.as_mut().and_then(|mark| mark.room.as_mut());
+                slot.expect("the room's slot").spot = None;
+            }
+            None => {}
+        }
+        rows
+    }
+
+    /// What Search says, the pointer off it.
     fn says(&mut self) -> Says {
-        let rows = draw(&mut self.gui);
+        let rows = self.drawn();
         let controls = self.rooms();
         let opens = |(rect, act): &(egui::Rect, Act)| rows_in(std::slice::from_ref(act)).first().map(|index| (*index, *rect));
         let listed: BTreeMap<usize, egui::Rect> = controls.iter().filter_map(opens).collect();
         let letters = |words: &str| words.chars().filter(|c| c.is_alphanumeric() || *c == '+').collect::<String>();
         let foot = listed.values().map(|rect| rect.max.y).fold(f32::MIN, f32::max);
         if self.gui.chrome.forced == Some(CELLS_ROOM) {
-            let top = self.gui.room_rect().y;
+            let columns = self.gui.room_rect();
+            let top = columns.y;
             let line = |y: u16| {
-                let row = rows[usize::from(y)].chars().skip(usize::from(ROOM.x)).take(usize::from(ROOM.width));
+                let row = rows[usize::from(y)].chars().skip(usize::from(columns.x)).take(usize::from(columns.width));
                 letters(&row.collect::<String>())
             };
             // The list's last row stands two over the bar (`search::draw`).
@@ -3225,7 +3372,7 @@ impl Player {
             return Says {
                 bands: [1, 3, 4].map(|down| line(top + down)),
                 rows: listed.iter().map(|(index, rect)| (*index, line((rect.min.y / 16.0) as u16))).collect(),
-                under: (under + 2 < ROOM.bottom()).then(|| line(under)),
+                under: (under + 2 < columns.bottom()).then(|| line(under)),
             };
         }
         let (_, at, _) = laid_out(&self.gui);
@@ -3495,7 +3642,7 @@ fn they_stand_alike(step: &str, egui: &mut Player, cells: &mut Player) {
     }
 }
 
-/// What Files says of itself, on the page of a peer's folder, less what each
+/// What a browse room says of itself, on a page of a peer's, less what each
 /// face draws in its own way: the way back and the step, which are vectors in
 /// one and glyphs in the other, a state's "◷ ", "✓ " or "× ", which the
 /// cells put before its word, and the capitals of Try again's button in egui.
@@ -3506,7 +3653,8 @@ struct PageSays {
     one: String,
     /// Line two, its letters alone.
     two: String,
-    /// All that stands under them, line by line, its spaces out.
+    /// All that stands under them, line by line, its spaces out; on a wall
+    /// what its cards say, one after another ([`card_said`]).
     rest: String,
     /// What each row's lead wears, in the cells' glyph for it, from the top.
     leads: Vec<String>,
@@ -3518,90 +3666,152 @@ fn plain(words: &str) -> String {
     words.chars().filter(|c| !own(*c)).collect()
 }
 
+/// What a wall's card says as [`PageSays`] has it, each face cutting its two
+/// lines at a place of its own: its name as far as the cells write it, and how
+/// the album's copy stands, or the figures of its year, which its artist
+/// follows.
+fn card_said(name: &str, below: &str) -> String {
+    let name: String = name.chars().take(11).collect();
+    let years = below.starts_with(|c: char| c.is_ascii_digit());
+    let below: String = below.chars().take(if years { 4 } else { usize::MAX }).collect();
+    format!("{}, {}\n", plain(&name), plain(&below))
+}
+
 /// The page's own spot in line one as [`PageSays`] has it: Keep a copy's word,
-/// or how the folder's copy stands.
+/// or how the page's copy stands.
 fn spot_said(one: &str) -> Option<&'static str> {
     let words = std::iter::once("keep a copy").chain(keeping::MARKS.map(|(_, words)| words));
     words.into_iter().find(|words| one.contains(&plain(words)))
 }
 
 impl Player {
-    /// The entries whose rows stand in Files, by the top of each.
+    /// The entries whose rows stand in the room, by the top of each.
     fn listed(&self) -> BTreeMap<usize, f32> {
         self.rooms().iter().filter_map(|(rect, act)| Some((rows_in(std::slice::from_ref(act)).first().copied()?, rect.min.y))).collect()
     }
 
-    /// What Files says, the pointer off it and every row on view.
+    /// Where a wall's cards stand, by their places on its page.
+    fn cards(&self) -> BTreeMap<usize, egui::Rect> {
+        let card = |(rect, act): (egui::Rect, Act)| if let Act::AlbCell(k) = act { Some((k, rect)) } else { None };
+        self.rooms().into_iter().filter_map(card).collect()
+    }
+
+    /// What each row's lead wears, in the cells' glyph for it, from the top:
+    /// as `rows` show it, the last frame's, or as egui's pass is handed it.
+    fn leads(&self, rows: &[String]) -> Vec<String> {
+        if self.gui.chrome.forced == Some(CELLS_ROOM) {
+            let x = usize::from(self.gui.room_rect().x);
+            let tops: BTreeSet<usize> = self.listed().values().map(|top| (top / 16.0) as usize).collect();
+            return tops.into_iter().map(|y| rows[y].chars().nth(x).expect("the lead's cell").to_string()).collect();
+        }
+        let Some(rows) = rows_up(&self.gui) else { return Vec::new() };
+        // The entry of row `index`, whatever the list hides of the pane's.
+        let entry = |index: usize| match &rows.places {
+            Places::After(_) => rows.entries.get(index),
+            Places::At(places) => places.get(index).and_then(|at| rows.entries.get(*at)),
+        };
+        let on_view = (rows.first..rows.first + rows.visible).map_while(|index| Some((index, entry(index)?)));
+        let lead = |(index, entry): (usize, &Entry)| {
+            let plays = matches!(entry, Entry::Track { track, .. } if rows.playing == Some(track.filepath.as_str()));
+            let mark = rows.marks.get(index - rows.first).copied().flatten().map(crate::gui::keep::mark_glyph);
+            if plays { "\u{25b8}" } else { mark.unwrap_or(" ") }.to_string()
+        };
+        on_view.map(lead).collect()
+    }
+
+    /// [`Player::leads`] of a frame drawn for it.
+    fn row_leads(&mut self) -> Vec<String> {
+        let rows = self.drawn();
+        self.leads(&rows)
+    }
+
+    /// What a browse room says, the pointer off it and every row on view.
     fn page_says(&mut self) -> PageSays {
-        let grid = self.stage.cells.grid;
-        let rows = draw_at(&mut self.gui, grid.width, grid.height);
-        let listed = self.listed();
+        let rows = self.drawn();
+        let cards = self.cards();
+        let leads = if cards.is_empty() { self.leads(&rows) } else { Vec::new() };
         let up = self.gui.app.connected;
         if self.gui.chrome.forced == Some(CELLS_ROOM) {
             let room = self.gui.room_rect();
             let line = |y: u16, from: u16| -> String {
                 rows[usize::from(y)].chars().skip(usize::from(room.x + from)).take(usize::from(room.width - from)).collect()
             };
-            let tops: BTreeSet<u16> = listed.values().map(|top| (top / 16.0) as u16).collect();
-            // A row's words start two in, after its lead.
-            let under = room.y + 1 + u16::from(up)..room.bottom();
+            let rest = if cards.is_empty() {
+                let tops: BTreeSet<u16> = self.listed().values().map(|top| (top / 16.0) as u16).collect();
+                // A row's words start two in, after its lead.
+                let under = room.y + 1 + u16::from(up)..room.bottom();
+                under.map(|y| plain(&line(y, if tops.contains(&y) { 2 } else { 0 }))).collect()
+            } else {
+                // Its two lines are its last.
+                let said = |card: &egui::Rect| {
+                    let (x, w, foot) = ((card.min.x / 8.0).round() as usize, (card.width() / 8.0).round() as usize, (card.max.y / 16.0).round() as usize);
+                    let words = |y: usize| rows[y].chars().skip(x).take(w).collect::<String>();
+                    card_said(&words(foot - 2), &words(foot - 1))
+                };
+                cards.values().map(said).collect()
+            };
             return PageSays {
                 one: plain(&line(room.y, 0)),
                 two: if up { line(room.y + 1, 0).replace("[X]", "").chars().filter(|c| c.is_alphanumeric()).collect() } else { String::new() },
-                rest: under.map(|y| plain(&line(y, if tops.contains(&y) { 2 } else { 0 }))).collect(),
-                leads: tops.iter().map(|y| line(*y, 0).chars().next().unwrap().to_string()).collect(),
+                rest,
+                leads,
             };
         }
         let (_, at, _) = laid_out(&self.gui);
         let (_, full) = self.stage.shot(&self.gui, Vec::new(), false);
         let room = room_paint(&self.stage, &self.gui);
-        let mut texts: Vec<(i32, f32, String)> = Vec::new();
+        let mut texts: Vec<(i32, egui::Rect, String)> = Vec::new();
         for clipped in full.shapes.iter().filter(|clipped| room.contains_rect(clipped.clip_rect)) {
             if let egui::Shape::Text(text) = &clipped.shape {
-                let mid = text.pos.y + text.galley.size().y / 2.0;
-                let band = match mid {
+                let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                let band = match rect.center().y {
                     mid if at.line_one.contains(mid) => 0,
                     mid if up && at.line_two.contains(mid) => 1,
                     mid => 100 + ((mid - at.rows.min.y) / 20.0).floor() as i32,
                 };
-                texts.push((band, text.pos.x, text.galley.text().to_string()));
+                texts.push((band, rect, text.galley.text().to_string()));
             }
         }
-        texts.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).expect("a place"));
+        texts.sort_by(|a, b| (a.0, a.1.min.x).partial_cmp(&(b.0, b.1.min.x)).expect("a place"));
         let said = |bands: std::ops::Range<i32>| texts.iter().filter(|(band, ..)| bands.contains(band)).map(|(.., words)| plain(words)).collect::<String>();
-        let leads = match files_view(&self.gui).expect("egui's Files").body {
-            crate::gui::browse::egui_view::Body::Rows(rows) => (rows.first..rows.entries.len().min(rows.first + rows.visible))
-                .map(|index| {
-                    let plays = matches!(&rows.entries[index], Entry::Track { track, .. } if rows.playing == Some(track.filepath.as_str()));
-                    let mark = rows.marks.get(index - rows.first).copied().flatten().map(crate::gui::keep::mark_glyph);
-                    if plays { "\u{25b8}" } else { mark.unwrap_or(" ") }.to_string()
-                })
-                .collect(),
-            _ => Vec::new(),
+        let rest = if cards.is_empty() {
+            // The tall button's label is in the cells' letters, set as capitals.
+            let retry = plain(&rust_i18n::t!("gui.srv.retry"));
+            said(90..200).replace(&retry.to_uppercase(), &retry)
+        } else {
+            // A card's two lines are the last 32 points of it.
+            let on = |card: &egui::Rect, over_its_foot: std::ops::Range<f32>| -> String {
+                let there = |rect: &egui::Rect| card.x_range().contains(rect.center().x) && over_its_foot.contains(&(card.max.y - rect.center().y));
+                texts.iter().filter(|(_, rect, _)| there(rect)).map(|(.., words)| words.as_str()).collect()
+            };
+            cards.values().map(|card| card_said(&on(card, 16.0..32.0), &on(card, 0.0..16.0))).collect()
         };
-        // The tall button's label is in the cells' letters, set as capitals.
-        let retry = plain(&rust_i18n::t!("gui.srv.retry"));
-        let rest = said(90..200).replace(&retry.to_uppercase(), &retry);
         PageSays { one: said(0..1), two: said(1..2).chars().filter(|c| c.is_alphanumeric()).collect(), rest, leads }
     }
 }
 
-/// What a peer's Files' keys and presses move, as both faces read the model:
-/// what [`files_model`] says, the room up and whose keys they are, the
-/// session, how the listing stands, what the filter leaves, Keep a copy's
-/// window and the Copies list, the poll its marks keep, an armed pick, the
-/// queue and what plays, and what the status line says.
+/// What the keys and presses in a peer's rooms move, as both faces read the
+/// model: what [`files_model`] says, the room up and whose keys they are, the
+/// session, how the listing stands, what the filter leaves, the same of the
+/// Library's drill, with the hands on its list, its wall and its album, Keep a
+/// copy's window and the Copies list, the poll the marks keep, an armed pick,
+/// the queue and what plays, and what the status line says. How far a list is
+/// scrolled is each face's own.
 fn peer_model(gui: &Gui) -> String {
     let app = &gui.app;
     let keys = (gui.active, app.tab, app.focus, gui.queue_view.held, &app.capture, gui.modal_open());
     let session = (app.connected, app.connecting, &app.session.server, &app.session.token, &app.session.peer);
     let listing = (app.files.loading, app.files.trail.len(), app.files.entries.len(), app.files.counts());
+    let pane = &app.library;
+    let drill = (app.library_node(), pane.trail.len(), pane.loading, pane.entries.len(), pane.counts(), &pane.filter, pane.state.selected());
+    let wall = albums::wall_ref(gui);
+    let hands = (gui.library.view.held, wall.page, wall.cursor, wall.held, wall.tracks.held);
     let copies = (app.keep_view(), gui.discover.copies.is_some(), app.keep.watch, app.keep_marks_live(), app.keep_page_state());
     let songs: Vec<&str> = app.queue.items.iter().map(|item| item.track.filepath.as_str()).collect();
-    format!("{}\n{keys:?}\n{session:?}\n{listing:?}\n{copies:?}\n{songs:?}\n{:?} {:?}", files_model(gui), app.message, gui.note)
+    format!("{}\n{keys:?}\n{session:?}\n{listing:?}\n{drill:?} {hands:?}\n{copies:?}\n{songs:?}\n{:?} {:?}", files_model(gui), app.message, gui.note)
 }
 
-/// Two players on a peer's Files side by side, egui's and the cells', in a
+/// Two players in a peer's rooms side by side, egui's and the cells', in a
 /// window of one size.
 struct PeersWalk {
     players: [Player; 2],
@@ -3612,7 +3822,7 @@ struct PeersWalk {
 
 impl PeersWalk {
     fn new(up: &dyn Fn() -> Gui, w: u16, h: u16) -> PeersWalk {
-        let players = [FRAME, CELLS_ROOM].map(|faces| Player::of(up(), faces, Stage::sized(w, h, 1.0), List::Files));
+        let players = [FRAME, CELLS_ROOM].map(|faces| Player::of(up(), faces, Stage::sized(w, h, 1.0)));
         PeersWalk { players, whole: w > 100 }
     }
 
@@ -3653,17 +3863,44 @@ impl PeersWalk {
         self.stand_alike(step)
     }
 
+    /// What the room says in each, egui's first.
+    fn both_say(&mut self) -> [String; 2] {
+        self.players.each_mut().map(|player| {
+            if player.gui.active == SEARCH_NAV {
+                format!("{:?}\n{:?}", player.says(), player.row_leads())
+            } else {
+                format!("{:?}", player.page_says())
+            }
+        })
+    }
+
     /// That the two stand alike: the model, what was asked of the servers,
     /// and with no window over the room what can be pressed, in one order,
-    /// and what the room says.
+    /// and what the room says. Line one, but for Search, which has none and is
+    /// held to its cells as on your own server ([`they_stand_alike`]).
     fn stand_alike(&mut self, step: &str) -> String {
         let [egui, cells] = &mut self.players;
         assert_eq!(peer_model(&egui.gui), peer_model(&cells.gui), "{step}: the model, in egui, then in cells");
         assert_eq!(format!("{:?}", egui.gui.pending), format!("{:?}", cells.gui.pending), "{step}: what was asked, in egui, then in cells");
-        if egui.gui.active != FILES_NAV || egui.gui.modal_but_the_gate() || egui.gui.servers.drop_open {
+        let face = egui.gui.middle.mark.as_ref().and_then(|mark| mark.face);
+        let Some(face) = face.filter(|_| !egui.gui.modal_but_the_gate() && !egui.gui.servers.drop_open) else {
             return String::new();
-        }
-        assert_eq!(slot_of(&egui.gui).geom.fit.min(egui.gui.app.files.entries.len()), egui.gui.app.files.entries.len(), "{step}: every row on view");
+        };
+        let slot = slot_of(&egui.gui);
+        let listed = match face {
+            middle::Room::Search => {
+                they_stand_alike(step, egui, cells);
+                assert_eq!(egui.row_leads(), cells.row_leads(), "{step}: how its songs' copies stand, in egui, then in cells");
+                return String::new();
+            }
+            middle::Room::Files => egui.gui.app.files.entries.len(),
+            middle::Room::Lists | middle::Room::Album => egui.gui.app.library.entries.len(),
+            middle::Room::Wall => {
+                assert!(slot.wall.as_ref().is_none_or(|page| page.visible.len() == page.total), "{step}: every card on view");
+                0
+            }
+        };
+        assert!(listed <= slot.geom.fit, "{step}: every row on view");
         let acts = |player: &Player| {
             let mut rooms = player.rooms();
             // By the line it is on, then from the left: on one line a field
@@ -3694,6 +3931,13 @@ impl PeersWalk {
             return String::new();
         }
         let (says, mut oracle) = (egui.page_says(), cells.page_says());
+        // With no session egui has the room's name over what both say, as the
+        // cells have in Files alone.
+        if !egui.gui.app.connected && face != middle::Room::Files {
+            assert_eq!(says.one, plain(&ROOMS[egui.gui.active].label()), "{step}: the room's name");
+            oracle.rest = format!("{}{}", oracle.one, oracle.rest);
+            oracle.one = says.one.clone();
+        }
         if !self.whole {
             assert_eq!(spot_said(&says.one), spot_said(&oracle.one), "{step}: the spot\n{}\n{}", says.one, oracle.one);
             oracle.one = says.one.clone();
@@ -3716,6 +3960,12 @@ impl PeersWalk {
         assert_eq!(says, oracle, "{step}: what the room says, in egui, then in cells");
         says.one
     }
+}
+
+/// The peer's session as it comes up: its two libraries.
+fn peers_session() -> News {
+    let ping = Box::new(crate::api::types::Ping { vpaths: vec!["peerlib".into(), "tapes".into()], ..Default::default() });
+    News::Connected { server: keeping::HOST.into(), id: crate::config::peer_identity(keeping::HOST, 1), username: None, token: Some("tok".into()), ping }
 }
 
 /// A folder of the peer's, as its listing lands: `dirs` and `songs` in it.
@@ -3920,11 +4170,7 @@ fn walk_a_peers_files(w: u16, h: u16) {
     // The server away and back.
     walk.comes("no answer", &|g| g.app.connected = false, |g| !g.app.connected);
     walk.does("Try again", Do::Press(Act::SrvRetry), |g| g.app.connecting);
-    let session = || {
-        let ping = Box::new(crate::api::types::Ping { vpaths: vec!["peerlib".into(), "tapes".into()], ..Default::default() });
-        News::Connected { server: keeping::HOST.into(), id: peer(), username: None, token: Some("tok".into()), ping }
-    };
-    walk.comes("it answers", &|g| heard(g, session()), |g| g.app.connected && g.app.files.loading);
+    walk.comes("it answers", &|g| heard(g, peers_session()), |g| g.app.connected && g.app.files.loading);
     walk.comes("the folder it was left in", &|g| peers_listing(g, &g.app.path.clone(), &folders, &[]), |g| !g.app.files.loading);
 
     // Over its own tunnel, and a ticket that runs out as a folder lists.
@@ -3957,6 +4203,291 @@ fn walk_a_peers_files(w: u16, h: u16) {
     walk.comes("renewed", &again, |g| g.app.files.loading && asked(g).is_empty());
     walk.comes("moved onto it, and asked again", &|g| heard(g, moved("T2")), |g| g.app.files.loading && asked(g) == [path.clone()]);
     walk.comes("it lands", &|g| peers_listing(g, &path, &[], &keeping::tapes(None)), |g| !g.app.files.loading && g.app.files.entries.len() == 4);
+}
+
+/// The walk of a peer's rooms sees how its copies stand and its page's spot:
+/// on each kind of page the two players say the same, the page's own copy none
+/// or kept, and no longer do once egui's draws the page without the spot, or
+/// without what its rows, its cards or its hits wear. Guards the walks below
+/// that would pass over a room that says neither.
+#[test]
+fn the_walk_tells_a_peers_page_drawn_without_its_marks_or_its_spot() {
+    let _en = crate::setup::tests::in_locale("en");
+    for page in peers_pages() {
+        for own in [None, Some(JobMark::Kept)].into_iter().filter(|own| own.is_none() || page.own.is_some()) {
+            let what = format!("{}, its own copy {own:?}", page.what);
+            let up = || {
+                let mut gui = keeping::peer_gui();
+                gui.queue_open = true;
+                (page.up)(&mut gui);
+                gui
+            };
+            let mut walk = PeersWalk::new(&up, 160, 50);
+            walk.copies(&what, &peers_jobs(&page, own), |g| g.app.keep_marks_live());
+            let [egui, cells] = walk.both_say();
+            assert_eq!(egui, cells, "{what}: whole, in egui, then in cells");
+            // The marks last: once dropped they are only asked for again.
+            for without in page.own.map(|_| Without::Spot).into_iter().chain([Without::Marks]) {
+                walk.players[0].without = Some(without);
+                let [egui, cells] = walk.both_say();
+                assert_ne!(egui, cells, "{what}: egui's without the {without:?}");
+                walk.players[0].without = None;
+            }
+        }
+    }
+}
+
+/// A peer's other rooms walked as its Files is
+/// ([`a_peers_files_keys_and_presses_do_in_egui_what_they_do_in_cells`]):
+/// Recent, Genres and Artists with their read-only, on their way and landed; a
+/// genre, which has none; the songs of each with how their copies stand, the cursor on
+/// one, its sheet, one queued, the filter; the wall of albums, a card's copy
+/// under way and the cursor on a card; an album with Keep a copy's word as it
+/// lists and after, by its press and by `c`, on the page and on a song, and
+/// with each of the nine ways its own copy may stand; its gate closed since; an
+/// artist's wall, which has the word once its list has said whose they are; an
+/// album from there; a search's titles and an album found; and the server away
+/// and back, under a list and under a wall. After each step what the script
+/// says came of it did, and the two stand alike. Guards a room that says or
+/// does one thing in the window and another in a terminal: a mark, a word or a
+/// read-only that only one of them has, and a `c` that keeps another thing.
+#[test]
+fn a_peers_other_rooms_keys_and_presses_do_in_egui_what_they_do_in_cells() {
+    let _en = crate::setup::tests::in_locale("en");
+    for (w, h) in [(160, 50), (100, 30)] {
+        walk_a_peers_other_rooms(w, h);
+    }
+}
+
+fn walk_a_peers_other_rooms(w: u16, h: u16) {
+    use KeyCode::{Backspace, Char, Down, Enter, Esc, Up};
+    const WORD: Option<&str> = Some("keep a copy");
+    let nav = |room: usize| Do::Press(Act::Nav(room));
+    let open = |index: usize| Do::Press(Act::PaneRow(List::Library, index, RowVerb::Open));
+    let card = |k: usize| Do::Press(Act::AlbCell(k));
+    let back = || Do::Press(Act::LibBack);
+    let here = |gui: &Gui| gui.app.library_stack.here().clone();
+    let at = |gui: &Gui| gui.app.library.state.selected();
+    let rows = |gui: &Gui| gui.app.library.entries.len();
+    let cards = |gui: &Gui| albums::wall_albums(gui).map_or(0, |albums| albums.len());
+    let card_held = |gui: &Gui| albums::wall_ref(gui).held;
+    let song_held = |gui: &Gui| albums::wall_ref(gui).tracks.held;
+    let in_window = |gui: &Gui| gui.app.keep.flow.is_some();
+    let loose = |gui: &mut Gui| land(gui, LibraryData::Tracks(keeping::tapes(None)));
+    let credited = |gui: &mut Gui| land(gui, LibraryData::Tracks(keeping::tapes(Some("Boukmanflow"))));
+    let walled = |gui: &mut Gui| land(gui, LibraryData::Albums(keeping::bouk_wall()));
+    let artists = |gui: &mut Gui| land(gui, LibraryData::Artists(vec!["Alma Vega".into(), "Boukmanflow".into()]));
+    // A song kept from another server, one that failed, and an album under way.
+    let copies = [
+        keeping::job(73, "text:late train verse", None, "done", 4, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } })),
+        keeping::job(74, "text:corner store loop", None, "failed", 1, serde_json::Value::Null),
+        keeping::job(76, "album:boukmanflow|harbour lights", Some("album"), "running", 1, serde_json::Value::Null),
+    ];
+    let leads = |walk: &mut PeersWalk| walk.players[0].page_says().leads;
+    let in_files = || {
+        let mut gui = keeping::peer_gui();
+        gui.queue_open = true;
+        keeping::bouk_folder(&mut gui);
+        gui
+    };
+    let mut walk = PeersWalk::new(&in_files, w, h);
+
+    // Recent: read-only, and a song's own copy in its lead.
+    let one = walk.does("Recent", nav(RECENT_NAV), |g| g.active == RECENT_NAV && g.app.library.loading);
+    assert!(one.ends_with("read-only") && spot_said(&one).is_none(), "on its way: {one}");
+    let one = walk.comes("its songs", &loose, |g| rows(g) == 4);
+    assert!(one.contains("read-only") && (one.ends_with("3items") || w == 100), "landed: {one}");
+    walk.copies("their copies", &copies, |_| true);
+    assert_eq!(leads(&mut walk), [" ", "\u{2713}", "!"], "a song kept, one failed");
+    walk.does("c keeps nothing, the cursor stowed", Do::Key(Char('c')), |g| !in_window(g));
+    walk.does("down picks the cursor up", Do::Key(Down), |g| g.library.view.held && at(g) == Some(1));
+    walk.does("c keeps the song held", Do::Key(Char('c')), in_window);
+    walk.does("Esc shuts its window", Do::Key(Esc), |g| !in_window(g) && g.library.view.held);
+    walk.does("and stows the cursor", Do::Key(Esc), |g| !g.library.view.held);
+    walk.does("a song's sheet, by its verb", Do::Press(Act::More(Tab::Library, 2)), |g| g.actions.sheet.is_some());
+    walk.does("Esc shuts it", Do::Key(Esc), |g| g.actions.sheet.is_none());
+    walk.does("a right press opens it too", Do::Context(3), |g| g.actions.sheet.is_some());
+    walk.does("Esc again", Do::Key(Esc), |g| g.actions.sheet.is_none());
+    walk.does("add to the end", Do::Press(Act::PaneRow(List::Library, 1, RowVerb::Queue)), |g| g.app.queue.items.len() == 1);
+    walk.does("f opens the filter", Do::Key(Char('f')), |g| g.app.filtering);
+    walk.does("to the song kept", Do::Type("late"), |g| g.app.library.counts().0 == 1);
+    assert_eq!(leads(&mut walk), ["\u{2713}"], "its mark goes with it");
+    walk.does("Enter keeps it", Do::Key(Enter), |g| !g.app.filtering && g.app.library.filter == "late");
+    walk.does("Esc lets it go", Do::Key(Esc), |g| g.app.library.filter.is_empty());
+    walk.does("and stows the cursor", Do::Key(Esc), |g| !g.library.view.held);
+
+    // Genres is read-only too, and a genre says nothing of it.
+    let genres = |gui: &mut Gui| {
+        let genre = crate::api::types::Genre { name: "Boom Bap".into(), track_count: None };
+        land(gui, LibraryData::Genres(crate::api::types::GenreList { genres: vec![genre], ..Default::default() }));
+    };
+    let one = walk.does("Genres", nav(GENRES_NAV), |g| g.active == GENRES_NAV && g.app.library.loading);
+    assert!(one.contains("read-only") && spot_said(&one).is_none(), "on its way: {one}");
+    let one = walk.comes("they land", &genres, |g| rows(g) == 2);
+    assert!(one.contains("read-only") && spot_said(&one).is_none(), "landed: {one}");
+    let one = walk.does("a genre", open(1), |g| matches!(here(g), LibraryNode::Genre(..)) && g.app.library.loading);
+    assert!(!one.contains("read-only") && spot_said(&one).is_none(), "a genre says nothing of it: {one}");
+    walk.comes("its songs", &loose, |g| rows(g) == 4);
+    walk.copies("their copies", &copies, |_| true);
+    assert_eq!(leads(&mut walk), [" ", "\u{25b8}", "\u{2713}", "!"], "under the way out, the song added plays");
+    walk.does("the way back", back(), |g| matches!(here(g), LibraryNode::Genres(_)));
+
+    // The wall of albums: how an album's copy stands on its card, no word.
+    walk.does("Albums", nav(ALBUMS_NAV), |g| g.active == ALBUMS_NAV && cards(g) == 0);
+    walk.comes("they land", &walled, |g| cards(g) == 4);
+    let one = walk.copies("their copies", &copies, |g| g.app.keep_marks_live());
+    assert_eq!(spot_said(&one), None, "{one}");
+    let said = walk.players[0].page_says().rest;
+    assert!(said.contains("HarbourLig, copying\u{2026}\n") && said.contains("BorrowedTa, 2019\n"), "{said}");
+    walk.does("down picks the hand up", Do::Key(Down), card_held);
+    walk.does("c keeps the album held", Do::Key(Char('c')), in_window);
+    walk.does("Esc shuts its window", Do::Key(Esc), |g| !in_window(g) && card_held(g));
+    walk.does("and stows the hand", Do::Key(Esc), |g| !card_held(g));
+    walk.does("c keeps nothing then", Do::Key(Char('c')), |g| !in_window(g));
+
+    // An album: the word as it lists and landed, and what takes it away.
+    let one = walk.does("a card's press opens its album", card(0), |g| matches!(here(g), LibraryNode::Album { .. }) && g.app.library.loading);
+    assert_eq!(spot_said(&one), WORD, "the word while it lists: {one}");
+    walk.does("its press opens its window", Do::Press(Act::KeepWord), in_window);
+    walk.does("Esc shuts it", Do::Key(Esc), |g| !in_window(g) && g.app.library.loading);
+    let one = walk.comes("its songs", &credited, |g| rows(g) == 4);
+    assert_eq!(spot_said(&one), WORD, "{one}");
+    walk.copies("their copies", &copies, |_| true);
+    assert_eq!(leads(&mut walk), [" ", "\u{25b8}", "\u{2713}", "!"], "one plays, one is kept, one failed");
+    walk.does("the word's press", Do::Press(Act::KeepWord), in_window);
+    walk.does("and Esc", Do::Key(Esc), |g| !in_window(g));
+    walk.does("c is the word", Do::Key(Char('c')), |g| in_window(g) && !song_held(g));
+    walk.does("Esc again", Do::Key(Esc), |g| !in_window(g));
+    let one = walk.does("down onto a song", Do::Key(Down), |g| song_held(g) && at(g) == Some(1));
+    assert_eq!(spot_said(&one), None, "a song held hides the word: {one}");
+    walk.does("c keeps the song", Do::Key(Char('c')), in_window);
+    walk.does("Esc shuts its window", Do::Key(Esc), |g| !in_window(g) && song_held(g));
+    let one = walk.does("up onto the way out", Do::Key(Up), |g| at(g) == Some(0));
+    assert_eq!(spot_said(&one), WORD, "`..` held is the page's still: {one}");
+    walk.does("stowed", Do::Key(Esc), |g| !song_held(g));
+    walk.does("a song's sheet, by its verb", Do::Press(Act::More(Tab::Library, 2)), |g| g.actions.sheet.is_some());
+    walk.does("Esc shuts it", Do::Key(Esc), |g| g.actions.sheet.is_none());
+    walk.does("a right press opens it too", Do::Context(3), |g| g.actions.sheet.is_some());
+    walk.does("Esc once more", Do::Key(Esc), |g| g.actions.sheet.is_none());
+    let one = walk.does("f opens the filter", Do::Key(Char('f')), |g| g.app.filtering);
+    assert_eq!(spot_said(&one), None, "the filter takes text: {one}");
+    walk.does("Esc lets it go", Do::Key(Esc), |g| !g.app.filtering);
+    let one = walk.does("a queue row's press gives it the keys", Do::Press(Act::QueueRow(0)), |g| g.app.focus == Focus::Queue);
+    assert_eq!(spot_said(&one), None, "the queue has the keys, and `c`: {one}");
+    let now = Do::Press(Act::PaneRow(List::AlbumTracks, 2, RowVerb::Now));
+    let one = walk.does("play now, from the album", now, |g| g.app.focus == Focus::Browser && g.app.queue.items.len() == 2);
+    assert_eq!(spot_said(&one), WORD, "{one}");
+    assert_eq!(leads(&mut walk)[2], "\u{25b8}", "the song playing leads with its triangle, whatever its copy");
+
+    // Every way the album's own copy may stand, each on a new visit.
+    for (mark, words) in keeping::MARKS {
+        walk.does("back to the wall", back(), |g| matches!(here(g), LibraryNode::Albums(_)));
+        walk.does("the album", card(0), |g| matches!(here(g), LibraryNode::Album { .. }) && g.app.library.loading);
+        walk.comes("it lands", &credited, |g| rows(g) == 4);
+        let one = walk.copies(words, &[copy_of("album", "album:boukmanflow|borrowed tapes", mark)], |_| true);
+        let said = if mark == JobMark::Cancelled { "keep a copy" } else { words };
+        assert_eq!(spot_said(&one), Some(said), "{one}");
+        walk.does(words, Do::Press(Act::KeepWord), in_window);
+        walk.does("Esc", Do::Key(Esc), |g| !in_window(g));
+        let one = walk.does("a song held", Do::Key(Down), |g| song_held(g) && at(g) == Some(1));
+        assert_eq!(spot_said(&one), (mark != JobMark::Cancelled).then_some(said), "a state never hides: {one}");
+        walk.does("stowed", Do::Key(Esc), |g| !song_held(g));
+    }
+
+    // The gate closed since: the word for the visit, whose press says why, and
+    // none on the next.
+    let gate = |on: bool| move |g: &mut Gui| g.app.keep.gate.plugins.as_mut().unwrap().jobs.allowed = on;
+    let one = walk.comes("the gate closes", &gate(false), |_| true);
+    assert_eq!(spot_said(&one), WORD, "{one}");
+    walk.does("its press says why", Do::Press(Act::KeepWord), |g| matches!(g.app.keep_view().map(|view| view.stage), Some(crate::tui::app::keep::KeepStage::Off(_))));
+    walk.does("Esc", Do::Key(Esc), |g| !in_window(g));
+    walk.does("out", back(), |g| matches!(here(g), LibraryNode::Albums(_)));
+    walk.does("and in", card(0), |g| matches!(here(g), LibraryNode::Album { .. }));
+    let one = walk.comes("landed", &credited, |g| rows(g) == 4);
+    assert_eq!(spot_said(&one), None, "a visit under a closed gate: {one}");
+    walk.does("c is inert", Do::Key(Char('c')), |g| !in_window(g));
+    walk.comes("the gate opens", &gate(true), |_| true);
+
+    // Artists, and one's wall: the word once its list has said whose they are.
+    let one = walk.does("Artists", nav(ARTISTS_NAV), |g| g.active == ARTISTS_NAV && g.app.library.loading);
+    assert!(one.ends_with("read-only"), "on their way: {one}");
+    walk.comes("they land", &artists, |g| rows(g) == 3);
+    let one = walk.does("an artist", open(2), |g| matches!(here(g), LibraryNode::Artist(_)) && cards(g) == 0);
+    assert_eq!(spot_said(&one), None, "no word before the list: {one}");
+    let one = walk.comes("the albums", &walled, |g| cards(g) == 4);
+    assert_eq!(spot_said(&one), WORD, "{one}");
+    assert!(one.contains("4albumskeepacopy") || w == 100, "after the count: {one}");
+    walk.copies("their copies", &copies, |g| g.app.keep_marks_live());
+    let said = walk.players[0].page_says().rest;
+    assert!(said.contains("HarbourLig, copying\u{2026}\n") && said.contains("NightMarke, 2024\n"), "{said}");
+    walk.does("the word's press", Do::Press(Act::KeepWord), in_window);
+    walk.does("and Esc", Do::Key(Esc), |g| !in_window(g));
+    let one = walk.does("down picks the hand up", Do::Key(Down), card_held);
+    assert_eq!(spot_said(&one), None, "a card held hides the word: {one}");
+    walk.does("c keeps the album held", Do::Key(Char('c')), in_window);
+    walk.does("Esc shuts its window", Do::Key(Esc), |g| !in_window(g) && card_held(g));
+    let one = walk.does("and stows the hand", Do::Key(Esc), |g| !card_held(g));
+    assert_eq!(spot_said(&one), WORD, "{one}");
+    for mark in [JobMark::Copying, JobMark::Kept, JobMark::Refused] {
+        let words = crate::gui::keep::mark_said(mark);
+        let one = walk.does("back to the artists", back(), |g| matches!(here(g), LibraryNode::Artists(_)) && rows(g) == 3);
+        assert!(one.contains("read-only"), "{one}");
+        walk.does("the artist", open(2), |g| matches!(here(g), LibraryNode::Artist(_)));
+        walk.comes("the albums", &walled, |g| cards(g) == 4);
+        let one = walk.copies(&words, &[copy_of("artist", "artist:boukmanflow", mark)], |_| true);
+        assert_eq!(spot_said(&one), Some(&*words), "{one}");
+        let one = walk.does("a card held", Do::Key(Down), card_held);
+        assert_eq!(spot_said(&one), Some(&*words), "a state never hides: {one}");
+        walk.does("stowed", Do::Key(Esc), |g| !card_held(g));
+    }
+
+    // An album opened from the wall, and out by keys.
+    let one = walk.does("an album of theirs", card(1), |g| matches!(here(g), LibraryNode::Album { .. }) && g.app.library.loading);
+    assert_eq!(spot_said(&one), WORD, "{one}");
+    assert!(one.starts_with("BoukmanflowHarbourLights") || w == 100, "{one}");
+    walk.comes("its songs", &credited, |g| rows(g) == 4);
+    walk.does("h", Do::Key(Char('h')), |g| matches!(here(g), LibraryNode::Artist(_)));
+    walk.does("Backspace", Do::Key(Backspace), |g| matches!(here(g), LibraryNode::Artists(_)));
+
+    // Search: how the copies of its songs stand, in a class and in an album.
+    let found = |index: usize| Do::Press(Act::PaneRow(List::Search, index, RowVerb::Open));
+    let depth = |gui: &Gui| gui.app.search.trail.len();
+    walk.does("/ opens the box", Do::Key(Char('/')), |g| g.active == SEARCH_NAV && g.app.editing_query);
+    walk.does("moon", Do::Type("moon"), |g| g.app.query == "moon");
+    walk.does("Enter asks", Do::Key(Enter), |g| g.app.search_phase() == SearchPhase::Out);
+    walk.comes("it lands", &|g| searches::land(g, "moon", searches::hits([1, 1, 3, 2, 0])), |g| g.app.search_phase() == SearchPhase::Landed);
+    walk.does("a press opens Titles", found(2), |g| depth(g) == 1 && g.app.search.entries.len() == 4);
+    let waits = keeping::job(77, "text:song 01", None, "queued", 1, serde_json::Value::Null);
+    walk.copies("their copies", &[waits], |g| g.app.keep_marks_live());
+    assert_eq!(walk.players[0].row_leads(), [" ", " ", "\u{25f7}", " "], "one waiting");
+    walk.does("down onto a title", Do::Key(Down), |g| g.search_view.held);
+    walk.does("c keeps it", Do::Key(Char('c')), in_window);
+    walk.does("Esc shuts its window", Do::Key(Esc), |g| !in_window(g));
+    walk.does("the way back", Do::Press(Act::SearchBack), |g| depth(g) == 0);
+    walk.does("Albums", found(1), |g| depth(g) == 1);
+    walk.does("the album found", found(1), |g| depth(g) == 2 && g.app.search.loading);
+    let its = |gui: &mut Gui| {
+        let song = |title: &str| searches::song_row(title, "Vela", None, None);
+        searches::land_drill(gui, searches::songs_of(serde_json::json!([song("Rooftop Cypher"), song("Late Train Verse")])));
+    };
+    walk.comes("its songs", &its, |g| g.app.search.entries.len() == 3);
+    walk.copies("their copies", &copies, |_| true);
+    assert_eq!(walk.players[0].row_leads(), [" ", " ", "\u{2713}"], "one kept");
+
+    // The server away and back, under an artist's wall and under the albums'.
+    for (room, name) in [(ARTISTS_NAV, "Artists"), (ALBUMS_NAV, "Albums")] {
+        walk.does(name, nav(room), |g| g.active == room);
+        if room == ARTISTS_NAV {
+            walk.comes("they land", &artists, |g| rows(g) == 3);
+            walk.does("an artist", open(2), |g| matches!(here(g), LibraryNode::Artist(_)));
+        }
+        walk.comes("the wall", &walled, |g| cards(g) == 4);
+        let one = walk.comes("no answer", &|g| g.app.connected = false, |g| !g.app.connected);
+        assert_eq!(one, name, "the room's name alone");
+        walk.does("Try again", Do::Press(Act::SrvRetry), |g| g.app.connecting);
+        let root = |g: &Gui| matches!(here(g), LibraryNode::Artists(_) | LibraryNode::Albums(_));
+        walk.comes("it answers", &|g| heard(g, peers_session()), |g| g.app.connected && root(g));
+    }
 }
 
 /// What Files' keys move, as both faces read the model: where Files stands,
@@ -4848,50 +5379,46 @@ fn the_window_keeps_the_terminals_files_without_the_panel_and_egui_has_a_peers_w
     }
 }
 
-/// While egui draws a peer's folder in the running loop, a frame and its
+/// While egui draws a page of a peer's in the running loop, a frame and its
 /// pass at a time, what its copies are known by lives on from one frame to
 /// the next, and through everything that can come up over the page, open as
 /// long as it likes: the marks once looked up, the poll a copy under way
 /// keeps, and the visit in which the word stood. Under a dialog, a popup and
 /// the quit's gate the spot is drawn and takes no press; its gate closed
 /// meanwhile, it answers again once they are gone, for the visit alone holds
-/// it then. So for the word, and for a copy's state. Guards a slot that skips
-/// its page's duties under a modal: the next frame let go of the marks, the
-/// poll and the visit, and the word was gone when the dialog was.
+/// it then. So for the word and for a copy's state, in Files, on an album's
+/// page and on an artist's wall; and in the lists and the search that have
+/// marks alone. Guards a slot that skips its page's duties under a modal: the
+/// next frame let go of the marks, the poll and the visit, and the word was
+/// gone when the dialog was.
 #[test]
-fn a_peers_folder_keeps_its_marks_and_its_visit_frame_after_frame_under_every_dialog() {
-    use crate::gui::browse::egui_view::Body;
+fn a_peers_page_keeps_its_marks_and_its_visit_frame_after_frame_under_every_dialog() {
     use crate::tui::app::keep::KeepWatch;
     let _en = crate::setup::tests::in_locale("en");
-    let spot = |gui: &Gui| {
-        let spot = files_view(gui).and_then(|view| view.head).and_then(|head| head.spot);
-        spot.map(|spot| (spot.words.words, spot.words.act, spot.shown))
-    };
-    let marks = |gui: &Gui| match files_view(gui).map(|view| view.body) {
-        Some(Body::Rows(rows)) => rows.marks,
-        _ => panic!("the folder's rows"),
-    };
-    for copied in [false, true] {
-        for (what, up) in keeping::over_a_page() {
-            let what = format!("{what}, copied {copied}");
+    let spot = |gui: &Gui| spot_up(gui).map(|spot| (spot.words.words, spot.words.act, spot.shown));
+    // The windows only a page with a copy of its own opens.
+    const ITS_OWN: [&str; 3] = ["Keep a copy", "Where copies land", "the Into a folder chooser"];
+    let pages = peers_pages().into_iter().flat_map(|page| [None, Some(JobMark::Kept)].map(|own| (page, own)));
+    for (page, own) in pages.filter(|(page, own)| page.own.is_some() || own.is_none()) {
+        for (over, up) in keeping::over_a_page().into_iter().filter(|(over, _)| page.own.is_some() || !ITS_OWN.contains(over)) {
+            let what = format!("{over} over {}, its own copy {own:?}", page.what);
             let (stage, mut gui) = (Stage::new(), keeping::peer_gui());
             gui.chrome.forced = Some(FRAME);
-            gui.queue_open = what.starts_with(keeping::RECENTLY_PLAYED);
-            keeping::bouk_folder(&mut gui);
+            gui.queue_open = over == keeping::RECENTLY_PLAYED;
+            (page.up)(&mut gui);
             stage.turn(&mut gui, Vec::new());
-            let mut jobs = vec![keeping::job(72, "folder:peerlib/boukmanflow/harbour lights", Some("folder"), "running", 1, serde_json::Value::Null)];
-            if copied {
-                jobs.push(keeping::folder_job(JobMark::Kept));
-            }
-            assert_eq!(keeping::land_lookups(&mut gui, &jobs).len(), 4, "{what}: the folder and its three");
-            let words = if copied { "kept" } else { "keep a copy" };
-            let said = |act: Option<Act>| Some((words.to_string(), act, true));
-            let wears = vec![None, None, Some(JobMark::Copying), None];
-            let mut worked = None;
-            for _ in 0..4 {
+            while !keeping::land_lookups(&mut gui, &peers_jobs(&page, own)).is_empty() {
                 stage.turn(&mut gui, Vec::new());
-                assert_eq!((spot(&gui), marks(&gui)), (said(Some(Act::KeepWord)), wears.clone()), "{what}: at rest");
-                assert_eq!(*worked.get_or_insert(gui.app.keep_marks_worked()), gui.app.keep_marks_worked(), "{what}: worked out once");
+            }
+            let words = if own.is_some() { "kept" } else { "keep a copy" };
+            let said = |act: Option<Act>| page.own.map(|_| (words.to_string(), act, true));
+            stage.turn(&mut gui, Vec::new());
+            let (wears, worked) = (marks_up(&gui), gui.app.keep_marks_worked());
+            assert!(wears.iter().any(Option::is_some), "{what}: its copies say how they stand: {wears:?}");
+            for _ in 0..3 {
+                stage.turn(&mut gui, Vec::new());
+                assert_eq!((spot(&gui), marks_up(&gui)), (said(Some(Act::KeepWord)), wears.clone()), "{what}: at rest");
+                assert_eq!(gui.app.keep_marks_worked(), worked, "{what}: worked out once");
             }
 
             up(&mut gui);
@@ -4905,14 +5432,14 @@ fn a_peers_folder_keeps_its_marks_and_its_visit_frame_after_frame_under_every_di
             for _ in 0..4 {
                 stage.turn(&mut gui, Vec::new());
                 assert!(gui.modal_open() || gui.servers.drop_open, "{what}: it is up");
-                assert_eq!((spot(&gui), marks(&gui)), (said(None), wears.clone()), "{what}: under it");
-                assert_eq!(Some(gui.app.keep_marks_worked()), worked, "{what}: the marks it had");
+                assert_eq!((spot(&gui), marks_up(&gui)), (said(None), wears.clone()), "{what}: under it");
+                assert_eq!(gui.app.keep_marks_worked(), worked, "{what}: the marks it had");
                 assert!(gui.app.keep_marks_live() && gui.app.keep.watch != KeepWatch::Away, "{what}: and their poll");
             }
 
             keeping::put_away(&mut gui);
             stage.turn(&mut gui, Vec::new());
-            assert_eq!((spot(&gui), marks(&gui)), (said(Some(Act::KeepWord)), wears), "{what}: gone, a button again");
+            assert_eq!((spot(&gui), marks_up(&gui)), (said(Some(Act::KeepWord)), wears), "{what}: gone, a button again");
         }
     }
 }
@@ -4924,13 +5451,14 @@ fn on_the_word(stage: &Stage, gui: &Gui) -> egui::Rect {
     spots.iter().find(|(_, act)| *act == Act::KeepWord).map(|(rect, _)| *rect).expect("the page's spot")
 }
 
-/// Whatever comes up over a peer's folder that egui draws, its spot stands in
+/// Whatever comes up over a page of a peer's that egui draws and that has a
+/// copy of its own, a folder, an album or an artist's wall, its spot stands in
 /// line one as it stood at rest and is dead: with the pointer on it nothing of
 /// the frame changes, there is no hand but one for a control of what is up,
 /// the pass lists no such control, and no press and no right press there opens
-/// Keep a copy. So for the word, a copy that is kept, one on its way and one
-/// that failed, under every dialog, popup and window there is and under the
-/// quit's gate. With nothing up each lights, shows the hand and opens the
+/// Keep a copy. So for the word and a copy that is kept, in Files for one on
+/// its way and one that failed too, under every dialog, popup and window there
+/// is and under the quit's gate. With nothing up each lights, shows the hand and opens the
 /// window. Guards a word that lights under a dialog, that a press reaches
 /// through it, or that leaves line one as the dialog opens.
 #[test]
@@ -4941,12 +5469,23 @@ fn a_peers_spot_stands_at_rest_and_dead_under_every_dialog() {
         let inside = |shape: &&egui::Shape| !matches!(shape, egui::Shape::Noop) && spot.expand(1.0).contains_rect(shape.visual_bounding_rect());
         shapes.iter().filter(inside).cloned().collect()
     };
-    for own in [None, Some(JobMark::Kept), Some(JobMark::Copying), Some(JobMark::Failed)] {
+    let [folder, album, wall, ..] = peers_pages();
+    let states = [
+        (folder, None),
+        (folder, Some(JobMark::Kept)),
+        (folder, Some(JobMark::Copying)),
+        (folder, Some(JobMark::Failed)),
+        (album, None),
+        (album, Some(JobMark::Kept)),
+        (wall, None),
+        (wall, Some(JobMark::Kept)),
+    ];
+    for (page, own) in states {
         // The window of a copy under way chooses nothing, so nor where.
         let opens = |what: &str| own != Some(JobMark::Copying) || what != "Where copies land";
         for (what, up) in keeping::over_a_page().into_iter().filter(|(what, _)| opens(what)) {
-            let what = format!("{own:?} under {what}");
-            let (stage, mut gui) = (Stage::new(), peers_gui(marked_folder, &marked_jobs(own)));
+            let what = format!("{}, {own:?} under {what}", page.what);
+            let (stage, mut gui) = (Stage::new(), peers_gui(page.up, &peers_jobs(&page, own)));
             gui.queue_open = what.ends_with(keeping::RECENTLY_PLAYED);
             stage.turn(&mut gui, Vec::new());
             let spot = on_the_word(&stage, &gui);
@@ -4975,12 +5514,13 @@ fn a_peers_spot_stands_at_rest_and_dead_under_every_dialog() {
         }
 
         // With nothing up its press is Keep a copy's.
-        let (stage, mut gui) = (Stage::new(), peers_gui(marked_folder, &marked_jobs(own)));
+        let what = format!("{}, {own:?}", page.what);
+        let (stage, mut gui) = (Stage::new(), peers_gui(page.up, &peers_jobs(&page, own)));
         stage.turn(&mut gui, Vec::new());
         let spot = on_the_word(&stage, &gui);
         let (presses, ..) = stage.press(&mut gui, spot.center(), egui::PointerButton::Primary);
-        assert_eq!(presses, [(spot.center(), Some(Act::KeepWord))], "{own:?}");
-        assert!(gui.app.keep.flow.is_some(), "{own:?}: its window");
+        assert_eq!(presses, [(spot.center(), Some(Act::KeepWord))], "{what}");
+        assert!(gui.app.keep.flow.is_some(), "{what}: its window");
     }
 }
 
@@ -5449,6 +5989,100 @@ fn a_peers_files_stands_in_its_part_in_every_language_and_every_window() {
                 stage.turn(&mut gui, Vec::new());
                 let (_, full) = stage.shot(&gui, Vec::new(), false);
                 painted_in_its_part(&stage, &gui, &full, &format!("{what}, listing {loading}, connected {connected}"));
+            }
+        }
+    }
+}
+
+/// A peer's other rooms stand where its Files does
+/// ([`a_peers_files_stands_in_its_part_in_every_language_and_every_window`]),
+/// in every language, at the opening size, at the floor with key hints and
+/// wide, at every scale, the queue open and folded: an album's page and an
+/// artist's wall, with the word and with how a copy stands, their names short
+/// and too long for the line; Recent with its read-only; and a search's titles.
+/// All each paints lies in its part, at rest, with the pointer on the spot and
+/// on a row or a card; the spot is a control on line one, clear of the way back
+/// and inside the room, and its words are drawn whole. Guards a word run under
+/// the queue or a card's state over its neighbour, in a language longer than
+/// English.
+#[test]
+fn a_peers_other_rooms_stand_in_their_part_in_every_language_and_every_window() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let long_album = PeersPage {
+        what: "an album of a long name",
+        up: |gui| {
+            let name = "Live at the Kepler Observatory, the second night of three";
+            let node = LibraryNode::Album {
+                name: name.into(),
+                artist: None,
+                album_artist: AlbumCredit::Known("Boukmanflow".into()),
+                year: Some(2019),
+                compilation: false,
+            };
+            keeping::album_page(gui, node, keeping::tapes(Some("Boukmanflow")));
+        },
+        own: Some(("album", "album:boukmanflow|live at the kepler observatory, the second night of three")),
+    };
+    let long_artist = PeersPage {
+        what: "an artist of a long name",
+        up: |gui| {
+            let name = "Boukmanflow and the Kepler Observatory Night Orchestra of Lisbon";
+            keeping::artist_wall(gui, name, vec![keeping::card(Some("Borrowed Tapes"), serde_json::json!(name), 2019, false); 3]);
+        },
+        own: Some(("artist", "artist:boukmanflow and the kepler observatory night orchestra of lisbon")),
+    };
+    let [_, album, wall, recent, _, titles] = peers_pages();
+    let states = [
+        (album, None, true),
+        (album, Some(JobMark::Refused), false),
+        (long_album, None, true),
+        (wall, Some(JobMark::Stopping), true),
+        (long_artist, None, true),
+        (long_artist, Some(JobMark::Kept), false),
+        (recent, None, true),
+        (titles, None, false),
+    ];
+    let sizes = [(100, 30, false), (100, 24, true), (160, 50, false)];
+    let windows = sizes.into_iter().flat_map(|size| [1.0, 1.25, 1.5, 2.0, 3.0].map(|ppp| (size, ppp)));
+    for ((w, h, hints), ppp) in windows {
+        for (page, own, open) in states {
+            let what = format!("{locale}, {w}x{h} at {ppp}, {}, {own:?}, queue {open}", page.what);
+            let stage = Stage::sized(w, h, ppp);
+            let mut gui = keeping::peer_gui();
+            gui.chrome.forced = Some(FRAME);
+            (gui.config.gui.key_hints, gui.ui.key_hints, gui.queue_open) = (hints, hints, open);
+            (page.up)(&mut gui);
+            stage.turn(&mut gui, Vec::new());
+            while !keeping::land_lookups(&mut gui, &peers_jobs(&page, own)).is_empty() {
+                stage.turn(&mut gui, Vec::new());
+            }
+            stage.turn(&mut gui, Vec::new());
+
+            let content = crate::gui::content_rect(w, h, open, hints);
+            let part = Rect::new(content.x, 1, content.width, bar::top(stage.cells.grid, hints) - 1);
+            let at = laid_out(&gui).1;
+            let spot = page.own.map(|_| on_the_word(&stage, &gui));
+            if let Some(spot) = spot {
+                assert!(spot.min.x >= at.left + 20.0 && spot.max.x <= at.right - 8.0 + 0.01, "{what}: the spot on line one: {spot:?}");
+                assert!((spot.center().y - at.line_one.center()).abs() < 1.0, "{what}: {spot:?}");
+            }
+            let rest = stage.cells.points.max - egui::vec2(20.0, 10.0);
+            for (to, under) in [Some((rest, "at rest")), spot.map(|spot| (spot.center(), "on the spot")), Some((on_room_row(&gui, 1), "on a row"))].into_iter().flatten() {
+                let what = format!("{what}, the pointer {under}");
+                gui.ui.pointer = Some(stage.cells.under(to));
+                draw_at(&mut gui, w, h);
+                let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(to)]);
+                let _ = stage.pass(&gui, Vec::new());
+                let (_, full) = stage.shot(&gui, Vec::new(), false);
+                assert_eq!(laid_out(&gui).0, part, "{what}: the room's part");
+                painted_in_its_part(&stage, &gui, &full, &what);
+                if let Some(spot) = spot {
+                    let in_the_spot = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+                        egui::Shape::Text(text) if spot.contains(text.pos + text.galley.size() / 2.0) => Some(!text.galley.elided),
+                        _ => None,
+                    };
+                    assert_eq!(full.shapes.iter().filter_map(in_the_spot).collect::<Vec<_>>(), [true], "{what}: the spot's words whole");
+                }
             }
         }
     }
