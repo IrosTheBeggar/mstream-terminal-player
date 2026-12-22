@@ -1724,11 +1724,17 @@ pub fn store_token(credentials: &mut Credentials, server: &str, token: Option<St
     }
 }
 
+/// The code saved for `server`, but for one that names another: until the end
+/// of 2026 a server's own could be written over with the last one's, and its
+/// sign-in then went where that code leads.
 pub fn pairing_for(credentials: &Credentials, server: &str) -> Option<String> {
     credentials
         .pairings
         .iter()
         .find(|entry| same_server(&entry.server, server))
+        .filter(|entry| {
+            crate::quickconnect::parse_code(&entry.code).map_or(true, |code| same_server(&code.server_id(), server))
+        })
         .map(|entry| entry.code.clone())
 }
 
@@ -2697,6 +2703,18 @@ mod tests {
 
         store_pairing(&mut credentials, id, None);
         assert!(credentials.pairings.is_empty());
+    }
+
+    /// Written over with another server's by a player of before, a code took
+    /// its server's name, and its sign-in, to that one at every launch.
+    #[test]
+    fn a_code_filed_under_another_servers_name_is_not_read_as_its_own() {
+        let [(barn_code, barn), (_, shed)] = [1, 2].map(crate::quickconnect::testing::code_for);
+        let mut credentials = Credentials::default();
+        store_pairing(&mut credentials, &barn, Some(barn_code.clone()));
+        store_pairing(&mut credentials, &shed, Some(barn_code.clone()));
+        assert_eq!(pairing_for(&credentials, &barn), Some(barn_code));
+        assert_eq!(pairing_for(&credentials, &shed), None);
     }
 
     #[test]

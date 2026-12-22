@@ -3871,6 +3871,64 @@ mod tests {
         assert!(gui.servers.switching.is_none() && gui.servers.form.is_none());
     }
 
+    /// A Quick Connect server that opened by its answer alone, for it had been
+    /// left before that came, or its code taken back, was saved with the last
+    /// one's code. Its own was gone with that, which an admin alone can hand
+    /// out again; and at the next launch it opened the other server, which was
+    /// sent its sign-in.
+    #[test]
+    fn a_server_that_opens_by_its_answer_alone_keeps_its_own_pairing_code() {
+        let _en = english();
+        let scratch = Scratch::new("gui-late-code");
+        let _ = &scratch;
+        let [(barn_code, barn), (shed_code, shed), (_, far)] = [1, 2, 3].map(crate::quickconnect::testing::code_for);
+        let config = Config { servers: vec![entry(&barn, None), entry(&shed, None)], ..Default::default() };
+        config::save(&config).unwrap();
+        let mut credentials = config::Credentials::default();
+        config::store_pairing(&mut credentials, &barn, Some(barn_code.clone()));
+        config::store_pairing(&mut credentials, &shed, Some(shed_code.clone()));
+        config::save_credentials(&credentials).unwrap();
+        let mut gui = Gui::new(config, true, App::new(None, None, None));
+        super::super::refresh_book(&mut gui);
+        for (id, local_url) in [(&barn, BRIDGE), (&shed, "http://127.0.0.1:5001")] {
+            deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: local_url.into(), local_token: "lt".into() });
+        }
+        let saved = |gui: &mut Gui| {
+            for effect in std::mem::take(&mut gui.pending) {
+                if effect == Effect::SaveSession {
+                    crate::tui::save_login(&gui.app).unwrap();
+                }
+            }
+            let credentials = config::load_credentials().unwrap();
+            let codes = credentials.pairings.iter().map(|entry| (entry.server.clone(), entry.code.clone()));
+            codes.collect::<std::collections::BTreeSet<_>>()
+        };
+        let own: std::collections::BTreeSet<_> = [(barn.clone(), barn_code.clone()), (shed.clone(), shed_code)].into();
+        let answered = |gui: &mut Gui, id: &str, signed_in: bool| {
+            let given = |what: &str| signed_in.then(|| what.to_string());
+            let (server, id, username, token) = (BRIDGE.to_string(), id.to_string(), given("paul"), given("jwt"));
+            deliver(gui, Event::Connected { server, id, username, token, ping: Box::default() });
+        };
+        // Barn, shed and barn again are picked before the first has answered.
+        for pick in [&barn, &shed, &barn] {
+            let row = gui.config.servers.iter().position(|s| s.url == **pick).unwrap();
+            switch_to(&mut gui, row);
+        }
+        for (id, signed_in) in [(&barn, false), (&shed, false), (&barn, false), (&shed, true)] {
+            answered(&mut gui, id, signed_in);
+            assert_eq!(gui.app.session.server_id, *id);
+            assert_eq!(saved(&mut gui), own, "{id}, signed in: {signed_in}");
+        }
+        // A peer's code is its parent's.
+        gui.app.session.tunnel_code = Some(barn_code.clone());
+        answered(&mut gui, &config::peer_identity(&barn, 7), false);
+        assert_eq!(gui.app.session.tunnel_code.as_ref(), Some(&barn_code));
+        // The code taken back was a new server's: that has no way to it.
+        answered(&mut gui, &far, true);
+        assert_eq!((gui.app.session.server_id.clone(), saved(&mut gui)), (far.clone(), own));
+        assert!(config::load().unwrap().servers.iter().all(|s| s.url != far), "not listed");
+    }
+
     /// A Quick Connect server's code pasted while one of its connected
     /// servers is browsed, and the dial asked to sign in: the sign-in keeps
     /// the peer, and comes back as the peer. The code is seated by it all the

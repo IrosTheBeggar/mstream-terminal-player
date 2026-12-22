@@ -160,7 +160,8 @@ impl App {
     }
 
     /// The server the session is for, or was until its pairing code was found
-    /// gone: whose the token, the account and the folder in hand are.
+    /// gone: whose the folder in hand is, and the token and the account, but
+    /// for a peer's, which are its parent's.
     fn last_server(&self) -> &str {
         if self.session.server_id.is_empty() { &self.unpaired } else { &self.session.server_id }
     }
@@ -843,10 +844,14 @@ impl App {
             }
         };
         // Another server than the last: that one's sign-in is not for it to
-        // see, nor to be filed under it, and its folder is not one it has.
+        // see, nor to be filed under it, and its folder is not one it has. The
+        // parent of the last, a peer, is asked with the sign-in in hand, which
+        // is its own.
         if !crate::config::same_server(self.last_server(), &id) {
-            self.session.token = None;
-            self.session.username = None;
+            if self.peer_behind(&id).is_none() {
+                self.session.token = None;
+                self.session.username = None;
+            }
             self.shed_server_state();
         }
         self.connecting = true;
@@ -957,9 +962,13 @@ impl App {
                     self.session.server_id = id.clone();
                     self.session.token = None;
                     self.session.username = None;
-                    if !crate::quickconnect::is_tunnel_id(&id) {
-                        self.session.tunnel_code = None;
-                    }
+                    // A code leads to the server it names. The last one's was
+                    // saved as this one's, whose own it took the place of, and
+                    // whose sign-in then went where that code leads.
+                    let owner = self.session.peer.as_ref().map_or(id.as_str(), |(parent, _)| parent.as_str());
+                    self.session.tunnel_code = self.session.tunnel_code.take().filter(|code| {
+                        crate::quickconnect::parse_code(code).is_ok_and(|code| crate::config::same_server(&code.server_id(), owner))
+                    });
                     self.shed_server_state();
                 }
                 if let Some(path) = opens_at {

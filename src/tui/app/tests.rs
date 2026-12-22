@@ -2652,16 +2652,20 @@ fn nothing_behind_the_rooms_goes_on_to_the_next_server() {
 /// A code typed into the connect form while the last server is down, or has
 /// signed the user out: the new server was asked with the last one's token,
 /// saved under that account, and asked for that one's folder. The same
-/// server, its code changed or lost, keeps all three.
+/// server, its code changed or lost, keeps all three; and the parent of the
+/// last keeps the sign-in, which is its own, but not its peer's folder.
 #[test]
 fn a_code_for_another_server_carries_nothing_of_the_last_one() {
     const LOCAL: &str = "http://127.0.0.1:7000";
     let paired = crate::quickconnect::testing::sample_id();
+    let peer = crate::config::peer_identity(&paired, 7);
     let at_its_top = (None, crate::api::BEST_START);
     let where_it_was = (Some("at"), "music/Air");
+    let signed_in = (Some("at"), crate::api::BEST_START);
     let on = |was: &str, code_gone: bool| {
         let mut app = App::new(Some(ATTIC.into()), Some("at".into()), Some("paul".into()));
         app.session.server_id = was.into();
+        app.session.peer = crate::config::peer_identity_parts(was).map(|(row, parent)| (parent.to_string(), row));
         app.path = "music/Air".into();
         if code_gone {
             assert!(app.begin().is_empty() && app.session.server_id.is_empty());
@@ -2673,6 +2677,8 @@ fn a_code_for_another_server_carries_nothing_of_the_last_one() {
         (FARAWAY, true, at_its_top),
         (paired.as_str(), false, where_it_was),
         (paired.as_str(), true, where_it_was),
+        (peer.as_str(), false, signed_in),
+        (peer.as_str(), true, signed_in),
     ] {
         let mut app = on(was, code_gone);
         app.connect.stage = ConnectStage::QuickConnect;

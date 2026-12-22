@@ -205,8 +205,10 @@ struct World {
 const NAMES: [&str; 6] = ["office", "attic", "nas", "loft", "barn", "shed"];
 const WORDS: [&str; 2] = ["moon", "light"];
 const FIRST_PORT: u16 = 5000;
-/// The server that a pairing code is for.
+/// The server that the pasted pairing code is for.
 const PAIRED: usize = 4;
+/// The code of the other server there is one of, the office, and its name.
+static OFFICE_CODE: std::sync::LazyLock<(String, String)> = std::sync::LazyLock::new(|| crate::quickconnect::testing::code_for(9));
 
 impl World {
     fn new() -> World {
@@ -231,7 +233,7 @@ impl World {
             ..own(name, &crate::config::peer_identity(parent_id, row))
         };
         let sites = vec![
-            own("office", OFFICE),
+            own("office", &OFFICE_CODE.1),
             own("attic", ATTIC),
             peer("nas", 1, ATTIC, 3),
             peer("loft", 1, ATTIC, 4),
@@ -248,7 +250,11 @@ impl World {
                 username: Some("paul".into()),
                 self_signed: false,
                 peer: site.parent.map(|(parent, row)| (sites[parent].id.clone(), row)),
-                pairing: (site.id == barn).then(crate::quickconnect::testing::sample_code),
+                pairing: match site.name {
+                    "office" => Some(OFFICE_CODE.0.clone()),
+                    "barn" => Some(crate::quickconnect::testing::sample_code()),
+                    _ => None,
+                },
                 dj: Default::default(),
             })
             .collect();
@@ -916,6 +922,7 @@ impl World {
                     self.places.get(&PAIRED).cloned()
                 };
                 self.app.connecting = false;
+                self.app.session.tunnel_code = Some(crate::quickconnect::testing::sample_code());
                 self.app.shed_server_state();
                 self.picked = PAIRED;
             }
@@ -1095,6 +1102,9 @@ impl World {
             return self.fail("the session is no server's", what);
         };
         let own = self.own(me);
+        if session.tunnel_code.is_some() && session.tunnel_code != self.app.servers[own].pairing {
+            return self.fail("another server's pairing code", self.sites[me].name);
+        }
         let form = &self.app.connect;
         if form.stage == ConnectStage::Direct && !form.server.is_empty() {
             let at = self.owner(&form.server);

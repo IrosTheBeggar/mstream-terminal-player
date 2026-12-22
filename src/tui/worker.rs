@@ -178,7 +178,8 @@ pub enum ApiCmd {
     /// Dial `credential` — a Quick Connect pairing code or a federation
     /// guest ticket — and keep the tunnel under `id` until it is closed,
     /// whichever session is current (contract clause 38). A no-op while
-    /// `id` is up or dialling; answers [`Event::TunnelUp`] or
+    /// `id` is up or dialling, but where the server refused the code it is up
+    /// with: that dials again with this one. Answers [`Event::TunnelUp`] or
     /// [`Event::TunnelFailed`].
     TunnelOpen { id: String, credential: String },
     /// Drop the tunnel under `id`; answers [`Event::TunnelClosed`]. Sent by
@@ -2459,7 +2460,8 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
 
 /// Dial `credential` for `id` on its own thread and install the tunnel. A
 /// dial already in flight makes this a no-op; a tunnel already up is simply
-/// reported again. The thread answers `TunnelUp` or `TunnelFailed`. A close that lands while the
+/// reported again, and dials anew where the server refused its code. The
+/// thread answers `TunnelUp` or `TunnelFailed`. A close that lands while the
 /// dial is out wins: the tunnel is shut down as soon as it arrives.
 #[cfg(not(target_arch = "wasm32"))]
 fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, events: Sender<Event>) {
@@ -2467,6 +2469,17 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, event
         let mut table = lock(tunnels);
         let slot = table.slots.entry(id.clone()).or_default();
         if let Some(tunnel) = &slot.tunnel {
+            // Refused, it dials no more: the server's code has changed, and
+            // the one that came now is tried, on the port the tunnel has. One
+            // that runs, or is on its way back, keeps the code it was let in
+            // with.
+            if tunnel.status() == iroh_tunnel::STATUS_REJECTED {
+                let tried = crate::runtime::handle().and_then(|rt| tunnel.set_credential(&credential, rt).map_err(|e| e.to_string()));
+                if let Err(why) = tried {
+                    let _ = events.send(Event::TunnelFailed { id, rejected: false, why });
+                    return;
+                }
+            }
             // Already up: say so again, so an App whose picture of this
             // tunnel lagged never waits on a dial that will not happen.
             let _ = events.send(Event::TunnelUp {

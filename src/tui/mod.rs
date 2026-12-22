@@ -1095,25 +1095,41 @@ fn adopt_log_level(config: &mut config::Config, app: &App) {
     }
 }
 
+/// Whether `id` is on the saved list.
+#[cfg(not(target_arch = "wasm32"))]
+fn listed(config: &config::Config, id: &str) -> bool {
+    config.servers.iter().any(|s| config::same_server(&s.url, id))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_login(app: &App) -> Result<(), String> {
     let mut config = config::load()?;
-    // A peer session's account and token are its parent's: the peer entry
-    // has neither of its own (multi-server clause 26), and a token filed
+    // A peer session's account, token and pairing code are its parent's: the
+    // peer entry has none of its own (multi-server clause 26), and one filed
     // under the peer's identity is one the parent's next launch never finds.
-    let owner = app.session.peer.as_ref().map_or(app.session.server_id.as_str(), |(parent, _)| parent.as_str());
-    config::touch_server(&mut config, owner, app.session.username.clone());
+    let session = &app.session;
+    let owner = session.peer.as_ref().map_or(session.server_id.as_str(), |(parent, _)| parent.as_str());
+    let tunnelled = crate::quickconnect::is_tunnel_id(owner);
+    // One that opened although its code was taken back is not listed: with
+    // no code to go there by, it would fail every launch.
+    let kept = !tunnelled || session.tunnel_code.is_some() || listed(&config, owner);
+    if kept {
+        config::touch_server(&mut config, owner, session.username.clone());
+    }
     config.player.adopt(app.prefs());
     adopt_log_level(&mut config, app);
     config::save(&config)?;
+    if !kept {
+        return Ok(());
+    }
 
     let mut credentials = config::load_credentials()?;
-    config::store_token(&mut credentials, owner, app.session.token.clone());
+    config::store_token(&mut credentials, owner, session.token.clone());
     // The pairing code goes in beside the token: both are secrets, and the
     // code is what turns a remembered tunnel identity back into a connection.
-    if crate::quickconnect::is_tunnel_id(&app.session.server_id) {
-        let session = &app.session;
-        config::store_pairing(&mut credentials, &session.server_id, session.tunnel_code.clone());
+    // With none in hand the one saved stays.
+    if tunnelled && let Some(code) = &session.tunnel_code {
+        config::store_pairing(&mut credentials, owner, Some(code.clone()));
     }
     config::save_credentials(&credentials)
 }
@@ -1798,6 +1814,33 @@ mod tests {
         // about the mode persists.
         let start = startup(None, None, None);
         assert!(start.bundled.is_none());
+    }
+
+    /// A pairing code is the one way to its server, and an admin's to hand
+    /// out. A session saved with none in hand took away the one that was
+    /// saved; and a parent's, which had been pasted with its peer as the
+    /// session, was not saved at all.
+    #[test]
+    fn a_pairing_code_is_saved_with_its_server_and_never_taken_away() {
+        let scratch = crate::config::testing::Scratch::new("save-pairing");
+        let _ = &scratch;
+        let [(code, barn), (_, far)] = [1, 2].map(crate::quickconnect::testing::code_for);
+        let peer = config::peer_identity(&barn, 7);
+        let save = |id: &str, code: Option<&String>| {
+            let mut app = App::new(None, Some("jwt".into()), Some("paul".into()));
+            app.session.peer = config::peer_identity_parts(id).map(|(row, parent)| (parent.to_string(), row));
+            app.session.server_id = id.into();
+            app.session.tunnel_code = code.cloned();
+            save_login(&app).unwrap();
+            let credentials = config::load_credentials().unwrap();
+            let servers = config::load().unwrap().servers.into_iter().map(|s| s.url).collect::<Vec<_>>();
+            (servers, config::pairing_for(&credentials, &barn), config::token_for(&credentials, &far))
+        };
+        let kept = || (vec![barn.clone()], Some(code.clone()), None);
+        assert_eq!(save(&peer, Some(&code)), kept(), "under the parent it leads to");
+        assert_eq!(save(&barn, None), kept());
+        assert_eq!(save(&peer, None), kept());
+        assert_eq!(save(&far, None), kept(), "one with no way to it is not listed");
     }
 
     #[test]
