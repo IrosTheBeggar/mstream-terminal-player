@@ -770,13 +770,21 @@ impl Wizard {
         self.send_behind = false;
     }
 
+    /// Whether Continue has something to do: folders to send or to go on
+    /// with, or the server's own list, unread, to ask for once more.
+    fn can_continue(&self) -> bool {
+        !self.folders.is_empty() || self.list_unread
+    }
+
     /// Continue: the folders go up. With the server's own list unread it is
     /// asked for once more, and they go behind the answer, whatever that
     /// is: a new folder takes no name the server has where it can be known,
-    /// and a list that is refused for good is no dead end.
+    /// and a list that is refused for good is no dead end. With no folder
+    /// here the list is all that is asked for.
     fn send_folders(&mut self) {
         let ask = self.list_unread;
-        self.queue(if ask { Op::Ping } else { Op::CommitFolders }, t!("busy.committing_folders"));
+        let busy = if self.folders.is_empty() { t!("busy.reaching") } else { t!("busy.committing_folders") };
+        self.queue(if ask { Op::Ping } else { Op::CommitFolders }, busy);
         self.send_behind = ask;
     }
 
@@ -1067,12 +1075,12 @@ impl Wizard {
             }
             Act::ContinueFolders => {
                 self.finish_rename();
-                if self.folders.is_empty() {
-                    self.note = Some((t!("note.need_folder").to_string(), true));
-                } else {
+                if self.can_continue() {
                     // On to the next page: no browser is waited for here.
                     self.stop_browsing();
                     self.send_folders();
+                } else {
+                    self.note = Some((t!("note.need_folder").to_string(), true));
                 }
             }
             Act::Focus(field) => self.field = field,
@@ -1455,7 +1463,13 @@ impl Wizard {
                     }
                 }
                 if std::mem::take(&mut self.send_behind) {
-                    self.queue(Op::CommitFolders, t!("busy.committing_folders"));
+                    // A server with no folder either has nothing to go on
+                    // with; unread once more, that is what is said.
+                    if !self.folders.is_empty() {
+                        self.queue(Op::CommitFolders, t!("busy.committing_folders"));
+                    } else if !self.list_unread {
+                        self.note = Some((t!("note.need_folder").to_string(), true));
+                    }
                 } else if self.queued == Some(Op::CommitFolders) {
                     // Pressed before this first answer: unread, the list is
                     // asked for again before the folders go.
@@ -4159,6 +4173,40 @@ pub(crate) mod tests {
             }
         }
 
+        // With no folder added it asks as well, as the words say: the
+        // server's own are there to go on with then, a server with none
+        // wants one first, and a list refused again is said again. Pressed
+        // again as it is out, the one answer is for both.
+        let empty = || Done::Ping(Ok(Ok(Vec::new())));
+        let first = t!("note.need_folder").to_string();
+        for twice in [false, true] {
+            for (second, goes, note) in [(known(), true, None), (empty(), false, Some(&first)), (refused(), false, Some(&unread))] {
+                let (mut wizard, tx, rx) = asking();
+                wizard.apply(refused());
+                for (face, live) in [("cells", cells_continue(&mut wizard)), ("the act", wizard.can_continue())] {
+                    assert!(live, "{face}");
+                }
+                wizard.act(Act::ContinueFolders);
+                assert!(sent(&mut wizard, &tx, &rx).is_empty());
+                assert_eq!((&wizard.sent, wizard.busy.as_deref()), (&Some(Op::Ping), Some(&*t!("busy.reaching"))));
+                if twice {
+                    wizard.act(Act::ContinueFolders);
+                }
+                wizard.apply(second);
+                let batches = sent(&mut wizard, &tx, &rx);
+                assert!(batches.len() == usize::from(goes) && batches.iter().all(Vec::is_empty), "nothing of ours to send");
+                if goes {
+                    wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
+                }
+                let screen = if goes { Screen::Extras } else { Screen::Folders };
+                let note = note.map(|words| (words.clone(), true));
+                assert_eq!((wizard.screen, wizard.busy.clone(), wizard.note.clone()), (screen, None, note), "pressed twice: {twice}");
+            }
+        }
+        let (mut wizard, ..) = asking();
+        wizard.apply(empty());
+        assert!(!cells_continue(&mut wizard) && !wizard.can_continue(), "read, and no folder: dead");
+
         let (mut wizard, tx, rx) = asking();
         wizard.apply(refused());
         wizard.add_folder("/srv/new".to_string());
@@ -4285,6 +4333,12 @@ pub(crate) mod tests {
         assert_eq!(wizard.folders[0].name, "a", "not alone any more");
         wizard.apply(Done::FoldersCommitted { committed: vec![pair("media", "/srv/a")], error: None });
         assert_eq!(wizard.note, None);
+    }
+
+    /// Whether the cells draw the first page's Continue as a button to press.
+    fn cells_continue(wizard: &mut Wizard) -> bool {
+        draw_100x30(wizard);
+        wizard.ui.clicks.iter().any(|(_, act)| *act == Act::ContinueFolders)
     }
 
     /// A folder added and one removed before the next frame: the row the

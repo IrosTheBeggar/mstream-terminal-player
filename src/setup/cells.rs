@@ -154,7 +154,7 @@ fn render_page(frame: &mut Frame, wizard: &mut Wizard) {
     if wizard.screen == Screen::Folders {
         // Disabled until there is something to continue with; the tooltip
         // carries the why (the kit's one exception to disabled inertness).
-        let enabled = !wizard.folders.is_empty();
+        let enabled = wizard.can_continue();
         let label = if enabled {
             t!("folders.continue_enabled").to_string()
         } else {

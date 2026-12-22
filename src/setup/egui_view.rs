@@ -506,7 +506,7 @@ fn lift_lines(ui: &Ui, modal: Id, over: Rect, foot: f32, wizard: &Wizard, page: 
 fn bar(ui: &Ui, rect: Rect, wizard: &Wizard, page: &Page, acts: &mut Vec<Act>) {
     let pal = &page.pal;
     let (forward, act, dead, back) = match wizard.screen {
-        Screen::Folders if wizard.folders.is_empty() => {
+        Screen::Folders if !wizard.can_continue() => {
             (t!("folders.continue_disabled"), Act::ContinueFolders, Some(t!("folders.tip_continue_disabled")), None)
         }
         Screen::Folders => (t!("folders.continue_enabled"), Act::ContinueFolders, None, None),
@@ -931,8 +931,18 @@ mod tests {
         // disabled control carries; Extras' Back has its own.
         let dead = probe.rect(Id::new("setup-forward")).center();
         assert!(has(&drawn(&probe.rest(&mut wizard, dead, 0.6)), &t!("folders.tip_continue_disabled")));
+        // With the server's list unread there is something for it to do: it
+        // is a button, and asks for the list.
+        wizard.list_unread = true;
+        let live = probe.settle(&mut wizard).0;
+        assert_eq!(color_of(&live, "CONTINUE"), Some(Pal::now().on_accent), "lit");
+        probe.click(&mut wizard, Id::new("setup-forward"));
+        assert_eq!(wizard.queued, Some(Op::Ping));
+        (wizard.queued, wizard.busy, wizard.send_behind, wizard.list_unread) = (None, None, false, false);
         wizard.screen = Screen::Extras;
-        let _ = probe.settle(&mut wizard);
+        // As long as a hand takes from there: right after a click egui shows
+        // no tip.
+        let _ = probe.pass_after(&mut wizard, Vec::new(), 0.2);
         let back = probe.rect(Id::new("setup-back")).center();
         assert!(has(&drawn(&probe.rest(&mut wizard, back, 0.6)), &t!("extras.tip_back")));
 
