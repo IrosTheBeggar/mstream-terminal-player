@@ -111,8 +111,9 @@ parent changes a peer's label only.
    leaves it alone. A peer has no edit form: its row opens Info instead.
    *This surface:* where the server picked is that one, or a peer of it,
    and no session is up, an edit that changes its address, its sign-in or
-   its trust has it asked again as it is saved, with those
-   *(2026-12-22)*.
+   its trust has it asked again as it is saved, with those; and a form put
+   away before its server has answered, an Add's or an Edit's, saves
+   nothing and opens nothing *(2026-12-22)*.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
@@ -979,8 +980,14 @@ additions to drawn idioms. Revisit if discussion disagrees.
     Add a server, half filled in, and it opened over the question before a
     server is removed, which went on taking the keys: a "y" in the name was
     its Yes. It opens over neither now (clause 8), nor by itself for a server
-    just removed, or once it was put away with its ask still out. And its
-    address, drawn as fixed, took what was typed; it takes nothing.
+    just removed or a peer of its, or once it was put away with its ask still
+    out. Put away, it left "this server needs a sign-in" over whatever the
+    status line had to say next. And its address, drawn as fixed, took what
+    was typed; it takes nothing.
+  - **An Add or an Edit that was called off went on** (clause 7). Its answer
+    was the next form's: the error stood there, and where it went well what
+    had been typed was gone, and the server was added and opened. It is let
+    go by now, with a form up or none.
   - **A new code was not tried** where the server's tunnel was still there,
     refused with the old one: the form failed after ten seconds at every
     press, until the server and its peers had been left for ten seconds. In
@@ -1059,8 +1066,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
     is on no list, are listed before it is: picked, they say that the server
     they are reached through is gone, until another one is picked or the
     player is closed;
-  - a server of several libraries whose first listing fails shows an empty
-    Files with no Back, until it is left and picked again;
+  - a server that opens at its top (left there, or one of several libraries
+    never opened before) shows an empty Files with no Back where that first
+    listing fails, until it is left and picked again;
   - a read of the last server that fails while the switch is out ends the
     wait for it: the room says that the server picked is offline until it
     answers, and a server left may open meanwhile;

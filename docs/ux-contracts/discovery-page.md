@@ -1539,7 +1539,7 @@ three other Boukmanflow albums, the destination `copies` with
      the race** — the list refreshes,
      the row shows its outcome and a TEXT note bottom-left says
      "Borrowed Tapes had already finished, nothing to cancel"
-     (`KeepNote::TooLate`), gone on the next key. **As built**
+     (`KeepNote::TooLate`), gone on the next key or press. **As built**
      (`gui::keep::draw_copies`, 2026-10-20): the title's `[X]` stands
      over the rows' `[X]` column, a cell in from the border; the header
      and its rule DIM; a running copy's STATE is the kit's bar (▰ OK, ▱
@@ -4779,11 +4779,12 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     while: a Quick Connect one whose tunnel is dialled anew. Keep a copy's
     button, Retry, Cancel, Clear finished and the picker's Save did nothing
     then and said nothing; they say "your server didn't answer" in their own
-    places, and the next press tries again. A Cancel pressed in Keep a
-    copy's own window says it on the status line (clause 118), where one
-    that was sent and not answered is said now as well. And the connected
-    server was asked what you have, so no album was ever missing: that stays
-    unknown.
+    places, and the next press tries again. In Copies such words go with the
+    next press the pointer makes too (clause 117): they stood on over a list
+    that it had cleared. A Cancel pressed in Keep a copy's own window says it
+    on the status line (clause 118), where one that was sent and not answered
+    is said now as well. And the connected server was asked what you have, so
+    no album was ever missing: that stays unknown.
   - **Your own server's refusal is an answer** (clauses 143 and 161). While
     a connected server is browsed over its own tunnel, your own can refuse
     the sign-in saved for it, and that ends no session (multi-server.md
