@@ -81,8 +81,12 @@ pub(crate) struct Form {
     /// The identity being edited, when this is an edit rather than an add.
     pub editing: Option<String>,
     pub submitting: bool,
-    /// The number its last ask of a one-shot client went out under.
+    /// The number its last ask of a one-shot client went out under; none
+    /// once it went a page back.
     sent: u64,
+    /// Its sign-in went out without a password. Only that is answered by
+    /// asking for one.
+    sent_public: bool,
     pub error: Option<String>,
     /// Adopt the server as the session once it answers. Adds switch;
     /// edits save and stay.
@@ -116,6 +120,7 @@ impl Form {
             editing: None,
             submitting: false,
             sent: 0,
+            sent_public: false,
             error: None,
             switch: true,
             session_login: false,
@@ -414,6 +419,7 @@ fn form_back(gui: &mut Gui) {
     }
     form.stage = FormStage::Choosing;
     form.submitting = false;
+    form.sent = 0;
     form.error = None;
     form.focus = 0;
     drop_dial(gui);
@@ -424,7 +430,7 @@ fn form_back(gui: &mut Gui) {
 fn close_form(gui: &mut Gui) {
     let form = gui.servers.form.take();
     if let Some(form) = form.filter(|f| f.session_login) {
-        gui.servers.called_off = form.submitting && form.public;
+        gui.servers.called_off = form.sent_public;
         gui.note = None;
     }
     drop_dial(gui);
@@ -591,6 +597,14 @@ fn remove_server(gui: &mut Gui, index: usize) {
     });
     if saved {
         gui.app.unlisted.insert(url.clone());
+        // Nobody waits for it any longer, nor for a peer of its.
+        let gone = |id: &String| {
+            let parent = config::peer_identity_parts(id).map_or(id.as_str(), |(_, parent)| parent);
+            config::same_server(parent, &url)
+        };
+        if gui.servers.switching.as_ref().is_some_and(gone) {
+            gui.servers.switching = None;
+        }
         let Some(credentials) = &credentials else {
             // Said above; the entry is gone all the same.
             return;
@@ -609,14 +623,6 @@ fn remove_server(gui: &mut Gui, index: usize) {
         gui.save_soon();
         gui.app.servers.retain(|s| !config::same_server(&s.id, &url));
         gui.servers.versions.remove(&url);
-        // Nobody waits for it any longer, nor for a peer of its.
-        let gone = |id: &String| {
-            let parent = config::peer_identity_parts(id).map_or(id.as_str(), |(_, parent)| parent);
-            config::same_server(parent, &url)
-        };
-        if gui.servers.switching.as_ref().is_some_and(gone) {
-            gui.servers.switching = None;
-        }
     }
     let rows = gui.config.servers.len(); // the add row sits at len
     gui.servers.cursor = gui.servers.cursor.min(rows);
@@ -687,9 +693,16 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
     // one's name. Its Connected opens them again on the new server.
     super::stats::reopen(gui);
     super::admin::reopen(gui);
-    gui.servers.switching = Some(entry.url.clone());
+    wait_for(gui, entry.url.clone());
     let shown = config::display_name(&entry);
     gui.note = Some((t!("gui.srv.reaching", server = shown).to_string(), false));
+}
+
+/// A switch to `id` is out, or one more try at it. It wants its sign-in,
+/// whatever was called off before.
+fn wait_for(gui: &mut Gui, id: String) {
+    gui.servers.switching = Some(id);
+    gui.servers.called_off = false;
 }
 
 /// The outgoing session's place is worth keeping before it is replaced.
@@ -754,7 +767,7 @@ fn retry(gui: &mut Gui) {
     if effects.is_empty() {
         return;
     }
-    gui.servers.switching = Some(gui.app.session.server_id.clone());
+    wait_for(gui, gui.app.session.server_id.clone());
     let shown = gui.app.server_display();
     gui.note = Some((t!("gui.srv.reaching", server = shown).to_string(), false));
     gui.pend(effects);
@@ -891,6 +904,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         };
         if let Some(form) = gui.servers.form.as_mut() {
             form.submitting = true;
+            form.sent_public = public;
             form.password.clear();
         }
         gui.pend(vec![effect]);
@@ -4151,9 +4165,18 @@ mod tests {
         let scratch = Scratch::new("gui-sign-in-unwanted");
         let _ = &scratch;
         let (own, peer) = (ATTIC.to_string(), config::peer_identity(ATTIC, 3));
-        let cases = [(true, false, &own), (true, false, &peer), (true, true, &own), (true, true, &peer), (false, false, &own)];
-        for (removed, ran_out, id) in cases {
-            let what = format!("{id}, removed: {removed}, ran out: {ran_out}");
+        let cases = [
+            (true, false, &own),
+            (true, false, &peer),
+            (true, true, &own),
+            (true, true, &peer),
+            (false, false, &own),
+            // Another request failed while the form's ask was out.
+            (false, true, &own),
+        ];
+        for (removed, other, id) in cases {
+            let what = format!("{id}, removed: {removed}, the other way: {other}");
+            let ran_out = removed && other;
             let asks = || Event::NeedsLogin { server: ATTIC.into(), id: id.clone(), token: None };
             let mut gui = two_server_gui();
             gui.app.connected = ran_out;
@@ -4171,6 +4194,12 @@ mod tests {
                 gui.act(Act::FormToggle(4));
                 gui.act(Act::FormSubmit);
                 assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting));
+                if other {
+                    deliver(&mut gui, Event::Error("no such folder".into()));
+                } else {
+                    // The box still takes a press: what was sent stays sent.
+                    gui.act(Act::FormToggle(4));
+                }
                 gui.act(Act::FormCancel);
             }
             deliver(&mut gui, if ran_out { Event::Unauthorized { token: None } } else { asks() });
@@ -4223,6 +4252,24 @@ mod tests {
                 }
             }
         }
+        // Nor the same form's, gone back and on to the other page: its error
+        // stood under the pairing code.
+        for well in [true, false] {
+            let mut gui = two_server_gui();
+            open_add(&mut gui);
+            let form = gui.servers.form.as_mut().unwrap();
+            (form.stage, form.submitting, form.sent) = (FormStage::Direct, true, 1);
+            gui.act(Act::FormBack);
+            gui.act(Act::FormMethod(1));
+            gui.servers.form.as_mut().unwrap().code = crate::quickconnect::testing::sample_code();
+            gui.act(Act::FormSubmit);
+            assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting) && gui.servers.pending_dial.is_some());
+            let result = if well { Ok(()) } else { Err("could not reach server".into()) };
+            gui.servers.tx.send(Reply::Add(1, Box::new(answer(true, result)))).unwrap();
+            poll(&mut gui);
+            assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting && f.error.is_none()), "went well: {well}");
+            assert_eq!(gui.config.servers.len(), 2);
+        }
         // The form's own is its own.
         for well in [true, false] {
             let mut gui = two_server_gui();
@@ -4237,6 +4284,26 @@ mod tests {
             assert_eq!((gui.config.servers.len(), gui.servers.form.is_none()), if well { (3, true) } else { (2, false) });
             assert!(well || gui.servers.form.as_ref().is_some_and(|f| !f.submitting && f.error.is_some()));
         }
+    }
+
+    /// A server removed while the file with its sign-in could not be read
+    /// was waited for still, and its form came up.
+    #[test]
+    fn a_server_removed_beside_its_unreadable_sign_in_is_waited_for_no_longer() {
+        let _en = english();
+        let scratch = Scratch::new("gui-removed-unreadable");
+        let _ = &scratch;
+        let mut gui = two_server_gui();
+        config::save(&gui.config).unwrap();
+        std::fs::write(config::credentials_path().unwrap(), "not = [toml").unwrap();
+        gui.config_ok = true;
+        gui.app.connected = false;
+        gui.servers.switching = Some(ATTIC.into());
+        gui.act(Act::SrvRemove(0));
+        gui.act(Act::SrvConfirm(true));
+        assert!(gui.config.servers.len() == 1 && gui.servers.switching.is_none());
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+        assert!(gui.servers.form.is_none());
     }
 
     /// A form put away with its password out cost the next Try again its
@@ -4269,19 +4336,29 @@ mod tests {
             deliver(&mut gui, asks());
             assert!(signs_in_at(&gui, ATTIC), "sent: {sent}");
         }
-        // Nor does one sent without a password, once that let it in.
-        let mut gui = two_server_gui();
-        gui.app.connected = false;
-        deliver(&mut gui, asks());
-        for act in [Act::FormToggle(4), Act::FormSubmit, Act::FormCancel] {
-            gui.act(act);
+        // Nor does one sent without a password, once that let it in, or once
+        // it failed and the server is asked again.
+        for let_in in [true, false] {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            deliver(&mut gui, asks());
+            for act in [Act::FormToggle(4), Act::FormSubmit, Act::FormCancel] {
+                gui.act(act);
+            }
+            if let_in {
+                let (server, id) = (ATTIC.to_string(), ATTIC.to_string());
+                deliver(&mut gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+                assert!(gui.app.connected);
+                gui.app.connected = false;
+            } else {
+                deliver(&mut gui, Event::Error("no answer".into()));
+                gui.act(Act::SrvRetry);
+                deliver(&mut gui, Event::Error("no such folder".into()));
+                assert!(gui.servers.switching.is_none());
+            }
+            deliver(&mut gui, asks());
+            assert!(signs_in_at(&gui, ATTIC), "let in: {let_in}");
         }
-        let (server, id) = (ATTIC.to_string(), ATTIC.to_string());
-        deliver(&mut gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
-        assert!(gui.app.connected);
-        gui.app.connected = false;
-        deliver(&mut gui, asks());
-        assert!(signs_in_at(&gui, ATTIC));
     }
 
     #[test]
