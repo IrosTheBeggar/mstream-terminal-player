@@ -239,8 +239,7 @@ parent changes a peer's label only.
     Server" and leaves the selection standing — the choice was made, the
     server is the thing that failed. *This surface:* a server left for
     another before it answered opens no session, and asks for no sign-in,
-    when it answers at last *(2026-12-22; the log has the few cases where
-    one still opens)*. The one picked is waited for until it has answered
+    when it answers at last *(2026-12-22)*. The one picked is waited for until it has answered
     itself, and so is a sign-in that is on its way: what another server
     says meanwhile, or a request that fails in a room, ends neither, and
     puts nobody in its place *(2026-12-22)*. A pasted code's server tells
@@ -379,12 +378,14 @@ parent changes a peer's label only.
       the ticket for one that is, while the switch is still asking through
       the parent, the session moves onto it as soon as it is open; the first
       folder is asked before the move and waits for none. A move asked for a
-      session whose place another has taken meanwhile is not made. A parent
-      that is a Quick Connect server keeps its own tunnel for as long as its
-      peer is browsed: a move may fail, a sign-in be typed there first, and
-      Keep a copy, Stats and Admin ask the parent whichever way the session
-      goes. It keeps it for a queued song of its peer's as well, for as long
-      as Keep a copy is offered there (discovery-page.md clause 159).
+      session whose place another has taken meanwhile is not made, and one
+      asked before its own server was connected once more counts for nothing:
+      where the session goes the later answer says. A parent that is a Quick
+      Connect server keeps its own tunnel for as long as its peer is browsed:
+      a move may fail, a sign-in be typed there first, and Keep a copy, Stats
+      and Admin ask the parent whichever way the session goes. It keeps it for
+      a queued song of its peer's as well, for as long as Keep a copy is
+      offered there (discovery-page.md clause 159).
     - **A move that is due is made until it lands.** The session is due one
       onto the tunnel while that is open and the parent carries it, and one
       away from the port of a tunnel that has gone: onto the tunnel dialled
@@ -1220,7 +1221,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
     answers, and a server left may open meanwhile (mended by this day's
     entry on what answers whom);
   - a server picked, left for another and picked again before it has
-    answered opens twice, with the other in between;
+    answered opens twice, with the other in between (it opens twice still,
+    and the other no longer, by this day's entry on the rooms that read the
+    server taken);
   - a listing asked of the last server can land in the next one's room;
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
@@ -1365,20 +1368,31 @@ additions to drawn idioms. Revisit if discussion disagrees.
   down it went to a port that anything may have taken. The form holds the
   server now, and its address is looked up as it is sent. It also showed
   that port as the server's name.
-- **2026-12-22 — A code that is called off opens nothing** (clause 5). With
-  Cancel pressed once the tunnel was up, or with a password on its way, the
-  server opened all the same, over the one that was browsed: its folder and
-  its search went, and what was opened was not in the list at the next
-  launch, or was there without its code. The server that was browsed is put
-  back now if the other had come in by then, the covers it was still asked
-  for with it, and what the other says is let go by. A password that is on
-  its way cannot be called back: it went to the server it was typed for, and
-  what it brought is not kept. And a code pasted while a connected server is
-  browsed is saved under the server it leads to also where that asks for no
-  account. **Left as it is:** what a room asks the browsed server while the
-  other is still being reached waits for that answer, and what was asked
-  before Cancel is asked of the other one: the room says that it failed, or
-  is opened again.
+- **2026-12-22 — A code that is called off opens nothing** (clauses 5 and
+  13). With Cancel pressed once the tunnel was up, or with a password on its
+  way, the server opened all the same, over the one that was browsed: its
+  folder and its search went, and what was opened was not in the list at the
+  next launch, or was there without its code. And until it had answered, all
+  that the rooms asked waited for it and was then asked of it. What a pasted
+  code asks goes out beside the session now, with the code's own number on
+  it. The rooms go on with the server that is browsed until the code's has
+  answered and is opened, and what is said to a number that nobody waits for
+  is let go by. A password that is on its way cannot be called back: it went
+  to the server it was typed for, and what it brought is not kept. And a code
+  pasted while a connected server is browsed is saved under the server it
+  leads to also where that asks for no account. **Left as it is:** at a server
+  that was picked, Cancel puts the form of its sign-in away and no more. A
+  password already on its way is judged there all the same, and where it was
+  right the server opens: it is the one that was picked.
+- **2026-12-22 — The rooms read the server that was taken** (clause 13). One
+  picked, another after it and then the first again, before any of them had
+  answered: the first answer opened the first server, while the other two were
+  still to come. The second opened over it then, and stayed where the last ask
+  failed. Now that an answer opens nothing where another server has been
+  picked since (the entry on what answers whom), the first one stays; but the
+  second took the connection as it answered, and the rooms would have read its
+  library under the first one's name. An answer brings its connection with it,
+  and that is read from as the answer is taken, and not before.
 - **2026-12-22 — A sign-in that waits is said, and opens by itself** (clauses
   8 and 51). A server that asked for one while a form, a question or a
   pairing code's window was up was called offline, and nothing said why; its

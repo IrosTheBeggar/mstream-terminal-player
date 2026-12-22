@@ -3596,7 +3596,11 @@ fn searchs_keys_and_presses_do_in_egui_what_they_do_in_cells() {
         ("no box without a session", Do::Key(Char('/')), |g| g.active == SEARCH_NAV && !g.app.editing_query),
         ("the same server again", Do::Comes(|g| heard(g, session_on(&g.app.session.server_id.clone()))), |g| g.app.connected && !g.app.editing_query),
         ("its rows stand", open(1), |g| depth(g) == 1 && g.app.search.entries.len() == 4),
-        ("another server", Do::Comes(|g| heard(g, session_on(ELSEWHERE))), |g| g.app.editing_query && g.app.query.is_empty() && depth(g) == 0),
+        ("another server", Do::Comes(|g| {
+            let session = crate::tui::app::Session { server: ELSEWHERE.into(), server_id: ELSEWHERE.into(), ..Default::default() };
+            let _ = g.app.adopt_server(session, None);
+            heard(g, session_on(ELSEWHERE));
+        }), |g| g.app.editing_query && g.app.query.is_empty() && depth(g) == 0),
         ("searched", Do::Type("none"), |g| g.app.query == "none"),
         ("asked", Do::Key(Enter), |g| phase(g) == SearchPhase::Out),
         ("it has nothing", Do::Comes(|g| searches::land(g, "none", searches::hits([0; 5]))), |g| phase(g) == SearchPhase::Landed && at(g).is_none()),

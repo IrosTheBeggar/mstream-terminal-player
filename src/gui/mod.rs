@@ -3532,6 +3532,8 @@ where
             ctx.dirty = true;
             continue;
         }
+        // A pasted code's, taken, is like any other from here on.
+        let ev = ev.undialled();
         torrent::observe(gui, &ev);
         ytdl::observe(gui, &ev);
         // A random pick that lands while results are up owes them a
@@ -10322,14 +10324,14 @@ mod tests {
 
     /// Any Connected had the page and the room that are up opened afresh, and
     /// what stood on them went. Not one that nobody waits for: a server's that
-    /// was left before it answered.
+    /// was left before it answered, or a code's that was called off.
     #[test]
     fn an_answer_that_nobody_waits_for_leaves_the_page_as_it_is() {
         let _en = crate::setup::tests::in_locale("en");
         let answers = || {
             let barn = || "http://barn.invalid:3000".to_string();
             let left = || Event::Connected { server: barn(), id: barn(), username: None, token: None, ping: Box::default() };
-            vec![left()]
+            vec![left(), Event::Dialled { dial: 7, answer: Box::new(left()) }]
         };
         for screen in [Screen::Stats, Screen::Admin] {
             let mut gui = every_room_gui();

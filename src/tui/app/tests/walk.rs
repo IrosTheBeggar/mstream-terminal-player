@@ -15,8 +15,6 @@
 //! in):
 //! - A `Listing` says nothing of whose it is, so one asked of the last server
 //!   lands in the next ([`World::leave`]).
-//! - Between two servers and back before the first answered, the Connects
-//!   already left seat each in turn ([`World::switch`]).
 //! - A tunnel closed says nothing of which dial it closed: the word of the
 //!   last one ends the wait for the next ([`World::land`]).
 //! - A peer whose handshake refuses every ticket has its parent asked for
@@ -26,9 +24,8 @@
 //! - A parent whose clock runs behind hands out the same ageing ticket, and is
 //!   asked again as soon as it has ([`World::access`]).
 //! - A 401 to no token at all says nothing of whose it is, and ends whatever
-//!   session is up. And what the session asks while the server of a pasted
-//!   code is being connected waits for that, and is asked of it. So a server
-//!   that asks for no sign-in never comes to ask for one ([`World::step`]).
+//!   session is up. So a server that asks for no sign-in never comes to ask for
+//!   one ([`World::step`]).
 //! - A parent that takes its own sign-in no longer renews no ticket, and while
 //!   its peer is read over the peer's tunnel nobody is asked to sign in at the
 //!   parent again: nothing the session asks is answered until its server is
@@ -86,6 +83,7 @@ enum Step {
     Unqueue,
     Copies,
     Paste,
+    PutAway,
     // The worker and the wire.
     Land,
     Change,
@@ -146,6 +144,14 @@ struct Tunnel {
     status: crate::quickconnect::TunnelStatus,
 }
 
+/// What a Connect or a sign-in has opened, by what its Connected said.
+struct Opened {
+    server: String,
+    id: String,
+    token: Option<String>,
+    caller: Caller,
+}
+
 /// The window's sign-in form, as `gui::servers` keeps it for a session: whose
 /// account it is for, and whether what was typed there is out.
 struct Form {
@@ -171,6 +177,8 @@ struct World {
     /// the tunnels and their dials, and the events not yet taken.
     client: Option<Caller>,
     whose: Option<String>,
+    /// In the order the App is told of it, until it takes one.
+    opened: Vec<Opened>,
     changing: Option<ApiCmd>,
     held: VecDeque<ApiCmd>,
     reads: Vec<Asked>,
@@ -178,14 +186,18 @@ struct World {
     dials: Vec<(u64, String, String)>,
     /// How many dials were made: each has a number, as the worker's have.
     dialled: u64,
+    /// What pasted codes have asked, beside all that the session does.
+    codes: Vec<(u64, ApiCmd)>,
     out: VecDeque<Said>,
     /// Which site each loopback port was last handed to.
     ports: BTreeMap<u16, usize>,
     places: BTreeMap<usize, String>,
     picked: usize,
     /// The window's form is up, with a code pasted: its server is dialled, or
-    /// being connected, and the App knows of neither.
+    /// being connected, and the App knows of neither. And how many were pasted:
+    /// what is said to one goes by its number.
     pasted: bool,
+    pastes: u64,
     /// What the rooms asked since a press or an answer, and the token the
     /// last ask went with, where it is the one the App had.
     asks: [u32; 3],
@@ -266,17 +278,20 @@ impl World {
             sites,
             client: None,
             whose: None,
+            opened: Vec::new(),
             changing: None,
             held: VecDeque::new(),
             reads: Vec::new(),
             slots: BTreeMap::new(),
             dials: Vec::new(),
             dialled: 0,
+            codes: Vec::new(),
             out: VecDeque::new(),
             ports: BTreeMap::new(),
             places: BTreeMap::new(),
             picked: 0,
             pasted: false,
+            pastes: 0,
             asks: [0; 3],
             asked_with: [None, None, None],
             renewals: 0,
@@ -447,6 +462,9 @@ impl World {
                 }
             }
             ApiCmd::ArtWithdraw { .. } => {}
+            ApiCmd::Dial { dial, ask } => self.codes.push((dial, *ask)),
+            // It asks nobody: only what is on its way before it takes its time.
+            ApiCmd::Seat { server, identity, token } if self.changing.is_none() => self.seat(&server, identity, &token),
             cmd if crate::tui::worker::rides_session(&cmd) && self.changing.is_some() => self.held.push_back(cmd),
             cmd if crate::tui::worker::is_connection_change(&cmd) => self.changing = Some(cmd),
             cmd => {
@@ -510,10 +528,17 @@ impl World {
     }
 
     fn dial(&mut self, n: usize, reuse: bool) {
-        if self.dials.is_empty() {
+        let all = self.dials.len() + self.codes.len();
+        if all == 0 {
             return;
         }
-        let (number, id, credential) = self.dials.remove(n % self.dials.len());
+        let n = n % all;
+        if let Some(n) = n.checked_sub(self.dials.len()) {
+            let (dial, ask) = self.codes.remove(n);
+            let answer = Box::new(self.connect(ask));
+            return self.say(Event::Dialled { dial, answer });
+        }
+        let (number, id, credential) = self.dials.remove(n);
         let came = self.handshake(&id, &credential);
         // Let go meanwhile, and asked for again since or not: it says nothing
         // of the next one's, and leaves that alone (`worker::dial_over`).
@@ -537,18 +562,12 @@ impl World {
         }
     }
 
-    /// The change at the front made, its event out, and what waited behind
-    /// it handed on, up to the next.
-    fn change(&mut self) {
-        let Some(cmd) = self.changing.take() else { return };
-        let event = match cmd {
+    /// What comes of a Connect or a sign-in. What it has opened is kept until
+    /// the App takes it.
+    fn connect(&mut self, ask: ApiCmd) -> Event {
+        let (caller, identity, username) = match ask {
             ApiCmd::Connect { server, identity, token, peer, local_token, .. } => {
-                let caller = Caller { base: server.clone(), token: token.clone(), peer, local: local_token };
-                match self.ask(&caller) {
-                    Ok(site) => self.established(caller, identity, None, token, site),
-                    Err(No::Refused(_)) => Event::NeedsLogin { server, id: browsed_as(identity, peer), token },
-                    Err(No::Down) => connect_failed(identity, peer),
-                }
+                (Caller { base: server, token, peer, local: local_token }, identity, None)
             }
             ApiCmd::Login { server, identity, peer, local_token, .. } => {
                 let at = self.owner(&server).expect("a site's");
@@ -556,11 +575,45 @@ impl World {
                 site.made += 1;
                 let token = format!("{}-login-{}", site.name, site.made);
                 site.takes.insert(token.clone());
-                let caller = Caller { base: server, token: Some(token.clone()), peer, local: local_token };
-                match self.ask(&caller) {
-                    Ok(site) => self.established(caller, identity, Some("paul".into()), Some(token), site),
-                    _ => connect_failed(identity, peer),
+                (Caller { base: server, token: Some(token), peer, local: local_token }, identity, Some("paul".to_string()))
+            }
+            other => unreachable!("no Connect: {other:?}"),
+        };
+        let site = match self.ask(&caller) {
+            Ok(site) => site,
+            Err(No::Refused(_)) if username.is_none() => {
+                let id = browsed_as(identity, caller.peer);
+                return Event::NeedsLogin { server: caller.base, id, token: caller.token };
+            }
+            Err(_) => return connect_failed(identity, caller.peer),
+        };
+        let (server, id, token) = (caller.base.clone(), browsed_as(identity, caller.peer), caller.token.clone());
+        self.opened.push(Opened { server: server.clone(), id: id.clone(), token: token.clone(), caller });
+        Event::Connected { server, id, username, token, ping: self.ping(site) }
+    }
+
+    /// The App has taken what was opened as this (`worker::SessionSlot::seat`).
+    fn seat(&mut self, server: &str, id: String, token: &Option<String>) {
+        let at = self.opened.iter().position(|one| one.server == server && one.id == id && one.token == *token);
+        if at.is_none() {
+            self.fail("the App took what nobody opened", format!("{id} at {server}"));
+        }
+        self.client = at.and_then(|at| self.opened.drain(..=at).next_back()).map(|taken| taken.caller);
+        self.whose = Some(id);
+    }
+
+    /// The change at the front made, its event out, and what waited behind
+    /// it handed on, up to the next.
+    fn change(&mut self) {
+        let Some(cmd) = self.changing.take() else { return };
+        let event = match cmd {
+            ApiCmd::Connect { .. } | ApiCmd::Login { .. } => {
+                let event = self.connect(cmd);
+                // The session's own is its client at once.
+                if let (Event::Connected { id, .. }, Some(opened)) = (&event, self.opened.last()) {
+                    (self.client, self.whose) = (Some(opened.caller.clone()), Some(id.clone()));
                 }
+                event
             }
             ApiCmd::Retarget { identity, session, .. } if self.whose.as_ref() != Some(&session) => {
                 Event::RetargetFailed { identity, why: "another server was connected first".into(), refused: None }
@@ -584,14 +637,6 @@ impl World {
         {
             self.take(cmd);
         }
-    }
-
-    fn established(&mut self, caller: Caller, id: String, username: Option<String>, token: Option<String>, site: usize) -> Event {
-        let id = browsed_as(id, caller.peer);
-        let server = caller.base.clone();
-        self.client = Some(caller);
-        self.whose = Some(id.clone());
-        Event::Connected { server, id, username, token, ping: self.ping(site) }
     }
 
     /// What comes back for one read, decided now. Every row a site gives is
@@ -768,7 +813,7 @@ impl World {
     fn observe(&mut self, event: &Event) {
         let sent = self.form.as_ref().is_some_and(|form| form.submitting);
         let opened = match event {
-            Event::Connected { id, .. } if !self.app.overtaken(id) => None,
+            Event::Connected { .. } => None,
             Event::NeedsLogin { token, .. } if self.app.guest_turned_away(token) => return,
             Event::NeedsLogin { id, token, .. } if sent || self.app.wants_sign_in(id, token) => Some(self.app.keep_session_owner()),
             Event::Unauthorized { token } if self.app.signed_out_by(token) => Some(self.app.keep_session_owner()),
@@ -792,9 +837,22 @@ impl World {
             return;
         }
         self.tell(|| format!("  lands {event:?}"));
-        let anew = matches!(event, Event::Connected { .. });
+        // The App hears nothing of what is said to the window's form, but that
+        // the server of the code in it is up; nor of a server that was left
+        // before it answered.
+        let (event, of_a_code) = match event {
+            Event::Dialled { dial, answer } => (*answer, Some(dial)),
+            event => (event, None),
+        };
+        let wanted = self.pasted && of_a_code.is_none_or(|dial| dial == self.pastes);
+        let kept = match (&event, of_a_code) {
+            (Event::Connected { id, .. }, None) => !self.app.is_picked(id),
+            (Event::Connected { .. }, Some(_)) => !wanted,
+            (_, of_a_code) => of_a_code.is_some(),
+        };
+        let anew = matches!(event, Event::Connected { .. }) && !kept;
         let moved = matches!(&event, Event::Retargeted { identity, .. }
-            if self.app.connected && *identity == self.app.session.server_id);
+            if self.app.connected && self.app.moves_void == 0 && *identity == self.app.session.server_id);
         if anew || matches!(event, Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. }) {
             self.asks = [0; 3];
         }
@@ -802,12 +860,7 @@ impl World {
         let doubted: Vec<Option<String>> =
             self.sites.iter().map(|s| self.app.direct.get(&s.id).and_then(|d| d.refused.clone())).collect();
         let dialled = matches!(event, Event::TunnelFailed { .. } | Event::TunnelStatus { .. }) && !self.strict;
-        // What the pasted code's server says to the window's form, the App
-        // does not hear.
-        let kept = self.pasted
-            && matches!(&event, Event::NeedsLogin { id, .. } | Event::ConnectFailed { id, .. }
-                if *id == self.sites[PAIRED].id && !self.app.awaits(id));
-        let connect = if self.pasted { self.of_the_paste(&event) } else { None };
+        let connect = if wanted { self.of_the_paste(&event, of_a_code.is_some()) } else { None };
         let effects = if kept {
             Vec::new()
         } else {
@@ -897,17 +950,8 @@ impl World {
         self.frame();
     }
 
-    /// How many Connects and sign-ins the App has not heard the end of.
-    fn connects_out(&self) -> usize {
-        let asked = |cmd: &&ApiCmd| matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. });
-        let told = |said: &&Said| {
-            matches!(said.event, Event::Connected { .. } | Event::NeedsLogin { .. } | Event::ConnectFailed { .. })
-        };
-        self.changing.iter().chain(&self.held).filter(asked).count() + self.out.iter().filter(told).count()
-    }
-
     fn switch(&mut self, to: usize) {
-        if self.app.connected && self.app.session.server_id == self.sites[to].id || self.connects_out() > 1 && !self.strict {
+        if self.app.connected && self.app.session.server_id == self.sites[to].id {
             return;
         }
         self.keep_place();
@@ -941,10 +985,8 @@ impl World {
     /// A pairing code pasted in the window, of a server that asks for no
     /// sign-in: dialled while the session goes on as it was.
     fn paste(&mut self) {
-        if self.connects_out() > 1 && !self.strict {
-            return;
-        }
         self.pasted = true;
+        self.pastes += 1;
         self.sites[PAIRED].takes.insert(String::new());
         let id = self.sites[PAIRED].id.clone();
         self.app.tunnel_hold = Some(id.clone());
@@ -954,21 +996,22 @@ impl World {
     /// What the window makes of `event` before the App hears it, as
     /// `gui::servers::observe` has it: once the tunnel of the code is up, it
     /// connects through it, which it returns; and the App is made ready for
-    /// the server that answers.
-    fn of_the_paste(&mut self, event: &Event) -> Option<ApiCmd> {
+    /// the server that answers, where `to_the_code` is what it asked itself.
+    fn of_the_paste(&mut self, event: &Event, to_the_code: bool) -> Option<ApiCmd> {
         let paired = self.sites[PAIRED].id.clone();
         match event {
             Event::TunnelUp { id, local_url, local_token } if *id == paired => {
-                return Some(ApiCmd::Connect {
+                let ask = ApiCmd::Connect {
                     server: local_url.clone(),
                     identity: paired,
                     token: None,
                     self_signed: false,
                     peer: None,
                     local_token: Some(local_token.clone()),
-                });
+                };
+                return Some(ApiCmd::Dial { dial: self.pastes, ask: Box::new(ask) });
             }
-            Event::Connected { id, .. } if *id == paired => {
+            Event::Connected { .. } if to_the_code => {
                 self.app.opens_at = if self.app.session.server_id == paired {
                     Some(self.app.path.clone())
                 } else {
@@ -981,13 +1024,20 @@ impl World {
                 self.picked = PAIRED;
             }
             // It asks for a sign-in after all, and the form is put away.
-            Event::NeedsLogin { id, .. } | Event::ConnectFailed { id, .. } | Event::TunnelFailed { id, .. }
-                if *id == paired => {}
+            Event::NeedsLogin { .. } | Event::ConnectFailed { .. } if to_the_code => {}
+            Event::TunnelFailed { id, .. } if *id == paired => {}
             _ => return None,
         }
-        self.pasted = false;
-        self.app.tunnel_hold = None;
+        self.put_away();
         None
+    }
+
+    /// The window's form is done with, or called off: nobody waits for what is
+    /// said to its code from here on.
+    fn put_away(&mut self) {
+        if std::mem::take(&mut self.pasted) {
+            self.app.tunnel_hold = None;
+        }
     }
 
     /// The session is another server's, and none of what the module's older
@@ -1033,6 +1083,7 @@ impl World {
         self.tell(|| format!("{step:?}"));
         match step {
             Step::Paste => self.paste(),
+            Step::PutAway => self.put_away(),
             Step::Switch(to) => self.switch(to % self.sites.len()),
             Step::Folder(n) => self.open(Tab::Files, n),
             Step::Album => self.open(Tab::Library, 0),
@@ -1241,7 +1292,7 @@ impl World {
                 Step::Answer(0)
             } else if self.changing.is_some() {
                 Step::Change
-            } else if !self.dials.is_empty() {
+            } else if !self.dials.is_empty() || !self.codes.is_empty() {
                 Step::Dial(0, false)
             } else {
                 return;
@@ -1303,6 +1354,9 @@ impl World {
         } else if app.connected && self.whose.as_ref() != Some(&app.session.server_id) {
             let what = format!("{:?} for {}", self.whose, app.session.server_id);
             self.fail("the session is read from another server", what);
+        } else if app.connected && self.client.as_ref().is_none_or(|client| client.base != app.session.server) {
+            let what = format!("{:?} for {}", self.client, app.session.server);
+            self.fail("the session is read elsewhere than it says", what);
         }
     }
 
@@ -1475,7 +1529,8 @@ fn deal(seed: u64) -> Vec<Step> {
         let near = if next(3) == 0 { any } else { home };
         let flip = next(2) == 0;
         steps.push(match next(100) {
-            0..29 => Step::Land,
+            0..28 => Step::Land,
+            28 => Step::PutAway,
             29 => Step::Paste,
             30..44 => Step::Answer(any),
             44..49 => Step::Serve(any),

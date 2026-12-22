@@ -240,11 +240,15 @@ pub enum ApiCmd {
         peer: Option<i64>,
         local_token: Option<String>,
     },
-    /// A pasted code's Connect or sign-in was called off after it had gone
-    /// out: where it went well, the session whose place it took is put back.
-    /// `identity` is the name it is answered under. It asks no server, and has
-    /// no answer.
-    LetGo { identity: String },
+    /// A pasted code's Connect or sign-in, `ask`: the session is not touched
+    /// by it, and waits for nothing of it. The answer comes back under the
+    /// dial's number ([`Event::Dialled`]), which tells it from the session's
+    /// own at the same server, and from a dial's that was called off.
+    Dial { dial: u64, ask: Box<ApiCmd> },
+    /// The App has taken the [`Event::Connected`] that said this. What it asks
+    /// from here on is asked there, whatever was connected before it was told
+    /// or since. This asks no server, and has no answer.
+    Seat { server: String, identity: String, token: Option<String> },
     /// The peers a saved server lists for browsing (contract clause 20),
     /// asked once its ping says `federationBrowse`.
     FederationPeers { parent: String },
@@ -493,7 +497,8 @@ impl ApiCmd {
             | ApiCmd::TunnelClose { .. }
             | ApiCmd::TunnelCredential { .. }
             | ApiCmd::Retarget { .. }
-            | ApiCmd::LetGo { .. }
+            | ApiCmd::Dial { .. }
+            | ApiCmd::Seat { .. }
             | ApiCmd::FederationPeers { .. }
             | ApiCmd::Probe { .. }
             | ApiCmd::Browse(_)
@@ -873,6 +878,9 @@ pub enum Event {
     /// [`Event::Connected`] would have. An [`Event::Error`] names none, for
     /// it can be any read's.
     ConnectFailed { id: String, why: String },
+    /// What came of a pasted code's Connect or sign-in, asked under this
+    /// number ([`ApiCmd::Dial`]): one of the three above, or a Connected.
+    Dialled { dial: u64, answer: Box<Event> },
     Listing(Box<DirListing>),
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
@@ -1064,6 +1072,16 @@ pub enum Event {
     /// One clip's end: every ticket sent gets exactly one.
     AsideEnded(crate::player::AsideEnded),
     Error(String),
+}
+
+impl Event {
+    /// The answer itself, where it came under a dial's number.
+    pub(crate) fn undialled(self) -> Event {
+        match self {
+            Event::Dialled { answer, .. } => *answer,
+            event => event,
+        }
+    }
 }
 
 /// What kept a journey from being an ordinary list of stops. Typed rather
@@ -1698,16 +1716,16 @@ fn api_loop(rx: &Receiver<ApiCmd>, events: &Sender<Event>) {
                 Some(close_tunnel(&tunnels, id))
             }
             ApiCmd::TunnelCredential { id, credential } => swap_credential(&tunnels, id, credential.reveal()),
+            ApiCmd::Dial { dial, ask } => {
+                spawn_dial(&session, events, dial, *ask);
+                None
+            }
             ApiCmd::ArtWithdraw { file } => {
                 // The session first, then the lanes: the order the change
                 // thread holds them in as it hands a held cover on, so the
                 // ask is found held or queued, never between the two.
                 let mut slot = lock_session(&session);
-                let wanted = |cmd: &ApiCmd| !matches!(cmd, ApiCmd::AlbumArt { file: asked, .. } if *asked == file);
-                slot.held.retain(wanted);
-                if let Some(before) = &mut slot.before {
-                    before.covers.retain(wanted);
-                }
+                slot.held.retain(|cmd| !matches!(cmd, ApiCmd::AlbumArt { file: asked, .. } if *asked == file));
                 lock_lanes(&lanes).withdraw(&file);
                 None
             }
@@ -1875,39 +1893,50 @@ struct SessionSlot {
     client: Option<Arc<Client>>,
     /// Whose session `client` is: the name its Connected went out under.
     whose: Option<String>,
-    /// What `client` took the place of, where a Connect or a sign-in put it
-    /// in: that can be let go of ([`ApiCmd::LetGo`]).
-    before: Option<Before>,
+    /// What the Connects and the sign-ins have opened, in the order the App is
+    /// told of it, until it takes one of them or a later one ([`ApiCmd::Seat`]).
+    opened: Vec<Opened>,
     changing: bool,
     held: std::collections::VecDeque<ApiCmd>,
 }
 
-/// The session that a Connect or a sign-in took the place of.
+/// A client that a Connect or a sign-in has opened, by what its Connected said.
 #[cfg(not(target_arch = "wasm32"))]
-struct Before {
-    client: Option<Arc<Client>>,
-    whose: Option<String>,
-    /// Its covers that were still waiting their turn, which were let go of
-    /// with it.
-    covers: Vec<ApiCmd>,
+struct Opened {
+    server: String,
+    identity: String,
+    token: Option<String>,
+    client: Arc<Client>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl SessionSlot {
-    /// `identity`'s Connect or sign-in was called off: where the session is
-    /// the one it made, the one before it is put back, and its covers are
-    /// asked for again. The App never heard of the other, and waits for them.
-    fn let_go(&mut self, identity: &str, lanes: &Lanes, events: &Sender<Event>) {
-        if self.whose.as_deref() != Some(identity) {
-            return;
+    /// Tell the App what came of a change, with what it opened kept until the
+    /// App has made up its mind. Both in one hold of the slot, so that it is
+    /// told in the order they are kept in. True where nobody is left to hear.
+    fn tell(&mut self, event: Event, client: Option<&Arc<Client>>, dial: Option<u64>, events: &Sender<Event>) -> bool {
+        if let (Event::Connected { server, id, token, .. }, Some(client)) = (&event, client) {
+            let (server, identity, token) = (server.clone(), id.clone(), token.clone());
+            self.opened.push(Opened { server, identity, token, client: client.clone() });
         }
-        let Some(Before { client, whose, covers }) = self.before.take() else { return };
-        let mut lanes = lock_lanes(lanes);
-        lanes.session_moved(client.clone(), true, events);
-        for cover in covers {
-            lanes.ask(client.clone(), events, cover);
+        let event = match dial {
+            Some(dial) => Event::Dialled { dial, answer: Box::new(event) },
+            None => event,
+        };
+        events.send(event).is_err()
+    }
+
+    /// The App has taken what was opened as this: the session's client is that
+    /// one. What it was told of before, it wants no more. With none that was
+    /// opened as this its reads fail, for another's would be another server's.
+    fn seat(&mut self, server: &str, identity: String, token: Option<&str>, lanes: &Lanes, events: &Sender<Event>) {
+        let named = |one: &Opened| one.server == server && one.identity == identity && one.token.as_deref() == token;
+        let at = self.opened.iter().position(named);
+        let client = at.and_then(|at| self.opened.drain(..=at).next_back()).map(|taken| taken.client);
+        if client.is_none() || replaced(self.client.as_ref(), client.as_ref()) {
+            lock_lanes(lanes).session_moved(client.clone(), false, events);
         }
-        (self.client, self.whose) = (client, whose);
+        (self.client, self.whose) = (client, Some(identity));
     }
 }
 
@@ -1930,17 +1959,18 @@ fn lock_lanes(lanes: &Lanes) -> std::sync::MutexGuard<'_, ArtLanes> {
 /// The commands that change who the session's client is.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_connection_change(cmd: &ApiCmd) -> bool {
-    matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. } | ApiCmd::Retarget { .. } | ApiCmd::LetGo { .. })
+    matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. } | ApiCmd::Retarget { .. } | ApiCmd::Seat { .. })
 }
 
 /// Whether a command waits on a connection change in flight: the changes
 /// themselves, and every read the session's client answers. A read aimed
-/// at a row's own server, the parent's direct-access ask and the failure
-/// walk's probe build their own clients, and the tunnel commands touch
-/// none (those four are handled before this is asked).
+/// at a row's own server, the parent's direct-access ask, the failure
+/// walk's probe and a pasted code's dial build their own clients, and the
+/// tunnel commands touch none (those four and the dial are handled before
+/// this is asked).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rides_session(cmd: &ApiCmd) -> bool {
-    is_connection_change(cmd) || (cmd.reach().is_none() && !matches!(cmd, ApiCmd::DirectAccess { .. } | ApiCmd::Probe { .. }))
+    is_connection_change(cmd) || (cmd.reach().is_none() && !matches!(cmd, ApiCmd::DirectAccess { .. } | ApiCmd::Probe { .. } | ApiCmd::Dial { .. }))
 }
 
 /// A read on its way: a small cover to its server's lane, anything else to
@@ -1989,8 +2019,8 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
             dispatch_read(client, lanes, events, cmd);
             continue;
         }
-        if let ApiCmd::LetGo { identity } = &cmd {
-            slot.let_go(identity, lanes, events);
+        if let ApiCmd::Seat { server, identity, token } = cmd {
+            slot.seat(&server, identity, token.as_deref(), lanes, events);
             continue;
         }
         drop(slot);
@@ -2007,10 +2037,6 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
         if let Some(Event::Connected { id, .. }) = &event {
             whose = Some(id.clone());
         }
-        let refused_by = match &event {
-            Some(Event::NeedsLogin { id, .. } | Event::ConnectFailed { id, .. }) => Some(id.clone()),
-            _ => None,
-        };
         // The change's own event first, before anything is asked of the
         // client it made. A retarget's waiting covers move onto that client
         // just below and are asked there at once, on the lane's threads;
@@ -2019,17 +2045,10 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
         // up forgives every cover that failed before it
         // (`App::path_came_up`), so one that had just failed on the new
         // path itself was forgiven with the rest and asked again at once.
-        let gone = event.is_some_and(|event| events.send(event).is_err());
         let mut slot = lock_session(session);
+        let gone = event.is_some_and(|event| slot.tell(event, client.as_ref(), None, events));
         if replaced(before.as_ref(), client.as_ref()) {
-            let covers = lock_lanes(lanes).session_moved(client.clone(), retarget, events);
-            if !retarget {
-                slot.before = Some(Before { client: before, whose: slot.whose.take(), covers });
-            }
-        } else if refused_by.is_some() && refused_by == slot.whose {
-            // The session was that server's before this ask, which put
-            // nothing in: letting go of the ask must not end the session.
-            slot.before = None;
+            lock_lanes(lanes).session_moved(client.clone(), retarget, events);
         }
         slot.client = client;
         slot.whose = whose;
@@ -2038,6 +2057,27 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
             return;
         }
     }
+}
+
+/// A pasted code's Connect or sign-in, on a thread of its own beside all that
+/// the session does: a server that hangs holds none of that back.
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_dial(session: &Session, events: &Sender<Event>, dial: u64, ask: ApiCmd) {
+    let (slot, tell, asked) = (session.clone(), events.clone(), ask.clone());
+    let spawned = thread::Builder::new()
+        .name("mstream-api-dial".into())
+        .spawn(move || dial_through(&slot, &tell, dial, asked));
+    // No thread to be had: the loop does the work itself.
+    if spawned.is_err() {
+        dial_through(session, events, dial, ask);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dial_through(session: &Session, events: &Sender<Event>, dial: u64, ask: ApiCmd) {
+    let mut client = None;
+    let Some(event) = run_change(&mut client, ask) else { return };
+    lock_session(session).tell(event, client.as_ref(), Some(dial), events);
 }
 
 /// Whether a change left the session on another client than the one it
@@ -2265,20 +2305,16 @@ impl ArtLanes {
     /// another path, whose claims the App keeps, so those asks move across
     /// onto the new client; a connect or a sign-in may be another server,
     /// and the App lets every claim go when its Connected lands, so they
-    /// are dropped (the review of performance audit #88), and handed back
-    /// for the one Connect that the App may never hear of ([`Before`]).
-    fn session_moved(&mut self, client: Option<Arc<Client>>, same_server: bool, events: &Sender<Event>) -> Vec<ApiCmd> {
-        let Some(at) = self.shelf.iter().position(|(reach, _)| reach.is_none()) else { return Vec::new() };
+    /// are dropped (the review of performance audit #88).
+    fn session_moved(&mut self, client: Option<Arc<Client>>, same_server: bool, events: &Sender<Event>) {
+        let Some(at) = self.shelf.iter().position(|(reach, _)| reach.is_none()) else { return };
         let (_, old) = self.shelf.remove(at);
         let waiting = std::mem::take(&mut lock_lane(&old).waiting);
-        let waiting = waiting.into_iter().map(|(_, cmd)| cmd);
-        if !same_server {
-            return waiting.collect();
+        if same_server {
+            for (_, cmd) in waiting {
+                self.ask(client.clone(), events, cmd);
+            }
         }
-        for cmd in waiting {
-            self.ask(client.clone(), events, cmd);
-        }
-        Vec::new()
     }
 
     /// The App no longer wants this cover: an ask still waiting in any
@@ -2530,7 +2566,8 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
         | ApiCmd::DirectAccess { .. }
         | ApiCmd::KeepFacts { .. }
         | ApiCmd::Retarget { .. }
-        | ApiCmd::LetGo { .. }
+        | ApiCmd::Dial { .. }
+        | ApiCmd::Seat { .. }
         | ApiCmd::Probe { .. }
         | ApiCmd::ArtWithdraw { .. } => {
             return Event::Error("connection change routed as a read".into());
@@ -6605,139 +6642,187 @@ mod tests {
         worker.join().unwrap();
     }
 
-    /// A pasted code was called off with its Connect out. That went on, and
-    /// had taken the session's client away by the time anybody could be told:
-    /// under the server still browsed stood the other's library. Let go of,
-    /// it leaves the session it found; what is asked meanwhile waits for that.
-    /// One that opened nothing takes nothing away with it.
-    #[test]
-    fn a_connect_that_is_let_go_of_gives_the_session_back() {
-        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-        let named = |name: &'static str, hold: Duration, open: Arc<AtomicBool>| {
-            test_server(move |path| match path {
-                "/api/v1/ping" if open.load(SeqCst) => (hold, "200 OK", LANE_PING),
-                "/api/v1/ping" => (hold, "401 Unauthorized", "{}"),
-                _ => (Duration::ZERO, "200 OK", name),
-            })
-        };
-        let listing = |name: &str| -> &'static str { format!(r#"{{"path":"/{name}/","directories":[],"files":[]}}"#).leak() };
-        let (open, barns) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(true)));
-        let office = named(listing("office"), Duration::ZERO, open);
-        let barn = named(listing("barn"), Duration::from_millis(200), barns.clone());
-        let (tx, rx) = mpsc::channel();
-        let (events_tx, events) = mpsc::channel();
-        let worker = thread::spawn(move || api_loop(&rx, &events_tx));
-        let answer = || next_answer(&events, Duration::from_secs(5));
-        let let_go = |server: &str| tx.send(ApiCmd::LetGo { identity: server.to_string() }).unwrap();
-        let folder = || {
-            tx.send(ApiCmd::Browse("music".into())).unwrap();
-            match answer() {
+    /// `server`'s Connect, as a pasted code asks it.
+    fn dial_to(dial: u64, server: &str) -> ApiCmd {
+        ApiCmd::Dial { dial, ask: Box::new(connect_to(server)) }
+    }
+
+    /// The App has taken the Connected of `server`.
+    fn seat_at(server: &str) -> ApiCmd {
+        ApiCmd::Seat { server: server.to_string(), identity: server.to_string(), token: None }
+    }
+
+    /// A server whose every folder is called by its name, and whose ping has
+    /// the status that `ping` gives it.
+    fn named_server(name: &str, ping: impl Fn() -> &'static str + Send + Sync + 'static) -> String {
+        let folder: &'static str = format!(r#"{{"path":"/{name}/","directories":[],"files":[]}}"#).leak();
+        test_server(move |path| match path {
+            "/api/v1/ping" => (Duration::ZERO, ping(), LANE_PING),
+            _ => (Duration::ZERO, "200 OK", folder),
+        })
+    }
+
+    /// A worker, what it is asked and what it tells.
+    struct Running {
+        tx: Sender<ApiCmd>,
+        events: Receiver<Event>,
+        worker: thread::JoinHandle<()>,
+    }
+
+    impl Running {
+        fn new() -> Running {
+            let (tx, rx) = mpsc::channel();
+            let (events_tx, events) = mpsc::channel();
+            Running { tx, events, worker: thread::spawn(move || api_loop(&rx, &events_tx)) }
+        }
+
+        fn ask(&self, cmd: ApiCmd) {
+            self.tx.send(cmd).unwrap();
+        }
+
+        fn answer(&self) -> Event {
+            next_answer(&self.events, Duration::from_secs(5))
+        }
+
+        /// The answer to a pasted code's, with its dial's number.
+        fn dialled(&self) -> (u64, Event) {
+            match self.answer() {
+                Event::Dialled { dial, answer } => (dial, *answer),
+                other => panic!("no dial's: {other:?}"),
+            }
+        }
+
+        /// Whose folder the session reads.
+        fn folder(&self) -> String {
+            self.ask(ApiCmd::Browse("music".into()));
+            match self.answer() {
                 Event::Listing(listing) => listing.path.trim_matches('/').to_string(),
                 other => panic!("no folder: {other:?}"),
             }
-        };
-        tx.send(connect_to(&office)).unwrap();
-        assert!(matches!(answer(), Event::Connected { .. }));
-
-        // Called off before it has answered, and after.
-        for answered in [false, true] {
-            tx.send(connect_to(&barn)).unwrap();
-            if answered {
-                assert!(matches!(answer(), Event::Connected { .. }));
-                let_go(&barn);
-            } else {
-                let_go(&barn);
-                tx.send(ApiCmd::Browse("music".into())).unwrap();
-                assert!(matches!(answer(), Event::Connected { .. }));
-                assert!(matches!(answer(), Event::Listing(listing) if listing.path == "/office/"));
-            }
-            assert_eq!(folder(), "office", "answered: {answered}");
         }
 
-        // It asks for a sign-in: office is up all along.
-        barns.store(false, SeqCst);
-        tx.send(connect_to(&barn)).unwrap();
-        let_go(&barn);
-        assert!(matches!(answer(), Event::NeedsLogin { .. }));
-        assert_eq!(folder(), "office");
-
-        // The session is barn's, and barn's code was pasted anew.
-        barns.store(true, SeqCst);
-        tx.send(connect_to(&barn)).unwrap();
-        assert!(matches!(answer(), Event::Connected { .. }));
-        barns.store(false, SeqCst);
-        tx.send(connect_to(&barn)).unwrap();
-        let_go(&barn);
-        assert!(matches!(answer(), Event::NeedsLogin { .. }));
-        assert_eq!(folder(), "barn");
-        // The worker ends with its last sender.
-        drop(tx);
-        worker.join().unwrap();
+        /// The worker ends with its last sender.
+        fn end(self) {
+            drop(self.tx);
+            self.worker.join().unwrap();
+        }
     }
 
-    /// The covers that waited their turn were dropped as the Connect went
-    /// well, for the App lets go of them as it hears of that. It never hears
-    /// of one that was called off, and waited for them until another server
-    /// was picked. They are asked for once the session is back, but for one
-    /// that nobody wants by then.
+    /// A pasted code's Connect took the session's place as it went well,
+    /// whether the App wanted it by then or not: under the server still browsed
+    /// stood the other's library. And all that the session asked waited for it.
+    /// It goes on beside the session now, which moves there as the App says that
+    /// it has taken it. One that another code was pasted after does so as little
+    /// as one that is refused.
     #[test]
-    fn the_covers_that_waited_are_asked_for_again_as_a_connect_is_let_go_of() {
+    fn a_pasted_codes_connect_leaves_the_session_alone_until_the_app_takes_it() {
         use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-        // Each cover is held until all is released, and its name is kept.
-        let (asked, release) = (Arc::new(std::sync::Mutex::new(Vec::<String>::new())), Arc::new(AtomicBool::new(false)));
-        let (names, released) = (asked.clone(), release.clone());
-        let office = test_server(move |path| {
-            if path == "/api/v1/ping" {
-                return (Duration::ZERO, "200 OK", LANE_PING);
-            }
-            names.lock().unwrap().push(path.to_string());
+        let release = Arc::new(AtomicBool::new(false));
+        let released = release.clone();
+        let office = named_server("office", || "200 OK");
+        let barn = named_server("barn", move || {
             let until = std::time::Instant::now() + Duration::from_secs(10);
             while !released.load(SeqCst) && std::time::Instant::now() < until {
                 thread::sleep(Duration::from_millis(2));
             }
-            (Duration::ZERO, "404 Not Found", "{}")
+            "200 OK"
         });
-        let barn = test_server(|path| match path {
-            "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
-            _ => (Duration::ZERO, "404 Not Found", "{}"),
-        });
-        let (tx, rx) = mpsc::channel();
-        let (events_tx, events) = mpsc::channel();
-        let worker = thread::spawn(move || api_loop(&rx, &events_tx));
-        tx.send(connect_to(&office)).unwrap();
-        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
-        let covers: Vec<String> = (0..20).map(|i| format!("old{i}.jpeg")).collect();
-        for file in &covers {
-            tx.send(small_cover(file)).unwrap();
-        }
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while asked.lock().unwrap().len() < ART_LANE_WIDTH && std::time::Instant::now() < until {
-            thread::sleep(Duration::from_millis(5));
-        }
-        let on_the_wire = asked.lock().unwrap().clone();
-        assert_eq!(on_the_wire.len(), ART_LANE_WIDTH);
-        let unwanted = covers.iter().find(|file| !on_the_wire.iter().any(|path| path.contains(file.as_str()))).unwrap();
+        let shed = named_server("shed", || "401 Unauthorized");
+        let attic = named_server("attic", || "200 OK");
+        let running = Running::new();
+        running.ask(connect_to(&office));
+        assert!(matches!(running.answer(), Event::Connected { .. }));
 
-        tx.send(connect_to(&barn)).unwrap();
-        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
-        // Once barn has answered this, the change is through.
-        tx.send(small_cover("barn.jpeg")).unwrap();
-        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::AlbumArt { .. }));
-        tx.send(ApiCmd::ArtWithdraw { file: unwanted.clone() }).unwrap();
-        tx.send(ApiCmd::LetGo { identity: barn }).unwrap();
+        running.ask(dial_to(1, &barn));
+        assert_eq!(running.folder(), "office", "barn hangs");
+        running.ask(dial_to(2, &shed));
+        assert!(matches!(running.dialled(), (2, Event::NeedsLogin { .. })));
+        assert_eq!(running.folder(), "office", "shed asks for a sign-in");
+        running.ask(dial_to(3, &attic));
+        assert!(matches!(running.dialled(), (3, Event::Connected { .. })));
+        assert_eq!(running.folder(), "office", "attic is there, and nobody has taken it");
+        running.ask(seat_at(&attic));
+        assert_eq!(running.folder(), "attic");
         release.store(true, SeqCst);
-        let mut files = std::collections::BTreeSet::new();
-        for _ in 0..19 {
-            match next_answer(&events, Duration::from_secs(5)) {
-                Event::AlbumArt { file, .. } => files.insert(file),
-                other => panic!("unexpected {other:?}"),
-            };
+        assert!(matches!(running.dialled(), (1, Event::Connected { .. })));
+        assert_eq!(running.folder(), "attic", "barn was called off long ago");
+        running.end();
+    }
+
+    /// A server picked, another, and the first again, before any of them had
+    /// answered. The App takes the first answer and has no ear for the second,
+    /// and what it asks then waits behind the two Connects after that one. The
+    /// other's client was in its place by then, and stayed there as the last one
+    /// failed: under the first server's name, the library of one that was left.
+    #[test]
+    fn the_app_reads_the_server_it_took_whatever_was_connected_after_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let pings = AtomicUsize::new(0);
+        let once = move || if pings.fetch_add(1, SeqCst) == 0 { "200 OK" } else { "503 Service Unavailable" };
+        let (office, attic) = (named_server("office", once), named_server("attic", || "200 OK"));
+        let running = Running::new();
+        for server in [&office, &attic, &office] {
+            running.ask(connect_to(server));
         }
-        assert!(files.len() == 19 && !files.contains(unwanted), "{files:?}");
-        assert_eq!(asked.lock().unwrap().len(), 19, "all of office");
-        // The worker ends with its last sender.
-        drop(tx);
-        worker.join().unwrap();
+        assert!(matches!(running.answer(), Event::Connected { id, .. } if id == office));
+        running.ask(seat_at(&office));
+        assert!(matches!(running.answer(), Event::Connected { id, .. } if id == attic));
+        assert!(matches!(running.answer(), Event::ConnectFailed { .. }));
+        assert_eq!(running.folder(), "office");
+        running.end();
+    }
+
+    /// Two answers can say the very same, a code pasted twice for one: the App
+    /// takes them in turn. And where nothing was opened as what it says that it
+    /// took, its reads fail, for the client that is there is another server's.
+    #[test]
+    fn what_the_app_took_is_read_or_nothing_is() {
+        let [office, barn] = ["office", "barn"].map(|name| named_server(name, || "200 OK"));
+        let running = Running::new();
+        for dial in [1, 2] {
+            running.ask(dial_to(dial, &barn));
+            assert!(matches!(running.dialled(), (_, Event::Connected { .. })));
+        }
+        running.ask(connect_to(&office));
+        assert!(matches!(running.answer(), Event::Connected { .. }));
+        for time in ["first", "second"] {
+            running.ask(seat_at(&barn));
+            assert_eq!(running.folder(), "barn", "the {time} time");
+        }
+        running.ask(seat_at("http://nobody.local:3000"));
+        running.ask(ApiCmd::Browse("music".into()));
+        assert!(matches!(running.answer(), Event::Error(_)));
+        running.end();
+    }
+
+    /// The covers of the server that was browsed went as a pasted code's was
+    /// connected, though the App let go of them only where it took that one:
+    /// they were waited for until another server was picked.
+    #[test]
+    fn the_covers_wait_on_until_the_app_takes_a_pasted_codes_server() {
+        use std::sync::atomic::Ordering::SeqCst;
+        for taken in [false, true] {
+            let (office, asked, release) = held_art();
+            let barn = named_server("barn", || "200 OK");
+            let running = Running::new();
+            running.ask(connect_to(&office));
+            assert!(matches!(running.answer(), Event::Connected { .. }));
+            twenty_covers_on(&running.tx, &asked);
+            running.ask(dial_to(1, &barn));
+            assert!(matches!(running.dialled(), (1, Event::Connected { .. })));
+            if taken {
+                running.ask(seat_at(&barn));
+                assert_eq!(running.folder(), "barn");
+            }
+            release.store(true, SeqCst);
+            let all = if taken { ART_LANE_WIDTH } else { 20 };
+            for _ in 0..all {
+                assert!(matches!(running.answer(), Event::AlbumArt { .. }), "taken: {taken}");
+            }
+            assert!(running.events.recv_timeout(Duration::from_millis(300)).is_err(), "taken: {taken}, and no more");
+            assert_eq!(asked.load(SeqCst), all, "taken: {taken}");
+            running.end();
+        }
     }
 
     #[test]

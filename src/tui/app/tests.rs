@@ -2091,6 +2091,36 @@ fn a_move_answered_while_a_connect_is_out_moves_nothing() {
     assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
 }
 
+/// Nas picked, another server and then Nas again: it is connected twice, and
+/// its own tunnel comes up between the two answers. The second one says where
+/// the session goes, and the worker goes there as the App takes it: the move
+/// asked before it is over, whatever comes of that. Taken, the session would be
+/// on the tunnel, with the guest's token, and all that it asks would go by attic
+/// with attic's. The move asked after it moves the session.
+#[test]
+fn a_move_asked_before_the_session_was_connected_again_moves_nothing() {
+    let bridge = [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))];
+    for first in [moved("guest-T1"), not_moved()] {
+        let mut app = federated_app();
+        app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+        for picked in [nas_session(), office_session(), nas_session()] {
+            app.adopt_server(picked, None);
+        }
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        let up = Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+        assert_eq!(moves(&app.apply_event(up)), bridge);
+        assert_eq!(moves(&app.apply_event(connected_to(ATTIC, &nas(), "at"))), bridge, "asked again");
+        app.message = None;
+
+        assert!(app.apply_event(first).is_empty());
+        assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+        assert!(app.message.is_none() && app.move_retry.is_none(), "{:?}", app.message);
+        assert!(moves(&ticks(&mut app)).is_empty(), "the second is out");
+        app.apply_event(moved("guest-T1"));
+        assert!(app.session_is_direct());
+    }
+}
+
 /// A read's 401, to the token the session has.
 fn refused(app: &App) -> Event {
     Event::Unauthorized { token: app.session.token.clone() }

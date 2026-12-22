@@ -218,6 +218,17 @@ impl App {
         }
     }
 
+    /// A move of the session's is answered. Whether that still counts: not
+    /// where the session was seated once more after it was asked. The worker
+    /// went where that Connected says as it was told of it, whatever move it
+    /// had made before ([`ApiCmd::Seat`]).
+    pub(super) fn move_answered(&mut self) -> bool {
+        self.moves_out = self.moves_out.saturating_sub(1);
+        let void = self.moves_void > 0;
+        self.moves_void = self.moves_void.saturating_sub(1);
+        !void
+    }
+
     /// A move of the session's failed: one more rung before the next. Whether
     /// it is the first since the session last moved, or was seated.
     pub(super) fn move_failed(&mut self) -> bool {
@@ -270,8 +281,10 @@ impl App {
         !self.connected && self.is_picked(id) && *token == self.session.token
     }
 
-    /// Whether `id` is the server the session is for.
-    fn is_picked(&self, id: &str) -> bool {
+    /// Whether `id` is the server the session is for. A Connected of any other
+    /// is a server's that was left before it answered, unless it is a pasted
+    /// code's, which the shell knows by its number (`gui::servers`).
+    pub(crate) fn is_picked(&self, id: &str) -> bool {
         crate::config::same_server(id, &self.identity_or_server())
     }
 
@@ -310,13 +323,6 @@ impl App {
     /// the sign-in that the shell's form sent for it.
     fn is_asking(&self) -> bool {
         self.connecting || self.signing_in
-    }
-
-    /// Whether an answer as `id` is the one that the session waits for. The
-    /// worker names whom an ask was for, one made at the parent for its peer
-    /// too: another peer of that parent's is another server.
-    pub(crate) fn awaits(&self, id: &str) -> bool {
-        self.is_asking() && self.is_picked(id)
     }
 
     /// Whether a Connected as `id` is of a server left before it answered:
@@ -907,7 +913,9 @@ impl App {
                 if let Some(path) = opens_at {
                     self.path = path;
                 }
+                let seat = ApiCmd::Seat { server: server.clone(), identity: id.clone(), token: token.clone() };
                 self.seated_as = id.clone();
+                self.moves_void = self.moves_out;
                 self.unpaired.clear();
                 self.connected = true;
                 (self.connecting, self.signing_in) = (false, false);
@@ -1007,6 +1015,8 @@ impl App {
                 // path is a promise about how the server will spell it.
                 self.opening = true;
                 let mut effects = vec![
+                    // Ahead of all that is asked of it.
+                    Effect::Api(seat),
                     Effect::Api(ApiCmd::Browse(self.opening_path())),
                     Effect::Audio(AudioCmd::SetVolume(self.volume)),
                     Effect::Audio(AudioCmd::SetCrossfade(self.crossfade)),
@@ -1099,9 +1109,9 @@ impl App {
                 }
                 self.connecting = false;
                 // A tunnel that came up and was asked to sign in: the shell's
-                // form carries the loopback address, a real, working endpoint
-                // for the sign-in about to happen; the identity is what the
-                // session is filed under, a peer's where it is made for one.
+                // form holds the identity of the server whose account signs
+                // in, and where that stands is looked up as it is sent
+                // ([`App::sign_in_address`]).
                 self.info(if self.tunnel_at(&server).is_some() {
                     t!("gui.srv.tunnel_signin")
                 } else {

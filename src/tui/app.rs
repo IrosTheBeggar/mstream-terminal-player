@@ -1974,8 +1974,12 @@ pub struct App {
     /// The rooms' asks, for a guest ticket that lapses under them.
     room_asks: RoomAsks,
     /// Moves of a session's transport still out: the worker answers each with
-    /// a `Retargeted` or a `RetargetFailed`.
+    /// a `Retargeted` or a `RetargetFailed`, in the order they were asked.
     moves_out: u32,
+    /// How many of those were asked before the Connected that the session was
+    /// seated by last. That one says where it goes, to the worker too, and
+    /// what comes of them moves nothing ([`App::move_answered`]).
+    moves_void: u32,
     /// The failures of the session's moves since one last landed, for the
     /// ladder they are made again by ([`App::move_when_due`]). None too once
     /// the session is another.
@@ -2422,6 +2426,7 @@ impl App {
             signing_in: false,
             room_asks: RoomAsks::default(),
             moves_out: 0,
+            moves_void: 0,
             move_retry: None,
             seated_direct: false,
             seated_as: String::new(),
@@ -6398,12 +6403,12 @@ impl App {
             Event::Reachable { server, reachable } => self.probe_answered(&server, reachable),
             Event::DirectAccess { parent, id, answer } => self.consume_direct(&parent, id, answer),
             Event::Retargeted { identity, server, token } => {
-                self.moves_out = self.moves_out.saturating_sub(1);
+                let counts = self.move_answered();
                 self.path_came_up();
                 // Not while a Connect is out: the move was asked before the
                 // session was left and taken up again, and the Connect says
-                // where it goes now.
-                if self.connected && crate::config::same_server(&identity, &self.session.server_id) {
+                // where it goes now. Nor once that has said so.
+                if counts && self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
                     self.move_retry = None;
@@ -6413,7 +6418,7 @@ impl App {
                 Vec::new()
             }
             Event::RetargetFailed { identity, why, refused } => {
-                self.moves_out = self.moves_out.saturating_sub(1);
+                let counts = self.move_answered();
                 let what = self.server_name_of(&identity);
                 // A 401's own words are the command line's.
                 let says = match &refused {
@@ -6426,7 +6431,7 @@ impl App {
                 // The session keeps the transport it had; say why the move
                 // did not happen, the first time. A room that waited for it is
                 // told the reason alone: where it stays is what refused it.
-                if crate::config::same_server(&identity, &self.session.server_id) {
+                if counts && crate::config::same_server(&identity, &self.session.server_id) {
                     let first = self.move_failed();
                     let told = !self.renewal_coming() && self.end_lapsed_waits(&says);
                     if first && !told {
@@ -6447,6 +6452,9 @@ impl App {
                 }
                 None => Vec::new(),
             },
+            // Whether a pasted code is still wanted the shell knows, which
+            // hands on what is in it (`Event::undialled`).
+            Event::Dialled { .. } => Vec::new(),
             // It names no ask, and ends no wait for a server: a Connect that
             // fails says so itself (`Event::ConnectFailed`).
             Event::Error(e) => {
