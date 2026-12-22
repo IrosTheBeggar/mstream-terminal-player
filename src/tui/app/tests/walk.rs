@@ -625,7 +625,7 @@ impl World {
             },
             ApiCmd::OwnPing { server, .. } => Event::OwnPing { server: server.clone(), ping: None },
             ApiCmd::AlbumCredit { seq, generation, .. } => {
-                Event::AlbumCredit { seq: *seq, generation: *generation, rows: None }
+                Event::AlbumCredit { seq: *seq, generation: *generation, rows: None, refused: None }
             }
             _ => Event::Error(why.into()),
         };

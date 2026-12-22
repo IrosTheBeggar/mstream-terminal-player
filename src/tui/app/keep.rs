@@ -1883,6 +1883,13 @@ pub struct CreditAsk {
     generation: u64,
     node: LibraryNode,
     since: crate::clock::Instant,
+    /// The first song's, whose albums are asked for.
+    artist: String,
+    /// The session's guest token was refused to it: it is asked again once
+    /// access is renewed, and nothing is out until then.
+    waits: bool,
+    /// It has been asked again, which is done once.
+    again: bool,
 }
 
 /// "By your layout" reads a folder's songs' tags only up to this many
@@ -2987,23 +2994,64 @@ impl App {
         }
         let artist = tracks.iter().find_map(|t| t.metadata.artist.clone().filter(|a| !a.trim().is_empty()));
         let (Some(artist), Some(_)) = (artist, self.session.peer.as_ref()) else { return Vec::new() };
-        let seq = self.keep.next_seq();
-        self.keep_shelf.credit = Some(CreditAsk { seq, generation: self.session_gen, node: node.clone(), since: crate::clock::Instant::now() });
-        vec![Effect::Api(ApiCmd::AlbumCredit { seq, generation: self.session_gen, artist })]
+        vec![self.album_credit_ask(node.clone(), artist, false)]
+    }
+
+    fn album_credit_ask(&mut self, node: LibraryNode, artist: String, again: bool) -> Effect {
+        let (seq, generation) = (self.keep.next_seq(), self.session_gen);
+        let since = crate::clock::Instant::now();
+        self.keep_shelf.credit = Some(CreditAsk { seq, generation, node, since, artist: artist.clone(), waits: false, again });
+        Effect::Api(ApiCmd::AlbumCredit { seq, generation, artist })
     }
 
     /// Step 3 answered: the one album of the page's name and year among
     /// the artist's — its credit, or that its rows disagree; anything
     /// else, unknown. Nothing once the page is another, or past its wait.
-    pub(super) fn album_credit_answered(&mut self, seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>>) -> Vec<Effect> {
+    ///
+    /// A guest token `refused` is no answer: it is asked again, once, at once
+    /// where the session has left that token, else as its access is renewed
+    /// (multi-server contract, clause 27). The parent's own 401 is one: the
+    /// next read says it.
+    pub(super) fn album_credit_answered(
+        &mut self,
+        seq: u64,
+        generation: u64,
+        rows: Option<Vec<ArtistAlbumRow>>,
+        refused: Option<String>,
+    ) -> Vec<Effect> {
         let Some(ask) = self.keep_shelf.credit.take_if(|ask| ask.seq == seq && ask.generation == generation) else {
             return Vec::new();
         };
+        if refused.is_some() && !ask.again && self.library_stack.wants(&ask.node) {
+            if refused != self.session.token {
+                return vec![self.album_credit_ask(ask.node, ask.artist, true)];
+            }
+            if self.session_on_peer_bridge() {
+                let since = crate::clock::Instant::now();
+                self.keep_shelf.credit = Some(CreditAsk { since, waits: true, ..ask });
+                return self.guest_lapsed();
+            }
+        }
         if let (Some(rows), LibraryNode::Album { name, year, .. }) = (rows, &ask.node) {
             let (credit, compilation) = credit_of_rows(&rows, name, *year);
             self.album_credit_store(&ask.node, credit, compilation);
         }
         Vec::new()
+    }
+
+    /// The session's access was renewed: the credit that waited for it asked
+    /// again, for the page it was asked for.
+    pub(super) fn album_credit_renewed(&mut self) -> Option<Effect> {
+        let ask = self.keep_shelf.credit.take_if(|ask| ask.waits)?;
+        self.library_stack.wants(&ask.node).then(|| self.album_credit_ask(ask.node, ask.artist, true))
+    }
+
+    /// Nothing renews the session's access: a credit that waited for it is
+    /// not known, for this visit.
+    pub(super) fn album_credit_not_renewed(&mut self) {
+        if self.keep_shelf.credit.as_ref().is_some_and(|ask| ask.waits) {
+            self.keep_shelf.credit = None;
+        }
     }
 
     /// The credit found, on the page's node — while the page is still it.

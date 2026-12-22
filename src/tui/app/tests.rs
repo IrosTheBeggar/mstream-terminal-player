@@ -3763,6 +3763,87 @@ fn only_renewals_without_an_answer_between_them_are_counted() {
     (2..6).for_each(&mut lapse);
 }
 
+/// A 401 to an album's credit was "no rows": the page had no credit, and
+/// with it no word and no marks, until the album was left and opened again.
+/// It is asked once more, once access is renewed or at once where it was
+/// refused to a token the session has left, and counts as no room's renewal.
+#[test]
+fn an_albums_credit_refused_to_a_guest_is_asked_once_more() {
+    let asks = |effects: &[Effect]| {
+        let credit = |e: &Effect| match e {
+            Effect::Api(ApiCmd::AlbumCredit { seq, generation, artist }) => Some((*seq, *generation, artist.clone())),
+            _ => None,
+        };
+        effects.iter().filter_map(credit).collect::<Vec<_>>()
+    };
+    let on_an_album = || {
+        let mut app = reading_nas_directly();
+        open_an_album(&mut app);
+        let (generation, node) = (app.session_gen(), app.library_node().clone());
+        let data = LibraryData::Tracks(vec![track_by("music/Lumen/01.mp3", "Vela")]);
+        let asked = asks(&app.apply_event(Event::Library { generation, node, dest: Tab::Library, data }));
+        assert_eq!(asked.len(), 1);
+        (app, asked[0].clone())
+    };
+    let refused_to = |ask: &(u64, u64, String), token: &str| {
+        Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: None, refused: Some(token.into()) }
+    };
+    let names_vela = |app: &mut App, ask: &(u64, u64, String)| {
+        assert_eq!(ask.2, "Vela");
+        let row = crate::api::types::ArtistAlbumRow {
+            name: Some("Lumen".into()),
+            album_artist: Some("Vela".into()),
+            credit_listed: true,
+            ..Default::default()
+        };
+        app.apply_event(Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: Some(vec![row]), refused: None });
+        assert_eq!(app.album_credit_words().as_deref(), Some("Vela"));
+        assert_eq!(app.room_asks.renewals, 0, "the rooms have theirs yet");
+    };
+
+    // Renewed.
+    let renewed = || {
+        let (mut app, first) = on_an_album();
+        assert!(asks(&app.apply_event(refused_to(&first, "guest-T1"))).is_empty(), "not with that token");
+        assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+        assert!(app.album_credit_resolving());
+        app.apply_event(granted("T2"));
+        let again = asks(&app.apply_event(moved("guest-T2")));
+        assert_eq!(again.len(), 1);
+        (app, again[0].clone())
+    };
+    let (mut app, again) = renewed();
+    names_vela(&mut app, &again);
+
+    // Refused to the next one too: that is its answer.
+    let (mut app, again) = renewed();
+    assert!(app.apply_event(refused_to(&again, "guest-T2")).is_empty(), "no third time");
+    assert!(!app.album_credit_resolving() && app.connected);
+
+    // The session had moved before the old token's refusal came.
+    let (mut app, first) = on_an_album();
+    app.apply_event(granted("T2"));
+    assert!(asks(&app.apply_event(moved("guest-T2"))).is_empty(), "it is out");
+    let again = asks(&app.apply_event(refused_to(&first, "guest-T1")));
+    assert_eq!(again.len(), 1);
+    names_vela(&mut app, &again[0]);
+
+    // The renewal does not come: the page's marks wait for nothing.
+    let (mut app, first) = on_an_album();
+    app.apply_event(refused_to(&first, "guest-T1"));
+    ticks(&mut app);
+    app.apply_event(not_granted());
+    assert!(!app.album_credit_resolving());
+
+    // The page was left meanwhile.
+    let (mut app, first) = on_an_album();
+    app.apply_event(refused_to(&first, "guest-T1"));
+    open_the_albums(&mut app);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(asks(&app.apply_event(moved("guest-T2"))).is_empty());
+}
+
 /// Nothing will renew it. The parent offers direct access no longer: its
 /// proxies take the session. Or the parent is a Quick Connect server whose
 /// own tunnel is down, so nobody can be asked: the wait is over.
@@ -15343,7 +15424,7 @@ mod keep {
         assert_eq!(artist, "Boukmanflow");
         assert!(app.album_credit_resolving() && app.album_credit_words().is_none(), "nothing drawn while it resolves");
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("Boukmanflow".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq: *seq, generation: *generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq: *seq, generation: *generation, rows: Some(rows), refused: None });
         assert!(!app.album_credit_resolving());
         assert_eq!(app.album_credit_words().as_deref(), Some("Boukmanflow"));
         // No answer in 8 s: unknown, for this visit.
@@ -15855,7 +15936,7 @@ mod keep {
         let asks: Vec<MarkAsk> = std::iter::once(MarkAsk::AlbumPage).chain(tracks.iter().map(MarkAsk::Song)).collect();
         assert!(app.keep_marks_ask(&MarksPage::Library(node), &asks).is_empty(), "nothing while its credit is asked");
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("Boukmanflow".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows), refused: None });
         let page = MarksPage::Library(app.library_stack.here().clone());
         let (_, recs) = lookups(&app.keep_marks_ask(&page, &asks)).pop().expect("the page's lookup");
         assert_eq!(recs.len(), 3);
@@ -15874,7 +15955,7 @@ mod keep {
         // Another album opened meanwhile, its credit known.
         album_page(&mut app, tapes_node(AlbumCredit::Known("Boukmanflow".into())), vec![]);
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("ALM".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows), refused: None });
         assert_eq!(app.library_stack.here(), &tapes_node(AlbumCredit::Known("Boukmanflow".into())));
         assert_eq!(app.album_credit_words().as_deref(), Some("Boukmanflow"));
     }

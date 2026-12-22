@@ -6107,7 +6107,7 @@ impl App {
             // browsed (keep-a-copy spec §3.2).
             Event::OwnPing { server, ping } => self.keep_own_pinged(server, ping),
             // The album page's credit, step 3 (keep-a-copy spec §4.1.3).
-            Event::AlbumCredit { seq, generation, rows } => self.album_credit_answered(seq, generation, rows),
+            Event::AlbumCredit { seq, generation, rows, refused } => self.album_credit_answered(seq, generation, rows, refused),
             Event::AlbumArt { file, art, settled, small } => {
                 // Keyed by the server's own filename, an answer is never
                 // stale: one that lands after the player has moved on just

@@ -969,8 +969,10 @@ pub enum Event {
     KeepFolderTags { seq: u64, generation: u64, tracks: Option<Vec<Track>> },
     /// The album page's credit, step 3 ([`ApiCmd::AlbumCredit`]): the
     /// connected server's albums by the first song's artist, `None` when it
-    /// did not answer. `generation` is the session's: the page is.
-    AlbumCredit { seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>> },
+    /// did not answer. `generation` is the session's: the page is. `refused`
+    /// is the token it was asked with, where the answer was a 401: an
+    /// `Unauthorized` would name no ask.
+    AlbumCredit { seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>>, refused: Option<String> },
     /// A user's own server's ping, asked while one of its connected servers
     /// is browsed ([`ApiCmd::OwnPing`]): its flags are what Keep a copy is
     /// gated on there. `None` when it did not answer.
@@ -2367,7 +2369,9 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
             Ok(Event::KeepFolderTags { seq, generation, tracks: crate::api::wait(c.metadata_batch_tracks_async(&filepaths)).ok() })
         }
         ApiCmd::AlbumCredit { seq, generation, artist } => {
-            Ok(Event::AlbumCredit { seq, generation, rows: crate::api::wait(c.artist_album_rows_async(&artist)).ok() })
+            let rows = crate::api::wait(c.artist_album_rows_async(&artist));
+            let refused = if matches!(rows, Err(ApiError::Unauthorized)) { c.token().map(str::to_string) } else { None };
+            Ok(Event::AlbumCredit { seq, generation, rows: rows.ok(), refused })
         }
         ApiCmd::OwnPing { server, .. } => Ok(Event::OwnPing { server, ping: c.ping().ok().map(Box::new) }),
         // A failed ask is `None`: nothing about the saved peers changes.

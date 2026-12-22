@@ -293,7 +293,7 @@ impl App {
 
     /// The session's guest token was refused: what the rooms wait for is
     /// asked again once it has a better one (contract clause 27).
-    fn guest_lapsed(&mut self) -> Vec<Effect> {
+    pub(super) fn guest_lapsed(&mut self) -> Vec<Effect> {
         self.room_asks.lapsed = ASKING_ROOMS.map(|tab| self.room_waits(tab));
         let pid = self.session.server_id.clone();
         if let Some(guest) = self.session.token.clone() {
@@ -325,10 +325,12 @@ impl App {
     /// and the line that said it was being renewed goes.
     pub(super) fn access_renewed(&mut self) -> Vec<Effect> {
         self.take_renewing_down();
-        let effects = self.ask_lapsed_rooms();
+        let mut effects = self.ask_lapsed_rooms();
         if !effects.is_empty() {
             self.room_asks.renewals += 1;
         }
+        // An album's credit is no room's, and has its one time more.
+        effects.extend(self.album_credit_renewed());
         effects
     }
 
@@ -380,6 +382,7 @@ impl App {
     /// No renewal: the rooms that waited for one end as they do when their
     /// ask fails, and `why` is said. False where none waited.
     pub(super) fn end_lapsed_waits(&mut self, why: &str) -> bool {
+        self.album_credit_not_renewed();
         let lapsed = std::mem::take(&mut self.room_asks.lapsed);
         let mut ended = false;
         for (tab, lapsed) in ASKING_ROOMS.into_iter().zip(lapsed) {
@@ -411,6 +414,7 @@ impl App {
         if self.renewal_coming() {
             return;
         }
+        self.album_credit_not_renewed();
         if self.room_asks.lapsed == [false; 3] {
             if self.connected && self.tunnel_wait.is_none() {
                 self.take_renewing_down();

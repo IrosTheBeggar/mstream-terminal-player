@@ -1000,7 +1000,7 @@ fn a_peers_album_has_no_word_before_its_credit_is_known() {
     assert_eq!(page(&gui).spot, None);
 
     let rows = copies::bouk_wall().iter().map(Album::as_row).collect();
-    let effects = gui.app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+    let effects = gui.app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows), refused: None });
     gui.pend(effects);
     drawn(&mut gui);
     let known = rig.rest(&page(&gui), AWAY);
