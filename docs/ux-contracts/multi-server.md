@@ -95,6 +95,11 @@ parent changes a peer's label only.
    test runs), Username, Password, **Test Connection**, Save. Two tabs:
    Server URL and Quick Connect (a pairing code, pasted or scanned, or an
    mDNS row that carries its address).
+   *This surface:* a password that would cross the internet over plain http
+   is held back once for each address, with that said, a sign-in's as an
+   Add's; the same press again sends it. A password goes with the page it
+   was typed on: Back, or a server picked from those found, empties it
+   *(2026-12-22)*.
 6. **Adding — the connect check, in order.** Ping the origin (5 s). A 200
    saves the entry with no token. Otherwise, public access on → "Could not
    reach server. If it requires login, turn off "Public access" and add
@@ -1105,3 +1110,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
     account's name goes back to the one the session had; and a song held
     for a server that is away (clause 37) does not go on by itself once
     that server's address has been put right.
+- **2026-12-22 — Passwords and codes stay where they belong** (clauses 5
+  and 8). A sign-in sent its password over plain http past the local network
+  without a word, where an Add asked first. That warning ran off the form's
+  edge before it said how to go on; what stands in a form's way is led by
+  "! " now and has three rows. A password typed for one address stood in the
+  field under the next. And what an input method composed was printed as it
+  was typed, a password's letters among it; it is printed by its length, and
+  a command by `***` where it carries a password or a code.

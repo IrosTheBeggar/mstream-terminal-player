@@ -402,6 +402,7 @@ fn pick_discovered(gui: &mut Gui, index: usize) {
     let Some(form) = gui.servers.form.as_mut() else { return };
     let Some(server) = form.found.get(index) else { return };
     form.server = server.base_url.clone();
+    form.password.clear();
     form.stage = FormStage::Direct;
     form.focus = 0;
     form.error = None;
@@ -409,8 +410,9 @@ fn pick_discovered(gui: &mut Gui, index: usize) {
     drop_dial(gui);
 }
 
-/// One page back: the add flow returns to the chooser; anything that
-/// arrived on the Direct page directly (an edit, a sign-in) just closes.
+/// One page back: the add flow returns to the chooser, and a password typed
+/// there is typed again; anything that arrived on the Direct page directly
+/// (an edit, a sign-in) just closes.
 fn form_back(gui: &mut Gui) {
     let Some(form) = gui.servers.form.as_mut() else { return };
     if form.session_login || form.editing.is_some() || form.stage == FormStage::Choosing {
@@ -420,6 +422,7 @@ fn form_back(gui: &mut Gui) {
     form.stage = FormStage::Choosing;
     form.submitting = false;
     form.sent = 0;
+    form.password.clear();
     form.error = None;
     form.focus = 0;
     drop_dial(gui);
@@ -776,6 +779,18 @@ fn retry(gui: &mut Gui) {
 
 // ── The form's submit ───────────────────────────────────────────────────────
 
+/// Plain http past the local network puts the password on the wire in the
+/// clear. Said once an address, and the answer may be yes.
+fn warns_of_plain_http(gui: &mut Gui, server: &str) -> bool {
+    let Some(form) = gui.servers.form.as_mut() else { return false };
+    if form.insecure_ack.as_deref() == Some(server) || !crate::api::server_url::crosses_the_internet_unencrypted(server) {
+        return false;
+    }
+    form.insecure_ack = Some(server.to_string());
+    form.error = Some(t!("gui.srv.plain_http", server = server).to_string());
+    true
+}
+
 pub(crate) fn submit_form(gui: &mut Gui) {
     // The pages before the Direct form settle without a snapshot.
     match gui.servers.form.as_ref().map(|f| (f.stage, f.submitting)) {
@@ -885,6 +900,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             }
             return;
         }
+        if !public && warns_of_plain_http(gui, &server) {
+            return;
+        }
         // At a pasted code's server the session is still another's, which
         // keeps the trust it has.
         if gui.servers.pending_dial.is_none() {
@@ -969,23 +987,8 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         return;
     }
 
-    // Plain http past the local network puts the password on the wire in
-    // the clear. Say so once, and let the answer be yes.
-    if !public && crate::api::server_url::crosses_the_internet_unencrypted(&server) {
-        let warned = {
-            let Some(form) = gui.servers.form.as_mut() else { return };
-            if form.insecure_ack.as_deref() != Some(server.as_str()) {
-                form.insecure_ack = Some(server.clone());
-                form.error =
-                    Some(t!("gui.srv.plain_http", server = server.clone()).to_string());
-                true
-            } else {
-                false
-            }
-        };
-        if warned {
-            return;
-        }
+    if !public && warns_of_plain_http(gui, &server) {
+        return;
     }
 
     gui.servers.asks += 1;
@@ -2153,6 +2156,24 @@ fn draw_form(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     }
 }
 
+/// What stands in the way, on the rows above the form's buttons at `floor`:
+/// the gold's "! " before it, in three rows at most.
+fn draw_error(frame: &mut Frame, inner: Rect, y: u16, floor: u16, words: &str) {
+    const ROWS: usize = 3;
+    let room = (inner.width as usize).saturating_sub(6);
+    let mut rows = super::keep::wrap_keeping(words, room, &[]);
+    if rows.len() > ROWS {
+        let last = rows.split_off(ROWS - 1).join(" ");
+        rows.push(super::bar::clip(&last, room).into_owned());
+    }
+    let y = y.min(floor.saturating_sub(rows.len() as u16));
+    let gold = Style::default().fg(th().gold);
+    put(frame, inner.x + 2, y, "!", gold);
+    for (row, y) in rows.iter().zip(y..) {
+        put(frame, inner.x + 4, y, row, gold);
+    }
+}
+
 /// The chooser: the two ways in. The focused way is the primary button; ↑↓
 /// or Tab flips.
 fn draw_choose(frame: &mut Frame, gui: &mut Gui, area: Rect) {
@@ -2266,6 +2287,7 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.click(rect, Act::FormFocus(found.len()));
 
     let status_y = card_y + 4;
+    let buttons_y = inner.bottom().saturating_sub(3);
     if submitting {
         put(
             frame,
@@ -2275,16 +2297,9 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             accent(),
         );
     } else if let Some(error) = &error {
-        put(
-            frame,
-            inner.x + 2,
-            status_y,
-            &super::bar::clip(error, inner.width as usize - 4),
-            Style::default().fg(th().gold),
-        );
+        draw_error(frame, inner, status_y, buttons_y, error);
     }
 
-    let buttons_y = inner.bottom().saturating_sub(3);
     let at = Rect { x: inner.x + 1, y: buttons_y, width: inner.width - 1, height: 3 };
     let connect =
         tall_button(frame, &mut gui.ui, at, &t!("gui.srv.connect"), !submitting, Act::FormSubmit);
@@ -2442,6 +2457,7 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     }
 
     let status_y = inner.y + 13;
+    let buttons_y = inner.y + 15;
     if view.submitting {
         put(
             frame,
@@ -2454,13 +2470,7 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             accent(),
         );
     } else if let Some(error) = &view.error {
-        put(
-            frame,
-            inner.x + 2,
-            status_y,
-            &super::bar::clip(error, field_w as usize - 2),
-            Style::default().fg(th().gold),
-        );
+        draw_error(frame, inner, status_y, buttons_y, error);
     }
 
     let submit_label = if view.session_login || !view.editing {
@@ -2468,7 +2478,6 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     } else {
         t!("gui.srv.save").to_string()
     };
-    let buttons_y = inner.y + 15;
     let at = Rect { x: inner.x + 1, y: buttons_y, width: inner.width - 1, height: 3 };
     let submit_rect =
         tall_button(frame, &mut gui.ui, at, &submit_label, !view.submitting, Act::FormSubmit);
@@ -3254,6 +3263,71 @@ mod tests {
             form.error.as_deref().unwrap().contains(&t!("gui.srv.need_password").to_string()),
             "a username without a password is caught here"
         );
+    }
+
+    /// A sign-in sent its password over plain http past the local network
+    /// without a word, where an Add asked first. And the warning ran off the
+    /// form's edge before it said how to send it anyway.
+    #[test]
+    fn a_password_crosses_the_internet_in_the_clear_only_once_it_is_said() {
+        let _en = english();
+        let far = "http://music.example.com";
+        let sent = |gui: &Gui| gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Login { password, .. }) if password.reveal() == "pw"));
+        let mut gui = two_server_gui();
+        gui.app.connected = false;
+        gui.app.session.server = far.into();
+        gui.app.session.server_id = far.into();
+        deliver(&mut gui, Event::NeedsLogin { server: far.into(), id: far.into(), token: None });
+        let form = gui.servers.form.as_mut().expect("its sign-in");
+        assert!(form.session_login);
+        (form.username, form.password) = ("alice".into(), "pw".into());
+        gui.act(Act::FormSubmit);
+        assert!(!sent(&gui) && gui.servers.form.as_ref().is_some_and(|f| !f.submitting && f.password == "pw"));
+        let rows = draw(&mut gui);
+        let at = rows.iter().position(|row| row.contains("! http://music.example.com is plain http — your")).unwrap_or_else(|| panic!("{}", rows.join("\n")));
+        assert!(rows[at + 1].contains("  password would cross the internet unencrypted. Enter"), "{}", rows.join("\n"));
+        assert!(rows[at + 2].contains("  again to send it anyway."), "{}", rows.join("\n"));
+        gui.act(Act::FormSubmit);
+        assert!(sent(&gui), "{:?}", gui.pending);
+
+        // One at home is asked nothing, nor one that sends no password.
+        for (server, public) in [("http://attic.local:3000", false), (far, true)] {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui.app.session.server = server.into();
+            gui.app.session.server_id = server.into();
+            deliver(&mut gui, Event::NeedsLogin { server: server.into(), id: server.into(), token: None });
+            let form = gui.servers.form.as_mut().expect("its sign-in");
+            (form.username, form.password, form.public) = ("alice".into(), "pw".into(), public);
+            gui.act(Act::FormSubmit);
+            assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting && f.error.is_none()), "{server}, public: {public}");
+        }
+    }
+
+    /// A password typed for one address was in the field still, a page on:
+    /// under a found server's, or under the next one typed.
+    #[test]
+    fn a_password_goes_with_the_page_it_was_typed_on() {
+        let _en = english();
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(0));
+        let form = gui.servers.form.as_mut().unwrap();
+        (form.server, form.username, form.password) = ("http://host:3000".into(), "alice".into(), "pw".into());
+        gui.act(Act::FormBack);
+        gui.act(Act::FormMethod(0));
+        let form = gui.servers.form.as_mut().unwrap();
+        assert!(form.password.is_empty() && form.server == "http://host:3000" && form.username == "alice", "all but it stays");
+        form.password = "pw".into();
+        form.found = vec![crate::discovery::DiscoveredServer {
+            name: "Barn".into(),
+            base_url: "http://barn.local:3000".into(),
+            version: None,
+            quick_connect: false,
+        }];
+        gui.act(Act::FormPick(0));
+        let form = gui.servers.form.as_ref().unwrap();
+        assert!(form.password.is_empty() && form.server == "http://barn.local:3000");
     }
 
     #[test]
