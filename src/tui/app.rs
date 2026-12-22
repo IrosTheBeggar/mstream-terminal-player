@@ -3226,11 +3226,15 @@ impl App {
 
     pub fn handle_action(&mut self, action: Action) -> Vec<Effect> {
         self.own_advance.clear();
-        // The rows on screen are in use: a folder that comes late does not
-        // take their place.
-        self.browse_undone = None;
+        self.rows_in_use();
         let effects = self.act(action);
         self.settle(effects)
+    }
+
+    /// A key or a press came: a folder that comes late does not take the
+    /// place of the rows on screen.
+    pub(crate) fn rows_in_use(&mut self) {
+        self.browse_undone = None;
     }
 
     /// What every action's and every event's batch is followed by: the

@@ -1080,6 +1080,7 @@ impl Gui {
 
     /// Everything a click or key resolved to. Returns true to quit.
     pub(super) fn act(&mut self, act: Act) -> bool {
+        self.app.rows_in_use();
         // The MP3 Player tab's write cannot be left (mp3-player-screen
         // contract, clause 9): whatever asks — a key, a click, a room's own
         // way to another room — the screen stays while the page writes.
@@ -2907,6 +2908,7 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         return true;
     }
+    gui.app.rows_in_use();
     // The quit's gate during a sync holds every key but Ctrl+C (clause 57).
     if device::quit_gate_open(gui) {
         device::quit_gate_key(gui, key);
@@ -7758,6 +7760,41 @@ mod tests {
         assert!(gui.app.path == "music" && rows.iter().any(|row| row.contains("Folder 50")), "{rows:#?}");
         let rows = frame_with(&mut gui, vec![listing("music/Folder 50", "Inner")]);
         assert!(rows.iter().any(|row| row.contains("Inner 00")), "{rows:#?}");
+    }
+
+    /// The rows put back were in use, their cursor lit by a key or their
+    /// songs played, and the folder left took their place all the same.
+    #[test]
+    fn a_folder_that_comes_late_takes_no_place_of_rows_in_use() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let listing = |path: &str| {
+            let directories = (0..5).map(|i| DirEntry { name: format!("Folder {i}") }).collect();
+            Event::Listing(Box::new(DirListing { path: path.into(), directories, files: vec![] }))
+        };
+        for used in [None, Some(Err(KeyCode::Down)), Some(Ok(Act::BarPlay)), Some(Ok(Act::BarQueueAll))] {
+            let mut gui = browsing_gui();
+            gui.app.path = "music".into();
+            frame_with(&mut gui, vec![listing("music")]);
+            let row = gui.app.files.entries.iter().position(|e| e.label() == "Folder 3").unwrap();
+            gui.act(Act::PaneRow(List::Files, row, RowVerb::Open));
+            assert_eq!(gui.app.path, "music/Folder 3");
+            frame_with(&mut gui, vec![Event::Error("no such playlist".into())]);
+            assert_eq!(gui.app.path, "music");
+            let what = format!("{used:?}");
+            let stays = used.is_some();
+            match used {
+                Some(Err(key)) => {
+                    handle_key(&mut gui, KeyEvent::new(key, KeyModifiers::NONE));
+                }
+                Some(Ok(act)) => {
+                    gui.act(act);
+                }
+                None => {}
+            }
+            frame_with(&mut gui, vec![listing("music/Folder 3")]);
+            assert_eq!(gui.app.path, if stays { "music" } else { "music/Folder 3" }, "{what}");
+        }
     }
 
     fn nav_lists(rows: &[String], label: &str) -> bool {
