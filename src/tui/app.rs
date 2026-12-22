@@ -5647,7 +5647,9 @@ impl App {
     /// of its own when its parent offers direct access and a ticket is in
     /// hand; and its parent's tunnel, when the parent is one, until the
     /// peer is direct — and whenever the ticket is due, since the access
-    /// call rides the parent.
+    /// call rides the parent. The browsed peer is direct once the session
+    /// is: a move onto its tunnel may fail, and what the session asks goes
+    /// by the parent until one is made.
     fn want_for_peer(&self, wanted: &mut std::collections::BTreeSet<String>, parent: &str, id: i64) {
         let pid = crate::config::peer_identity(parent, id);
         if self.direct_ready(&pid, parent) {
@@ -5655,7 +5657,9 @@ impl App {
         }
         if crate::quickconnect::is_tunnel_id(parent) {
             let peer_up = matches!(self.tunnels.get(&pid), Some(TunnelState::Up { .. }));
-            if !peer_up || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
+            let browsed = self.session.peer.is_some() && crate::config::same_server(&pid, &self.session.server_id);
+            let moved = self.connected && self.session_is_direct() && self.moves_out == 0;
+            if !peer_up || browsed && !moved || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
                 wanted.insert(parent.to_string());
             }
         }

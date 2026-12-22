@@ -2812,6 +2812,109 @@ fn a_tunnel_let_go_under_a_refused_ticket_sends_the_session_to_the_parent() {
     assert!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })).is_empty());
 }
 
+/// A peer's own tunnel came up while its session was on the way through the
+/// parent, or the ticket for one that was up already. Either moves a session
+/// as it comes, and there was none to move: it stayed on the longer way until
+/// the parent's next ticket, most of a day on.
+#[test]
+fn a_peers_own_way_that_opens_before_its_session_does_is_taken_once_it_has() {
+    let bridge_up = || Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+    let answers = |app: &mut App| app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let to_nas = |guest: &str| [(NAS_BRIDGE.to_string(), Some(guest.to_string()))];
+    let holding = |ticket| {
+        let mut app = federated_app();
+        app.direct.insert(nas(), DirectState { ticket: Some(ticket), ..Default::default() });
+        app
+    };
+
+    // The tunnel. The first folder waits for no move.
+    let mut app = holding(guest("T1", 60, 86_340));
+    assert_eq!(connects(&app.adopt_server(nas_session(), Some("music".into()))), through_attic());
+    assert!(moves(&app.apply_event(bridge_up())).is_empty(), "no session to move yet");
+    let effects = answers(&mut app);
+    assert_eq!(moves(&effects), to_nas("guest-T1"));
+    let first = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::Browse(_))));
+    assert!(first < effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::Retarget { .. }))), "{effects:?}");
+    app.apply_event(moved("guest-T1"));
+    assert!(app.session_is_direct());
+
+    // The ticket: the one in hand had run out.
+    let mut app = holding(guest("T1", 86_400, 0));
+    app.apply_event(bridge_up());
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic());
+    assert!(moves(&app.apply_event(granted("T2"))).is_empty(), "no session to move yet");
+    assert_eq!(moves(&answers(&mut app)), to_nas("guest-T2"));
+
+    // None where that way is shut, and none where the session came by it.
+    let mut run_out = holding(guest("T1", 86_400, 0));
+    run_out.apply_event(bridge_up());
+    let mut refused = holding(guest("T1", 60, 86_340));
+    refused.apply_event(bridge_up());
+    refused.direct.get_mut(&nas()).unwrap().refused = Some("mstrfedg1:T1".into());
+    for (what, mut app) in [("run out", run_out), ("refused", refused), ("no tunnel", holding(guest("T1", 60, 86_340)))] {
+        assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic(), "{what}");
+        assert!(moves(&answers(&mut app)).is_empty(), "{what}");
+    }
+    let effects = reaching_nas_directly().apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    assert!(moves(&effects).is_empty(), "{effects:?}");
+}
+
+/// A peer's own tunnel came up, and ten seconds on its parent's was let go,
+/// with the session still going by the parent: its move had failed, or a
+/// sign-in was being typed there. Every press was a connection error from
+/// then on, until the peer was left and picked again.
+#[test]
+fn a_tunnelled_parent_is_kept_for_as_long_as_its_peers_session_goes_by_it() {
+    const LOCAL: &str = "http://127.0.0.1:4242";
+    const OWN: &str = "http://127.0.0.1:6000";
+    let pid = crate::config::peer_identity(FARAWAY, 7);
+    let start = crate::clock::Instant::now();
+    let reaching = || {
+        let mut app = connected_app();
+        app.servers.push(faraway());
+        app.direct_offered.insert(FARAWAY.into());
+        app.direct.insert(pid.clone(), DirectState { ticket: Some(guest("S1", 60, 86_340)), ..Default::default() });
+        app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: LOCAL.into(), local_token: "lt".into() });
+        let session = Session {
+            server_id: pid.clone(),
+            token: Some("t".into()),
+            tunnel_code: Some("mstr1:far".into()),
+            peer: Some((FARAWAY.into(), 7)),
+            ..Default::default()
+        };
+        assert_eq!(connects(&app.adopt_server(session, None)), [(LOCAL.to_string(), Some(7), Some("t".to_string()))]);
+        app
+    };
+    let own_up = |app: &mut App| {
+        app.apply_event(Event::TunnelUp { id: pid.clone(), local_url: OWN.into(), local_token: "lt".into() })
+    };
+    // What a minute more lets go.
+    let let_go = |app: &mut App| {
+        let mut effects = app.tick_at(start);
+        effects.extend(app.tick_at(start + secs(60)));
+        effects.contains(&Effect::Api(ApiCmd::TunnelClose { id: FARAWAY.into() }))
+    };
+
+    let mut app = reaching();
+    own_up(&mut app);
+    app.apply_event(Event::NeedsLogin { server: LOCAL.into(), id: pid.clone(), token: Some("t".into()) });
+    assert_eq!((app.connected, app.connect.server.as_str()), (false, LOCAL));
+    assert!(!let_go(&mut app), "the sign-in goes there");
+
+    let mut app = reaching();
+    app.apply_event(connected_to(LOCAL, &pid, "t"));
+    assert_eq!(moves(&own_up(&mut app)), [(OWN.to_string(), Some("guest-S1".to_string()))]);
+    assert!(!let_go(&mut app), "the move is out");
+    app.apply_event(Event::RetargetFailed { identity: pid.clone(), why: "no answer".into(), refused: None });
+    assert!(!let_go(&mut app), "its reads go by the parent");
+
+    let mut app = reaching();
+    app.apply_event(connected_to(LOCAL, &pid, "t"));
+    own_up(&mut app);
+    app.apply_event(Event::Retargeted { identity: pid.clone(), server: OWN.into(), token: Some("guest-S1".into()) });
+    assert!(app.session_is_direct() && let_go(&mut app), "nothing goes by the parent any more");
+}
+
 /// A parent behind a pairing code asked for a sign-in, on the way to its
 /// peer. The session was filed under the parent from there on, and what the
 /// sign-in opened was another server: the folder one was in was gone.

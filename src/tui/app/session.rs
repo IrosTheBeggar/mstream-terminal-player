@@ -171,29 +171,33 @@ impl App {
         self.begin()
     }
 
-    /// The Connect for a peer session whose own tunnel is up and whose
-    /// guest ticket is good for all that is known of it; `None` when it
-    /// rides the parent instead: a ticket refused or run out would only be
-    /// answered with a 401, and the parent renews it meanwhile. The session
+    /// Whether the peer the session is for can be read over its own tunnel:
+    /// that is up, and the guest ticket good for all that is known of it.
+    /// One refused or run out would only be answered with a 401, and the
+    /// parent renews it meanwhile (contract clause 27).
+    fn own_way_open(&self) -> bool {
+        let Some((parent, _)) = &self.session.peer else { return false };
+        let pid = &self.session.server_id;
+        let ends = self.direct_ticket(pid).and_then(|ticket| ticket.expires_at);
+        matches!(self.tunnels.get(pid), Some(super::TunnelState::Up { .. }))
+            && self.direct_ready(pid, parent)
+            && ends.is_none_or(|ends| std::time::SystemTime::now() < ends)
+    }
+
+    /// The Connect for a peer session over the peer's own tunnel; `None`
+    /// when it rides the parent instead ([`App::own_way_open`]). The session
     /// keeps its parent's address until the tunnel has answered: a Connect
     /// that fails leaves Try again one that outlives the tunnel.
     fn connect_direct(&mut self) -> Option<Vec<Effect>> {
-        let (parent, _) = self.session.peer.as_ref()?;
+        if !self.own_way_open() {
+            return None;
+        }
         let pid = self.session.server_id.clone();
-        if !self.direct_ready(&pid, parent) {
+        let Some(super::TunnelState::Up { local_url, local_token, .. }) = self.tunnels.get(&pid) else {
             return None;
-        }
-        let (local_url, local_token) = match self.tunnels.get(&pid) {
-            Some(super::TunnelState::Up { local_url, local_token, .. }) => {
-                (local_url.clone(), local_token.clone())
-            }
-            _ => return None,
         };
-        let ticket = self.direct_ticket(&pid)?;
-        if ticket.expires_at.is_some_and(|expires| std::time::SystemTime::now() >= expires) {
-            return None;
-        }
-        let guest = ticket.guest_token.clone();
+        let (local_url, local_token) = (local_url.clone(), local_token.clone());
+        let guest = self.direct_ticket(&pid)?.guest_token.clone();
         self.connecting_direct = Some(guest.clone());
         self.connecting = true;
         Some(vec![Effect::Api(ApiCmd::Connect {
@@ -1070,6 +1074,14 @@ impl App {
                     } else {
                         effects.push(Effect::SavePeers { parent, listed: Vec::new() });
                     }
+                }
+                // A peer's own tunnel, or the ticket for it, came while the
+                // session was on its way through the parent. Each moves a
+                // session as it comes, and there was none to move. Behind the
+                // first folder's ask, which waits for no move.
+                if self.own_way_open() && !self.session_is_direct() {
+                    let pid = self.session.server_id.clone();
+                    effects.extend(self.retarget_to_direct(&pid));
                 }
                 effects
             }

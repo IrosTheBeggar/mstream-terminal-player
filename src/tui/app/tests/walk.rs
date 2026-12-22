@@ -28,10 +28,8 @@
 //!   have come since it dialled ([`World::land`]).
 //! - A parent whose clock runs behind hands out the same ageing ticket, and is
 //!   asked again as soon as it has ([`World::access`]).
-//! - Three leave a peer's session where nothing it asks is answered until it
-//!   is left and picked again ([`World::stranded`]):
-//!   - a peer's tunnel that came up lets its parent's go, though the session's
-//!     move onto it failed, or it waits for a sign-in there;
+//! - Two leave a peer's session where nothing it asks is answered until it is
+//!   left and picked again ([`World::stranded`]):
 //!   - a peer's tunnel let go moves the session to the parent's proxies once,
 //!     and a move that fails is not made again: it stays at the closed port;
 //!   - a parent that takes its own sign-in no longer renews no ticket, and
@@ -176,6 +174,8 @@ struct World {
     renewals: u32,
     moves: u32,
     lookups: u32,
+    /// The session's last move failed, and none has been made since.
+    unmoved: bool,
     strict: bool,
     /// All that was said, once a run is known to fail: it takes most of a
     /// run's time to write.
@@ -252,6 +252,7 @@ impl World {
             renewals: 0,
             moves: 0,
             lookups: 0,
+            unmoved: false,
             strict: std::env::var("MSTREAM_WALK_STRICT").is_ok(),
             log: None,
             fault: None,
@@ -709,6 +710,12 @@ impl World {
         self.tell(|| format!("  lands {event:?}"));
         self.ahead &= !matches!(event, Event::Listing(_));
         let anew = matches!(event, Event::Connected { .. });
+        match &event {
+            Event::RetargetFailed { identity, .. } if *identity == self.app.session.server_id => self.unmoved = true,
+            Event::Retargeted { identity, .. } if *identity == self.app.session.server_id => self.unmoved = false,
+            Event::Connected { id, .. } if !self.app.overtaken(id) => self.unmoved = false,
+            _ => {}
+        }
         if anew || matches!(event, Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. }) {
             self.asks = [0; 3];
         }
@@ -1109,7 +1116,22 @@ impl World {
             self.fail("a wait without end", format!("{what}, {message}"));
         } else if !told {
             self.fail("not connected, and nobody told", message);
+        } else if self.passed_by() {
+            self.fail("its own tunnel is up, and it goes by its parent", message);
         }
+    }
+
+    /// Whether the session goes by its peer's parent though the peer's own
+    /// tunnel is up and nothing is known against the ticket. Not where its
+    /// move failed: that is made again with the next ticket, and no sooner.
+    fn passed_by(&self) -> bool {
+        let app = &self.app;
+        let Some((parent, _)) = &app.session.peer else { return false };
+        let id = &app.session.server_id;
+        let up = matches!(app.tunnels.get(id), Some(TunnelState::Up { .. }));
+        let ends = app.direct_ticket(id).and_then(|ticket| ticket.expires_at);
+        let in_date = ends.is_none_or(|ends| std::time::SystemTime::now() < ends);
+        app.connected && !app.session_is_direct() && !self.unmoved && up && app.direct_ready(id, parent) && in_date
     }
 
     /// Whether the session is one of those that no press helps, by the older
@@ -1117,13 +1139,11 @@ impl World {
     /// again.
     fn stranded(&self) -> bool {
         let Some((parent, _)) = self.app.session.peer.as_ref().filter(|_| !self.strict) else { return false };
-        let up = matches!(self.app.tunnels.get(parent), Some(TunnelState::Up { .. }));
-        let parent_let_go = crate::quickconnect::is_tunnel_id(parent) && !up;
         let on_a_bridge = self.app.connected && self.app.session_on_peer_bridge();
         let bridge_let_go = on_a_bridge && !self.app.session_is_direct() && self.app.moves_out == 0;
         let saved = self.app.servers.iter().find(|known| known.id == *parent).and_then(|known| known.token.as_ref());
         let parent_refuses = saved.is_some_and(|token| self.site(parent).is_some_and(|at| !self.sites[at].takes.contains(token)));
-        parent_let_go || bridge_let_go || on_a_bridge && parent_refuses
+        bridge_let_go || on_a_bridge && parent_refuses
     }
 
     /// All is well out there again, and the user tries: at most a few presses
