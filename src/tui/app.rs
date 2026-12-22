@@ -2450,7 +2450,7 @@ pub struct App {
     browse_undo: Option<(String, Option<Trail>)>,
     /// The folder last walked back from, and the one that led to. An error
     /// names no ask, so it may have been another's: the folder comes then,
-    /// and is taken if nothing was pressed in between.
+    /// and is taken unless an action used the rows that were put back.
     browse_undone: Option<(String, String)>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
@@ -3077,13 +3077,19 @@ impl App {
         self.path.trim_matches('/') == self.browser_root()
     }
 
+    /// Whether anything is further out than the folder Files is in. With none
+    /// named, the server's first one is still to come; where it did not, the
+    /// top is.
+    fn files_further_out(&self) -> bool {
+        !self.at_browser_root() && (!self.path.is_empty() || self.connected && !self.files.loading)
+    }
+
     /// Whether Files' back has somewhere to go: a folder below the browse
     /// root — a one-library server's top is its library, where back did
     /// nothing — or a trail column, which back drains even at the root
     /// ([`App::go_back`]). The browse bar draws back only then.
     pub(crate) fn files_has_back(&self) -> bool {
-        let path = self.path.trim_matches('/');
-        (!path.is_empty() && path != self.browser_root()) || !self.files.trail.is_empty()
+        self.files_further_out() || !self.files.trail.is_empty()
     }
 
     /// A request that failed answers nothing, so nothing calls `Pane::set` and
@@ -3220,6 +3226,9 @@ impl App {
 
     pub fn handle_action(&mut self, action: Action) -> Vec<Effect> {
         self.own_advance.clear();
+        // The rows on screen are in use: a folder that comes late does not
+        // take their place.
+        self.browse_undone = None;
         let effects = self.act(action);
         self.settle(effects)
     }
@@ -4002,15 +4011,12 @@ impl App {
     fn step_out(&mut self) -> Option<Vec<Effect>> {
         Some(match self.tab {
             Tab::Files => {
-                // With no folder named, the server's first one is still to
-                // come: nothing is further out yet. Where it did not, the
-                // libraries are asked for.
-                if self.at_browser_root() || self.path.is_empty() && self.files.loading {
+                if !self.files_further_out() {
                     return None;
                 }
                 let parent = match self.path.rsplit_once('/') {
                     Some((head, _)) => head.to_string(),
-                    None => String::new(),
+                    None => self.browser_root().to_string(),
                 };
                 // The server's first folder may still be on its way: taken
                 // after this, it undid the press.
@@ -4022,13 +4028,15 @@ impl App {
                 // some later unrelated error and yank the path deeper. With
                 // no column behind, the server is asked, and the rows left
                 // are kept by for where it has no such folder. Pressed again
-                // before it answers, those are the first one's; and a folder
-                // that never came has none, or Back would lead to it again
-                // for as long as the one above is gone with it.
-                self.browse_undone = None;
+                // before it answers, those are the first one's. A folder that
+                // never came has none, and is not gone back to, or Back would
+                // lead to it again for as long as the one above is gone with
+                // it; but to the top there is no other way than from there.
                 let undo = self.browse_undo.take();
                 if self.files.trail.is_empty() {
-                    self.browse_undo = undo.or_else(|| self.files.lift().map(|rows| (left, Some(rows))));
+                    let rows = self.files.lift();
+                    let back = rows.is_some() || self.at_browser_root();
+                    self.browse_undo = undo.or_else(|| back.then_some((left, rows)));
                     self.files.set(Vec::new());
                 }
                 vec![Effect::Api(ApiCmd::Browse(parent))]
@@ -6886,21 +6894,22 @@ impl App {
             Event::Scrobbled => Vec::new(),
             Event::Listing(listing) => {
                 let path = listing.path.trim_matches('/');
-                // A reply for a folder we have since left. Taking it would put
-                // that folder's rows on screen and drag `path` back in after
-                // them, while the trail beside it still describes the way to
-                // where the user actually is — and nothing afterwards repairs
-                // that, because going back is answered from the trail rather
-                // than by asking again.
-                if !self.opening && path != self.path {
-                    // But for one walked back by an error that was not its own.
-                    let undone = self.browse_undone.take_if(|(asked, at)| asked == path && *at == self.path);
-                    let Some((_, at)) = undone else { return Vec::new() };
+                // One walked back from by an error that was not its own.
+                let late = self.browse_undone.take_if(|(asked, at)| asked == path && *at == self.path);
+                if let Some((_, at)) = late {
                     // Further in, the folder it was opened from is a column.
                     if path.starts_with(&at) {
                         let left = self.files.lift();
                         self.files.trail.extend(left);
                     }
+                } else if !self.opening && path != self.path {
+                    // A reply for a folder we have since left. Taking it would
+                    // put that folder's rows on screen and drag `path` back in
+                    // after them, while the trail beside it still describes the
+                    // way to where the user actually is — and nothing
+                    // afterwards repairs that, because going back is answered
+                    // from the trail rather than by asking again.
+                    return Vec::new();
                 }
                 self.opening = false;
                 self.browse_undo = None;

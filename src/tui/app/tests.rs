@@ -2732,14 +2732,22 @@ fn back_holds_while_a_servers_first_folder_is_being_opened() {
     app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
     assert!(!app.files.loading && app.path == "music", "{:?}", app.path);
 
-    // Where it did not come, that list is the one way on.
+    // Where an error had said that it did not come, Back asks for the top,
+    // the one library there is: its list stood under that library's name
+    // after one step in and one out. The first folder is not thrown away
+    // either, where the error was another ask's.
     let mut app = federated_app();
     app.adopt_server(nas_session(), None);
     app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(!app.files_has_back());
     app.apply_event(Event::Error("not found".into()));
-    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse(String::new())]);
-    app.apply_event(Event::Listing(Box::new(listing("", &["music"], &[]))));
-    assert_eq!(labels(&app), ["music"]);
+    app.connected = false;
+    assert!(!app.files_has_back(), "nobody is there to ask");
+    app.connected = true;
+    assert!(app.files_has_back());
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music".into())]);
+    app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
+    assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music", vec!["Air"], false));
 }
 
 /// Back out of the folder a server was opened in has no column to show. Where
@@ -2783,7 +2791,8 @@ fn a_back_that_fails_leaves_the_folder_it_was_pressed_in() {
 /// The folder a server was left in can be gone by the next visit, and the one
 /// above it as well. Back was undone as that failed, though nothing of the
 /// first had ever been shown: it asked for it again with every press, and no
-/// other way led out of there.
+/// other way led out of there. Above the top there is nothing to climb to:
+/// where that does not come, it is asked for again from where Back was.
 #[test]
 fn back_climbs_out_of_a_folder_that_is_gone_with_the_one_above() {
     for jumped in [false, true] {
@@ -2795,11 +2804,14 @@ fn back_climbs_out_of_a_folder_that_is_gone_with_the_one_above() {
             assert_eq!(rooms_asked(&app.jump_to_folder("music/Old/Live".into())), [ApiCmd::Browse("music/Old/Live".into())]);
         }
         app.apply_event(Event::Error("not found".into()));
-        for above in ["music/Old", "music"] {
+        for above in ["music/Old", "music", "music"] {
             assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse(above.into())], "jumped: {jumped}");
             app.apply_event(Event::Error("not found".into()));
-            assert_eq!(app.path, above);
+            assert!(app.path == "music/Old" && app.files_has_back() && !app.files.loading, "{:?}", app.path);
         }
+        app.handle_action(Action::Back);
+        app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
+        assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music", vec!["Air"], false));
     }
 }
 
@@ -2840,14 +2852,29 @@ fn a_folder_is_shown_although_another_reads_error_had_put_the_way_there_back() {
     failed(&mut app);
     comes(&mut app, "music", &["Air"]);
     assert_eq!(shown(&app), ("music".into(), "Air".into(), 0));
-    // Not once something else was opened, though that is left again.
+    // Signed in to the server again as it was on its way.
     let mut app = opened();
     open(&mut app, "Moon");
+    app.apply_event(refused_to("at"));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
     failed(&mut app);
-    open(&mut app, "Live");
-    app.handle_action(Action::Back);
     comes(&mut app, "music/Air/Moon", &["Deep"]);
-    assert_eq!(shown(&app), ("music/Air".into(), ".. Live Moon".into(), 0));
+    assert_eq!(shown(&app), ("music/Air/Moon".into(), ".. Deep".into(), 1));
+    // Not once the rows that were put back are in use, or something else was
+    // opened, though that is left again.
+    for walked in [true, false] {
+        let mut app = opened();
+        open(&mut app, "Moon");
+        failed(&mut app);
+        if walked {
+            app.handle_action(Action::Down);
+        } else {
+            open(&mut app, "Live");
+            app.handle_action(Action::Back);
+        }
+        comes(&mut app, "music/Air/Moon", &["Deep"]);
+        assert_eq!(shown(&app), ("music/Air".into(), ".. Live Moon".into(), 0), "walked: {walked}");
+    }
 }
 
 /// Signed in to the same server again, the rows are the ones of before until
