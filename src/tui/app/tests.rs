@@ -7636,7 +7636,7 @@ fn the_genre_chooser_takes_space_rather_than_pausing_the_music() {
 
     // Space toggles a genre in there rather than pausing the music.
     app.replace_queue(vec![track("a")]);
-    let effects = app.handle_action(Action::PlayPause);
+    let effects = app.handle_action(Action::PickerToggle);
     assert!(effects.is_empty(), "no playback from inside the chooser");
 
     app.handle_action(Action::Cancel);
@@ -7701,13 +7701,13 @@ fn choosing_a_genre_switches_the_filter_on() {
     assert_eq!(picker.all, vec!["Ambient", "Techno"]);
     assert!(!picker.loading);
 
-    app.handle_action(Action::PlayPause); // toggle "Ambient"
+    app.handle_action(Action::PickerToggle); // toggle "Ambient"
     assert_eq!(app.dj.genres, vec!["Ambient"]);
     assert!(app.dj.genre_filter, "switched on for you");
     assert_eq!(app.dj.genre_mode, dj::GenreMode::Whitelist, "in the default mode");
 
     // And toggling it back off leaves nothing selected.
-    app.handle_action(Action::PlayPause);
+    app.handle_action(Action::PickerToggle);
     assert!(app.dj.genres.is_empty());
 
     app.handle_action(Action::Submit);
@@ -8978,7 +8978,7 @@ fn the_chooser_remembers_when_asked_and_esc_leaves_the_dj_off() {
 
     app.handle_action(Action::ToggleAutoDj);
     app.handle_action(Action::Down); // Let me choose
-    app.handle_action(Action::PlayPause); // remember this
+    app.handle_action(Action::PickerToggle); // remember this
     app.handle_action(Action::Activate);
     assert_eq!(app.dj.empty_queue, dj::EmptyQueueStart::Pick, "remembered");
     assert_eq!(app.capture, Some(Capture::DjSeed), "the library, under the banner");
@@ -9314,11 +9314,11 @@ fn the_sources_chooser_keeps_one_library_on() {
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sources).unwrap();
     app.handle_action(Action::Activate);
     assert!(app.dj_panel.sources.is_some());
-    let effects = app.handle_action(Action::PlayPause); // Music off
+    let effects = app.handle_action(Action::PickerToggle); // Music off
     assert_eq!(app.dj_sources_off(), vec!["Music"]);
     assert!(matches!(effects.as_slice(), [Effect::SaveDjLibrary { server, .. }] if server == HOST));
     app.handle_action(Action::Down);
-    let effects = app.handle_action(Action::PlayPause); // Audiobooks off too?
+    let effects = app.handle_action(Action::PickerToggle); // Audiobooks off too?
     assert!(effects.is_empty());
     assert_eq!(app.dj_sources_off(), vec!["Music"], "the last source stays on");
     assert!(app.message.as_ref().unwrap().text.contains("At least one source"));

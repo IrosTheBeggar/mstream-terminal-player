@@ -172,7 +172,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         match key.code {
             KeyCode::Up => gui.forward(Action::Up),
             KeyCode::Down => gui.forward(Action::Down),
-            KeyCode::Char(' ') => gui.forward(Action::PlayPause),
+            KeyCode::Char(' ') => gui.forward(Action::PickerToggle),
             KeyCode::Enter | KeyCode::Esc => gui.forward(Action::Cancel),
             _ => {}
         }

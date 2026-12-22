@@ -238,6 +238,10 @@ pub enum Action {
     /// empty-state buttons and chooser send these.
     DjSurprise,
     DjPick,
+    /// Space in one of Auto DJ's pickers and on its opening question: the
+    /// row in hand is ticked, or Remember. Not [`Action::PlayPause`], which
+    /// a button and a remote send too, and which means the music alone.
+    PickerToggle,
     StartSearch,
     StartFilter,
     CycleViz,
@@ -3017,13 +3021,17 @@ impl App {
         // so playback shortcuts can't fire while one is up. Auto-DJ is no
         // longer one of them — it is a tab in the full-screen view now — but
         // the genre chooser it opens still is.
+        // Play and pause go past the pickers and the question: Space is a
+        // tick of its own there, so this one comes from a button or a
+        // remote, and is not theirs to answer.
+        let transport = matches!(action, Action::PlayPause);
         if self.dj_keyword.is_some() {
             return self.handle_dj_keyword_action(action);
         }
-        if self.dj_chooser.is_some() {
+        if self.dj_chooser.is_some() && !transport {
             return self.handle_dj_chooser_action(action);
         }
-        if self.dj_panel.genres.is_some() || self.dj_panel.sources.is_some() {
+        if (self.dj_panel.genres.is_some() || self.dj_panel.sources.is_some()) && !transport {
             return self.handle_genre_action(action);
         }
         if self.sonic_playlist_name.is_some()
@@ -3173,8 +3181,9 @@ impl App {
                 Vec::new()
             }
 
-            // Text-entry actions outside an editing context.
-            Action::Input(_) | Action::Backspace | Action::Submit => Vec::new(),
+            // Text-entry actions outside an editing context, and a tick
+            // with no picker up to take it.
+            Action::Input(_) | Action::Backspace | Action::Submit | Action::PickerToggle => Vec::new(),
         }
     }
 

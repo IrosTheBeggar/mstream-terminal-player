@@ -113,7 +113,10 @@ pointer needs to drive the view: the transport under the cover.
    Auto DJ room; **`0`, Esc** back to the Library. With a pick armed Esc
    lets the pick go instead, home to the room that asked for it, once the
    Auto-DJ tab's word field or picker is closed *(2026-12-22; sonic-path
-   clause 12)*.
+   clause 12)*. While one of the Auto-DJ tab's lists is up it has the keys,
+   and **Space ticks the row in hand**. Only the key does: the play button,
+   and a pause from the server-audio remote, pause the music and tick
+   nothing *(2026-12-22; before, they ticked, and the music played on)*.
 9. **The key hints are the GUI footer's** (`gui.tips.now`, off by default
    under `[gui] key_hints`); the view's own hint row is not drawn. Its
    left half carries the screen's note instead, its right the modes. With
@@ -281,3 +284,10 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   now: air first, then the word the play button says anyway, then the last
   facts. Nothing changes where all of it had room, the opening size among
   them. Every fact is in the song's Song Info (`m`).
+- **2026-12-22, later — Play means play while a list is up** (clause 8).
+  Space ticked by the same action the play button sends, so with the genre
+  list or the sources list up, the button and the remote's pause ticked a
+  genre or switched a library off, and the music went on. The tick is an
+  action of its own now, and play and pause go past the list, which stays
+  up. The same holds at Auto DJ's opening question and over the Auto DJ
+  room's Genres sheet (auto-dj.md decision 45).
