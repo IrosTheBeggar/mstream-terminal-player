@@ -5242,6 +5242,17 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
             set_note(gui, note);
         }
     }
+    // A cancel that could not go out or was not answered: the window it was
+    // pressed in goes on as it was, so nothing there says so. Nor does the
+    // Copies list once it is closed. One that came too late is said by what
+    // the copy came to (clause 133).
+    if gui.discover.copies.is_none()
+        && let Some(note) = gui.app.keep_take_note()
+        && !matches!(note, KeepNote::TooLate { .. })
+    {
+        let (words, _) = copies_note_words(&note);
+        set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
+    }
     let news = gui.app.keep_take_news();
     if news.is_empty() {
         return;
@@ -8461,6 +8472,40 @@ pub(crate) mod tests {
             answered(Err(crate::api::PluginFailure::Refused { status: 403, words: "you have 20 jobs queued or running".into() })),
             Some(("couldn't start: you have 20 j…".into(), MessageKind::Error))
         );
+    }
+
+    /// The window went back to "Copying · x cancel copy", and nothing said
+    /// that the cancel had not been answered: only the Copies list showed it,
+    /// which is not up over the window, and forgot it as it opened.
+    #[test]
+    fn a_cancel_the_server_did_not_answer_is_said_under_the_window() {
+        use crate::api::types::CancelAnswer;
+        use crate::tui::app::MessageKind;
+        let _en = english();
+        let cancelled = |over_the_list: bool, answer: Result<CancelAnswer, crate::api::PluginFailure>| {
+            let mut gui = keep_in("L2");
+            draw(&mut gui, 100, 30);
+            gui.pending.clear();
+            key(&mut gui, KeyCode::Char('x'));
+            let id = gui.pending.iter().find_map(|e| match e {
+                Effect::Api(ApiCmd::JobCancel { id, .. }) => Some(*id),
+                _ => None,
+            });
+            if over_the_list {
+                key(&mut gui, KeyCode::Esc);
+                key(&mut gui, KeyCode::Char('C'));
+                assert!(gui.discover.copies.is_some());
+            }
+            let generation = gui.app.session_gen();
+            apply(&mut gui, Event::JobCancelled { id: id.expect("a cancel"), generation, answer });
+            let rows = draw(&mut gui, 100, 30).join("\n");
+            assert_eq!(rows.contains("couldn't cancel: your server didn't answer"), over_the_list, "{rows}");
+            gui.app.message.clone().filter(|m| !m.text.starts_with("copying")).map(|m| (m.text, m.kind))
+        };
+        let unanswered = || Err(crate::api::PluginFailure::Unreachable("connection refused".into()));
+        assert_eq!(cancelled(false, unanswered()), Some(("couldn't cancel: your server…".into(), MessageKind::Error)));
+        assert_eq!(cancelled(true, unanswered()), None, "the list says it itself");
+        assert_eq!(cancelled(false, Ok(CancelAnswer::AlreadyFinished)), None, "what it came to says so");
     }
 
     #[test]

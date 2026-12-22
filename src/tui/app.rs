@@ -5681,6 +5681,7 @@ impl App {
     /// call rides the parent. The browsed peer's parent is needed for as
     /// long as it is browsed: a move onto the peer's tunnel may fail, and
     /// Keep a copy, Stats and Admin ask the parent whichever way it goes.
+    /// A queued peer's is for as long as Keep a copy stands for its songs.
     fn want_for_peer(&self, wanted: &mut std::collections::BTreeSet<String>, parent: &str, id: i64) {
         let pid = crate::config::peer_identity(parent, id);
         if self.direct_ready(&pid, parent) {
@@ -5689,7 +5690,7 @@ impl App {
         if crate::quickconnect::is_tunnel_id(parent) {
             let peer_up = matches!(self.tunnels.get(&pid), Some(TunnelState::Up { .. }));
             let browsed = self.session.peer.is_some() && crate::config::same_server(&pid, &self.session.server_id);
-            if !peer_up || browsed || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
+            if !peer_up || browsed || self.keep_stands_for(parent) || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
                 wanted.insert(parent.to_string());
             }
         }

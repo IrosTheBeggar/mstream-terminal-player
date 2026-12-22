@@ -2340,6 +2340,16 @@ impl App {
         self.keep_gate_in(&self.keep)
     }
 
+    /// Whether Keep a copy is offered on the songs of `owner`'s connected
+    /// servers, or its window is open on one: `owner` is asked then, however
+    /// the songs themselves are read.
+    pub(super) fn keep_stands_for(&self, owner: &str) -> bool {
+        let stands = |state: &KeepState| state.flow.is_some() || self.keep_gate_in(state);
+        std::iter::once(&self.keep)
+            .chain(&self.keep_shelf.parked)
+            .any(|state| crate::config::same_server(&state.owner, owner) && stands(state))
+    }
+
     /// Where copies land, while the server names somewhere.
     pub fn keep_destination(&self) -> Option<&CollectionDestination> {
         self.keep_dest_view()?.destination.as_ref()

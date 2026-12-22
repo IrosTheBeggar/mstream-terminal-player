@@ -17426,4 +17426,58 @@ mod keep {
         assert_eq!(app.keep_choices(app.keep_track(&origin, &late, None).unwrap()), vec![KeepChoice::Song]);
         assert!(app.keep_ask_owner(&origin).is_empty(), "asked once");
     }
+
+    /// The ping that asks a queued song's own server says as well that it
+    /// hands out direct access: its connected server came up on a tunnel of
+    /// its own, and ten seconds on the own server's was let go. The song's
+    /// sheet went on offering Keep a copy, and every press of it said that
+    /// the server had not answered.
+    #[test]
+    fn a_queued_songs_own_server_keeps_its_tunnel_while_a_copy_can_be_asked_of_it() {
+        const OTHER: &str = "http://other:3000";
+        const OWN: &str = "http://127.0.0.1:4242";
+        let shed = crate::config::peer_identity(FARAWAY, 7);
+        let start = crate::clock::Instant::now();
+        // What its ping says of copies, and whether its tunnel is let go.
+        for (copies, let_go) in [(true, false), (false, true)] {
+            let mut app = connected_app();
+            app.session.server = OTHER.into();
+            app.session.server_id = OTHER.into();
+            let known = |id: &str, name: &str, peer: Option<(String, i64)>| KnownServer { id: id.into(), name: name.into(), token: None, username: None, self_signed: false, peer, pairing: None, dj: Default::default() };
+            app.servers = vec![known(OTHER, "Other", None), faraway(), known(&shed, "Shed", Some((FARAWAY.into(), 7)))];
+            app.keep_sync();
+            let origin = Origin { server: FARAWAY.into(), peer: Some(7) };
+            let late = peer_track("Boukmanflow/Borrowed Tapes/02.mp3", "Late Train Verse", "Boukmanflow", "Borrowed Tapes", None);
+            app.queue.push(Queued { dj: None, origin: origin.clone(), track: late.clone() });
+            app.tick_at(start);
+            app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: OWN.into(), local_token: "lt".into() });
+
+            // The song's sheet opens: the ping, and the gate behind it.
+            assert!(matches!(app.keep_ask_owner(&origin)[..], [Effect::Api(ApiCmd::OwnPing { .. }), ..]));
+            let ping = Ping { discovery_plugins: copies, no_upload: Some(false), federation_direct: true, ..Ping::default() };
+            for effect in app.apply_event(Event::OwnPing { server: FARAWAY.into(), ping: Some(Box::new(ping)) }) {
+                if let Effect::Api(ApiCmd::KeepGate { generation, .. }) = effect {
+                    app.apply_event(Event::KeepGate { generation, plugins: Ok(Box::new(capped(1000))), destination: Some(Ok(Box::new(destination(Some("copies"))))) });
+                }
+            }
+            // Its connected server comes up on a tunnel of its own.
+            assert_eq!(direct_asks(&app.tick_at(start + secs(1))), [(7, false)]);
+            app.apply_event(Event::DirectAccess { parent: FARAWAY.into(), id: 7, answer: crate::api::types::DirectAnswer::Granted(guest("S1", 60, 86_340)) });
+            assert!(app.tick_at(start + secs(2)).iter().any(|e| matches!(e, Effect::Api(ApiCmd::TunnelOpen { id, .. }) if *id == shed)));
+            app.apply_event(Event::TunnelUp { id: shed.clone(), local_url: "http://127.0.0.1:6000".into(), local_token: "lt".into() });
+
+            let mut effects = app.tick_at(start + secs(3));
+            effects.extend(app.tick_at(start + secs(60)));
+            assert_eq!(effects.contains(&Effect::Api(ApiCmd::TunnelClose { id: FARAWAY.into() })), let_go, "copies: {copies}");
+            if copies {
+                app.keep_open(app.keep_track(&origin, &late, None).unwrap());
+                let sent = app.keep_start();
+                let asked = sent.iter().find_map(|e| match e {
+                    Effect::Api(ApiCmd::JobStart { reach: Some(reach), .. }) => Some((reach.base.as_str(), reach.peer)),
+                    _ => None,
+                });
+                assert_eq!(asked, Some((OWN, None)), "{sent:?}");
+            }
+        }
+    }
 }
