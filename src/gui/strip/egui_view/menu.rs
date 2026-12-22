@@ -93,10 +93,10 @@ pub(crate) fn menu(ui: &mut Ui, view: &MenuView, cx: &MenuCtx) -> MenuOut {
     let gutter = if n < len { studio::HUNG_GUTTER } else { 0.0 };
     let live = |at: Pos2| cx.live.iter().any(|rect| rect.contains(at));
     let open = !cx.live.is_empty();
-    let act_of = |k: usize| view.rows.get(k).map_or(Act::SrvAdd, |row| Act::SrvSwitch(row.index));
+    let act_of = |k: usize| view.rows.get(k).map_or(Act::SrvAdd, |row| Act::SrvSwitch(row.id.clone()));
     // A row's id is its server's (the add row's its own): the row the
-    // pointer is on stays it as the wheel moves the view.
-    let id_of = |k: usize| view.rows.get(k).map_or(Id::new("srv-add-row"), |row| Id::new(("srv-row", row.index)));
+    // pointer is on stays it as the wheel moves the view, or the list.
+    let id_of = |k: usize| view.rows.get(k).map_or(Id::new("srv-add-row"), |row| Id::new(("srv-row", row.id.as_str())));
     let id = Id::new("server-menu");
     let ctx = ui.ctx().clone();
     let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(screen.min).constrain(false).fade_in(false);

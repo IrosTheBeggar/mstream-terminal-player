@@ -740,8 +740,8 @@ fn take_wants(gui: &mut Gui) {
         Some(crate::device::Wants::AddServer) => gui.act(Act::SrvAdd),
         // Signed in again to that server only: its own edit form.
         Some(crate::device::Wants::SignIn(id)) => {
-            let at = id.and_then(|id| gui.config.servers.iter().position(|e| e.url == id));
-            gui.act(at.map_or(Act::SrvAdd, Act::SrvEdit))
+            let saved = id.filter(|id| super::servers::place_of(gui, id).is_some());
+            gui.act(saved.map_or(Act::SrvAdd, Act::SrvEdit))
         }
         None => false,
     };

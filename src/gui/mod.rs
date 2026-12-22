@@ -307,21 +307,24 @@ pub(crate) enum Act {
     SrvAdd,
     SrvCloseDrop,
     /// Room rows: select, and the selected row's action words. Switch is
-    /// also what a dropdown row means.
+    /// also what a dropdown row means. The verbs carry the server's identity
+    /// and no place in the list, which a session that is saved between the
+    /// draw and the press gives to another server (contract clause 4). An
+    /// identity may be dumped: it is an address or a public key, no code.
     SrvRow(usize),
-    SrvSwitch(usize),
-    SrvEdit(usize),
-    SrvDefault(usize),
-    SrvQr(usize),
+    SrvSwitch(String),
+    SrvEdit(String),
+    SrvDefault(String),
+    SrvQr(String),
     /// Opens the remove confirmation — for a saved server, and for a
     /// peer's record once its parent stopped listing it, where the word
     /// is Forget (contract clause 25); the bool answers it.
-    SrvRemove(usize),
+    SrvRemove(String),
     SrvConfirm(bool),
     /// A federated peer's verbs: park it, offer it again (contract clauses
     /// 23–24).
-    SrvHide(usize),
-    SrvShow(usize),
+    SrvHide(String),
+    SrvShow(String),
     /// The form's fields, checkboxes and buttons.
     FormFocus(usize),
     FormToggle(usize),

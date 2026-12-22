@@ -522,9 +522,16 @@ pub(crate) fn update_config(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> 
 }
 
 /// The room's rows in display order — peers under their parent — as
-/// indices into the stored list, which is what every action keys on.
+/// indices into the stored list. They hold until the list is next written:
+/// what is drawn and pressed later names its server ([`place_of`]).
 fn order(gui: &Gui) -> Vec<usize> {
     config::grouped_order(&gui.config.servers)
+}
+
+/// Where the saved server of this identity stands in the stored list now.
+/// None for one taken off it since.
+pub(crate) fn place_of(gui: &Gui, id: &str) -> Option<usize> {
+    gui.config.servers.iter().position(|e| config::same_server(&e.url, id))
 }
 
 /// The stored entry under display position `pos`.
@@ -557,8 +564,11 @@ fn make_default(gui: &mut Gui, index: usize) {
         let shown = config::display_name(&entry);
         gui.note = Some((t!("gui.srv.made_default", server = shown).to_string(), false));
         // Make default switches at once, not just on the next launch
-        // (contract clause 15).
-        switch_to(gui, index);
+        // (contract clause 15). The settings were read again: their order
+        // may be another one.
+        if let Some(index) = place_of(gui, &url) {
+            switch_to(gui, index);
+        }
     }
 }
 
@@ -661,9 +671,7 @@ pub(crate) fn to_parent(gui: &mut Gui, url: &str, after: Option<String>) -> bool
         return false;
     }
     let Some((parent, _)) = session.peer.clone() else { return false };
-    let Some(index) = gui.config.servers.iter().position(|e| config::same_server(&e.url, &parent)) else {
-        return false;
-    };
+    let Some(index) = place_of(gui, &parent) else { return false };
     switch_to(gui, index);
     let there = config::same_server(&gui.app.session.server_id, &parent);
     if there {
@@ -699,6 +707,17 @@ fn set_hidden(gui: &mut Gui, index: usize, hidden: bool) {
         gui.servers.after = None;
     } else if hidden && !said {
         gui.note = Some((words, false));
+    }
+}
+
+/// The question before a server is removed, held by its identity; for the
+/// one the player was installed beside, why there is none.
+fn ask_to_remove(gui: &mut Gui, index: usize) {
+    let Some(url) = gui.config.servers.get(index).map(|e| e.url.clone()) else { return };
+    if is_bundled(gui, &url) {
+        gui.note = Some((t!("gui.srv.bundled_note").to_string(), false));
+    } else {
+        gui.servers.confirm = Some(url);
     }
 }
 
@@ -1356,9 +1375,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
     gui.servers.form = None;
     let shown = crate::quickconnect::display_server(&url);
     if switch {
-        if let Some(index) =
-            gui.config.servers.iter().position(|s| config::same_server(&s.url, &url))
-        {
+        if let Some(index) = place_of(gui, &url) {
             switch_to(gui, index);
         }
     } else {
@@ -1609,6 +1626,14 @@ fn form_failed(gui: &mut Gui, message: &str) {
 
 // ── Acting ──────────────────────────────────────────────────────────────────
 
+/// A verb on the saved server `id`, where it stands in the list now. One
+/// taken off it since the verb was drawn is let be.
+fn at_server(gui: &mut Gui, id: &str, verb: fn(&mut Gui, usize)) {
+    if let Some(index) = place_of(gui, id) {
+        verb(gui, index);
+    }
+}
+
 /// The servers side of [`Gui::act`]. Returns true when the act was one of
 /// ours.
 pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
@@ -1621,25 +1646,18 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         Act::SrvRetry => retry(gui),
         Act::SrvAdd => open_add(gui),
         Act::SrvRow(i) => gui.servers.cursor = *i,
-        Act::SrvSwitch(i) => switch_to(gui, *i),
-        Act::SrvHide(i) => set_hidden(gui, *i, true),
-        Act::SrvShow(i) => set_hidden(gui, *i, false),
-        Act::SrvEdit(i) => open_edit(gui, *i),
-        Act::SrvDefault(i) => make_default(gui, *i),
-        Act::SrvQr(i) => open_qr(gui, *i),
-        Act::SrvRemove(i) => {
-            if gui.config.servers.get(*i).is_some_and(|e| is_bundled(gui, &e.url)) {
-                gui.note = Some((t!("gui.srv.bundled_note").to_string(), false));
-            } else {
-                gui.servers.confirm = gui.config.servers.get(*i).map(|e| e.url.clone());
-            }
-        }
+        Act::SrvSwitch(id) => at_server(gui, id, switch_to),
+        Act::SrvHide(id) => at_server(gui, id, |gui, index| set_hidden(gui, index, true)),
+        Act::SrvShow(id) => at_server(gui, id, |gui, index| set_hidden(gui, index, false)),
+        Act::SrvEdit(id) => at_server(gui, id, open_edit),
+        Act::SrvDefault(id) => at_server(gui, id, make_default),
+        Act::SrvQr(id) => at_server(gui, id, open_qr),
+        Act::SrvRemove(id) => at_server(gui, id, ask_to_remove),
         Act::SrvConfirm(yes) => {
             if let Some(url) = gui.servers.confirm.take()
                 && *yes
-                && let Some(index) = gui.config.servers.iter().position(|e| config::same_server(&e.url, &url))
             {
-                remove_server(gui, index);
+                at_server(gui, &url, remove_server);
             }
         }
         Act::FormFocus(i) => {
@@ -1860,9 +1878,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
             KeyCode::Char('x') => match (stored, peer.as_ref()) {
                 // A listed peer is the parent admin's data: no removal.
                 (Some(_), Some(peer)) if !peer.missing => {}
-                (Some(index), _) => {
-                    gui.act(Act::SrvRemove(index));
-                }
+                (Some(index), _) => ask_to_remove(gui, index),
                 (None, _) => {}
             },
             _ => return None,
@@ -1951,12 +1967,13 @@ pub(crate) struct MenuView {
     pub scroll: usize,
 }
 
-/// A server's row: `Act::SrvSwitch(index)` on a press. `current` is the
+/// A server's row: `Act::SrvSwitch(id)` on a press. `current` is the
 /// session's server, answering or not — the choice stands; `default` the
 /// one the player starts on.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MenuRow {
-    pub index: usize,
+    /// The server's identity.
+    pub id: String,
     /// A server's display name, or a peer's own name.
     pub name: String,
     pub peer: Option<MenuPeer>,
@@ -2013,7 +2030,7 @@ pub(crate) fn menu_view(gui: &Gui) -> Option<MenuView> {
                 }
                 None => (config::display_name(s), None),
             };
-            Some(MenuRow { index: i, name, peer, current, default })
+            Some(MenuRow { id: s.url.clone(), name, peer, current, default })
         })
         .collect();
     Some(MenuView { rows, add: t!("gui.srv.add").to_string(), scroll: gui.servers.drop_scroll })
@@ -2028,8 +2045,8 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.click(area, Act::SrvCloseDrop);
 
     let branch = if legacy_conhost() { "+" } else { "└" };
-    let entries: Vec<(usize, String, bool, bool)> =
-        view.rows.iter().map(|row| (row.index, row.label(branch), row.current, row.default)).collect();
+    let entries: Vec<(&String, String, bool, bool)> =
+        view.rows.iter().map(|row| (&row.id, row.label(branch), row.current, row.default)).collect();
     let add_label = format!("+ {}", view.add);
     let widest = entries
         .iter()
@@ -2063,7 +2080,7 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let total = entries.len() + 1;
     gui.servers.drop_scroll = gui.servers.drop_scroll.min(total.saturating_sub(fit));
     let scroll = gui.servers.drop_scroll;
-    for (row, (i, label, current, default)) in entries.iter().enumerate().skip(scroll).take(fit) {
+    for (row, (id, label, current, default)) in entries.iter().enumerate().skip(scroll).take(fit) {
         let y = inner.y + (row - scroll) as u16;
         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
         let hover = gui.ui.hovers(row);
@@ -2078,7 +2095,7 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         if *default {
             put(frame, inner.right().saturating_sub(1), y, star, Style::default().fg(th().gold));
         }
-        gui.ui.click(row, Act::SrvSwitch(*i));
+        gui.ui.click(row, Act::SrvSwitch((*id).clone()));
     }
     let add_pos = entries.len();
     if add_pos >= scroll && add_pos < scroll + fit {
@@ -2212,6 +2229,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let bundled = is_bundled(gui, &entry.url);
     let peer = entry.peer.clone();
     let selectable = config::selectable(entry);
+    let id = || entry.url.clone();
 
     let mut x = content.x + 2;
     let word = |frame: &mut Frame,
@@ -2249,7 +2267,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_switch").to_string(),
             Style::default().fg(th().accent).add_modifier(Modifier::BOLD),
             bright_bold(),
-            Some(Act::SrvSwitch(index)),
+            Some(Act::SrvSwitch(id())),
         );
     }
     // A peer has nothing to edit and no removal while listed: hide or
@@ -2263,7 +2281,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_default").to_string(),
                 dim(),
                 bright_bold(),
-                Some(Act::SrvDefault(index)),
+                Some(Act::SrvDefault(id())),
             );
         }
         if peer.missing {
@@ -2274,7 +2292,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_forget").to_string(),
                 Style::default().fg(th().danger),
                 Style::default().fg(th().danger).add_modifier(Modifier::BOLD),
-                Some(Act::SrvRemove(index)),
+                Some(Act::SrvRemove(id())),
             );
         } else if peer.hidden {
             word(
@@ -2284,7 +2302,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_show").to_string(),
                 dim(),
                 bright_bold(),
-                Some(Act::SrvShow(index)),
+                Some(Act::SrvShow(id())),
             );
         } else {
             word(
@@ -2294,7 +2312,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_hide").to_string(),
                 dim(),
                 bright_bold(),
-                Some(Act::SrvHide(index)),
+                Some(Act::SrvHide(id())),
             );
         }
         return;
@@ -2307,7 +2325,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_edit").to_string(),
             dim(),
             bright_bold(),
-            Some(Act::SrvEdit(index)),
+            Some(Act::SrvEdit(id())),
         );
     }
     if !is_default {
@@ -2318,7 +2336,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_default").to_string(),
             dim(),
             bright_bold(),
-            Some(Act::SrvDefault(index)),
+            Some(Act::SrvDefault(id())),
         );
     }
     if tunnel {
@@ -2329,7 +2347,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_qr").to_string(),
             dim(),
             bright_bold(),
-            Some(Act::SrvQr(index)),
+            Some(Act::SrvQr(id())),
         );
     }
     if bundled {
@@ -2348,7 +2366,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         t!("gui.srv.act_remove").to_string(),
         Style::default().fg(th().danger),
         Style::default().fg(th().danger).add_modifier(Modifier::BOLD),
-        Some(Act::SrvRemove(index)),
+        Some(Act::SrvRemove(id())),
     );
 }
 
@@ -2958,7 +2976,7 @@ mod tests {
             assert!(rows[shown].contains(&row.name), "{:?} on its row:\n{}", row.name, rows.join("\n"));
             let at = rows[shown].find(&row.name).unwrap();
             let x = rows[shown][..at].chars().count() as u16;
-            assert_eq!(gui.ui.hit(ratatui::layout::Position { x, y: shown as u16 }), Some(Act::SrvSwitch(row.index)));
+            assert_eq!(gui.ui.hit(ratatui::layout::Position { x, y: shown as u16 }), Some(Act::SrvSwitch(row.id.clone())));
             assert!(row.peer.is_none());
         }
         assert!(view.rows[0].current && !view.rows[1].current, "the session's server");
@@ -4071,7 +4089,7 @@ mod tests {
 
         // Remove the tunnel: confirm, and the pairing code goes with it.
         gui.servers.cursor = 1;
-        gui.act(Act::SrvRemove(1));
+        gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         assert_eq!(gui.servers.confirm.as_deref(), Some("mstream+iroh://endpointabcdef123456"));
         let all = draw(&mut gui).join("\n");
         // Wrapped across the modal's width, so ask for a stable fragment.
@@ -4099,7 +4117,7 @@ mod tests {
         config::save(&config).unwrap();
         let mut gui = Gui::new(config, true, App::new(None, None, None));
         let asks = |gui: &mut Gui, name: &str| draw(gui).join("\n").contains(&*t!("gui.srv.remove_body", server = name));
-        gui.act(Act::SrvRemove(1));
+        gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         assert!(asks(&mut gui, barn));
         config::touch_server(&mut gui.config, office, None);
         config::save(&gui.config).unwrap();
@@ -4108,10 +4126,102 @@ mod tests {
         let left: Vec<&str> = gui.config.servers.iter().map(|s| s.url.as_str()).collect();
         assert_eq!(left, [office, attic]);
         // Gone by itself, it is asked about no longer.
-        gui.act(Act::SrvRemove(1));
+        gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         gui.config.servers.pop();
         draw(&mut gui);
         assert!(gui.servers.confirm.is_none());
+    }
+
+    /// The verbs of Manage servers and the menu's rows kept the number of a
+    /// row as well. A session saved between the draw and the press puts its
+    /// server first: "edit" and "remove" were another server's then, and Make
+    /// default, which reads the settings again, switched to another than the
+    /// one it had just starred, where another player had changed their order.
+    #[test]
+    fn a_verb_pressed_as_the_list_is_reordered_is_its_own_servers() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-verbs-order");
+        let [attic, barn, office] = ["http://attic.local:3000", "http://barn.local:3000", "http://office.local:3000"];
+        type Is = fn(&Gui) -> Option<&str>;
+        let session: Is = |gui| Some(gui.app.session.server_id.as_str());
+        let editing: Is = |gui| gui.servers.form.as_ref().and_then(|form| form.editing.as_deref());
+        let asked: Is = |gui| gui.servers.confirm.as_deref();
+        let default: Is = |gui| gui.config.default_server.as_deref();
+        let verbs = [
+            ("gui.srv.act_switch", vec![session]),
+            ("gui.srv.act_edit", vec![editing]),
+            ("gui.srv.act_remove", vec![asked]),
+            ("gui.srv.act_default", vec![default, session]),
+        ];
+        for menu in [false, true] {
+            // A row of the menu switches.
+            for (verb, answers) in verbs.iter().take(if menu { 1 } else { verbs.len() }) {
+                for known in [true, false] {
+                    let what = format!("{verb}, in the menu: {menu}, the new order is known: {known}");
+                    let config = Config { servers: [attic, barn, office].map(|url| entry(url, None)).to_vec(), ..Default::default() };
+                    config::save(&config).unwrap();
+                    let mut gui = Gui::new(config, true, App::new(None, None, None));
+                    gui.queue_open = false;
+                    if menu {
+                        gui.act(Act::SrvMenu);
+                    } else {
+                        gui.active = super::super::SETTINGS_NAV;
+                        gui.settings_room = Some(SettingsRoom::Servers);
+                        gui.servers.cursor = 1;
+                    }
+                    let word = if menu { barn.to_string() } else { t!(*verb).to_string() };
+                    let rows = draw(&mut gui);
+                    let (y, row) = rows.iter().enumerate().rfind(|(_, row)| row.contains(&word)).expect("it is drawn");
+                    let x = row[..row.find(&word).unwrap()].chars().count();
+                    let pressed = gui.ui.hit(ratatui::layout::Position { x: x as u16, y: y as u16 }).expect("it is pressed");
+                    let mut now = gui.config.clone();
+                    config::touch_server(&mut now, office, None);
+                    config::save(&now).unwrap();
+                    if known {
+                        gui.config = now;
+                    }
+                    gui.act(pressed);
+                    for is in answers {
+                        assert_eq!(is(&gui), Some(barn), "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The window's script prints the acts it finds under the pointer. They
+    /// name a server that is reached by a pairing code by its public key, and
+    /// have nothing of the code, which lets anybody in who has it.
+    #[test]
+    fn no_act_of_a_paired_server_shows_its_code() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-acts-code");
+        let (code, barn) = crate::quickconnect::testing::code_for(1);
+        let config = Config { servers: vec![entry(ATTIC, None), entry(&barn, None)], ..Default::default() };
+        let mut credentials = config::Credentials::default();
+        config::store_pairing(&mut credentials, &barn, Some(code.clone()));
+        config::save_credentials(&credentials).unwrap();
+        let mut gui = Gui::new(config, true, App::new(None, None, None));
+        gui.active = super::super::SETTINGS_NAV;
+        gui.settings_room = Some(SettingsRoom::Servers);
+        (gui.queue_open, gui.servers.cursor) = (false, 1);
+        let dumped = |gui: &mut Gui| {
+            draw(gui);
+            let screen = Rect { x: 0, y: 0, width: 100, height: 30 };
+            screen.positions().filter_map(|at| gui.ui.hit(at)).map(|act| format!("{act:?}")).collect::<Vec<_>>().join("\n")
+        };
+        for shown in ["the room", "its code", "the menu"] {
+            if shown == "its code" {
+                gui.act(Act::SrvQr(barn.clone()));
+                assert!(gui.servers.qr.as_ref().is_some_and(|qr| qr.code == code));
+            } else if shown == "the menu" {
+                gui.act(Act::QrClose);
+                gui.act(Act::SrvMenu);
+            }
+            let dumped = dumped(&mut gui);
+            assert!(!dumped.contains(&code), "{shown}");
+            assert!(shown == "its code" || dumped.contains(&barn), "{shown} names it");
+        }
     }
 
     /// Removed while it was browsed, a server was in the list again with the
@@ -4131,7 +4241,7 @@ mod tests {
         };
         switch_to(&mut gui, 0);
         answered(&mut gui, attic);
-        gui.act(Act::SrvRemove(0));
+        gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
         gui.act(Act::SrvConfirm(true));
         assert!(gui.app.connected && gui.app.session.server_id == attic, "it plays on");
         answered(&mut gui, office);
@@ -4167,7 +4277,7 @@ mod tests {
         };
         // Removed while it is being reached, it opens, and that is all.
         switch_to(&mut gui, 0);
-        gui.act(Act::SrvRemove(0));
+        gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
         gui.act(Act::SrvConfirm(true));
         assert_eq!(answered(&mut gui), (0, None));
         assert!(gui.app.connected);
@@ -4292,7 +4402,7 @@ mod tests {
         let peer_url = config::peer_identity("http://attic.local:3000", 3);
         let peer_at = |gui: &Gui| gui.config.servers.iter().position(|e| e.url == peer_url).expect("the peer");
         let at = peer_at(&gui);
-        gui.act(Act::SrvHide(at));
+        gui.act(Act::SrvHide(gui.config.servers[at].url.clone()));
         // The session save reorders the list by recency; find it again.
         let at = peer_at(&gui);
         assert!(gui.config.servers[at].peer.as_ref().unwrap().hidden);
@@ -4513,7 +4623,7 @@ mod tests {
     fn a_sign_in_waits_for_what_is_open() {
         let _en = english();
         let open_remove = |gui: &mut Gui| {
-            gui.act(Act::SrvRemove(1));
+            gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         };
         let open_code = |gui: &mut Gui| {
             gui.servers.qr = Some(Qr { code: "mstr1:c".into(), lines: Vec::new(), art: None, label: "barn".into() });
@@ -4573,7 +4683,7 @@ mod tests {
             config::save(&gui.config).unwrap();
             gui.config_ok = true;
             if removed {
-                gui.act(Act::SrvRemove(0));
+                gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
                 gui.act(Act::SrvConfirm(true));
                 assert_eq!(gui.config.servers.len(), 1);
             } else {
@@ -4686,7 +4796,7 @@ mod tests {
         gui.config_ok = true;
         gui.app.connected = false;
         gui.servers.switching = Some(ATTIC.into());
-        gui.act(Act::SrvRemove(0));
+        gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
         gui.act(Act::SrvConfirm(true));
         assert!(gui.config.servers.len() == 1 && gui.servers.switching.is_none());
         deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
@@ -5693,10 +5803,10 @@ mod tests {
         type Chooses = fn(&mut Gui, usize);
         let ways: [(&str, Chooses); 3] = [
             ("the menu", |gui, at| {
-                gui.act(Act::SrvSwitch(at));
+                gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
             }),
             ("make default", |gui, at| {
-                gui.act(Act::SrvDefault(at));
+                gui.act(Act::SrvDefault(gui.config.servers[at].url.clone()));
             }),
             ("Enter in Manage servers", |gui, at| {
                 (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
@@ -5754,7 +5864,7 @@ mod tests {
         for (what, other) in others {
             let mut gui = down_after_a_search(ATTIC, false);
             let at = other(&mut gui);
-            gui.act(Act::SrvSwitch(at));
+            gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
             assert_eq!((gui.app.searched(), gui.app.path.as_str()), (None, ""), "{what}");
             assert!(gui.app.search_hits.is_none(), "{what}");
             assert_eq!(asked_with(&gui).len(), 1, "{what}");
@@ -5846,14 +5956,14 @@ mod tests {
         let _scratch = Scratch::new("gui-chosen-twice");
         let mut gui = down_after_a_search(ATTIC, false);
         let at = saved_at(&gui, ATTIC);
-        gui.act(Act::SrvSwitch(at));
+        gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
         assert_eq!(asked_with(&gui), [(ATTIC, Some("at"))]);
         gui.pending.clear();
         for waited_for in [true, false] {
             if !waited_for {
                 (gui.servers.switching, gui.note) = (None, None);
             }
-            gui.act(Act::SrvSwitch(at));
+            gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
             assert!(gui.pending.is_empty() && gui.app.connecting, "{:?}", gui.pending);
             assert_eq!(gui.servers.switching.as_deref(), Some(ATTIC));
             assert!(gui.note.is_some());

@@ -44,7 +44,7 @@ remove the server it shipped with.
 
 **The server list** is stored in order; index 0 is the default. Federated
 peers are appended as the reconcile finds them and *displayed* grouped
-under their parent (the stored order is what actions key on). Each entry
+under their parent (an action keys on the entry's identity: clause 4). Each entry
 is one of three kinds — a **standard** server (a URL, optional
 credentials), a **Quick Connect** server (a pairing code is its identity;
 its URL is a placeholder for the live loopback tunnel), or a **federated
@@ -88,6 +88,11 @@ parent changes a peer's label only.
 4. **Order.** Stored order is display order, except that each peer sits
    directly under its parent. Index 0 is the default and wears the star;
    the Make default action is absent on that row.
+   *This surface:* a server that signs in moves to the front of the list,
+   and that can be while a row of the picker or of Manage servers is under
+   the pointer, or a question about one stands. What is pressed goes to the
+   server whose row or words were pressed, and Yes to the one that was asked
+   about, wherever they stand by then *(2026-12-22)*.
 5. **Adding — the fields.** Server URL (needed; must parse to an origin;
    stored as scheme + host + port), a **Public access** switch (stands the
    username and password down and persists them empty), an **Accept a
@@ -1259,3 +1264,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
   nobody vouches for was taken from it unasked, or its own, which the user
   had said yes to, was refused. And it had nobody's name, so what was played
   there was reported under none.
+- **2026-12-22 — What is pressed is its own server's** (clause 4). The
+  verbs of Manage servers, the rows of the picker and Discover's "Open on"
+  carried the number of a row in the list. A session that was saved between
+  the draw and the press puts its server first, and the numbers were other
+  servers' then: "edit" opened another's form, "remove" asked about another,
+  and a row of the picker opened another. Make default starred the right one
+  and switched to another, where the list had been written by a second
+  player since. They carry the server itself now, as the question before a
+  removal did already.

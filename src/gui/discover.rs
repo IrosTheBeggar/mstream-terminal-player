@@ -193,13 +193,13 @@ pub(crate) struct TileList {
 }
 
 /// One verb of the tile's list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TileVerb {
     Play,
     Queue,
     Keep,
-    /// The album as that server holds it: its saved entry, by index.
-    OpenOn(usize),
+    /// The album as that server holds it: its saved entry, by identity.
+    OpenOn(String),
 }
 
 /// The album strip's own state (clauses 46–47).
@@ -1947,25 +1947,26 @@ fn tile_verbs(gui: &Gui, album: usize) -> Vec<TileVerb> {
         verbs.push(TileVerb::Keep);
     }
     if let Some(peer) = gui.app.taste.peer_albums().get(album).map(|a| a.peer)
-        && let Some(index) = saved_peer(gui, peer)
+        && let Some(id) = saved_peer(gui, peer)
     {
-        verbs.push(TileVerb::OpenOn(index));
+        verbs.push(TileVerb::OpenOn(id));
     }
     verbs
 }
 
-/// The saved entry of a connected server of this session, where it is
+/// The identity of a connected server of this session, where it is saved and
 /// offered (not parked, not missing).
-fn saved_peer(gui: &Gui, peer: i64) -> Option<usize> {
-    gui.config.servers.iter().position(|entry| {
+fn saved_peer(gui: &Gui, peer: i64) -> Option<String> {
+    let entry = gui.config.servers.iter().find(|entry| {
         entry.peer.as_ref().is_some_and(|p| {
             p.id == peer && crate::config::same_server(&p.parent, &gui.app.session.server_id)
         }) && crate::config::selectable(entry)
-    })
+    });
+    entry.map(|entry| entry.url.clone())
 }
 
 /// A tile verb's words, and the key named after them DIM.
-fn tile_verb_words(gui: &Gui, verb: TileVerb, album: usize) -> (String, Option<&'static str>) {
+fn tile_verb_words(gui: &Gui, verb: &TileVerb, album: usize) -> (String, Option<&'static str>) {
     match verb {
         TileVerb::Play => (t!("gui.discover.tile_play").to_string(), None),
         TileVerb::Queue => (t!("gui.discover.tile_queue").to_string(), Some("a")),
@@ -1982,7 +1983,7 @@ fn tile_verb_words(gui: &Gui, verb: TileVerb, album: usize) -> (String, Option<&
 /// in — a right click on the tile, and `m` (the key's tail goes with the
 /// key hints, the kit's `tip_keyed` law).
 fn tile_more_tip(gui: &Gui, album: usize) -> String {
-    let verbs: Vec<String> = tile_verbs(gui, album).into_iter().map(|verb| tile_verb_words(gui, verb, album).0).collect();
+    let verbs: Vec<String> = tile_verbs(gui, album).iter().map(|verb| tile_verb_words(gui, verb, album).0).collect();
     t!("gui.discover.tile_more_tip", verbs = verbs.join(" · ")).to_string()
 }
 
@@ -2002,7 +2003,7 @@ fn draw_tile_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         return;
     };
     let verbs = tile_verbs(gui, album);
-    let words: Vec<(String, Option<&'static str>)> = verbs.iter().map(|v| tile_verb_words(gui, *v, album)).collect();
+    let words: Vec<(String, Option<&'static str>)> = verbs.iter().map(|v| tile_verb_words(gui, v, album)).collect();
     let widest = words.iter().map(|(w, key)| width(w) + key.map_or(0, |_| 3)).max().unwrap_or(0) as u16;
     let room = gui.discover.content;
     let w = (widest + 4).max(24).min(room.width + 1);
@@ -2036,7 +2037,7 @@ fn draw_tile_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                 put(frame, kx, row.y, key, if on { sel() } else { dim() });
             }
         }
-        gui.ui.click(row, Act::Disc(DiscAct::TileVerb(*verb)));
+        gui.ui.click(row, Act::Disc(DiscAct::TileVerb(verb.clone())));
     }
 }
 
@@ -2217,9 +2218,9 @@ fn tile_verb(gui: &mut Gui, verb: TileVerb) {
         TileVerb::Play => tile_act(gui, tile, RowVerb::Open),
         TileVerb::Queue => tile_act(gui, tile, RowVerb::Queue),
         TileVerb::Keep => super::keep::open(gui, KeepTarget::Tile(album)),
-        TileVerb::OpenOn(index) => {
+        TileVerb::OpenOn(id) => {
             let Some(album) = gui.app.taste.peer_albums().get(album).map(|a| (a.album.clone(), a.album_artist.clone())) else { return };
-            open_on(gui, index, album);
+            open_on(gui, &id, album);
         }
     }
 }
@@ -2227,7 +2228,8 @@ fn tile_verb(gui: &mut Gui, verb: TileVerb) {
 /// "Open on {server}" (clause 103): the album as that server holds it —
 /// the session moves to the saved connected server, the Albums room opens,
 /// and the album opens there once that server answers.
-fn open_on(gui: &mut Gui, index: usize, (album, credit): (String, Option<String>)) {
+fn open_on(gui: &mut Gui, id: &str, (album, credit): (String, Option<String>)) {
+    let Some(index) = super::servers::place_of(gui, id) else { return };
     // The tile's credit, where it knew one: the album page's opener
     // (keep-a-copy spec §4.1.3, step 1).
     let album_artist = credit.map(crate::api::types::AlbumCredit::Known).unwrap_or_default();
@@ -2293,7 +2295,7 @@ fn tile_list_key(gui: &mut Gui, key: KeyEvent, list: TileList) {
         KeyCode::Down => set(gui, list.cursor.map_or(0, |c| (c + 1).min(last))),
         KeyCode::Up => set(gui, list.cursor.map_or(last, |c| c.saturating_sub(1))),
         KeyCode::Enter => {
-            if let Some(verb) = list.cursor.and_then(|c| verbs.get(c).copied()) {
+            if let Some(verb) = list.cursor.and_then(|c| verbs.get(c).cloned()) {
                 tile_verb(gui, verb);
             }
         }
