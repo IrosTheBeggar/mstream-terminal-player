@@ -25,6 +25,10 @@ run.sh):
   Continue pressed before the answer. Both folders are there at the end,
   the server's still `media` and the new one under a name of its own. (C
   once ended with the new one alone, as `media`, on a busy runner.)
+- **C3** — the same reopen against a server whose list of folders fails
+  the first time it is asked for (`FAKE_FAIL_DIRS=1`): Continue asks once
+  more before it sends, and both folders are there at the end, each under
+  its own name.
 - **D** — public mode (Ctrl+S → Go public anyway) still renders the
   Quick Connect code on Done.
 - **E** — click-to-rename via injected SGR mouse reports.

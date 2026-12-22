@@ -24,7 +24,7 @@ BIN="${BIN:-target/debug/mstream-player}"
 
 # The scenarios, by name (each is a function below); a name asked for
 # that is none of them stops the run before anything is built.
-ALL="A B C C2 D E F G H T K K2 W M KM P P2 R R2 I J"
+ALL="A B C C2 C3 D E F G H T K K2 W M KM P P2 R R2 I J"
 for s in "$@"; do
   case " $ALL " in *" $s "*) ;; *) echo "no scenario $s (the battery has $ALL)"; exit 2 ;; esac
 done
@@ -210,6 +210,29 @@ from os.path import normpath
 s=json.load(urllib.request.urlopen('http://127.0.0.1:$PORT/_state'))
 got={name: normpath(root) for name,root in s['directories'].items()}
 assert got=={'media': normpath('$WORK/music'), 'late': normpath('$WORK/late')}, f'directories: {got}'
+assert s['users'], 'no user after reopen'
+"
+}
+
+# ── Scenario C3: the reopen, the server's list failing once ─────────────
+# The server answers, and its list of folders does not come. The walk adds
+# its folder, alone in the list and so named `media`, the name of the one
+# on the server, and presses Continue, which asks for the list again before
+# it sends: both are there at the end, each under its own.
+scenario_C3() {
+FAKE_FAIL_DIRS=1 start_fake C3 || return
+mkdir -p "$WORK/unread"
+curl -s -m 5 -o /dev/null -X PUT -H 'Content-Type: application/json' \
+  -d "{\"directory\":\"$WORK/music\",\"vpath\":\"media\"}" "http://127.0.0.1:$PORT/api/v1/admin/directory"
+ARGS=(setup --server "http://127.0.0.1:$PORT")
+leg reopen-unread drive-en.exp "$WORK/h3u" "$WORK/reopen-unread.out" env WIZMUSIC="$WORK/unread"
+assert "a folder added with the server's list unread kept both, under two names" "
+import json,urllib.request
+from os.path import normpath
+s=json.load(urllib.request.urlopen('http://127.0.0.1:$PORT/_state'))
+got={name: normpath(root) for name,root in s['directories'].items()}
+assert got=={'media': normpath('$WORK/music'), 'unread': normpath('$WORK/unread')}, f'directories: {got}'
+assert s['directory_gets']==2, f'the list was asked for {s[\"directory_gets\"]} times'
 assert s['users'], 'no user after reopen'
 "
 }
@@ -728,8 +751,9 @@ assert out.returncode == 2 and 'volume' in out.stderr, (out.returncode, out.stdo
 # 2026-11-11, when it joined the battery). P2 about 60 s and P 45 joined
 # 2026-11-16 (macOS, the whole battery side by side): they lead. R about
 # 43 s and R2 14 joined 2026-11-20 (macOS, the two side by side). C2, B's
-# walk and a four-second wait less the two it uses, joined 2026-12-16.
-LONGEST_FIRST="P2 P R A KM W K K2 F C M H C2 R2 B E D I G T J"
+# walk and a four-second wait less the two it uses, joined 2026-12-16. C3,
+# B's walk and no more, joined 2026-12-22 (not measured).
+LONGEST_FIRST="P2 P R A KM W K K2 F C M H C2 C3 R2 B E D I G T J"
 JOBS="${E2E_JOBS:-8}"
 [ "$JOBS" -ge 1 ] 2>/dev/null || JOBS=1
 

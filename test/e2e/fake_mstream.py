@@ -19,6 +19,9 @@ server, and no audio files:
   - FAKE_SLOW_DIRS=<seconds>: GET /admin/directories answers that much
     later, as a busy server's does: the wizard's first screen is up, and
     can be used, before it knows the folders the server has.
+  - FAKE_FAIL_DIRS=<count>: the first so many GET /admin/directories
+    answer 500, on a server that is otherwise well. /_state counts the
+    asks (`directory_gets`).
   - FAKE_TASTE=1: the GUI's Discover room's server half — the ping
     advertises `discovery` + `discoveryTaste`, POST /discovery/taste
     answers one fixed history-seeded answer (two seeds, two songs). The
@@ -179,6 +182,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 PORT = int(sys.argv[1])
 LOOP = os.environ.get("FAKE_LOOP", "") not in ("", "0")
 SLOW_DIRS = float(os.environ.get("FAKE_SLOW_DIRS", "") or 0)
+FAIL_DIRS = int(os.environ.get("FAKE_FAIL_DIRS", "") or 0)
 # FAKE_AUTH=1: the real wall's shape for the admin hub's sign-in leg — once
 # a user exists, /ping and /admin/* want the issued token (401 otherwise),
 # and /auth/login only knows the users PUT there. Off by default: the
@@ -268,7 +272,7 @@ STATUS_STEPS = [
 ]
 
 calls = {"n": 0, "s": 0}
-state = {"directories": {}, "users": [], "taste_asks": 0, "taste_body": None, "prefs_calls": 0, "art_gets": 0,
+state = {"directories": {}, "directory_gets": 0, "users": [], "taste_asks": 0, "taste_body": None, "prefs_calls": 0, "art_gets": 0,
          "peer_asks": 0, "peer_art_gets": 0, "peer_art_paths": [],
          "jobs": [], "job_starts": [], "job_answers": [], "lookup_sizes": [], "cancels": 0, "clears": 0, "resolves": 0,
          "saved_destination": None, "destination_gets": 0, "destination_puts": [], "folder_lists": [],
@@ -1599,6 +1603,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._status(404, {"error": "Not Found"})
         if self.path == "/api/v1/admin/directories":
             time.sleep(SLOW_DIRS)
+            state["directory_gets"] += 1
+            if state["directory_gets"] <= FAIL_DIRS:
+                return self._status(500, {"error": "the folders could not be read"})
             return self._json(
                 {name: {"root": root} for name, root in state["directories"].items()}
             )
