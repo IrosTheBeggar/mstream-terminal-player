@@ -109,8 +109,10 @@ pointer needs to drive the view: the transport under the cover.
    **↑ ↓ PageUp PageDown** walk the tab in front — the queue's rows,
    Discover's neighbours, the Auto-DJ rows, the lyrics — **Enter** plays
    the queue row or neighbour in hand, **← →** adjust an Auto-DJ row, **`a`**
-   queues a neighbour, **`d`** removes the queue row, **`i`** goes to the
-   playing row (the Queue tab), **`v`** and **`.`** are the visualizer's
+   queues the neighbour in hand, and nothing on another tab or while
+   Similar still looks *(2026-12-22; before, the song the Library's cursor
+   was left on, out of sight)*, **`d`** removes the queue row, **`i`** goes
+   to the playing row (the Queue tab), **`v`** and **`.`** are the visualizer's
    mode and dots. **Space, `p`, `n`, `s`, `r`, `A`, `-`, `+`** are the
    transport as everywhere in the GUI; **`m`** the sheet; **`D`** the
    Auto DJ room; **`0`, Esc** back to the Library. With a pick armed Esc
@@ -304,3 +306,8 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   go past it now, as play does. A tab closes it first, for the field belongs
   to the tab being left, and would have kept every key with nothing of it
   to be seen.
+- **2026-12-22, last — `a` queues nothing unseen** (clause 8). Pressed on
+  any tab but Similar, or there before its rows had come, it reached past
+  the screen to the room beneath and queued the song the cursor had been
+  left on there. No key acts on a row that is not on the screen, so it
+  does nothing now where there is no neighbour to queue.

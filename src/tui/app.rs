@@ -3756,30 +3756,12 @@ impl App {
     }
 
     fn add_selected_to_queue(&mut self) -> Vec<Effect> {
-        // The full-screen Discover panel has a highlighted row of its own,
-        // and `a` means there what it means everywhere else. Without this it
-        // would reach past the panel to whatever the hidden browser had
-        // under its cursor.
-        if let Some(track) = self.now_discover_selected() {
-            let label = track.display_name();
-            let was_empty = self.queue.items.is_empty();
-            let queued = self.queued(track);
-            self.queue.push(queued);
-            self.info(format!("queued {label}"));
-            if was_empty && self.status.is_idle() {
-                return self.play_index(0);
-            }
-            return Vec::new();
-        }
-        if self.focus != Focus::Browser {
-            return Vec::new();
-        }
-        let Some(Entry::Track { track, .. }) = self.pane().selected().cloned() else {
+        let Some(track) = self.selected_playable() else {
             return Vec::new();
         };
         let label = track.display_name();
         let was_empty = self.queue.items.is_empty();
-        let queued = self.queued(*track);
+        let queued = self.queued(track);
         self.queue.push(queued);
         self.info(format!("queued {label}"));
 
@@ -3839,11 +3821,14 @@ impl App {
         Vec::new()
     }
 
-    /// The track the queue verbs act on: the full-screen Discover panel's
-    /// row when that is in front, else the browser's highlighted track.
+    /// The track the queue verbs act on: the browser's highlighted track, or
+    /// in the full-screen view the Discover panel's. None on another of its
+    /// tabs, or while the panel has no rows yet: the browser is out of sight
+    /// there, and a verb must not reach past the view to whatever its
+    /// cursor was left on.
     fn selected_playable(&self) -> Option<Track> {
-        if let Some(track) = self.now_discover_selected() {
-            return Some(track);
+        if self.fullscreen {
+            return self.now_discover_selected();
         }
         if self.focus != Focus::Browser {
             return None;

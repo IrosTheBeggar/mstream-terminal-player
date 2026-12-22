@@ -840,6 +840,41 @@ fn adding_to_an_empty_idle_queue_starts_playback() {
     assert!(effects.is_empty());
 }
 
+/// The queue verbs act on a row the full-screen view shows, and on nothing
+/// where it shows none: on any tab but Similar, and on Similar while it
+/// looks. They reached past the view to the browser, so `a` over the lyrics
+/// queued whatever song Files' cursor had been left on. Similar's own row
+/// is queued still, and the browser's once the view is down.
+#[test]
+fn a_verb_in_the_full_screen_view_queues_no_song_out_of_sight() {
+    let mut app = connected_app();
+    browsing(&mut app, &["hidden"], 0);
+    let mut playing = track("playing");
+    playing.metadata.has_lyrics = true;
+    app.replace_queue(vec![playing]);
+    app.play_index(0);
+    app.fullscreen = true;
+    for tab in NOW_TABS {
+        app.now_tab = tab;
+        assert_eq!(app.now_tab(), tab, "this song and this server have the tab");
+        // `a` twice: the first press on Similar is what sends it looking.
+        for verb in [Action::AddToQueue, Action::AddToQueue, Action::AddNext, Action::PlayNow] {
+            app.handle_action(verb.clone());
+            let queued: Vec<&str> = app.queue.items.iter().map(|row| row.filepath.as_str()).collect();
+            assert_eq!(queued, ["playing"], "{verb:?} on {tab:?}");
+        }
+    }
+
+    app.now_tab = NowTab::Discover;
+    assert!(app.now_discover.as_ref().is_some_and(|shown| shown.pending), "it was still looking");
+    app.apply_event(Event::Discover { tracks: vec![near("near", 0.9)], note: None, seed: "playing".into() });
+    app.handle_action(Action::AddToQueue);
+    assert_eq!(app.queue.items.last().unwrap().filepath, "near", "the row in hand");
+    app.fullscreen = false;
+    app.handle_action(Action::AddToQueue);
+    assert_eq!(app.queue.items.last().unwrap().filepath, "hidden", "in sight again");
+}
+
 #[test]
 fn a_failed_browse_takes_its_column_back_with_it() {
     let mut app = connected_app();
