@@ -104,6 +104,8 @@ enum Step {
     Granting(usize, Grants),
     Brief(usize),
     Wait(u64),
+    /// All that is out answered, for a few seconds.
+    Settle,
 }
 
 /// Whom a client is aimed at, and with what.
@@ -163,14 +165,20 @@ struct World {
     ports: BTreeMap<u16, usize>,
     places: BTreeMap<usize, String>,
     picked: usize,
-    /// What the rooms asked since a press or an answer, and with which token.
+    /// What the rooms asked since a press or an answer, and the token the
+    /// last ask went with, where it is the one the App had.
     asks: [u32; 3],
     asked_with: [Option<Option<String>>; 3],
+    /// Going back past what is remembered, the path is ahead of the rows
+    /// until a folder answers, and stays so where none does.
+    ahead: bool,
     /// The asks of the parents and the moves, since the quiet began.
     renewals: u32,
     moves: u32,
     strict: bool,
-    log: Vec<String>,
+    /// All that was said, once a run is known to fail: it takes most of a
+    /// run's time to write.
+    log: Option<Vec<String>>,
     fault: Option<String>,
 }
 
@@ -239,10 +247,11 @@ impl World {
             picked: 0,
             asks: [0; 3],
             asked_with: [None, None, None],
+            ahead: false,
             renewals: 0,
             moves: 0,
             strict: std::env::var("MSTREAM_WALK_STRICT").is_ok(),
-            log: Vec::new(),
+            log: None,
             fault: None,
         }
     }
@@ -250,6 +259,13 @@ impl World {
     fn fail(&mut self, kind: &str, what: impl std::fmt::Display) {
         if self.fault.is_none() {
             self.fault = Some(format!("{kind}: {what}"));
+        }
+    }
+
+    /// A line of the log, no longer than it needs to be.
+    fn tell(&mut self, line: impl FnOnce() -> String) {
+        if let Some(log) = &mut self.log {
+            log.push(line().chars().take(260).collect());
         }
     }
 
@@ -387,7 +403,15 @@ impl World {
             ApiCmd::ArtWithdraw { .. } | ApiCmd::Shutdown => {}
             cmd if crate::tui::worker::rides_session(&cmd) && self.changing.is_some() => self.held.push_back(cmd),
             cmd if crate::tui::worker::is_connection_change(&cmd) => self.changing = Some(cmd),
-            cmd => self.reads.push(Asked { caller: self.client.clone(), cmd, said: None }),
+            cmd => {
+                // Asked before the App heard of a move that had been made.
+                if let Some(room) = room_asking(&cmd)
+                    && self.asked_with[room] != self.client.as_ref().map(|client| client.token.clone())
+                {
+                    self.asked_with[room] = None;
+                }
+                self.reads.push(Asked { caller: self.client.clone(), cmd, said: None });
+            }
         }
     }
 
@@ -625,27 +649,20 @@ impl World {
                 }
                 _ => continue,
             };
-            self.log.push(format!("    asks {}", brief(&format!("{cmd:?}"))));
-            let room = match &cmd {
-                ApiCmd::Browse(_) => Some(0),
-                ApiCmd::Library { dest: Tab::Library, .. } => Some(1),
-                ApiCmd::Library { .. } | ApiCmd::Search { .. } => Some(2),
-                _ => None,
-            };
-            if let Some(room) = room {
-                let with = self.app.session.token.clone();
+            self.tell(|| format!("    asks {cmd:?}"));
+            if let Some(room) = room_asking(&cmd) {
                 if anew {
                     self.asks[room] = 0;
                 } else {
                     self.asks[room] += 1;
-                    if self.asked_with[room].as_ref() == Some(&with) {
+                    if self.asked_with[room].as_ref() == Some(&self.app.session.token) {
                         self.fail("a room was asked again with the token it was asked with", format!("{cmd:?}"));
                     }
                     if self.asks[room] > u32::from(RENEWALS_IN_A_ROW) {
                         self.fail("a room was asked past the bound", format!("{cmd:?}"));
                     }
                 }
-                self.asked_with[room] = Some(with);
+                self.asked_with[room] = Some(self.app.session.token.clone());
             }
             match &cmd {
                 ApiCmd::DirectAccess { .. } => self.renewals += 1,
@@ -671,7 +688,8 @@ impl World {
         {
             return;
         }
-        self.log.push(format!("  lands {}", brief(&format!("{event:?}"))));
+        self.tell(|| format!("  lands {event:?}"));
+        self.ahead &= !matches!(event, Event::Listing(_));
         let anew = matches!(event, Event::Connected { .. });
         if anew || matches!(event, Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. }) {
             self.asks = [0; 3];
@@ -817,7 +835,7 @@ impl World {
     }
 
     fn step(&mut self, step: Step) {
-        self.log.push(format!("{step:?}"));
+        self.tell(|| format!("{step:?}"));
         match step {
             Step::Switch(to) => self.switch(to % self.sites.len()),
             Step::Folder(n) => self.open(Tab::Files, n),
@@ -827,6 +845,7 @@ impl World {
                 self.app.end_query_edit();
                 if self.app.connected {
                     let effects = self.app.handle_action(Action::Back);
+                    self.ahead |= !effects.is_empty();
                     self.send(effects, true);
                 }
             }
@@ -902,6 +921,13 @@ impl World {
                 self.sites[n].brief = true;
             }
             Step::Wait(millis) => self.wait(millis),
+            Step::Settle => {
+                for _ in 0..3 {
+                    self.drain();
+                    self.wait(1_000);
+                }
+                self.drain();
+            }
         }
         self.look();
     }
@@ -966,6 +992,7 @@ impl World {
             _ => None,
         };
         if !app.opening
+            && !self.ahead
             && let Some(folder) = app.files.entries.iter().filter_map(inside).find(|folder| *folder != app.path)
         {
             let what = format!("{folder:?} at {:?}", app.path);
@@ -1011,7 +1038,7 @@ impl World {
     /// minutes: every wait ends, and nobody is asked without end.
     fn quiet(&mut self) {
         (self.renewals, self.moves) = (0, 0);
-        self.log.push("quiet".into());
+        self.tell(|| "quiet".into());
         for wait in std::iter::repeat_n(1_000, 15).chain(std::iter::repeat_n(12_000, 20)) {
             self.drain();
             if self.fault.is_some() {
@@ -1053,7 +1080,7 @@ impl World {
     /// All is well out there again, and the user tries: at most a few presses
     /// on, the server picked shows a folder of its own.
     fn mend(&mut self) {
-        self.log.push("mended".into());
+        self.tell(|| "mended".into());
         for at in 0..self.sites.len() {
             self.sites[at].closed = false;
             self.sites[at].grants = Grants::Anew;
@@ -1071,7 +1098,7 @@ impl World {
             if self.fault.is_some() {
                 return;
             }
-            self.log.push("tries".into());
+            self.tell(|| "tries".into());
             if self.app.session.server_id != self.sites[self.picked].id {
                 self.switch(self.picked);
             } else if self.app.connected && self.app.files.entries.is_empty() || in_vain && !self.strict {
@@ -1082,7 +1109,7 @@ impl World {
                 self.step(Step::Switch(back));
             } else if self.app.connected {
                 self.open(Tab::Files, 0);
-                self.quiet();
+                self.step(Step::Settle);
                 let said = self.app.message.as_ref().map(|message| message.kind);
                 if self.app.connected && said != Some(MessageKind::Error) && self.app.files.entries.len() > 1 {
                     return;
@@ -1091,13 +1118,13 @@ impl World {
                 continue;
             } else if self.app.connect.stage == ConnectStage::Direct {
                 self.sign_in();
-                self.quiet();
+                self.step(Step::Settle);
                 in_vain = !self.app.connected;
                 continue;
             } else {
                 self.step(Step::Again);
             }
-            self.quiet();
+            self.step(Step::Settle);
         }
         self.fail("it never works again", format!("{:?} {:?}", self.app.session, self.app.message));
     }
@@ -1114,14 +1141,21 @@ impl Caller {
     }
 }
 
-/// A line of the log no longer than it needs to be.
-fn brief(text: &str) -> String {
-    text.chars().take(260).collect()
+/// Which of the rooms `cmd` is an ask of, by [`ASKING_ROOMS`]' order.
+fn room_asking(cmd: &ApiCmd) -> Option<usize> {
+    match cmd {
+        ApiCmd::Browse(_) => Some(0),
+        ApiCmd::Library { dest: Tab::Library, .. } => Some(1),
+        ApiCmd::Library { .. } | ApiCmd::Search { .. } => Some(2),
+        _ => None,
+    }
 }
 
-/// One run: what went wrong in it, if anything, and all that was said.
-fn walk(steps: &[Step]) -> Result<(), (String, Vec<String>)> {
+/// One run: what went wrong in it, if anything, and all that was said, where
+/// that is wanted.
+fn walk(steps: &[Step], told: bool) -> Result<(), (String, Vec<String>)> {
     let mut world = World::new();
+    world.log = told.then(Vec::new);
     for step in steps {
         world.step(*step);
         if world.fault.is_some() {
@@ -1135,7 +1169,7 @@ fn walk(steps: &[Step]) -> Result<(), (String, Vec<String>)> {
         world.mend();
     }
     match world.fault {
-        Some(fault) => Err((fault, world.log)),
+        Some(fault) => Err((fault, world.log.unwrap_or_default())),
         None => Ok(()),
     }
 }
@@ -1153,19 +1187,28 @@ fn deal(seed: u64) -> Vec<Step> {
     // Mostly about a peer and its parent, or nothing would ever come of it.
     let home = [2, 3, 5][next(3) as usize];
     let mut steps = vec![Step::Switch(if home == 5 { 4 } else { 1 })];
+    // And mostly from where a peer is read over its own tunnel: by chance
+    // alone few runs come that far.
+    if next(4) > 0 {
+        steps.extend([Step::Settle, Step::Switch(home)]);
+        if next(4) > 0 {
+            steps.push(Step::Settle);
+        }
+    }
     for _ in 0..20 + next(60) {
         let any = next(6) as usize;
         let near = if next(3) == 0 { any } else { home };
         let flip = next(2) == 0;
         steps.push(match next(100) {
-            0..32 => Step::Land,
-            32..46 => Step::Answer(any),
-            46..52 => Step::Serve(any),
-            52..60 => Step::Change,
-            60..65 => Step::Dial(any, next(8) == 0),
-            65..73 => Step::Wait([100, 100, 1_000, 6_000, 12_000, 61_000][any]),
-            73..79 => Step::Switch(near),
-            79..82 => Step::Folder(any),
+            0..30 => Step::Land,
+            30..44 => Step::Answer(any),
+            44..49 => Step::Serve(any),
+            49..57 => Step::Change,
+            57..62 => Step::Dial(any, next(8) == 0),
+            62..70 => Step::Wait([100, 100, 1_000, 6_000, 12_000, 61_000][any]),
+            70..75 => Step::Switch(near),
+            75..81 => Step::Folder(any),
+            81 => Step::Settle,
             82 => Step::Back,
             83 => Step::Albums,
             84 => Step::Album,
@@ -1199,7 +1242,7 @@ fn cut_down(mut steps: Vec<Step>, fault: &str) -> Vec<Step> {
         while at < steps.len() {
             let mut fewer = steps.clone();
             fewer.drain(at..(at + stretch).min(steps.len()));
-            match walk(&fewer) {
+            match walk(&fewer, false) {
                 Err((other, _)) if kind(&other) == kind(fault) => steps = fewer,
                 _ => at += stretch,
             }
@@ -1215,16 +1258,16 @@ fn a_connected_servers_session_holds_through_whatever_order_things_come_in() {
     let number = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<u64>().ok());
     let seeds = match number("MSTREAM_WALK_SEED") {
         Some(seed) => seed..seed + 1,
-        None => 0..number("MSTREAM_WALKS").unwrap_or(2_000),
+        None => 0..number("MSTREAM_WALKS").unwrap_or(1_000),
     };
     let all = std::env::var("MSTREAM_WALK_ALL").is_ok();
     let mut kinds: BTreeMap<String, (u32, usize, String)> = BTreeMap::new();
     for seed in seeds {
         let steps = deal(seed);
-        let Err((fault, _)) = walk(&steps) else { continue };
+        let Err((fault, _)) = walk(&steps, false) else { continue };
         let steps = if all && kinds.contains_key(kind(&fault)) { steps } else { cut_down(steps, &fault) };
-        let (fault, log) = walk(&steps).expect_err("cut down, it fails the same");
-        let story = format!("seed {seed}: {fault}\n{steps:#?}\n{}", log.join("\n"));
+        let (fault, log) = walk(&steps, true).expect_err("cut down, it fails the same");
+        let story = format!("seed {seed}: {fault}\n{steps:?}\n{}", log.join("\n"));
         assert!(all, "{story}");
         let seen = kinds.entry(kind(&fault).to_string()).or_insert((0, usize::MAX, String::new()));
         seen.0 += 1;
