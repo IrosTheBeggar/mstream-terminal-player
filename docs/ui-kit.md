@@ -1097,8 +1097,9 @@ target (`╭───┴───╮`), `┬` on the bottom border when it float
 tracking the target center even when the box is pulled sideways.
 Hides the instant the pointer leaves and on any keypress, and with the
 next frame where the page turns and its target goes from under a pointer
-at rest *(2026-12-22: a terminal draws only what has changed, and kept
-either tooltip up for as much as a second)*. A modal
+at rest; where another target slides into that very place, the next frame
+says its words *(2026-12-22: a terminal draws only what has changed, and
+kept each of these tooltips up for as much as a second)*. A modal
 drops the base screen's tips with the rest of its rects — but the
 modal's own controls may carry tips (the close control's "Close — Esc"). Tip targets are a per-frame rect registry parallel to the click
 registry — a tip rect need not be clickable (the disabled-button

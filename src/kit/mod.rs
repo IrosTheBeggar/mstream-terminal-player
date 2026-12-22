@@ -288,7 +288,8 @@ pub struct Surface<A> {
     /// The tip target the pointer is resting on, and since when.
     dwell: Option<(Rect, String, Instant)>,
     /// The frame last drawn showed a ripe tooltip of a target it no longer
-    /// has ([`Surface::dwell_tick`]): the next one takes it down.
+    /// has, or of one whose words are others now ([`Surface::dwell_tick`]):
+    /// the next one takes it down, or says the new ones.
     tip_gone: bool,
     bars: Vec<BarReg<A>>,
     /// An active thumb drag: index into this frame's `bars`.
@@ -956,7 +957,7 @@ impl<A: Clone> Surface<A> {
     /// moment the pointer leaves. Call once per event-loop pass, after
     /// the frame was drawn.
     pub fn dwell_tick(&mut self) {
-        let shown = self.ripe_tooltip().map(|(rect, _)| rect);
+        let shown = self.ripe_tooltip().map(|(rect, text)| (rect, text.to_string()));
         let tip = self
             .pointer
             .and_then(|p| self.tips.iter().find(|(rect, _)| rect.contains(p)).cloned());
@@ -967,7 +968,9 @@ impl<A: Clone> Surface<A> {
             (Some((rect, text)), _) => Some((rect, text, Instant::now())),
             (None, _) => None,
         };
-        self.tip_gone = shown.is_some_and(|was| self.dwell.as_ref().is_none_or(|(rect, _, _)| *rect != was));
+        self.tip_gone = shown.is_some_and(|(was, said)| {
+            self.dwell.as_ref().is_none_or(|(rect, text, _)| *rect != was || *text != said)
+        });
     }
 
     /// The tooltip to draw this frame, if the dwell has matured and the
@@ -2678,6 +2681,24 @@ mod tests {
         s.begin_frame();
         s.dwell_tick();
         assert!(!s.stale(), "once");
+        // Rows that slide under it: another's where the last one was, and
+        // that frame said the last one's words.
+        let mut s = ripe();
+        s.begin_frame();
+        s.tip(tip, "another");
+        s.dwell_tick();
+        assert!(s.stale(), "the next says the new one's");
+        s.begin_frame();
+        s.tip(tip, "another");
+        assert_eq!(s.ripe_tooltip(), Some((tip, "another")));
+        s.dwell_tick();
+        assert!(!s.stale(), "once");
+        // Or one of another size, whose dwell starts over.
+        let mut s = ripe();
+        s.begin_frame();
+        s.tip(Rect { width: 6, ..tip }, "a longer one");
+        s.dwell_tick();
+        assert!(s.stale() && s.ripe_tooltip().is_none());
     }
 
     #[test]
