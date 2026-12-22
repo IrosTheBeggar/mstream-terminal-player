@@ -586,6 +586,7 @@ mod tests {
 
     use super::*;
     use crate::api::Client;
+    use crate::kit::warned;
     use crate::setup::tests::{LOCALE_LOCK, in_own_process};
     use crate::setup::{Op, handle_key};
 
@@ -825,7 +826,7 @@ mod tests {
         let unreachable = "could not reach the server: could not reach server: error sending request";
         wizard.note = Some((unreachable.into(), true));
         let (out, _) = probe.settle(&mut wizard);
-        assert_eq!(color_of(&out, unreachable), Some(pal.gold), "an error in gold");
+        assert_eq!(color_of(&out, &warned(unreachable)), Some(pal.gold), "an error in gold, behind its mark");
         wizard.note = Some(("that folder is already in the list".into(), false));
         let (out, _) = probe.settle(&mut wizard);
         assert_eq!(color_of(&out, "that folder is already in the list"), Some(pal.dim), "anything else dim");
@@ -850,10 +851,11 @@ mod tests {
         let probe = Probe::new(vec2(100.0 * 8.0, 30.0 * 16.0));
         let unread = t!("note.list_unread", button = t!("folders.continue_disabled"));
         for note in [t!("note.committed_renamed", name = "music"), unread] {
-            let note = note.to_string();
-            assert!(crate::kit::width(&note) <= 100 - 4, "{code}: {} cells: {note}", crate::kit::width(&note));
             let mut wizard = wizard();
-            wizard.note = Some((note.clone(), true));
+            wizard.note = Some((note.to_string(), true));
+            // As it is drawn, its mark in the line.
+            let note = warned(&note);
+            assert!(crate::kit::width(&note) <= 100 - 4, "{code}: {} cells: {note}", crate::kit::width(&note));
             let (out, _) = probe.settle(&mut wizard);
             let line = out.shapes.iter().find_map(|clipped| match &clipped.shape {
                 Shape::Text(text) if text.galley.text() == note => Some(text.galley.clone()),

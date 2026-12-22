@@ -13,7 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 
-use super::super::{Screen, draw_bottom, draw_header_as, frame_ground, host_of};
+use super::super::{Screen, draw_foot, draw_header_as, frame_ground, host_of};
 use super::*;
 use crate::kit::theme::th;
 use crate::kit::{self, Surface, bold, dim};
@@ -162,18 +162,7 @@ fn draw_page(frame: &mut Frame, page: &mut Page, area: Rect) {
         _ => None,
     };
     let note = page.note.clone().or(row_note);
-    if page.hosted {
-        let line = Rect { x: area.x + 2, y: area.bottom().saturating_sub(1), width: area.width.saturating_sub(4), height: 1 };
-        if let Some((text, is_err)) = &note {
-            let style = if *is_err { Style::default().fg(th().gold) } else { dim() };
-            frame.render_widget(Paragraph::new(Span::styled(text.clone(), style)), line);
-        }
-        if let Some(busy) = &page.busy {
-            frame.render_widget(Paragraph::new(Span::styled(busy.clone(), crate::kit::accent())), line);
-        }
-    } else {
-        draw_bottom(frame, area, note.as_ref(), page.busy.as_deref(), &footer_hint(page));
-    }
+    draw_foot(frame, area, note.as_ref(), page.busy.as_deref(), &footer_hint(page), page.hosted);
 
     if modal_open {
         page.cells.ui.pointer = live_pointer;
@@ -1072,6 +1061,7 @@ mod tests {
 
     use super::super::tests::*;
     use super::*;
+    use crate::admin::hosting;
     use crate::api::types::OriginSlice;
 
     #[test]
@@ -1095,6 +1085,28 @@ mod tests {
         assert!(row(28).contains(" · "), "the cursor row's words take the area's last row: {}", row(28));
         assert!(row(29).trim().is_empty(), "no tips row of its own: {}", row(29));
         assert!(!footer_hint(&p).is_empty(), "the host asks for the hint instead");
+    }
+
+    /// The page's note is the rooms' foot in both places: its error leads,
+    /// and what the page is busy with leaves no tail of a longer note
+    /// standing after it, which the hosted page's own copy of the line did.
+    #[test]
+    fn the_note_leads_an_error_and_gives_way_whole_to_a_busy_line() {
+        let _en = english();
+        for hosted in [false, true] {
+            let mut p = if hosted { ready().hosted() } else { ready() };
+            p.note = Some(("could not load your listening: connection refused".into(), true));
+            let mut said = |busy: Option<&str>| {
+                p.busy = busy.map(str::to_string);
+                let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                terminal.draw(|frame| if hosted { render_hosted(frame, &mut p, frame.area()) } else { render(frame, &mut p) }).unwrap();
+                let buf = terminal.backend().buffer().clone();
+                (hosting::row(&buf, if hosted { 29 } else { 28 }).trim().to_string(), hosting::gold(&buf))
+            };
+            let led = "! could not load your listening: connection refused".to_string();
+            assert_eq!(said(None), (led.clone(), vec![led]), "hosted: {hosted}");
+            assert_eq!(said(Some("loading older plays…")), ("loading older plays…".to_string(), Vec::new()), "hosted: {hosted}");
+        }
     }
 
     #[test]
@@ -1843,7 +1855,7 @@ mod tests {
         p.queued = None;
         let live = p.seq;
         p.apply(Done::Loaded { seq: live, result: Err(ApiError::Forbidden("Forbidden".into())) });
-        assert_eq!(note(&p), "this session has no account behind it — the log is per account; sign in with `mstream-player login`");
+        assert_eq!(note(&p), "this session has no account — the log is per account; sign in with `mstream-player login`");
         let mut p = page();
         p.reload(true);
         p.queued = None;

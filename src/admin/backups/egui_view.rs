@@ -943,7 +943,7 @@ mod tests {
         // An error note in gold, on the foot.
         room.note = Some((t!("bak.run_disabled").to_string(), true));
         let (out, _) = pass(&ctx, &mut room, LARGE);
-        assert_drew(&out, &["this destination is off — s turns it on"]);
+        assert_drew(&out, &["! this destination is off — s turns it on"]);
 
         // A run in flight: its state, its meter's words, its row.
         let active = ActiveBackup {
@@ -1092,7 +1092,7 @@ mod tests {
         let _ = click_id(&ctx, &mut room, LARGE, id.with("foot").with(0));
         assert_eq!(form(&room).error.as_deref(), Some("the hour is 0 to 23"));
         let (out, _) = pass(&ctx, &mut room, LARGE);
-        assert_drew(&out, &["the hour is 0 to 23"]);
+        assert_drew(&out, &["! the hour is 0 to 23"]);
 
         // The close: Act::FormCancel.
         let shown = click_id(&ctx, &mut room, LARGE, id.with("close"));

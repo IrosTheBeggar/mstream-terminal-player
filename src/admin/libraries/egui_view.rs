@@ -419,7 +419,7 @@ mod tests {
         let (out, _) = settle(&ctx, &mut room);
         let words = drawn(&out);
         assert!(has(&words, "(nothing added yet)") && has(&words, "NAME"), "{words:?}");
-        assert_eq!(color_of(&out, "could not load libraries: could not reach server"), Some(pal.gold), "{words:?}");
+        assert_eq!(color_of(&out, "! could not load libraries: could not reach server"), Some(pal.gold), "{words:?}");
     }
 
     #[test]

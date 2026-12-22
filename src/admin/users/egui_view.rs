@@ -741,7 +741,7 @@ mod tests {
         let Modal::Password(d) = &r.modal else { panic!("the password modal") };
         assert_eq!((d.error.as_deref(), d.focus), (Some("a password is needed"), 0), "refused as on Enter");
         let words = drawn(&pass(&ctx, &mut r, LARGE).out);
-        assert!(words.iter().any(|w| w == "a password is needed"), "{words:?}");
+        assert!(words.iter().any(|w| w == "! a password is needed"), "behind its mark, as in the cells: {words:?}");
         type_text(&mut r, "pw");
         press(&mut r, KeyCode::Tab);
         type_text(&mut r, "pw");

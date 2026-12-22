@@ -1201,7 +1201,10 @@ fn draw_client(frame: &mut Frame, room: &mut Room, body: Rect) {
     if room.note.is_none() && room.busy.is_none() {
         let text = match (&room.status, room.status_at) {
             (Some(s), Some(at)) if s.connected => Some((ago_words("reachable", at.elapsed().as_secs() as i64), dim())),
-            (Some(s), _) => Some((t!("tor.note_unreachable", reason = printable(s.reason.as_deref().unwrap_or(""), 200)).to_string(), Style::default().fg(th().gold))),
+            (Some(s), _) => {
+                let words = t!("tor.note_unreachable", reason = printable(s.reason.as_deref().unwrap_or(""), 200));
+                Some((kit::warned(&words), Style::default().fg(th().gold)))
+            }
             _ => None,
         };
         if let Some((text, style)) = text {
@@ -2123,6 +2126,19 @@ mod tests {
     /// The whole buffer as text, a row a line.
     fn text_of(buf: &Buffer) -> String {
         (buf.area.top()..buf.area.bottom()).map(|y| hosting::row(buf, y)).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The room's warnings, each in the gold behind one mark.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let gold = |room: &mut Room| hosting::gold(&hosting::draw_hosted(room, (176, 46), DOCKED));
+        // On the foot of the Client tab: the client does not answer.
+        let mut room = connected();
+        room.act(Act::Tab(Tab::Client));
+        room.status = Some(TorrentStatus { connected: false, reason: Some("connect ECONNREFUSED".into()), ..Default::default() });
+        let seen = gold(&mut room);
+        assert!(seen.contains(&"! not reachable: connect ECONNREFUSED".to_string()), "{seen:?}");
     }
 
     #[test]

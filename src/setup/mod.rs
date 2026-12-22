@@ -5099,16 +5099,16 @@ pub(crate) mod tests {
         wizard.dispatch_queued(&tx);
         wizard.apply(Done::Ping(Err(ApiError::Network("refused".into()))));
         wizard.apply(missing());
-        assert!(line(&mut wizard).starts_with("could not reach the server"), "{}", line(&mut wizard));
+        assert!(line(&mut wizard).starts_with("! could not reach the server"), "{}", line(&mut wizard));
 
         let (mut wizard, tx, rx) = asking();
         wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         wizard.add_folder("/srv/gone".to_string());
         wizard.dispatch_queued(&tx);
         wizard.apply(missing());
-        assert!(line(&mut wizard).starts_with("media: not found on this machine"), "{}", line(&mut wizard));
+        assert!(line(&mut wizard).starts_with("! media: not found on this machine"), "{}", line(&mut wizard));
         wizard.add_folder("/srv/kept".to_string());
-        assert!(line(&mut wizard).starts_with("gone: not found on this machine"), "{}", line(&mut wizard));
+        assert!(line(&mut wizard).starts_with("! gone: not found on this machine"), "{}", line(&mut wizard));
         wizard.act(Act::RemoveAt(0));
         assert_eq!(line(&mut wizard), "", "gone with its folder");
 

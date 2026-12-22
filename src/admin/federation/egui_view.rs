@@ -459,7 +459,7 @@ fn story(room: &Room, pal: &Pal) -> Option<(String, Option<String>, Color32)> {
                 }
                 Some((words, Some(short), pal.text))
             } else if room.accept_requests && room.pending_inbound() >= INBOX_FULL {
-                Some((t!("fed.inbox_full").to_string(), None, pal.gold))
+                Some((kit::warned(&t!("fed.inbox_full")), None, pal.gold))
             } else {
                 None
             }
@@ -779,7 +779,7 @@ mod tests {
     use egui::epaint::Shape;
     use egui::{Event, Modifiers, PointerButton, Vec2};
 
-    use super::super::tests::{english, loaded, new_room, on, params_off, params_on, press, ticket_for, type_text};
+    use super::super::tests::{english, loaded, new_room, on, params_off, params_on, press, request, ticket_for, type_text};
     use super::*;
     use crate::kit::clipboard::{Copied, catch, caught};
 
@@ -1008,10 +1008,15 @@ mod tests {
             settle(&ctx, &mut room, size).shows(&["(no requests yet — servers on the discovery network can find you here)"]);
             // The note and the busy line along the foot, the busy line first.
             room.note = Some(("the relay answered".into(), true));
-            settle(&ctx, &mut room, size).shows(&["the relay answered"]);
+            settle(&ctx, &mut room, size).shows(&["! the relay answered"]);
             room.busy = Some(t!("fed.busy_saving").to_string());
             let seen = settle(&ctx, &mut room, size);
             assert!(seen.has("saving…") && !seen.has("the relay answered"), "{:?}", seen.drawn());
+            // With neither, a full inbox is the foot's to say, a warning.
+            (room.note, room.busy) = (None, None);
+            room.requests = (0..INBOX_FULL as i64).map(|id| request(id, "friend-node", "c4a8f0e19d", "in", "received", 3600)).collect();
+            let seen = settle(&ctx, &mut room, size);
+            assert_eq!(seen.ink(&format!("! {}", t!("fed.inbox_full"))), Pal::now().gold, "{:?}", seen.drawn());
         }
     }
 

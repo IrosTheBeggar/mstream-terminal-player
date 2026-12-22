@@ -510,7 +510,7 @@ fn draw_requests(frame: &mut Frame, room: &mut Room, body: Rect) {
         frame.render_widget(Paragraph::new(Span::raw(text)), line(body.bottom() + 1));
     } else if room.note.is_none() && room.busy.is_none() && room.accept_requests && room.pending_inbound() >= INBOX_FULL {
         frame.render_widget(
-            Paragraph::new(Span::styled(t!("fed.inbox_full").to_string(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(&t!("fed.inbox_full")), Style::default().fg(th().gold))),
             line(body.bottom() + 1),
         );
     }
@@ -1041,7 +1041,7 @@ mod tests {
         assert!(room.queued.is_none(), "one start at a time");
         // The platform without an Iroh binary says so, in gold.
         room.apply(Done::Enabled { on: true, result: Ok(serde_json::json!({ "enabled": true, "available": false })) });
-        assert!(room.note.as_ref().is_some_and(|(n, e)| *e && n.contains("no prebuilt binary")));
+        assert!(room.note.as_ref().is_some_and(|(n, e)| *e && n.contains("Iroh has no binary")));
         assert_eq!(room.queued, Some(Op::Load));
         let mut unavailable = params_off();
         unavailable.available = false;
@@ -1454,6 +1454,18 @@ mod tests {
         (buf.area.top()..buf.area.bottom()).map(|y| hosting::row(buf, y)).collect::<Vec<_>>().join("\n")
     }
 
+    /// The room's warnings, each in the gold behind one mark.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let gold = |room: &mut Room| hosting::gold(&hosting::draw_hosted(room, (176, 46), DOCKED));
+        // On the foot, with no cursor and nothing else to say.
+        let mut room = on();
+        room.requests = (0..INBOX_FULL as i64).map(|id| request(id, "friend-node", "c4a8f0e19d", "in", "received", 3600)).collect();
+        let seen = gold(&mut room);
+        assert!(seen.contains(&format!("! {}", t!("fed.inbox_full"))), "{seen:?}");
+    }
+
     #[test]
     fn hosted_the_room_draws_inside_its_area_with_no_header_and_its_note_last() {
         let _en = english();
@@ -1468,7 +1480,7 @@ mod tests {
             assert_eq!(cells(&buf, area.y, area.x, area.right()), "·".repeat(area.width as usize), "the first row is the host's");
             assert!(cells(&buf, area.y + 1, area.x + 2, area.right()).starts_with("• on — connected to relay"), "{text}");
             assert!(text.contains(" Requests · 1 ") && text.contains(" Peers "), "{text}");
-            assert!(cells(&buf, area.bottom() - 1, area.x + 2, area.right()).starts_with("the relay answered"), "{text}");
+            assert!(cells(&buf, area.bottom() - 1, area.x + 2, area.right()).starts_with("! the relay answered"), "{text}");
         }
     }
 

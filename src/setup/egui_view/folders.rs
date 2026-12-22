@@ -198,6 +198,7 @@ mod tests {
 
     use super::super::tests::{BOARD, Probe, color_of, drawn, has, key, tipped, wheel, wizard};
     use crate::gui::window::studio::{self, Pal};
+    use crate::kit::warned;
     use crate::setup::tests::LOCALE_LOCK;
     use crate::setup::{Act, Done, FolderCheck, Modal, Op, Wizard, ellipsize_path_start};
 
@@ -271,7 +272,7 @@ mod tests {
         let (out, _) = probe.settle(&mut wizard);
         assert_eq!(color_of(&out, "/home/anna/Music/Jazz"), Some(pal.gold), "the problem path in gold");
         assert_eq!(color_of(&out, "/home/anna/Music"), Some(pal.soft), "its parent plain");
-        let note = wizard.said().expect("the gold warning").0;
+        let note = warned(&wizard.said().expect("the gold warning").0);
         assert_eq!(color_of(&out, &note), Some(pal.gold), "and the status line says so: {note}");
         assert_eq!(color_of(&out, "CONTINUE"), Some(pal.on_accent), "checks advise: Continue stays live");
         // One gold LED, at the start of the problem row's FOLDER cell.

@@ -990,7 +990,7 @@ fn client_story(room: &Room, pal: &Pal) -> Vec<Run> {
         (Some(s), Some(at)) if s.connected => vec![(ago_words("reachable", at.elapsed().as_secs() as i64), body(13.0), pal.dim)],
         (Some(s), _) => {
             let words = t!("tor.note_unreachable", reason = printable(s.reason.as_deref().unwrap_or(""), 200));
-            vec![(words.to_string(), body(13.0), pal.gold)]
+            vec![(crate::kit::warned(&words), body(13.0), pal.gold)]
         }
         _ => Vec::new(),
     }
@@ -1413,7 +1413,7 @@ mod tests {
         assert!(!words(&out).iter().any(|w| w.starts_with("e5f6e5f6e5f6…")), "the busy line wins");
         room.busy = None;
         room.note = Some(("could not reach server".into(), true));
-        assert_drawn(&settle(&ctx, &mut room).0, &["could not reach server"]);
+        assert_drawn(&settle(&ctx, &mut room).0, &["! could not reach server"]);
 
         room.act(Act::Tab(Tab::Libraries));
         room.act(Act::Select(3));
@@ -1422,6 +1422,13 @@ mod tests {
         room.act(Act::Tab(Tab::Access));
         room.act(Act::Select(1));
         assert_drawn(&settle(&ctx, &mut room).0, &["guest may not add torrents · s flips it, at once"]);
+        // The client that does not answer: a story of the foot's, and a
+        // warning, behind its mark; its good news is behind none.
+        room.act(Act::Tab(Tab::Client));
+        room.note = None;
+        assert_drawn(&settle(&ctx, &mut room).0, &["reachable just now"]);
+        room.status = Some(TorrentStatus { connected: false, reason: Some("connect ECONNREFUSED".into()), ..Default::default() });
+        assert_drawn(&settle(&ctx, &mut room).0, &["! not reachable: connect ECONNREFUSED"]);
     }
 
     #[test]

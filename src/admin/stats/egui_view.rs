@@ -645,12 +645,13 @@ fn note_line(ui: &mut Ui, rect: Rect, page: &Page, pal: &Pal, acts: &mut Vec<Act
         right = at.min.x - 12.0;
     }
     let room = right - rect.min.x;
-    if let Some(busy) = &page.busy {
+    if let Some(busy) = page.busy.as_deref().filter(|busy| !busy.is_empty()) {
         let spin = Rect::from_center_size(pos2(rect.min.x + 8.0, mid), vec2(14.0, 14.0));
         ui.put(spin, egui::Spinner::new().size(14.0).color(pal.accent));
         text(ui, pos2(rect.min.x + 24.0, mid), busy, mono(12.5), pal.accent, room - 24.0, Align2::LEFT_CENTER);
     } else if let Some((note, is_err)) = &page.note {
-        text(ui, pos2(rect.min.x, mid), note, mono(12.5), if *is_err { pal.gold } else { pal.dim }, room, Align2::LEFT_CENTER);
+        let (words, ink) = if *is_err { (crate::kit::warned(note), pal.gold) } else { (note.clone(), pal.dim) };
+        text(ui, pos2(rect.min.x, mid), &words, mono(12.5), ink, room, Align2::LEFT_CENTER);
     } else if let (Some(i), Modal::None) = (page.sel, &page.modal)
         && let Some(words) = row_words(page, i, |words| width_of(ui, words, mono(12.5)) <= room)
     {
@@ -888,6 +889,34 @@ mod tests {
         for ms in hours {
             assert!(whole.contains(&fmt_duration(ms)), "{} in {whole:?}", fmt_duration(ms));
         }
+    }
+
+    /// The colour `words` were drawn in, where the pass drew them.
+    fn color_of(out: &egui::FullOutput, words: &str) -> Option<Color32> {
+        out.shapes.iter().find_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text() == words => Some(text.galley.job.sections.first().map_or(text.fallback_color, |s| s.format.color)),
+            _ => None,
+        })
+    }
+
+    /// The panel's foot leads an error with its mark and no other news, and
+    /// a busy line with no words hides no note.
+    #[test]
+    fn the_foot_leads_an_error_and_a_busy_line_with_no_words_hides_no_note() {
+        let _en = english();
+        let ctx = context();
+        let pal = Pal::now();
+        let mut page = ready().hosted();
+        let words = "could not load your listening: connection refused";
+        page.note = Some((words.into(), true));
+        for busy in [None, Some(String::new())] {
+            page.busy = busy;
+            let out = pass(&ctx, &mut page, LARGE, Vec::new());
+            assert_eq!(color_of(&out, &format!("! {words}")), Some(pal.gold), "{:?}", drawn(&out));
+        }
+        page.note = Some((words.into(), false));
+        let out = pass(&ctx, &mut page, LARGE, Vec::new());
+        assert_eq!(color_of(&out, words), Some(pal.dim), "{:?}", drawn(&out));
     }
 
     #[test]

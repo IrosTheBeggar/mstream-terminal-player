@@ -116,7 +116,7 @@ fn render_page(frame: &mut Frame, wizard: &mut Wizard) {
     // would leave the end of that one standing after it.
     let line = match (wizard.busy.clone().filter(|busy| !busy.is_empty()), wizard.said()) {
         (Some(busy), _) => Some((busy, accent())),
-        (None, Some((text, true))) => Some((text, Style::default().fg(th().gold))),
+        (None, Some((text, true))) => Some((kit::warned(&text), Style::default().fg(th().gold))),
         (None, Some((text, false))) => Some((text, dim())),
         (None, None) => None,
     };

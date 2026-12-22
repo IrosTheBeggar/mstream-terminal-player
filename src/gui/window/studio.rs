@@ -34,7 +34,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::panel::STRONG;
 use crate::kit::theme::th;
-use crate::kit::{STRIP_BUCKETS, bucket_glyph, snap_bucket};
+use crate::kit::{STRIP_BUCKETS, bucket_glyph, snap_bucket, warned};
 
 /// The desk's corners: square, softened by a point or two.
 const RADIUS: u8 = 3;
@@ -760,10 +760,12 @@ pub(crate) fn sentence(ui: &mut Ui, head: &str, tail: &str, pal: &Pal) {
 }
 
 /// A room's foot, one line across `rect`: what it is busy with in the
-/// accent wins, else its note — an error in gold, any other note dim —
-/// cut with an ellipsis where it runs long, its figures ([`figured`]: a
-/// version, a count, a time) in the monospace a point under its words, as
-/// the canvases set a figure in a note. Nothing at all draws nothing.
+/// accent wins, else its note — an error in gold behind its mark
+/// ([`warned`]), any other note dim — cut with an ellipsis where it runs
+/// long, its figures ([`figured`]: a version, a count, a time) in the
+/// monospace a point under its words, as the canvases set a figure in a
+/// note. A busy line with no words (the folder list asked for as one types)
+/// hides no note. Nothing at all draws nothing.
 pub(crate) fn note_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, pal: &Pal) {
     note_line_naming(ui, rect, busy, note, &[], pal);
 }
@@ -771,12 +773,13 @@ pub(crate) fn note_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(
 /// A [`note_line`] whose figures take in `also` too: the names no rule can
 /// tell from a word (the MP3 tab's ports).
 pub(crate) fn note_line_naming(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, also: &[&str], pal: &Pal) {
-    let (words, color) = match (busy, note) {
-        (Some(busy), _) => (busy, pal.accent),
-        (None, Some((note, is_err))) => (note.as_str(), if *is_err { pal.gold } else { pal.dim }),
+    let (words, color) = match (busy.filter(|busy| !busy.is_empty()), note) {
+        (Some(busy), _) => (Cow::Borrowed(busy), pal.accent),
+        (None, Some((note, true))) => (Cow::Owned(warned(note)), pal.gold),
+        (None, Some((note, false))) => (Cow::Borrowed(note.as_str()), pal.dim),
         (None, None) => return,
     };
-    note_in_naming(ui, rect, words, also, color);
+    note_in_naming(ui, rect, &words, also, color);
 }
 
 /// A note's one line from `rect`'s left, standing on `baseline`, in
@@ -801,7 +804,7 @@ fn note_in_naming(ui: &Ui, rect: Rect, words: &str, also: &[&str], color: Color3
 /// note, `story` (what the cursor's row is, in the room's words) in one
 /// run, cut with an ellipsis where it runs long.
 pub(crate) fn foot_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, story: &[Run], pal: &Pal) {
-    if busy.is_some() || note.is_some() {
+    if busy.is_some_and(|busy| !busy.is_empty()) || note.is_some() {
         note_line(ui, rect, busy, note, pal);
     } else if !story.is_empty() {
         runs(ui, rect.left_center(), story, rect.width(), Align2::LEFT_CENTER);
@@ -2084,8 +2087,9 @@ fn foot_rows(ui: &Ui, at: Pos2, laid: &[Rect]) {
 /// one where its flag is set — `start` laid from the left, `end` ending at
 /// the right, a button that will not fit starting a row of its own — and
 /// with nothing at the start, `note` (a refusal) in gold at the first
-/// row's left, cut 16 points short of its first button. Button `k`,
-/// counting `start` first, is `id.with(k)`. The button clicked.
+/// row's left behind its mark ([`warned`]), cut 16 points short of its
+/// first button. Button `k`, counting `start` first, is `id.with(k)`. The
+/// button clicked.
 fn foot_at(ui: &Ui, id: Id, area: Rect, start: &[(&str, bool)], end: &[(&str, bool)], note: Option<&str>, pal: &Pal) -> Option<usize> {
     let (laid, _) = foot_rects(ui, start, end, area.width());
     let mut clicked = None;
@@ -2098,7 +2102,7 @@ fn foot_at(ui: &Ui, id: Id, area: Rect, start: &[(&str, bool)], end: &[(&str, bo
         let first = laid.iter().filter(|at| at.min.y <= 0.0).map(|at| at.min.x).fold(area.width() + FOOT_GAP, f32::min);
         let room = first - 16.0;
         if room > 16.0 {
-            text(ui, pos2(area.min.x, area.min.y + FORM_BUTTON_H / 2.0), note, body(13.0), pal.gold, room, Align2::LEFT_CENTER);
+            text(ui, pos2(area.min.x, area.min.y + FORM_BUTTON_H / 2.0), &warned(note), body(13.0), pal.gold, room, Align2::LEFT_CENTER);
         }
     }
     clicked
@@ -7360,10 +7364,14 @@ mod tests {
         let story = [("music → /srv/backup".to_string(), body(13.0), pal.text)];
         let row = |y: f32| Rect::from_min_size(pos2(0.0, y), vec2(500.0, NOTE_H));
         let note = ("could not reach the server".to_string(), true);
-        let out = pass(&ctx, vec2(600.0, 200.0), Vec::new(), &mut |ui| {
+        let out = pass(&ctx, vec2(600.0, 240.0), Vec::new(), &mut |ui| {
             foot_line(ui, row(0.0), None, None, &story, &pal);
             foot_line(ui, row(40.0), Some("saving…"), Some(&note), &story, &pal);
             foot_line(ui, row(80.0), None, Some(&note), &story, &pal);
+            // A busy line with no words is none: the folder list asked for
+            // as one types blanked the note, and the story with it.
+            foot_line(ui, row(120.0), Some(""), Some(&note), &story, &pal);
+            foot_line(ui, row(160.0), Some(""), None, &story, &pal);
         });
         let drawn = texts(&out);
         // The rows each line stands on, told by its middle, which sits within
@@ -7379,9 +7387,29 @@ mod tests {
                 })
                 .collect::<Vec<f32>>()
         };
-        assert_eq!(rows(&story[0].0), [0.0], "the story on the first row alone: {drawn:?}");
+        assert_eq!(rows(&story[0].0), [0.0, 160.0], "the story with nothing else to say alone: {drawn:?}");
         assert_eq!(rows("saving…"), [40.0], "busy wins over the note");
-        assert_eq!(rows(&note.0), [80.0], "the note over the story");
+        assert_eq!(rows("! could not reach the server"), [80.0, 120.0], "the note, an error behind its mark, over the story");
+    }
+
+    /// A form's refusal, in the gold beside its button, leads with the mark
+    /// as the cells' does (Users' password said it with one in the terminal
+    /// and without in the window), and is cut to the same room.
+    #[test]
+    fn a_foots_refusal_leads_with_its_mark_and_is_cut_short_of_the_button() {
+        let ctx = context();
+        let pal = Pal::now();
+        let long = "the server refused it ".repeat(12);
+        let row = |y: f32| Rect::from_min_size(pos2(20.0, y), vec2(500.0, FORM_BUTTON_H));
+        let out = pass(&ctx, vec2(600.0, 240.0), Vec::new(), &mut |ui| {
+            let _ = foot_at(ui, Id::new("probe-refused"), row(20.0), &[], &[("Save", true)], Some("a password is needed"), &pal);
+            let _ = foot_at(ui, Id::new("probe-long"), row(100.0), &[], &[("Save", true)], Some(long.as_str()), &pal);
+        });
+        let drawn = texts(&out);
+        let at = |s: &str| drawn.iter().find(|(t, _)| t.starts_with(s)).unwrap_or_else(|| panic!("{s} drawn: {drawn:?}")).1;
+        assert!((at("! a password is needed").min.x - 20.0).abs() < 0.5, "from the row's left: {drawn:?}");
+        let button = ctx.read_response(Id::new("probe-long").with(0usize)).expect("the button").rect;
+        assert!(at("! the server refused it").max.x <= button.min.x - 16.0 + 0.5, "16 short of the button: {drawn:?}");
     }
 
     #[test]

@@ -136,6 +136,7 @@ mod tests {
     use super::super::tests::{BOARD, Probe, color_of, drawn, has, key, lifted, tipped, wheel, wizard};
     use super::FORM_W;
     use crate::gui::window::studio::{FORM_BUTTON_H, Pal, foot, foot_rects};
+    use crate::kit::warned;
     use crate::setup::cells::footer_hint;
     use crate::setup::tests::LOCALE_LOCK;
     use crate::setup::{LANGS, LoginField, Modal, Op, Screen, Wizard};
@@ -311,7 +312,7 @@ mod tests {
         assert_eq!(wizard.note, Some((mismatch.clone(), true)));
         assert!(wizard.queued.is_none(), "nothing sent");
         let (out, shown) = probe.settle(&mut wizard);
-        assert_eq!(color_of(&out, &mismatch), Some(pal.gold));
+        assert_eq!(color_of(&out, &warned(&mismatch)), Some(pal.gold));
         assert!(shown.caret.is_some(), "the confirmation keeps the keyboard");
         // Mended, Create queues the call with its busy line.
         wizard.confirm = Input::new("correct-horse-7".into());
@@ -414,10 +415,11 @@ mod tests {
             wizard.act(crate::setup::Act::SkipLogin);
             let (out, _) = probe.settle(&mut wizard);
             let (words, hint) = (drawn(&out), footer_hint(&wizard));
+            let said = warned(&problem);
             assert_eq!(hint, t!("hint.skip"));
-            assert!(has(&words, &hint) && has(&words, &problem), "at {size:?}: {words:?}");
+            assert!(has(&words, &hint) && has(&words, &said), "at {size:?}: {words:?}");
             assert_eq!(lifted(&out, size, &hint), clear, "at {size:?}: the hint");
-            assert_eq!(lifted(&out, size, &problem), clear, "at {size:?}: the problem");
+            assert_eq!(lifted(&out, size, &said), clear, "at {size:?}: the problem");
             // Lifted or not, they take no click: a press on the status line
             // leaves the gate up.
             let status = super::super::parts(Rect::from_min_size(Pos2::ZERO, size)).status;
