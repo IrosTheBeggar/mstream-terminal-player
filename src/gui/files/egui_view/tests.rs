@@ -832,8 +832,8 @@ fn a_copy_that_starts_and_is_kept_leaves_a_peers_line_one_where_the_word_had_it(
     let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
     let mut rig = Rig::sized(160, 30, true);
     let (word, _) = keeps(None, true, true);
-    let word_w = rig.width(&word.words, strong(13.0));
-    let fits = |rig: &Rig, spot: &SpotWords| rig.width(&spot.words, strong(13.0)) + if spot.ticked { 16.0 } else { 0.0 } <= word_w;
+    let word_w = rig.word_width(&word.words);
+    let fits = |rig: &Rig, spot: &SpotWords| rig.word_width(&spot.words) + if spot.ticked { 16.0 } else { 0.0 } <= word_w;
     let states: Vec<SpotWords> = KEEPS[1..].iter().map(|mark| keeps(*mark, true, true).0).filter(|spot| fits(&rig, spot)).collect();
     assert!(states.len() >= if locale == "en" { 8 } else { 4 }, "{locale}: mostly the narrower: {states:?}");
     let mut stood = std::collections::BTreeSet::new();
