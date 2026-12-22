@@ -997,7 +997,8 @@ additions to drawn idioms. Revisit if discussion disagrees.
     the place of the form whose password was on its way, and nothing was
     said of that. Nor was a password refused after another request had
     failed: the status line went on saying "this server needs a sign-in",
-    as it did over all that came next once the form was put away. And the
+    as it did over all that came next once the form was put away. Nor was an
+    attempt without an account, refused after such a failure. And the
     form's address, drawn as fixed, took what was typed; it takes nothing.
   - **An Add or an Edit that was called off went on** (clause 7). Its answer
     was the next form's: the error stood there, and where it went well what

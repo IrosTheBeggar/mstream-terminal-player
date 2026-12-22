@@ -1267,7 +1267,15 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             // server or ends in an error. This is the answer to an ask from
             // before, and took what was being typed, or that password's end.
             let of_the_form = signs_in_at(gui, server);
-            if of_the_form && !gui.servers.form.as_ref().is_some_and(|f| f.submitting && f.sent_public) {
+            if of_the_form
+                && let Some(form) = gui.servers.form.as_mut()
+                && !(form.submitting && form.sent_public)
+            {
+                // Another request's failure had set it free, and stands on it
+                // as if that were why the server does not open.
+                if std::mem::take(&mut form.sent_public) && form.public {
+                    form.error = Some(t!("gui.srv.public_auth").to_string());
+                }
                 return;
             }
             let of_the_dial = gui.servers.pending_dial.as_ref() == Some(id);
@@ -4460,6 +4468,54 @@ mod tests {
             deliver(&mut gui, Event::Error(error.into()));
             assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("no such folder"));
             assert_eq!(said(&gui).as_deref(), Some(line));
+        }
+    }
+
+    /// An attempt without an account that was refused after such a failure was
+    /// not answered: the form went on saying what had failed before it, with
+    /// Public server still ticked. A refusal from before the attempt that is
+    /// out now says nothing of that one.
+    #[test]
+    fn an_attempt_without_an_account_is_answered_whatever_failed_before_it() {
+        let _en = english();
+        let code = crate::quickconnect::testing::sample_id();
+        let freed = |server: &str, id: &str| {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui.servers.pending_dial = (id == code).then(|| code.clone());
+            deliver(&mut gui, Event::NeedsLogin { server: server.into(), id: id.into(), token: None });
+            gui.act(Act::FormToggle(4));
+            gui.act(Act::FormSubmit);
+            deliver(&mut gui, Event::Error("no such folder".into()));
+            let form = gui.servers.form.as_mut().unwrap();
+            assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no such folder")));
+            form.username = "ann".into();
+            gui
+        };
+        for (server, id) in [(ATTIC, ATTIC.to_string()), (BRIDGE, code.clone())] {
+            let asks = || Event::NeedsLogin { server: server.into(), id: id.clone(), token: None };
+            let mut gui = freed(server, &id);
+            for _ in 0..2 {
+                deliver(&mut gui, asks());
+                let form = gui.servers.form.as_ref().unwrap();
+                assert_eq!(form.error.as_deref(), Some("this server asks for a sign-in \u{2014} uncheck Public server"), "{server}");
+                assert_eq!((form.username.as_str(), form.public, form.submitting), ("ann", true, false));
+            }
+            // Unticked by then, nobody has to be told. And with a password on
+            // its way, it is of the attempt before.
+            let mut gui = freed(server, &id);
+            gui.act(Act::FormToggle(4));
+            let said = gui.servers.form.as_ref().and_then(|f| f.error.clone());
+            for submitting in [false, true] {
+                if submitting {
+                    gui.servers.form.as_mut().unwrap().password = "secret".into();
+                    gui.act(Act::FormSubmit);
+                }
+                deliver(&mut gui, asks());
+                let form = gui.servers.form.as_ref().unwrap();
+                assert_eq!((form.username.as_str(), form.public, form.submitting), ("ann", false, submitting), "{server}");
+                assert_eq!(form.error, said.clone().filter(|_| !submitting), "{server}");
+            }
         }
     }
 
