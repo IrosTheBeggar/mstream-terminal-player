@@ -2248,7 +2248,7 @@ fn a_browsed_peer_goes_direct_when_its_own_tunnel_comes_up() {
         id: nas(),
         username: None,
         token: Some("at".into()),
-        ping: Box::new(Default::default()),
+        ping: Box::default(),
     });
     assert!(!app.session_is_direct());
 
@@ -2283,7 +2283,7 @@ fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in()
         id: nas(),
         username: None,
         token: Some("guest-T1".into()),
-        ping: Box::new(Default::default()),
+        ping: Box::default(),
     });
 
     app.apply_event(refused(&app));
