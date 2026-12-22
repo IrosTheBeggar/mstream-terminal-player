@@ -1067,8 +1067,8 @@ fn a_waveform_belongs_to_its_server() {
 /// A song played while its server is on its way: the ask went to the client
 /// of the server left, where the new one does not answer, and what came was
 /// filed as the new one's. A connected server's songs are asked of it by its
-/// address as well: a pasted code's server takes the client over while this
-/// one is still the session's.
+/// address as well, but where that is a port its tunnel has left: another may
+/// have it next, and the session's token with it.
 #[test]
 fn a_shape_is_asked_of_no_other_server() {
     let by_address = |effects: &[Effect], server: &str| {
@@ -1087,6 +1087,16 @@ fn a_shape_is_asked_of_no_other_server() {
     app.waveforms.clear();
     app.session.server.clear();
     assert!(app.fetch_waveform("music/a.mp3", &at(OFFICE, "music/a.mp3").origin).is_none());
+
+    let mut app = connected_app();
+    let (left, now) = ("http://127.0.0.1:4242", "http://127.0.0.1:5151");
+    let (token, tunnel_code) = (Some("t".into()), Some("mstr1:far".into()));
+    app.session = Session { server: left.into(), server_id: FARAWAY.into(), token, tunnel_code, ..Default::default() };
+    app.tunnels.insert(FARAWAY.into(), tunnel_up(now));
+    let row = at(FARAWAY, "music/a.mp3").origin;
+    assert!(app.fetch_waveform("music/a.mp3", &row).is_none());
+    app.session.server = now.into();
+    by_address(&Vec::from_iter(app.fetch_waveform("music/a.mp3", &row)), now);
 }
 
 /// A server given another address while its song plays keeps the shape under
@@ -2261,6 +2271,58 @@ fn attic_session() -> Session {
 
 fn office_session() -> Session {
     Session { server: OFFICE.into(), server_id: OFFICE.into(), token: Some("ot".into()), ..Default::default() }
+}
+
+/// A song rated, put into a playlist or drawn with its cover while its server
+/// was on its way: the worker had the client of the server left still, which
+/// was asked for the song of that name, and kept the stars. The song's own is
+/// asked, by its address, or nobody.
+#[test]
+fn a_rating_a_playlist_and_a_cover_go_to_no_server_but_the_songs_own() {
+    let _en = english();
+    // Who is asked for a song of `server`'s, and with which token.
+    let asked = |app: &mut App, server: &str| -> Vec<Option<(String, Option<String>)>> {
+        let row = at(server, "music/a.mp3");
+        let mut effects = app.rate_track(&row.origin, "music/a.mp3", Some(8));
+        effects.extend(app.add_to_playlist(&row.origin, "music/a.mp3", "Mix"));
+        let mut covered = row;
+        covered.track.metadata.album_art = Some("aa.jpeg".into());
+        app.queue.push(covered);
+        app.art.clear();
+        effects.extend(app.fetch_queue_art(app.queue.items.len() - 1));
+        let whom = |effect: Effect| match effect {
+            Effect::Api(cmd) => cmd.reach().map(|reach| (reach.base.clone(), reach.token.clone())),
+            other => panic!("{other:?}"),
+        };
+        effects.into_iter().map(whom).collect()
+    };
+    let by = |base: &str, token: &str| vec![Some((base.to_string(), Some(token.to_string()))); 3];
+    let host = "http://host:3000";
+    let mut app = connected_app();
+    assert_eq!(asked(&mut app, host), [None, None, None], "its own client, while it is connected");
+    app.adopt_server(office_session(), None);
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "on its way");
+    app.apply_event(did_not_answer(OFFICE));
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "and offline");
+
+    // A tunnel's port is asked while the tunnel is its server's: another's
+    // may have it next.
+    let mut app = connected_app();
+    let bridge = "http://127.0.0.1:4242";
+    let (token, tunnel_code) = (Some("t".into()), Some("mstr1:far".into()));
+    app.adopt_server(Session { server_id: FARAWAY.into(), token, tunnel_code, ..Default::default() }, None);
+    app.session.server = bridge.into();
+    app.tunnels.insert("mstream+iroh://barn".into(), tunnel_up(bridge));
+    assert!(asked(&mut app, FARAWAY).is_empty());
+    assert!(app.message.as_ref().is_some_and(|m| m.text.contains("is offline")), "{:?}", app.message);
+    app.tunnels.clear();
+    app.tunnels.insert(FARAWAY.into(), tunnel_up(bridge));
+    assert_eq!(asked(&mut app, FARAWAY), by(bridge, "t"));
+
+    // Nor is an address that takes no request made up for by the session's.
+    let mut app = connected_app();
+    app.servers.push(KnownServer { id: "nas:3000".into(), ..faraway() });
+    assert!(asked(&mut app, "nas:3000").is_empty());
 }
 
 /// `id` did not answer its Connect, or took no such password.

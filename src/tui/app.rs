@@ -5186,18 +5186,36 @@ impl App {
         self.row_reach_checked(&item.origin)
     }
 
-    /// A row's reach for a read, or `None` for the session's own rows —
-    /// the session client serves those.
     /// A row's own server when it is not the session's (contract clause 30)
     /// — `None` means the session's client. A row whose server cannot be
     /// reached is refused rather than answered `None`: the worker would read
     /// that as the session's client and send the row's rating, playlist add
     /// or shape ask to the wrong server (the review's dialling-tunnel row).
+    ///
+    /// The session's client is its own server's only while that is connected.
+    /// Until the server picked has answered it is still the last one's: the
+    /// session's own rows are asked for by their address then.
     pub(crate) fn row_reach_checked(&self, origin: &Origin) -> Result<Option<Reach>, String> {
-        if self.is_session_origin(origin) {
+        if self.connected && self.is_session_origin(origin) {
             return Ok(None);
         }
-        self.reach(origin).map(Some)
+        self.reach_where_it_stands(origin).map(Some)
+    }
+
+    /// [`App::reach`] where the row's server stands now, and takes requests.
+    /// The port that a tunnel of the session's has left may be another's, and
+    /// so may an address the session is not connected at.
+    fn reach_where_it_stands(&self, origin: &Origin) -> Result<Reach, String> {
+        let offline = || t!("gui.srv.offline", server = self.server_name_of(&origin.server)).to_string();
+        let answers = self.connected && !crate::quickconnect::is_tunnel_id(&origin.server);
+        if self.is_session_origin(origin) && !answers && !self.session_is_direct() {
+            let stands = self.sign_in_address(&origin.server);
+            if !stands.is_some_and(|(at, _)| crate::config::same_server(&at, &self.session.server)) {
+                return Err(offline());
+            }
+        }
+        let reach = self.reach(origin)?;
+        if crate::api::server_url::takes_requests(&reach.base) { Ok(reach) } else { Err(offline()) }
     }
 
     /// Ask for one cover by the art file that names it, unless the cache
@@ -5279,14 +5297,7 @@ impl App {
             if !self.wants_art(file) {
                 continue;
             }
-            let reach = if self.is_session_origin(&item.origin) {
-                None
-            } else {
-                match self.reach(&item.origin) {
-                    Ok(reach) => Some(reach),
-                    Err(_) => continue,
-                }
-            };
+            let Ok(reach) = self.row_reach_checked(&item.origin) else { continue };
             asks.push((index, reach));
         }
         if asks.is_empty() {
@@ -5542,9 +5553,9 @@ impl App {
         // Its server is asked by its address, the session's own too. What
         // rides the session's client is asked of whichever server that is
         // when the worker comes to it: the last one's until the one browsed
-        // has answered, or a pasted code's once that is through, and the
-        // answer was filed as this one's. While it has no address, nothing.
-        let reach = Some(self.reach(origin).ok().filter(|reach| !reach.base.is_empty())?);
+        // has answered, and the answer was filed as this one's. While it has
+        // no address, nothing.
+        let reach = Some(self.reach_where_it_stands(origin).ok()?);
         let song = SeedKey::new(origin, filepath);
         if self.waveforms.contains_key(&song) {
             return None;

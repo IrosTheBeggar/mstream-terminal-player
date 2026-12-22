@@ -428,8 +428,11 @@ parent changes a peer's label only.
     incapable servers lands each track on the right endpoint.
 31. **Mixed queues are ordinary.** No verb checks homogeneity — batch
     metadata is fetched one request per server, one tunnel is kept per
-    referenced server, a rating lands on the track's source server. The
-    single-server rule exists in exactly one place: sharing (Out of scope).
+    referenced server, a rating lands on the track's source server — *also
+    while that is the session's and has not answered: it is asked by its
+    own address, or nobody is, and then the line at the bottom says that it
+    is offline (2026-12-22)*. The single-server rule exists in exactly one
+    place: sharing (Out of scope).
 32. **The verbs.** Play now (insert after the current track, jump, play).
     Add next (after the current track; at the end when nothing is
     playing). Add to end (never plays). Play from here (replace the queue
@@ -1367,3 +1370,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
   its key hints off has no line at all, nor has the mini player: nothing is
   said there of a sign-in that waits. Nor is it on the MP3 Player tab during a
   write, whose line warns of that.
+- **2026-12-22 — A rating goes to its song's own server** (clauses 30 and
+  31). With another server picked that was offline, asked for a sign-in or
+  had no tunnel up yet, a song of its rated in the queue was rated at the
+  server left, whatever that had under the same path; a playlist add, the
+  songs' covers and what the track sheet asks went there too, and to a pasted
+  code's server that came up while the session was elsewhere. And what was
+  asked for a song of a saved server whose address is no address went to the
+  browsed one. **Left as it is:** Auto DJ, armed on a server that is not
+  connected, still asks through the session's connection.
