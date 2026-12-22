@@ -64,8 +64,18 @@ pointer needs to drive the view: the transport under the cover.
    frames — the rounded prev and next in the text colour, the thick gold
    play, `◂◂ ▸ ▸▸` (`▮▮` while playing) — centred in the facts column, one
    row of air under the picture; under the card's blank row when there is
-   no cover; not at all when the column has no three rows left (the keys
-   still work). The cover yields them four rows.
+   no cover. The cover yields them four rows. **They stand in every window
+   this screen is drawn in**, however many of the eleven facts a song has
+   *(2026-12-22; before, not at all when the card left them no three
+   rows)*. Where the column is short the cover goes, and then the card
+   gives them what they lack, the rows missed least first: the blank row
+   under the artist, the blank row over the state, the state itself, then
+   the facts from the last one up. The state goes only while it says
+   playing, paused or stopped, which the play button shows; "starting" and
+   "audio device unavailable" keep their row, and a fact goes for it. At
+   100×24 all eleven facts stand, and ten of them under the key hints and
+   a pick's banner together. While the state keeps its row it is ten under
+   one of the two and nine under both. At the opening size all stand.
 4. **The band seeks on click and lights under the pointer**, as the TUI's
    does: the TUI's own `seek_target` maps the column to the track, and a
    click past the bar, or on a track of unknown length, seeks nowhere.
@@ -145,7 +155,7 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
 | Record | Here |
 |---|---|
 | `render_now_playing`: `Clear`, the title row, then the parts | `render_now_view` over `now_regions(view)` — the title row is the top bar's, and nothing is cleared (the GUI paints its ground) |
-| The cover under the facts | The same path, four rows shorter for the transport (`NowExtras.reserve`), as the mosaic when an overlay stood over it last frame (`NowExtras.mosaic`) |
+| The cover under the facts | The same path, four rows shorter for the transport (`NowExtras.reserve`; what the card gives up for it, clause 3, is `now_column`), as the mosaic when an overlay stood over it last frame (`NowExtras.mosaic`) |
 | The keys row: hints left, modes right | The modes right (`NowExtras.no_hints`); the note at the left; the GUI footer names the keys |
 | Mouse: a click on the band seeks (`on_mouse`) | `Act::NowSeek(column)` per band column → `seek_target` + `App::seek_to`; `Act::NowTab(i)` / `Act::NowTabStep(±1)` on the strip; `Act::NowMore` on the cover's right click; `App::note_pointer` on every mouse event off a guard (a picker's box, a modal's frame) so the band lights |
 | No transport (keys only) | `bar::tall_compact` × 3 under the cover: `Act::Prev`, `Act::PlayPause`, `Act::Next` |
@@ -262,3 +272,12 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   "1-5 tabs" whatever stood, but Lyrics is there only for a track that
   has them and Similar only where the server offers it. With three tabs
   up, `4` and `5` do nothing, and the line no longer names them.
+- **2026-12-22 — The buttons always stand** (clause 3). The card took its
+  rows first and the transport what was left, so in the smallest window
+  prev, play and next went missing as soon as a song had much to say of
+  itself: at 100×24 from ten facts on, from nine with the key hints on,
+  from eight with a pick's banner too. A player's buttons are worth more
+  than its blank rows, and more than a file's size, so the card gives way
+  now: air first, then the word the play button says anyway, then the last
+  facts. Nothing changes where all of it had room, the opening size among
+  them. Every fact is in the song's Song Info (`m`).

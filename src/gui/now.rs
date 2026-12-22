@@ -19,11 +19,11 @@ use ratatui::layout::Rect;
 use super::bar::{TallKind, play_glyphs, tall_compact};
 use super::{Act, Gui, Screen, put};
 use crate::tui::app::Action;
-use crate::tui::ui::{NowExtras, now_regions, render_now_view};
+use crate::tui::ui::{NOW_BUTTON_ROWS, NowExtras, now_regions, render_now_view};
 
 /// What the cover yields to the transport: one row of air, then the
 /// three-row frames.
-const TRANSPORT_ROWS: u16 = 4;
+const TRANSPORT_ROWS: u16 = 1 + NOW_BUTTON_ROWS;
 
 /// What the screen keeps between frames: where the band and the cover
 /// stood — a click on the band maps against the band's width, and the
@@ -82,10 +82,11 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
 
     // The transport under the cover (clause 3): prev, play, next in the
     // bar's frames, centred in the column — one row of air under the
-    // picture, none under the card's own blank row when there is none.
+    // picture, none under the card's own blank row when there is none. The
+    // card has left them their rows in every window this screen is drawn in.
     let air = u16::from(layout.cover.is_some());
     let spare = layout.spare;
-    if spare.height >= air + 3 {
+    if spare.height >= air + NOW_BUTTON_ROWS {
         let (prev, play, next) = play_glyphs(gui.bar_paused());
         let group_w: u16 = [prev, play, next].iter().map(|l| crate::kit::width(l) as u16 + 4).sum::<u16>() + 2;
         let y = spare.y + air;
@@ -233,9 +234,10 @@ pub(crate) mod tests {
     use ratatui::layout::{Position, Rect};
 
     use super::super::{Act, FILES_NAV, Gui, Screen, handle_key, render};
-    use crate::api::types::{Genre, Track};
+    use super::{now_regions, view_rect};
+    use crate::api::types::{Genre, Track, TrackMetadata};
     use crate::config::Config;
-    use crate::tui::app::{Action, App, DjRow, KnownServer, NowTab};
+    use crate::tui::app::{Action, App, Capture, DjRow, KnownServer, NowTab, SonicSide};
     use crate::tui::art::Art;
     use crate::tui::worker::{DjServerInfo, Event};
 
@@ -278,7 +280,12 @@ pub(crate) mod tests {
 
     /// One frame at 100×30, row by row, a cell's symbol each.
     fn screen_cells(gui: &mut Gui) -> Vec<Vec<String>> {
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        cells_at(gui, 30)
+    }
+
+    /// The same, `height` rows tall.
+    fn cells_at(gui: &mut Gui, height: u16) -> Vec<Vec<String>> {
+        let mut terminal = Terminal::new(TestBackend::new(100, height)).unwrap();
         terminal.draw(|frame| render(frame, gui)).unwrap();
         let buffer = terminal.backend().buffer();
         let area = *buffer.area();
@@ -353,6 +360,81 @@ pub(crate) mod tests {
     /// Whether one of the App's modes this screen serves is up.
     fn a_mode_is_up(gui: &Gui) -> bool {
         gui.app.dj_keyword.is_some() || gui.app.dj_panel.sources.is_some() || gui.app.dj_panel.genres.is_some()
+    }
+
+    /// The buttons stand in the smallest window and at the opening size, with
+    /// key hints and a pick's banner on or off, whatever the song has to say
+    /// of itself: whole, the row over them blank, nothing of the card's or
+    /// the band's in their rows. And no fact goes while air is left to give.
+    /// At 100×24 with the hints on, a song with nine facts had no buttons.
+    #[test]
+    fn the_buttons_stand_however_much_there_is_to_say_of_the_song() {
+        type Adds = fn(&mut TrackMetadata);
+        let ladder: [(&str, Adds); 11] = [
+            ("Album", |m| m.album = Some("Divergent Spectrum".into())),
+            ("Track", |m| m.track = Some(3)),
+            ("Year", |m| m.year = Some(2011)),
+            ("Genre", |m| m.genres = vec!["Dubstep".into()]),
+            ("Tempo", |m| m.bpm = Some(174)),
+            ("Key", |m| m.musical_key = Some("A minor".into())),
+            ("Rating", |m| m.rating = Some(7)),
+            ("Plays", |m| m.play_count = Some(23)),
+            ("Format", |m| m.format = Some("flac".into())),
+            ("Audio", |m| m.channels = Some(2)),
+            ("Size", |m| m.file_size = Some(39_691_544)),
+        ];
+        for (height, hints, banner) in [24u16, 30]
+            .into_iter()
+            .flat_map(|h| [(h, false, false), (h, false, true), (h, true, false), (h, true, true)])
+        {
+            let mut gui = session();
+            gui.act(Act::Screen(Screen::NowPlaying));
+            play_with_a_cover(&mut gui);
+            gui.config.gui.key_hints = hints;
+            gui.ui.key_hints = hints;
+            gui.app.capture = banner.then_some(Capture::Sonic(SonicSide::Start));
+            let regions = now_regions(view_rect(Rect::new(0, 0, 100, height), banner, hints));
+            for said in 0..=ladder.len() {
+                if let Some((_, tell)) = said.checked_sub(1).map(|last| ladder[last]) {
+                    tell(&mut gui.app.now_playing.as_mut().unwrap().metadata);
+                }
+                let at = format!("100×{height}, hints {hints}, banner {banner}, {said} facts");
+                let cells = cells_at(&mut gui, height);
+                let text = cells.iter().map(|row| row.concat()).collect::<Vec<_>>().join("\n");
+                assert_eq!(gui.now.band, regions.gauge, "the window meant: {at}");
+
+                let held = |act: Act| {
+                    let mut all = regions.body.positions().filter(|p| gui.ui.hit(*p) == Some(act.clone()));
+                    let first = all.next().unwrap_or_else(|| panic!("{act:?} stands: {at}\n{text}"));
+                    let last = all.last().unwrap_or(first);
+                    Rect::new(first.x, first.y, last.x + 1 - first.x, last.y + 1 - first.y)
+                };
+                let (prev, play, next) = (held(Act::Prev), held(Act::PlayPause), held(Act::Next));
+                for button in [prev, play, next] {
+                    assert_eq!((button.y, button.height), (prev.y, 3), "whole, on one line: {at}\n{text}");
+                }
+                assert!(prev.right() < play.x && play.right() < next.x, "side by side: {at}\n{text}");
+                // The column's own text runs from its first cell; the
+                // buttons are centred in it.
+                let row = |y: u16| cells[usize::from(y)][2..usize::from(next.right())].concat();
+                assert_eq!(row(prev.y - 1).trim(), "", "the row over them is blank: {at}\n{text}");
+                for y in prev.y..prev.bottom() {
+                    let before = cells[usize::from(y)][2..usize::from(prev.x)].concat();
+                    assert_eq!(before.trim(), "", "nothing beside them: {at}\n{text}");
+                }
+
+                // Title, artist, the row over them and the one under the
+                // facts, the three of the buttons: the rest is the facts'.
+                let room = usize::from(regions.body.height - 7).min(said);
+                let shown: Vec<&str> = ladder
+                    .iter()
+                    .map(|(label, _)| *label)
+                    .filter(|label| (regions.body.y..prev.y).any(|y| row(y).starts_with(label)))
+                    .collect();
+                let stand: Vec<&str> = ladder[..room].iter().map(|(label, _)| *label).collect();
+                assert_eq!(shown, stand, "facts go last, and from the bottom: {at}\n{text}");
+            }
+        }
     }
 
     #[test]
