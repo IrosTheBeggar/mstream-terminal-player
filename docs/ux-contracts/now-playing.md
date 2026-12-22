@@ -37,6 +37,9 @@ pointer needs to drive the view: the transport under the cover.
   has them; Similar (titled Discover before 2026-10-05, the log) while the
   server has discovery. The tab kept comes
   back; a tab that left with its track falls back to the Queue.
+- **Similar** (clause 12): looking; the neighbours; the server's word on
+  why there are none; that the look did not come back; or that the song
+  is from another server.
 - **The App's `fullscreen` flag is up while the screen is** and down when
   it leaves, so the App's full-screen semantics apply to every key here
   exactly as in the TUI's view. The App's input modes the screen serves —
@@ -143,11 +146,30 @@ pointer needs to drive the view: the transport under the cover.
     exception to the kit's list-cursor law for the GUI's own lists
     (docs/ui-kit.md, "List cursor"), logged below.
 
+### The Similar tab
+
+12. **It is about the playing song, and asks the server that is browsed**
+    (since 2026-12-22). One question for each song, asked while the tab is
+    in front. A song that came from another server is not asked about: the
+    browsed server has another recording under that path, or none. The tab
+    says "this song is from another server". A switch of servers takes the
+    last one's neighbours away, and an answer of theirs that comes late is
+    dropped. **A look that failed** says "that look didn't come back", with
+    the reason on the last row, and is asked again when the tab is opened
+    again or another song starts, not before: asked again at once, it would
+    be asked without end while the server is down. "Nothing close" is the
+    server's answer, and stands. Only the look's own failure is taken for
+    one, not another request's. A refused sign-in names no request, so one
+    with the token the look was asked with ends it too. While the server is
+    on its way the tab says "looking…", and asks once it is there.
+
 ## Wording
 
 The view's words are the TUI's, in English, whatever the locale — the tab
 titles, the facts' labels, "nothing playing", the placeholders — because
-the TUI is not localized. The GUI's own strings around it are: `gui.top.now`
+the TUI is not localized. One of them is, being newer than that rule:
+`play.similar_elsewhere`, "this song is from another server" (clause 12,
+ten locales). The GUI's own strings around it are: `gui.top.now`
 names the tab, `gui.tips.now` the keys on the footer (ten locales).
 
 ## Out of scope here
@@ -311,3 +333,9 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   the screen to the room beneath and queued the song the cursor had been
   left on there. No key acts on a row that is not on the screen, so it
   does nothing now where there is no neighbour to queue.
+- **2026-12-22 — Similar asks again, and belongs to its server** (clause
+  12). Opened while the server was down, it said that the look had not
+  come back and never asked again for that song, the server back or not.
+  It said so too when some other request had failed and the answer was
+  still on its way. After a switch of servers the last one's neighbours
+  stayed, and a song that both have under one path showed the other's.

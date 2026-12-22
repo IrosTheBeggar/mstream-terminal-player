@@ -728,6 +728,9 @@ impl App {
         self.library.set(Vec::new());
         self.library.trail.clear();
         self.library_stack = super::nav::Drill::new(crate::tui::worker::LibraryNode::Root);
+        // So were the songs similar to what plays: the new server may have
+        // a song of its own under that path.
+        self.now_discover = None;
         // The Discover room's answer, pins and prefs were the old server's
         // (discovery-page clause 31).
         self.reset_taste();

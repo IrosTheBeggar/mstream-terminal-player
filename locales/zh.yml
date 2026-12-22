@@ -76,6 +76,7 @@ play:
   unplayable_all: "无法播放这些曲目 — 请检查文件或服务器。"
   skipping_why: "跳过无法播放的曲目 — %{what}：%{why}"
   skipping: "跳过无法播放的曲目 — %{what}"
+  similar_elsewhere: "这首曲目来自另一台服务器"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.

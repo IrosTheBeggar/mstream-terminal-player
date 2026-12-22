@@ -76,6 +76,7 @@ play:
   unplayable_all: "Impossibile riprodurre queste tracce — controlla i file o il server."
   skipping_why: "Salto una traccia che non si riproduce — %{what}: %{why}"
   skipping: "Salto una traccia che non si riproduce — %{what}"
+  similar_elsewhere: "questa traccia è di un altro server"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.

@@ -16,7 +16,7 @@ use ratatui::widgets::{
 
 use crate::api::types::fmt_duration;
 
-use super::app::{App, DjRow, NowTab, Repeat};
+use super::app::{App, DjRow, LOOK_LOST, NowTab, Repeat};
 use crate::api::types::TrackMetadata;
 
 /// The glyphs the drawing code varies, resolved once. Process-wide rather
@@ -633,11 +633,22 @@ fn render_now_discover(frame: &mut Frame, area: Rect, app: &mut App) {
         head,
     );
 
+    if app.now_playing.is_some() && app.playing_elsewhere() {
+        return render_now_placeholder(frame, rest, "", &t!("play.similar_elsewhere"));
+    }
+    let looking = || format!("{} looking…", spinner_frame());
     let Some(shown) = app.now_discover.as_ref() else {
-        return render_now_placeholder(frame, rest, "", "nothing playing to compare against");
+        // Something plays, and nothing is asked: the server is on its way,
+        // or it did not come.
+        let why = match app.now_playing {
+            None => "nothing playing to compare against".to_string(),
+            Some(_) if app.connected || app.connecting => looking(),
+            Some(_) => LOOK_LOST.to_string(),
+        };
+        return render_now_placeholder(frame, rest, "", &why);
     };
     if shown.pending {
-        return render_now_placeholder(frame, rest, "", &format!("{} looking…", spinner_frame()));
+        return render_now_placeholder(frame, rest, "", &looking());
     }
     if shown.tracks.is_empty() {
         // The server's own words when it has them — an unanalysed track and
@@ -1965,6 +1976,24 @@ mod tests {
         assert_eq!(app.now_tab(), NowTab::Queue, "→ is not navigation any more");
         app.handle_action(Action::NowLeft);
         assert_eq!(app.now_tab(), NowTab::Queue);
+    }
+
+    /// A song of another server is not asked about, and the Similar tab says
+    /// so in the user's language. It said the song had nothing to be compared
+    /// with, or showed what the browsed server has under the same path.
+    #[test]
+    fn the_similar_tab_says_that_the_song_is_another_servers() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut app = connected_app();
+        app.replace_queue(vec![tagged_track()]);
+        app.play_index(0);
+        app.fullscreen = true;
+        app.now_tab = NowTab::Discover;
+        let words = "this song is from another server";
+        assert!(!draw(&mut app).contains(words), "its own is looked for");
+        app.queue.items[0].origin.server = "http://office:3000".into();
+        let text = draw(&mut app);
+        assert!(text.contains(words), "{text}");
     }
 
     #[test]

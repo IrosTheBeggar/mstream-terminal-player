@@ -1868,14 +1868,26 @@ pub struct NowDiscover {
     /// about a track that has since finished, and the panel is already
     /// showing the next one's wait.
     pub seed: String,
+    /// The token it was asked with: a 401 to that one is the end of it, a
+    /// 401 to another server's is not.
+    token: Option<String>,
     pub tracks: Vec<crate::api::types::SimilarTrack>,
     pub pending: bool,
+    /// The look came to nothing: no answer, or none that is the server's
+    /// word on the song. It stands until the tab is left, and the tab
+    /// opened again asks again.
+    pub failed: bool,
     /// Why the list is short or empty, in the server's own words — an
     /// unanalysed track, a library with nothing close, discovery switched
     /// off. Kept here rather than flashed in the footer: it describes what
     /// is on screen.
     pub note: Option<String>,
 }
+
+/// What the Similar tab says of a look nobody answered. Not the empty list's
+/// words: "nothing close in your library" is the server's answer, and this
+/// is the absence of one. What went wrong is in the footer.
+pub(crate) const LOOK_LOST: &str = "that look didn't come back";
 
 /// Choosing which genres the filter applies to.
 #[derive(Clone, Debug, Default)]
@@ -2882,20 +2894,11 @@ impl App {
         // The Peer recs room's asking flags only: a door ask with no
         // session answers here, never on its own event.
         self.clear_peer_recs_waits();
-        // So does the full-screen Discover panel. Its wait is only ever
-        // cleared by a matching reply, and `refresh_now_discover` will not
-        // re-ask while an entry for this seed exists — so an error left it
-        // spinning "looking…" until the track ended.
-        if let Some(shown) = self.now_discover.as_mut() {
-            if shown.pending {
-                shown.pending = false;
-                // Not the empty-list wording: "nothing close in your
-                // library" is the server's answer, and this is the absence
-                // of one. What actually went wrong is in the footer.
-                shown.note = Some("that look didn't come back".into());
-            }
-        }
-        // And the Auto-DJ sample. It used to be a modal, and closing the
+        // Not the full-screen Discover panel's: its look fails under its
+        // own name (`Event::DiscoverFailed`), and another ask's failure
+        // says nothing of an answer still to come.
+        //
+        // The Auto-DJ sample's, though. It used to be a modal, and closing the
         // modal dropped the panel and this flag with it; as a tab the panel
         // outlives every request, so one failed sample disabled the row for
         // the rest of the session.
@@ -3688,23 +3691,62 @@ impl App {
     /// what is sounding cannot be left describing the track before this one.
     /// The entry is the guard against asking twice — it exists from the
     /// moment the request goes out.
+    ///
+    /// A look that failed keeps its entry too, for as long as the tab is in
+    /// front: this runs after every event, and an entry let go of at once
+    /// would be asked for in a loop. It goes as the tab is left, so opening
+    /// the tab again asks again.
+    ///
+    /// Only the browsed server is asked, about a song of its own: another
+    /// server's song is another recording under that path there, or none.
     fn refresh_now_discover(&mut self) -> Option<Effect> {
         if !self.on_now_discover() {
+            if self.now_discover.as_ref().is_some_and(|shown| shown.failed) {
+                self.now_discover = None;
+            }
             return None;
         }
         let seed = self.now_playing.clone()?;
-        if self.now_discover.as_ref().is_some_and(|shown| shown.seed == seed.filepath) {
+        let elsewhere = self.playing_elsewhere();
+        if !elsewhere && self.now_discover.as_ref().is_some_and(|shown| shown.seed == seed.filepath) {
+            return None;
+        }
+        self.now_discover = None;
+        self.now_scroll = 0;
+        self.now_offset = 0;
+        // Nor before the session is up: asked while a Connect is out, it is
+        // put to the server left where that one fails.
+        if elsewhere || !self.connected {
             return None;
         }
         self.now_discover = Some(NowDiscover {
             seed: seed.filepath.clone(),
+            token: self.session.token.clone(),
             tracks: Vec::new(),
             pending: true,
+            failed: false,
             note: None,
         });
-        self.now_scroll = 0;
-        self.now_offset = 0;
-        Some(Effect::Api(ApiCmd::Discover { seed: Box::new(seed) }))
+        Some(Effect::Api(ApiCmd::Discover { seed: Box::new(seed), generation: self.session_gen }))
+    }
+
+    /// The look out for the full-screen Discover panel will not be answered.
+    fn look_failed(&mut self) {
+        if let Some(shown) = self.now_discover.as_mut()
+            && shown.pending
+        {
+            shown.pending = false;
+            shown.failed = true;
+            shown.note = Some(LOOK_LOST.into());
+        }
+    }
+
+    /// Whether the playing row is another server's than the one browsed.
+    pub(crate) fn playing_elsewhere(&self) -> bool {
+        self.queue
+            .current
+            .and_then(|index| self.queue.items.get(index))
+            .is_some_and(|item| !self.is_session_origin(&item.origin))
     }
 
     /// The neighbour under the cursor, when that panel is what is up.
@@ -5670,12 +5712,16 @@ impl App {
             Event::Unauthorized { token } if self.signed_out_by(token) => {
                 self.search_out = false;
                 self.dj_genres_refused();
+                self.look_failed();
                 self.clear_pending();
             }
             // A guest's is renewed, and what waits is asked again; any other
             // says nothing of what the rooms wait for.
             Event::Unauthorized { token } => {
                 self.dj_genres_refused();
+                if self.now_discover.as_ref().is_some_and(|shown| shown.token == *token) {
+                    self.look_failed();
+                }
                 self.clear_pending_but_rooms(token);
             }
             Event::Error(_) => self.clear_pending(),
@@ -6039,17 +6085,33 @@ impl App {
                 credit
             }
             // The full-screen panel's answer.
-            Event::Discover { tracks, note, seed } => {
+            Event::Discover { tracks, note, seed, generation } => {
+                // The server the session has left knew another song by that
+                // path.
+                if generation != self.session_gen {
+                    return Vec::new();
+                }
                 // A reply about a seed the panel has since been re-aimed at
                 // something else describes a wait that is already over.
                 let Some(shown) = self.now_discover.as_mut().filter(|s| s.seed == seed) else {
                     return Vec::new();
                 };
                 shown.pending = false;
+                shown.failed = false;
                 shown.tracks = tracks;
                 shown.note = note;
                 self.now_scroll = 0;
                 self.now_offset = 0;
+                Vec::new()
+            }
+            // The look waited for ends its own wait and says why; one for a
+            // song since gone, or of a server since left, says nothing.
+            Event::DiscoverFailed { seed, generation, why } => {
+                let waited = |shown: &NowDiscover| shown.pending && shown.seed == seed;
+                if generation == self.session_gen && self.now_discover.as_ref().is_some_and(waited) {
+                    self.look_failed();
+                    self.error(why);
+                }
                 Vec::new()
             }
             // The four DJ replies go through one door, so the in-flight

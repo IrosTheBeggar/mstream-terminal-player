@@ -867,7 +867,8 @@ fn a_verb_in_the_full_screen_view_queues_no_song_out_of_sight() {
 
     app.now_tab = NowTab::Discover;
     assert!(app.now_discover.as_ref().is_some_and(|shown| shown.pending), "it was still looking");
-    app.apply_event(Event::Discover { tracks: vec![near("near", 0.9)], note: None, seed: "playing".into() });
+    let generation = app.session_gen();
+    app.apply_event(Event::Discover { tracks: vec![near("near", 0.9)], note: None, seed: "playing".into(), generation });
     app.handle_action(Action::AddToQueue);
     assert_eq!(app.queue.items.last().unwrap().filepath, "near", "the row in hand");
     app.fullscreen = false;
@@ -1080,6 +1081,7 @@ fn the_full_screen_panel_still_just_follows_the_speakers() {
         tracks: vec![near("near-one", 0.94), near("near-two", 0.9)],
         note: None,
         seed: "first".into(),
+        generation: app.session_gen(),
     });
     assert_eq!(app.now_discover.as_ref().unwrap().tracks.len(), 2);
 
@@ -1092,9 +1094,180 @@ fn the_full_screen_panel_still_just_follows_the_speakers() {
     // The track changing re-aims it, and the old answer is dropped.
     app.handle_action(Action::NextTrack);
     assert_eq!(app.now_discover.as_ref().unwrap().seed, "second");
-    app.apply_event(Event::Discover { tracks: vec![near("stale", 0.5)], note: None, seed: "first".into() });
+    app.apply_event(Event::Discover {
+        tracks: vec![near("stale", 0.5)],
+        note: None,
+        seed: "first".into(),
+        generation: app.session_gen(),
+    });
     assert!(app.now_discover.as_ref().unwrap().tracks.is_empty());
     assert!(app.now_discover.as_ref().unwrap().pending);
+}
+
+/// The songs whose neighbours these effects ask for.
+fn looks_asked(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Discover { seed, .. }) => Some(seed.filepath.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Similar tab opened by its number, and what that asks.
+fn open_similar(app: &mut App) -> Vec<String> {
+    app.fullscreen = true;
+    let at = app.now_tabs().iter().position(|tab| *tab == NowTab::Discover).expect("the tab stands");
+    looks_asked(&app.handle_action(Action::SelectNowTab(at)))
+}
+
+/// A look for `seed`'s neighbours that found nobody to answer it.
+fn look_lost(app: &App, seed: &str) -> Event {
+    Event::DiscoverFailed { seed: seed.into(), generation: app.session_gen(), why: "could not reach server".into() }
+}
+
+/// Row `index` started, with what the shell's funnel adds to it.
+fn play_settled(app: &mut App, index: usize) -> Vec<Effect> {
+    let effects = app.play_index(index);
+    app.settle(effects)
+}
+
+/// Office answers, and it can say what is similar.
+fn office_with_similar() -> Event {
+    let ping = crate::api::types::Ping { vpaths: vec!["music".into()], discovery: true, ..Default::default() };
+    Event::Connected {
+        server: OFFICE.into(),
+        id: OFFICE.into(),
+        username: None,
+        token: Some("ot".into()),
+        ping: Box::new(ping),
+    }
+}
+
+/// Similar opened while the server was down said so and never asked again,
+/// not when the server was back and the tab was opened anew: the failed look
+/// went on standing for the answer. And asked again on the spot, it would be
+/// asked for after every event, for as long as the server is down.
+#[test]
+fn a_look_that_failed_is_asked_again_when_the_tab_is_opened_again_and_not_before() {
+    let mut app = connected_app();
+    app.replace_queue(vec![track("first"), track("second")]);
+    app.play_index(0);
+    assert_eq!(open_similar(&mut app), ["first"]);
+
+    let lost = look_lost(&app, "first");
+    assert!(looks_asked(&app.apply_event(lost)).is_empty());
+    let shown = app.now_discover.as_ref().unwrap();
+    assert_eq!((shown.pending, shown.failed, shown.note.as_deref()), (false, true, Some(LOOK_LOST)));
+    assert!(app.message.as_ref().is_some_and(|m| m.text == "could not reach server"), "{:?}", app.message);
+    for _ in 0..3 {
+        assert!(looks_asked(&app.apply_event(Event::PlaylistNames { names: None })).is_empty());
+        assert!(looks_asked(&app.handle_action(Action::Down)).is_empty());
+    }
+
+    app.handle_action(Action::SelectNowTab(0));
+    assert_eq!(open_similar(&mut app), ["first"], "opened again");
+    assert!(app.now_discover.as_ref().unwrap().pending);
+    assert!(looks_asked(&app.apply_event(Event::PlaylistNames { names: None })).is_empty(), "once");
+
+    // The server's own "nothing close" is an answer, and is kept.
+    app.apply_event(Event::Discover {
+        tracks: Vec::new(),
+        note: Some("nothing in your library sounds like this".into()),
+        seed: "first".into(),
+        generation: app.session_gen(),
+    });
+    app.handle_action(Action::SelectNowTab(0));
+    assert!(open_similar(&mut app).is_empty(), "it has been answered");
+
+    // Another song is another question, wherever the last one ended.
+    assert_eq!(looks_asked(&app.handle_action(Action::NextTrack)), ["second"]);
+    let lost = look_lost(&app, "second");
+    app.apply_event(lost);
+    assert_eq!(looks_asked(&play_settled(&mut app, 0)), ["first"]);
+}
+
+/// Any ask's failure ended the look too, and so did a 401 to another
+/// server's token: the tab said that the look had not come back, with its
+/// answer on the way.
+#[test]
+fn only_its_own_failure_ends_a_look() {
+    let looking = || {
+        let mut app = connected_app();
+        app.replace_queue(vec![track("first")]);
+        app.play_index(0);
+        assert_eq!(open_similar(&mut app), ["first"]);
+        app
+    };
+    let mut app = looking();
+    for other in [Event::Error("couldn't rename Road: gone".into()), refused_to("another server's"), look_lost(&app, "second")] {
+        app.apply_event(other);
+        assert!(app.now_discover.as_ref().unwrap().pending, "still out");
+    }
+    // One to the session's own, which it was asked with, is its end; and to
+    // the one it was asked with, where the session has a newer one by now.
+    for renewed in [false, true] {
+        let mut app = looking();
+        if renewed {
+            app.session.token = Some("newer".into());
+        }
+        app.apply_event(refused_to("tok"));
+        assert!(app.now_discover.as_ref().unwrap().failed, "renewed: {renewed}");
+    }
+}
+
+/// A server was switched to with Similar open: the last one's neighbours
+/// stayed under the song, and a song the two servers have by one path took
+/// the last one's answer for its own. Neither server is asked about a song
+/// of the other.
+#[test]
+fn similar_songs_belong_to_the_server_they_were_asked_of() {
+    let mut app = connected_app();
+    app.push_queue(track("music/a.mp3"));
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.play_index(0);
+    assert_eq!(open_similar(&mut app), ["music/a.mp3"]);
+    let left = app.session_gen();
+    let answer = |of: &str, generation: u64| Event::Discover {
+        tracks: vec![near(of, 0.9)],
+        note: None,
+        seed: "music/a.mp3".into(),
+        generation,
+    };
+    app.apply_event(answer("music/theirs.mp3", left));
+    assert_eq!(app.now_discover.as_ref().unwrap().tracks.len(), 1);
+
+    app.adopt_server(office_session(), None);
+    assert!(app.now_discover.is_none(), "the last server's songs went with it");
+    let effects = app.apply_event(office_with_similar());
+    assert!(app.playing_elsewhere() && app.on_now_discover());
+    assert!(looks_asked(&effects).is_empty() && app.now_discover.is_none(), "office does not know that song");
+
+    // Its own of the same path it is asked about, and the late answer of the
+    // server left is not taken for its.
+    assert_eq!(looks_asked(&app.handle_action(Action::NextTrack)), ["music/a.mp3"]);
+    app.apply_event(answer("music/theirs.mp3", left));
+    app.apply_event(Event::DiscoverFailed { seed: "music/a.mp3".into(), generation: left, why: "gone".into() });
+    let shown = app.now_discover.as_ref().unwrap();
+    assert!(shown.pending && shown.tracks.is_empty(), "{shown:?}");
+    app.apply_event(answer("music/ours.mp3", app.session_gen()));
+    assert_eq!(app.now_discover.as_ref().unwrap().tracks[0].filepath, "music/ours.mp3");
+}
+
+/// While a server is on its way nothing is asked: where that Connect fails
+/// the question goes to the server left, and its answer stood for the new
+/// one's. Once it is there the open tab asks by itself.
+#[test]
+fn a_look_waits_for_the_server_to_come() {
+    let mut app = connected_app();
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.fullscreen = true;
+    app.now_tab = NowTab::Discover;
+    app.adopt_server(office_session(), None);
+    assert!(looks_asked(&play_settled(&mut app, 0)).is_empty(), "office has not answered");
+    let effects = app.apply_event(office_with_similar());
+    assert_eq!(looks_asked(&effects), ["music/a.mp3"]);
 }
 
 #[test]
@@ -7860,17 +8033,14 @@ fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
 fn a_wait_nothing_will_answer_is_given_up_on() {
     // Every "waiting" flag in the player has to be cleared by the error
     // funnel as well as by its own reply, because the reply is exactly what
-    // an error means you will not get. Two of these were missed: the
-    // Auto-DJ sample lost its reset when the panel stopped being a modal
-    // that could be closed, and the full-screen Discover panel never had
-    // one — and neither can be retried while its flag is still up.
+    // an error means you will not get. The Auto-DJ sample's was missed: it
+    // lost its reset when the panel stopped being a modal that could be
+    // closed, and it cannot be retried while its flag is still up. (The
+    // full-screen Discover panel fails under its own name.)
     let mut app = connected_app();
     app.replace_queue(vec![track("first")]);
     app.play_index(0);
-    on_the_now_discover_tab(&mut app);
-    assert!(app.now_discover.as_ref().unwrap().pending);
-
-    // Same view, one tab along — leaving Discover does not answer its wait.
+    app.fullscreen = true;
     while app.now_tab() != NowTab::AutoDj {
         app.handle_action(Action::NowTabNext);
     }
@@ -7881,13 +8051,6 @@ fn a_wait_nothing_will_answer_is_given_up_on() {
     app.apply_event(Event::Error("the server hung up".into()));
 
     assert!(!app.dj_panel.sample_pending, "the sample row is askable again");
-    let shown = app.now_discover.as_ref().unwrap();
-    assert!(!shown.pending, "the panel stops saying it is looking");
-    // And it must not claim the *server* said there was nothing close —
-    // that is an answer, and this is the absence of one.
-    let why = shown.note.as_deref().unwrap_or_default();
-    assert!(!why.contains("nothing close"), "got {why:?}");
-    assert!(why.contains("didn't come back"), "got {why:?}");
 
     // Asking again is the point of clearing it.
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sample).unwrap();

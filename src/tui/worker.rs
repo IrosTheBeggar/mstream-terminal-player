@@ -287,7 +287,8 @@ pub enum ApiCmd {
     /// route itself deliberately answers both the same way.
     DiscoveryProbe,
     /// The songs that sound like `seed`, for the Now Playing view's panel.
-    Discover { seed: Box<Track> },
+    /// Stamped like `Library`.
+    Discover { seed: Box<Track>, generation: u64 },
     /// Ask the GUI's Discover room for one part of its answer
     /// (discovery-page contract, clause 30) — a destination on the command,
     /// not a second command (the D7 habit). `seq` and `generation` come
@@ -916,12 +917,19 @@ pub enum Event {
     /// these arrive in order, so a position says nothing a rank could not,
     /// where the cosine says how much of a neighbour each one actually is.
     /// `seed` is the filepath they were asked about. The panel follows the
-    /// speakers, so the seed is what tells a stale reply.
+    /// speakers, so the seed is what tells a stale reply — and `generation`,
+    /// the ask's own, one of a server since left, which may have a song
+    /// under the same path.
     Discover {
         tracks: Vec<crate::api::types::SimilarTrack>,
         note: Option<String>,
         seed: String,
+        generation: u64,
     },
+    /// The look for `seed`'s neighbours came to nothing, and why: by its own
+    /// name, as [`Event::SearchFailed`] is, so another ask's failure does not
+    /// end it. A 401 stays [`Event::Unauthorized`].
+    DiscoverFailed { seed: String, generation: u64, why: String },
     /// One part of the Discover room's answer, or why there is none —
     /// never an [`Event::Error`], which would clear every other wait: the
     /// failed half says so in its own panes and the other stands (clause
@@ -1755,6 +1763,15 @@ pub(crate) fn search_event(answered: Event, query: String, generation: u64) -> E
     }
 }
 
+/// The same for the Now Playing panel's look: its failure says which look
+/// it was.
+fn discover_event(answered: Event, seed: String, generation: u64) -> Event {
+    match answered {
+        Event::Error(why) => Event::DiscoverFailed { seed, generation, why },
+        answered => answered,
+    }
+}
+
 pub(crate) fn playlist_names_event(result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>) -> Event {
     Event::PlaylistNames { names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
 }
@@ -2019,16 +2036,24 @@ fn spawn_read(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) {
     thread::Builder::new().name("mstream-api-read".into()).spawn(read_job(client, events, cmd)).ok();
 }
 
-/// What a read's thread does. A search's job let go before it has answered,
-/// the thread refused or unwound, answers as failed ([`OwedSearch`]).
+/// What a read's thread does. The job of a search or a look let go before it
+/// has answered, the thread refused or unwound, answers as failed ([`Owed`]).
 #[cfg(not(target_arch = "wasm32"))]
 fn read_job(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) -> impl FnOnce() + Send + 'static {
-    let owed = match &cmd {
-        ApiCmd::Search { query, generation } => {
-            Some(OwedSearch { events: events.clone(), query: query.clone(), generation: *generation, answered: false })
-        }
+    let lost = match &cmd {
+        ApiCmd::Search { query, generation } => Some(Event::SearchFailed {
+            query: query.clone(),
+            generation: *generation,
+            why: "the search was lost before it was answered".into(),
+        }),
+        ApiCmd::Discover { seed, generation } => Some(Event::DiscoverFailed {
+            seed: seed.filepath.clone(),
+            generation: *generation,
+            why: "the look was lost before it was answered".into(),
+        }),
         _ => None,
     };
+    let owed = lost.map(|lost| Owed { events: events.clone(), lost: Some(lost) });
     move || {
         let event = answer(client.as_deref(), cmd);
         if let Some(owed) = owed {
@@ -2038,30 +2063,28 @@ fn read_job(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) -> 
     }
 }
 
-/// The answer a search is owed. The App waits for it however long it takes,
-/// and while it does, asking for the same words again asks nothing: a search
-/// whose answer was lost would be waited for until other words were typed.
+/// The answer a search is owed, or a look for similar songs. The App waits
+/// for it however long it takes, and while it does, asking for the same words
+/// again asks nothing: a search whose answer was lost would be waited for
+/// until other words were typed, a look until another song plays.
 #[cfg(not(target_arch = "wasm32"))]
-struct OwedSearch {
+struct Owed {
     events: Sender<Event>,
-    query: String,
-    generation: u64,
-    answered: bool,
+    /// What it answers with if it never answers.
+    lost: Option<Event>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl OwedSearch {
+impl Owed {
     fn answered(mut self) {
-        self.answered = true;
+        self.lost = None;
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl Drop for OwedSearch {
+impl Drop for Owed {
     fn drop(&mut self) {
-        if !self.answered {
-            let why = "the search was lost before it was answered".to_string();
-            let lost = Event::SearchFailed { query: std::mem::take(&mut self.query), generation: self.generation, why };
+        if let Some(lost) = self.lost.take() {
             let _ = self.events.send(lost);
         }
     }
@@ -2218,18 +2241,20 @@ fn spawn_art_runner(lane: Lane, events: Sender<Event>) {
     }
 }
 
-/// One read, answered, and a search's under its own words whichever way it
-/// failed ([`search_event`]).
+/// One read, answered, and a search's or a look's under its own name
+/// whichever way it failed ([`search_event`], [`discover_event`]).
 #[cfg(not(target_arch = "wasm32"))]
 fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
-    let search = match &cmd {
-        ApiCmd::Search { query, generation } => Some((query.clone(), *generation)),
-        _ => None,
-    };
-    let answered = answer_read(client, cmd);
-    match search {
-        Some((query, generation)) => search_event(answered, query, generation),
-        None => answered,
+    match &cmd {
+        ApiCmd::Search { query, generation } => {
+            let (query, generation) = (query.clone(), *generation);
+            search_event(answer_read(client, cmd), query, generation)
+        }
+        ApiCmd::Discover { seed, generation } => {
+            let (seed, generation) = (seed.filepath.clone(), *generation);
+            discover_event(answer_read(client, cmd), seed, generation)
+        }
+        _ => answer_read(client, cmd),
     }
 }
 
@@ -2384,7 +2409,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
         ApiCmd::FederationPeers { parent } => {
             Ok(Event::FederationPeers { parent, peers: c.federation_peers().ok() })
         }
-        ApiCmd::Discover { seed } => crate::api::wait(discover(c, &seed)),
+        ApiCmd::Discover { seed, generation } => crate::api::wait(discover(c, &seed, generation)),
         ApiCmd::SavePlaylist { name, files } => {
             let count = files.len();
             c.playlist_save(&name, &files).map(|()| Event::PlaylistSaved { name, count })
@@ -3724,11 +3749,12 @@ const DISCOVER_LIMIT: u32 = 40;
 /// The route has three non-answers — the feature is off, the seed hasn't
 /// been embedded yet, or nothing is close. None is a failure, so each gets a
 /// sentence and an empty list rather than an error.
-pub(crate) async fn discover(client: &Client, seed: &Track) -> Result<Event, ApiError> {
+pub(crate) async fn discover(client: &Client, seed: &Track, generation: u64) -> Result<Event, ApiError> {
     let answer = |tracks, note: Option<&str>| Event::Discover {
         tracks,
         note: note.map(str::to_string),
         seed: seed.filepath.clone(),
+        generation,
     };
     let Some(found) = client.similar_tracks_async(&seed.filepath, DISCOVER_LIMIT).await? else {
         return Ok(answer(Vec::new(), Some("discovery is switched off on this server")));
@@ -5146,6 +5172,40 @@ mod tests {
         assert!(heard.try_recv().is_err(), "once");
         drop(read_job(None, events, ApiCmd::Browse("music".into())));
         assert!(heard.try_recv().is_err(), "a folder's is not a search's");
+    }
+
+    /// The Similar tab's look names itself by every way it can fail, so it is
+    /// asked for again. It failed as any ask does, and the App took any ask's
+    /// failure for the look's, whose answer was still to come.
+    #[test]
+    fn a_look_that_fails_is_told_by_its_song_whichever_way_it_failed() {
+        use crate::api::tests::{canned_server_bodies, json_reply};
+        let (port, _seen) = canned_server_bodies(vec![
+            json_reply("500 Internal Server Error", serde_json::json!({ "error": "boom" })),
+            json_reply("401 Unauthorized", serde_json::json!({ "error": "Authentication Error" })),
+            json_reply("403 Forbidden", serde_json::json!({ "error": "off" })),
+        ]);
+        let c = Client::new(&format!("http://127.0.0.1:{port}")).unwrap().with_token(Some("tok".into()));
+        let look = || {
+            let seed = Track { filepath: "music/a.mp3".into(), metadata: Default::default() };
+            ApiCmd::Discover { seed: Box::new(seed), generation: 4 }
+        };
+        let lost = |event: &Event, said: &str| {
+            matches!(event, Event::DiscoverFailed { seed, generation: 4, why } if seed == "music/a.mp3" && why.contains(said))
+        };
+        for (client, said) in [(None, "not connected to a server"), (Some(&c), "boom")] {
+            let answered = answer(client, look());
+            assert!(lost(&answered, said), "{answered:?}");
+        }
+        let answered = answer(Some(&c), look());
+        assert!(matches!(answered, Event::Unauthorized { .. }), "a 401 is the session's: {answered:?}");
+        let answered = answer(Some(&c), look());
+        assert!(matches!(answered, Event::Discover { generation: 4, .. }), "switched off is an answer: {answered:?}");
+        // A thread that never ran.
+        let (events, heard) = std::sync::mpsc::channel();
+        drop(read_job(None, events, look()));
+        let answered = heard.try_recv().expect("an answer, though no thread ran");
+        assert!(lost(&answered, "lost"), "{answered:?}");
     }
 
     #[test]

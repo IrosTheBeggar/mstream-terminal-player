@@ -76,6 +76,7 @@ play:
   unplayable_all: "Impossible de lire ces pistes — vérifiez les fichiers ou le serveur."
   skipping_why: "Piste illisible ignorée — %{what} : %{why}"
   skipping: "Piste illisible ignorée — %{what}"
+  similar_elsewhere: "cette piste vient d'un autre serveur"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
