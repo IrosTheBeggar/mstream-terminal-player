@@ -951,9 +951,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
     does not come Back is undone, as any folder that will not open is. The
     next press asks for that one again, for the line may have failed and not
     the folder; where it has not come twice, for it can be gone for good, the
-    press after goes on past it. Where the folder left had never come either
-    there is nothing to go back to: Back stands, and the next press goes on
-    from there. At the top it asks for the top again.
+    press after goes on past it. After two presses at once it is the second
+    one's folder that is asked for again. Where the folder left had never
+    come either there is nothing to go back to: Back stands, and the next
+    press goes on from there. At the top it asks for the top again.
   - **The list of the libraries stood under the name of one.** A server with
     one library has no way back to that list: it opened there at a saved
     `/`, and Back out of the library, on its way still or listed, put the
@@ -1089,6 +1090,8 @@ additions to drawn idioms. Revisit if discussion disagrees.
   - a folder on its way as its server asks for a new sign-in, and put back
     by another request's error after that, takes the place of the rows put
     back though they were used;
+  - where a new sign-in sees one library alone and Files is at the top of
+    it, the `..` row does nothing until that library has been listed again;
   - a read of the last server that fails while the switch is out ends the
     wait for it: the room says that the server picked is offline until it
     answers, and a server left may open meanwhile;

@@ -3108,7 +3108,8 @@ impl App {
     /// Where Back asked from there in vain it is that one once more, for the
     /// line may have failed and not the folder; and the one above it after
     /// that, for it can be gone for good: asked for at every press, it let
-    /// nobody out.
+    /// nobody out. Pressed twice before anything answered, it asked for the
+    /// second one last, and that one is asked for again.
     fn folder_above(&self) -> String {
         let last = self.browse_undone.as_ref().filter(|last| last.at == self.path && !last.asked.starts_with(&last.at));
         let from = match last {
@@ -3117,7 +3118,11 @@ impl App {
             None => &self.path,
         };
         let above = from.trim_matches('/').rsplit_once('/').map(|(above, _)| above);
-        above.unwrap_or(self.browser_root()).to_string()
+        // The column behind a library is the list of them, whose name is none
+        // of theirs: a row of it can be opened after a sign-in that sees one
+        // library alone, which is the top from then on.
+        let top = if self.files.trail.is_empty() { self.browser_root() } else { "" };
+        above.unwrap_or(top).to_string()
     }
 
     /// Whether Files' back has somewhere to go: a folder below the browse
@@ -6950,16 +6955,21 @@ impl App {
                         let left = self.files.lift();
                         self.files.trail.extend(left);
                     }
-                } else if !self.opening && path != self.path {
-                    // A reply for a folder we have since left. Taking it would
-                    // put that folder's rows on screen and drag `path` back in
-                    // after them, while the trail beside it still describes the
-                    // way to where the user actually is — and nothing
-                    // afterwards repairs that, because going back is answered
-                    // from the trail rather than by asking again. It is there
-                    // all the same, and Back does not go past it.
-                    self.browse_undone.take_if(|last| last.asked == path);
-                    return Vec::new();
+                } else if path != self.path {
+                    if !self.opening {
+                        // A reply for a folder we have since left. Taking it
+                        // would put that folder's rows on screen and drag `path`
+                        // back in after them, while the trail beside it still
+                        // describes the way to where the user actually is — and
+                        // nothing afterwards repairs that, because going back is
+                        // answered from the trail rather than by asking again. It
+                        // is there all the same, and Back does not go past it.
+                        self.browse_undone.take_if(|last| last.asked == path);
+                        return Vec::new();
+                    }
+                    // The first folder after a sign-in, and not the one Files is
+                    // in: the columns are the way to that one.
+                    self.files.trail.clear();
                 }
                 self.opening = false;
                 self.browse_undo = None;

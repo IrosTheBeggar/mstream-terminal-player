@@ -2851,11 +2851,15 @@ fn back_climbs_out_of_a_folder_that_is_gone_with_the_one_above() {
 /// after that goes on from there.
 #[test]
 fn back_goes_on_past_a_folder_above_that_does_not_come() {
-    let mut app = federated_app();
-    app.adopt_server(nas_session(), Some("music/Band/Old/Live".into()));
-    app.apply_event(connected_to(ATTIC, &nas(), "at"));
     let comes = |app: &mut App, path: &str, rows: &[&str]| app.apply_event(Event::Listing(Box::new(listing(path, rows, &[]))));
-    comes(&mut app, "music/Band/Old/Live", &["Moon"]);
+    let opened = || {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), Some("music/Band/Old/Live".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        comes(&mut app, "music/Band/Old/Live", &["Moon"]);
+        app
+    };
+    let mut app = opened();
     let fails = |app: &mut App, above: &str| {
         assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse(above.into())]);
         app.apply_event(Event::Error("not found".into()));
@@ -2890,6 +2894,13 @@ fn back_goes_on_past_a_folder_above_that_does_not_come() {
     assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music/Band".into())]);
     comes(&mut app, "music/Band", &["Old"]);
     assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music/Band", vec!["..", "Old"], true));
+    // Pressed twice before anything answered, it is the second one's folder
+    // that is asked for once more, and the one above that after it.
+    let mut app = opened();
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music/Band/Old".into())]);
+    for above in ["music/Band", "music/Band", "music"] {
+        fails(&mut app, above);
+    }
 }
 
 /// The list of the libraries stood under the name of a server's only one: Back
@@ -2963,6 +2974,35 @@ fn the_list_of_the_libraries_never_stands_under_the_name_of_one() {
             assert_eq!(shown(&app), at_the_only_one());
         }
     }
+    // At the list as it signs in, whose rows stand until the first folder has
+    // been listed. One of them is opened, and left again.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    comes(&mut app, "", &["music", "podcasts"]);
+    app.apply_event(refused_to("at"));
+    app.apply_event(connected_seeing(&["music"]));
+    open(&mut app, "podcasts", "podcasts");
+    comes(&mut app, "music", &["Air"]);
+    assert!(back(&mut app).is_empty());
+    assert_eq!(shown(&app), (String::new(), "music podcasts".into(), false));
+    // Two all along. The folder that was on its way as it signed in anew was
+    // put back by another read's error, and lands after a key: the column it
+    // was opened from went with the error.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    comes(&mut app, "", &["music", "podcasts"]);
+    open(&mut app, "music", "music");
+    comes(&mut app, "music", &["Air"]);
+    open(&mut app, "Air", "music/Air");
+    app.apply_event(refused_to("at"));
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    app.apply_event(Event::Error("no such playlist".into()));
+    app.handle_action(Action::Down);
+    comes(&mut app, "music/Air", &["Moon"]);
+    assert_eq!(shown(&app), ("music/Air".into(), ".. Moon".into(), true));
+    assert_eq!(back(&mut app), [ApiCmd::Browse("music".into())], "asked for, and not the list in its place");
 }
 
 /// An error says nothing of what failed. Any other read's put the way into a
