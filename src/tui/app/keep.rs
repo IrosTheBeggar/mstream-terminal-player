@@ -424,6 +424,11 @@ pub struct JobBook {
     /// (Esc on `[ Adding… ]`): the status line says how each went
     /// (clause 118).
     unseen: BTreeSet<u64>,
+    /// Starts said to be refused by a 401, which may have been another
+    /// ask's: the answer of one that was not is still to come.
+    refused: BTreeSet<u64>,
+    /// A Clear finished out.
+    clearing: bool,
 }
 
 impl JobBook {
@@ -943,6 +948,8 @@ pub struct KeepFlow {
     /// The place its last start sent ([`ApiCmd::JobStart`]'s): what LANDS
     /// IN reads while the start is out.
     sent: Option<Option<CollectionDestination>>,
+    /// Its start that a 401 was said of ([`JobBook::refused`]).
+    refused: Option<u64>,
     /// "Into a folder…"'s place for a folder copy (spec §6.6): the chooser
     /// sets it, nothing saves it.
     pub into: IntoPlace,
@@ -1578,24 +1585,43 @@ impl KeepState {
     /// Its server takes the sign-in saved for it no longer. What every frame
     /// asks for while it has no answer has one now: asked again it would be
     /// refused again, as fast as the refusals come. The page's rows keep
-    /// the marks they have, and a picker's folders say why. So does what was
-    /// pressed, a start or a Cancel: no other answer comes to those.
+    /// the marks they have, and the list and a picker's folders say why. So
+    /// does what was pressed, a start, a Cancel, a clear or a save: where it
+    /// is the one refused, no other answer comes.
     fn refused(&mut self) {
         let expired = || PluginFailure::Refused { status: 401, words: t!("conn.expired").to_string() };
         self.marks.lookup = None;
         for folders in self.dest.folders.values_mut().filter(|folders| **folders == Folders::Asking) {
             *folders = Folders::Failed(expired());
         }
-        if !self.book.starts.is_empty() {
+        if let Some(seq) = self.dest.saving {
+            self.dest.saved = Some((seq, Err(expired())));
+        }
+        let book = &mut self.book;
+        if book.asking.is_some() {
+            book.failures = book.failures.saturating_add(1);
+            book.failed = Some(expired());
+        }
+        if !book.starts.is_empty() {
             self.note = Some(KeepNote::StartFailed(expired()));
         }
-        if !self.book.cancelling.is_empty() {
+        if !book.cancelling.is_empty() {
             self.note = Some(KeepNote::CancelFailed(expired()));
         }
-        self.landed.extend(self.book.unseen.iter().map(|_| Err(expired())));
-        let starting = self.flow.as_ref().is_some_and(|flow| matches!(flow.phase, KeepPhase::Starting { .. }));
+        if book.clearing {
+            self.note = Some(KeepNote::ClearFailed(expired()));
+        }
+        self.landed.extend(book.unseen.iter().map(|_| Err(expired())));
+        book.refused.append(&mut book.starts);
+        book.refused.append(&mut book.unseen);
+        let starting = self.flow.as_ref().and_then(|flow| match flow.phase {
+            KeepPhase::Starting { ticket } => Some(ticket),
+            _ => None,
+        });
         self.end_waits();
-        if starting && let Some(flow) = self.flow.as_mut() {
+        if let (Some(ticket), Some(flow)) = (starting, self.flow.as_mut()) {
+            self.book.refused.insert(ticket);
+            flow.refused = Some(ticket);
             flow.phase = KeepPhase::Refused(expired());
         }
     }
@@ -1608,6 +1634,7 @@ impl KeepState {
         self.book.cancelling.clear();
         self.book.starts.clear();
         self.book.unseen.clear();
+        self.book.clearing = false;
         self.dest.reading = None;
         self.dest.saving = None;
         self.dest.listing = None;
@@ -3153,9 +3180,15 @@ impl App {
     }
 
     /// The jobs seen live and finished since the last call — the status
-    /// line's notes (clause 118), for the GUI to word.
+    /// line's notes (clause 118), for the GUI to word. But for the one the
+    /// open window follows, which says it itself. Another own server's too:
+    /// see [`App::keep_take_landed`].
     pub(crate) fn keep_take_news(&mut self) -> Vec<PluginJob> {
-        std::mem::take(&mut self.keep.news)
+        if let Some(KeepPhase::Following(id)) = self.keep.flow.as_ref().map(|flow| &flow.phase) {
+            let id = *id;
+            self.keep.news.retain(|job| job.id != id);
+        }
+        self.keep_states().flat_map(|state| std::mem::take(&mut state.news)).collect()
     }
 
     /// The starts a closed window sent that answered since — the job, or
@@ -3283,7 +3316,10 @@ impl App {
             return Vec::new();
         }
         match self.keep_way() {
-            Ok((generation, reach)) => vec![Effect::Api(ApiCmd::JobsClear { generation, reach })],
+            Ok((generation, reach)) => {
+                self.keep.book.clearing = true;
+                vec![Effect::Api(ApiCmd::JobsClear { generation, reach })]
+            }
             Err(failure) => {
                 self.keep.note = Some(KeepNote::ClearFailed(failure));
                 Vec::new()
@@ -3570,6 +3606,7 @@ impl App {
             jobs,
             phase,
             sent: None,
+            refused: None,
             into,
             folder_tags: None,
             tags_seq: None,
@@ -3622,6 +3659,7 @@ impl App {
             jobs: RowJobs { folders, ..RowJobs::default() },
             phase: KeepPhase::Off(why),
             sent: None,
+            refused: None,
             into: IntoPlace::default(),
             folder_tags: None,
             tags_seq: None,
@@ -4136,9 +4174,16 @@ impl App {
         if !self.keep_listed() {
             return (Vec::new(), None);
         }
-        let Some((generation, reach)) = self.keep_cmd() else { return (Vec::new(), None) };
+        let way = self.keep_way();
         let seq = self.keep.next_seq();
         let dest = &mut self.keep.dest;
+        let (generation, reach) = match way {
+            Ok(way) => way,
+            Err(failure) => {
+                dest.saved = Some((seq, Err(failure)));
+                return (Vec::new(), Some(seq));
+            }
+        };
         dest.saving = Some(seq);
         dest.saved = None;
         (vec![Effect::Api(ApiCmd::DestinationSave { seq, generation, reach, destination })], Some(seq))
@@ -4346,6 +4391,7 @@ impl App {
             Event::JobCancelled { id, answer, .. } => self.keep_cancelled(id, answer),
             Event::JobsCleared { answer, .. } => match answer {
                 Ok(_) => {
+                    self.keep.book.clearing = false;
                     // What went is gone from the book now; the list and the
                     // rows are asked again for the rest. A page's too, each
                     // that shows a finished copy: the book may never have
@@ -4359,6 +4405,7 @@ impl App {
                     effects
                 }
                 Err(failure) => {
+                    self.keep.book.clearing = false;
                     self.keep.note = Some(KeepNote::ClearFailed(failure));
                     Vec::new()
                 }
@@ -4605,13 +4652,15 @@ impl App {
 
     fn keep_started(&mut self, ticket: u64, answer: Result<Box<JobStarted>, PluginFailure>) -> Vec<Effect> {
         let from_list = self.keep.book.starts.remove(&ticket);
+        // The 401 it was said to be refused by was another ask's.
+        let after_all = self.keep.book.refused.remove(&ticket);
+        let ours = self.keep.flow.as_ref().is_some_and(|flow| match flow.phase {
+            KeepPhase::Starting { ticket: out } => out == ticket,
+            KeepPhase::Refused(_) => after_all && flow.refused == Some(ticket),
+            _ => false,
+        });
         // Its window closed while it was out: the status line says it.
-        let unseen = self.keep.book.unseen.remove(&ticket);
-        let ours = self
-            .keep
-            .flow
-            .as_ref()
-            .is_some_and(|f| f.phase == KeepPhase::Starting { ticket });
+        let unseen = self.keep.book.unseen.remove(&ticket) || after_all && !ours;
         match answer {
             Ok(started) => {
                 let job = started.job;
@@ -4748,11 +4797,21 @@ mod tests {
         state.book.cancelling.insert(7);
         state.refused();
         assert!(matches!(state.note.take(), Some(KeepNote::CancelFailed(failure)) if expired(&failure)), "a cancel");
+        state.book.clearing = true;
+        state.refused();
+        assert!(matches!(state.note.take(), Some(KeepNote::ClearFailed(failure)) if expired(&failure)), "a clear");
         state.book.unseen.insert(2);
         state.refused();
         assert!(matches!(&state.landed[..], [Err(failure)] if expired(failure)), "a start whose window was closed");
+        state.dest.saving = Some(3);
         state.refused();
-        assert!(state.note.is_none() && state.landed.len() == 1, "said once");
+        assert!(matches!(state.dest.saved.take(), Some((3, Err(failure))) if expired(&failure)), "a save");
+        assert!(state.book.failed.is_none(), "nor was the list asked for");
+        state.book.asking = Some(4);
+        state.refused();
+        assert!(state.book.failed.as_ref().is_some_and(expired) && state.book.failures == 1, "the list");
+        state.refused();
+        assert!(state.note.is_none() && state.landed.len() == 1 && state.dest.saved.is_none(), "said once");
     }
 
     fn album_done(copied: u64) -> serde_json::Value {
@@ -5067,6 +5126,7 @@ mod tests {
             jobs: RowJobs::default(),
             phase: KeepPhase::Choose,
             sent: None,
+            refused: None,
             into: IntoPlace::default(),
             folder_tags: None,
             tags_seq: None,

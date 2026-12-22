@@ -15134,26 +15134,31 @@ mod keep {
             (app, effects)
         };
         // Esc on `[ Adding… ]`: the start still lands, and the status line
-        // is handed the copy it started — once.
-        let (mut app, effects) = ready_room();
-        answer_lookup(&mut app, &effects, &[]);
-        let generation = app.session_gen();
-        app.apply_event(Event::Jobs { seq: job_asks(&effects)[0], generation, answer: Ok(Box::new(PluginJobList::default())) });
-        open_late(&mut app);
-        let effects = app.keep_start();
-        app.keep_close();
-        assert!(app.keep_take_landed().is_empty(), "nothing yet");
-        let queued = copy_job(42, "text:late train verse", None, "queued", B, serde_json::Value::Null);
-        land_start(&mut app, &effects, Ok(JobStarted { job: queued.clone(), created: true }));
-        assert_eq!(app.keep_take_landed(), vec![Ok(queued.clone())]);
-        assert!(app.keep_take_landed().is_empty(), "taken once");
-        // Seen live, its end is news as any copy's.
-        let mut done = queued;
-        done.state = crate::api::types::JobState::Done;
-        app.keep.watch = KeepWatch::Room;
-        let polled = app.tick_at(crate::clock::Instant::now() + std::time::Duration::from_secs(5));
-        app.apply_event(Event::Jobs { seq: job_asks(&polled)[0], generation, answer: Ok(Box::new(PluginJobList { jobs: vec![done], runner: None })) });
-        assert_eq!(app.keep_take_news().iter().map(|j| j.id).collect::<Vec<_>>(), [42]);
+        // is handed the copy it started — once. An open window says it itself.
+        for closed in [true, false] {
+            let (mut app, effects) = ready_room();
+            answer_lookup(&mut app, &effects, &[]);
+            let generation = app.session_gen();
+            app.apply_event(Event::Jobs { seq: job_asks(&effects)[0], generation, answer: Ok(Box::new(PluginJobList::default())) });
+            open_late(&mut app);
+            let effects = app.keep_start();
+            if closed {
+                app.keep_close();
+            }
+            assert!(app.keep_take_landed().is_empty(), "nothing yet");
+            let queued = copy_job(42, "text:late train verse", None, "queued", B, serde_json::Value::Null);
+            land_start(&mut app, &effects, Ok(JobStarted { job: queued.clone(), created: true }));
+            assert_eq!(app.keep_take_landed(), if closed { vec![Ok(queued.clone())] } else { Vec::new() });
+            assert!(app.keep_take_landed().is_empty(), "taken once");
+            // Seen live, its end is news as any copy's.
+            let mut done = queued;
+            done.state = crate::api::types::JobState::Done;
+            app.keep.watch = KeepWatch::Room;
+            let polled = app.tick_at(crate::clock::Instant::now() + std::time::Duration::from_secs(5));
+            app.apply_event(Event::Jobs { seq: job_asks(&polled)[0], generation, answer: Ok(Box::new(PluginJobList { jobs: vec![done], runner: None })) });
+            let news = app.keep_take_news().iter().map(|j| j.id).collect::<Vec<_>>();
+            assert_eq!(news, if closed { vec![42] } else { Vec::new() }, "closed: {closed}");
+        }
         // Refused: the refusal, for its words.
         let (mut app, effects) = open_and_start();
         app.keep_close();
@@ -16470,44 +16475,102 @@ mod keep {
     /// window was closed was said then, over whatever was open.
     #[test]
     fn a_queue_items_window_stays_and_its_cancel_is_heard_whichever_server_is_browsed() {
-        let other = "http://other:3000";
+        let mut app = with_another_server_browsed();
+        queue_items_window(&mut app, "Late Train Verse");
+        app.apply_event(Event::OwnPing { server: OTHER.into(), ping: Some(plugged_ping()) });
+        assert!(app.keep.flow.is_some() && app.keep.owner == HOST, "{}", app.keep.owner);
+
+        let cancel = |app: &mut App| {
+            let cancel = app.copies_act(71);
+            let Some(Effect::Api(ApiCmd::JobCancel { generation, .. })) = cancel.first() else { panic!("{cancel:?}") };
+            app.keep_close();
+            assert_eq!(app.keep.owner, OTHER);
+            *generation
+        };
+        let generation = cancel(&mut app);
+        app.apply_event(Event::JobCancelled { id: 71, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
+        assert!(app.keep_take_note().is_none(), "not in the list of the server in front");
+        assert!(matches!(app.keep_take_parked_note(), Some(KeepNote::CancelFailed(_))));
+        assert!(app.keep_take_parked_note().is_none(), "said once");
+        // One that took was said no sooner than its server was browsed.
+        queue_items_window(&mut app, "Late Train Verse");
+        let generation = cancel(&mut app);
+        let job = Some(copy_job(71, "text:late train verse", None, "cancelled", B, serde_json::Value::Null));
+        app.apply_event(Event::JobCancelled { id: 71, generation, answer: Ok(CancelAnswer::Cancelled(Box::new(JobCancelled { job, outcome: None }))) });
+        assert_eq!(app.keep_take_news().iter().map(|job| job.id).collect::<Vec<_>>(), [71]);
+
+        // So with a start whose window was closed before it was answered.
+        let (ticket, generation) = queue_items_start(&mut app);
+        app.keep_close();
+        app.apply_event(Event::JobStarted { ticket, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
+        assert_eq!(app.keep.owner, OTHER);
+        assert!(matches!(app.keep_take_landed()[..], [Err(_)]));
+    }
+
+    /// A 401 names no ask. One to the list, which is asked for as long as a
+    /// start is out, said of the start that it was refused; and where that had
+    /// been taken the window went on saying so, the copy running.
+    #[test]
+    fn a_start_that_was_said_to_be_refused_is_followed_where_it_was_taken() {
+        for (closed_before, closed_after) in [(false, false), (false, true), (true, false)] {
+            let what = format!("closed before the 401: {closed_before}, after: {closed_after}");
+            let mut app = with_another_server_browsed();
+            let (ticket, generation) = queue_items_start(&mut app);
+            if closed_before {
+                app.keep_close();
+            }
+            app.apply_event(Event::Unauthorized { token: Some("tok".into()) });
+            if closed_before {
+                assert!(matches!(app.keep_take_landed()[..], [Err(_)]), "{what}");
+            } else {
+                assert!(matches!(app.keep_view().unwrap().stage, KeepStage::Refused { .. }), "{what}");
+            }
+            if closed_after {
+                app.keep_close();
+            }
+            let job = copy_job(72, "text:night bus", None, "queued", B, serde_json::Value::Null);
+            app.apply_event(Event::JobStarted { ticket, generation, answer: Ok(Box::new(JobStarted { job: job.clone(), created: true })) });
+            if closed_before || closed_after {
+                assert_eq!(app.keep_take_landed(), [Ok(job)], "{what}");
+            } else {
+                assert!(matches!(app.keep_view().unwrap().stage, KeepStage::Job { .. }), "{what}");
+                assert!(app.keep_take_landed().is_empty(), "the window says it");
+            }
+        }
+    }
+
+    const OTHER: &str = "http://other:3000";
+
+    fn plugged_ping() -> Box<Ping> {
+        Box::new(Ping { discovery_plugins: true, ..Ping::default() })
+    }
+
+    /// Another own server browsed, and a copy of `HOST`'s running, 71.
+    fn with_another_server_browsed() -> App {
         let mut app = peer_app();
         let copy = copy_job(71, "text:late train verse", None, "running", B, serde_json::Value::Null);
         let asked = app.copies_open();
         let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
         app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs: vec![copy], runner: None })) });
-        app.servers.push(KnownServer { id: other.into(), name: "Other".into(), token: Some("o".into()), username: None, self_signed: false, peer: None, pairing: None, dj: Default::default() });
-        app.adopt_server(Session { server: other.into(), server_id: other.into(), token: Some("o".into()), ..Default::default() }, None);
-        let ping = || Box::new(Ping { discovery_plugins: true, ..Ping::default() });
-        app.apply_event(Event::Connected { server: other.into(), id: other.into(), username: None, token: None, ping: ping() });
+        app.servers.push(KnownServer { id: OTHER.into(), name: "Other".into(), token: Some("o".into()), username: None, self_signed: false, peer: None, pairing: None, dj: Default::default() });
+        app.adopt_server(Session { server: OTHER.into(), server_id: OTHER.into(), token: Some("o".into()), ..Default::default() }, None);
+        app.apply_event(Event::Connected { server: OTHER.into(), id: OTHER.into(), username: None, token: Some("o".into()), ping: plugged_ping() });
+        app
+    }
 
-        let late = peer_track("Boukmanflow/Borrowed Tapes/02.mp3", "Late Train Verse", "Boukmanflow", "Borrowed Tapes", None);
-        let target = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &late, None).unwrap();
+    /// Keep a copy open on a queued song of Stage Peer B's.
+    fn queue_items_window(app: &mut App, title: &str) {
+        let song = peer_track(&format!("Boukmanflow/Borrowed Tapes/{title}.mp3"), title, "Boukmanflow", "Borrowed Tapes", None);
+        let target = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &song, None).unwrap();
         app.keep_open(target);
-        app.apply_event(Event::OwnPing { server: other.into(), ping: Some(ping()) });
-        assert!(app.keep.flow.is_some() && app.keep.owner == HOST, "{}", app.keep.owner);
+    }
 
-        let cancel = app.copies_act(71);
-        let Some(Effect::Api(ApiCmd::JobCancel { generation, .. })) = cancel.first() else { panic!("{cancel:?}") };
-        let generation = *generation;
-        app.keep_close();
-        assert_eq!(app.keep.owner, other);
-        app.apply_event(Event::JobCancelled { id: 71, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
-        assert!(app.keep_take_note().is_none(), "not in the list of the server in front");
-        assert!(matches!(app.keep_take_parked_note(), Some(KeepNote::CancelFailed(_))));
-        assert!(app.keep_take_parked_note().is_none(), "said once");
-
-        // So with a start whose window was closed before it was answered.
-        let bus = peer_track("Boukmanflow/Borrowed Tapes/03.mp3", "Night Bus", "Boukmanflow", "Borrowed Tapes", None);
-        let target = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &bus, None).unwrap();
-        app.keep_open(target);
+    /// And its start out: the ticket and the generation it went with.
+    fn queue_items_start(app: &mut App) -> (u64, u64) {
+        queue_items_window(app, "Night Bus");
         let start = app.keep_start();
         let Some(Effect::Api(ApiCmd::JobStart { ticket, generation, .. })) = start.first() else { panic!("{start:?}") };
-        let (ticket, generation) = (*ticket, *generation);
-        app.keep_close();
-        app.apply_event(Event::JobStarted { ticket, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
-        assert_eq!(app.keep.owner, other);
-        assert!(matches!(app.keep_take_landed()[..], [Err(_)]));
+        (*ticket, *generation)
     }
 
     /// Stage Peer B browsed, its own server's gate open.
@@ -17398,6 +17461,9 @@ mod keep {
         assert!(matches!(app.keep_take_note(), Some(KeepNote::CancelFailed(failure)) if no_answer(&failure)), "a cancel");
         assert!(app.copies_clear().is_empty());
         assert!(matches!(app.keep_take_note(), Some(KeepNote::ClearFailed(failure)) if no_answer(&failure)), "a clear");
+        let (sent, seq) = app.keep_dest_save(None);
+        assert!(sent.is_empty() && app.keep_dest_saving().is_none());
+        assert!(matches!(app.keep_dest_take_saved(), Some((of, Err(failure))) if Some(of) == seq && no_answer(&failure)), "a save");
 
         // It is back, and the same press goes out.
         app.servers.push(own);
@@ -17433,6 +17499,10 @@ mod keep {
         assert!(listed(&app).is_empty(), "cleared");
         answered(&mut app, &anew, Vec::new());
         assert!(listed(&app).is_empty() && app.keep.book.asking.is_none());
+        // The clear has its answer: a 401 from here on is another ask's.
+        app.session.token = Some("guest".into());
+        app.apply_event(Event::Unauthorized { token: Some("tok".into()) });
+        assert!(app.keep_take_note().is_none());
 
         let (mut app, before) = over_a_list();
         let retry = app.copies_act(70);

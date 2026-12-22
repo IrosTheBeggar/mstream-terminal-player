@@ -50,7 +50,7 @@ use crate::kit::theme::{legacy_conhost, th};
 use crate::kit::{ListView, dim, scroll_list, width};
 use crate::tui::app::keep::{
     ChoiceSize, CopyRow, CopyTitle, Fact, FolderCap, FolderLanding, Folders, IntoPlace, KeepChoice, KeepFocus, KeepNote,
-    KeepPhase, KeepStage, KeepVerb, KeepView, LinksStatus, OffWhy,
+    KeepStage, KeepVerb, KeepView, LinksStatus, OffWhy,
 };
 use crate::tui::app::MessageKind;
 
@@ -5253,16 +5253,8 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
         let (words, _) = copies_note_words(&note);
         set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
     }
-    let news = gui.app.keep_take_news();
-    if news.is_empty() {
-        return;
-    }
-    let followed = gui.app.keep.flow.as_ref().and_then(|f| match f.phase {
-        KeepPhase::Following(id) => Some(id),
-        _ => None,
-    });
-    for job in news.iter().filter(|j| Some(j.id) != followed) {
-        if let Some(note) = news_note(job, room) {
+    for job in gui.app.keep_take_news() {
+        if let Some(note) = news_note(&job, room) {
             set_note(gui, note);
         }
     }
