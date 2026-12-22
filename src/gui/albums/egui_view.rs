@@ -35,15 +35,15 @@ use rust_i18n::t;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{AlbumHead, Grid, card_lines};
-use crate::api::types::Album;
+use crate::api::types::{Album, JobMark};
 use crate::gui::browse::egui_view::{
     APART, BACK, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, HeadSpot, IN, Letters, Line, Pen, SPOT_GAP, STEP, WORDS, WayBack,
-    album_line, aside, back_and_name, draw_spot, fit, geom, lead, opener, runs_from, strips,
+    album_line, aside, back_and_name, draw_spot, fit, geom, lead, opener, runs_from, spot_look, strips,
 };
 use crate::gui::cover::egui_view::{Sharpener, keep_slots, sharp_picture};
 use crate::gui::moods::StripPart;
 use crate::gui::window::studio::{self, Icon, Run, body, mono, strong};
-use crate::gui::{Act, servers};
+use crate::gui::{Act, keep_doors, servers};
 use crate::tui::art::Art;
 
 // ── The wall's grid ────────────────────────────────────────────────────────
@@ -259,6 +259,9 @@ pub(crate) struct Cards<'a> {
     /// The card the keyboard's hand is on, by its place on the page, only
     /// while it holds it.
     pub held: Option<usize>,
+    /// How each card's own copy stands (`App::keep_card_mark`), by its place
+    /// on the page; empty on one's own server.
+    pub marks: Vec<Option<JobMark>>,
     /// What names the list the cards are of from pass to pass: the wall's
     /// node's hash (`keep_doors::hash_node`), and the App's count of the lists
     /// that landed (`App::albums_rev`). The two walls share that count, and an
@@ -442,6 +445,11 @@ fn cut_count(ui: &Ui, runs: Vec<Run>, room: f32) -> Vec<Run> {
 /// hand; on the one the keyboard holds the tile wears the accent's ring,
 /// pointer or no pointer. No card has a tooltip, a verb or a right press.
 ///
+/// On a peer a card whose album has a copy says how that stands on the second
+/// line, in place of the year ([`spot_look`]), a cancelled one too, in its
+/// token however the card stands. It is no control: the card under it takes
+/// the press.
+///
 /// The tile is paint: a press opens the album on the card's own box, and the
 /// one the last pass drew there, or nothing. A page turned by the wheel, a
 /// filter's keystroke, a list that landed or another wall's that came up
@@ -474,11 +482,18 @@ fn cards(pen: &mut Pen, cards: &Cards, sharper: Option<&dyn Sharpener>) {
         pen.out.wants.extend(want);
 
         let (name, below) = card_lines(album, cards.of);
-        for (line, words, size, lit, ink) in [(NAME, name, WORDS, held || hot, pal.text), (BELOW, below, BELOW_SIZE, false, pal.dim)] {
-            // By the regular however it stands, so lighting it moves nothing.
-            let mid = studio::caps_mid(ui, Rangef::new(rect.min.y + line.min, rect.min.y + line.max), &body(size));
-            let font = if lit { strong(size) } else { body(size) };
-            studio::text(ui, pos2(rect.min.x, mid), &studio::one_line(&words), font, ink, CARD_W, Align2::LEFT_CENTER);
+        // By the regular however it stands, so lighting it moves nothing.
+        let on = |line: Rangef, size: f32| {
+            let line = Rangef::new(rect.min.y + line.min, rect.min.y + line.max);
+            pos2(rect.min.x, studio::caps_mid(ui, line, &body(size)))
+        };
+        let font = if held || hot { strong(WORDS) } else { body(WORDS) };
+        studio::text(ui, on(NAME, WORDS), &studio::one_line(&name), font, pal.text, CARD_W, Align2::LEFT_CENTER);
+        let under = on(BELOW, BELOW_SIZE);
+        if let Some(mark) = cards.marks.get(k).copied().flatten() {
+            spot_look(ui, under, &keep_doors::mark_words(mark), BELOW_SIZE, CARD_W, false, pal);
+        } else {
+            studio::text(ui, under, &studio::one_line(&below), body(BELOW_SIZE), pal.dim, CARD_W, Align2::LEFT_CENTER);
         }
     }
     ui.ctx().data_mut(|d| d.insert_temp::<Stood>(memory, (pass, cards.list, cards.visible.to_vec())));

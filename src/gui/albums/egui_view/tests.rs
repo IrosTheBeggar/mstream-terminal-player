@@ -1713,6 +1713,123 @@ fn a_card_stands_on_a_tile_under_the_pointer_and_wears_the_ring_under_the_keyboa
     assert!(rig.rest(&wall_of(&gui), AWAY).outlined(ring).is_empty(), "stowed, no ring");
 }
 
+/// Ten of Boukmanflow's albums, Tape 0 to Tape 9, of 2010 on.
+fn tape_list() -> Vec<Album> {
+    (0..10).map(|k| copies::card(Some(&format!("Tape {k}")), json!("Boukmanflow"), 2010 + k, false)).collect()
+}
+
+/// The artist's wall with the ten on it, and the Albums room's.
+fn tapes_wall(gui: &mut Gui) {
+    copies::artist_wall(gui, "Boukmanflow", tape_list());
+}
+
+fn all_tapes(gui: &mut Gui) {
+    gui.act(Act::Nav(ALBUMS_NAV));
+    land(gui, LibraryData::Albums(tape_list()));
+}
+
+/// Their copies: Tape 0 to Tape 8 in the nine states a copy can be in, in the
+/// order of [`copies::MARKS`]. Tape 9 has none.
+fn tape_jobs() -> Vec<PluginJob> {
+    let one = |(k, (mark, _)): (usize, (JobMark, &str))| PluginJob { id: 80 + k as i64, ..copy(mark, "album", &format!("album:boukmanflow|tape {k}")) };
+    copies::MARKS.into_iter().enumerate().map(one).collect()
+}
+
+/// What stands on the second line of the card in `card`, and nothing else
+/// there.
+fn below(shot: &Shot, card: egui::Rect) -> Drawn {
+    let line = card.with_min_y(card.min.y + 116.0);
+    let mut on: Vec<Drawn> = shot.texts().into_iter().filter(|text| line.contains(text.rect.center())).collect();
+    assert_eq!(on.len(), 1, "one text under the name: {on:?}");
+    on.remove(0)
+}
+
+/// On a peer a card whose album has a copy says how that stands in the year's
+/// place, in each of the nine states, the cancelled one too, which leaves the
+/// word on a page's line one: in the line's 12.5 and on its baseline, in its
+/// token, a trouble behind its "! ", kept and yours led by the kit's check. A
+/// card with no copy says its year. The state looks the same under the pointer
+/// and the keyboard's ring, has no tooltip, and a press on it opens the album,
+/// as anywhere on the card. Guards a state in the year's dim, one that turns
+/// white and bold with its card's name, and one whose press opens Keep a copy.
+#[test]
+fn a_peers_card_says_how_its_copy_stands_in_place_of_its_year() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    // The queue folded, for ten cards on the page.
+    let mut rig = Rig::sized(100, 30, false);
+    let mut gui = copies::peer_gui();
+    tapes_wall(&mut gui);
+    gui.chrome.forced = Some(FRAME);
+    drawn(&mut gui);
+    copies::land_lookups(&mut gui, &tape_jobs());
+    drawn(&mut gui);
+    let rest = rig.rest(&wall_of(&gui), AWAY);
+    let cards: Vec<egui::Rect> = cards_of(&rest).into_iter().map(|(_, card)| card).collect();
+    assert_eq!(cards.len(), 10);
+    let year = below(&rest, cards[9]);
+    assert!(year.words == "2019" && year.ink == pal.dim && near(year.rect.min.x, cards[9].min.x), "no copy, its year: {year:?}");
+    for (k, (mark, word)) in copies::MARKS.into_iter().enumerate() {
+        let (said, ink, indent) = said_of(mark, word, &pal);
+        let card = cards[k];
+        let state = below(&rest, card);
+        assert!(state.words == said && state.ink == ink && state.font == body(12.5) && !state.cut, "{said}: {state:?}");
+        assert!(near(state.rect.min.x, card.min.x + indent), "{said}: after its check: {state:?}");
+        assert!(near(state.baseline - card.min.y, year.baseline - cards[9].min.y), "{said}: where a year stands: {state:?}");
+        let led = egui::Rect::from_x_y_ranges(card.min.x..=card.min.x + 10.0, card.min.y + 116.0..=card.max.y);
+        let looks = |shot: &Shot| (below(shot, card).ink, below(shot, card).font, below(shot, card).rect, shot.inked_in(led));
+        let (.., check) = looks(&rest);
+        assert_eq!(check.iter().map(|(.., ink)| *ink).collect::<Vec<_>>(), if indent > 0.0 { vec![ink] } else { Vec::new() }, "{said}: its check: {check:?}");
+
+        let at = state.rect.center();
+        let hot = rig.rest(&wall_of(&gui), at);
+        assert_eq!(hot.text(&format!("Tape {k}")).font, strong(13.0), "{said}: its card lit");
+        assert_eq!(looks(&hot), looks(&rest), "{said}: and the state as it was");
+        rig.dwell();
+        assert!(rig.pass(&wall_of(&gui), Vec::new()).out.tip.is_none(), "{said}: no tooltip");
+        assert_eq!(rig.press(&wall_of(&gui), at).presses, [(at, Act::AlbCell(k))], "{said}: its press opens the album");
+
+        (gui.library.wall.cursor, gui.library.wall.held) = (k, true);
+        drawn(&mut gui);
+        assert_eq!(looks(&rig.rest(&wall_of(&gui), AWAY)), looks(&rest), "{said}: under the ring too");
+        gui.library.wall.held = false;
+        drawn(&mut gui);
+    }
+}
+
+/// Both walls' cards say it, the Albums room's in place of the year and the
+/// artist, and each card of the page up its own album's: on the second page of
+/// ten albums, the last three states and then the one with no copy. On your
+/// own server no card does, and nothing is asked. Guards the states of the
+/// first page worn by the second's cards, and a mark on what is yours.
+#[test]
+fn the_cards_of_either_wall_say_their_own_albums_copies() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    type Walls = [(fn(&mut Gui), &'static str); 2];
+    const WALLS: Walls = [(tapes_wall, "2019"), (all_tapes, "2019 · Boukmanflow")];
+    for (up, last) in WALLS {
+        let mut says = |gui: &Gui| -> Vec<String> {
+            let shot = rig.rest(&wall_of(gui), AWAY);
+            cards_of(&shot).into_iter().map(|(_, card)| below(&shot, card).words).collect()
+        };
+        let mut gui = peers(&up, &tape_jobs());
+        assert_eq!(says(&gui), ["waiting", "copying\u{2026}", "stopping\u{2026}", "kept", "yours", "! failed"], "{last}: the first page");
+        (gui.albums.wall.page, gui.library.wall.page) = (1, 1);
+        drawn(&mut gui);
+        copies::land_lookups(&mut gui, &tape_jobs());
+        drawn(&mut gui);
+        assert_eq!(says(&gui), ["! stopped", "! refused", "cancelled", last], "{last}: the second");
+
+        let mut own = copies::own_gui();
+        up(&mut own);
+        let mut own = shown(own);
+        assert!(copies::land_lookups(&mut own, &tape_jobs()).is_empty(), "{last}: your own asks nothing");
+        assert!(matches!(&wall_of(&own).body, WallBody::Cards(cards) if cards.marks.is_empty()), "{last}: and has no mark");
+        assert_eq!(says(&own)[0], last.replace("2019", "2010"), "{last}: its year");
+    }
+}
+
 /// A card's words stay under its cover: a name or a second line too long is
 /// cut with an ellipsis at its 96 points, at rest and in the wider semibold
 /// under the pointer, and one with a line break in it is one line. The server's

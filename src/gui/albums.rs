@@ -891,7 +891,8 @@ pub(super) fn album_slot(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 /// no strip (library-rooms clause 38); their lines are kept as they would be.
 /// With no card to show, the words for that. On a peer an artist's line one
 /// has the spot the slot settled, which is none for the Albums room, and with
-/// his list on its way only says how a copy stands.
+/// the list on its way only says how a copy stands; and either wall's cards
+/// have their copies' marks, read from the App's holder, which the slot asked.
 #[cfg(feature = "window")]
 pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> egui_view::WallFace<'a> {
     use super::browse::egui_view::{HeadSpot, Letters};
@@ -919,6 +920,11 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
             of: artist,
             art: &gui.app.art,
             held: state.held.then_some(state.cursor),
+            marks: if gui.app.session.peer.is_some() {
+                page.visible.iter().map(|&at| albums.get(at).and_then(|album| gui.app.keep_card_mark(album))).collect()
+            } else {
+                Vec::new()
+            },
             list: (keep_doors::sig(|hasher| keep_doors::hash_node(gui.app.library_stack.here(), hasher)), gui.app.albums_rev),
         }),
     };
