@@ -1064,6 +1064,12 @@ pub(crate) enum Icon {
     Glass,
 }
 
+/// A ring round `at`, half its `stroke` either side of `radius` as the canvas
+/// draws one. egui strokes a circle outside the radius it is given.
+pub(crate) fn circle_ring(painter: &egui::Painter, at: Pos2, radius: f32, stroke: Stroke) {
+    painter.circle_stroke(at, radius - stroke.width / 2.0, stroke);
+}
+
 /// `icon` in `color`, centred on `at`.
 fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
     // The canvas's 12-point boxes, their paths verbatim; the Library's
@@ -1142,7 +1148,7 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
         // A ring of 3.5 at 5,5 and M7.7 7.7l3 3.
         Icon::Glass => {
             let stroke = Stroke::new(1.4, color);
-            painter.circle_stroke(p(5.0, 5.0), 3.5, stroke);
+            circle_ring(painter, p(5.0, 5.0), 3.5, stroke);
             painter.line_segment([p(7.7, 7.7), p(10.7, 10.7)], stroke);
         }
     }
@@ -1185,11 +1191,10 @@ pub(crate) fn copy_mark(ui: &Ui, at: Pos2, shape: CopyShape, ink: Color32) {
             painter.add(Shape::line(vec![p(6.0, 1.5), p(6.0, 9.5)], stroke));
             painter.add(Shape::line(vec![p(2.5, 6.2), p(6.0, 9.7), p(9.5, 6.2)], stroke));
         }
-        // A ring of 4.6 at 6,6 and M6 3.4V6h2.4. egui strokes a ring outside
-        // its radius, the canvas half either side of it.
+        // A ring of 4.6 at 6,6 and M6 3.4V6h2.4.
         CopyShape::Clock => {
             let stroke = Stroke::new(1.5, ink);
-            painter.circle_stroke(p(6.0, 6.0), 4.6 - stroke.width / 2.0, stroke);
+            circle_ring(painter, p(6.0, 6.0), 4.6, stroke);
             painter.add(Shape::line(vec![p(6.0, 3.4), p(6.0, 6.0), p(8.4, 6.0)], stroke));
         }
         // M6 1.8v5.6, 1.9 wide, and a dot of 1.1. The bar is filled, to stand
@@ -1859,7 +1864,7 @@ pub(crate) const RADIO_REACH: f32 = 8.0;
 /// cells' focus colours their chosen mark.
 pub(crate) fn radio_mark(ui: &Ui, at: Pos2, on: bool, lit: Color32, pal: &Pal) {
     ui.painter().circle_filled(at, 7.0, pal.ground);
-    ui.painter().circle_stroke(at, 6.5, Stroke::new(1.0, if on { lit } else { pal.edge_strong }));
+    circle_ring(ui.painter(), at, 6.5, Stroke::new(1.0, if on { lit } else { pal.edge_strong }));
     if on {
         ui.painter().circle_filled(at, 3.0, lit);
     }
@@ -1926,8 +1931,13 @@ fn draw_glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
         }
         Glyph::User => {
             // A head (r 2.6 at 6,5), the shoulders' arc from 1.5,14 over to
-            // 10.5,14, and M12.6 4.4v4.2M10.5 6.5h4.2.
-            painter.circle_stroke(p(6.0, 5.0), 2.6, stroke);
+            // 10.5,14, and M12.6 4.4v4.2M10.5 6.5h4.2. The head is a path:
+            // a ring so small has eight corners of egui's, and shows them.
+            let head = (0..16).map(|k| {
+                let a = std::f32::consts::TAU * k as f32 / 16.0;
+                p(6.0 + 2.6 * a.cos(), 5.0 + 2.6 * a.sin())
+            });
+            painter.add(Shape::closed_line(head.collect(), stroke));
             let arc = (0..=12).map(|k| {
                 let a = std::f32::consts::PI * (1.0 + k as f32 / 12.0);
                 p(6.0 + 4.5 * a.cos(), 14.0 + 4.6 * a.sin())
@@ -2433,7 +2443,7 @@ fn magnifier(ui: &Ui, o: Pos2, side: f32, color: Color32) {
         return;
     }
     let stroke = Stroke::new(1.4, color);
-    ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+    circle_ring(ui.painter(), o + vec2(6.0, 6.0), 4.2, stroke);
     ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
 }
 
@@ -5346,7 +5356,7 @@ pub(crate) fn star_row_width() -> f32 {
 /// resolves): its ink `size` across, stroked 1.3, centred on `at`.
 pub(crate) fn busy_ring(ui: &Ui, at: Pos2, size: f32, color: Color32) {
     const WEIGHT: f32 = 1.3;
-    ui.painter().circle_stroke(at, ((size - WEIGHT) / 2.0).max(0.0), Stroke::new(WEIGHT, color));
+    circle_ring(ui.painter(), at, (size - WEIGHT) / 2.0, Stroke::new(WEIGHT, color));
 }
 
 /// A quiet − or + that steps a level, centred on `at` (the volume's ends,
@@ -9526,14 +9536,15 @@ mod chrome_shared {
             let shapes = pass(&ctx, 0.0, Vec::new(), &mut |ui| busy_ring(ui, at, size, pal.gold));
             let ring = match shapes.as_slice() {
                 [c] => match &c.shape {
-                    Shape::Circle(ring) => (ring.center, ring.stroke, ring.fill),
+                    Shape::Circle(ring) => (ring.center, ring.stroke, ring.fill, ring.radius),
                     other => panic!("a ring: {other:?}"),
                 },
                 other => panic!("one ring: {other:?}"),
             };
-            assert_eq!(ring, (at, Stroke::new(1.3, pal.gold), Color32::TRANSPARENT), "{size}: stroked, unfilled, on its middle");
-            let ink = shapes[0].shape.visual_bounding_rect();
-            assert!((ink.width() - size).abs() < 0.01 && (ink.height() - size).abs() < 0.01, "{size} across: {ink:?}");
+            assert_eq!((ring.0, ring.1, ring.2), (at, Stroke::new(1.3, pal.gold), Color32::TRANSPARENT), "{size}: stroked, unfilled, on its middle");
+            // egui's stroke lies outside its radius, which the box egui gives
+            // for the shape does not say.
+            assert!((2.0 * (ring.3 + ring.1.width) - size).abs() < 0.01, "{size} across: {ring:?}");
         }
     }
 
@@ -9997,7 +10008,8 @@ mod frame_pieces {
     }
 
     /// What a pass inked, shape by shape: the box its points span (a ring's
-    /// whole circle), the width it is stroked in or none for a fill, and its
+    /// is the circle down the middle of its stroke, which egui draws outside
+    /// its radius), the width it is stroked in or none for a fill, and its
     /// ink.
     fn inked(out: &egui::FullOutput) -> Vec<(Rect, Option<f32>, Color32)> {
         let solid = |mode: &egui::epaint::ColorMode| match mode {
@@ -10010,7 +10022,7 @@ mod frame_pieces {
                 Shape::LineSegment { points, stroke } => (Rect::from_two_pos(points[0], points[1]), Some(stroke.width), stroke.color),
                 Shape::Path(path) if path.fill == Color32::TRANSPARENT => (Rect::from_points(&path.points), Some(path.stroke.width), solid(&path.stroke.color)),
                 Shape::Path(path) => (Rect::from_points(&path.points), None, path.fill),
-                Shape::Circle(ring) => (Rect::from_center_size(ring.center, Vec2::splat(2.0 * ring.radius)), Some(ring.stroke.width), ring.stroke.color),
+                Shape::Circle(ring) => (Rect::from_center_size(ring.center, Vec2::splat(2.0 * ring.radius + ring.stroke.width)), Some(ring.stroke.width), ring.stroke.color),
                 Shape::Rect(r) => (r.rect, None, r.fill),
                 other => panic!("no mark's shape: {other:?}"),
             })
@@ -10305,7 +10317,7 @@ mod frame_pieces {
         if input.search {
             let o = pos2(rect.min.x + 10.0, rect.center().y - 7.0);
             let stroke = Stroke::new(1.4, pal.dim);
-            ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+            ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2 - stroke.width / 2.0, stroke);
             ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
             view.min.x = rect.min.x + 30.0;
         }
@@ -10488,7 +10500,7 @@ mod frame_pieces {
         assert_eq!(edge(&out), Some(pal.accent), "the accent's edge while focused");
         let o = pos2(left + 9.0, mid - 6.0);
         let ring = out.shapes.iter().any(|c| match &c.shape {
-            Shape::Circle(ring) => (ring.center - (o + vec2(5.0, 5.0))).length() < 1e-3 && ring.radius == 3.5 && ring.stroke == Stroke::new(1.4, pal.dim),
+            Shape::Circle(ring) => (ring.center - (o + vec2(5.0, 5.0))).length() < 1e-3 && (ring.radius - 2.8).abs() < 1e-3 && ring.stroke == Stroke::new(1.4, pal.dim),
             _ => false,
         });
         assert!(ring, "the 12-point magnifier 9 in, dim");
@@ -12103,7 +12115,7 @@ pub(crate) mod raster {
     }
 }
 
-/// Keep a copy's marks, as they are seen.
+/// Keep a copy's marks, and the kit's rings, as they are seen.
 #[cfg(test)]
 mod copy_marks {
     use super::raster::{Picture, picture};
@@ -12150,6 +12162,43 @@ mod copy_marks {
                     }
                     assert!(most > 0.95, "{shape:?} at {ppp}, {at:?}: nowhere lit whole: {most}");
                 }
+            }
+        }
+    }
+
+    /// Every ring of the kit's ends where its board has it, measured by its
+    /// ink: the farthest pixel lit by half, up and to the left of its middle
+    /// where nothing else of the mark is, stands within a pixel inside the
+    /// board's edge and no more than a quarter of one past it, at 100, 125,
+    /// 150 and 200 %. Every one of them was half its stroke too wide, for
+    /// egui strokes a circle outside its radius; the box egui gives for the
+    /// shape counts half of the stroke, so a test of that box saw nothing.
+    #[test]
+    fn a_ring_ends_where_its_board_has_it() {
+        let (at, white, pal) = (pos2(20.0, 20.0), Color32::WHITE, Pal::now());
+        // Each ring's middle from its mark's, and how far from there it goes.
+        type Ring<'a> = (&'a str, Vec2, f32, &'a dyn Fn(&Ui));
+        let rings: [Ring; 7] = [
+            ("a busy ring of 10", Vec2::ZERO, 5.0, &|ui: &Ui| busy_ring(ui, at, 10.0, white)),
+            ("a busy ring of 12", Vec2::ZERO, 6.0, &|ui: &Ui| busy_ring(ui, at, 12.0, white)),
+            ("the magnifier in 12", vec2(-1.0, -1.0), 4.2, &|ui: &Ui| draw_icon(ui, at, Icon::Glass, white)),
+            ("the magnifier in 14", vec2(-1.0, -1.0), 4.9, &|ui: &Ui| magnifier(ui, at - Vec2::splat(7.0), 14.0, white)),
+            ("a user's head", vec2(-2.0, -3.0), 3.35, &|ui: &Ui| draw_glyph(ui, at, Glyph::User, white)),
+            ("a choice's mark", Vec2::ZERO, 7.0, &|ui: &Ui| radio_mark(ui, at, true, white, &pal)),
+            ("a ring of 5 stroked 1.4", Vec2::ZERO, 5.7, &|ui: &Ui| circle_ring(ui.painter(), at, 5.0, Stroke::new(1.4, white))),
+        ];
+        for ppp in [1.0_f32, 1.25, 1.5, 2.0] {
+            for (what, off, edge, draw) in rings {
+                let shot = seen(ppp, |ui| draw(ui));
+                let mut far = 0.0_f32;
+                for (x, y) in (0..shot.high).flat_map(|y| (0..shot.wide).map(move |x| (x, y))) {
+                    let from = pos2(x as f32 + 0.5, y as f32 + 0.5) / ppp - (at + off);
+                    if from.x <= 0.0 && from.y <= 0.0 && shot.at(x, y)[0] > 0.5 {
+                        far = far.max(from.length());
+                    }
+                }
+                let past = (far - edge) * ppp;
+                assert!(past > -1.0 && past < 0.25, "{what} at {ppp}: its ink ends {past} pixels past {edge}");
             }
         }
     }
