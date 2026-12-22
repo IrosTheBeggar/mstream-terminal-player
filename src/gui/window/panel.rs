@@ -59,9 +59,10 @@ use crate::kit::Patch;
 use crate::viz_window::overlay::{WEIGHT, at_regular, cjk_faces};
 
 /// The font family a panel's figures and headings are set in: the
-/// system's semibold UI face where there is one, else the regular, with
-/// each CJK face's bold, where the system keeps one, just ahead of the
-/// regular face behind it ([`definitions`]).
+/// system's semibold UI face where there is one, in a file of its own or in
+/// the UI face's ([`at_semibold`]), else the regular, with each CJK face's
+/// bold, where the system keeps one, just ahead of the regular face behind
+/// it ([`definitions`]).
 pub(crate) const STRONG: &str = "strong";
 
 /// Whether a page with an egui face draws it in the panel: unless
@@ -1330,17 +1331,23 @@ fn install_fonts(ctx: &egui::Context, lang: &str) {
 /// page's context and the chrome's, and a page's faces set again, hold one
 /// copy of each between them. The semibold asks
 /// the faces the UI face does, each CJK face's bold (mapped, [`heavier`])
-/// just ahead of it where the system keeps one and its semibold is heavier
-/// than its UI face (not on a Mac, whose is SF at its default): a semibold
-/// run's kana, hanzi and hangul come from the bold, where egui drew them
-/// in the regular beside semibold Latin, and what a bold lacks from its
-/// own script's regular before any other script's face, so Han keeps the
-/// script's forms whichever of the bolds the system has.
+/// just ahead of it where the system keeps one and its semibold is a file
+/// heavier than its UI face's (not on a Mac, whose one file is set at 600
+/// for it, [`at_semibold`]): a semibold run's kana, hanzi and hangul come
+/// from the bold, where egui drew them in the regular beside semibold Latin,
+/// and what a bold lacks from its own script's regular before any other
+/// script's face, so Han keeps the script's forms whichever of the bolds
+/// the system has.
 fn definitions(lang: &str) -> FontDefinitions {
+    definitions_with(lang, system_ui_faces())
+}
+
+/// [`definitions`] with the UI face and its semibold looked for at these
+/// paths, best first, as [`system_ui_faces`] names the platform's.
+fn definitions_with(lang: &str, (regular, strong): (Vec<PathBuf>, Vec<PathBuf>)) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     fonts.font_data.insert("Ubuntu-Light".into(), Arc::new(FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT)));
     fonts.font_data.insert("Hack".into(), Arc::new(FontData::from_static(epaint_default_fonts::HACK_REGULAR)));
-    let (regular, strong) = system_ui_faces();
     let mut proportional: Vec<String> = Vec::new();
     let mut bold: Vec<String> = Vec::new();
     if let Some(face) = regular.into_iter().find_map(|path| readable(&path, 0)) {
@@ -1348,6 +1355,7 @@ fn definitions(lang: &str) -> FontDefinitions {
         proportional.push("system-ui".into());
     }
     if let Some(face) = strong.into_iter().find_map(|path| readable(&path, 0)) {
+        let face = at_semibold(face, fonts.font_data.get("system-ui").map(|face| &**face));
         fonts.font_data.insert("system-ui-strong".into(), Arc::new(face));
         bold.push("system-ui-strong".into());
     }
@@ -1360,13 +1368,14 @@ fn definitions(lang: &str) -> FontDefinitions {
     let set_down = |words: Option<&Arc<FontData>>, face: &FontData, sample: &str| {
         words.and_then(|words| script_drop(words, face, sample)).unwrap_or(0.0)
     };
-    // The bolds only beside a semibold heavier than the UI face: a Mac's
-    // is SF read at its default, the regular weight, beside which a bold's
-    // kana and hanzi stood heavier than the Latin, and their ink a pixel
-    // under the row's foot at a pixel a point.
+    // The bolds only beside a semibold that is a heavier file than the UI
+    // face, not beside one set further along the UI face's own, a Mac's SF:
+    // there the bolds' ink came a pixel under the row's foot at a pixel a
+    // point.
     let bolder = {
         let heft = |name: &String| fonts.font_data.get(name).and_then(|face| weight_of(face));
-        heft(&bold[0]) > heft(&proportional[0])
+        let set_further = fonts.font_data.get("system-ui-strong").is_some_and(|face| face.tweak != egui::FontTweak::default());
+        heft(&bold[0]) > heft(&proportional[0]) && !set_further
     };
     for Behind { name, mut face, sample, heavier } in faces_behind(lang) {
         // The bold in the semibold alone, set down on the semibold's own
@@ -1524,9 +1533,21 @@ fn heavier(path: &Path, face: &FontData) -> Option<FontData> {
     Some(face)
 }
 
+/// `strong`, what the system has for a semibold, at a weight over that of
+/// `words`, its UI face: as it is where it is heavier, else set at 600 where
+/// its file goes so far ([`further`]). A Mac keeps every weight of San
+/// Francisco in one file, which opens in the regular, so a heading, a row
+/// under the pointer and the playing song were drawn as plain as the rest.
+fn at_semibold(strong: FontData, words: Option<&FontData>) -> FontData {
+    if weight_of(&strong) > words.and_then(weight_of) {
+        return strong;
+    }
+    further(&strong).unwrap_or(strong)
+}
+
 /// `face` at a semibold weight, where it is a variable one that goes so far:
-/// the same bytes, further along its weight axis. Fedora's Noto Sans CJK
-/// has every weight in the one file.
+/// the same bytes, further along its weight axis. Fedora's Noto Sans CJK and
+/// a Mac's San Francisco have every weight in the one file.
 fn further(face: &FontData) -> Option<FontData> {
     use skrifa::MetadataProvider;
     let semibold = skrifa::attribute::Weight::SEMI_BOLD.value();
@@ -1699,7 +1720,8 @@ fn mapped(path: &Path) -> Option<&'static [u8]> {
     bytes
 }
 
-/// Where each platform keeps its UI face, regular and semibold, best first.
+/// Where each platform keeps its UI face, regular and semibold, best first;
+/// on a Mac one file for both ([`at_semibold`]).
 fn system_ui_faces() -> (Vec<PathBuf>, Vec<PathBuf>) {
     if cfg!(windows) {
         let fonts = std::env::var_os("WINDIR")
@@ -1757,10 +1779,14 @@ mod tests {
     }
 
     /// The semibold UI face the CJK faces' bolds are measured against: the
-    /// system's semibold, else the UI face, as the semibold asks them.
+    /// first the semibold asks, at the weight it is set to.
     fn strong_ui_face() -> FontData {
-        let strong = system_ui_faces().1.into_iter().find_map(|path| readable(&path, 0));
-        strong.unwrap_or_else(ui_face)
+        first(&definitions("en"), &FontFamily::Name(STRONG.into())).clone()
+    }
+
+    /// The face of `fonts` that `family` asks first, which sets the Latin.
+    fn first<'f>(fonts: &'f FontDefinitions, family: &FontFamily) -> &'f FontData {
+        &fonts.font_data[&fonts.families[family][0]]
     }
 
     /// `sample`'s ink, in the faces for `lang`, stands centred on the
@@ -2079,6 +2105,60 @@ mod tests {
         }
     }
 
+    /// A variable text face that Windows has, named for the UI face and for
+    /// its semibold, as [`system_ui_faces`] names a Mac's San Francisco;
+    /// None where there is none.
+    fn one_file_for_both() -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+        let face = std::env::var_os("WINDIR").map(PathBuf::from)?.join("Fonts/bahnschrift.ttf");
+        readable(&face, 0)?;
+        Some((vec![face.clone()], vec![face]))
+    }
+
+    /// How wide egui draws the stem of an "I" in `family`, at 100 points: a
+    /// variable face may give its letters one width at every weight, as
+    /// Bahnschrift does, so its words' widths would not tell.
+    fn stem(fonts: &FontDefinitions, family: &FontFamily) -> f32 {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts.clone());
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let letter = ctx.fonts_mut(|fonts| fonts.layout_no_wrap("I".to_string(), egui::FontId::new(100.0, family.clone()), egui::Color32::WHITE));
+        letter.rows[0].row.glyphs[0].uv_rect.size.x
+    }
+
+    /// Where the UI face and its semibold are one variable file, as a Mac's
+    /// San Francisco is, the semibold is set at 600 and drawn so: it was read
+    /// at the weight the file opens in, the UI face's own, and a heading, a
+    /// lit row and the playing song had the letters of every other line. The
+    /// CJK faces' bolds are still not asked beside it. Tried on the system's
+    /// own faces, which a Mac must have in such a file, and with Bahnschrift
+    /// on Windows; a system with neither has nothing to check.
+    #[test]
+    fn a_semibold_in_the_ui_faces_own_file_is_set_at_600_and_drawn_heavier() {
+        let (words, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
+        for (what, paths) in [("this system's faces", Some(system_ui_faces())), ("Bahnschrift for both", one_file_for_both())] {
+            let Some(paths) = paths else {
+                eprintln!("skipped: {what}, which this system has not");
+                continue;
+            };
+            let named = format!("{what}, of {paths:?}");
+            let fonts = definitions_with("en", paths);
+            let (ui, semibold) = (first(&fonts, &words), first(&fonts, &strong));
+            let goes_so_far = semibold.variation_axes().iter().any(|axis| axis.tag == WEIGHT && axis.range.max >= 600.0);
+            if !(one_copy(ui, semibold) && goes_so_far) {
+                if cfg!(target_os = "macos") {
+                    panic!("{named}: a Mac's two faces are no one file of every weight, {:?} and {:?}", weight_of(ui), weight_of(semibold));
+                }
+                continue;
+            }
+            let (light, heavy) = (weight_of(ui), weight_of(semibold));
+            let (thin, thick) = (stem(&fonts, &words), stem(&fonts, &strong));
+            assert!(heavy == Some(600.0) && heavy > light, "{named}: the UI face at {light:?}, the semibold at {heavy:?}, their stems {thin} and {thick}");
+            assert!(thick > thin, "{named}: the UI face's stem {thin} at {light:?}, the semibold's {thick} at {heavy:?}");
+            let bolds: Vec<&String> = fonts.families[&strong].iter().filter(|name| name.ends_with("-strong") && *name != "system-ui-strong").collect();
+            assert!(bolds.is_empty(), "{named}: bolds beside a semibold set at {heavy:?}: {bolds:?}");
+        }
+    }
+
     /// Whether two faces borrow one copy of the same bytes.
     fn one_copy(a: &FontData, b: &FontData) -> bool {
         let (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Borrowed(b)) = (&a.font, &b.font) else { return false };
@@ -2177,8 +2257,8 @@ mod tests {
             }
             assert_eq!(fonts.families[&strong], want, "{lang}: each bold just ahead of its own regular");
             assert!(!fonts.families[&FontFamily::Monospace].iter().any(|name| name.ends_with("-strong")), "{lang}: the monospace asks no bold");
-            // None beside a semibold no heavier than the UI face, as a
-            // Mac's SF is at its default.
+            // None beside a semibold no heavier than the UI face, as where
+            // a system has one face of one weight for both.
             let heft = |family: &FontFamily| weight_of(&fonts.font_data[&fonts.families[family][0]]);
             if heft(&strong) <= heft(&FontFamily::Proportional) {
                 let bolds: Vec<&String> = fonts.families[&strong].iter().filter(|name| name.ends_with("-strong") && *name != "system-ui-strong").collect();

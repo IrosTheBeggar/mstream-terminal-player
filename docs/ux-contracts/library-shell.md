@@ -357,10 +357,15 @@ to every room and the list about to play stay where they are.
       for hanzi and one for hangul, where the system has them, the
       language's own script first: a title is in whatever script it was
       tagged in, and has the symbols it was tagged with (☯, ★). Their
-      letters stand centred on the capitals beside them. The semibold
+      letters stand centred on the capitals beside them. The semibold is
+      the UI face's own, a file beside it or, on a Mac, whose one file has
+      every weight, that file at the semibold's weight (2026-12-22). On a
+      Linux that has Noto Sans but not its semibold it is DejaVu's bold,
+      where that is installed; where a system has no semibold at all, the
+      regular stands for it, its words as plain as the rest. The semibold
       sets kana, hanzi and hangul in each of those faces' bolds, where the
-      system keeps one and its semibold is heavier than its UI face, each
-      just ahead of its own regular (2026-12-10). The pages under the
+      system keeps one and its semibold is a file heavier than its UI face,
+      each just ahead of its own regular (2026-12-10). The pages under the
       chrome (Stats, the MP3 Player, Admin) and the setup wizard have the
       same faces (2026-12-22).
     - **Words too long for their place** are cut with an ellipsis, in any
@@ -2651,3 +2656,11 @@ the other contracts are the chrome plan's.
   modal, and the one on the track sheet, of the modals that are still the
   cells'. Whether the chrome's popups may float over a page is still the
   owner's to say (open question 6).
+- **2026-12-22 — A Mac's semibold is semibold** (clause 11). Whatever
+  wears it, a heading, the row under the pointer, the song that plays, was
+  drawn there as plain as the rest: a Mac keeps every weight of its UI face
+  in one file, which opens in the regular, and the semibold was read as the
+  file opens. It is set at 600 now, on the pages and in the setup wizard
+  too, and its words take the room of that weight's letters. A Mac's kana,
+  hanzi and hangul stay regular beside it: their bolds' ink came a pixel
+  under the row's foot when they were tried on 2026-12-10.
