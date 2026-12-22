@@ -194,6 +194,15 @@ parent changes a peer's label only.
     when it answers at last *(2026-12-22; the log has the few cases where
     one still opens)*.
 
+    *This surface:* the server the session is on, chosen again while it is
+    down, is tried again and not switched to *(2026-12-22)*: in the picker,
+    in Manage servers, by Make default, or added once more. It is asked with
+    the sign-in, the trust and the pairing code it is saved with, and the
+    folder and the search stay. One that is on its way already is waited
+    for, and not asked twice. The same server with another account, or at
+    another address, is a switch, chosen or edited: what was open may be
+    another person's.
+
     *This surface, in the desktop window:* the App's own error on the note
     line (Wording, `gui.srv.offline`) is set by the bar's egui face in its
     note slot, in the error's gold, on the screens with a bar
@@ -1223,3 +1232,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
     edited waits for the old one, and is not played by itself;
   - the facts in an open Keep a copy window that met a 401 stay unknown
     until the window is opened again.
+- **2026-12-22 — The server chosen again is tried again** (clause 13;
+  search-room.md clause 12). With its session down, or never up, the server
+  one was on was switched to like any other where it was chosen in the
+  picker or in Manage servers: the folder one was in went, and what had been
+  searched, though Try again beside it keeps both. Chosen twice before it had
+  answered, it was asked twice. And one whose edit signs in as somebody else
+  kept both, which were the last account's: that is a switch now. Left as it
+  is: a sign-in as somebody else in the session's own form keeps what was
+  open, but for the lists of artists and genres.

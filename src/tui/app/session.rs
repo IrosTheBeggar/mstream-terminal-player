@@ -109,6 +109,40 @@ impl App {
         self.begin()
     }
 
+    /// Whether `chosen`, a saved server's session, is the one there is over
+    /// again: the same server, by the same account, at the same address. What
+    /// is held of it stands then (multi-server contract, clause 13); with
+    /// anything else it may be another person's. The address is the one thing
+    /// a server re-addressed in Settings keeps of its old self. At a tunnel it
+    /// tells nothing: the port there is this run's alone, and what is saved of
+    /// a Quick Connect server has no address.
+    pub(crate) fn is_chosen_again(&self, chosen: &Session) -> bool {
+        let session = &self.session;
+        let row = |session: &Session| session.peer.as_ref().map(|(_, row)| *row);
+        let at_a_tunnel =
+            chosen.server.is_empty() || self.session_on_peer_bridge() || self.tunnel_at(&session.server).is_some();
+        crate::config::same_server(self.last_server(), &chosen.server_id)
+            && session.username == chosen.username
+            && row(session) == row(chosen)
+            && (at_a_tunnel || crate::config::same_server(&session.server, &chosen.server))
+    }
+
+    /// The session goes on with what is saved of its server now
+    /// ([`App::is_chosen_again`]), for [`App::reconnect`] to ask with, and
+    /// sheds nothing. A Connect that is out was asked with all of it, or is
+    /// nobody's from here on.
+    pub(crate) fn take_as_saved(&mut self, saved: Session) {
+        let session = &self.session;
+        let as_asked = session.token == saved.token
+            && session.self_signed == saved.self_signed
+            && session.tunnel_code == saved.tunnel_code;
+        if self.connecting && as_asked {
+            return;
+        }
+        self.connecting = false;
+        self.session = saved;
+    }
+
     /// Whether the peer the session is for can be read over its own tunnel:
     /// that is up, and the guest ticket good for all that is known of it.
     /// One refused or run out would only be answered with a 401, and the
