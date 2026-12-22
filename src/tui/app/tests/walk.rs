@@ -698,11 +698,12 @@ impl World {
         let name = self.sites[site].name;
         let foreign = |text: &str| NAMES.iter().any(|other| *other != name && text.contains(other));
         let event = match cmd {
-            ApiCmd::Browse(path) if foreign(path) => failed("no such folder"),
-            ApiCmd::Browse(path) => {
+            ApiCmd::Browse { path, .. } if foreign(path) => failed("no such folder"),
+            ApiCmd::Browse { path, generation } => {
                 let path = if path == crate::api::BEST_START { "music" } else { path };
                 let dirs = [format!("{name}-1"), format!("{name}-2")];
-                Event::Listing(Box::new(listing(path, &[&dirs[0], &dirs[1]], &[&format!("{name}.mp3")])))
+                let listing = Box::new(listing(path, &[&dirs[0], &dirs[1]], &[&format!("{name}.mp3")]));
+                Event::Listing { listing, generation: *generation }
             }
             ApiCmd::Library { node, dest, generation } => {
                 let album = |title: String| Album { name: Some(title), ..Default::default() };
@@ -853,7 +854,7 @@ impl World {
         let anew = matches!(event, Event::Connected { .. }) && !kept;
         let moved = matches!(&event, Event::Retargeted { identity, .. }
             if self.app.connected && self.app.moves_void == 0 && *identity == self.app.session.server_id);
-        if anew || matches!(event, Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. }) {
+        if anew || matches!(event, Event::Listing { .. } | Event::Library { .. } | Event::SearchResults { .. }) {
             self.asks = [0; 3];
         }
         let was = (self.app.connected, self.app.session.token.clone(), self.app.session.server_id.clone());
@@ -1044,9 +1045,9 @@ impl World {
     /// faults keep of the last one's is left.
     fn leave(&mut self) {
         if !self.strict {
-            self.held.retain(|cmd| !matches!(cmd, ApiCmd::Browse(_)));
-            self.reads.retain(|read| !matches!(read.cmd, ApiCmd::Browse(_)));
-            self.out.retain(|said| !matches!(said.event, Event::Listing(_)));
+            self.held.retain(|cmd| !matches!(cmd, ApiCmd::Browse { .. }));
+            self.reads.retain(|read| !matches!(read.cmd, ApiCmd::Browse { .. }));
+            self.out.retain(|said| !matches!(said.event, Event::Listing { .. }));
         }
     }
 
@@ -1473,7 +1474,7 @@ fn connect_failed(identity: String, peer: Option<i64>) -> Event {
 /// Which of the rooms `cmd` is an ask of, by [`ASKING_ROOMS`]' order.
 fn room_asking(cmd: &ApiCmd) -> Option<usize> {
     match cmd {
-        ApiCmd::Browse(_) => Some(0),
+        ApiCmd::Browse { .. } => Some(0),
         ApiCmd::Library { dest: Tab::Library, .. } => Some(1),
         ApiCmd::Library { .. } | ApiCmd::Search { .. } => Some(2),
         _ => None,

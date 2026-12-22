@@ -5238,7 +5238,7 @@ pub(crate) mod tests {
         gui.act(yt(YtAct::MenuPick(1)));
         assert_eq!(gui.active, super::super::FILES_NAV);
         assert_eq!(gui.app.path, "Music/Daft Punk/Discovery");
-        assert!(gui.pending.iter().any(|e| matches!(e, crate::tui::app::Effect::Api(ApiCmd::Browse(p)) if p == "Music/Daft Punk/Discovery")));
+        assert!(gui.pending.iter().any(|e| matches!(e, crate::tui::app::Effect::Api(ApiCmd::Browse { path, .. }) if path == "Music/Daft Punk/Discovery")));
         poll(&mut gui);
         assert!(gui.ytdl.list.menu.is_none() && !modal_open(&gui));
         let track = |name: &str| crate::tui::app::Entry::Track {
@@ -5256,7 +5256,7 @@ pub(crate) mod tests {
         key(&mut gui, KeyCode::Char('h'));
         assert_eq!(gui.app.path, "Music/Daft Punk");
         assert!(
-            gui.pending.iter().any(|e| matches!(e, crate::tui::app::Effect::Api(ApiCmd::Browse(p)) if p == "Music/Daft Punk")),
+            gui.pending.iter().any(|e| matches!(e, crate::tui::app::Effect::Api(ApiCmd::Browse { path, .. }) if path == "Music/Daft Punk")),
             "{:?}",
             gui.pending
         );

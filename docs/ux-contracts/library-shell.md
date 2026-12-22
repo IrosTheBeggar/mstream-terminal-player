@@ -46,6 +46,8 @@ to every room and the list about to play stay where they are.
   another screen for it. Where the same server came back, a room left so is
   opened only if its list was still on its way; any other is not opened
   again. A room the new session has not gives way to Files *(2026-12-22)*.
+  What was asked of the server left fills nothing on this one, a folder no
+  more than a list *(2026-12-22)*.
 - **A peer's session**: the nav leaves out the rooms a peer has not
   (library-rooms.md clause 37). What the others say there besides, their
   read-only, Keep a copy's word and the copies' marks and states, is in
@@ -2566,3 +2568,10 @@ the other contracts are the chrome plan's.
   the queue has no such row, the path alone still tells. Discover told a
   connected server's songs from your own already, and now another saved
   server's too.
+- **2026-12-22 — A folder knows its server** (States & flows, "Another
+  server"). The lists and the search did since 2026-09-26, and a folder did
+  not: two servers with a "music" each, and the one left answered while the
+  first folder of the next was on its way. Its rows stood there, under the
+  next one's name. They are let go by now. And no answer of the server left
+  says any longer that this one's guest ticket works: its parent could be
+  asked for more tickets than the two in a row that it is asked for.

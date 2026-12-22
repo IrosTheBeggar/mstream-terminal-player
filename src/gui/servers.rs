@@ -4484,7 +4484,7 @@ mod tests {
         let answers = |gui: &mut Gui| {
             let (server, id) = (BRIDGE.to_string(), paired.clone());
             code_hears(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
-            let folder = |effect: &Effect| if let Effect::Api(ApiCmd::Browse(path)) = effect { Some(path.clone()) } else { None };
+            let folder = |effect: &Effect| if let Effect::Api(ApiCmd::Browse { path, .. }) = effect { Some(path.clone()) } else { None };
             gui.pending.iter().filter_map(folder).collect::<Vec<_>>()
         };
         let dialled = |gui: &mut Gui| {
@@ -6939,7 +6939,7 @@ mod tests {
         // And one moved to the parent's proxies, whose folder was asked over
         // the tunnel while it was on its way.
         let folder = gui.app.path.clone();
-        gui.pend(vec![Effect::Api(ApiCmd::Browse(folder))]);
+        gui.pend(vec![gui.app.ask_folder(folder)]);
         let identity = gui.app.session.server_id.clone();
         deliver(&mut gui, Event::Retargeted { identity, server: ATTIC.into(), token: Some("at".into()) });
         deliver(&mut gui, Event::Unauthorized { token: Some("guest-T1".into()) });
@@ -7105,7 +7105,7 @@ mod tests {
         code_hears(&mut gui, Event::Connected { server: "http://127.0.0.1:6000".into(), id: pid, username, token, ping: Box::default() });
         assert!(gui.servers.pending_dial.is_none() && gui.app.tunnel_hold.is_none());
         assert_eq!(gui.app.session.tunnel_code.as_deref(), Some("mstr1:new"));
-        let stays = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Browse(path)) if path == "music/Air");
+        let stays = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Browse { path, .. }) if path == "music/Air");
         assert!(gui.pending.iter().any(stays), "where it was: {:?}", gui.pending);
     }
 

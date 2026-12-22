@@ -257,7 +257,10 @@ pub enum ApiCmd {
     /// is skipped when its server answers and held when it does not.
     /// Its own one-shot client: the row's server may not be the session's.
     Probe { server: String, base: String, self_signed: bool, local_token: Option<String> },
-    Browse(String),
+    /// A folder of the session's. `generation` is the session generation the
+    /// ask was made under, echoed on its [`Event::Listing`] as a library
+    /// view's is: two servers' folders go by the same names.
+    Browse { path: String, generation: u64 },
     /// Fetch a library view for `dest` — the Library tab, or the Search tab
     /// drilling into an artist or album it found. The destination travels
     /// with the command and comes back on the event, so a second view of
@@ -501,7 +504,7 @@ impl ApiCmd {
             | ApiCmd::Seat { .. }
             | ApiCmd::FederationPeers { .. }
             | ApiCmd::Probe { .. }
-            | ApiCmd::Browse(_)
+            | ApiCmd::Browse { .. }
             | ApiCmd::Library { .. }
             | ApiCmd::Journey { .. }
             | ApiCmd::SonicRandom { .. }
@@ -881,7 +884,8 @@ pub enum Event {
     /// What came of a pasted code's Connect or sign-in, asked under this
     /// number ([`ApiCmd::Dial`]): one of the three above, or a Connected.
     Dialled { dial: u64, answer: Box<Event> },
-    Listing(Box<DirListing>),
+    /// A folder's rows, for the session of `generation` ([`ApiCmd::Browse`]).
+    Listing { listing: Box<DirListing>, generation: u64 },
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
     /// and a drill out of the search results, and carrying the destination
@@ -2412,8 +2416,8 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
         (None, None) => return Event::Error("not connected to a server".into()),
     };
     let answered = match cmd {
-        ApiCmd::Browse(path) => {
-            c.file_explorer(&path).map(|l| Event::Listing(Box::new(l)))
+        ApiCmd::Browse { path, generation } => {
+            c.file_explorer(&path).map(|l| Event::Listing { listing: Box::new(l), generation })
         }
         ApiCmd::Library { node, dest, generation } => crate::api::wait(load_library(c, &node))
             .map(|data| Event::Library { node, dest, data, generation }),
@@ -5279,7 +5283,7 @@ mod tests {
         read_job(None, events.clone(), again)();
         assert!(matches!(heard.try_recv(), Ok(Event::SearchFailed { why, .. }) if why == "not connected to a server"));
         assert!(heard.try_recv().is_err(), "once");
-        drop(read_job(None, events, ApiCmd::Browse("music".into())));
+        drop(read_job(None, events, ApiCmd::Browse { path: "music".into(), generation: 0 }));
         assert!(heard.try_recv().is_err(), "a folder's is not a search's");
     }
 
@@ -6216,7 +6220,7 @@ mod tests {
             local_token: None,
         })
         .unwrap();
-        tx.send(ApiCmd::Browse("lib".into())).unwrap();
+        tx.send(ApiCmd::Browse { path: "lib".into(), generation: 0 }).unwrap();
         let reach = crate::tui::app::Reach {
             base: other,
             token: None,
@@ -6233,7 +6237,7 @@ mod tests {
             let name = match event {
                 Event::AlbumArt { .. } => "cover",
                 Event::Connected { .. } => "connected",
-                Event::Listing(_) => "listing",
+                Event::Listing { .. } => "listing",
                 Event::TunnelStatus { .. } | Event::TunnelPath { .. } => continue,
                 other => panic!("unexpected {other:?}"),
             };
@@ -6391,7 +6395,7 @@ mod tests {
             compressed_art: false,
         };
         let asks = [
-            (ApiCmd::Browse("music".into()), "guest"),
+            (ApiCmd::Browse { path: "music".into(), generation: 0 }, "guest"),
             (ApiCmd::KeepGate { generation: 1, reach: Some(parent) }, "parents"),
         ];
         for (cmd, whose) in asks {
@@ -6430,14 +6434,14 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
         let worker = thread::spawn(move || api_loop(&rx, &events_tx));
-        for cmd in [connect(&first), ApiCmd::Browse("lib".into()), connect(&second), ApiCmd::Browse("lib".into())] {
+        for cmd in [connect(&first), ApiCmd::Browse { path: "lib".into(), generation: 0 }, connect(&second), ApiCmd::Browse { path: "lib".into(), generation: 0 }] {
             tx.send(cmd).unwrap();
         }
         let mut seen = Vec::new();
         while seen.len() < 4 {
             match events.recv_timeout(Duration::from_secs(10)).expect("four answers") {
                 Event::Connected { server, .. } => seen.push(format!("connected {}", server == first)),
-                Event::Listing(listing) => seen.push(format!("listing {}", listing.path)),
+                Event::Listing { listing, .. } => seen.push(format!("listing {}", listing.path)),
                 Event::TunnelStatus { .. } | Event::TunnelPath { .. } => {}
                 other => panic!("unexpected {other:?}"),
             }
@@ -6620,9 +6624,9 @@ mod tests {
             local_token: None,
         };
         let folder = |events: &mpsc::Receiver<Event>| {
-            tx.send(ApiCmd::Browse("music".into())).unwrap();
+            tx.send(ApiCmd::Browse { path: "music".into(), generation: 0 }).unwrap();
             match next_answer(events, Duration::from_secs(5)) {
-                Event::Listing(listing) => listing.path.trim_matches('/').to_string(),
+                Event::Listing { listing, .. } => listing.path.trim_matches('/').to_string(),
                 other => panic!("no folder: {other:?}"),
             }
         };
@@ -6697,9 +6701,9 @@ mod tests {
 
         /// Whose folder the session reads.
         fn folder(&self) -> String {
-            self.ask(ApiCmd::Browse("music".into()));
+            self.ask(ApiCmd::Browse { path: "music".into(), generation: 0 });
             match self.answer() {
-                Event::Listing(listing) => listing.path.trim_matches('/').to_string(),
+                Event::Listing { listing, .. } => listing.path.trim_matches('/').to_string(),
                 other => panic!("no folder: {other:?}"),
             }
         }
@@ -6793,7 +6797,7 @@ mod tests {
             assert_eq!(running.folder(), "barn", "the {time} time");
         }
         running.ask(seat_at("http://nobody.local:3000"));
-        running.ask(ApiCmd::Browse("music".into()));
+        running.ask(ApiCmd::Browse { path: "music".into(), generation: 0 });
         assert!(matches!(running.answer(), Event::Error(_)));
         running.end();
     }

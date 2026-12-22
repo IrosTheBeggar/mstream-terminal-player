@@ -2766,7 +2766,7 @@ impl App {
                 continue;
             }
             let tab = match effect {
-                Effect::Api(ApiCmd::Browse(_)) => Tab::Files,
+                Effect::Api(ApiCmd::Browse { .. }) => Tab::Files,
                 Effect::Api(ApiCmd::Library { dest, .. }) => *dest,
                 Effect::Api(ApiCmd::Search { .. }) => Tab::Search,
                 _ => continue,
@@ -3485,7 +3485,7 @@ impl App {
                 // anything but a glitch. Every other tab's drill-in has
                 // always cleared; the file browser was the one that didn't.
                 self.pane_mut().set(Vec::new());
-                vec![Effect::Api(ApiCmd::Browse(path))]
+                vec![self.ask_folder(path)]
             }
             Entry::Node { node, label } if self.tab == Tab::Search => {
                 self.push_trail();
@@ -3610,7 +3610,7 @@ impl App {
         self.opening = false;
         self.browse_undo = None;
         self.browse_undone = None;
-        vec![Effect::Api(ApiCmd::Browse(folder))]
+        vec![self.ask_folder(folder)]
     }
 
     /// Move the position one level out, returning what the old way of getting
@@ -3644,7 +3644,7 @@ impl App {
                     self.browse_undo = undo.or_else(|| back.then_some((left, rows)));
                     self.files.set(Vec::new());
                 }
-                vec![Effect::Api(ApiCmd::Browse(parent))]
+                vec![self.ask_folder(parent)]
             }
             Tab::Search => {
                 let Some(node) = self.search_stack.back() else {
@@ -5365,10 +5365,16 @@ impl App {
         self.art_on_view.queue = rows;
     }
 
-    /// The session generation (see the field): what a library or search ask
-    /// is stamped with, and what its reply must carry to be taken.
+    /// The session generation (see the field): what a folder's, a library's or
+    /// a search's ask is stamped with, and what its reply must carry to be
+    /// taken.
     pub(crate) fn session_gen(&self) -> u64 {
         self.session_gen
+    }
+
+    /// A folder's ask stamped with the session generation.
+    pub(crate) fn ask_folder(&self, path: String) -> Effect {
+        Effect::Api(ApiCmd::Browse { path, generation: self.session_gen })
     }
 
     /// A library ask stamped with the session generation.
@@ -5802,7 +5808,12 @@ impl App {
                 self.clear_pending_but_rooms(token);
             }
             Event::Error(_) => self.clear_pending(),
-            Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. } => self.room_asks.renewals = 0,
+            // An answer of the server left says nothing of this one's ticket.
+            Event::Listing { generation, .. } | Event::Library { generation, .. } | Event::SearchResults { generation, .. }
+                if *generation == self.session_gen =>
+            {
+                self.room_asks.renewals = 0;
+            }
             _ => {}
         }
         // The queue moving on by itself: what it plays or stops is the App's
@@ -6041,7 +6052,12 @@ impl App {
                 Vec::new()
             }
             Event::Scrobbled => Vec::new(),
-            Event::Listing(listing) => {
+            Event::Listing { listing, generation } => {
+                // A folder of the server the session has since left, whatever
+                // this one has by that name.
+                if generation != self.session_gen {
+                    return Vec::new();
+                }
                 let path = listing.path.trim_matches('/');
                 // One walked back from by an error that was not its own.
                 let late = self.browse_undone.take_if(|last| !last.used && last.asked == path && last.at == self.path);

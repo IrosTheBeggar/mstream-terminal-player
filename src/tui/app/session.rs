@@ -432,7 +432,7 @@ impl App {
             .filter_map(|tab| match tab {
                 Tab::Files => {
                     let path = if self.opening { self.opening_path() } else { self.path.clone() };
-                    Some(Effect::Api(ApiCmd::Browse(path)))
+                    Some(self.ask_folder(path))
                 }
                 Tab::Search if self.search_out => {
                     let query = self.searched()?.to_string();
@@ -796,8 +796,9 @@ impl App {
     /// actually answered.
     pub(crate) fn shed_server_state(&mut self) {
         // The Connected handler rebuilds capabilities, libraries and panes.
-        // Every library and search ask still out belongs to the old server:
-        // the generation moves on, so their answers are dropped on arrival.
+        // Every folder, library and search ask still out belongs to the old
+        // server: the generation moves on, so their answers are dropped on
+        // arrival, and their failures say nothing.
         self.session_gen = self.session_gen.wrapping_add(1);
         // The tunnel it may still be waiting for goes too: a server seated by
         // its answer alone, as a pasted code's is, never comes by `begin`.
@@ -1017,7 +1018,7 @@ impl App {
                 let mut effects = vec![
                     // Ahead of all that is asked of it.
                     Effect::Api(seat),
-                    Effect::Api(ApiCmd::Browse(self.opening_path())),
+                    self.ask_folder(self.opening_path()),
                     Effect::Audio(AudioCmd::SetVolume(self.volume)),
                     Effect::Audio(AudioCmd::SetCrossfade(self.crossfade)),
                     Effect::Audio(AudioCmd::SetGapless(self.gapless)),

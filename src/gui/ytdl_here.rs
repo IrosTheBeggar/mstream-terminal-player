@@ -32,8 +32,8 @@ use tui_input::backend::crossterm::EventHandler;
 
 use crate::kit::theme::th;
 use crate::kit::{dim, width};
-use crate::tui::app::{Effect, Focus};
-use crate::tui::worker::{ApiCmd, Event};
+use crate::tui::app::Focus;
+use crate::tui::worker::Event;
 use crate::ytdl::jobs::{JobState, Origin};
 use crate::ytdl::{FolderSort, Target, YTDL_VARS, folder_target, layout_check, layout_problem, path_crumbs};
 
@@ -305,7 +305,7 @@ pub(super) fn settled(gui: &mut Gui, job: &str, state: JobState) {
     let kept = gui.app.files.selected().map(|e| e.label().to_string());
     // Asked as the App asks, its spinner left alone: the rows stay on
     // screen until the new ones replace them.
-    gui.pending.push(Effect::Api(ApiCmd::Browse(shown.clone())));
+    gui.pending.push(gui.app.ask_folder(shown.clone()));
     let asked = gui.ytdl.now();
     gui.ytdl.here.relist = Some(Relist { folder: shown, name, kept, landed: false, asked });
 }
@@ -313,8 +313,9 @@ pub(super) fn settled(gui: &mut Gui, job: &str, state: JobState) {
 /// The event loop's hook, before the App takes the event: the re-list's
 /// folder listing on its way in.
 pub(super) fn observe(gui: &mut Gui, event: &Event) {
-    let Event::Listing(listing) = event else { return };
-    if let Some(relist) = gui.ytdl.here.relist.as_mut()
+    let Event::Listing { listing, generation } = event else { return };
+    if *generation == gui.app.session_gen()
+        && let Some(relist) = gui.ytdl.here.relist.as_mut()
         && listing.path.trim_matches('/') == relist.folder
     {
         relist.landed = true;
@@ -859,7 +860,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::api::types::{DirEntry, DirListing, FileEntry, FileMetadata, Track, TrackMetadata};
     use crate::api::ytdl::{YtdlAddedRead, YtdlEntry, YtdlRecordPage, YtdlStarted};
-    use crate::tui::app::{Entry, Tab};
+    use crate::tui::app::{Effect, Entry, Tab};
+    use crate::tui::worker::ApiCmd;
     use crate::ytdl::jobs::{Answer, Call};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Position;
@@ -923,8 +925,9 @@ pub(crate) mod tests {
     /// The listing on its way in, as the event loop takes it: the hook, the
     /// App, the pumps.
     fn land(gui: &mut Gui, listing: DirListing) {
-        ytdl::observe(gui, &Event::Listing(Box::new(listing.clone())));
-        let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+        let event = Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() };
+        ytdl::observe(gui, &event);
+        let effects = gui.app.apply_event(event);
         gui.pend(effects);
         ytdl::poll(gui);
     }
@@ -1003,7 +1006,7 @@ pub(crate) mod tests {
         gui.pending
             .iter()
             .filter_map(|e| match e {
-                Effect::Api(ApiCmd::Browse(path)) => Some(path.clone()),
+                Effect::Api(ApiCmd::Browse { path, .. }) => Some(path.clone()),
                 _ => None,
             })
             .collect()
@@ -1800,6 +1803,10 @@ pub(crate) mod tests {
         serve(&mut gui, &mut reply);
         assert_eq!(browsed(&gui), vec!["Music/Daft Punk".to_string()], "the folder asked again");
         assert!(!gui.app.files.loading, "the rows stay until the new ones come");
+        // A server left has a folder of that name as well, and it is late.
+        let generation = gui.app.session_gen().wrapping_add(1);
+        ytdl::observe(&mut gui, &Event::Listing { listing: Box::new(listing(&[], &[])), generation });
+        assert!(gui.ytdl.here.relist.as_ref().is_some_and(|relist| !relist.landed), "it is not the one asked for");
         land(&mut gui, listing(&[], &[("One_More_Time.mp3", 320.0)]));
         let b = buffer(&mut gui, 100, 30);
         assert_frame(&b, (17, 2), 80, boards::F4, boards::F4_RUNS);

@@ -3553,7 +3553,7 @@ where
         let clip = matches!(ev, Event::Aside(_)).then(|| peer_recs::clip_face(gui));
         // A folder that another request's error had put back, there after all:
         // it opens at its top, as by a press.
-        let place = matches!(ev, Event::Listing(_)).then(|| gui.files_place());
+        let place = matches!(ev, Event::Listing { .. }).then(|| gui.files_place());
         let effects = gui.app.apply_event(ev);
         if place.is_some_and(|was| was != gui.files_place()) {
             gui.files_view.reveal = true;
@@ -5732,7 +5732,7 @@ mod tests {
             ctx.gate = gate;
             let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
             frame(&mut terminal, &mut gui, &mut ctx, &mut NoHost).unwrap();
-            gui.pend(vec![Effect::Api(worker::ApiCmd::Browse("lib".into()))]);
+            gui.pend(vec![gui.app.ask_folder("lib".into())]);
             let wait = frame(&mut terminal, &mut gui, &mut ctx, &mut NoHost).unwrap();
             if gate {
                 assert!(wait <= crate::kit::pace::BRISK, "the terminal: brisk, not {wait:?}");
@@ -7234,7 +7234,7 @@ mod tests {
         assert!(lines[2].contains("Files ▸ music"), "got: {:?}", lines[2]);
         gui.act(Act::BarBack);
         assert!(
-            gui.pending.iter().any(|e| matches!(e, Effect::Api(worker::ApiCmd::Browse(_)))),
+            gui.pending.iter().any(|e| matches!(e, Effect::Api(worker::ApiCmd::Browse { .. }))),
             "back asks for the parent listing: {:?}",
             gui.pending
         );
@@ -7325,7 +7325,7 @@ mod tests {
             assert_eq!(gui.app.path, "music/Folder 30");
             let inner = (0..40).map(|i| DirEntry { name: format!("Inner {i:02}") }).collect();
             let listing = DirListing { path: "/music/Folder 30".into(), directories: inner, files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            let effects = gui.app.apply_event(Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() });
             gui.pend(effects);
         };
 
@@ -7409,7 +7409,7 @@ mod tests {
             assert_eq!(gui.app.path, "music/Ambient");
             let drift = vec![DirEntry { name: "Drift".into() }];
             let listing = DirListing { path: "/music/Ambient".into(), directories: drift, files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            let effects = gui.app.apply_event(Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() });
             gui.pend(effects);
         };
 
@@ -7521,7 +7521,7 @@ mod tests {
         let land = |gui: &mut Gui| {
             let path = format!("/{}", gui.app.path);
             let listing = DirListing { path, directories: vec![DirEntry { name: "Drift".into() }], files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            let effects = gui.app.apply_event(Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() });
             gui.pend(effects);
         };
 
@@ -7576,14 +7576,15 @@ mod tests {
         assert_eq!(gui.app.files.filter, "amb");
         // The narrowed list holds the one folder; Enter opens it.
         handle_key(&mut gui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        let effects = gui.app.apply_event(Event::Listing(Box::new(
-            crate::api::types::DirListing {
+        let effects = gui.app.apply_event(Event::Listing {
+            listing: Box::new(crate::api::types::DirListing {
                 path: "/music/Ambient".into(),
                 directories: vec![],
                 files: vec![],
                 ..Default::default()
-            },
-        )));
+            }),
+            generation: gui.app.session_gen(),
+        });
         gui.pend(effects);
         assert!(
             gui.app.files.filter.is_empty(),
@@ -8244,11 +8245,12 @@ mod tests {
     fn a_folder_that_comes_late_opens_at_its_top() {
         use crate::api::types::{DirEntry, DirListing};
         let _en = crate::setup::tests::in_locale("en");
+        let mut gui = browsing_gui();
+        let generation = gui.app.session_gen();
         let listing = |path: &str, name: &str| {
             let directories = (0..60).map(|i| DirEntry { name: format!("{name} {i:02}") }).collect();
-            Event::Listing(Box::new(DirListing { path: path.into(), directories, files: vec![] }))
+            Event::Listing { listing: Box::new(DirListing { path: path.into(), directories, files: vec![] }), generation }
         };
-        let mut gui = browsing_gui();
         gui.queue_open = false;
         gui.app.path = "music".into();
         frame_with(&mut gui, vec![listing("music", "Folder")]);
@@ -8269,9 +8271,10 @@ mod tests {
     fn a_folder_that_comes_late_takes_no_place_of_rows_in_use() {
         use crate::api::types::{DirEntry, DirListing};
         let _en = crate::setup::tests::in_locale("en");
+        let generation = browsing_gui().app.session_gen();
         let listing = |path: &str| {
             let directories = (0..5).map(|i| DirEntry { name: format!("Folder {i}") }).collect();
-            Event::Listing(Box::new(DirListing { path: path.into(), directories, files: vec![] }))
+            Event::Listing { listing: Box::new(DirListing { path: path.into(), directories, files: vec![] }), generation }
         };
         for used in [None, Some(Err(KeyCode::Down)), Some(Ok(Act::BarPlay)), Some(Ok(Act::BarQueueAll))] {
             let mut gui = browsing_gui();
@@ -9258,7 +9261,7 @@ mod tests {
                     assert_eq!((gui.screen, gui.active), (away, room), "{what}: the screen up stays up");
                     gui.act(Act::Screen(Screen::Library));
                     let (_, sent) = pass_with(&mut gui, Vec::new());
-                    let asked = asks_of(room, &sent) > 0 || sent.iter().any(|cmd| matches!(cmd, ApiCmd::Browse(_)));
+                    let asked = asks_of(room, &sent) > 0 || sent.iter().any(|cmd| matches!(cmd, ApiCmd::Browse { .. }));
                     assert!(!asked, "{what}: nothing is asked: {sent:?}");
                 }
                 assert_eq!((gui.screen, gui.active), (Screen::Library, FILES_NAV), "{what}: Files");
