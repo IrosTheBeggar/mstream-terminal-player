@@ -316,13 +316,15 @@ parent changes a peer's label only.
     pasted code is being dialled (the MP3 Player tab's hold nothing up: a
     switch leaves that tab alone); whether the peer was open, on its way or
     had failed. "Reaching {parent}…" covers the note meanwhile, and it
-    stands again once the parent has answered. Where the session has gone
-    elsewhere by then, or the peer is listed again, nothing moves. A parent
-    that cannot be gone to, its pairing code gone, says so, and one that is
-    not saved any more leaves the note: the session stays. The parent's list
-    is asked as a session starts on the parent, so a peer dropped during a
-    long visit is noticed when the parent is next opened. **Forget** of the
-    browsed peer goes to the parent first, as Hide does (clause 24).
+    stands again once the parent has answered. An error of what was asked of
+    the peer does not cover it: the note says why. Where the session has
+    gone elsewhere by then, or the peer is listed again, nothing moves. A
+    parent that cannot be gone to, its pairing code gone, says so, and one
+    that is not saved any more leaves the note: the session stays. The
+    parent's list is asked as a session starts on the parent, so a peer
+    dropped during a long visit is noticed when the parent is next opened.
+    **Forget** of the browsed peer goes to the parent first, as Hide does
+    (clause 24).
 24. **Hidden.** A user choice that survives every reconcile (a "remove"
     would only last until the parent's list was mirrored again). A hidden
     peer leaves the picker but stays addressable — "Hidden peers keep

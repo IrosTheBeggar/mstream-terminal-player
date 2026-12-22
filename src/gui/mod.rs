@@ -616,6 +616,17 @@ pub(crate) struct Faces {
     pub layers: bool,
 }
 
+/// The note line's two hands, the shell's and the App's: what each said last.
+/// The App writes its own from hundreds of places that know of no other, so
+/// a frame looks at which of them has changed.
+#[derive(Default)]
+struct Heard {
+    note: Option<(String, bool)>,
+    message: Option<(String, MessageKind)>,
+    /// The App's is the newer.
+    apps: bool,
+}
+
 pub(crate) struct Gui {
     /// The shared player state machine — the same App the TUI drives.
     app: App,
@@ -639,12 +650,15 @@ pub(crate) struct Gui {
     /// state — ↓ picks it up, Esc stows it).
     cursor: Option<usize>,
     queue_open: bool,
+    /// The two notes as the last frame had them, and which is the newer.
+    heard: Heard,
     /// When a key or a button was last pressed, but for the press that picked a
     /// server: a sign-in that opens by itself waits for the hands to rest
     /// ([`servers::settle`]).
     pressed_at: Option<Instant>,
     /// One line above the bar: (text, is_error). Gui-local; the App's own
-    /// message shows when this is empty.
+    /// message shows when this is empty, or when it is the newer
+    /// ([`Gui::hear`]).
     note: Option<(String, bool)>,
     /// `MSTREAM_GUI_DEMO=1`: a fixed track shown while the App is idle.
     demo: Option<Now>,
@@ -793,6 +807,7 @@ impl Gui {
             room_gen: None,
             cursor: None,
             queue_open: true,
+            heard: Heard::default(),
             pressed_at: None,
             note: None,
             demo: None,
@@ -1631,19 +1646,46 @@ impl Gui {
         }
     }
 
-    /// A key or a button was pressed: what opens by itself waits for the hands
-    /// ([`servers::settle`]).
+    /// A key or a button was pressed. What opens by itself waits for the hands
+    /// ([`servers::settle`]); and a note of the shell's that a newer one of the
+    /// App's covers is done with: what this press says is news then, in the
+    /// same words too. While a sign-in waits its words take that place, and are
+    /// no news: as such they would cover the answer to the press. Why the session
+    /// is to leave its server is not done with until it has.
     fn pressed(&mut self) {
         self.pressed_at = Some(Instant::now());
+        if self.heard.apps && self.app.message.is_some() && !servers::says_why_it_leaves(self) {
+            self.note = servers::waits(self).map(|words| (words, false));
+            self.heard.note = self.note.clone();
+        }
     }
 
-    /// The note to show and its tone: the shell's own first (dim, or the
-    /// gold for an error), else the App's words in their kind's — busy in
-    /// the accent and a landing in the ok green among them (the kit's
-    /// Status line; discovery-page clause 118).
+    /// Once a frame: which of the two notes is the newer. The shell's where
+    /// both came since the last one, for what brings both is an answer that
+    /// the shell says something of itself. And why the session is to leave its
+    /// server covers what that server refuses until it has.
+    fn hear(&mut self) {
+        let message = self.app.message.as_ref();
+        if self.note != self.heard.note {
+            self.heard.apps = false;
+        } else if message.map(|m| (m.text.as_str(), m.kind)) != self.heard.message.as_ref().map(|(text, kind)| (text.as_str(), *kind)) {
+            let refused = message.is_some_and(|m| m.kind == MessageKind::Error);
+            self.heard.apps = !(refused && servers::says_why_it_leaves(self));
+        } else {
+            return;
+        }
+        self.heard.message = message.map(|m| (m.text.clone(), m.kind));
+        self.heard.note = self.note.clone();
+    }
+
+    /// The note to show and its tone, the newer of the two where both stand:
+    /// the shell's own (dim, or the gold for an error), or the App's words in
+    /// their kind's — busy in the accent and a landing in the ok green among
+    /// them (the kit's Status line; discovery-page clause 118).
     fn note(&self) -> Option<(String, bar::NoteTone)> {
         use bar::NoteTone;
-        if let Some((text, is_err)) = self.note.clone() {
+        let covered = self.heard.apps && self.app.message.is_some();
+        if let Some((text, is_err)) = self.note.clone().filter(|_| !covered) {
             return Some((text, if is_err { NoteTone::Error } else { NoteTone::Dim }));
         }
         self.app.message.as_ref().map(|m| {
@@ -1899,6 +1941,7 @@ pub(crate) fn render(frame: &mut Frame, gui: &mut Gui) {
 
 fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     gui.ui.begin_frame();
+    gui.hear();
     gui.faces = Faces::default();
     #[cfg(feature = "window")]
     {
@@ -2113,9 +2156,9 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
         }
     }
 
-    // The note rides the bar's bottom row (gui's own first, else the App's
-    // words); the keyboard tips, when shown, take the very last row. The
-    // Now Playing screen has no bar and draws its note on its own row.
+    // The note rides the bar's bottom row (the newer of the shell's and the
+    // App's, `Gui::note`); the keyboard tips, when shown, take the very last
+    // row. The Now Playing screen has no bar and draws its note on its own row.
     if matches!(gui.screen, Screen::Library | Screen::Admin)
         && !gui.faces.bar
         && let Some((text, style)) = gui.note_words()
@@ -4974,6 +5017,52 @@ mod tests {
         let mut gui = Gui::new(Config::default(), false, App::new(None, None, None));
         gui.demo = Some(demo_now());
         gui
+    }
+
+    /// "Saved office" stood until a room was picked on the left, over every
+    /// playback error and every key's answer that came after it.
+    #[test]
+    fn the_newest_note_is_the_one_that_shows() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = test_gui();
+        let says = |gui: &mut Gui, there: &str, not: &str| {
+            let screen = draw(gui).join("\n");
+            assert!(screen.contains(there) && !screen.contains(not), "{there:?}, and not {not:?}:\n{screen}");
+        };
+        let app = |text: &str, kind| Some(crate::tui::app::Message { text: text.into(), kind });
+        gui.app.message = app("repeat: one", MessageKind::Info);
+        draw(&mut gui);
+        gui.note = Some(("Saved office".into(), false));
+        says(&mut gui, "Saved office", "repeat: one");
+        gui.app.message = app("no such song", MessageKind::Error);
+        for _ in 0..2 {
+            says(&mut gui, "no such song", "Saved office");
+        }
+        gui.note = Some(("Queue saved".into(), false));
+        says(&mut gui, "Queue saved", "no such song");
+        // With one of them gone the other has the line.
+        gui.app.message = app("asking the attic", MessageKind::Info);
+        says(&mut gui, "asking the attic", "Queue saved");
+        gui.app.message = None;
+        says(&mut gui, "Queue saved", "asking the attic");
+        // Of one answer the shell's own words stand.
+        (gui.app.message, gui.note) = (app("no answer", MessageKind::Error), Some(("reaching attic".into(), false)));
+        says(&mut gui, "reaching attic", "no answer");
+        gui.note = None;
+        says(&mut gui, "no answer", "reaching attic");
+        // Said twice, the shell's stood behind the App's the second time, for
+        // they were the same words. A press is done with what it had covered.
+        for time in ["once", "again"] {
+            gui.pressed();
+            gui.note = Some(("Queue saved".into(), false));
+            says(&mut gui, "Queue saved", "no such song");
+            gui.pressed();
+            says(&mut gui, "Queue saved", "no such song");
+            gui.app.message = app("no such song", MessageKind::Error);
+            says(&mut gui, "no such song", "Queue saved");
+            gui.app.message = app(&format!("said {time}"), MessageKind::Info);
+            says(&mut gui, time, "Queue saved");
+        }
     }
 
     /// A held key's steps are written once they rest, not once a step; a
@@ -10130,6 +10219,44 @@ mod tests {
                 frame_with(&mut gui, Vec::new());
                 assert!(gui.servers.form.is_some(), "{field}: the word is done with");
             }
+        }
+    }
+
+    /// While a sign-in waited, every second press on repeat brought its words
+    /// back over the answer: the press was done with the note that the App's
+    /// had covered, and the same one, set again, was taken for a new one. As it
+    /// begins to wait it is news, whatever the App had said before.
+    #[test]
+    fn a_sign_in_that_waits_covers_no_answer() {
+        let _en = crate::setup::tests::in_locale("en");
+        let says = |gui: &Gui| gui.note().map(|(text, _)| text).unwrap_or_default();
+        let mut gui = every_room_gui();
+        gui.act(Act::Nav(YOUTUBE_NAV));
+        gui.ytdl.draft.link = tui_input::Input::new("moon".into());
+        gui.act(Act::Repeat);
+        frame_with(&mut gui, Vec::new());
+        assert_eq!(says(&gui), "repeat: all");
+        let refused = runs_out(&gui);
+        frame_with(&mut gui, vec![refused]);
+        assert!(gui.servers.form.is_none() && servers::waits(&gui).is_some(), "a link is being typed");
+        assert_eq!(says(&gui), "this server needs a sign-in");
+        for answer in ["repeat: one", "repeat: off", "repeat: all"] {
+            let on = |at: &Position| gui.ui.hit(*at) == Some(Act::Repeat);
+            let at = (0..30).flat_map(|y| (0..100).map(move |x| Position { x, y })).find(on).expect("repeat's button");
+            press_at(&mut gui, at.x, at.y);
+            release_at(&mut gui, at.x, at.y);
+            frame_with(&mut gui, Vec::new());
+            assert_eq!(says(&gui), answer);
+        }
+        // What the shell says twice is news twice, here as ever.
+        for _ in 0..2 {
+            gui.pressed();
+            gui.note = Some(("Queue saved".into(), false));
+            frame_with(&mut gui, Vec::new());
+            assert_eq!(says(&gui), "Queue saved");
+            gui.act(Act::Repeat);
+            frame_with(&mut gui, Vec::new());
+            assert!(says(&gui).starts_with("repeat"), "{}", says(&gui));
         }
     }
 

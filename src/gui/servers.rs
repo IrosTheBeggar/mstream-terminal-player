@@ -776,16 +776,28 @@ pub(super) fn hands_full(gui: &Gui) -> bool {
     page || gui.line_dead() || (gui.screen == Screen::Library && field) || gui.servers.pending_dial.is_some()
 }
 
+/// Whether the note says why the session is to leave the server it is on, and
+/// it has not yet.
+pub(super) fn says_why_it_leaves(gui: &Gui) -> bool {
+    let says = gui.servers.handing_over.as_ref().and_then(|was| was.says.as_ref());
+    says.is_some() && gui.note.as_ref().map(|(said, _)| said) == says
+}
+
 /// Once a frame: the session leaves a server that is no longer listed as it
 /// was, for the same one under its new number, in the folder it is in, or for
-/// its parent. Not while the user's hands are full ([`hands_full`]); and not at
-/// all once the user has gone elsewhere, or it is listed again. True where
-/// something changed.
+/// its parent. Not while the user's hands are full ([`hands_full`]): until then
+/// the line says why, and says it again where words that took its place are
+/// gone. And not at all once the user has gone elsewhere, or it is listed again.
+/// True where something changed.
 pub(crate) fn hand_over(gui: &mut Gui) -> bool {
     let Some(was) = &gui.servers.handing_over else { return false };
     let over = !config::same_server(&gui.app.session.server_id, &was.id) || listed_as(gui, &was.id);
     if hands_full(gui) && !over {
-        return false;
+        if gui.note.is_some() || was.says.is_none() {
+            return false;
+        }
+        gui.note = was.says.clone().map(|says| (says, false));
+        return true;
     }
     // Once: a parent that cannot be gone to says so itself, and stays said.
     let Some(was) = gui.servers.handing_over.take() else { return false };
@@ -6730,6 +6742,80 @@ mod tests {
         switch_to(&mut gui, office);
         next_frame(&mut gui);
         assert_eq!(gui.app.session.server_id, "http://office.local:3000", "the user had gone elsewhere");
+    }
+
+    /// What was asked of it before its parent's list came, it refuses: "not
+    /// found: api/" stood on the line in the place of why. What the App says
+    /// that is no error is news as ever.
+    #[test]
+    fn what_a_server_shared_no_longer_refuses_does_not_cover_why_the_session_leaves() {
+        use crate::tui::app::{Message, MessageKind};
+        let _en = english();
+        let _scratch = Scratch::new("gui-delisted-refuses");
+        let line = |gui: &Gui| gui.note().map(|(words, _)| words).unwrap_or_default();
+        let app_says = |gui: &mut Gui, text: &str, kind| {
+            gui.app.message = Some(Message { text: text.into(), kind });
+            next_frame(gui);
+        };
+        let (mut gui, pid) = reaching_nas();
+        gui.servers.drop_open = true;
+        attic_lists(&mut gui, &[]);
+        let why = said(&gui).expect("it is said meanwhile").to_string();
+        deliver(&mut gui, failed(&pid, "not found: api/"));
+        next_frame(&mut gui);
+        assert_eq!(gui.app.message.as_ref().map(|m| m.text.as_str()), Some("not found: api/"), "it was refused");
+        assert_eq!(line(&gui), why);
+
+        app_says(&mut gui, "repeat: one", MessageKind::Info);
+        assert_eq!(line(&gui), "repeat: one");
+        gui.pressed();
+        app_says(&mut gui, "not found: api/v1/ping", MessageKind::Error);
+        assert_eq!(line(&gui), why, "it stands again, whatever was pressed meanwhile");
+
+        gui.servers.drop_open = false;
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+        assert_ne!(line(&gui), why, "the parent is being reached");
+        app_says(&mut gui, "no such song", MessageKind::Error);
+        assert_eq!(line(&gui), "no such song", "an error is news again");
+
+        // It answers after all: it is to be left as before.
+        let (mut gui, pid) = reaching_nas();
+        gui.servers.drop_open = true;
+        attic_lists(&mut gui, &[]);
+        answers(&mut gui, &pid);
+        next_frame(&mut gui);
+        assert_eq!(said(&gui), Some(why.as_str()));
+
+        // The room's own nav row, which empties its filter, clears the line; so
+        // does a pasted code that fails, behind the filter.
+        (gui.servers.drop_open, gui.app.filtering) = (false, true);
+        let here = gui.active;
+        gui.act(Act::Nav(here));
+        assert_eq!((said(&gui), gui.app.filtering), (None, true));
+        next_frame(&mut gui);
+        assert_eq!(said(&gui), Some(why.as_str()), "the nav row pressed");
+        let dial = crate::quickconnect::testing::sample_id();
+        gui.servers.pending_dial = Some(dial.clone());
+        deliver(&mut gui, Event::TunnelFailed { id: dial, rejected: false, why: "no answer".into() });
+        assert_eq!((said(&gui), gui.servers.pending_dial.is_none()), (None, true));
+        next_frame(&mut gui);
+        assert_eq!(said(&gui), Some(why.as_str()), "a code's dial failed");
+
+        // Its own tunnel turned the guest ticket away, and its parent has none.
+        let (mut gui, pid) = reaching_a_peer_directly();
+        let peer = config::PeerEntry { parent: ATTIC.into(), id: 3, name: "Nas".into(), missing: false, hidden: false };
+        gui.config.servers.push(ServerEntry { url: pid.clone(), peer: Some(peer), ..Default::default() });
+        config::save(&gui.config).unwrap();
+        gui.servers.drop_open = true;
+        attic_lists(&mut gui, &[]);
+        assert_eq!(said(&gui), Some(why.as_str()));
+        deliver(&mut gui, turned_away());
+        next_frame(&mut gui);
+        assert_eq!(line(&gui), "Renewing access to Nas\u{2026}");
+        deliver(&mut gui, failed(&pid, "not found: api/"));
+        next_frame(&mut gui);
+        assert_eq!(line(&gui), why, "said again");
     }
 
     /// The Stats page and the Admin rooms stand down with the server they were
