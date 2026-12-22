@@ -95,7 +95,8 @@ to every room and the list about to play stay where they are.
      room. The rest of the row takes nothing.
 
    No tooltip, no key named, and nothing greyed: a room the session cannot
-   use is absent.
+   use is absent. Its key is as dead as its row, on every screen: on Stats
+   or Admin it leaves the tab as it stands *(2026-12-22)*.
 
 ### The queue panel
 
@@ -2526,3 +2527,8 @@ the other contracts are the chrome plan's.
   in both faces, and under it nothing of the window's frame lights
   (mp3-player-screen.md clause 57). Beside the box the frame answers as
   before.
+- **2026-12-22 — A dead key is dead on every screen** (clause 3). With a
+  peer's session up, `6` for Playlists, pressed on Stats, Admin or the MP3
+  Player, put that tab away and showed the Library, with nothing opened. It
+  asks now whether the nav has the room, as its row does, before anything
+  moves.

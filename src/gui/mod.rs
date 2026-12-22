@@ -1202,6 +1202,12 @@ impl Gui {
             Act::VizWindow => vizwin::toggle(self),
             Act::QuitSync(yes) => device::quit_answer(self, yes),
             Act::Nav(i) => {
+                // A room the session has not: its row is not drawn, and its
+                // key is as dead, whatever screen it was pressed on
+                // (library-shell clause 3).
+                if !nav::shown(self, i) {
+                    return false;
+                }
                 // The room already up, chosen again: the Library rooms ask
                 // the server afresh (below).
                 let again = i == self.active && self.screen == Screen::Library;
@@ -1217,36 +1223,6 @@ impl Gui {
                 stats::close(self);
                 admin::close(self);
                 device::close(self);
-                // The gated room: with the flag gone the row isn't drawn,
-                // and its digit must be as dead as the row (contract §1).
-                if i == SONIC_NAV && !self.app.capabilities.discovery_path {
-                    return false;
-                }
-                // The Discover room rides its own gate, and hides for a peer
-                // as the play lists do: a guest has no history there
-                // (discovery-page clause 1). `G` is as dead as the row.
-                if i == DISCOVER_NAV && !discover::gate(&self.app) {
-                    return false;
-                }
-                // The Peer recs room likewise (peer-recs contract §1.1): `R`
-                // is as dead as its row.
-                if i == PEER_RECS_NAV && !peer_recs::gate(&self.app) {
-                    return false;
-                }
-                // Add from YouTube rides its room's gates (add-from-youtube
-                // clause 1): no row, and no way in while it is absent.
-                if i == YOUTUBE_NAV && !ytdl::available(self) {
-                    return false;
-                }
-                // A peer has no playlists to offer (contract clause 26), no
-                // play counts of its guest's either (library-rooms clause
-                // 23), and no ratings (clause 37): the rows are not drawn,
-                // and their digits are as dead.
-                if matches!(i, PLAYLISTS_NAV | LAST_PLAYED_NAV | MOST_PLAYED_NAV | RATED_NAV)
-                    && self.app.session.peer.is_some()
-                {
-                    return false;
-                }
                 // A filter describes the list it was typed against —
                 // leaving the room closes the prompt and lets the value
                 // go (browser-top-bar clause 24, the nav half). A search
@@ -9377,6 +9353,35 @@ mod tests {
         gui.app.session.server = "http://host.invalid:3000".into();
         gui.app.session.server_id = "http://host.invalid:3000".into();
         gui.act(Act::Screen(screen));
+    }
+
+    /// A key for a room the session has not does nothing, on whatever screen
+    /// it is pressed. With a peer's session up, Playlists' digit on the Stats
+    /// tab put the page away and showed the Library with nothing opened; on
+    /// the Admin tab the room and its log went the same way. A room that is
+    /// there still comes from both.
+    #[test]
+    fn a_key_for_a_room_that_is_not_there_leaves_the_screen_as_it_is() {
+        let _en = crate::setup::tests::in_locale("en");
+        let digit = |room: usize| KeyEvent::new(KeyCode::Char(char::from(b'1' + room as u8)), KeyModifiers::NONE);
+        for screen in [Screen::Stats, Screen::Admin] {
+            let mut gui = browsing_gui();
+            go(&mut gui, screen);
+            // A peer has no playlists, and this one plots no paths.
+            gui.app.session.peer = Some(("http://host.invalid:3000".into(), 3));
+            draw(&mut gui);
+            for room in [PLAYLISTS_NAV, SONIC_NAV] {
+                handle_key(&mut gui, digit(room));
+                assert_eq!((gui.screen, gui.active), (screen, FILES_NAV), "{screen:?}, room {room}: nothing moves");
+                let stands = match screen {
+                    Screen::Stats => gui.stats.page.is_some(),
+                    _ => gui.admin.room.is_some() && gui.admin.log.running(),
+                };
+                assert!(stands, "{screen:?}, room {room}: what the tab shows stands");
+            }
+            handle_key(&mut gui, digit(ALBUMS_NAV));
+            assert_eq!((gui.screen, gui.active), (Screen::Library, ALBUMS_NAV), "{screen:?}: a room that is there");
+        }
     }
 
     /// The windows that hear the keys on whichever screen they stand.

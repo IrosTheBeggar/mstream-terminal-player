@@ -21,7 +21,8 @@ federated peer's parent serves it as it serves the queue.
    beside it is the way back.
 2. **`T`** from any screen; **`T`** or **Esc** back to the Library; **`M`**
    on to the Admin tab (the admin-screen contract).
-3. A nav digit or `D` leaves for that room; `0` for Now Playing.
+3. A nav digit or `D` leaves for that room, where the nav has it
+   (library-shell.md clause 3); `0` for Now Playing.
 
 ## States & flows
 
