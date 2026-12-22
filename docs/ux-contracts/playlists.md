@@ -67,7 +67,8 @@ every mStream server has playlists.
     "Confirm Delete Playlist" over the name, Cancel / Delete with Delete
     in the destructive color. No [X] close — a warning gate forces an
     explicit choice (the kit's own law agrees). `y` deletes, Enter and Esc
-    keep it, and `x`, which asked, answers nothing *(2026-12-22)*.
+    keep it, and `x`, which asked, answers nothing. Nor does the second half
+    of a double click on the row's [X] *(2026-12-22)*.
 31. Success refreshes the list; like create, the row vanishing is the
     confirmation.
 
@@ -161,3 +162,6 @@ consumption.
 - **2026-12-22 — `y` deletes, no longer `x`** (clause 30): the key that
   asked was the yes as well, so that `x` held a moment too long asked and
   deleted in one go. `y` is what the other questions before a removal take.
+  At some 120 columns with the queue open the question's Delete comes up where
+  the row's [X] was, and a double click did the same: Delete takes no press for
+  the half second after the question was asked for.

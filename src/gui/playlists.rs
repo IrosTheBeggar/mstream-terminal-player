@@ -8,6 +8,8 @@
 //! room's hover row verbs, the sonic save prompt's modal — which is why
 //! this feature carries no canvas of its own.
 
+use std::time::{Duration, Instant};
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -28,6 +30,9 @@ pub(crate) struct PlaylistsUi {
     pub dialog: Option<PlDialog>,
     /// The delete gate, holding the name it asks about (clause 30).
     pub confirm: Option<String>,
+    /// When it was asked for: a press on its Delete within
+    /// [`DOUBLE_CLICK`] of that is no answer.
+    pub asked: Option<Instant>,
     /// The list level's viewport, and the drilled tracks' own.
     pub list: ListView,
     pub tracks: ListView,
@@ -43,11 +48,17 @@ impl PlaylistsUi {
         PlaylistsUi {
             dialog: None,
             confirm: None,
+            asked: None,
             list: ListView::default(),
             tracks: ListView::default(),
         }
     }
 }
+
+/// How far apart the two halves of a double click may be. With the queue open
+/// in a window of some 120 columns a row's [X] lies where the question's
+/// Delete comes up, so that a double click on it asked and deleted.
+const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 /// The playlist a drilled view is inside of, if any.
 fn drilled(gui: &Gui) -> Option<String> {
@@ -388,6 +399,7 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         }
         Act::PlDelete(index) => {
             gui.playlists.confirm = name_at(gui, index);
+            gui.playlists.asked = Some(Instant::now());
         }
         Act::PlOk => {
             let Some(dialog) = gui.playlists.dialog.take() else {
@@ -408,6 +420,9 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             }
         }
         Act::PlConfirm => {
+            if gui.playlists.asked.is_some_and(|asked| asked.elapsed() < DOUBLE_CLICK) {
+                return true;
+            }
             if let Some(name) = gui.playlists.confirm.take() {
                 gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::DeletePlaylist { name })]);
             }
@@ -467,8 +482,11 @@ pub(crate) fn handle_key(
             // y confirms, as at every such question: never the key that
             // asked, which goes on arriving while it is held. Enter stays
             // the safe way out of a warning gate (the kit's primary is
-            // Cancel).
-            KeyCode::Char('y') => return Some(gui.act(Act::PlConfirm)),
+            // Cancel). It is nobody's second click, however soon.
+            KeyCode::Char('y') => {
+                gui.playlists.asked = None;
+                return Some(gui.act(Act::PlConfirm));
+            }
             KeyCode::Esc | KeyCode::Enter => return Some(gui.act(Act::PlCancel)),
             _ => {}
         }
@@ -738,6 +756,54 @@ mod tests {
             "the delete was asked for: {:?}",
             gui.pending
         );
+    }
+
+    /// With the queue open in a window 120 columns wide the question's Delete
+    /// comes up under the pointer that asked. The second half of a double
+    /// click deleted the playlist before the question was read.
+    #[test]
+    fn a_double_click_on_a_rows_x_asks_and_deletes_nothing() {
+        use ratatui::crossterm::event::{Event as TermEvent, MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::layout::Position;
+        let _en = english();
+        let names: Vec<String> = (1..=20).map(|n| format!("Playlist {n}")).collect();
+        let mut gui = pl_gui(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        gui.queue_open = true;
+        let draw = |gui: &mut Gui| {
+            Terminal::new(TestBackend::new(120, 30)).unwrap().draw(|frame| super::super::render(frame, gui)).unwrap();
+        };
+        let press = |gui: &mut Gui, at: Position| {
+            let mut ctx = super::super::tests::quiet_ctx(gui);
+            for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+                let event = MouseEvent { kind, column: at.x, row: at.y, modifiers: KeyModifiers::NONE };
+                super::super::input(gui, &mut ctx, TermEvent::Mouse(event));
+            }
+        };
+        let deletes = |gui: &Gui| gui.pending.iter().filter(|e| matches!(e, Effect::Api(ApiCmd::DeletePlaylist { .. }))).count();
+
+        // The cell that is both: on the question's Delete, and on the [X] of
+        // the row that is under it.
+        gui.act(Act::PlDelete(1));
+        draw(&mut gui);
+        let cells = (0..30).flat_map(|y| (0..120).map(move |x| Position { x, y }));
+        let delete: Vec<Position> = cells.filter(|at| gui.ui.hit(*at) == Some(Act::PlConfirm)).collect();
+        gui.act(Act::PlCancel);
+        gui.ui.motion(delete[0]);
+        draw(&mut gui);
+        let both = delete.iter().find(|at| matches!(gui.ui.hit(**at), Some(Act::PlDelete(_))));
+        let at = *both.expect("the two lie in one place at this size");
+
+        press(&mut gui, at);
+        let asked = gui.playlists.confirm.clone().expect("the first press asks");
+        draw(&mut gui);
+        press(&mut gui, at);
+        assert_eq!(gui.playlists.confirm, Some(asked), "it asks still");
+        assert_eq!(deletes(&gui), 0, "{:?}", gui.pending);
+        // A press that comes later is meant for the question.
+        gui.playlists.asked = Some(Instant::now() - DOUBLE_CLICK);
+        press(&mut gui, at);
+        assert!(gui.playlists.confirm.is_none());
+        assert_eq!(deletes(&gui), 1, "{:?}", gui.pending);
     }
 
     #[test]
