@@ -94,8 +94,9 @@ opens the queue.
    next key or button is done with a note of the shell's under the App's
    *(2026-12-22)*; the shell's is dim, its error gold; the App's Info dim,
    Busy in the accent, a landing's Success in the ok green, Plain in the
-   text colour (discovery-page clause 118). Now Playing, which has no bar,
-   writes its note on a row of its own.
+   text colour (discovery-page clause 118). An error of either leads with
+   "! ", inside the note's columns *(2026-12-22)*. Now Playing, which has no
+   bar, writes its note on a row of its own.
 8. **The card**, 44 columns at the right edge, four rows: the cover, eight
    by four cells, the playing track's picture once it is decoded and an
    empty dim frame until then; four lines from two columns past it — the

@@ -2084,7 +2084,7 @@ gui:
       why_busy_long: "%{server} jest teraz zbyt zajęty"
       why_peer: "serwer zniknął"
       why_peer_long: "%{server} zniknął"
-      why_other: "przed końcem"
+      why_other: "niepełna"
       refuses: "%{server} odmawia kopii"
       cancelled: "kopia anulowana"
   peer_recs:

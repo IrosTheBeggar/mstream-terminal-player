@@ -1598,7 +1598,9 @@ three other Boukmanflow albums, the destination `copies` with
      {server}", "into {library}", "· {title}") is added only when the
      whole note fits; server words that still overflow clip with `…` (a
      trailing space trimmed first) and stay whole in the Copies list and
-     the Keep modal. The next note replaces it, as every App message does.
+     the Keep modal. A GOLD one leads with "! " there, and fits what that
+     leaves of the cells *(2026-12-22)*. The next note replaces it, as
+     every App message does.
      **A start whose window closed before it answered** (Esc on
      `[ Adding… ]` or `[ Retrying… ]`) lands all the same, and the note
      says what came of it (`App::keep_take_landed`): its copy live,

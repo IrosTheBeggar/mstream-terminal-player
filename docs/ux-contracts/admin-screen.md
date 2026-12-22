@@ -411,9 +411,9 @@ not.
     `-99`; with all of them taken the note names the file and saves
     nothing. The note says it saved and that `o` shows it, then where,
     `~/` for the home folder off Windows. The path comes last in every
-    language, and where the note's cells (the window less 70) cannot
-    hold it all, it is clipped at its front to what is left after the
-    words, so the words stay whole and the file's own name stays in
+    language, and where the note's cells (the window less 70, a
+    failure's "! " among them) cannot hold it all, it is clipped at its
+    front to what is left after the words, so the words stay whole and the file's own name stays in
     sight (ui-kit.md, Table: paths truncate with a leading `…`). A
     server that writes no log files (an empty zip: mStream's
     `writeLogs` is off by default) and one with no download route (404,

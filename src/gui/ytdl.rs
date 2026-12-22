@@ -1428,7 +1428,7 @@ fn take_event(gui: &mut Gui, event: JobEvent) {
                 }
                 Some(Note::CouldntAdd { title }) => {
                     let head = t!("gui.ytdl.note.couldnt", title = title).to_string();
-                    keep::set_note(gui, (fit_note(&head, None, room), MessageKind::Error));
+                    keep::set_note(gui, keep::fit_kind(&head, None, MessageKind::Error, room));
                 }
                 None => {}
             }
@@ -4972,7 +4972,7 @@ pub(crate) mod tests {
     }
 
     /// The notes on the bar's row: Adding … ACCENT, Added … OK, Couldn't
-    /// add … GOLD, clipped at 30 cells.
+    /// add … GOLD behind its "! ", clipped at 30 cells.
     #[test]
     fn the_notes_ride_the_bar_in_their_tokens() {
         let _en = english();
@@ -6588,7 +6588,7 @@ pub(crate) mod tests {
             "0:0-20:Ok",
         ];
         pub(super) const N3: &str = r#"
-            |Couldn't add “Around the Worl…
+            |! Couldn't add “Around the Wo…
         "#;
         pub(super) const N3_RUNS: &[&str] = &[
             "0:0-29:Gold",
@@ -6600,10 +6600,10 @@ pub(crate) mod tests {
             "0:0-44:Ok",
         ];
         pub(super) const N5: &str = r#"
-            |Couldn't add “One More Time”
+            |! Couldn't add “One More Time”
         "#;
         pub(super) const N5_RUNS: &[&str] = &[
-            "0:0-27:Gold",
+            "0:0-29:Gold",
         ];
     }
 }

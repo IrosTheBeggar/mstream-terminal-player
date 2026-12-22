@@ -2825,7 +2825,7 @@ fn dest_landed(gui: &mut Gui) {
 fn say_save_failed(gui: &mut Gui, failure: &crate::api::PluginFailure) {
     let words = t!("gui.discover.dest.save_failed", words = failure_words(failure)).to_string();
     let room = note_room(gui);
-    set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
+    set_note(gui, fit_kind(&words, None, MessageKind::Error, room));
 }
 
 /// The picker's Save, while it is on: the library and the layout with no
@@ -5009,7 +5009,7 @@ fn links_landed(gui: &mut Gui) {
             Ok(HandOff::Headless(_)) => (format!("{label} · {url}"), MessageKind::Plain),
             Ok(HandOff::Nothing) | Err(_) => (t!("gui.discover.links.no_app", label = label).to_string(), MessageKind::Error),
         };
-        set_note(gui, (fit_note(&note.0, None, room), note.1));
+        set_note(gui, fit_kind(&note.0, None, note.1, room));
     }
 }
 
@@ -5084,6 +5084,14 @@ pub(crate) fn fit_note(head: &str, wide: Option<&str>, room: usize) -> String {
     }
 }
 
+/// [`fit_note`] for a note of its kind: an error gives up the cells of the
+/// "! " that leads it on the line ([`Gui::note`]) before it is fitted, or
+/// its end would be cut once more there.
+pub(crate) fn fit_kind(head: &str, wide: Option<&str>, kind: MessageKind, room: usize) -> (String, MessageKind) {
+    let room = if kind == MessageKind::Error { room.saturating_sub(crate::kit::WARN_W) } else { room };
+    (fit_note(head, wide, room), kind)
+}
+
 /// What a job names: the song, the album, the artist — or the folder, by
 /// its name (its recommendation's title).
 fn job_title(job: &PluginJob) -> String {
@@ -5100,7 +5108,7 @@ fn job_title(job: &PluginJob) -> String {
 /// is asked again, and the room's ways in follow its answer (clause 147).
 fn refused_note(failure: &crate::api::PluginFailure, room: usize) -> (String, MessageKind) {
     let words = t!("gui.discover.copies.refused_start", words = failure_words(failure)).to_string();
-    (fit_note(&words, None, room), MessageKind::Error)
+    fit_kind(&words, None, MessageKind::Error, room)
 }
 
 /// "copying Borrowed Tapes…" — a copy still moving; where the note has the
@@ -5186,7 +5194,7 @@ pub(crate) fn news_note(job: &PluginJob, room: usize) -> Option<(String, Message
         }
         JobOutcome::Queued | JobOutcome::Running { .. } | JobOutcome::Done | JobOutcome::Unknown => return None,
     };
-    Some((fit_note(&ell(&head), wide.map(|w| ell(&w)).as_deref(), room), kind))
+    Some(fit_kind(&ell(&head), wide.map(|w| ell(&w)).as_deref(), kind, room))
 }
 
 /// A copy note on the status line — the App's message, so the next note
@@ -5243,7 +5251,7 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
         && !matches!(note, KeepNote::TooLate { .. })
     {
         let (words, _) = copies_note_words(&note);
-        set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
+        set_note(gui, fit_kind(&words, None, MessageKind::Error, room));
     }
     for job in gui.app.keep_take_news() {
         if let Some(note) = news_note(&job, room) {
@@ -8518,7 +8526,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             answered(Err(crate::api::PluginFailure::Refused { status: 403, words: "you have 20 jobs queued or running".into() })),
-            Some(("couldn't start: you have 20 j…".into(), MessageKind::Error))
+            Some(("couldn't start: you have 20…".into(), MessageKind::Error))
         );
     }
 
@@ -8558,7 +8566,7 @@ pub(crate) mod tests {
         };
         let unanswered = || Err(crate::api::PluginFailure::Unreachable("connection refused".into()));
         for gone_on in [false, true] {
-            assert_eq!(cancelled(false, gone_on, unanswered()), Some(("couldn't cancel: your server…".into(), MessageKind::Error)));
+            assert_eq!(cancelled(false, gone_on, unanswered()), Some(("couldn't cancel: your serve…".into(), MessageKind::Error)));
             assert_eq!(cancelled(false, gone_on, Ok(CancelAnswer::AlreadyFinished)), None, "what it came to says so");
         }
         assert_eq!(cancelled(true, false, unanswered()), None, "the list says it itself");
@@ -8810,7 +8818,7 @@ pub(crate) mod tests {
         let _en = english();
         let late = fed(C, "Rooftop Cypher", "Boukmanflow", "Borrowed Tapes", 0.6, Some(12.0));
         let failed = job(5, &late, None, "failed", json!({ "error": "Stage Peer C is unreachable" }));
-        assert_eq!(super::news_note(&failed, 30).map(|n| n.0).as_deref(), Some("copy failed: Stage Peer C is…"));
+        assert_eq!(super::news_note(&failed, 30).map(|n| n.0).as_deref(), Some("copy failed: Stage Peer C i…"));
         let quota = job(6, &late, Some("album"), "done", counts(1, 0, 0, Some("quota")));
         assert_eq!(super::news_note(&quota, 30).map(|n| n.0).as_deref(), Some("copy stopped: transfer limit"));
         assert_eq!(
@@ -8828,6 +8836,32 @@ pub(crate) mod tests {
         assert_eq!(super::news_note(&yours, 40).map(|n| n.0).as_deref(), Some("already yours · Late Train Verse"));
         let cancelled = job(10, &late, Some("album"), "cancelled", json!({}));
         assert_eq!(super::news_note(&cancelled, 60).map(|n| n.0).as_deref(), Some("copy cancelled · Borrowed Tapes"));
+    }
+
+    /// An error is fitted to what its "! " leaves of the line, a landing to
+    /// the whole of it. Fitted to the whole of it, an error lost its end once
+    /// more as it was drawn: a sentence that had fitted was cut, and one cut
+    /// already ended in a blank and its mark.
+    #[test]
+    fn an_errors_note_is_fitted_beside_its_mark() {
+        let _en = english();
+        let late = fed(C, "Rooftop Cypher", "Boukmanflow", "Borrowed Tapes", 0.6, Some(12.0));
+        let quota = job(6, &late, Some("album"), "done", counts(1, 0, 0, Some("quota")));
+        let long = "copy stopped: Stage Peer C reached its transfer limit";
+        let said = |job: &PluginJob, room: usize| super::news_note(job, room).map(|n| n.0);
+        assert_eq!(said(&quota, crate::kit::width(long) + 1).as_deref(), Some("copy stopped: transfer limit"));
+        assert_eq!(said(&quota, crate::kit::width(long) + 2).as_deref(), Some(long));
+        let album = job(8, &late, Some("album"), "done", counts(3, 0, 0, None));
+        let landed = "album copy finished · Borrowed Tapes";
+        assert_eq!(said(&album, crate::kit::width(landed)).as_deref(), Some(landed));
+        // On the bar's 30 cells, whole behind its mark and cut once.
+        let mut gui = canvas_gui(&[]);
+        draw(&mut gui, 100, 30);
+        let refused = crate::api::PluginFailure::Refused { status: 403, words: "you have 20 jobs queued or running".into() };
+        let note = super::refused_note(&refused, super::note_room(&gui));
+        super::set_note(&mut gui, note);
+        let rows = draw(&mut gui, 100, 30);
+        assert!(rows.iter().any(|row| row.contains("! couldn't start: you have 20… ")), "{}", rows.join("\n"));
     }
 
     #[test]
@@ -12387,11 +12421,12 @@ pub(crate) mod tests {
             json!({ "result": { "scope": "album", "counts": { "total": 3, "copied": 2, "skipped": 0, "failed": 0 }, "stopped": "maintenance" } }));
         let (note, kind) = super::news_note(&stopped, 99).expect("a note");
         assert_eq!((note.as_str(), kind), ("copy stopped: ended early · Peer Sessions", crate::tui::app::MessageKind::Error));
-        // Its short form fits the floor's 30 note cells in every locale.
+        // Its short form fits the floor's 30 note cells in every locale,
+        // its "! " among them.
         for code in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
             let why = rust_i18n::t!("gui.discover.note.why_other", locale = code).to_string();
             let head = rust_i18n::t!("gui.discover.note.stopped", locale = code, why = why).to_string();
-            assert!(crate::kit::width(&head) <= 30, "{code}: {head}");
+            assert!(crate::kit::width(&crate::kit::warned(&head)) <= 30, "{code}: {head}");
         }
         let mut gui = copies_gui(&[stopped]);
         let rows = copies_rows_on(&draw(&mut gui, 100, 30));

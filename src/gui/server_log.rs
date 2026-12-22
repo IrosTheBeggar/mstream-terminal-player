@@ -1006,11 +1006,15 @@ impl LogUi {
     }
 
     /// The note the last copy, download or show left, once, as words and
-    /// whether they tell of a failure, for a note `cells` wide.
+    /// whether they tell of a failure, for a note `cells` wide: a failure's
+    /// path is fitted to what the "! " before it there leaves of them.
     pub(crate) fn take_note(&mut self, cells: usize) -> Option<(String, bool)> {
         Some(match self.note.take()? {
             Note::Words(text, failed) => (text, failed),
-            Note::File(key, path, failed) => (file_note(key, &path, cells), failed),
+            Note::File(key, path, failed) => {
+                let room = if failed { cells.saturating_sub(crate::kit::WARN_W) } else { cells };
+                (file_note(key, &path, room), failed)
+            }
         })
     }
 
@@ -3134,6 +3138,23 @@ mod tests {
         log.land(Side::Shown(saved, Ok(HandOff::Headless("MSTREAM_NO_OPEN".into()))));
         let (note, _) = log.take_note(30).expect("a note");
         assert_eq!(note, "the file is at …002-090000.zip");
+    }
+
+    /// A file that could not be shown is a failure, led by "! " where the
+    /// note stands, and its path is fitted to what that leaves. Fitted to all
+    /// of the note's cells, the file's own name lost its end there.
+    #[test]
+    fn a_failure_naming_a_file_keeps_its_name_whole_behind_its_mark() {
+        let _en = english();
+        let saved = || PathBuf::from("/srv/drop/mstream-logs-127.0.0.1-20261002-090000.zip");
+        let mut log = LogUi::new(None);
+        for (answer, fails) in [(HandOff::Nothing, true), (HandOff::Headless("MSTREAM_NO_OPEN".into()), false)] {
+            log.land(Side::Shown(saved(), Ok(answer)));
+            let (note, failed) = log.take_note(66).expect("a note");
+            let drawn = if failed { crate::kit::warned(&note) } else { note };
+            assert_eq!((failed, width(&drawn)), (fails, 66), "{drawn}");
+            assert!(drawn.contains('…') && drawn.ends_with(".zip"), "{drawn}");
+        }
     }
 
     #[test]
