@@ -1842,6 +1842,44 @@ mod tests {
         assert!(quit_ready(&gui), "the sync saved and ended: the quit goes");
     }
 
+    /// The gate's yes in a window saves the queue as it closes it, by `y` as
+    /// by its button: a song added while the sync ran is there at the next
+    /// start. The window takes a quit its face answers as one that wrote the
+    /// queue already, and this one never did, so a change of the last moment
+    /// was lost, and the place in the song could be ten seconds old.
+    #[cfg(feature = "window")]
+    #[test]
+    fn the_gates_yes_in_a_window_saves_the_queue_before_it_closes() {
+        use super::super::window::face::Face;
+        use super::super::{Flow, GuiFace, queue, tests};
+        use ratatui::crossterm::event::Event;
+        let _config = crate::config::testing::Scratch::new("gui-gate-saves-the-queue");
+        for by_key in [true, false] {
+            let _ = crate::config::delete_queue_file();
+            let (gui, _worker) = syncing_gui();
+            // The saver begins here, on the empty queue.
+            let ctx = tests::quiet_ctx(&gui);
+            let mut face = GuiFace { gui, ctx };
+            face.gui.app.queue.push(queue::tests::queued("music/late.mp3", "Late", None, None, 180.0, "http://host:3000"));
+            let key = |c: char| Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            assert_eq!(face.input(key('q')), Flow::Continue, "the gate, not the quit");
+            assert!(quit_gate_open(&face.gui));
+            let yes = if by_key {
+                key('y')
+            } else {
+                render_at(&mut face.gui, 100, 30);
+                let clicks = face.gui.ui.clicks_since(crate::kit::Mark::default());
+                let go = clicks.iter().find(|(_, act)| *act == Act::QuitSync(true)).expect("Stop and quit").0;
+                let kind = MouseEventKind::Down(MouseButton::Left);
+                Event::Mouse(MouseEvent { kind, column: go.x + 1, row: go.y, modifiers: KeyModifiers::NONE })
+            };
+            assert_eq!(face.input(yes), Flow::Quit, "the window closes at once");
+            assert!(quit_waiting(&face.gui), "its teardown waits for the save");
+            let saved = crate::config::load_queue_file().unwrap();
+            assert!(saved.is_some_and(|body| body.contains("music/late.mp3")), "by key {by_key}: the song is saved");
+        }
+    }
+
     #[test]
     fn in_the_mini_player_q_during_a_sync_raises_no_gate_it_cannot_draw() {
         let _en = english();

@@ -1384,7 +1384,10 @@ comes from the cache, or a download, beside them.
     gold gate: "Stop syncing Car music and quit?", with *◂ Keep syncing*
     first and the primary, and *Stop and quit*. On the yes the GUI waits
     for the next save, at most about 30 s, the busy line counting, then
-    quits. The window's close button, Cmd-Q and the app menu's Quit don't
+    quits. In a window it closes at once, and what is said below of its
+    close button holds. However it quits, the queue and the place in the
+    song are saved first, as at any other quit (multi-server.md clause
+    39). The window's close button, Cmd-Q and the app menu's Quit don't
     ask: the window closes at once, and the player's teardown stops the
     sync at its next save and waits for it, the same 30 s at most, saying
     so on stderr. Ctrl+C in a terminal stops at the next save without
@@ -3692,3 +3695,9 @@ setting no locale, prints in English.
   no serial in the same reader, or the same one put back: it stays
   "reading" until it is taken out, an older fault with a change of its own
   to come.
+- **2026-12-22 — The gate's yes in a window saves the queue (clause 57).**
+  In the desktop window *Stop and quit* and `y` closed the window without
+  writing the queue, which every other quit does. A song added in the last
+  second before, or one taken away or moved, was as before at the next
+  start, and the place in the song could be ten seconds old. The queue is
+  written as the window closes. In a terminal it always was.

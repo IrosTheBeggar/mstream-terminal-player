@@ -4593,8 +4593,11 @@ impl window::face::Face for GuiFace {
         self.ctx.dirty = true;
         let flow = input(&mut self.gui, &mut self.ctx, event);
         // The quit gate's yes in a window: it closes now, and its teardown
-        // waits for the sync's next save (clause 57).
-        if device::quit_waiting(&self.gui) {
+        // waits for the sync's next save (clause 57). [`input`] writes the
+        // queue before every quit of its own and knows nothing of this one,
+        // and the window takes any quit from here as written.
+        if flow == Flow::Continue && device::quit_waiting(&self.gui) {
+            self.ctx.saver.flush(&self.gui.app);
             return Flow::Quit;
         }
         flow
