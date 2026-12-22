@@ -140,6 +140,7 @@ fn row_of(gui: &Gui, act: &Act) -> Rect {
 /// Line one and the bar of a list, the navigation beside them.
 fn list_rooms(look: &mut Look) {
     let mut gui = files();
+    // Auto DJ is on, so its row ends in the dot.
     gui.app.dj_server = Some(HOST.into());
     look.draw("Files", &mut gui);
     look.answers(&gui, &Act::BarFilter, &format!("/ {}", t!("gui.bar.filter")));
@@ -152,6 +153,13 @@ fn list_rooms(look: &mut Look) {
             look.answers(&gui, &Act::Nav(index), &words);
         }
     }
+
+    // Beside the queue the verbs have less room, and these two all of theirs.
+    gui.queue_open = true;
+    look.draw("Files, the queue open", &mut gui);
+    look.answers(&gui, &Act::BarPlay, &format!("▸ {}", t!("gui.bar.play")));
+    look.answers(&gui, &Act::BarQueueAll, &format!("+ {}", t!("gui.bar.queue")));
+    gui.queue_open = false;
 
     gui.app.files.filter = "夜に駆ける".into();
     look.draw("Files, filtered", &mut gui);
@@ -171,7 +179,18 @@ fn list_rooms(look: &mut Look) {
     land(&mut gui, genre, LibraryData::Tracks(vec![track("a.mp3", "夜明け"), track("b.mp3", "夕焼け")]));
     look.draw("a genre", &mut gui);
     look.answers(&gui, &Act::LibBack, &format!("◂ {}", t!("gui.nav.genres")));
-    look.whole(&format!("◂ {} ▸ 昭和歌謡  2", t!("gui.nav.genres")));
+    look.whole(&format!("◂ {} ▸ 昭和歌謡", t!("gui.nav.genres")));
+}
+
+/// The blend's row while it is off: its value is a word, and the + after it
+/// stands where a press on it raises the blend.
+fn settings(look: &mut Look) {
+    let mut gui = connected();
+    gui.active = SETTINGS_NAV;
+    gui.app.crossfade = 0.0;
+    look.draw("Settings", &mut gui);
+    look.answers(&gui, &Act::BlendDown, "-");
+    look.answers(&gui, &Act::BlendUp, "+");
 }
 
 /// A song's sheet: its rating, and the facts after it, three cells apart.
@@ -359,7 +378,7 @@ fn a_paths_ends_have_their_plus_clear_of_their_tag_in_every_language() {
 fn a_word_two_cells_a_letter_is_drawn_whole_and_pressed_on_all_of_itself() {
     let Some(code) = crate::setup::tests::in_own_process(&["ja", "zh"]) else { return };
     let mut look = Look::new(code);
-    for room in [list_rooms, sheet, playlists, servers, sonic] {
+    for room in [list_rooms, settings, sheet, playlists, servers, sonic] {
         room(&mut look);
     }
     assert!(look.faults.is_empty(), "{} faults:\n{}", look.faults.len(), look.faults.join("\n"));

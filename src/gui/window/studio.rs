@@ -958,8 +958,8 @@ pub(crate) fn check(ui: &Ui, at: Pos2, color: Color32) {
 }
 
 /// The canvas's cross in its 12-point box, centred on `at`: the cells' "✗"
-/// as a mark beside words (a failed write's tab), which the panel's faces
-/// have no glyph for.
+/// as a mark beside words (a failed write's tab), the same whatever face
+/// is in use.
 pub(crate) fn cross(ui: &Ui, at: Pos2, color: Color32) {
     draw_icon(ui, at, Icon::Close, color);
 }

@@ -2786,16 +2786,18 @@ fn draw_settings(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     put(frame, content.x, content.y + 13, &t!("gui.set.display_group"), dim());
 
     // The blend row's label pads to a column in cells (a translation may be
-    // wider than the English), and its - and + cells are placed off that
-    // same width below, so the drawn glyphs and their hit cells agree.
+    // wider than the English), its value to four (off is a word), and its -
+    // and + cells are placed off those same widths below, so the drawn
+    // glyphs and their hit cells agree.
     let blend_name = t!("gui.set.blend").to_string();
     let blend_w = crate::kit::width(&blend_name).max(14);
+    let blend = fmt_blend(gui.app.crossfade);
     let rows: [(String, String); SET_ROWS] = [
         (
             format!(
-                "{blend_name}{} -  {:>4}  +",
+                "{blend_name}{} -  {}{blend}  +",
                 " ".repeat(blend_w - crate::kit::width(&blend_name)),
-                fmt_blend(gui.app.crossfade)
+                " ".repeat(4usize.saturating_sub(crate::kit::width(&blend)))
             ),
             t!("gui.set.blend_desc").to_string(),
         ),

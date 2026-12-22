@@ -1052,7 +1052,7 @@ fn a_failed_boards_tab_wears_the_kits_cross_and_a_writes_tab_its_percent_in_the_
     page.act(Act::Board(1));
     let out = probe.settle(&mut page);
     let no = glyphs().no;
-    assert!(!texts(&out).iter().any(|(t, _)| t.contains(no)), "no ✗ set as words: the panel's faces have no such glyph");
+    assert!(!texts(&out).iter().any(|(t, _)| t.contains(no)), "no ✗ set as words: a symbol face would draw its own");
     let gold = Pal::now().gold;
     let cross = out.shapes.iter().filter(|c| matches!(&c.shape, Shape::LineSegment { stroke, .. } if stroke.color == gold && stroke.width == 1.6));
     assert_eq!(cross.count(), 2, "COM3's mark, the kit's cross in the gold");

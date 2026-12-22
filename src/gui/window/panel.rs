@@ -1216,8 +1216,19 @@ pub(crate) fn fonts_every_script(ctx: &egui::Context) {
 }
 
 /// The faces [`fonts`] describes, with the CJK one for `lang` as the
-/// language's own where it has one.
+/// language's own where it has one. Faces that stand already are not set
+/// again: egui tells whether a set is new by reading both to their last
+/// byte, which brought every mapped face in from the disk, a hundred
+/// megabytes of them on Windows, at the setup wizard's first frame in
+/// Japanese or Chinese and at a switch between two other languages.
 fn install_fonts(ctx: &egui::Context, lang: &str) {
+    let id = egui::Id::new("faces-of-the-panel");
+    // Every other language has the same faces.
+    let own = if matches!(lang, "ja" | "zh") { lang } else { "" };
+    if ctx.data(|d| d.get_temp::<String>(id)).as_deref() == Some(own) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, own.to_string()));
     ctx.set_fonts(definitions(lang));
 }
 
