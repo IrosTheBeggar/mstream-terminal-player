@@ -400,10 +400,10 @@ impl Op {
 pub(crate) enum Done {
     /// Reachability, plus the folders the server ALREADY has (vpath name,
     /// server path) so a reopened wizard shows reality instead of
-    /// re-deriving names that collide server-side. The list is
-    /// best-effort: an auth wall (server already set up) yields an empty
-    /// one and the wizard behaves as before.
-    Ping(Result<Vec<(String, String)>, ApiError>),
+    /// re-deriving names that collide server-side. The list has a result
+    /// of its own: a server that answers can still refuse it, or fail at
+    /// it, which is not a server with no folders.
+    Ping(Result<Result<Vec<(String, String)>, ApiError>, ApiError>),
     Picked(picker::Pick),
     Browsed(Result<crate::api::types::DirListing, String>),
     Completed { dir: String, listing: Result<crate::api::types::DirListing, String> },
@@ -461,7 +461,6 @@ pub(crate) fn spawn_worker() -> (Sender<(Arc<Client>, Job)>, Receiver<Done>) {
                     client
                         .admin_directories()
                         .map(|dirs| dirs.into_iter().map(|(name, d)| (name, d.root)).collect())
-                        .unwrap_or_default()
                 })),
                 Job::Plain(Op::PickNative) => Done::Picked(picker::pick_folder()),
                 Job::Plain(Op::OpenBrowser(path)) | Job::Plain(Op::BrowseTo(path)) => {
@@ -579,6 +578,11 @@ pub(crate) struct Wizard {
     /// the committed rows, since a row can be taken off the list here and
     /// two libraries can be of one folder, which has one row.
     on_server: Vec<(String, String)>,
+    /// The server answered, but its own list was not read: `on_server` can
+    /// lack names it has. Continue asks for it once more before it sends.
+    list_unread: bool,
+    /// A Continue waits behind that ask ([`Wizard::send_folders`]).
+    send_behind: bool,
     /// A row to scroll into view on the next draw (a fresh add).
     reveal: Option<usize>,
     /// Paths waiting for their local validation to be sent to the worker.
@@ -696,6 +700,8 @@ impl Wizard {
             editing: None,
             renamed_from: String::new(),
             on_server: Vec::new(),
+            list_unread: false,
+            send_behind: false,
             username: Input::default(),
             password: Input::default(),
             confirm: Input::default(),
@@ -735,17 +741,38 @@ impl Wizard {
         }
     }
 
+    /// What is asked for takes the place of what waits, a Continue behind
+    /// its own ask for the server's list included.
     fn queue(&mut self, op: Op, busy: impl Into<String>) {
         self.queued = Some(op);
         self.busy = Some(busy.into());
+        self.send_behind = false;
+    }
+
+    /// Continue: the folders go up. With the server's own list unread it is
+    /// asked for once more, and they go behind the answer, whatever that
+    /// is: a new folder takes no name the server has where it can be known,
+    /// and a list that is refused for good is no dead end.
+    fn send_folders(&mut self) {
+        let ask = self.list_unread;
+        self.queue(if ask { Op::Ping } else { Op::CommitFolders }, t!("busy.committing_folders"));
+        self.send_behind = ask;
     }
 
     /// Takes back an op that still waits behind the one that is out, its
     /// busy note with it, when `which` says it is no longer wanted. Of the
     /// Folders screen these can wait a while: the first answer is slow on a
     /// busy server, and the screen can be used before it comes. The login
-    /// waits behind a look at the scan.
+    /// waits behind a look at the scan. A Continue that has the server's
+    /// list asked for first waits behind that ask, sent or not.
     fn withdraw(&mut self, which: fn(&Op) -> bool) {
+        if self.send_behind && which(&Op::CommitFolders) {
+            self.send_behind = false;
+            self.busy = None;
+            if self.queued == Some(Op::Ping) {
+                self.queued = None;
+            }
+        }
         if self.queued.as_ref().is_some_and(which) {
             self.queued = None;
             self.busy = None;
@@ -998,7 +1025,7 @@ impl Wizard {
                 if self.folders.is_empty() {
                     self.note = Some((t!("note.need_folder").to_string(), true));
                 } else {
-                    self.queue(Op::CommitFolders, t!("busy.committing_folders"));
+                    self.send_folders();
                 }
             }
             Act::Focus(field) => self.field = field,
@@ -1370,9 +1397,23 @@ impl Wizard {
             }
         }
         match done {
-            Done::Ping(Ok(existing)) => {
+            Done::Ping(Ok(list)) => {
                 self.note = None;
-                self.seed_folders(existing);
+                self.list_unread = list.is_err();
+                match list {
+                    Ok(existing) => self.seed_folders(existing),
+                    Err(_) => {
+                        let words = t!("note.list_unread", button = t!("folders.continue_disabled"));
+                        self.note = Some((words.to_string(), true));
+                    }
+                }
+                if std::mem::take(&mut self.send_behind) {
+                    self.queue(Op::CommitFolders, t!("busy.committing_folders"));
+                } else if self.queued == Some(Op::CommitFolders) {
+                    // Pressed before this first answer: unread, the list is
+                    // asked for again before the folders go.
+                    self.send_folders();
+                }
             }
             Done::Ping(Err(e)) => {
                 // What was asked for meanwhile can't go on past this, and
@@ -1522,6 +1563,7 @@ impl Wizard {
                         let more = self.folders.iter().any(|f| !f.committed)
                             || self.editing.is_some()
                             || self.queued.as_ref().is_some_and(Op::is_of_the_folders)
+                            || self.send_behind
                             || matches!(self.modal, Modal::PathEntry(_) | Modal::Browser(_));
                         if self.screen == Screen::Folders && !more {
                             self.screen = Screen::Extras;
@@ -3708,7 +3750,7 @@ pub(crate) mod tests {
     fn a_reopened_wizard_seeds_server_folders_and_dedups_against_them() {
         let client = Client::new("http://127.0.0.1:9").expect("client");
         let mut wizard = Wizard::new(client);
-        wizard.apply(Done::Ping(Ok(vec![("media".to_string(), "/srv/music".to_string())])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![("media".to_string(), "/srv/music".to_string())]))));
         assert_eq!(wizard.folders.len(), 1);
         assert!(wizard.folders[0].committed, "Continue must skip server rows");
         assert!(wizard.folders[0].named_by_user, "resyncs never rename server rows");
@@ -3746,7 +3788,7 @@ pub(crate) mod tests {
         assert_eq!(wizard.folders[0].name, "media", "alone in the list");
         wizard.act(Act::ContinueFolders);
         assert!(sent(&mut wizard, &tx, &rx).is_empty(), "it waits for the answer");
-        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music")]))));
         assert_eq!(rows(&wizard), [("new", "/srv/new", false), ("media", "/srv/music", true)]);
         assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("new", "/srv/new")]]);
     }
@@ -3761,7 +3803,7 @@ pub(crate) mod tests {
     #[test]
     fn a_new_folder_never_goes_up_under_a_name_the_server_has() {
         let (mut wizard, tx, rx) = asking();
-        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music")]))));
         wizard.act(Act::RemoveAt(0));
         wizard.add_folder("/srv/new".to_string());
         wizard.act(Act::ContinueFolders);
@@ -3774,7 +3816,7 @@ pub(crate) mod tests {
             if looked_first {
                 type_keys(&mut wizard, &tx, "\r");
             }
-            wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+            wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music")]))));
             if !looked_first {
                 type_keys(&mut wizard, &tx, "\r");
             }
@@ -3785,7 +3827,7 @@ pub(crate) mod tests {
         }
 
         let (mut wizard, tx, rx) = asking();
-        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music"), pair("tunes", "/srv/music")])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music"), pair("tunes", "/srv/music")]))));
         wizard.add_folder("/home/Tunes".to_string());
         assert_eq!(rows(&wizard), [("media", "/srv/music", true), ("tunes-2", "/home/Tunes", false)]);
         wizard.act(Act::ContinueFolders);
@@ -3799,7 +3841,7 @@ pub(crate) mod tests {
     #[test]
     fn a_servers_folder_taken_off_the_list_and_added_again_is_its_row_as_before() {
         let (mut wizard, tx, rx) = asking();
-        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music")]))));
         wizard.act(Act::RemoveAt(0));
         assert!(wizard.folders.is_empty());
         wizard.add_folder("/srv/music".to_string());
@@ -3815,7 +3857,7 @@ pub(crate) mod tests {
     fn the_login_is_made_for_the_servers_libraries_that_have_no_row_too() {
         let (mut wizard, tx, rx) = asking();
         let server = [pair("media", "/srv/music"), pair("tunes", "/srv/music"), pair("talk", "/srv/talk")];
-        wizard.apply(Done::Ping(Ok(server.to_vec())));
+        wizard.apply(Done::Ping(Ok(Ok(server.to_vec()))));
         wizard.act(Act::RemoveAt(1));
         assert_eq!(rows(&wizard), [("media", "/srv/music", true)]);
         (wizard.username, wizard.password, wizard.confirm) = ("anna".into(), "hunter2".into(), "hunter2".into());
@@ -3842,7 +3884,7 @@ pub(crate) mod tests {
         let (mut wizard, tx, rx) = asking();
         wizard.add_folder("/srv/music".to_string());
         wizard.act(Act::RenameFolder(0));
-        wizard.apply(Done::Ping(Ok(vec![pair("tunes", "/srv/music")])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("tunes", "/srv/music")]))));
         assert_eq!(rows(&wizard), [("tunes", "/srv/music", true)]);
         type_keys(&mut wizard, &tx, "-queue");
         assert!(wizard.editing.as_ref().is_some_and(|(_, draft)| draft.value() == "media-queue"));
@@ -3871,7 +3913,7 @@ pub(crate) mod tests {
         wizard.add_folder("/srv/music/".to_string());
         wizard.act(Act::ContinueFolders);
         wizard.dispatch_queued(&tx);
-        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music")]))));
         wizard.dispatch_queued(&tx);
         wizard.apply(checked("/srv/music/"));
         wizard.dispatch_queued(&tx);
@@ -3916,7 +3958,7 @@ pub(crate) mod tests {
         let (mut wizard, tx, _rx) = asking();
         wizard.add_folder("/srv/music/".to_string());
         wizard.act(Act::RenameFolder(0));
-        wizard.apply(Done::Ping(Ok(vec![pair("tunes", "/srv/music")])));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("tunes", "/srv/music")]))));
         wizard.apply(checked("/srv/music/"));
         wizard.apply(checked("/srv/music"));
         assert_eq!(rows(&wizard), [("tunes", "/srv/music", true)]);
@@ -3952,7 +3994,7 @@ pub(crate) mod tests {
         type_keys(&mut wizard, &tx, "t/srv/new\rc");
         assert!(wizard.pending_complete.is_some(), "the typing asked for a listing");
         assert!(sent(&mut wizard, &tx, &rx).is_empty(), "it waits for the answer");
-        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         assert_eq!(wizard.busy.as_deref(), Some(&*t!("busy.committing_folders")));
         assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media", "/srv/new")]]);
         wizard.apply(Done::FoldersCommitted { committed: vec![pair("media", "/srv/new")], error: None });
@@ -3973,7 +4015,7 @@ pub(crate) mod tests {
         assert_eq!(wizard.queued, Some(Op::Ping));
         let (tx, _rx) = std::sync::mpsc::channel();
         wizard.dispatch_queued(&tx);
-        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         assert_eq!(wizard.queued, Some(Op::Complete("/srv/".to_string())), "the listing is next");
     }
 
@@ -3992,9 +4034,22 @@ pub(crate) mod tests {
             assert!(wizard.queued.is_some() && wizard.busy.is_some());
             wizard.act(touch.clone());
             assert!(wizard.queued.is_none() && wizard.busy.is_none(), "{touch:?}");
-            wizard.apply(Done::Ping(Ok(Vec::new())));
+            wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
             assert!(sent(&mut wizard, &tx, &rx).is_empty(), "{touch:?}");
             assert_eq!(wizard.screen, Screen::Folders, "{touch:?}");
+        }
+        // The same behind the second ask for a list that was not read.
+        for touch in [Act::TypePath, Act::RenameFolder(0), Act::RemoveAt(0)] {
+            let (mut wizard, tx, rx) = asking();
+            wizard.apply(Done::Ping(Ok(Err(ApiError::Config("no".into())))));
+            wizard.add_folder("/srv/new".to_string());
+            wizard.act(Act::ContinueFolders);
+            wizard.dispatch_queued(&tx);
+            assert!(wizard.sent == Some(Op::Ping) && wizard.busy.is_some());
+            wizard.act(touch.clone());
+            assert!(wizard.busy.is_none(), "{touch:?}");
+            wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
+            assert!(sent(&mut wizard, &tx, &rx).is_empty(), "{touch:?}");
         }
     }
 
@@ -4011,6 +4066,54 @@ pub(crate) mod tests {
         assert!(wizard.busy.is_none() && wizard.note.as_ref().is_some_and(|(n, _)| n.contains("already set up")));
     }
 
+    /// A server that answers but does not give the list of its folders is
+    /// not one with none: that is said, and Continue asks once more before
+    /// it sends. Read then, the list keeps a new folder off the server's
+    /// names; not read, the folders go all the same, for the list may be
+    /// refused for good, and Continue is never a dead end. A server that is
+    /// gone by then ends it. Taken for none, the new folder went up as
+    /// `media`, which the server had.
+    #[test]
+    fn a_list_that_was_not_read_is_said_and_continue_asks_once_more_then_sends() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let refused = || Done::Ping(Ok(Err(ApiError::Forbidden("no".into()))));
+        let known = || Done::Ping(Ok(Ok(vec![pair("media", "/srv/music")])));
+        let unread = t!("note.list_unread", button = t!("folders.continue_disabled")).to_string();
+        // Continue pressed after the first answer, and before it.
+        for late in [false, true] {
+            for (second, name) in [(known(), "new"), (refused(), "media")] {
+                let (mut wizard, tx, rx) = asking();
+                wizard.add_folder("/srv/new".to_string());
+                if late {
+                    wizard.act(Act::ContinueFolders);
+                    wizard.dispatch_queued(&tx);
+                }
+                wizard.apply(refused());
+                assert_eq!(wizard.note, Some((unread.clone(), true)));
+                if !late {
+                    assert!(wizard.queued.is_none() && wizard.busy.is_none());
+                    wizard.act(Act::ContinueFolders);
+                }
+                assert!(sent(&mut wizard, &tx, &rx).is_empty(), "the list first");
+                assert_eq!(wizard.sent, Some(Op::Ping));
+                wizard.apply(second);
+                assert_eq!(wizard.busy.as_deref(), Some(&*t!("busy.committing_folders")));
+                assert_eq!(sent(&mut wizard, &tx, &rx), [[pair(name, "/srv/new")]], "late: {late}");
+                wizard.apply(Done::FoldersCommitted { committed: vec![pair(name, "/srv/new")], error: None });
+                assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, None));
+            }
+        }
+
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(refused());
+        wizard.add_folder("/srv/new".to_string());
+        wizard.act(Act::ContinueFolders);
+        wizard.dispatch_queued(&tx);
+        wizard.apply(Done::Ping(Err(ApiError::Network("refused".into()))));
+        assert!(sent(&mut wizard, &tx, &rx).is_empty() && wizard.busy.is_none());
+        assert!(wizard.said().is_some_and(|(note, _)| note.starts_with("could not reach the server")));
+    }
+
     /// The list touched while the folders are on their way: the answer is
     /// about the folders that were sent, under the names they were sent by,
     /// whichever rows they are in by then. A folder added meanwhile holds
@@ -4019,7 +4122,7 @@ pub(crate) mod tests {
     #[test]
     fn the_answer_to_continue_is_for_the_folders_sent_not_for_their_rows() {
         let (mut wizard, tx, rx) = asking();
-        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         wizard.add_folder("/srv/a".to_string());
         wizard.act(Act::ContinueFolders);
         assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media", "/srv/a")]]);
@@ -4044,7 +4147,7 @@ pub(crate) mod tests {
         );
         for next in [Act::TypePath, Act::BrowseNative, Act::RenameFolder(1)] {
             let (mut wizard, tx, rx) = asking();
-            wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/a")])));
+            wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/a")]))));
             wizard.add_folder("/srv/c".to_string());
             wizard.act(Act::ContinueFolders);
             assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("c", "/srv/c")]]);
@@ -4073,7 +4176,7 @@ pub(crate) mod tests {
         let removed = (t!("note.committed_remove", name = "b").to_string(), false);
         for (remove, said) in [(false, renamed), (true, removed)] {
             let (mut wizard, tx, rx) = asking();
-            wizard.apply(Done::Ping(Ok(Vec::new())));
+            wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
             wizard.add_folder("/srv/a".to_string());
             wizard.add_folder("/srv/b".to_string());
             wizard.act(Act::ContinueFolders);
@@ -4089,7 +4192,7 @@ pub(crate) mod tests {
         }
 
         let (mut wizard, tx, rx) = asking();
-        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         wizard.add_folder("/srv/a".to_string());
         wizard.act(Act::ContinueFolders);
         assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media", "/srv/a")]]);
@@ -4139,7 +4242,7 @@ pub(crate) mod tests {
         for (how, close) in closes {
             for late in [Ok(listing("/home/anna/Music")), Err("EIO".to_string())] {
                 let (mut wizard, tx, _rx) = asking();
-                wizard.apply(Done::Ping(Ok(Vec::new())));
+                wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
                 wizard.browse(Op::OpenBrowser("/home/anna".to_string()));
                 wizard.dispatch_queued(&tx);
                 wizard.apply(Done::Browsed(Ok(listing("/home/anna"))));
@@ -4155,7 +4258,7 @@ pub(crate) mod tests {
         }
 
         let (mut wizard, tx, _rx) = asking();
-        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         wizard.browse(Op::OpenBrowser("/home/anna".to_string()));
         wizard.dispatch_queued(&tx);
         esc(&mut wizard);
@@ -4174,7 +4277,7 @@ pub(crate) mod tests {
         let none = || Done::Picked(picker::Pick::Unavailable("no session bus".into()));
         let picking = || {
             let (mut wizard, tx, rx) = asking();
-            wizard.apply(Done::Ping(Ok(Vec::new())));
+            wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
             wizard.add_folder("/srv/new".to_string());
             wizard.act(Act::BrowseNative);
             wizard.dispatch_queued(&tx);
@@ -4208,7 +4311,7 @@ pub(crate) mod tests {
             jobs.try_iter().filter(|(_, job)| matches!(job, Job::Plain(Op::PickNative))).count()
         };
         let (mut wizard, tx, rx) = asking();
-        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         for _ in 0..2 {
             wizard.act(Act::BrowseNative);
             wizard.dispatch_queued(&tx);
@@ -4463,7 +4566,7 @@ pub(crate) mod tests {
         assert!(line(&mut wizard).starts_with("could not reach the server"), "{}", line(&mut wizard));
 
         let (mut wizard, tx, rx) = asking();
-        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         wizard.add_folder("/srv/gone".to_string());
         wizard.dispatch_queued(&tx);
         wizard.apply(missing());

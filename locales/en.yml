@@ -19,6 +19,7 @@ note:
   committed_remove: "%{name} was already added to the server — remove it in the admin panel"
   committed_renamed: "%{name} was already added to the server — its name can't be changed later"
   need_folder: "add at least one folder first"
+  list_unread: "could not read the server's folder list — %{button} asks again"
   worker_gone: "the worker thread is gone — restart the wizard"
   no_picker: "no native picker here (%{why}) — browsing on the server instead"
   browse_failed: "could not browse there: %{err}"

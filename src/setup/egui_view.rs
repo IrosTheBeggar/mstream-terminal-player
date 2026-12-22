@@ -845,7 +845,9 @@ mod tests {
         let codes = LANGS.map(|(code, _)| code);
         let Some(code) = in_own_process(&codes) else { return };
         let probe = Probe::new(vec2(100.0 * 8.0, 30.0 * 16.0));
-        for note in [t!("note.committed_renamed", name = "music").to_string()] {
+        let unread = t!("note.list_unread", button = t!("folders.continue_disabled"));
+        for note in [t!("note.committed_renamed", name = "music"), unread] {
+            let note = note.to_string();
             assert!(crate::kit::width(&note) <= 100 - 4, "{code}: {} cells: {note}", crate::kit::width(&note));
             let mut wizard = wizard();
             wizard.note = Some((note.clone(), true));

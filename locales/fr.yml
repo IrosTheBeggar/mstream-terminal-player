@@ -19,6 +19,7 @@ note:
   committed_remove: "%{name} était déjà sur le serveur — retirez-le dans le panneau d'administration"
   committed_renamed: "%{name} était déjà sur le serveur — le nom ne pourra plus être changé"
   need_folder: "ajoutez d'abord au moins un dossier"
+  list_unread: "impossible de lire la liste des dossiers du serveur — %{button} la redemande"
   worker_gone: "le fil de travail a disparu — relancez l'assistant"
   no_picker: "pas de sélecteur natif ici (%{why}) — parcours sur le serveur à la place"
   browse_failed: "impossible de parcourir : %{err}"

@@ -19,6 +19,7 @@ note:
   committed_remove: "%{name} war schon auf dem Server — im Admin-Panel entfernen"
   committed_renamed: "%{name} war schon auf dem Server — der Name lässt sich später nicht ändern"
   need_folder: "zuerst mindestens einen Ordner hinzufügen"
+  list_unread: "die Ordnerliste des Servers konnte nicht gelesen werden — „%{button}“ fragt noch einmal"
   worker_gone: "der Arbeits-Thread ist weg — Assistent neu starten"
   no_picker: "kein nativer Dialog hier (%{why}) — stattdessen auf dem Server stöbern"
   browse_failed: "konnte dort nicht stöbern: %{err}"

@@ -726,7 +726,7 @@ mod tests {
         frame_of(&mut face, &mut asked);
         frame_of(&mut face, &mut asked);
         assert_eq!(asked, [true], "the hand over the card");
-        face.wizard.apply(Done::Ping(Ok(Vec::new())));
+        face.wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         // A press and its release: the card's act, its op on the wire.
         for pressed in [true, false] {
             let button = egui::Event::PointerButton { pos: add, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
