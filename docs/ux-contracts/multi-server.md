@@ -109,9 +109,10 @@ parent changes a peer's label only.
    opens pre-filled (a server with no credentials opens in public mode);
    a login that yields a token replaces the stored one, a public save
    leaves it alone. A peer has no edit form: its row opens Info instead.
-   *This surface:* where the session is that server's, or a peer of it's,
-   and none is up as an edit is saved, it is asked again at once, with the
-   address, the sign-in and the trust saved *(2026-12-22)*.
+   *This surface:* where the server picked is that one, or a peer of it,
+   and no session is up, an edit that changes its address, its sign-in or
+   its trust has it asked again as it is saved, with those
+   *(2026-12-22)*.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
@@ -357,7 +358,8 @@ parent changes a peer's label only.
     preserved. A queue that belonged entirely to the removed server ends
     as a Clear would. A DJ pointed at that server is disarmed. *This
     surface:* one removed while it is browsed is browsed on until another is
-    picked, and is not listed again by that *(2026-12-22)*.
+    picked. Neither that nor its answer lists it again, nor its peers, and
+    nor does a sign-in there *(2026-12-22)*: only adding it does.
 36. **A missing or hidden peer keeps its tracks in the queue**; a missing
     peer's tracks simply fail at play time and walk clause 37.
 37. **The failure walk** (a track that will not load): a local copy is
@@ -937,10 +939,18 @@ additions to drawn idioms. Revisit if discussion disagrees.
     code was found gone.
   - **Back from the folder a server is opened in** has no column to show.
     Pressed while that folder was being opened it was undone as that
-    answered. Pressed later, that folder's rows stay until the one above has
-    come: where it did not come, or a row still shown was opened meanwhile
-    and failed, they stood under the wrong name for good. Back is undone
-    then, as any folder that will not open is.
+    answered. Pressed later, its rows stood on under the name of the folder
+    above: until that came, with Play taking them unseen, and for good where
+    it did not. The pane says "listing…" now, as for any folder, and where
+    the one above does not come Back is undone, as any folder that will not
+    open is. Where the folder left had never come either there is nothing to
+    go back to: Back stands, and the next press goes further up.
+  - **A folder that came late was thrown away.** An error does not say what
+    failed. Any other request's put the way into a folder back, and that
+    folder's rows, there a moment after, were let go by: they are shown now,
+    a Back's too, unless something else was opened since. And a row of the
+    folder one was in, opened just after a new sign-in there, was left again
+    as that folder's own rows came anew.
   - **A pairing code was lost** (clause 2), the one way to its server and an
     admin's to hand out. A Quick Connect server that opened by its answer
     alone (left for another before it had answered, or its code taken back)
@@ -950,11 +960,23 @@ additions to drawn idioms. Revisit if discussion disagrees.
     server that it names, none is taken away but by Remove, and one already
     filed under another's name is not used: the server says that its code is
     gone. And a parent's code, pasted with its peer as the session, was not
-    saved where the parent asked for a sign-in.
+    saved where the parent asked for a sign-in. Nor was any, in the GUI,
+    where the first password typed for it was wrong, or another request
+    failed while the form was up: with the right password the server opened
+    for that run, or, its tunnel let go as well, not at all. The code is the
+    form's now until that is closed, by Back too.
+  - **The sign-in form** did not open in the GUI for the server that it
+    starts on (clause 51), nor after the failure of some other server's
+    tunnel: the server was called offline, and Try again opened it. On the
+    way to a peer it had neither the account nor the trust its parent is
+    saved with. For a pasted code's server it turned off the trust of the
+    one browsed. And any server's answer closed it, as it did Add a server,
+    with all that had been typed.
   - **A new code was not tried** where the server's tunnel was still there,
     refused with the old one: the form failed after ten seconds at every
-    press, until the server and its peers had been left for ten seconds. A
-    tunnel that was refused is dialled anew with the code pasted.
+    press, until the server and its peers had been left for ten seconds. In
+    the GUI a tunnel that was refused is dialled anew with the code pasted;
+    the terminal player goes on with it as it is.
   - **A tunnel dialled for a server left** came up all the same, and the
     server picked since was connected through it, its own token handed to
     the one left; a dial that failed ended the wait for the server picked,
@@ -978,13 +1000,15 @@ additions to drawn idioms. Revisit if discussion disagrees.
   - **An edit made because the server would not open was not used** (clause
     7). With the server offline, its address put right was saved, and Try
     again asked at the old one. A password typed for one that had signed the
-    user out was asked for again by Try again; and a certificate trusted was
-    not. It is asked again as the edit is saved.
+    user out was asked for again by Try again; and a certificate trusted
+    there was not used by it either. It is asked again as the edit is saved.
   - **A server removed while it was browsed came back** into the list, first
     and with no sign-in, as another was picked or the player closed (clause
-    35). And the question before a server is removed kept the number of a
-    row, which a switch that landed meanwhile gave to another: Yes removed
-    that one, its token and its pairing code with it.
+    35). One removed before it had answered, or signed in to once more after,
+    came back with its sign-in, its pairing code and its peers. And the
+    question before a server is removed kept the number of a row, which a
+    switch that landed meanwhile gave to another: Yes removed that one, its
+    token and its pairing code with it.
 
   **Left as they are.** Two leave a peer's session where no press helps,
   until it is left and picked again, or its parent hands out another
@@ -1023,9 +1047,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
   - a listing asked of the last server can land in the next one's room;
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
-  - in the GUI the failure of any tunnel ends the window's wait for the
-    switch, so a server that asks for a sign-in then opens no form until
-    Try again;
   - in the terminal player the server it opened on can answer over an
     address sent from the connect form, and opens first, or instead where
-    that one fails or asks for a sign-in.
+    that one fails or asks for a sign-in;
+  - an edit of a server whose session is up is saved and not used until it
+    is next connected, its new address among it, and as it is left the
+    account's name goes back to the one the session had; and a song held
+    for a server that is away (clause 37) does not go on by itself once
+    that server's address has been put right.

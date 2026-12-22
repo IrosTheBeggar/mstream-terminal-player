@@ -1595,10 +1595,12 @@ three other Boukmanflow albums, the destination `copies` with
      says what came of it (`App::keep_take_landed`): its copy live,
      "copying Borrowed Tapes…"; refused, "couldn't start: {the server's
      words}" (GOLD; a 403's too — the gate is asked again, clause 147);
-     its end, later, as any copy's. **A cancel that did not go out, or was
-     not answered**, is said there too, "couldn't cancel: your server
-     didn't answer" (GOLD), where no Copies list is up to say it
-     *(2026-12-22: pressed in Keep a copy's own window, nothing said it)*.
+     its end, later, as any copy's. **A cancel that did not go out, was not
+     answered or was refused** is said there too, "couldn't cancel: your
+     server didn't answer" (GOLD), where no Copies list is up to say it, or
+     one of another own server's: a queued song's window can be for a server
+     that is not browsed *(2026-12-22: pressed in Keep a copy's own window,
+     nothing said it)*.
 119. **Tips** name a key only where it works: `c` only on a connected
      server's row, tile or sheet while the copy gate holds, `C` only
      while the indicator stands. Held connected-server row: "Enter play
@@ -2349,11 +2351,12 @@ screen names a choice, a place, a state or an action needed right there**
      Clear finished has been answered, or when the list no longer has that
      copy *(2026-12-22)*: asked, not cleared, for the list is the newest
      hundred and cannot say whether a copy was cleared or is only older
-     than those. A finished copy that this client's list never held keeps
-     its mark until the page is opened anew. The opener's row is asked again
-     too once its window closes, and a lookup an error dropped (any failed
-     request clears every wait, but a 401 that ends no session), its rows
-     first on the next frame. Where your own server refuses its sign-in
+     than those. One that this client's list never held, cleared in the
+     webapp, keeps its mark until Clear finished is answered here or the
+     page is opened anew. The opener's row is asked again too once its
+     window closes, and a lookup an error dropped (any failed request
+     clears every wait, but a 401 that ends no session), its rows first on
+     the next frame. Where your own server refuses its sign-in
      while a connected one is browsed over its own tunnel (multi-server.md
      clause 27), that is the lookup's answer: its rows stand as they were,
      with no mark where none had come, and that lookup is not made again
@@ -4786,4 +4789,9 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     again by every frame, as fast as the refusals came, for as long as they
     stood. Rows that wore no mark yet go without one now, the picker says
     why, and neither is asked for again until the page or the picker is
-    opened anew.
+    opened anew. A start or a Cancel that was refused with it said nothing:
+    the window went back to its choice, or on. It says why now.
+  - **A queued song's window stays** (clause 159). Opened for a server that
+    is not browsed, it went away by itself as the browsed one answered the
+    ping that asks for its gate, and stood there again when the song's
+    server was next picked.
