@@ -326,9 +326,11 @@ mod tests {
         assert_eq!(wizard.sel, None);
         let (_, shown) = probe.settle(&mut wizard);
         assert!(shown.caret.is_some(), "the field has the keyboard");
+        key(&mut wizard, KeyCode::Char('s'));
+        let _ = probe.settle(&mut wizard);
         // A row's cross removes it, the press keeping the draft first.
         probe.click(&mut wizard, nth("setup-remove", 2));
-        assert_eq!(wizard.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["music", "vinyl"]);
+        assert_eq!(wizard.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["music", "vinyls"]);
         assert!(wizard.editing.is_none() && wizard.folders[1].named_by_user, "blur kept the draft");
         // A folder already on the server takes no rename: the note says
         // where to, and its tip.

@@ -571,6 +571,14 @@ pub(crate) struct Wizard {
     /// A rename in progress: the row and the draft. Independent of the
     /// keyboard cursor — a mouse rename never selects.
     pub editing: Option<(usize, Input)>,
+    /// The name that rename opened with: left as it was, it is no rename
+    /// (see [`Wizard::finish_rename`]).
+    renamed_from: String,
+    /// The libraries the server has, each (vpath name, path), as far as it
+    /// has said: its own list, and what it took from this one. More than
+    /// the committed rows, since a row can be taken off the list here and
+    /// two libraries can be of one folder, which has one row.
+    on_server: Vec<(String, String)>,
     /// A row to scroll into view on the next draw (a fresh add).
     reveal: Option<usize>,
     /// Paths waiting for their local validation to be sent to the worker.
@@ -678,6 +686,8 @@ impl Wizard {
             pending_validate: Vec::new(),
             checks_out: 0,
             editing: None,
+            renamed_from: String::new(),
+            on_server: Vec::new(),
             username: Input::default(),
             password: Input::default(),
             confirm: Input::default(),
@@ -733,16 +743,21 @@ impl Wizard {
 
     // ── Folder naming rules ─────────────────────────────────────────────────
 
+    /// A row for a folder picked or typed. One the server has, taken off the
+    /// list and added again, is the server's row as before: under a name of
+    /// its own it would be a second library of the same folder.
     fn add_folder(&mut self, path: String) {
         if self.folders.iter().any(|f| f.path == path) {
             self.note = Some((t!("note.folder_dup").to_string(), false));
             return;
         }
+        let servers = self.on_server.iter().find(|(_, at)| *at == path).map(|(name, _)| name.clone());
+        let committed = servers.is_some();
         self.folders.push(Folder {
-            name: String::new(),
+            name: servers.unwrap_or_default(),
             path: path.clone(),
-            named_by_user: false,
-            committed: false,
+            named_by_user: committed,
+            committed,
             check: FolderCheck::Pending,
             canonical: None,
             nested_in: None,
@@ -750,7 +765,7 @@ impl Wizard {
         self.pending_validate.push(path);
         self.reveal = Some(self.folders.len() - 1);
         self.note = None;
-        sync_names(&mut self.folders);
+        sync_names(&mut self.folders, &self.on_server);
     }
 
     /// Rows for the folders the server ALREADY has, from the boot-time
@@ -764,9 +779,14 @@ impl Wizard {
     /// row of this list never keeps a server's folder out of it: at the
     /// same path it becomes the server's row, under the server's name, and
     /// a name it has only from [`sync_names`] it gives up, which is sorted
-    /// out below before anything is sent.
+    /// out below before anything is sent. The names are kept apart from the
+    /// rows as well ([`Wizard::on_server`]): one without a row is taken all
+    /// the same.
     fn seed_folders(&mut self, existing: Vec<(String, String)>) {
         for (name, path) in existing {
+            if !self.on_server.iter().any(|(known, _)| *known == name) {
+                self.on_server.push((name.clone(), path.clone()));
+            }
             if let Some(i) = self.folders.iter().position(|f| f.path == path) {
                 let row = &mut self.folders[i];
                 if !row.committed {
@@ -790,7 +810,7 @@ impl Wizard {
             });
             self.pending_validate.push(path);
         }
-        sync_names(&mut self.folders);
+        sync_names(&mut self.folders, &self.on_server);
     }
 
     /// Recompute which folders sit INSIDE another chosen folder, from
@@ -844,7 +864,7 @@ impl Wizard {
             Some(row) if row > i => Some(row - 1),
             other => other,
         };
-        sync_names(&mut self.folders);
+        sync_names(&mut self.folders, &self.on_server);
         self.recheck_nesting();
     }
 
@@ -866,6 +886,7 @@ impl Wizard {
                             false,
                         ));
                     } else {
+                        self.renamed_from = folder.name.clone();
                         self.editing = Some((i, Input::new(folder.name.clone())));
                         self.withdraw(|op| *op == Op::CommitFolders);
                     }
@@ -1113,19 +1134,21 @@ impl Wizard {
 
     /// Ends a rename, the name kept. A row can become the server's while
     /// its name is being typed: the field stays, or the rest of the word
-    /// would be the screen's keys, and what is in it goes nowhere.
+    /// would be the screen's keys, and what is in it goes nowhere. A name
+    /// left as it was is not the user's: taken for that, `media` stood
+    /// though the server had one, whose answer came later.
     fn finish_rename(&mut self) {
         if let Some((row, draft)) = self.editing.take() {
             if let Some(folder) = self.folders.get_mut(row) {
                 let clean = sanitize_name(draft.value());
                 if folder.committed {
                     self.note = Some((t!("note.committed_rename").to_string(), false));
-                } else if !clean.is_empty() {
+                } else if !clean.is_empty() && clean != self.renamed_from {
                     folder.name = clean;
                     folder.named_by_user = true;
                 }
             }
-            sync_names(&mut self.folders);
+            sync_names(&mut self.folders, &self.on_server);
         }
     }
 
@@ -1639,13 +1662,16 @@ pub(crate) fn derive_name(path: &str) -> String {
 /// Re-derive every non-user-named folder's name for the current shape of the
 /// list: one folder is simply `media`; several get basename-derived names,
 /// deduplicated with numeric suffixes. Names the user typed are never
-/// touched (they only join dedup as taken).
-pub(crate) fn sync_names(folders: &mut [Folder]) {
-    let single = folders.len() == 1;
+/// touched (they only join dedup as taken). The libraries `on_server`, each
+/// (name, path), are taken names too, in the list or not, and a folder
+/// beside them is not the only one: the server refuses a name twice.
+pub(crate) fn sync_names(folders: &mut [Folder], on_server: &[(String, String)]) {
+    let single = folders.len() == 1 && on_server.is_empty();
     let mut taken: Vec<String> = folders
         .iter()
         .filter(|f| f.named_by_user || f.committed)
         .map(|f| f.name.clone())
+        .chain(on_server.iter().map(|(name, _)| name.clone()))
         .collect();
     for folder in folders.iter_mut() {
         if folder.named_by_user || folder.committed {
@@ -2896,16 +2922,16 @@ pub(crate) mod tests {
     #[test]
     fn a_single_folder_is_simply_media() {
         let mut folders = vec![folder("/Users/anna/Music")];
-        sync_names(&mut folders);
+        sync_names(&mut folders, &[]);
         assert_eq!(folders[0].name, "media");
     }
 
     #[test]
     fn several_folders_get_basename_names_and_the_first_loses_media() {
         let mut folders = vec![folder("/Users/anna/Music")];
-        sync_names(&mut folders);
+        sync_names(&mut folders, &[]);
         folders.push(folder("/Volumes/NAS/Audiobooks"));
-        sync_names(&mut folders);
+        sync_names(&mut folders, &[]);
         assert_eq!(folders[0].name, "music");
         assert_eq!(folders[1].name, "audiobooks");
     }
@@ -2913,9 +2939,9 @@ pub(crate) mod tests {
     #[test]
     fn removing_back_to_one_returns_to_media() {
         let mut folders = vec![folder("/a/Music"), folder("/b/Audiobooks")];
-        sync_names(&mut folders);
+        sync_names(&mut folders, &[]);
         folders.remove(1);
-        sync_names(&mut folders);
+        sync_names(&mut folders, &[]);
         assert_eq!(folders[0].name, "media");
     }
 
@@ -3615,6 +3641,63 @@ pub(crate) mod tests {
         assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("new", "/srv/new")]]);
     }
 
+    /// A new folder never goes up under a name the server has by the
+    /// wizard's own doing. Three ways it did, and the server refused it each
+    /// time: the server's row was taken off the list, so the new folder was
+    /// alone and `media`; its name was looked at and left as it was, before
+    /// or after the server's answer, and counted as one the user wants; the
+    /// server has two libraries of one folder, and the second one's name,
+    /// which no row has, was free to take.
+    #[test]
+    fn a_new_folder_never_goes_up_under_a_name_the_server_has() {
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        wizard.act(Act::RemoveAt(0));
+        wizard.add_folder("/srv/new".to_string());
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("new", "/srv/new")]], "the row is off the list");
+
+        for looked_first in [true, false] {
+            let (mut wizard, tx, rx) = asking();
+            wizard.add_folder("/srv/new".to_string());
+            wizard.act(Act::RenameFolder(0));
+            if looked_first {
+                type_keys(&mut wizard, &tx, "\r");
+            }
+            wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+            if !looked_first {
+                type_keys(&mut wizard, &tx, "\r");
+            }
+            assert!(wizard.editing.is_none());
+            wizard.act(Act::ContinueFolders);
+            let went = sent(&mut wizard, &tx, &rx);
+            assert_eq!(went, [[pair("new", "/srv/new")]], "the name left as it was, first: {looked_first}");
+        }
+
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music"), pair("tunes", "/srv/music")])));
+        wizard.add_folder("/home/Tunes".to_string());
+        assert_eq!(rows(&wizard), [("media", "/srv/music", true), ("tunes-2", "/home/Tunes", false)]);
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("tunes-2", "/home/Tunes")]]);
+    }
+
+    /// A folder the server has, taken off the list and added again, is the
+    /// server's row under the server's name, and Continue sends nothing for
+    /// it: under a name that is not taken yet, `music` here, the server
+    /// takes the same folder a second time, and scans it twice.
+    #[test]
+    fn a_servers_folder_taken_off_the_list_and_added_again_is_its_row_as_before() {
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(vec![pair("media", "/srv/music")])));
+        wizard.act(Act::RemoveAt(0));
+        assert!(wizard.folders.is_empty());
+        wizard.add_folder("/srv/music".to_string());
+        assert_eq!(rows(&wizard), [("media", "/srv/music", true)]);
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()]);
+    }
+
     /// A folder added before the answer that turns out to be one the server
     /// has: its row becomes the server's, under the server's name, and
     /// Continue sends nothing for it. A rename under way on it changes
@@ -3938,12 +4021,12 @@ pub(crate) mod tests {
     #[test]
     fn user_typed_names_survive_resync_and_join_dedup() {
         let mut folders = vec![folder("/a/Music"), folder("/b/Music")];
-        sync_names(&mut folders);
+        sync_names(&mut folders, &[]);
         assert_eq!(folders[1].name, "music-2", "same basename dedups");
         folders[0].name = "vinyl".to_string();
         folders[0].named_by_user = true;
         folders.push(folder("/c/Vinyl"));
-        sync_names(&mut folders);
+        sync_names(&mut folders, &[]);
         assert_eq!(folders[0].name, "vinyl", "the typed name is never touched");
         assert_eq!(folders[2].name, "vinyl-2", "and it counts as taken");
     }
@@ -4350,7 +4433,7 @@ pub(crate) mod tests {
         for i in 0..40 {
             wizard.folders.push(folder(&format!("/srv/music/{i:02}")));
         }
-        sync_names(&mut wizard.folders);
+        sync_names(&mut wizard.folders, &[]);
         let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
         let mut draw = |wizard: &mut Wizard| {
             terminal.draw(|frame| render(frame, wizard)).unwrap();
