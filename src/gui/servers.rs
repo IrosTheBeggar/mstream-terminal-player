@@ -1028,8 +1028,8 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
                 dial == id
                     || signing_in && config::peer_identity_parts(id).is_some_and(|(_, parent)| parent == dial)
             });
-            // The parent's own answer, late, with a peer of its on the way:
-            // the App lets it go by, and the switch is still out.
+            // A server left before it answered: the App lets it go by, and
+            // the switch is still out.
             if !of_the_dial && gui.app.overtaken(id) {
                 return;
             }
@@ -1088,18 +1088,16 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // A peer's own tunnel refused its guest token: nobody signs in there,
         // where a password would go to another operator's server. The App goes
         // on through the parent (contract clause 27), and the switch with it.
-        Event::NeedsLogin { server } if gui.app.peer_bridge_at(server).is_some() => {
-            let peer = gui.app.peer_bridge_at(server).unwrap_or_default();
-            if gui.servers.switching.as_deref().is_some_and(|to| config::same_server(to, peer)) {
-                let note = t!("conn.renewing", server = gui.app.server_name_of(peer));
+        Event::NeedsLogin { id, token, .. } if gui.app.guest_turned_away(id, token) => {
+            if gui.servers.switching.is_some() {
+                let note = t!("conn.renewing", server = gui.app.server_name_of(id));
                 gui.note = Some((note.to_string(), false));
             }
         }
-        Event::NeedsLogin { server }
-            if gui.servers.switching.is_some()
-                || gui.servers.pending_dial.as_deref().is_some_and(|dial| {
-                    gui.app.tunnel_at(server).is_some_and(|(id, _)| id == dial)
-                }) =>
+        Event::NeedsLogin { server, id, token }
+            if gui.servers.switching.is_some() && gui.app.wants_sign_in(id, token)
+                || gui.servers.pending_dial.as_ref() == Some(id)
+                || gui.servers.form.as_ref().is_some_and(|f| f.session_login && f.submitting) =>
         {
             // A fresh dial asked to sign in: the form aims at its bridge. The
             // code is seated by the Connected the sign-in ends in — its
@@ -1129,7 +1127,7 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // the parent by the App (contract clause 27): no sign-in form aimed
         // at the peer's own bridge, not even one just let go, and none at the
         // parent for a guest's 401 that lands after the move to its proxies.
-        Event::Unauthorized if gui.app.connected && !gui.app.guest_refused() => {
+        Event::Unauthorized { token } if gui.app.signed_out_by(token) => {
             // An established session went bad; offer the sign-in for the
             // server we were already on, the way the TUI does.
             gui.servers.form = Some(Form {
@@ -3447,7 +3445,7 @@ mod tests {
         let mut gui = two_server_gui();
         gui.app.connected = false;
         gui.servers.switching = Some("http://attic.local:3000".into());
-        observe(&mut gui, &Event::NeedsLogin { server: "http://attic.local:3000".into() });
+        observe(&mut gui, &Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
         let form = gui.servers.form.as_ref().expect("the form opened");
         assert!(form.session_login, "this sign-in rides the funnel, not a one-shot client");
         assert_eq!(form.username, "paul", "the saved entry prefills");
@@ -3464,6 +3462,16 @@ mod tests {
 
     const ATTIC: &str = "http://attic.local:3000";
     const BRIDGE: &str = "http://127.0.0.1:5000";
+
+    /// The Connect over Nas' own tunnel, answered with a 401.
+    fn turned_away() -> Event {
+        Event::NeedsLogin { server: BRIDGE.into(), id: config::peer_identity(ATTIC, 3), token: Some("guest-T1".into()) }
+    }
+
+    /// attic asks for a sign-in, on the way to Nas.
+    fn attic_asks() -> Event {
+        Event::NeedsLogin { server: ATTIC.into(), id: config::peer_identity(ATTIC, 3), token: Some("at".into()) }
+    }
 
     /// Switching to Nas, a connected server of attic's whose own tunnel is
     /// up: the Connect over it is out. With its identity.
@@ -3526,13 +3534,13 @@ mod tests {
     fn a_peers_own_tunnel_asking_for_a_sign_in_opens_no_form() {
         let _en = english();
         let (mut gui, pid) = reaching_a_peer_directly();
-        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        deliver(&mut gui, turned_away());
         assert!(gui.servers.form.is_none(), "no form at the peer's tunnel");
         assert_eq!(connects(&gui), [ATTIC], "the session goes on through its parent");
         assert_eq!(gui.servers.switching.as_deref(), Some(pid.as_str()), "the switch is still out");
         assert_eq!(gui.note.as_ref().map(|(text, _)| text.as_str()), Some("Renewing access to Nas…"));
         // The parent asking is the parent's own sign-in.
-        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into() });
+        deliver(&mut gui, attic_asks());
         assert_eq!(gui.servers.form.as_ref().map(|f| f.server.as_str()), Some(ATTIC));
 
         // The tunnel let go before the answer landed: the address is no less
@@ -3543,7 +3551,7 @@ mod tests {
             Event::DirectAccess { parent: ATTIC.into(), id: 3, answer }
         };
         deliver(&mut gui, declined());
-        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        deliver(&mut gui, turned_away());
         assert!(gui.servers.form.is_none(), "nor at one just let go");
 
         // A session on it, let go: a second read's 401.
@@ -3552,7 +3560,7 @@ mod tests {
         let token = Some("guest-T1".into());
         deliver(&mut gui, Event::Connected { server: BRIDGE.into(), id: pid, username: None, token, ping });
         deliver(&mut gui, declined());
-        deliver(&mut gui, Event::Unauthorized);
+        deliver(&mut gui, Event::Unauthorized { token: Some("guest-T1".into()) });
         assert!(gui.servers.form.is_none() && gui.app.connected, "nor for a session on its way off it");
 
         // And one moved to the parent's proxies, whose folder was asked over
@@ -3561,7 +3569,7 @@ mod tests {
         gui.pend(vec![Effect::Api(ApiCmd::Browse(folder))]);
         let identity = gui.app.session.server_id.clone();
         deliver(&mut gui, Event::Retargeted { identity, server: ATTIC.into(), token: Some("at".into()) });
-        deliver(&mut gui, Event::Unauthorized);
+        deliver(&mut gui, Event::Unauthorized { token: Some("guest-T1".into()) });
         assert!(gui.servers.form.is_none() && gui.app.connected, "nor at the parent, for a guest's 401");
 
         // The switch went elsewhere meanwhile: its own note stands.
@@ -3570,9 +3578,30 @@ mod tests {
         gui.note = Some(("reaching office…".into(), false));
         let office = crate::tui::app::Session { server: "http://office.local:3000".into(), ..Default::default() };
         gui.app.adopt_server(office, None);
-        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        deliver(&mut gui, turned_away());
         assert!(gui.servers.form.is_none(), "nor for a peer the session left");
         assert_eq!(gui.note.as_ref().map(|(text, _)| text.as_str()), Some("reaching office…"));
+        // Nor at the parent, asking on the way to that peer: what is typed
+        // now is office's.
+        deliver(&mut gui, attic_asks());
+        assert!(gui.servers.form.is_none(), "nor for the parent of one");
+    }
+
+    /// The form sent as public, for a parent that wants an account after all:
+    /// its refusal names no token, where the session has one. The form comes
+    /// back, or it would say "connecting" for good.
+    #[test]
+    fn a_public_sign_in_refused_opens_the_form_again() {
+        let _en = english();
+        let (mut gui, _) = reaching_a_peer_directly();
+        deliver(&mut gui, turned_away());
+        deliver(&mut gui, attic_asks());
+        gui.servers.form.as_mut().expect("attic's sign-in").public = true;
+        submit_form(&mut gui);
+        assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting));
+        let id = config::peer_identity(ATTIC, 3);
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id, token: None });
+        assert!(gui.servers.form.as_ref().is_some_and(|f| f.server == ATTIC && !f.submitting));
     }
 
     /// The parent's own answer, late, while its peer is on its way: it put
@@ -3586,9 +3615,9 @@ mod tests {
         let (mut gui, pid) = reaching_a_peer_directly();
         deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: ATTIC.into(), username: None, token: None, ping: ping() });
         assert_eq!(gui.servers.switching.as_deref(), Some(pid.as_str()));
-        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into() });
+        deliver(&mut gui, turned_away());
         assert_eq!(connects(&gui), [ATTIC]);
-        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into() });
+        deliver(&mut gui, attic_asks());
         assert_eq!(gui.servers.form.as_ref().map(|f| f.server.as_str()), Some(ATTIC));
         // Signed in at another spelling of it: the switch is over, whatever
         // name it comes back under.
@@ -3614,8 +3643,8 @@ mod tests {
         gui.servers.pending_dial = Some(dial.clone());
         gui.servers.pending_code = Some("mstr1:new".into());
         gui.app.tunnel_hold = Some(dial.clone());
-        deliver(&mut gui, Event::TunnelUp { id: dial, local_url: "http://127.0.0.1:6000".into(), local_token: "lt".into() });
-        deliver(&mut gui, Event::NeedsLogin { server: "http://127.0.0.1:6000".into() });
+        deliver(&mut gui, Event::TunnelUp { id: dial.clone(), local_url: "http://127.0.0.1:6000".into(), local_token: "lt".into() });
+        deliver(&mut gui, Event::NeedsLogin { server: "http://127.0.0.1:6000".into(), id: dial, token: None });
         {
             let form = gui.servers.form.as_mut().expect("the dial's sign-in");
             (form.username, form.password) = ("paul".into(), "pw".into());

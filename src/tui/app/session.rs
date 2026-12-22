@@ -120,7 +120,7 @@ impl App {
         // A peer whose own tunnel is up is browsed through it — plain
         // paths, the guest token — rather than through the parent's
         // proxies (contract clause 27).
-        self.connecting_direct = false;
+        self.connecting_direct = None;
         if let Some(effects) = self.connect_direct() {
             return effects;
         }
@@ -191,8 +191,7 @@ impl App {
             return None;
         }
         let guest = ticket.guest_token.clone();
-        self.direct_guests.push_back((pid.clone(), guest.clone()));
-        self.connecting_direct = true;
+        self.connecting_direct = Some(guest.clone());
         self.connecting = true;
         Some(vec![Effect::Api(ApiCmd::Connect {
             server: local_url,
@@ -204,32 +203,26 @@ impl App {
         })])
     }
 
-    /// The Connect over `pid`'s own tunnel came back asking for a sign-in:
-    /// the peer refused the guest token it carried. Nobody signs in there;
-    /// the ticket is renewed through the parent, whose proxies take the
-    /// session meanwhile, where it is still that peer's (contract clause 27)
-    /// and waits for nothing newer: another Connect over the tunnel is out
-    /// where the session was left and taken up again before the first had
-    /// answered, or it is on its way through the parent already.
-    fn direct_connect_refused(&mut self, pid: &str) -> Vec<Effect> {
-        if let Some(guest) = self.direct_connect_answered(pid) {
-            self.refuse_ticket(pid, &guest);
-        }
-        let newer = !self.connecting_direct
-            || self.direct_guests.iter().any(|(asked, _)| crate::config::same_server(asked, pid));
-        if newer || self.connected || !crate::config::same_server(&self.session.server_id, pid) {
-            return Vec::new();
-        }
-        let what = self.server_name_of(pid);
-        self.info(t!("conn.renewing", server = what));
-        self.begin()
+    /// Whether a `NeedsLogin` for `id` is the peer's own, to the guest token
+    /// `token` that the session's Connect over its tunnel carried. Nobody
+    /// signs in there: a password would go to another operator's server
+    /// (contract clause 27).
+    pub(crate) fn guest_turned_away(&self, id: &str, token: &Option<String>) -> bool {
+        !self.connected && self.is_picked(id) && token.is_some() && *token == self.connecting_direct
     }
 
-    /// The guest token the oldest Connect still out over `pid`'s own tunnel
-    /// carried, now that it is answered: the worker answers them in order.
-    fn direct_connect_answered(&mut self, pid: &str) -> Option<String> {
-        let oldest = self.direct_guests.iter().position(|(asked, _)| crate::config::same_server(asked, pid))?;
-        self.direct_guests.remove(oldest).map(|(_, guest)| guest)
+    /// Whether a `NeedsLogin` for `id` asks the user to sign in: it answers
+    /// the server picked, and the token the session has, or what the form
+    /// sent, which has none. Any other is of a server left before it
+    /// answered.
+    pub(crate) fn wants_sign_in(&self, id: &str, token: &Option<String>) -> bool {
+        let of_the_form = self.connect.submitting && token.is_none();
+        !self.connected && (of_the_form || self.is_picked(id) && *token == self.session.token)
+    }
+
+    /// Whether `id` is the server the session is for.
+    fn is_picked(&self, id: &str) -> bool {
+        crate::config::same_server(id, &self.identity_or_server())
     }
 
     /// The peer's wall answered 401 to `guest`: its ticket is refused, and
@@ -273,14 +266,11 @@ impl App {
             && (self.session_is_direct() || self.moves_out == 0)
     }
 
-    /// Whether a Connected as `id` is the parent's own, picked before the
-    /// peer whose Connect is still out: what the session is, the peer's
-    /// answer says. The parent's sign-in for a peer comes back as the peer.
+    /// Whether a Connected as `id` is of a server left before it answered:
+    /// the Connect of the one picked since is still out, and what the session
+    /// is, its answer says. A sign-in may come back under another name.
     pub(crate) fn overtaken(&self, id: &str) -> bool {
-        self.connecting
-            && !self.connected
-            && !self.connect.submitting
-            && self.session.peer.as_ref().is_some_and(|(parent, _)| crate::config::same_server(parent, id))
+        self.connecting && !self.connected && !self.connect.submitting && !self.is_picked(id)
     }
 
     /// Whether `tab`'s room waits for an answer: a search out waits in the
@@ -294,36 +284,30 @@ impl App {
         }
     }
 
-    /// The rooms that wait for an answer to a token the session has left.
-    fn rooms_behind_the_move(&self) -> [bool; 3] {
-        std::array::from_fn(|room| {
-            self.connected
-                && self.room_waits(ASKING_ROOMS[room])
-                && self.room_asks.tokens[room] != self.session.token
-        })
+    /// Whether a 401 to `token` ends the session, and a sign-in is asked for:
+    /// the token is the one it has, or none, as where it connected without an
+    /// account; and it is no guest's, which is renewed through the parent
+    /// (contract clause 27).
+    pub(crate) fn signed_out_by(&self, token: &Option<String>) -> bool {
+        self.connected && (token.is_none() || *token == self.session.token) && !self.session_on_peer_bridge()
     }
 
-    /// Whether a 401 that comes now is a guest token's, which is renewed
-    /// through the parent and is no sign-in's (contract clause 27): the
-    /// session reads over the peer's own tunnel, or it has moved, and a room
-    /// still waits for an answer to the token from before.
-    pub(crate) fn guest_refused(&self) -> bool {
-        self.session.peer.is_some()
-            && (self.session_on_peer_bridge() || self.rooms_behind_the_move().contains(&true))
-    }
-
-    /// A guest token was refused: what the rooms wait for is asked again
-    /// once the session has a better one (contract clause 27). A 401 names no
-    /// ask, so where a room still waits on a token the session has left, it
-    /// is that room's, and the room is asked again at once.
-    fn guest_lapsed(&mut self) -> Vec<Effect> {
-        let behind = self.rooms_behind_the_move();
-        if behind.contains(&true) {
-            for (lapsed, behind) in self.room_asks.lapsed.iter_mut().zip(behind) {
-                *lapsed |= behind;
-            }
-            return if self.moves_out > 0 { Vec::new() } else { self.ask_lapsed_rooms() };
+    /// A token the session does not have was refused: one it has left, or
+    /// another server's. It is as good as it was, and only the rooms that
+    /// still wait on that very token are asked again, with the one it has.
+    fn refused_behind(&mut self, token: &Option<String>) -> Vec<Effect> {
+        // Its own refused too, or a move out: they are asked once it moves.
+        let renewing =
+            self.moves_out > 0 || ASKING_ROOMS.into_iter().zip(self.room_asks.lapsed).any(|(tab, lapsed)| lapsed && self.room_waits(tab));
+        for (room, tab) in ASKING_ROOMS.into_iter().enumerate() {
+            self.room_asks.lapsed[room] |= self.room_waits(tab) && self.room_asks.tokens[room] == *token;
         }
+        if renewing { Vec::new() } else { self.ask_lapsed_rooms() }
+    }
+
+    /// The session's guest token was refused: what the rooms wait for is
+    /// asked again once it has a better one (contract clause 27).
+    fn guest_lapsed(&mut self) -> Vec<Effect> {
         self.room_asks.lapsed = ASKING_ROOMS.map(|tab| self.room_waits(tab));
         let pid = self.session.server_id.clone();
         if let Some(guest) = self.session.token.clone() {
@@ -910,9 +894,6 @@ impl App {
     pub(super) fn consume_session(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Connected { server, id, username, token, ping } => {
-                if let Some(pid) = self.peer_bridge_at(&server).map(str::to_string) {
-                    self.direct_connect_answered(&pid);
-                }
                 if self.overtaken(&id) {
                     return Vec::new();
                 }
@@ -1080,14 +1061,22 @@ impl App {
                 };
                 Vec::new()
             }
-            Event::NeedsLogin { server } => {
-                if let Some(pid) = self.peer_bridge_at(&server).map(str::to_string) {
-                    return self.direct_connect_refused(&pid);
+            Event::NeedsLogin { server, id, token } => {
+                // A peer's ticket, whoever is browsed by now.
+                if let Some(token) = &token {
+                    self.refuse_ticket(&id, token);
+                }
+                // The parent renews it, and its proxies take the session
+                // meanwhile (contract clause 27).
+                if self.guest_turned_away(&id, &token) {
+                    let what = self.server_name_of(&id);
+                    self.info(t!("conn.renewing", server = what));
+                    return self.begin();
                 }
                 // A reply from a connection attempt that has been overtaken —
-                // we already reached somewhere else. Applying it would drag a
-                // connected session back to a login form.
-                if self.connected {
+                // we already reached somewhere else, or are on the way there.
+                // Applying it would drag the session back to a login form.
+                if !self.wants_sign_in(&id, &token) {
                     return Vec::new();
                 }
                 self.connecting = false;
@@ -1095,33 +1084,28 @@ impl App {
                 // A tunnel that came up and was asked to sign in: the form
                 // carries the loopback address, a real, working endpoint for
                 // the sign-in about to happen; the identity is what the
-                // session is filed under. One made for a peer of that server
-                // stays the peer's: the sign-in comes back as the peer.
-                match self.tunnel_at(&server).map(|(id, _)| id.to_string()) {
-                    Some(id) => {
-                        if self.peer_behind(&id).is_none() {
-                            self.session.server_id = id;
-                        }
-                        self.info(t!("gui.srv.tunnel_signin"));
-                    }
-                    None => self.info(t!("gui.srv.sign_in")),
-                }
+                // session is filed under, a peer's where it is made for one.
+                self.info(if self.tunnel_at(&server).is_some() {
+                    t!("gui.srv.tunnel_signin")
+                } else {
+                    t!("gui.srv.sign_in")
+                });
                 self.connect.server = server;
                 self.connect.stage = ConnectStage::Direct;
                 self.connect.field = 1; // straight to the username
                 Vec::new()
             }
-            Event::Unauthorized => {
-                // While a Connect is out nothing has been asked of the
-                // session it is for: the 401 is the last one's.
-                if self.connecting && !self.connected {
+            Event::Unauthorized { token } => {
+                // With no session up there is none to end: the 401 is the
+                // last one's.
+                if !self.connected {
                     return Vec::new();
                 }
-                // A direct peer's wall stopped honouring the guest token:
-                // renew it through the parent rather than asking anyone to
-                // sign in (contract clause 27).
-                if self.guest_refused() {
-                    return self.guest_lapsed();
+                if !self.signed_out_by(&token) {
+                    // A direct peer's wall stopped honouring the guest token:
+                    // renew it through the parent rather than asking anyone
+                    // to sign in (contract clause 27).
+                    return if token == self.session.token { self.guest_lapsed() } else { self.refused_behind(&token) };
                 }
                 // An established session went bad. Offer the login form for
                 // the server we were already using rather than dumping the
@@ -1385,15 +1369,8 @@ impl App {
                 let state = self.direct.entry(pid.clone()).or_default();
                 state.asking = false;
                 state.last_failure = Some(now);
-                // The 401 the ticket was refused for may have been the
-                // parent's own, to an ask of Keep a copy's: it answers
-                // nobody then, and Keep's waits end with the rooms'.
-                let refused = state.refused.is_some();
                 // As above: an ask from before the refusal does not settle it.
                 let answered = state.last_ask.is_some();
-                if browsed && refused && answered {
-                    self.clear_keep_waits();
-                }
                 if browsed && answered && !self.renewal_coming() {
                     self.end_lapsed_waits(&format!("{}: {why}", self.server_name_of(&pid)));
                 }

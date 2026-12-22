@@ -409,7 +409,7 @@ pub struct JobBook {
     /// The last list ask failed; the poll backs off (clause 112).
     pub failed: Option<PluginFailure>,
     /// The list ask out.
-    asking: Option<u64>,
+    pub(super) asking: Option<u64>,
     failures: u32,
     last_ask: Option<crate::clock::Instant>,
     /// Jobs seen live: one of them seen finished is news (the webapp's
@@ -1555,6 +1555,35 @@ impl KeepState {
     fn next_seq(&mut self) -> u64 {
         self.seq += 1;
         self.seq
+    }
+
+    /// Nothing asked for it will be answered.
+    fn end_waits(&mut self) {
+        self.gate.asking = false;
+        self.lookup = None;
+        self.book.asking = None;
+        self.book.cancelling.clear();
+        self.book.starts.clear();
+        self.book.unseen.clear();
+        self.dest.reading = None;
+        self.dest.saving = None;
+        self.dest.listing = None;
+        self.dest.wanted = None;
+        self.dest.folders.retain(|_, folders| *folders != Folders::Asking);
+        // The page's lookup will not answer: its rows are asked again, first.
+        if let Some((_, keys)) = self.marks.lookup.take() {
+            for key in keys.iter().rev() {
+                self.marks.again(key);
+            }
+        }
+        if let Some(flow) = self.flow.as_mut() {
+            flow.facts_asking = false;
+            flow.songs_seq = None;
+            flow.lookup_seq = None;
+            if matches!(flow.phase, KeepPhase::Starting { .. }) {
+                flow.phase = KeepPhase::Choose;
+            }
+        }
     }
 
     /// A job's state as anything here knows it, newest knowledge first.
@@ -4114,34 +4143,22 @@ impl App {
 
     /// Drop every wait nothing will answer — an error cleared them all.
     pub(super) fn clear_keep_waits(&mut self) {
-        let keep = &mut self.keep;
-        keep.gate.asking = false;
-        keep.lookup = None;
-        keep.book.asking = None;
-        keep.book.cancelling.clear();
-        keep.book.starts.clear();
-        keep.book.unseen.clear();
-        keep.dest.reading = None;
-        keep.dest.saving = None;
-        keep.dest.listing = None;
-        keep.dest.wanted = None;
-        keep.dest.folders.retain(|_, folders| *folders != Folders::Asking);
-        // The page's lookup will not answer: its rows are asked again, first.
-        if let Some((_, keys)) = keep.marks.lookup.take() {
-            for key in keys.iter().rev() {
-                keep.marks.again(key);
-            }
-        }
-        if let Some(flow) = keep.flow.as_mut() {
-            flow.facts_asking = false;
-            flow.songs_seq = None;
-            flow.lookup_seq = None;
-            if matches!(flow.phase, KeepPhase::Starting { .. }) {
-                flow.phase = KeepPhase::Choose;
-            }
-        }
+        self.keep.end_waits();
         self.keep_shelf.credit = None;
         self.keep_shelf.pinging.clear();
+    }
+
+    /// `token` was refused, and ended no session: an own server it is saved
+    /// for will answer nothing it is asked with it, in front or parked. Any
+    /// other's waits stand: they were asked with a token of its own.
+    pub(super) fn keep_refused(&mut self, token: &str) {
+        for known in self.servers.iter().filter(|known| known.token.as_deref() == Some(token)) {
+            for state in std::iter::once(&mut self.keep).chain(&mut self.keep_shelf.parked) {
+                if crate::config::same_server(&state.owner, &known.id) {
+                    state.end_waits();
+                }
+            }
+        }
     }
 
     /// A move away from the server the session was on (`shed_server_state`):

@@ -1200,12 +1200,12 @@ const ASKING_ROOMS: [Tab; 3] = [Tab::Files, Tab::Library, Tab::Search];
 /// and refuses it for the read would have its parent mint for ever.
 const RENEWALS_IN_A_ROW: u8 = 2;
 
-/// What is known of the rooms' asks when a 401 comes, which names none of
-/// them. By [`ASKING_ROOMS`]' order.
+/// What is known of the rooms' asks when a 401 comes, which names the token
+/// refused and no ask. By [`ASKING_ROOMS`]' order.
 #[derive(Debug, Clone, Default)]
 struct RoomAsks {
-    /// The token the session had as each room last asked: a 401 to one it
-    /// has left since is that ask's, and says nothing of the token it has.
+    /// The token each room last asked with: a 401 to one the session has
+    /// left since is that ask's.
     tokens: [Option<String>; 3],
     /// The rooms that wait through a renewal, to be asked again once the
     /// session has moved. One counts only while its room still waits.
@@ -2096,15 +2096,12 @@ pub struct App {
     /// The parents whose capability payload said `federationDirect`.
     pub direct_offered: std::collections::BTreeSet<String>,
     /// The address each peer's own tunnel last came up at, by the peer's
-    /// identity. It outlasts `tunnels`: what a tunnel let go meanwhile had
-    /// still to say is no less the peer's ([`App::peer_bridge_at`]).
+    /// identity. It outlasts `tunnels`: a session at a tunnel let go
+    /// meanwhile is no less at the peer's ([`App::session_on_peer_bridge`]).
     peer_bridges: std::collections::BTreeMap<String, String>,
-    /// The Connects still out over a peer's own tunnel, oldest first: the
-    /// peer, and the guest token each carried, whose refusal its
-    /// `NeedsLogin` is.
-    direct_guests: std::collections::VecDeque<(String, String)>,
-    /// Whether the session's own Connect, the last one out, is one of them.
-    connecting_direct: bool,
+    /// The guest token of the session's own Connect, the last one out, where
+    /// it goes over a peer's own tunnel.
+    connecting_direct: Option<String>,
     /// The rooms' asks, for a guest ticket that lapses under them.
     room_asks: RoomAsks,
     /// Moves of a session's transport still out: the worker answers each with
@@ -2569,8 +2566,7 @@ impl App {
             direct: Default::default(),
             direct_offered: Default::default(),
             peer_bridges: Default::default(),
-            direct_guests: Default::default(),
-            connecting_direct: false,
+            connecting_direct: None,
             room_asks: RoomAsks::default(),
             moves_out: 0,
             bundled_server: None,
@@ -3056,15 +3052,14 @@ impl App {
         self.clear_keep_waits();
     }
 
-    /// The same for a guest's 401: the rooms wait on for the renewal, and
-    /// Keep a copy asks the parent, of whom it says nothing. With no room
-    /// asking it may be the parent's own, to an ask of Keep's: that wait
-    /// ends, or nothing would end it.
-    fn clear_pending_but_rooms(&mut self) {
-        let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
-        if !waits.contains(&true) {
-            self.clear_keep_waits();
+    /// The same for a 401 that does not end the session: the rooms wait on.
+    /// So does Keep a copy, which asks the parent with the token saved for
+    /// it, unless that is the one refused.
+    fn clear_pending_but_rooms(&mut self, refused: &Option<String>) {
+        if let Some(token) = refused {
+            self.keep_refused(token);
         }
+        let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
         self.clear_session_waits();
         for (tab, waits) in ASKING_ROOMS.into_iter().zip(waits) {
             self.pane_for_mut(tab).loading = waits;
@@ -4975,22 +4970,16 @@ impl App {
         })
     }
 
-    /// The peer whose own tunnel answers at `base`, or did until it was let
-    /// go. A 401 from there is a guest token's, which the parent renews: no
-    /// sign-in belongs at it, where a password would go to another
-    /// operator's server (contract clause 27).
-    pub(crate) fn peer_bridge_at(&self, base: &str) -> Option<&str> {
-        if let Some((id, _)) = self.tunnel_at(base) {
-            return id.starts_with(crate::config::PEER_ID_PREFIX).then_some(id);
-        }
-        self.peer_bridges.iter().find(|(_, url)| crate::config::same_server(url, base)).map(|(id, _)| id.as_str())
-    }
-
     /// Whether the session's own reads go to a peer's own tunnel: a direct
     /// session ([`App::session_is_direct`]), and one whose tunnel was let go
-    /// while its move to the parent's proxies is still out.
+    /// while its move to the parent's proxies is still out. A 401 from there
+    /// is a guest token's, which the parent renews: no sign-in belongs at
+    /// it, where a password would go to another operator's server (contract
+    /// clause 27).
     pub(crate) fn session_on_peer_bridge(&self) -> bool {
-        self.session.peer.is_some() && self.peer_bridge_at(&self.session.server).is_some()
+        self.session_is_direct()
+            || self.session.peer.is_some()
+                && self.peer_bridges.values().any(|url| crate::config::same_server(url, &self.session.server))
     }
 
     /// The loopback token the session's own requests carry, when its
@@ -6580,14 +6569,15 @@ impl App {
 
     pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
         match &event {
-            // A guest's is renewed, and what waits is asked again.
-            Event::Unauthorized if self.guest_refused() => self.clear_pending_but_rooms(),
             // A 401 names no ask, so a search out may be the one it answers:
             // it is over, or it would be waited for with nothing to come.
-            Event::Unauthorized => {
+            Event::Unauthorized { token } if self.signed_out_by(token) => {
                 self.search_out = false;
                 self.clear_pending();
             }
+            // A guest's is renewed, and what waits is asked again; any other
+            // says nothing of what the rooms wait for.
+            Event::Unauthorized { token } => self.clear_pending_but_rooms(token),
             Event::Error(_) => self.clear_pending(),
             Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. } => self.room_asks.renewals = 0,
             _ => {}
@@ -6802,7 +6792,7 @@ impl App {
             event @ (Event::Connected { .. }
             | Event::ServersDiscovered(_)
             | Event::NeedsLogin { .. }
-            | Event::Unauthorized) => {
+            | Event::Unauthorized { .. }) => {
                 // A connect is when owed plays can go out again
                 // (play-reporting contract, clause 8).
                 let connected = matches!(event, Event::Connected { .. });
@@ -7240,8 +7230,6 @@ impl App {
             Event::Error(e) => {
                 self.connecting = false;
                 self.connect.submitting = false;
-                // A Connect that failed is answered: the oldest out.
-                self.direct_guests.pop_front();
                 self.undo_browse();
                 // A mood re-ask this error answers will never land: the
                 // node goes back to the rows' own filter, so the strip names

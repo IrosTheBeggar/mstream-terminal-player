@@ -152,9 +152,10 @@ fn parse_step(raw: &str, app_server: &str) -> Result<Step, String> {
         let event = match name {
             "servers" => Event::ServersDiscovered(sample_servers()),
             "no-servers" => Event::ServersDiscovered(Vec::new()),
-            "needs-login" => Event::NeedsLogin {
-                server: arg.unwrap_or_else(|| app_server.to_string()),
-            },
+            "needs-login" => {
+                let server = arg.unwrap_or_else(|| app_server.to_string());
+                Event::NeedsLogin { id: server.clone(), server, token: None }
+            }
             "connected" => {
                 let server = arg.unwrap_or_else(|| app_server.to_string());
                 Event::Connected {
@@ -165,7 +166,8 @@ fn parse_step(raw: &str, app_server: &str) -> Result<Step, String> {
                     ping: Box::new(Ping { vpaths: vec!["testlib".into()], ..Default::default() }),
                 }
             }
-            "unauthorized" => Event::Unauthorized,
+            // To the token `@connected` signed in with.
+            "unauthorized" => Event::Unauthorized { token: Some("token".into()) },
             // The tunnel under the scripted identity is up at `arg` (or the
             // default port); a session waiting on it connects through it.
             "tunnel" => Event::TunnelUp {
@@ -717,7 +719,7 @@ mod tests {
     fn needs_login_defaults_to_the_server_in_hand() {
         let step = parse_step("@needs-login", "http://host:3999").unwrap();
         match step {
-            Step::Inject(Event::NeedsLogin { server }) => {
+            Step::Inject(Event::NeedsLogin { server, .. }) => {
                 assert_eq!(server, "http://host:3999");
             }
             _ => panic!("expected a NeedsLogin injection"),

@@ -3227,7 +3227,7 @@ fn searchs_keys_and_presses_do_in_egui_what_they_do_in_cells() {
         ("put away", Do::Comes(|g| g.device.quit_gate = false), |g| !g.modal_open()),
         ("typing", Do::Key(Char('/')), |g| g.app.editing_query),
         ("light", Do::Type("light"), |g| g.app.query == "moonlight"),
-        ("the session lost", Do::Comes(|g| heard(g, News::Unauthorized)), |g| !g.app.connected && g.modal_open()),
+        ("the session lost", Do::Comes(|g| heard(g, News::Unauthorized { token: g.app.session.token.clone() })), |g| !g.app.connected && g.modal_open()),
         ("its form put away", Do::Comes(|g| { g.act(Act::FormCancel); }), |g| !g.modal_open()),
         ("Files with none", Do::Press(Act::Nav(FILES_NAV)), |g| g.active == FILES_NAV && !g.app.editing_query && g.app.query == "moon"),
         ("no box without a session", Do::Key(Char('/')), |g| g.active == SEARCH_NAV && !g.app.editing_query),

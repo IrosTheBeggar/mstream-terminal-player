@@ -864,9 +864,10 @@ pub enum Event {
     },
     /// Servers that answered an mDNS browse.
     ServersDiscovered(Vec<DiscoveredServer>),
-    /// We reached this server but it wants credentials. Distinct from
+    /// We reached this server but it wants credentials: the Connect for `id`,
+    /// which carried `token`, is answered so. Distinct from
     /// [`Event::Unauthorized`], which means an established session went bad.
-    NeedsLogin { server: String },
+    NeedsLogin { server: String, id: String, token: Option<String> },
     Listing(Box<DirListing>),
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
@@ -1031,8 +1032,10 @@ pub enum Event {
     /// the slow one.
     Waveform { filepath: String, bars: Option<Vec<u8>>, settled: bool },
     /// Credentials are missing or expired — the UI drops back to the
-    /// connect screen.
-    Unauthorized,
+    /// connect screen, where they are the session's own. `token` is the one
+    /// that was refused: a read may ride another server's, or one the
+    /// session has left since.
+    Unauthorized { token: Option<String> },
     /// The peers `parent` lists for browsing, or `None` when the ask
     /// failed — a failed fetch changes nothing (contract clause 20).
     FederationPeers { parent: String, peers: Option<Vec<crate::api::types::PeerListing>> },
@@ -1862,7 +1865,7 @@ fn lock_lanes(lanes: &Lanes) -> std::sync::MutexGuard<'_, ArtLanes> {
 
 /// The commands that change who the session's client is.
 #[cfg(not(target_arch = "wasm32"))]
-fn is_connection_change(cmd: &ApiCmd) -> bool {
+pub(crate) fn is_connection_change(cmd: &ApiCmd) -> bool {
     matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. } | ApiCmd::Retarget { .. })
 }
 
@@ -1872,7 +1875,7 @@ fn is_connection_change(cmd: &ApiCmd) -> bool {
 /// walk's probe build their own clients, and the tunnel commands touch
 /// none (those four are handled before this is asked).
 #[cfg(not(target_arch = "wasm32"))]
-fn rides_session(cmd: &ApiCmd) -> bool {
+pub(crate) fn rides_session(cmd: &ApiCmd) -> bool {
     is_connection_change(cmd) || (cmd.reach().is_none() && !matches!(cmd, ApiCmd::DirectAccess { .. } | ApiCmd::Probe { .. }))
 }
 
@@ -2429,7 +2432,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
     };
     match answered {
         Ok(event) => event,
-        Err(ApiError::Unauthorized) => Event::Unauthorized,
+        Err(ApiError::Unauthorized) => Event::Unauthorized { token: c.token().map(str::to_string) },
         Err(e) => Event::Error(e.to_string()),
     }
 }
@@ -2599,14 +2602,20 @@ fn establish(
     // A peer refuses its guest the ping, through the proxy and over its own
     // tunnel alike; its layered `/api` answers.
     let ping = if browses_peer(id, c.peer()) { c.ping_via_info()? } else { c.ping()? };
-    // A sign-in is the parent's own, and what it opened may be its peer's.
-    let id = match c.peer() {
-        Some(row) if crate::config::peer_identity_parts(id).is_none() => crate::config::peer_identity(id, row),
-        _ => id.to_string(),
-    };
+    let id = browsed_as(id, c.peer());
     let server = c.server();
     *client = Some(Arc::new(c));
     Ok(Event::Connected { server, id, username, token, ping: Box::new(ping) })
+}
+
+/// Whom a Connect or a sign-in is for. One is made at the parent, under the
+/// parent's own identity, and what it opens may be its peer's.
+#[cfg(not(target_arch = "wasm32"))]
+fn browsed_as(identity: &str, peer: Option<i64>) -> String {
+    match peer {
+        Some(row) if crate::config::peer_identity_parts(identity).is_none() => crate::config::peer_identity(identity, row),
+        _ => identity.to_string(),
+    }
 }
 
 /// Whether a session browses a peer: through the parent's proxies, which
@@ -2643,11 +2652,11 @@ fn connect(
     // Taken before the client moves; it is the address that was reached,
     // which is not always the string that was asked for.
     let reached = c.server();
-    match establish(client, c, id, None, token) {
+    match establish(client, c, id, None, token.clone()) {
         Ok(event) => Some(event),
         // Reaching the server and being asked to sign in is a normal outcome
         // of picking one, not an authorization failure.
-        Err(ApiError::Unauthorized) => Some(Event::NeedsLogin { server: reached }),
+        Err(ApiError::Unauthorized) => Some(Event::NeedsLogin { server: reached, id: browsed_as(id, peer), token }),
         Err(e) => Some(Event::Error(e.to_string())),
     }
 }
@@ -4975,7 +4984,7 @@ mod tests {
             }
             other => panic!("a 403 is the room's: {other:?}"),
         }
-        assert!(matches!(ask(PeerRecsCmd::Peers { poll: 3 }), Event::Unauthorized), "a 401 is the session's");
+        assert!(matches!(ask(PeerRecsCmd::Peers { poll: 3 }), Event::Unauthorized { .. }), "a 401 is the session's");
     }
 
     /// A search that fails names itself by every way out, the ask with no
@@ -5015,7 +5024,7 @@ mod tests {
         }
         let (mut app, cmd) = asked();
         let answered = answer(Some(&c), cmd);
-        assert!(matches!(answered, Event::Unauthorized), "a 401 is the session's: {answered:?}");
+        assert!(matches!(&answered, Event::Unauthorized { token: Some(token) } if token == "tok"), "a 401 is the session's: {answered:?}");
         app.apply_event(answered);
         assert_eq!(app.search_phase(), SearchPhase::Failed);
         let (mut app, cmd) = asked();
@@ -5025,7 +5034,8 @@ mod tests {
         // ways out, which no native test reaches.
         let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 4);
         assert!(matches!(shaped, Event::SearchFailed { generation: 4, .. }), "{shaped:?}");
-        assert!(matches!(search_event(Event::Unauthorized, "moon".into(), 4), Event::Unauthorized));
+        let refused = search_event(Event::Unauthorized { token: None }, "moon".into(), 4);
+        assert!(matches!(refused, Event::Unauthorized { .. }), "{refused:?}");
     }
 
     /// A search whose thread never runs, or dies on the way, fails like any
@@ -6066,6 +6076,36 @@ mod tests {
                 }
                 other => panic!("{status}: {other:?}"),
             }
+        }
+    }
+
+    /// A 401 names the token it was said to: the read's own server's where
+    /// it goes to another than the session's, or the App would take a dead
+    /// sign-in there for its own. A Connect's names whom it was for, too.
+    #[test]
+    fn a_401_names_the_token_that_was_refused() {
+        let wall = test_server(|_| (Duration::ZERO, "401 Unauthorized", r#"{"error":"Authentication Error"}"#));
+        let session = Client::new(&wall).unwrap().with_token(Some("guest".into()));
+        let parent = crate::tui::app::Reach {
+            base: wall.clone(),
+            token: Some("parents".into()),
+            self_signed: false,
+            peer: None,
+            local_token: None,
+            compressed_art: false,
+        };
+        let asks = [
+            (ApiCmd::Browse("music".into()), "guest"),
+            (ApiCmd::KeepGate { generation: 1, reach: Some(parent) }, "parents"),
+        ];
+        for (cmd, whose) in asks {
+            let answered = answer(Some(&session), cmd);
+            assert!(matches!(&answered, Event::Unauthorized { token: Some(token) } if token == whose), "{whose}: {answered:?}");
+        }
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        match connect(&mut None, &wall, &peer, Some("guest".into()), false, None, None) {
+            Some(Event::NeedsLogin { id, token, .. }) => assert_eq!((id, token.as_deref()), (peer, Some("guest"))),
+            other => panic!("{other:?}"),
         }
     }
 
