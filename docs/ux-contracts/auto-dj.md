@@ -2009,10 +2009,10 @@ where this player differs, the build settled it so:
     drop what was typed, and the opening question's answers already cope
     with a queue that filled while it was up. The remote's other commands
     (`/pause`, `/resume`, `/next`, `/previous`, `/loop`) still go through
-    an open mode — a session of their own. *(2026-12-22: a pause or a
-    resume no longer, but for the skip-word field: it pauses or plays and
-    ticks nothing, where it ticked the genre or the library in hand, or
-    Remember.)*
+    an open mode — a session of their own. *(2026-12-22: `/loop` alone
+    does. A pause or a resume pauses or plays and ticks nothing, where it
+    ticked the genre or the library in hand, or Remember, and a next or a
+    previous moves on; the mode stays as it was.)*
 
 ## Deviations log
 
@@ -2681,4 +2681,5 @@ where this player differs, the build settled it so:
   by whatever of Auto DJ's was up: at the opening question it ticked
   Remember, under the room's Genres sheet it wrote a genre into the rule
   unseen, and the music played on. Space alone ticks now, and a pause is
-  the music's.
+  the music's. Next and previous, which all of these and the skip-word
+  field dropped, are the queue's likewise.

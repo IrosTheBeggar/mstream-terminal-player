@@ -3021,11 +3021,11 @@ impl App {
         // so playback shortcuts can't fire while one is up. Auto-DJ is no
         // longer one of them — it is a tab in the full-screen view now — but
         // the genre chooser it opens still is.
-        // Play and pause go past the pickers and the question: Space is a
-        // tick of its own there, so this one comes from a button or a
-        // remote, and is not theirs to answer.
-        let transport = matches!(action, Action::PlayPause);
-        if self.dj_keyword.is_some() {
+        // Play, next and previous go past all of them: a key typed at one
+        // comes as a letter or a tick, so these come from a button or a
+        // remote, and are none of theirs to answer.
+        let transport = matches!(action, Action::PlayPause | Action::NextTrack | Action::PrevTrack);
+        if self.dj_keyword.is_some() && !transport {
             return self.handle_dj_keyword_action(action);
         }
         if self.dj_chooser.is_some() && !transport {

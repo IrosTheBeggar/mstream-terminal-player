@@ -127,16 +127,23 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
 /// right click opens the sheet with a mode up, wherever no picker's box
 /// stands over the cover); or the App leaving its view on its own (a sonic
 /// path's Random song, `Event::SonicRandom`, landing after a mode was
-/// opened) — and the App's modes it serves go with it, as their Esc takes
-/// them: the keyword field (a word typed and not yet added is dropped) and
-/// the Auto-DJ tab's pickers (a switch already flipped stays). The TUI's
-/// view keeps every key while one is up, its way out included; here the
-/// screen can go down from under one, and the mode stayed up unseen, every
-/// later action falling into it — the Library's queue Clear among them.
+/// opened) — and the App's modes it serves go with it. The TUI's view
+/// keeps every key while one is up, its way out included; here the screen
+/// can go down from under one, and the mode stayed up unseen, every later
+/// action falling into it — the Library's queue Clear among them.
 /// `Act::Nav` calls this too, as a safeguard: no nav row is drawn here,
-/// and a mode takes the keys, `D` among them. The room's Genres sheet
-/// keeps its own picker.
+/// and a mode takes the keys, `D` among them.
 pub(crate) fn leave(gui: &mut Gui) {
+    shut_modes(gui);
+}
+
+/// The App's modes this screen serves close, as their Esc closes them: the
+/// keyword field (a word typed and not yet added is dropped) and the
+/// Auto-DJ tab's pickers (a switch already flipped stays). The room's
+/// Genres sheet keeps its own picker. A press on a tab does this first: the
+/// mode is the Auto-DJ tab's, and left up it took the press, or would have
+/// kept every key with the tab it belongs to out of sight.
+pub(crate) fn shut_modes(gui: &mut Gui) {
     gui.app.dj_keyword = None;
     gui.app.dj_panel.sources = None;
     if gui.dj.sheet.is_none() {
@@ -237,9 +244,10 @@ pub(crate) mod tests {
     use super::{now_regions, view_rect};
     use crate::api::types::{Genre, Track, TrackMetadata};
     use crate::config::Config;
-    use crate::tui::app::{Action, App, Capture, DjRow, KnownServer, NowTab, SonicSide};
+    use crate::player::PlayerStatus;
+    use crate::tui::app::{Action, App, Capture, DjRow, Effect, KnownServer, NowTab, SonicSide};
     use crate::tui::art::Art;
-    use crate::tui::worker::{DjServerInfo, Event};
+    use crate::tui::worker::{AudioCmd, DjServerInfo, Event};
 
     const HOST: &str = "http://host:3000";
 
@@ -458,6 +466,69 @@ pub(crate) mod tests {
                 gui.act(Act::QueueClear);
                 assert!(gui.app.queue.items.is_empty(), "{row:?}, {way:?}: the next action is the screen's own");
             }
+        }
+    }
+
+    /// Next, previous and play do what they say while a word is typed at
+    /// Skip words or one of the tab's lists is up, and what is up stays as it
+    /// was. The mode took them and did nothing with them, so the buttons
+    /// under the cover looked live and were dead. The keys are the mode's
+    /// still: an `n` is a letter of the word.
+    #[test]
+    fn the_buttons_work_while_a_word_is_typed_or_a_list_is_up() {
+        for row in [DjRow::Keywords, DjRow::Sources, DjRow::Genres] {
+            let mut gui = session();
+            let song = |path: &str| Track { filepath: path.into(), metadata: Default::default() };
+            gui.app.replace_queue(vec![song("Music/a.mp3"), song("Music/b.mp3")]);
+            gui.app.play_index(0);
+            open(&mut gui, row);
+            let word = (row == DjRow::Keywords).then_some("lo");
+            for letter in word.unwrap_or_default().chars() {
+                key(&mut gui, KeyCode::Char(letter));
+            }
+
+            gui.act(Act::Next);
+            assert_eq!(gui.app.queue.current, Some(1), "{row:?}: next");
+            gui.act(Act::Prev);
+            assert_eq!(gui.app.queue.current, Some(0), "{row:?}: previous");
+            gui.app.status = PlayerStatus { source: "a".into(), playing: true, ..Default::default() };
+            gui.pending.clear();
+            gui.act(Act::PlayPause);
+            let paused = gui.pending.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::Pause)));
+            assert!(paused, "{row:?}: play pauses: {:?}", gui.pending);
+            assert!(a_mode_is_up(&gui), "{row:?}: what was up is up");
+            assert_eq!(gui.app.dj_keyword.as_deref(), word, "{row:?}: the word is as it was typed");
+
+            key(&mut gui, KeyCode::Char('n'));
+            assert_eq!(gui.app.queue.current, Some(0), "{row:?}: a key is not a button");
+        }
+    }
+
+    /// A press on a tab of the strip puts away the word or the list that is
+    /// up and turns to the tab, whose keys are the screen's again. The mode
+    /// took the press: nothing happened, and `q` typed a letter.
+    #[test]
+    fn a_press_on_a_tab_closes_what_is_up_and_turns_to_the_tab() {
+        for row in [DjRow::Keywords, DjRow::Sources, DjRow::Genres] {
+            let mut gui = session();
+            open(&mut gui, row);
+            key(&mut gui, KeyCode::Char('l'));
+            screen_text(&mut gui);
+            let tab = hit_maps(&gui).into_iter().find(|(_, click, _)| *click == Some(Act::NowTab(0)));
+            let (at, ..) = tab.expect("the Queue tab is on the strip");
+            mouse(&mut gui, MouseEventKind::Down(MouseButton::Left), at);
+            assert_eq!(gui.app.now_tab(), NowTab::Queue, "{row:?}: the press turns to the tab");
+            assert!(!a_mode_is_up(&gui), "{row:?}: and closes what was up");
+            assert!(gui.app.dj.keywords.is_empty(), "the word half typed goes, as Esc drops it");
+            let quit = handle_key(&mut gui, KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+            assert!(quit, "{row:?}: q quits");
+
+            // The strip's arrows, where it has no room for its tabs.
+            let mut gui = session();
+            open(&mut gui, row);
+            gui.act(Act::NowTabStep(-1));
+            assert_ne!(gui.app.now_tab(), NowTab::AutoDj, "{row:?}: an arrow turns too");
+            assert!(!a_mode_is_up(&gui), "{row:?}: and closes what was up");
         }
     }
 

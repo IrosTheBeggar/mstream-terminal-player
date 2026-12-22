@@ -1550,8 +1550,12 @@ impl Gui {
             Act::Row(i) => self.adjust_row(i, 1),
             Act::BlendDown => self.adjust_blend(-1),
             Act::BlendUp => self.adjust_blend(1),
-            Act::NowTab(index) => self.forward(Action::SelectNowTab(index)),
+            Act::NowTab(index) => {
+                now::shut_modes(self);
+                self.forward(Action::SelectNowTab(index));
+            }
             Act::NowTabStep(delta) => {
+                now::shut_modes(self);
                 self.forward(if delta < 0 { Action::NowTabPrev } else { Action::NowTabNext })
             }
             Act::NowSeek(column) => {

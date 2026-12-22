@@ -42,7 +42,8 @@ pointer needs to drive the view: the transport under the cover.
   exactly as in the TUI's view. The App's input modes the screen serves —
   the Auto-DJ tab's keyword field and its sources and genre pickers — go
   down with it however it is left, as their Esc takes them: a word typed
-  and not yet added goes, a switch already flipped stays.
+  and not yet added goes, a switch already flipped stays. A press on a
+  tab closes them the same way (clause 5).
 
 ## Behavior contract
 
@@ -82,7 +83,9 @@ pointer needs to drive the view: the transport under the cover.
    Where a box stands over the band (an Auto-DJ picker's, a modal's
    frame) a click goes no further, and the band does not light under it.
 5. **The tabs click** — each tab of the strip, or the `‹ ›` arrows when the
-   strip does not fit.
+   strip does not fit. With a word half typed at the Auto-DJ tab's Skip
+   words, or one of its lists up, the press closes that first and then
+   turns to the tab *(2026-12-22; before, nothing happened)*.
 6. **A right click on the cover** (where no picker's box stands over
    it), or `m`, is the playing track's sheet (the track-actions contract).
    Under it, as under every modal of the GUI's that dims the window, the
@@ -113,10 +116,13 @@ pointer needs to drive the view: the transport under the cover.
    Auto DJ room; **`0`, Esc** back to the Library. With a pick armed Esc
    lets the pick go instead, home to the room that asked for it, once the
    Auto-DJ tab's word field or picker is closed *(2026-12-22; sonic-path
-   clause 12)*. While one of the Auto-DJ tab's lists is up it has the keys,
-   and **Space ticks the row in hand**. Only the key does: the play button,
-   and a pause from the server-audio remote, pause the music and tick
-   nothing *(2026-12-22; before, they ticked, and the music played on)*.
+   clause 12)*. While one of the Auto-DJ tab's lists is up, or a word is
+   typed at its Skip words, that has the keys: **Space ticks the row in
+   hand**, or is a space in the word. Only the keys are its own. **The
+   buttons under the cover work while it is up**, where the box of a long
+   list does not stand over them, and so do play, next and previous from the
+   server-audio remote; they tick nothing, and what is up stays
+   *(2026-12-22; before, play ticked, and next and previous did nothing)*.
 9. **The key hints are the GUI footer's** (`gui.tips.now`, off by default
    under `[gui] key_hints`); the view's own hint row is not drawn. Its
    left half carries the screen's note instead, its right the modes. With
@@ -291,3 +297,10 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   action of its own now, and play and pause go past the list, which stays
   up. The same holds at Auto DJ's opening question and over the Auto DJ
   room's Genres sheet (auto-dj.md decision 45).
+- **2026-12-22, later still — The buttons and the tabs work under a field
+  or a list** (clauses 5 and 8). With a word half typed at Skip words, or a
+  list up, next, previous and the tabs looked live and did nothing: the
+  field or the list took the press and had no use for it. Next and previous
+  go past it now, as play does. A tab closes it first, for the field belongs
+  to the tab being left, and would have kept every key with nothing of it
+  to be seen.
