@@ -1629,6 +1629,7 @@ gui:
     retry: "Erneut versuchen"
     saved: "%{server} gespeichert"
     removed: "%{server} entfernt"
+    removed_not_signin: "Anmeldung bleibt gespeichert"
     made_default: "%{server} ist jetzt der Standard"
     need_username: "Benutzernamen eingeben, oder den Server als öffentlich markieren"
     need_password: "Passwort eingeben, oder den Server als öffentlich markieren"

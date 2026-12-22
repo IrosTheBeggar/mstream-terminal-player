@@ -47,7 +47,7 @@ fn current_version() -> u32 {
 }
 
 const CONFIG_FILE: &str = "config.toml";
-const CREDENTIALS_FILE: &str = "credentials.toml";
+pub(crate) const CREDENTIALS_FILE: &str = "credentials.toml";
 /// What Phase 3 wrote. Read once, then folded into the two files above.
 const LEGACY_SESSION_FILE: &str = "session.json";
 

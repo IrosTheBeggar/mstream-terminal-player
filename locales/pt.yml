@@ -1629,6 +1629,7 @@ gui:
     retry: "Tentar novamente"
     saved: "%{server} salvo"
     removed: "%{server} removido"
+    removed_not_signin: "o login continua guardado"
     made_default: "%{server} agora é o padrão"
     need_username: "digite um usuário, ou marque o servidor como público"
     need_password: "digite uma senha, ou marque o servidor como público"

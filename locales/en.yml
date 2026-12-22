@@ -1629,6 +1629,7 @@ gui:
     retry: "Try again"
     saved: "saved %{server}"
     removed: "removed %{server}"
+    removed_not_signin: "its sign-in is still saved"
     made_default: "%{server} is now the default"
     need_username: "enter a username, or mark the server public"
     need_password: "enter a password, or mark the server public"

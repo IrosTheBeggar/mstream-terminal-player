@@ -469,7 +469,11 @@ parent changes a peer's label only.
     as a Clear would. A DJ pointed at that server is disarmed. *This
     surface:* one removed while it is browsed is browsed on until another is
     picked. Neither that nor its answer lists it again, nor its peers, and
-    nor does a sign-in there *(2026-12-22)*: only adding it does.
+    nor does a sign-in there *(2026-12-22)*: only adding it does. Its token
+    and its pairing code go with it. Where their file cannot be read or
+    written it is left as it is, for the other servers' are in it: the
+    server is removed all the same, and the line at the bottom says that its
+    sign-in is not *(2026-12-22)*.
 36. **A missing or hidden peer keeps its tracks in the queue**; a missing
     peer's tracks simply fail at play time and walk clause 37.
 37. **The failure walk** (a track that will not load): a local copy is
@@ -613,6 +617,7 @@ New, written here (ten locales at implementation):
 |---|---|
 | Came with the installer | gui.srv.bundled |
 | This server was installed with the player, so it can't be removed from here. Other servers can be added and removed as usual. | gui.srv.bundled_note |
+| its sign-in is still saved *(clause 35, 2026-12-22)* | gui.srv.removed_not_signin |
 | connected to {server} ({n} library / libraries) *(the ping's status line; the e2e legs gate on its "connected to")* | conn.connected_one / few / many / other |
 | connecting to {server}… *(a server found on this network, chosen)* | conn.connecting |
 | the pairing code for the last server is gone — paste it again to reconnect | conn.code_gone |
@@ -1395,3 +1400,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
   session stays at the old one until it is next connected, and neither the
   new token nor the trust goes there. And the Stats page and an Admin room
   that are open go on with the old token until they are opened again.
+- **2026-12-22 — A sign-in that a removal leaves behind is said** (clause
+  35). A server removed while the file with the sign-ins could not be read
+  left its token and its pairing code there, and the line said only that the
+  settings were not saved. Its songs stayed in the queue then, and its peers
+  in the list, and it was the default still. It goes with all of that now;
+  what stays in the file is said, and the file is never written over. **Left
+  as it is:** the file is not cleaned later on, once it can be read, and a
+  server's address edited meanwhile leaves its token under the old one,
+  unsaid.

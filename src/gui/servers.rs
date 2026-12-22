@@ -830,17 +830,11 @@ fn remove_server(gui: &mut Gui, index: usize) {
     }
     // An unreadable credentials file is left alone: writing defaults over
     // it would drop every other server's token and pairing code (the rule
-    // every other writer follows) — the entry goes, its secrets stay put.
-    let mut credentials = match config::load_credentials() {
-        Ok(credentials) => Some(credentials),
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            None
-        }
-    };
-    let saved = update_config(gui, |config| match credentials.as_mut() {
-        Some(credentials) => config::remove_server(config, credentials, &url),
-        None => config.servers.retain(|e| !config::same_server(&e.url, &url)),
+    // every other writer follows) — the entry goes, its secrets stay put,
+    // and that is said.
+    let mut credentials = config::load_credentials().ok();
+    let saved = update_config(gui, |config| {
+        config::remove_server(config, credentials.as_mut().unwrap_or(&mut Default::default()), &url);
     });
     if saved {
         gui.app.unlisted.insert(url.clone());
@@ -852,16 +846,14 @@ fn remove_server(gui: &mut Gui, index: usize) {
         if gui.servers.owed.as_ref().is_some_and(|owed| gone(&owed.account)) {
             owes_nothing(gui);
         }
-        let Some(credentials) = &credentials else {
-            // Said above; the entry is gone all the same.
-            return;
-        };
-        if config::save_credentials(credentials).is_err() {
-            gui.note = Some((t!("note.settings_save_failed", err = "credentials").to_string(), true));
+        let shown = crate::quickconnect::display_server(&url);
+        let forgotten = credentials.is_some_and(|credentials| config::save_credentials(&credentials).is_ok());
+        let says = if forgotten {
+            t!("gui.srv.removed", server = shown)
         } else {
-            let shown = crate::quickconnect::display_server(&url);
-            gui.note = Some((t!("gui.srv.removed", server = shown).to_string(), false));
-        }
+            t!("gui.srv.removed_not_signin")
+        };
+        gui.note = Some((says.to_string(), !forgotten));
         // Its queued tracks go with it, silently (contract clause 35), and
         // its seed rows, pinned ones included — written soon (auto-dj
         // clause 66).
@@ -5409,6 +5401,38 @@ mod tests {
         assert!(gui.config.servers.len() == 1 && gui.servers.switching.is_none());
         deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
         assert!(gui.servers.form.is_none());
+    }
+
+    /// Removed while the file with the sign-ins could not be read, a server
+    /// left its token and its pairing code in there, and all that was said was
+    /// that some settings were not saved. The rest of it stayed as well: its
+    /// songs in the queue, its rows in the book, its being the default. The
+    /// file is left as it is, for the others' sign-ins are in it.
+    #[test]
+    fn a_server_removed_beside_an_unreadable_file_leaves_its_sign_in_and_says_so() {
+        let _en = english();
+        let scratch = Scratch::new("gui-removed-sign-in-stays");
+        let _ = &scratch;
+        let mut gui = two_server_gui();
+        config::set_default_server(&mut gui.config, Some(ATTIC));
+        config::save(&gui.config).unwrap();
+        gui.config_ok = true;
+        super::super::refresh_book(&mut gui);
+        let broken = "[[token]]\nserver = \"http://attic.local:3000\"\ntoken = \"at\"\nnot = [toml";
+        std::fs::write(config::credentials_path().unwrap(), broken).unwrap();
+        gui.app.queue.items = vec![crate::tui::app::Queued {
+            dj: None,
+            origin: crate::tui::app::Origin { server: ATTIC.into(), peer: None },
+            track: crate::api::types::Track { filepath: "a.mp3".into(), metadata: Default::default() },
+        }];
+        gui.act(Act::SrvRemove(ATTIC.into()));
+        gui.act(Act::SrvConfirm(true));
+        let note = gui.note.clone().expect("it is said");
+        assert_eq!(note, ("its sign-in is still saved".to_string(), true));
+        assert_eq!(std::fs::read_to_string(config::credentials_path().unwrap()).unwrap(), broken);
+        assert!(gui.app.queue.items.is_empty() && !gui.app.servers.iter().any(|s| s.id == ATTIC));
+        let saved = config::load().unwrap();
+        assert_eq!((saved.servers.len(), saved.default_server), (1, None));
     }
 
     /// A form put away with its password out cost the next Try again its

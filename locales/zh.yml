@@ -1629,6 +1629,7 @@ gui:
     retry: "重试"
     saved: "已保存 %{server}"
     removed: "已移除 %{server}"
+    removed_not_signin: "登录信息仍然保留"
     made_default: "%{server} 已设为默认"
     need_username: "请输入用户名，或将服务器标记为公开"
     need_password: "请输入密码，或将服务器标记为公开"

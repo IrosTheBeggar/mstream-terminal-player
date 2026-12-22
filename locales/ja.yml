@@ -1629,6 +1629,7 @@ gui:
     retry: "再試行"
     saved: "%{server} を保存しました"
     removed: "%{server} を削除しました"
+    removed_not_signin: "サインイン情報が残っています"
     made_default: "%{server} を既定にしました"
     need_username: "ユーザー名を入力するか、公開サーバーにしてください"
     need_password: "パスワードを入力するか、公開サーバーにしてください"
