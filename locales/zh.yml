@@ -2488,7 +2488,7 @@ gui:
     pl_list: "↑ ↓ 行 · Enter 打开 · n 新建 · e 重命名 · x 删除 · Tab 队列 · q 退出"
     pl_tracks: "↑ ↓ 行 · Enter 播放 · h 返回 · a 加入队列 · Tab 队列 · q 退出"
     pl_dialog: "输入名称 · Enter 确认 · Esc 取消"
-    pl_confirm: "x 删除 · Enter 或 Esc 保留"
+    pl_confirm: "y 删除 · Enter 或 Esc 保留"
     filter: "输入以筛选 · Enter 保留 · Esc 清除 · ↑ ↓ 仍可移动"
     tor_room: "↓ 选择行 · b 选择文件 · t 输入路径"
     tor_ready: "Enter 添加种子 · e 元数据 · l 目标位置 · x 移除 · ↑ ↓ 行"

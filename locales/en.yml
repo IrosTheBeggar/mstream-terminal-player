@@ -2488,7 +2488,7 @@ gui:
     pl_list: "↑ ↓ rows · Enter open · n new · e rename · x delete · Tab queue · q quit"
     pl_tracks: "↑ ↓ rows · Enter play · h back · a queue · Tab queue · q quit"
     pl_dialog: "type a name · Enter confirms · Esc cancels"
-    pl_confirm: "x deletes it · Enter or Esc keeps it"
+    pl_confirm: "y deletes it · Enter or Esc keeps it"
     filter: "type to narrow · Enter keeps it · Esc clears · ↑ ↓ still move"
     tor_room: "↓ pick a row · b choose a file · t type a path"
     tor_ready: "Enter add the torrent · e metadata · l destination · x let go · ↑ ↓ rows"

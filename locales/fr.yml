@@ -2488,7 +2488,7 @@ gui:
     pl_list: "↑ ↓ lignes · Entrée ouvrir · n nouvelle · e renommer · x supprimer · Tab file · q quitter"
     pl_tracks: "↑ ↓ lignes · Entrée lire · h retour · a en file · Tab file · q quitter"
     pl_dialog: "tape un nom · Entrée valide · Échap annule"
-    pl_confirm: "x la supprime · Entrée ou Échap la garde"
+    pl_confirm: "y la supprime · Entrée ou Échap la garde"
     filter: "tape pour filtrer · Entrée garde · Échap efface · ↑ ↓ bougent toujours"
     tor_room: "↓ choisir une ligne · b choisir un fichier · t saisir un chemin"
     tor_ready: "Enter ajouter le torrent · e métadonnées · l destination · x abandonner · ↑ ↓ lignes"

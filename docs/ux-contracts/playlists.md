@@ -66,7 +66,8 @@ every mStream server has playlists.
 30. Delete **confirms first**: a modal naming the playlist, the record's
     "Confirm Delete Playlist" over the name, Cancel / Delete with Delete
     in the destructive color. No [X] close — a warning gate forces an
-    explicit choice (the kit's own law agrees).
+    explicit choice (the kit's own law agrees). `y` deletes, Enter and Esc
+    keep it, and `x`, which asked, answers nothing *(2026-12-22)*.
 31. Success refreshes the list; like create, the row vanishing is the
     confirmation.
 
@@ -122,7 +123,7 @@ over from the record's `.arb` files.
 | Full-width "New playlist" button above the rows | The kit's **affirmative card** — its documented use is exactly "the add action above the table it feeds" |
 | Row ⋮ menu (Rename / Delete) | Hover reveals `rename` and the `[X]` remove on the row (the servers-room idiom); keys `e` / `x` on the cursor row once ↑ ↓ picked it up |
 | Name dialog | Kit modal with the line input — the sonic save prompt's shape |
-| Delete confirm dialog | The kit **warning modal**: gold border, no [X], explicit choice |
+| Delete confirm dialog | The kit **warning modal**: gold border, no [X], explicit choice; `y` deletes, Enter or Esc keeps |
 | Generic failure toast | The note line, worded per failure (player rule) |
 | Tap a playlist | Click / Enter — the shared Library drill (the albums room's pattern) |
 
@@ -157,3 +158,6 @@ consumption.
   panel's keys (a `C` in a name cleared the queue); adding a track to a
   new playlist from inside another playlist drops the cached parent so
   Back lists the new name (clause 14).
+- **2026-12-22 — `y` deletes, no longer `x`** (clause 30): the key that
+  asked was the yes as well, so that `x` held a moment too long asked and
+  deleted in one go. `y` is what the other questions before a removal take.

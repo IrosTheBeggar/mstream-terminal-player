@@ -464,9 +464,11 @@ pub(crate) fn handle_key(
     }
     if gui.playlists.confirm.is_some() {
         match key.code {
-            // x confirms — the same key that asked; Enter stays the safe
-            // way out of a warning gate (the kit's primary is Cancel).
-            KeyCode::Char('x') => return Some(gui.act(Act::PlConfirm)),
+            // y confirms, as at every such question: never the key that
+            // asked, which goes on arriving while it is held. Enter stays
+            // the safe way out of a warning gate (the kit's primary is
+            // Cancel).
+            KeyCode::Char('y') => return Some(gui.act(Act::PlConfirm)),
             KeyCode::Esc | KeyCode::Enter => return Some(gui.act(Act::PlCancel)),
             _ => {}
         }
@@ -694,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn the_delete_gate_asks_and_x_answers() {
+    fn the_delete_gate_asks_and_y_answers() {
         // The pane arrives with its cursor on the first playlist, unlit —
         // x wants it up (the kit's list-cursor law), and ↓ lights it there.
         let _en = english();
@@ -709,14 +711,25 @@ mod tests {
         assert!(text.contains("Confirm Delete Playlist"), "got:\n{text}");
         assert!(text.contains("Morning"), "the gate names what it asks about:\n{text}");
 
-        // Enter is the safe way out of a warning gate.
-        key(&mut gui, KeyCode::Enter);
-        assert!(gui.playlists.confirm.is_none());
-        assert!(gui.pending.is_empty(), "nothing deleted on the safe answer");
+        // Enter and Esc are the safe ways out of a warning gate.
+        for keeps in [KeyCode::Enter, KeyCode::Esc] {
+            gui.playlists.confirm = Some("Morning".into());
+            key(&mut gui, keeps);
+            assert!(gui.playlists.confirm.is_none(), "{keeps:?}");
+            assert!(gui.pending.is_empty(), "nothing deleted on the safe answer, {keeps:?}");
+        }
 
-        // x again is the destructive yes.
-        key(&mut gui, KeyCode::Char('x'));
-        key(&mut gui, KeyCode::Char('x'));
+        // The key that asked never answers: held a moment too long, it
+        // deleted the playlist unasked.
+        for _ in 0..5 {
+            key(&mut gui, KeyCode::Char('x'));
+        }
+        assert_eq!(gui.playlists.confirm.as_deref(), Some("Morning"), "it asks still");
+        assert!(gui.pending.is_empty(), "nothing deleted by a held x: {:?}", gui.pending);
+        assert_eq!(tips(&gui), "y deletes it · Enter or Esc keeps it");
+
+        // y is the destructive yes.
+        key(&mut gui, KeyCode::Char('y'));
         assert!(
             gui.pending.iter().any(|e| matches!(
                 e,

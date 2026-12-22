@@ -2488,7 +2488,7 @@ gui:
     pl_list: "↑ ↓ righe · Invio apri · n nuova · e rinomina · x elimina · Tab coda · q esci"
     pl_tracks: "↑ ↓ righe · Invio riproduci · h indietro · a accoda · Tab coda · q esci"
     pl_dialog: "scrivi un nome · Invio conferma · Esc annulla"
-    pl_confirm: "x la elimina · Invio o Esc la conserva"
+    pl_confirm: "y la elimina · Invio o Esc la conserva"
     filter: "scrivi per filtrare · Invio conserva · Esc svuota · ↑ ↓ muovono ancora"
     tor_room: "↓ scegli una riga · b scegli un file · t scrivi un percorso"
     tor_ready: "Enter aggiungi il torrent · e metadati · l destinazione · x scarta · ↑ ↓ righe"

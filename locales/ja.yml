@@ -2488,7 +2488,7 @@ gui:
     pl_list: "↑ ↓ 行 · Enter 開く · n 新規 · e 名前変更 · x 削除 · Tab キュー · q 終了"
     pl_tracks: "↑ ↓ 行 · Enter 再生 · h 戻る · a キューへ · Tab キュー · q 終了"
     pl_dialog: "名前を入力 · Enter 確定 · Esc 取消"
-    pl_confirm: "x で削除 · Enter / Esc で維持"
+    pl_confirm: "y で削除 · Enter / Esc で維持"
     filter: "入力で絞り込み · Enter 維持 · Esc クリア · ↑ ↓ 移動可"
     tor_room: "↓ 行を選ぶ · b ファイルを選ぶ · t パスを入力"
     tor_ready: "Enter トレントを追加 · e メタデータ · l 保存先 · x 外す · ↑ ↓ 行"
