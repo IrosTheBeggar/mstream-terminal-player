@@ -124,13 +124,17 @@ impl App {
 
     /// Whether the session is still at the port of a peer's tunnel that was
     /// let go: nothing answers there, or another server whose tunnel was
-    /// handed the port since.
+    /// handed the port since. Where that is the parent's, the address alone
+    /// would do, and the guest token tells: it is for the peer's own tunnel.
     pub(super) fn at_a_port_let_go(&self) -> bool {
         if self.session.peer.is_none() || self.session_is_direct() {
             return false;
         }
         let anothers = |(id, _): (&str, &str)| !crate::config::same_server(id, self.session_transport());
-        self.session_on_peer_bridge() || self.tunnel_at(&self.session.server).is_some_and(anothers)
+        let ticket = self.direct_ticket(&self.session.server_id);
+        self.session_on_peer_bridge()
+            || self.tunnel_at(&self.session.server).is_some_and(anothers)
+            || ticket.is_some_and(|ticket| self.session.token.as_ref() == Some(&ticket.guest_token))
     }
 
     /// Once a tick: the move that a peer's session is due, asked of where it

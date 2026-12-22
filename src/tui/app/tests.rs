@@ -2789,9 +2789,17 @@ fn an_answer_that_seats_the_session_at_another_servers_port_does_not_keep_it_the
 
 /// The peer's tunnel closed while its parent, a Quick Connect server, had none
 /// up either: there was nowhere to move to, so nothing was sent and nothing
-/// failed, and the parent's tunnel coming up again moved nobody.
+/// failed, and the parent's tunnel coming up again moved nobody. Nor where
+/// that was handed the very port the peer's had: the guest token went on to
+/// the parent.
 #[test]
 fn a_move_that_had_nowhere_to_go_is_made_once_the_parents_tunnel_is_up() {
+    for parents in ["http://127.0.0.1:7000", "http://127.0.0.1:6000"] {
+        a_parent_comes_up_at(parents);
+    }
+}
+
+fn a_parent_comes_up_at(parents: &str) {
     const OWN: &str = "http://127.0.0.1:6000";
     let pid = crate::config::peer_identity(FARAWAY, 7);
     let up = |id: &str, local_url: &str| Event::TunnelUp { id: id.into(), local_url: local_url.into(), local_token: "lt".into() };
@@ -2810,8 +2818,8 @@ fn a_move_that_had_nowhere_to_go_is_made_once_the_parents_tunnel_is_up() {
     let effects = ticks(&mut app);
     assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::TunnelOpen { id, .. }) if id == FARAWAY)), "{effects:?}");
     assert!(moves(&effects).is_empty(), "it is being dialled");
-    app.apply_event(up(FARAWAY, "http://127.0.0.1:7000"));
-    assert_eq!(moves(&ticks(&mut app)), [("http://127.0.0.1:7000".to_string(), Some("t".to_string()))]);
+    app.apply_event(up(FARAWAY, parents));
+    assert_eq!(moves(&ticks(&mut app)), [(parents.to_string(), Some("t".to_string()))]);
     assert!(moves(&ticks(&mut app)).is_empty(), "once");
 }
 
