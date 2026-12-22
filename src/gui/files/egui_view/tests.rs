@@ -8,9 +8,10 @@ use egui::{FontId, PointerButton, Pos2, Rangef, Stroke};
 use ratatui::layout::Rect;
 
 use super::*;
-use crate::api::types::{Track, TrackMetadata};
+use crate::api::types::{JobMark, Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::browse::egui_view::{Geom, Places, Rows};
+use crate::gui::keep_doors::{PageSpot, Spot, spot_words};
 use crate::gui::middle::tests::{FRAME, files_view, frame_gui};
 use crate::gui::window::panel::Cells;
 use crate::gui::ytdl::{YtAct, yt};
@@ -98,7 +99,11 @@ struct Lines {
     back: bool,
     path: String,
     count: Option<String>,
+    /// The spot's words: the door's, or on a `peer`'s line Keep a copy's,
+    /// drawn only while `shown`.
     door: Option<SpotWords>,
+    peer: bool,
+    shown: bool,
     filter: String,
     live: bool,
     verbs: bool,
@@ -115,6 +120,8 @@ impl Lines {
             path: "music/Vela/Cassini".into(),
             count: Some("10 items".into()),
             door: Some(door()),
+            peer: false,
+            shown: true,
             filter: String::new(),
             live: false,
             verbs: true,
@@ -127,10 +134,18 @@ impl Lines {
         Lines { path: path.into(), door, ..Lines::main() }
     }
 
+    /// The same on a peer, its page's `spot` in the words it says and
+    /// whether it is drawn.
+    fn peers(path: &str, spot: Option<(SpotWords, bool)>) -> Lines {
+        let shown = spot.as_ref().is_none_or(|(_, shown)| *shown);
+        Lines { peer: true, shown, ..Lines::at(path, spot.map(|(words, _)| words)) }
+    }
+
     /// What the face draws from: these lines, over an empty folder, whose
     /// words stand on the first row's line, clear of both.
     fn view(&self) -> FilesView<'_> {
-        let head = Head { back: self.back, path: &self.path, count: self.count.clone(), door: self.door.clone() };
+        let spot = |words| if self.peer { HeadSpot::keep((words, self.shown)) } else { HeadSpot::door(words) };
+        let head = Head { back: self.back, path: &self.path, tail: self.peer, count: self.count.clone(), spot: self.door.clone().map(spot) };
         let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, switch: None, composition: &self.composition };
         FilesView { head: Some(head), controls: Some(controls), body: Body::Empty(t!("gui.files.empty")) }
     }
@@ -417,7 +432,7 @@ fn the_door_line_gives_way_count_first_then_the_crumb_then_the_word() {
     drawn(&mut gui);
     let mut rig = Rig::new();
     hosted(&mut rig, &gui);
-    let spot = room(&gui).head.and_then(|head| head.door).expect("the door works");
+    let spot = room(&gui).head.and_then(|head| head.spot).expect("the door works").words;
     let rest = rig.pass(&room(&gui), Vec::new());
     let stood = line_one(&rest);
     let at = rest.text(&spot.words).rect.center();
@@ -450,7 +465,7 @@ fn the_door_line_gives_way_count_first_then_the_crumb_then_the_word() {
         let mut rig = Rig::new();
         hosted(&mut rig, &gui);
         let view = room(&gui);
-        assert_eq!(view.head.as_ref().and_then(|head| head.door.clone()), Some(SpotWords { act: None, ..spot.clone() }), "{what}: the spot stands, dead");
+        assert_eq!(view.head.as_ref().and_then(|head| head.spot.clone()), Some(HeadSpot::door(SpotWords { act: None, ..spot.clone() })), "{what}: the spot stands, dead");
         let shot = rig.rest(&view, at);
         assert_eq!(line_one(&shot), stood, "{what}: back, the crumb, the word and the count where they stood, at rest");
         assert!(!shot.hand() && shot.out.spots.iter().all(|(_, act)| !matches!(act, Act::Yt(_))), "{what}: the word sensed by nothing");
@@ -564,6 +579,362 @@ fn the_door_spot_says_its_job_in_one_word_with_its_tone_and_its_press() {
         let pressed = rig.press(&lines.view(), at);
         assert_eq!(pressed.presses, spot.act.map(|act| (at, act)).into_iter().collect::<Vec<_>>(), "{what}: its press");
     }
+}
+
+/// The word on a peer's page, and every state its own copy may stand in, in
+/// the word's place.
+const KEEPS: [Option<JobMark>; 9] = [
+    None,
+    Some(JobMark::Waiting),
+    Some(JobMark::Copying),
+    Some(JobMark::Stopping),
+    Some(JobMark::Kept),
+    Some(JobMark::Yours),
+    Some(JobMark::Failed),
+    Some(JobMark::Stopped),
+    Some(JobMark::Refused),
+];
+
+/// A peer's page's spot as Keep a copy hands it to the face: the word, or
+/// the state `mark`, a button while `live`, drawn or keeping its room.
+fn keeps(mark: Option<JobMark>, live: bool, shown: bool) -> (SpotWords, bool) {
+    spot_words(&PageSpot { cells: 0, planned: Some(Spot { mark, live }), shown }).expect("a page with a spot")
+}
+
+/// What the crumb of a peer ends in.
+fn read_only() -> String {
+    format!(" · {}", t!("gui.srv.read_only"))
+}
+
+/// A line's texts as they stand: words, box, face and ink.
+fn stands(texts: Vec<Drawn>) -> Vec<(String, egui::Rect, FontId, Color32)> {
+    texts.into_iter().map(|text| (text.words, text.rect, text.font, text.ink)).collect()
+}
+
+/// On a peer the crumb ends in " · read-only", dim, right after its leaf: at
+/// `/` after "Files" alone, at a library's top, and in a folder. There, 24
+/// after it, stands Keep a copy's spot where the door's word would: the word
+/// in the accent, or the folder's own copy in one word, its tone as the
+/// cells': copying in the accent, kept in the ok green, a trouble behind its
+/// "! " in the gold, the rest dim, kept and yours led by the kit's check. Any
+/// of them lights under the pointer while its press opens the window, moving
+/// nothing on the line; with no press it stands at rest, sensed by nothing;
+/// and one that is not drawn leaves its room blank, everything else where it
+/// stood. None has a tooltip. In a room wide enough for all of it in any
+/// face. Guards the tail in the leaf's ink or on a line that lost it at the
+/// top, a state in the word's ink, and a line that closes up as a row is
+/// picked up.
+#[test]
+fn a_peers_line_one_says_read_only_and_keeps_a_copy_where_the_door_would_stand() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::sized(160, 30, true);
+    let (baseline, tail, end) = (rig.baseline(ONE), read_only(), 984.0);
+    let tail_w = rig.width(&tail, body(13.0));
+    let files = t!("gui.nav.files").to_string();
+    for (path, back, leaf) in [("", false, files.as_str()), ("peerlib", true, "peerlib")] {
+        let lines = Lines { back, ..Lines::peers(path, None) };
+        let shot = rig.pass(&lines.view(), Vec::new());
+        let (leaf, reads, count) = (shot.text(leaf), shot.text(&tail), shot.text("10 items"));
+        assert_eq!(leaf.ink, pal.soft, "{path:?}: the leaf");
+        assert!(near(reads.rect.min.x, leaf.rect.max.x) && reads.ink == pal.dim && reads.font == body(13.0), "{path:?}: {reads:?} after {leaf:?}");
+        assert!(near(reads.baseline, baseline) && near(count.rect.max.x, end), "{path:?}: {reads:?} {count:?}");
+        assert_eq!(shot.line(ONE).last().map(|text| text.words.clone()), Some("10 items".into()), "{path:?}: no word");
+        assert!(shot.spot(&Act::KeepWord).is_none(), "{path:?}");
+    }
+
+    let path = "peerlib/Boukmanflow";
+    let x = AFTER_BACK + rig.crumb_width(path) + tail_w + 24.0;
+    for mark in KEEPS {
+        let (words, tone, ticked) = match mark {
+            None => ("keep a copy", pal.accent, false),
+            Some(JobMark::Waiting) => ("waiting", pal.dim, false),
+            Some(JobMark::Copying) => ("copying\u{2026}", pal.accent, false),
+            Some(JobMark::Stopping) => ("stopping\u{2026}", pal.dim, false),
+            Some(JobMark::Kept) => ("kept", pal.ok, true),
+            Some(JobMark::Yours) => ("yours", pal.dim, true),
+            Some(JobMark::Failed) => ("! failed", pal.gold, false),
+            Some(JobMark::Stopped) => ("! stopped", pal.gold, false),
+            Some(JobMark::Refused) => ("! refused", pal.gold, false),
+            Some(JobMark::Cancelled) => unreachable!("it leaves the word"),
+        };
+        let live = Lines::peers(path, Some(keeps(mark, true, true)));
+        let shot = rig.rest(&live.view(), AWAY);
+        let word = shot.text(words);
+        let indent = if ticked { 16.0 } else { 0.0 };
+        assert!(near(word.rect.min.x, x + indent) && near(word.baseline, baseline), "{words}: 24 after read-only: {word:?}, {x}");
+        assert!(word.ink == tone && word.font == body(13.0) && !word.cut, "{words}: in its tone: {word:?}");
+        let tick = shot.inked_in(egui::Rect::from_x_y_ranges(x..=x + 10.0, ONE));
+        assert_eq!(tick.iter().map(|(.., ink)| *ink).collect::<Vec<_>>(), if ticked { vec![tone] } else { Vec::new() }, "{words}: its check: {tick:?}");
+        assert!(near(shot.text(&tail).rect.max.x, x - 24.0) && shot.has("10 items"), "{words}: with all of the line");
+
+        let button = shot.spot(&Act::KeepWord).expect("a button");
+        assert!(near(button.min.x, x) && near(button.width(), indent + rig.width(words, strong(13.0))), "{words}: {button:?}");
+        let at = button.center();
+        let hot = rig.rest(&live.view(), at);
+        let lit = hot.text(words);
+        assert!(lit.font == strong(13.0) && lit.ink == pal.text && !lit.cut && hot.hand(), "{words}: lit: {lit:?}");
+        let places = |shot: &Shot| shot.line(ONE).into_iter().map(|t| (t.words, t.rect.min.x)).collect::<Vec<_>>();
+        assert_eq!(places(&hot), places(&shot), "{words}: and nothing moves");
+        rig.dwell();
+        let still = rig.pass(&live.view(), Vec::new());
+        assert!(still.out.tip.is_none() && still.out.wake.is_none(), "{words}: no tooltip");
+        assert_eq!(rig.press(&live.view(), at).presses, [(at, Act::KeepWord)], "{words}: its press");
+
+        let rest = stands(shot.line(ONE));
+        let dead = rig.rest(&Lines::peers(path, Some(keeps(mark, false, true))).view(), at);
+        assert_eq!(stands(dead.line(ONE)), rest, "{words}: dead, it stands at rest under the pointer");
+        assert!(dead.spot(&Act::KeepWord).is_none() && !dead.hand(), "{words}: sensed by nothing");
+        for live in [true, false] {
+            let hidden = Lines::peers(path, Some(keeps(mark, live, false)));
+            let shot = rig.rest(&hidden.view(), at);
+            let without: Vec<_> = rest.iter().filter(|(said, ..)| said != words).cloned().collect();
+            assert_eq!((stands(shot.line(ONE)), without.len()), (without, rest.len() - 1), "{words}: not drawn, its room kept");
+            assert!(shot.inked_in(button).is_empty() && shot.spot(&Act::KeepWord).is_none() && !shot.hand(), "{words}: and nothing there");
+            assert!(rig.press(&hidden.view(), at).presses.is_empty(), "{words}: nor a press");
+        }
+    }
+
+    // Short of room, where the spot has put the count out and cut the crumb:
+    // hidden, it gives neither back.
+    let mut rig = Rig::new();
+    let deep = |shown: bool| Lines::peers("peerlib/Vela/Cassini/Live at the Kepler Observatory", Some(keeps(None, true, shown)));
+    let mut stood = stands(rig.rest(&deep(true).view(), AWAY).line(ONE));
+    assert_eq!(stood.pop().map(|(words, ..)| words), Some("keep a copy".into()));
+    assert!(stood[0].0.starts_with('\u{2026}'), "the crumb cut: {stood:?}");
+    assert_eq!(stands(rig.rest(&deep(false).view(), AWAY).line(ONE)), stood, "hidden, short of room");
+}
+
+/// Every word of either spot stands whole at rest as it does lit, and moves
+/// nothing between the two, in the system's face, in Noto Sans, and in faces
+/// whose regular sets every word wider than their semibold. Guards a word
+/// cut by an ellipsis until the pointer came, with the line empty beside it.
+#[test]
+fn a_spots_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
+    let _en = in_locale("en");
+    for (face, fonts) in faces().into_iter().chain([("a wider regular", Some(wider_at_rest()))]) {
+        let mut rig = Rig::sized(160, 30, true);
+        if let Some(fonts) = fonts {
+            rig.set_in(fonts);
+        }
+        let spots = KEEPS.map(|mark| Lines::peers("music/Vela", Some(keeps(mark, true, true))));
+        for lines in spots.iter().chain([&Lines::at("music/Vela", Some(door()))]) {
+            let words = &lines.door.as_ref().expect("a spot").words;
+            let act = lines.door.as_ref().and_then(|spot| spot.act.clone()).expect("a button");
+            let rest = rig.rest(&lines.view(), AWAY);
+            let lit = rig.rest(&lines.view(), rest.text(words).rect.center());
+            for (shot, font) in [(&rest, body(13.0)), (&lit, strong(13.0))] {
+                let word = shot.text(words);
+                assert!(!word.cut && word.font == font, "{face}: {word:?}");
+                let button = shot.spot(&act).expect("a button");
+                assert!(word.rect.max.x <= button.max.x + 0.01, "{face}: {word:?} in {button:?}");
+            }
+            let places = |shot: &Shot| shot.line(ONE).into_iter().map(|t| (t.words, t.rect.min.x)).collect::<Vec<_>>();
+            assert_eq!(places(&rest), places(&lit), "{face}: {words}");
+        }
+    }
+}
+
+/// A press is the spot's it was aimed at: one on Add from YouTube's word,
+/// heard by the pass that drew a peer's in its place, opens nothing, and one
+/// on Keep a copy's opens no YouTube window. A session may move between the
+/// two. Guards the two under one name.
+#[test]
+fn a_press_aimed_at_one_spot_is_never_the_other_ones() {
+    let _en = in_locale("en");
+    let own = Lines::at("music/Vela", Some(door()));
+    let peers = Lines { back: true, ..Lines::peers("music/Vela", Some(keeps(None, true, true))) };
+    let mut rig = Rig::sized(160, 30, true);
+    // Where the two words lie over one another, so that a press stands on
+    // both.
+    let words = [door().words, t!("gui.discover.keep.keep_word").to_string()];
+    let boxes = [(&own, &words[0]), (&peers, &words[1])].map(|(lines, words)| rig.pass(&lines.view(), Vec::new()).text(words).rect);
+    let both = boxes[0].intersect(boxes[1]);
+    assert!(both.is_positive(), "{boxes:?}");
+    for (from, to) in [(&own, &peers), (&peers, &own)] {
+        let _ = rig.rest(&from.view(), both.center());
+        let press = vec![button(both.center(), true), button(both.center(), false)];
+        assert!(rig.pass(&to.view(), press).presses.is_empty(), "nobody's");
+    }
+}
+
+/// While a peer's folder lists there is no count, and read-only stands all
+/// the same wherever it fits before the room's end. So where all of the line
+/// fits with the count too, nothing of it moves as the listing lands: the
+/// count comes in at the right. Where the count then puts read-only out, the
+/// spot moves by no more than that. The room a column narrower at a time.
+/// Guards read-only gone with the count, which drew the word to the left at
+/// every drill and let it out again as the folder landed.
+#[test]
+fn as_a_peers_folder_lands_its_count_comes_in_and_nothing_else_moves() {
+    let _en = in_locale("en");
+    let mut rig = Rig::sized(160, 30, true);
+    let tail = read_only();
+    let tail_w = rig.width(&tail, body(13.0));
+    let landed = Lines { count: Some("2 items".into()), ..Lines::peers("music/Vela", Some(keeps(None, true, true))) };
+    let listing = Lines { count: None, ..landed.clone() };
+    let word = t!("gui.discover.keep.keep_word").to_string();
+    let (mut still, mut moved) = (0, 0);
+    for width in (30..=90).rev() {
+        rig.part.width = width;
+        let before = rig.pass(&listing.view(), Vec::new());
+        let after = rig.pass(&landed.view(), Vec::new());
+        if after.has(&tail) {
+            still += 1;
+            let mut line = stands(after.line(ONE));
+            assert_eq!(line.pop().map(|(words, ..)| words), Some("2 items".into()));
+            assert_eq!(stands(before.line(ONE)), line, "{width} columns: the count alone comes in");
+        } else if before.has(&word) && after.has(&word) {
+            moved += usize::from(before.has(&tail));
+            let (from, to) = (before.text(&word).rect.min.x, after.text(&word).rect.min.x);
+            assert!(from - to >= -0.01 && from - to <= tail_w + 0.01, "{width} columns: from {from} to {to}");
+            assert!(before.has(&tail) || near(from, to), "{width} columns: without read-only it stands still: from {from} to {to}");
+        }
+    }
+    assert!(still > 0 && moved > 0, "{still} widths with all of it, {moved} the count puts read-only out of");
+}
+
+/// In every language, in the system's face and in Noto Sans, at every scale
+/// and in windows dragged to an odd size, a peer's line one gives way in
+/// points, piece by piece, as its widths say: all of it while it fits, the
+/// spot 24 after the crumb and 8 before the count; then without read-only;
+/// then without the count, the spot 8 in from the room's right at the latest;
+/// then with the crumb cut from its left, to 96 points; then the plain line,
+/// without the spot: all of it, the count 16 after; without read-only; and at
+/// last its crumb cut. With no count, or no spot, the pieces it has go in the
+/// same order. Once read-only is gone the line stands, piece for piece, as your
+/// own server's would with that spot. No piece lies over another, and every
+/// line's letters keep inside it. The room is the narrowest that holds each
+/// step, and a column less. No window is so narrow that the spot goes: the
+/// part of the frame alone is taken to that. Guards a piece out of turn, a
+/// spot that lost its word's room to a hair, and the cells' whole folders cut
+/// where the window cuts letters.
+#[test]
+fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_spot() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Way {
+        Whole,
+        NoTail,
+        NoCount,
+        Cut,
+        Plain,
+        PlainNoTail,
+        PlainCut,
+    }
+    let (files, tail) = (t!("gui.nav.files").to_string(), read_only());
+    let items = crate::gui::discover::plural("gui.files.items", 1234);
+    let deep = "peerlib/Vela/Cassini/Live at the Kepler Observatory";
+    let every: Vec<Option<(SpotWords, bool)>> = std::iter::once(None).chain(KEEPS.map(|mark| Some(keeps(mark, true, true)))).collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for (face, fonts) in faces() {
+        for (k, (window, cells, part)) in windows().into_iter().enumerate() {
+            let mut rig = Rig::new();
+            if let Some(fonts) = &fonts {
+                rig.set_in(fonts.clone());
+            }
+            (rig.cells, rig.part) = (cells, part);
+            // Everything at the opening size; the word and the widest path in
+            // the other windows.
+            let (paths, spots) = if k == 0 { (vec!["", "peerlib", "peerlib/Boukmanflow", deep], &every[..]) } else { (vec![deep], &every[1..2]) };
+            let (tail_w, count_w) = (rig.width(&tail, body(13.0)), rig.count_width(&items));
+            for (path, spot) in paths.iter().flat_map(|path| spots.iter().map(move |spot| (*path, spot))) {
+                let back = !path.is_empty();
+                let at = geom(cells, part, 0);
+                let x0 = at.left + if back { 24.0 } else { 0.0 };
+                let crumb = if back { rig.crumb_width(path) } else { rig.width(&files, body(13.0)) };
+                let indent = spot.as_ref().map_or(0.0, |(spot, _)| if spot.ticked { 16.0 } else { 0.0 });
+                let spot_w = spot.as_ref().map(|(spot, _)| indent + rig.width(&spot.words, strong(13.0)));
+                for count in [Some(count_w), None] {
+                    let lines = Lines { back, count: count.map(|_| items.clone()), ..Lines::peers(path, spot.clone()) };
+                    // The steps, each with the least room from the crumb's
+                    // start that holds it.
+                    let mut steps: Vec<(Way, f32)> = Vec::new();
+                    if let Some(spot) = spot_w {
+                        steps.push((Way::Whole, crumb + tail_w + 24.0 + spot + count.map_or(0.0, |count| 8.0 + count)));
+                        steps.extend(count.map(|count| (Way::NoTail, crumb + 24.0 + spot + 8.0 + count)));
+                        steps.extend([(Way::NoCount, crumb + 24.0 + spot), (Way::Cut, crumb.min(96.0) + 24.0 + spot)]);
+                    }
+                    let after = count.map_or(0.0, |count| 16.0 + count);
+                    steps.extend([(Way::Plain, crumb + tail_w + after), (Way::PlainNoTail, crumb + after), (Way::PlainCut, 0.0)]);
+                    let room = |width: u16| cells.rect(Rect { width, ..part }).max.x - 8.0 - x0;
+                    let most = cells.grid.width - part.x;
+                    let mut widths = vec![part.width];
+                    for (_, least) in &steps {
+                        let holds = (14..=most).find(|width| room(*width) >= *least).unwrap_or(most);
+                        widths.extend([holds, holds - 1]);
+                    }
+                    for width in widths {
+                        rig.part.width = width;
+                        let room = room(width);
+                        if steps.iter().any(|(_, least)| (room - least).abs() < 0.01) {
+                            continue;
+                        }
+                        let way = steps.iter().find(|(_, least)| *least <= room).expect("the last holds in any").0;
+                        // Narrower than an ellipsis nothing is left to cut.
+                        if way == Way::PlainCut && room - after < 16.0 {
+                            continue;
+                        }
+                        seen.insert(way);
+                        let what = format!("{locale}, {face}, {window}, {width} columns, {path:?}, {:?}, count {}: {way:?}", spot.as_ref().map(|(s, _)| &s.words), count.is_some());
+                        let shot = rig.pass(&lines.view(), Vec::new());
+                        let line = shot.line(at.line_one);
+                        let find = |words: &str| line.iter().find(|text| text.words == words);
+                        for pair in line.windows(2) {
+                            assert!(pair[1].rect.min.x >= pair[0].rect.max.x - 0.01, "{what}: {:?} over {:?}", pair[1].words, pair[0].words);
+                        }
+                        let bands = [at.line_one, at.line_two, Rangef::new(at.rows.min.y, at.rows.min.y + 20.0)];
+                        feet_inside(&shot, cells.ppp, &bands, &what);
+
+                        let reads = matches!(way, Way::Whole | Way::Plain);
+                        let counts = count.is_some() && !matches!(way, Way::NoCount | Way::Cut);
+                        let says = spot.as_ref().filter(|_| way <= Way::Cut).map(|(spot, _)| spot.words.as_str());
+                        assert_eq!((find(&tail).is_some(), find(&items).is_some()), (reads, counts), "{what}: read-only, and the count: {line:?}");
+                        if let Some(reads) = find(&tail) {
+                            assert!(near(reads.rect.min.x, x0 + crumb), "{what}: read-only right after the crumb: {reads:?}");
+                        }
+                        if let Some(count) = find(&items) {
+                            assert!(near(count.rect.max.x, x0 + room), "{what}: the count 8 in: {count:?}");
+                        }
+                        let drawn = spot.as_ref().and_then(|(spot, _)| find(&spot.words));
+                        assert_eq!(drawn.map(|text| text.words.as_str()), says, "{what}: the spot");
+                        let spot_x = match way {
+                            Way::Whole => x0 + crumb + tail_w + 24.0,
+                            Way::NoTail | Way::NoCount => x0 + crumb + 24.0,
+                            _ => x0 + room - spot_w.unwrap_or(0.0),
+                        };
+                        if let Some(word) = drawn {
+                            assert!(near(word.rect.min.x, spot_x + indent) && !word.cut, "{what}: the spot at {spot_x}: {word:?}");
+                        }
+                        let others: Vec<&Drawn> = line.iter().filter(|text| Some(text.words.as_str()) != says && text.words != tail && text.words != items).collect();
+                        let shown: String = others.iter().map(|text| text.words.as_str()).collect();
+                        let ends = others.last().map_or(x0, |text| text.rect.max.x);
+                        match way {
+                            // As much of the path's end as its room holds.
+                            Way::Cut => {
+                                let end = shown.strip_prefix('\u{2026}').unwrap_or_else(|| panic!("{what}: {shown:?}"));
+                                assert!(path.ends_with(end) && ends <= spot_x - 24.0 + 0.01, "{what}: {shown:?} to {ends}");
+                                assert!(end == path || ends > spot_x - 24.0 - 16.0, "{what}: no more than it had to: {shown:?} to {ends}");
+                            }
+                            // "Files" alone is cut by the face, whose cut
+                            // words end on a whole point.
+                            Way::PlainCut => {
+                                assert!(ends <= x0 + room - after + 1.0, "{what}: {shown:?} to {ends}, the count 16 after {}", x0 + room - after);
+                            }
+                            _ => assert!(shown == format!("{files}{path}") && near(ends, x0 + crumb), "{what}: whole: {shown:?} to {ends}"),
+                        }
+
+                        if !reads {
+                            let own = rig.pass(&Lines { peer: false, ..lines.clone() }.view(), Vec::new());
+                            let inked = |shot: &Shot| shot.inked_in(egui::Rect::from_x_y_ranges(at.left..=at.right, at.line_one));
+                            assert_eq!((stands(own.line(at.line_one)), inked(&own)), (stands(line), inked(&shot)), "{what}: as your own server's");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(seen.len(), 7, "{locale}: every step stood somewhere: {seen:?}");
 }
 
 /// The filter at rest is a field 120 points wide and 24 tall at the room's

@@ -401,10 +401,11 @@ pub(crate) fn job_ink(mark: JobMark, pal: &Pal) -> Color32 {
     }
 }
 
-/// How wide `name`, a row's or a way back's, stands at the most, lit or at
-/// rest: in the semibold, or in the regular where that is the wider (a script
-/// the two faces find in different fonts, or a figure: Segoe UI's "1").
-fn name_width(ui: &Ui, name: &str) -> f32 {
+/// How wide `name`, a row's, a way back's or a page's spot's, stands at the
+/// most, lit or at rest: in the semibold, or in the regular where that is the
+/// wider (a script the two faces find in different fonts, or a figure: Segoe
+/// UI's "1").
+pub(crate) fn name_width(ui: &Ui, name: &str) -> f32 {
     studio::width_of(ui, name, strong(WORDS)).max(studio::width_of(ui, name, body(WORDS)))
 }
 

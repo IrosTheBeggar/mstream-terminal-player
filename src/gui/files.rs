@@ -161,11 +161,17 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
     use super::browse::egui_view::{Body, Places, Rows};
-    use egui_view::{FilesView, Head};
+    use egui_view::{FilesView, Head, HeadSpot};
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
     }
-    let head = Head { back: has_back(gui), path: &gui.app.path, count: count(gui), door: ytdl_here::door_spot(gui) };
+    let head = Head {
+        back: has_back(gui),
+        path: &gui.app.path,
+        tail: gui.app.session.peer.is_some(),
+        count: count(gui),
+        spot: ytdl_here::door_spot(gui).map(HeadSpot::door),
+    };
     let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), None);
     let files = &gui.app.files;
     let body = match slot.window {
