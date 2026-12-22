@@ -165,15 +165,15 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 /// are read from is the App's, which this only reads.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
-    use super::browse::egui_view::{Body, Places, Rows};
-    use egui_view::{FilesView, Head, HeadSpot};
+    use super::browse::egui_view::{Body, HeadSpot, Places, Rows};
+    use egui_view::{FilesView, Head};
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
     }
     // The door is on one's own server alone, and the copies on a peer: a page
     // has one spot at the most.
     let spot = match &slot.spot {
-        Some(page) => keep_doors::spot_words(page).map(HeadSpot::keep),
+        Some(page) => keep_doors::spot_words(page).map(|spot| HeadSpot::keep(egui_view::KEEP, spot)),
         None => ytdl_here::door_spot(gui).map(HeadSpot::door),
     };
     let head = Head {

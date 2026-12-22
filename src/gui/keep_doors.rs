@@ -3123,8 +3123,8 @@ pub(crate) mod tests {
     #[cfg(feature = "window")]
     #[test]
     fn a_peers_files_drawn_by_egui_ask_and_keep_what_the_cells_do() {
-        use crate::gui::browse::egui_view::Body;
-        use crate::gui::files::egui_view::HeadSpot;
+        use crate::gui::browse::egui_view::{Body, HeadSpot};
+        use crate::gui::files::egui_view::KEEP;
         use crate::gui::middle::tests::{FRAME, files_view};
         let _guard = english();
         let mut pair = [None, Some(FRAME)].map(|faces| {
@@ -3184,7 +3184,8 @@ pub(crate) mod tests {
                 assert_eq!(view.head.is_some(), gui.app.connected, "{what}");
                 let Some(head) = view.head else { continue };
                 assert!(head.tail, "{what}: read-only");
-                assert_eq!(head.spot, egui.spot.as_ref().and_then(super::spot_words).map(HeadSpot::keep), "{what}: the slot's own");
+                let own = egui.spot.as_ref().and_then(super::spot_words).map(|spot| HeadSpot::keep(KEEP, spot));
+                assert_eq!(head.spot, own, "{what}: the slot's own");
                 spots.extend(head.spot.map(|spot| spot.words.words));
                 if let Body::Rows(rows) = view.body {
                     assert_eq!(rows.marks.len(), rows.visible.min(rows.entries.len()), "{what}: a mark for each row on view");

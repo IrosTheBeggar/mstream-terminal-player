@@ -14,8 +14,9 @@ use crate::gui::browse::egui_view::{Geom, Places, Rows};
 use crate::gui::keep_doors::{PageSpot, Spot, spot_words};
 use crate::gui::middle::tests::{FRAME, files_view, frame_gui};
 use crate::gui::window::panel::Cells;
+use crate::gui::window::studio::strong;
 use crate::gui::ytdl::{YtAct, yt};
-use crate::gui::ytdl_here::HereAct;
+use crate::gui::ytdl_here::{HereAct, SpotTone, SpotWords};
 use crate::gui::{Gui, List, RowVerb, servers};
 use crate::setup::tests::in_locale;
 use crate::tui::app::{Entry, Tab};
@@ -144,7 +145,7 @@ impl Lines {
     /// What the face draws from: these lines, over an empty folder, whose
     /// words stand on the first row's line, clear of both.
     fn view(&self) -> FilesView<'_> {
-        let spot = |words| if self.peer { HeadSpot::keep((words, self.shown)) } else { HeadSpot::door(words) };
+        let spot = |words| if self.peer { HeadSpot::keep(KEEP, (words, self.shown)) } else { HeadSpot::door(words) };
         let head = Head { back: self.back, path: &self.path, tail: self.peer, count: self.count.clone(), spot: self.door.clone().map(spot) };
         let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, switch: None, composition: &self.composition };
         FilesView { head: Some(head), controls: Some(controls), body: Body::Empty(t!("gui.files.empty")) }

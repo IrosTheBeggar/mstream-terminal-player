@@ -4,9 +4,10 @@
 //!
 //! What every browse room draws alike is in a module of their own
 //! (src/gui/browse/egui_view.rs): the room's geometry, line two, the rows on
-//! view, and what a room says with none. What is here is Files' own, its
-//! line one (Main's ROOM HEAD pattern, the RoomHead, Floor and Wide boards)
-//! and what the room draws from.
+//! view, and what a room says with none; and the page's spot, which an
+//! album's page and a wall on a peer have too. What is here is Files' own,
+//! its line one (Main's ROOM HEAD pattern, the RoomHead, Floor and Wide
+//! boards) and what the room draws from.
 //!
 //! Line one is back, the crumb, the page's spot and the count: on your own
 //! server the spot is Add from YouTube's door word; on a peer it is Keep a
@@ -22,29 +23,24 @@ use rust_i18n::t;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::gui::Act;
-use crate::gui::browse::egui_view::{BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, IN, Pen, WORDS, geom, name_width};
+use crate::gui::browse::egui_view::{
+    BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, HeadSpot, IN, Pen, SPOT_GAP, SPOT_ROOM, WORDS, draw_spot, geom, spot_width,
+};
 use crate::gui::discover;
-use crate::gui::window::studio::{self, Icon, Pal, body, mono, strong};
-use crate::gui::ytdl_here::{SpotTone, SpotWords};
+use crate::gui::window::studio::{self, Icon, Pal, body, mono};
+
+/// Its page's name for Keep a copy's word ([`HeadSpot::keep`]).
+pub(crate) const KEEP: &str = "library-files-keep";
 
 /// The crumb's step: its box, and the room either side of it
 /// (Main.dc.html:70-71).
 const STEP_W: f32 = 7.0;
 const STEP_GAP: f32 = 5.0;
-/// The spot after the crumb, or after its read-only (the cells' 3 cells);
-/// the least room the crumb is cut to while the spot can still stand (their
-/// 12); the room the spot keeps before the count (Q-S2-7: the cells keep 2
-/// cells, and Main's count would go); and the room the plain line's crumb
-/// keeps before it (their 2).
-const SPOT_GAP: f32 = 24.0;
+/// The least room the crumb is cut to while the spot can still stand (the
+/// cells' 12 cells), and the room the plain line's crumb keeps before the
+/// count (their 2).
 const CRUMB_FLOOR: f32 = 96.0;
-const SPOT_ROOM: f32 = 8.0;
 const COUNT_ROOM: f32 = 16.0;
-/// The check before a spot's word, `added`'s and a copy's that is kept or
-/// yours: the kit's 10-point box and the room after it, a verb's mark's
-/// (D-S2-23).
-const TICK: f32 = 10.0;
-const TICK_GAP: f32 = 6.0;
 
 /// What the room's face draws from: the model's own, none of it copied but
 /// its words.
@@ -68,34 +64,9 @@ pub(crate) struct Head<'a> {
     /// `n items`, or `n of m` while a filter narrows them; none while a
     /// folder lists (`files::count`).
     pub count: Option<String>,
+    /// Add from YouTube's door on your own server, Keep a copy's word or how
+    /// the folder's copy stands on a peer.
     pub spot: Option<HeadSpot>,
-}
-
-/// What stands after the crumb: Add from YouTube's door on your own server,
-/// Keep a copy's word or the folder's copy on a peer.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HeadSpot {
-    /// What it says wherever it stands, its act only where a press works.
-    pub words: SpotWords,
-    /// Whether it is drawn. One that is not keeps its room, and nothing on
-    /// the line moves as it comes and goes; it takes no press.
-    pub shown: bool,
-    /// Its control's name: a press aimed at one spot is never the other's.
-    pub id: &'static str,
-}
-
-impl HeadSpot {
-    /// Add from YouTube's door (`ytdl_here::door_spot`), drawn wherever it
-    /// stands.
-    pub(crate) fn door(words: SpotWords) -> HeadSpot {
-        HeadSpot { words, shown: true, id: "library-files-door" }
-    }
-
-    /// Keep a copy's word, or the state of the folder's own copy, and whether
-    /// it is drawn (`keep_doors::spot_words`).
-    pub(crate) fn keep((words, shown): (SpotWords, bool)) -> HeadSpot {
-        HeadSpot { words, shown, id: "library-files-keep" }
-    }
 }
 
 /// The room on `ui`, a child over its part of the window, clipped to it, on
@@ -193,14 +164,6 @@ fn width(ui: &Ui, pieces: &[Piece]) -> f32 {
     pieces.iter().map(wide).sum()
 }
 
-/// How wide a spot stands: its check, and its words as wide as they get, lit
-/// or at rest ([`name_width`]), so the pointer on it moves nothing on the
-/// line and cuts no word.
-fn spot_width(ui: &Ui, spot: &SpotWords) -> f32 {
-    let tick = if spot.ticked { TICK + TICK_GAP } else { 0.0 };
-    tick + name_width(ui, &spot.words)
-}
-
 /// Line one: back where Files has somewhere to go, the crumb after it
 /// (at the room's left without it), a peer's " · read-only" right after
 /// that, dim, the spot 24 after both where the page has one, the count at
@@ -234,7 +197,7 @@ fn head(pen: &mut Pen, head: &Head) {
     if let Some((tail, wide)) = tail.zip(tail_w).filter(|_| reads) {
         studio::text(ui, pos2(end, pen.one()), &tail, body(WORDS), pal.dim, wide + 0.5, Align2::LEFT_CENTER);
     }
-    if let Some((x, spot)) = spot.zip(head.spot.as_ref().filter(|spot| spot.shown)) {
+    if let Some((x, spot)) = spot.zip(head.spot.as_ref()) {
         draw_spot(pen, spot, x);
     }
     if let Some(runs) = count.filter(|_| counts) {
@@ -323,39 +286,6 @@ fn draw_crumb(pen: &Pen, path: &str, x: f32, room: f32) -> f32 {
         }
     }
     x
-}
-
-/// The page's spot at `x` on line one, in its tone. On your own server it
-/// is Add from YouTube's word, or the job it started there in a word; on a
-/// peer Keep a copy's, or how the folder's own copy stands. `added`, and a
-/// copy kept or yours, are led by the kit's check. A spot that does
-/// something (the door's own word, `! failed`, and any of Keep a copy's
-/// while its window opens) lights under the pointer in the text colour and
-/// the semibold, with the hand, and a press does it. One that only says
-/// (`adding`, `added`), and any spot under a modal, a popup or the quit's
-/// gate (Q-S2-6, Q-S7-3), stands at rest, sensed by nothing. No tooltip:
-/// the word says it.
-fn draw_spot(pen: &mut Pen, spot: &HeadSpot, x: f32) {
-    let HeadSpot { words: spot, id, .. } = spot;
-    let (ui, pal) = (pen.ui, pen.cx.pal);
-    let w = spot_width(ui, spot);
-    let rect = egui::Rect::from_x_y_ranges(x..=x + w, pen.at.line_one);
-    let response = spot.act.clone().and_then(|act| pen.control(rect, Id::new(id), act));
-    let hot = pen.cx.gate.hot(response.as_ref());
-    let tone = match spot.tone {
-        SpotTone::Accent => pal.accent,
-        SpotTone::Ok => pal.ok,
-        SpotTone::Gold => pal.gold,
-        SpotTone::Dim => pal.dim,
-    };
-    let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (tone, body(WORDS)) };
-    let mid = pen.one();
-    let mut from = x;
-    if spot.ticked {
-        studio::check(ui, pos2(from + TICK / 2.0, studio::led_mid(ui, mid, &body(WORDS), false)), ink);
-        from += TICK + TICK_GAP;
-    }
-    studio::text(ui, pos2(from, mid), &spot.words, font, ink, x + w - from + 1.0, Align2::LEFT_CENTER);
 }
 
 #[cfg(test)]

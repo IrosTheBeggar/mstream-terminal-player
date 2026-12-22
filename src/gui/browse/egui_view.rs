@@ -30,8 +30,9 @@
 //!
 //! Line one is each room's own. What more than one of them has on it is here:
 //! the way back by name, how a line with an album on it gives way ([`fit`])
-//! and is drawn ([`album_line`]), and the mood Filters' opener. And so are the
-//! strips that stand on the lines a room keeps: the moods' and the letters'.
+//! and is drawn ([`album_line`]), the page's spot ([`HeadSpot`]), and the mood
+//! Filters' opener. And so are the strips that stand on the lines a room keeps:
+//! the moods' and the letters'.
 //!
 //! A room draws with the one [`Pen`]. Its own pieces are free functions over
 //! it, never methods of a second `impl Pen`: two of one name, in two rooms'
@@ -56,6 +57,7 @@ use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
     self, CopyShape, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
 };
+use crate::gui::ytdl_here::{SpotTone, SpotWords};
 use crate::gui::{Act, List, RowVerb, bar, keep, keep_doors, library, servers};
 use crate::kit::STRIP_BUCKETS;
 use crate::tui::app::{Entry, Tab};
@@ -155,6 +157,16 @@ const STEP_W: f32 = 7.0;
 const STEP_BEFORE: f32 = 8.0;
 const STEP_AFTER: f32 = 6.0;
 pub(crate) const STEP: f32 = STEP_BEFORE + STEP_W + STEP_AFTER;
+/// The page's spot after what names the page, or after its read-only (the
+/// cells' 3 cells), and the room it keeps before the count (Q-S2-7: the cells
+/// keep 2 cells, and Main's count would go).
+pub(crate) const SPOT_GAP: f32 = 24.0;
+pub(crate) const SPOT_ROOM: f32 = 8.0;
+/// The check before a spot's word, `added`'s and a copy's that is kept or
+/// yours: the kit's 10-point box and the room after it, a verb's mark's
+/// (D-S2-23).
+const TICK: f32 = 10.0;
+const TICK_GAP: f32 = 6.0;
 /// The mood strip's clear, and the room between the run and it
 /// (Lists.dc.html:206-214).
 const CLEAR: f32 = 20.0;
@@ -1145,7 +1157,8 @@ impl Pen<'_> {
     }
 }
 
-// ── What some of the rooms share: the way back by name, and the strips ─────
+// ── What some of the rooms share: the way back by name, the page's spot, and
+// the strips ─────────────────────────────────────────────────────────────────
 //
 // A room hands each of these a name of its own for its controls (`room`, or
 // an id made from it). A press is a control's by the box the last pass laid
@@ -1419,6 +1432,79 @@ fn mood_strip(pen: &mut Pen, room: &str, line: Rangef, run: &[(String, StripPart
     let slot = egui::Rect::from_x_y_ranges(rect.max.x + CLEAR_GAP..=rect.max.x + CLEAR_GAP + CLEAR, line);
     let response = pen.control(slot, Id::new(room).with("clear"), Act::Mood(MoodAct::Drop));
     studio::icon_look(ui, slot, Icon::Close, pal.dim, pen.cx.gate.hot(response.as_ref()), pal);
+}
+
+/// What stands after the name of the page on its line one: Add from YouTube's
+/// door in Files on your own server, Keep a copy's word or the page's own copy
+/// on a peer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HeadSpot {
+    /// What it says wherever it stands, its act only where a press works.
+    pub words: SpotWords,
+    /// Whether it is drawn. One that is not keeps its room, and nothing on
+    /// the line moves as it comes and goes; it takes no press.
+    pub shown: bool,
+    /// Its control's name, a page's own: a press aimed at one page's spot is
+    /// never another's, nor the door's.
+    pub id: &'static str,
+}
+
+impl HeadSpot {
+    /// Add from YouTube's door (`ytdl_here::door_spot`), drawn wherever it
+    /// stands.
+    pub(crate) fn door(words: SpotWords) -> HeadSpot {
+        HeadSpot { words, shown: true, id: "library-files-door" }
+    }
+
+    /// Keep a copy's word, or the state of the page's own copy, and whether it
+    /// is drawn (`keep_doors::spot_words`), under the page's name for it.
+    pub(crate) fn keep(id: &'static str, (words, shown): (SpotWords, bool)) -> HeadSpot {
+        HeadSpot { words, shown, id }
+    }
+}
+
+/// How wide a spot stands: its check, and its words as wide as they get, lit
+/// or at rest ([`name_width`]), so the pointer on it moves nothing on the
+/// line and cuts no word.
+pub(crate) fn spot_width(ui: &Ui, spot: &SpotWords) -> f32 {
+    let tick = if spot.ticked { TICK + TICK_GAP } else { 0.0 };
+    tick + name_width(ui, &spot.words)
+}
+
+/// The page's spot at `x` on line one, in its tone; nothing where it is not
+/// drawn. In Files on your own server it is Add from YouTube's word, or the
+/// job it started there in a word; on a peer it is Keep a copy's, or how the
+/// page's own copy stands. `added`, and a copy kept or yours, are led by the
+/// kit's check. A spot that does something (the door's own word, `! failed`,
+/// and any of Keep a copy's while its window opens) lights under the pointer
+/// in the text colour and the semibold, with the hand, and a press does it.
+/// One that only says (`adding`, `added`), and any spot under a modal, a popup
+/// or the quit's gate (Q-S2-6, Q-S7-3), stands at rest, sensed by nothing. No
+/// tooltip: the word says it.
+pub(crate) fn draw_spot(pen: &mut Pen, spot: &HeadSpot, x: f32) {
+    if !spot.shown {
+        return;
+    }
+    let HeadSpot { words: spot, id, .. } = spot;
+    let (ui, pal) = (pen.ui, pen.cx.pal);
+    let w = spot_width(ui, spot);
+    let rect = egui::Rect::from_x_y_ranges(x..=x + w, pen.at.line_one);
+    let response = spot.act.clone().and_then(|act| pen.control(rect, Id::new(id), act));
+    let hot = pen.cx.gate.hot(response.as_ref());
+    let tone = match spot.tone {
+        SpotTone::Accent => pal.accent,
+        SpotTone::Ok => pal.ok,
+        SpotTone::Gold => pal.gold,
+        SpotTone::Dim => pal.dim,
+    };
+    let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (tone, body(WORDS)) };
+    let mid = pen.one();
+    let mut from = x;
+    if spot.ticked {
+        studio::check(ui, pos2(from + TICK / 2.0, studio::led_mid(ui, mid, &body(WORDS), false)), ink);
+        from += TICK + TICK_GAP;
+    }
+    studio::text(ui, pos2(from, mid), &spot.words, font, ink, x + w - from + 1.0, Align2::LEFT_CENTER);
 }
 
 /// What a room's letters stand for: those something on its list starts
