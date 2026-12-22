@@ -1187,6 +1187,20 @@ impl Wizard {
             && self.last_poll.elapsed() >= every
     }
 
+    /// The libraries the login is made for: the rows' and the server's, each
+    /// once. A library without a row (taken off the list here, or the second
+    /// of one folder) is on the server all the same, and an admin made
+    /// without it would not see it.
+    fn vpaths(&self) -> Vec<String> {
+        let mut vpaths: Vec<String> = self.folders.iter().map(|f| f.name.clone()).collect();
+        for (name, _) in &self.on_server {
+            if !vpaths.contains(name) {
+                vpaths.push(name.clone());
+            }
+        }
+        vpaths
+    }
+
     /// Hand the queued op to the worker. Ops are single-flight: while one is
     /// in flight the UI shows its busy note and further queues are ignored
     /// (completion listings replace instead — typing outruns the network).
@@ -1219,7 +1233,7 @@ impl Wizard {
             Op::CreateAdmin => Job::Admin {
                 username: self.username.value().to_string(),
                 password: self.password.value().to_string(),
-                vpaths: self.folders.iter().map(|f| f.name.clone()).collect(),
+                vpaths: self.vpaths(),
             },
             Op::CommitExtras => Job::Extras(
                 [(0usize, "updates"), (1, "discovery"), (2, "federation"), (3, "server audio")]
@@ -3696,6 +3710,29 @@ pub(crate) mod tests {
         assert_eq!(rows(&wizard), [("media", "/srv/music", true)]);
         wizard.act(Act::ContinueFolders);
         assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()]);
+    }
+
+    /// The login is made for every library of the server, each once: the one
+    /// whose row was taken off the list and the second one of a folder have
+    /// no row, and the new admin could not see them.
+    #[test]
+    fn the_login_is_made_for_the_servers_libraries_that_have_no_row_too() {
+        let (mut wizard, tx, rx) = asking();
+        let server = [pair("media", "/srv/music"), pair("tunes", "/srv/music"), pair("talk", "/srv/talk")];
+        wizard.apply(Done::Ping(Ok(server.to_vec())));
+        wizard.act(Act::RemoveAt(1));
+        assert_eq!(rows(&wizard), [("media", "/srv/music", true)]);
+        (wizard.username, wizard.password, wizard.confirm) = ("anna".into(), "hunter2".into(), "hunter2".into());
+        wizard.act(Act::CreateAdmin);
+        wizard.dispatch_queued(&tx);
+        let logins: Vec<Vec<String>> = rx
+            .try_iter()
+            .filter_map(|(_, job)| match job {
+                Job::Admin { vpaths, .. } => Some(vpaths),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(logins, [["media", "tunes", "talk"]]);
     }
 
     /// A folder added before the answer that turns out to be one the server
