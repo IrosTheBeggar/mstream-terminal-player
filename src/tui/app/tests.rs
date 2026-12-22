@@ -2551,6 +2551,54 @@ fn a_server_answering_after_the_session_went_on_seats_nothing() {
     }
 }
 
+/// A server left while its tunnel was still being dialled: the tunnel came up
+/// all the same, and the server picked since was connected through it, its
+/// own token handed to the one left. A dial that failed ended the wait for
+/// the server picked, in words about the last.
+#[test]
+fn a_tunnel_dialled_for_a_server_left_connects_nothing() {
+    let bridge = "http://127.0.0.1:4242";
+    let session = || Session {
+        server_id: FARAWAY.into(),
+        token: Some("t".into()),
+        tunnel_code: Some("mstr1:far".into()),
+        ..Default::default()
+    };
+    let dialling = || {
+        let mut app = connected_app();
+        app.servers.push(faraway());
+        let effects = app.adopt_server(session(), None);
+        assert!(matches!(effects.as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]), "{effects:?}");
+        app
+    };
+    let up = || Event::TunnelUp { id: FARAWAY.into(), local_url: bridge.into(), local_token: "lt".into() };
+
+    let mut app = dialling();
+    assert_eq!(connects(&app.adopt_server(office_session(), None)), [(OFFICE.to_string(), None, Some("ot".to_string()))]);
+    let effects = app.apply_event(up());
+    assert!(connects(&effects).is_empty(), "office's token is for office: {effects:?}");
+    assert_eq!(app.session.server, OFFICE);
+
+    let mut app = dialling();
+    app.adopt_server(office_session(), None);
+    app.apply_event(Event::TunnelFailed { id: FARAWAY.into(), rejected: true, why: "wrong or rotated".into() });
+    assert!(app.connecting && app.message.is_none(), "office has not answered: {:?}", app.message);
+
+    // Seated by its answer alone, as the server of a pasted code is.
+    let mut app = dialling();
+    app.connecting = false;
+    app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert_eq!(app.session.server_id, ATTIC);
+    let effects = app.apply_event(up());
+    assert!(connects(&effects).is_empty(), "attic's is for attic: {effects:?}");
+
+    // Left, and picked again before it was up: it is waited for again.
+    let mut app = dialling();
+    app.adopt_server(office_session(), None);
+    app.adopt_server(session(), None);
+    assert_eq!(connects(&app.apply_event(up())), [(bridge.to_string(), None, Some("t".to_string()))]);
+}
+
 /// An error clears the Connect that is out, any read's: a peer's late answer
 /// is seated then, and was as a server of one's own. It lost "read-only",
 /// its tunnel was wanted by nobody, and the guest token's 401 opened a

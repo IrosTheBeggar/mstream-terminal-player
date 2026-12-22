@@ -13,9 +13,7 @@
 //! Some faults are older than what this was written to prove, and are kept
 //! out of its way until they are mended (`MSTREAM_WALK_STRICT=1` lets them
 //! in):
-//! - `pending_tunnel` outlives the session that waited for it: the next one is
-//!   connected through that tunnel, with its own token ([`World::leave`]).
-//! - The columns behind the browser and the library outlive it too: Back
+//! - The columns behind the browser and the library outlive the session: Back
 //!   shows the last server's folders under the next one's name
 //!   ([`World::leave`]).
 //! - So does the way back from a folder being opened: the next server's
@@ -841,7 +839,6 @@ impl World {
     /// faults keep of the last one's is left.
     fn leave(&mut self) {
         if !self.strict {
-            self.app.pending_tunnel = None;
             self.app.files.trail.clear();
             self.app.library.trail.clear();
             self.app.browse_undo = None;

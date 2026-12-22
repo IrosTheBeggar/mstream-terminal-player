@@ -121,6 +121,9 @@ impl App {
         // paths, the guest token — rather than through the parent's
         // proxies (contract clause 27).
         self.connecting_direct = None;
+        // The tunnel waited for until now may be the last server's: up later,
+        // it would have this one's token sent through it.
+        self.pending_tunnel = None;
         if let Some(effects) = self.connect_direct() {
             return effects;
         }
@@ -634,6 +637,9 @@ impl App {
         // Every library and search ask still out belongs to the old server:
         // the generation moves on, so their answers are dropped on arrival.
         self.session_gen = self.session_gen.wrapping_add(1);
+        // The tunnel it may still be waiting for goes too: a server seated by
+        // its answer alone, as a pasted code's is, never comes by `begin`.
+        self.pending_tunnel = None;
         self.announced = None;
         self.search_hits = None;
         self.search_summary = None;
