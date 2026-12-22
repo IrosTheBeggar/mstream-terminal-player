@@ -1376,9 +1376,13 @@ fn sweep_abandoned_temps(dir: &Path) {
     }
 }
 
+/// `secret`: what stands in the file is nobody's to read in a terminal, or
+/// in the report it is pasted into, so a fault is told by its line's number
+/// and never by the line, as the parser would.
 fn read_versioned<T: for<'de> Deserialize<'de>>(
     path: &Path,
     what: &str,
+    secret: bool,
 ) -> Result<Option<T>, String> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -1403,13 +1407,22 @@ fn read_versioned<T: for<'de> Deserialize<'de>>(
         }
     }
 
-    toml::from_str(&raw)
-        .map(Some)
-        .map_err(|e| format!("{what} at {} is not valid: {e}", path.display()))
+    toml::from_str(&raw).map(Some).map_err(|e: toml::de::Error| {
+        let fault = match e.span() {
+            Some(span) if secret => {
+                let before = &raw.as_bytes()[..span.start.min(raw.len())];
+                let line = before.iter().filter(|&&byte| byte == b'\n').count() + 1;
+                format!("line {line} cannot be read")
+            }
+            None if secret => "it cannot be read".to_string(),
+            _ => e.to_string(),
+        };
+        format!("{what} at {} is not valid: {fault}", path.display())
+    })
 }
 
 pub fn load() -> Result<Config, String> {
-    let config: Option<Config> = read_versioned(&config_path()?, "config")?;
+    let config: Option<Config> = read_versioned(&config_path()?, "config", false)?;
     match config {
         Some(config) => Ok(config),
         // Nothing yet: fold in whatever the old session file had, so an
@@ -1472,7 +1485,7 @@ pub fn save(config: &Config) -> Result<(), String> {
 }
 
 pub fn load_credentials() -> Result<Credentials, String> {
-    Ok(read_versioned(&credentials_path()?, "credentials")?.unwrap_or_default())
+    Ok(read_versioned(&credentials_path()?, "credentials", true)?.unwrap_or_default())
 }
 
 pub fn save_credentials(credentials: &Credentials) -> Result<(), String> {
@@ -1897,6 +1910,22 @@ mod tests {
         save(&bare).unwrap();
         let raw = fs::read_to_string(scratch.dir.join(CONFIG_FILE)).unwrap();
         assert!(!raw.contains("like_pins"), "{raw}");
+    }
+
+    /// A sign-in's line that lost its closing quote was printed whole, token
+    /// or pairing code and all, by every command that reads the file.
+    #[test]
+    fn a_broken_line_of_the_credentials_is_told_by_its_number() {
+        let scratch = Scratch::new("credentials-broken-line");
+        let _ = &scratch;
+        // Two that are no lines of such a file, and one that is, of the wrong kind.
+        for (line, numbered) in [("token = \"s3cret-token", true), ("token = 5 s3cret-token", true), ("token = [\"s3cret-token\"]", false)] {
+            let body = format!("[[token]]\nserver = \"http://attic.local:3000\"\n{line}\n");
+            fs::write(credentials_path().unwrap(), body).unwrap();
+            let said = load_credentials().map(|_| ()).expect_err(line);
+            assert!(said.contains("cannot be read") && !said.contains("s3cret"), "{said}");
+            assert!(!numbered || said.contains("line 3 "), "{said}");
+        }
     }
 
     /// What Stay close keeps (auto-dj clause 66, decision 36): a row the
