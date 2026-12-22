@@ -169,6 +169,7 @@ fn fonts(ctx: &egui::Context) {
             }
             let mut face = FontData::from_owned(bytes);
             face.index = index;
+            face = at_regular(face);
             face.tweak.y_offset_factor = 0.12;
             Some(face)
         });
@@ -186,6 +187,30 @@ fn fonts(ctx: &egui::Context) {
         }
     }
     ctx.set_fonts(fonts);
+}
+
+/// A variable face's weight axis, and the weight the regular face has on it.
+pub(crate) const WEIGHT: skrifa::Tag = skrifa::Tag::new(b"wght");
+const REGULAR: f32 = 400.0;
+
+/// The weight to ask of the `index`th face of `bytes`: a variable face opens
+/// at a weight of its own, which need not be the regular one. Fedora keeps
+/// Noto Sans CJK as one such file, which opens in Thin. None for a face of
+/// one weight, and for one that opens in the regular.
+pub(crate) fn regular_weight(bytes: &[u8], index: u32) -> Option<f32> {
+    use skrifa::MetadataProvider;
+    let axis = skrifa::FontRef::from_index(bytes, index).ok()?.axes().get_by_tag(WEIGHT)?;
+    let has_it = (axis.min_value()..=axis.max_value()).contains(&REGULAR);
+    (has_it && axis.default_value() != REGULAR).then_some(REGULAR)
+}
+
+/// `face` set at the regular weight, where it opens at another
+/// ([`regular_weight`]).
+pub(crate) fn at_regular(mut face: egui::FontData) -> egui::FontData {
+    if let Some(weight) = regular_weight(&face.font, face.index) {
+        face.tweak.coords.push(WEIGHT, weight);
+    }
+    face
 }
 
 /// A platform's faces for a language, best first: a path and the face's
@@ -220,6 +245,7 @@ pub(crate) fn cjk_faces(lang: &str) -> Vec<(PathBuf, u32)> {
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
         ];
         let fallback = [
             ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0),

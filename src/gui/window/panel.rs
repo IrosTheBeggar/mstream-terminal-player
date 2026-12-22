@@ -53,6 +53,7 @@ use winit::window::Window;
 use super::covers::Board;
 use super::input::{Button, Raw, Wheel};
 use crate::gui::cover::egui_view::{Sharpener, Want};
+use crate::viz_window::overlay::{WEIGHT, at_regular, cjk_faces};
 
 /// The font family a panel's figures and headings are set in: the
 /// system's semibold UI face where there is one, else the regular, with
@@ -1312,7 +1313,7 @@ fn definitions(lang: &str) -> FontDefinitions {
 fn faces_behind(lang: &str) -> Vec<Behind> {
     let mut behind = Vec::new();
     let mut opened = Vec::new();
-    let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| Some((readable(&path, index)?, path)));
+    let own = cjk_faces(lang).into_iter().find_map(|(path, index)| Some((at_regular(readable(&path, index)?), path)));
     if let Some((face, path)) = own {
         let heavier = heavier(&path, &face);
         opened.push((path, face.index));
@@ -1374,6 +1375,7 @@ fn mapped_faces(
         }
         let mut face = FontData::from_static(bytes);
         face.index = index;
+        let face = at_regular(face);
         let heavier = heavier(&path, &face);
         opened.push((path, index));
         let sample = if script == "ko" { HANGUL } else { IDEOGRAPHS };
@@ -1390,10 +1392,14 @@ fn mapped_faces(
 /// is) over its Bold; Yu Gothic, YaHei and Malgun Gothic, whose only
 /// heavier weight is Bold, take that. Mapped ([`mapped`]), not read: a
 /// bold is a second collection of 13 to 17 megabytes, of which a map
-/// makes resident only the glyphs drawn. None where the system keeps no
+/// makes resident only the glyphs drawn. A variable face is its own bold
+/// ([`further`]). None where the system keeps no
 /// heavier face of the family, or none egui can read.
 fn heavier(path: &Path, face: &FontData) -> Option<FontData> {
     use skrifa::MetadataProvider;
+    if let Some(bold) = further(face) {
+        return Some(bold);
+    }
     let weight = |face: &skrifa::FontRef| face.attributes().weight.value();
     let regular = skrifa::FontRef::from_index(&face.font, face.index).ok()?;
     let (family, light) = (family_of(&regular)?, weight(&regular));
@@ -1428,6 +1434,23 @@ fn heavier(path: &Path, face: &FontData) -> Option<FontData> {
     Some(face)
 }
 
+/// `face` at a semibold weight, where it is a variable one that goes so far:
+/// the same bytes, further along its weight axis. Fedora's Noto Sans CJK
+/// has every weight in the one file.
+fn further(face: &FontData) -> Option<FontData> {
+    use skrifa::MetadataProvider;
+    let semibold = skrifa::attribute::Weight::SEMI_BOLD.value();
+    let axis = skrifa::FontRef::from_index(&face.font, face.index).ok()?.axes().get_by_tag(WEIGHT)?;
+    let std::borrow::Cow::Borrowed(bytes) = &face.font else { return None };
+    if axis.max_value() < semibold {
+        return None;
+    }
+    let mut bold = FontData::from_static(bytes);
+    bold.index = face.index;
+    bold.tweak.coords.push(WEIGHT, semibold);
+    Some(bold)
+}
+
 /// A face's family as its name table gives it, in English where it has
 /// it: the typographic family where it names one, so that Yu Gothic UI's
 /// Semilight and its Semibold, each a family of its own to an older
@@ -1441,11 +1464,14 @@ fn family_of(face: &skrifa::FontRef) -> Option<String> {
         .map(|name| name.to_string())
 }
 
-/// A face's weight as its OS/2 table gives it: a variable face's at its
-/// default, as egui draws it; None where the face can't be read.
+/// A face's weight, as egui draws it: what a variable face is set to, else
+/// what its OS/2 table gives, a variable face's at its default; None where
+/// the face can't be read.
 fn weight_of(face: &FontData) -> Option<f32> {
     use skrifa::MetadataProvider;
-    skrifa::FontRef::from_index(&face.font, face.index).ok().map(|face| face.attributes().weight.value())
+    let set_to: &[(skrifa::Tag, f32)] = face.tweak.coords.as_ref();
+    let set_to = set_to.iter().rev().find(|(axis, _)| *axis == WEIGHT).map(|(_, weight)| *weight);
+    set_to.or_else(|| skrifa::FontRef::from_index(&face.font, face.index).ok().map(|face| face.attributes().weight.value()))
 }
 
 /// The files a CJK face's bold may be in, by the regular's, `path`: its
@@ -1508,7 +1534,9 @@ fn script_drop(words: &FontData, face: &FontData, sample: &str) -> Option<f32> {
 /// of the ink of `sample`'s glyphs stands, as a share of the size: the
 /// line box from the face's ascent over its baseline to its descent and
 /// leading under it, the ink the outlines' control points (an outline's
-/// own reach, for the straight strokes of an "H" and an ideograph).
+/// own reach, for the straight strokes of an "H" and an ideograph). A
+/// variable face's ink is taken at the weight it is set to, its line box as
+/// it opens: egui reads each so.
 fn ink_under_middle(face: &FontData, sample: &str) -> Option<f32> {
     use skrifa::MetadataProvider;
     use skrifa::instance::{LocationRef, Size};
@@ -1518,10 +1546,12 @@ fn ink_under_middle(face: &FontData, sample: &str) -> Option<f32> {
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());
     let em = f32::from(metrics.units_per_em);
     let (charmap, outlines) = (font.charmap(), font.outline_glyphs());
+    let set_to: &[(skrifa::Tag, f32)] = face.tweak.coords.as_ref();
+    let at = font.axes().location(set_to);
     let mut pen = ControlBoundsPen::new();
     for c in sample.chars() {
         let glyph = outlines.get(charmap.map(c)?)?;
-        glyph.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut pen).ok()?;
+        glyph.draw(DrawSettings::unhinted(Size::unscaled(), &at), &mut pen).ok()?;
     }
     let ink = pen.bounding_box().filter(|_| em > 0.0)?;
     let middle = (metrics.ascent + metrics.descent - metrics.leading) / 2.0;
@@ -1722,7 +1752,7 @@ mod tests {
     #[test]
     fn a_cjk_name_stands_centred_on_the_capitals_beside_it() {
         for lang in ["ja", "zh"] {
-            if !crate::viz_window::overlay::cjk_faces(lang).into_iter().any(|(path, index)| readable(&path, index).is_some()) {
+            if !cjk_faces(lang).into_iter().any(|(path, index)| readable(&path, index).is_some()) {
                 continue;
             }
             stands_centred(lang, IDEOGRAPHS);
@@ -1771,7 +1801,7 @@ mod tests {
         for (name, sample, capitals) in faces {
             let Some(face) = fonts.font_data.get(name) else { continue };
             let drop = ink_under_middle(face, sample).map_or(0.0, |ink| capitals - ink);
-            assert_eq!(face.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{name}");
+            assert_eq!(face.tweak.y_offset_factor, drop, "{name}");
         }
         assert!(ink_under_middle(&fonts.font_data["symbols"], STAR).is_some(), "the bundled face has the star");
     }
@@ -1900,10 +1930,62 @@ mod tests {
     #[test]
     fn the_languages_own_face_is_looked_for_wherever_the_cells_look() {
         for (script, list) in super::super::script_faces().into_iter().filter(|(script, _)| *script != "ko") {
-            let own = crate::viz_window::overlay::cjk_faces(script);
+            let own = cjk_faces(script);
             for (path, family) in list {
                 assert!(own.iter().any(|(known, _)| *known == path), "{script}: {family} in {}", path.display());
             }
+        }
+    }
+
+    /// A variable text face that Windows has, and a copy of it that says it
+    /// opens in its lightest weight, as Fedora's Noto Sans CJK opens in Thin;
+    /// None where there is none.
+    fn a_variable_face() -> Option<[FontData; 2]> {
+        let windows = std::env::var_os("WINDIR").map(PathBuf::from)?;
+        let bytes = std::fs::read(windows.join("Fonts/bahnschrift.ttf")).ok()?;
+        let mut thin = bytes.clone();
+        // The axis' record in `fvar`, which comes after the table that names
+        // it: its tag, then its least, its opening and its most.
+        let axis = bytes.windows(4).rposition(|tag| tag == b"wght")?;
+        thin.copy_within(axis + 4..axis + 8, axis + 8);
+        Some([bytes, thin].map(|bytes| FontData::from_static(Box::leak(bytes.into_boxed_slice()))))
+    }
+
+    /// A variable face that opens in another weight than the regular is set
+    /// at the regular one, where its letters would be hairlines beside the
+    /// UI face's; one that opens in the regular is left as it is. Either is
+    /// its own bold: the same bytes, further along the same axis.
+    #[test]
+    fn a_variable_face_is_set_at_the_regular_weight_and_is_its_own_bold() {
+        let Some([own, thin]) = a_variable_face() else {
+            eprintln!("skipped: no variable face on this system");
+            return;
+        };
+        assert_eq!(crate::viz_window::overlay::regular_weight(&own.font, 0), None, "it opens in the regular");
+        assert_eq!(crate::viz_window::overlay::regular_weight(&thin.font, 0), Some(400.0));
+        // How thick the stem of an "I" is drawn: this face gives its letters
+        // one width at every weight, so the width of a word would not tell.
+        let stem = |face: &FontData| {
+            let ctx = egui::Context::default();
+            let mut fonts = FontDefinitions::empty();
+            fonts.font_data.insert("face".into(), Arc::new(face.clone()));
+            for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                fonts.families.insert(family, vec!["face".into()]);
+            }
+            ctx.set_fonts(fonts);
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+            let letter = ctx.fonts_mut(|fonts| fonts.layout_no_wrap("I".into(), egui::FontId::proportional(400.0), egui::Color32::WHITE));
+            letter.rows[0].row.glyphs[0].uv_rect.size.x
+        };
+        for (as_found, moves) in [(own, false), (thin, true)] {
+            let face = at_regular(as_found.clone());
+            assert_eq!(weight_of(&face), Some(400.0));
+            let (opens, regular) = (stem(&as_found), stem(&face));
+            assert_eq!(regular > opens, moves, "drawn heavier than it opens in: {opens} wide there, {regular} here");
+            let bold = heavier(Path::new("no such folder/bahnschrift.ttf"), &face).expect("its own bold");
+            assert!(one_copy(&bold, &face) && bold.index == face.index);
+            assert_eq!(weight_of(&bold), Some(600.0));
+            assert!(stem(&bold) > regular, "drawn heavier, as its bold is");
         }
     }
 
@@ -1930,7 +2012,7 @@ mod tests {
         let (regular, strong) = (found(regular), found(strong));
         for lang in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
             let fonts = definitions(lang);
-            let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| readable(&path, index));
+            let own = cjk_faces(lang).into_iter().find_map(|(path, index)| Some(at_regular(readable(&path, index)?)));
             let asked = |faces: &[(&'static str, bool)]| -> Vec<&'static str> { faces.iter().filter(|(_, found)| *found).map(|(name, _)| *name).collect() };
             let behind = [("Ubuntu-Light", true), ("Hack", true), ("system-cjk", own.is_some())];
             let mut scripts = ["ja", "zh", "ko"];
@@ -1955,7 +2037,7 @@ mod tests {
             assert!(one_copy(cjk, &own) && cjk.index == own.index, "{lang}: the face at cjk_faces' path and index");
             let (capitals, ink) = (ink_under_middle(&ui_face(), "H"), ink_under_middle(&own, IDEOGRAPHS));
             let drop = capitals.zip(ink).map_or(0.0, |(capitals, ink)| capitals - ink);
-            assert_eq!(cjk.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang}: set down by its own ink");
+            assert_eq!(cjk.tweak, egui::FontTweak { y_offset_factor: drop, ..own.tweak }, "{lang}: set down by its own ink");
             assert!(!fonts.font_data.contains_key(&format!("script-{lang}")), "{lang}: its own script is not asked by family too");
         }
         let _en = crate::setup::tests::in_locale("en");
@@ -1986,9 +2068,8 @@ mod tests {
     /// Segoe UI's, YaHei UI's Bold and Malgun Gothic's.
     #[test]
     fn the_semibold_asks_each_cjk_faces_bold_just_ahead_of_it() {
-        use skrifa::MetadataProvider;
         let strong = FontFamily::Name(STRONG.into());
-        let read = |face: &FontData| skrifa::FontRef::from_index(&face.font, face.index).map(|face| (family_of(&face), face.attributes().weight.value()));
+        let read = |face: &FontData| Some((family_of(&skrifa::FontRef::from_index(&face.font, face.index).ok()?), weight_of(face)?));
         let capitals = ink_under_middle(&strong_ui_face(), "H").expect("the semibold's capitals");
         let bold_of = |name: &str| format!("{name}-strong");
         for lang in ["en", "ja", "zh"] {
@@ -2020,7 +2101,7 @@ mod tests {
                 assert!(family.is_some() && family == own && weight > light, "{lang} {name}: {family:?} {weight} is not a bold of {own:?} {light}");
                 let sample = if name == "script-ko" { HANGUL } else { IDEOGRAPHS };
                 let drop = ink_under_middle(heavy, sample).map_or(0.0, |ink| capitals - ink);
-                assert_eq!(heavy.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang} {name}: set down on the semibold's capitals");
+                assert_eq!(heavy.tweak.y_offset_factor, drop, "{lang} {name}: set down on the semibold's capitals");
             }
             for sample in [IDEOGRAPHS, "かなカナ", HANGUL] {
                 let Some(face) = drawn_in(&fonts, &FontFamily::Proportional, sample) else { continue };

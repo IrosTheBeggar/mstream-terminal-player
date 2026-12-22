@@ -2578,6 +2578,7 @@ fn script_faces() -> [(&'static str, Vec<(PathBuf, &'static str)>); 3] {
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
         ];
         // WenQuanYi and Droid's fallback carry hangul as well as hanzi and
         // kana, so they stand behind every script.
@@ -2669,7 +2670,10 @@ fn script_fallbacks(lang: &str) -> Vec<Font<'static>> {
             Some(font) => {
                 eprintln!("gui --window: {script} glyphs from {} face {index}", path.display());
                 opened.push((path, index));
-                fonts.push(font);
+                fonts.push(match crate::viz_window::overlay::regular_weight(bytes, index) {
+                    Some(weight) => font.at_weight(weight),
+                    None => font,
+                });
             }
             None => eprintln!(
                 "gui --window: {} face {index} is not a face the backend can read",
