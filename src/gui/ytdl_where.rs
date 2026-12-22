@@ -737,7 +737,7 @@ fn where_rows(gui: &Gui, w: &WhereUi, st: &WhereState, wide: usize) -> Vec<WRow>
     let mut rows = Vec::new();
     if let Some((text, fix)) = &st.trap {
         let key = fix_key(*fix).map_or(0, |(k, _)| usize::from(ytdl::link_width(&t!(k), true)) + 2);
-        for (i, line) in ytdl::gold_rows(text, wide.saturating_sub(key)).into_iter().enumerate() {
+        for (i, line) in crate::kit::warned_rows(text, wide.saturating_sub(key)).into_iter().enumerate() {
             rows.push(WRow::Trap(line, i == 0));
         }
         rows.push(WRow::Blank);
@@ -750,7 +750,7 @@ fn where_rows(gui: &Gui, w: &WhereUi, st: &WhereState, wide: usize) -> Vec<WRow>
     if w.kind == LayoutKind::Custom {
         rows.push(WRow::Blank);
         rows.extend((0..3).map(WRow::Field));
-        rows.extend(st.problem.iter().flat_map(|p| ytdl::gold_rows(p, wide)).map(WRow::Problem));
+        rows.extend(st.problem.iter().flat_map(|p| crate::kit::warned_rows(p, wide)).map(WRow::Problem));
         rows.push(WRow::Vars);
     }
     rows.push(WRow::Blank);
@@ -911,7 +911,7 @@ fn draw_choose(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     match &c.dirs {
         None => rows.push(CRow::Note(keep::ell(&t!("busy.listing")), accent())),
         Some(_) if c.failed => {
-            rows.push(CRow::Note(format!("! {}", t!("gui.ytdl.choose.failed")), Style::default().fg(th().gold)))
+            rows.push(CRow::Note(crate::kit::warned(&t!("gui.ytdl.choose.failed")), Style::default().fg(th().gold)))
         }
         Some(dirs) if dirs.is_empty() => rows.push(CRow::Note(t!("gui.ytdl.choose.empty").to_string(), dim())),
         Some(_) => rows.extend((first..first + visible).map(|i| CRow::Item(Item::Folder(i)))),

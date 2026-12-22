@@ -1298,7 +1298,7 @@ fn lower(view: &KeepView, shown: Shown, room: usize, fit: Fit) -> Vec<Low> {
         KeepStage::Choose { .. } | KeepStage::Refused { .. } if view.cap.is_some() => {
             if let Some(cap) = view.cap {
                 let gold = Style::default().fg(th().gold);
-                lines(&mut low, &format!("! {}", cap_words(cap)), gold, room, CONT_X, &[], fit.lines);
+                lines(&mut low, &crate::kit::warned(&cap_words(cap)), gold, room, CONT_X, &[], fit.lines);
             }
             low.push(Low::Blank(Gap::B3));
             action(&mut low, Vec::new(), Primary::close(), room);
@@ -1332,7 +1332,7 @@ fn lower(view: &KeepView, shown: Shown, room: usize, fit: Fit) -> Vec<Low> {
             };
             let mut aside = Vec::new();
             let gold = Style::default().fg(th().gold);
-            lines(&mut aside, &format!("! {words}"), gold, room, CONT_X, &[server.as_str()], fit.lines);
+            lines(&mut aside, &crate::kit::warned(&words), gold, room, CONT_X, &[server.as_str()], fit.lines);
             let primary = match verb {
                 Some(verb) => Primary { words: add_words(*verb, view), press: Some(Press::Add) },
                 None => Primary::close(),
@@ -4743,7 +4743,7 @@ fn link_lines(app: &crate::tui::app::App, room: usize) -> Vec<LinkLine> {
         LinksStatus::Failed(failure) => {
             // Every gold line leads with "! " (the 2026-12-01 ruling): the
             // failure's head, the reason under it.
-            let head = format!("! {}", t!("gui.discover.links.failed"));
+            let head = crate::kit::warned(&t!("gui.discover.links.failed"));
             let mut lines = vec![LinkLine::Words(head, LineTone::Gold)];
             for line in crate::kit::wrap_words(&failure_words(failure), room) {
                 lines.push(LinkLine::Words(line, LineTone::Gold));

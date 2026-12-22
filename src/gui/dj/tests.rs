@@ -708,6 +708,24 @@ fn a_running_session_that_dropped_the_pool_says_so_in_gold() {
     assert!(!draw(&mut gui).join("\n").contains("! "));
 }
 
+/// A warning cut for want of room says itself whole on a dwell, its words
+/// alone: the tooltip had the row's "! " too (the ruling on tooltips).
+#[test]
+fn a_cut_warnings_tooltip_is_its_words_alone() {
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.queue.items = vec![queued("a.mp3", None)];
+    gui.act(Act::DjStartStop);
+    gui.app.lane.sonic_drop = Some(DjNote::SonicRange);
+    let rect = ratatui::layout::Rect::new(17, 5, 30, 1);
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| super::draw_row(frame, &mut gui, rect, Row::Sonic)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let row: String = (rect.x..rect.right()).map(|x| buffer[(x, rect.y)].symbol()).collect();
+    assert_eq!(row, "Sonic similarity  ! Too str… ▸");
+    assert_eq!(gui.ui.tips, [(rect, "Too strict".to_string())]);
+}
+
 #[test]
 fn the_button_is_the_status_and_stop_always_stops() {
     let _en = english();

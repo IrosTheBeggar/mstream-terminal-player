@@ -408,7 +408,7 @@ pub(crate) fn mark_words(mark: JobMark) -> SpotWords {
     let (words, tone) = match mark {
         JobMark::Copying => (said, SpotTone::Accent),
         JobMark::Kept => (said, SpotTone::Ok),
-        JobMark::Failed | JobMark::Stopped | JobMark::Refused => (format!("! {said}"), SpotTone::Gold),
+        JobMark::Failed | JobMark::Stopped | JobMark::Refused => (crate::kit::warned(&said), SpotTone::Gold),
         JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled => (said, SpotTone::Dim),
     };
     SpotWords { words, tone, ticked: matches!(mark, JobMark::Kept | JobMark::Yours), act: None }

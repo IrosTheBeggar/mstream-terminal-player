@@ -1679,6 +1679,35 @@ pub fn wrap_whole(text: &str, width: usize) -> Vec<String> {
     wrap_at(text, width, true)
 }
 
+/// What leads a warning, a line in the gold: every one, in either face
+/// (the 2026-12-01 ruling). The code puts it on as it draws; the languages'
+/// words, what is stored and a cut line's tooltip never have it.
+pub const WARN: &str = "! ";
+
+/// The cells [`WARN`] takes from the words' room.
+pub const WARN_W: usize = 2;
+
+/// A warning's words on one row, behind [`WARN`]; none where there are
+/// none, for a form draws its error whether it has one or not. Cut after
+/// this, never before: the mark is the line's.
+pub fn warned(words: &str) -> String {
+    if words.is_empty() { String::new() } else { format!("{WARN}{words}") }
+}
+
+/// A warning's rows, wrapped (and capped) by its caller to [`WARN_W`] less
+/// than the room: the first behind [`WARN`], the others in under its words.
+pub fn hung(rows: Vec<String>) -> Vec<String> {
+    let lead = |(i, row): (usize, String)| if i == 0 { warned(&row) } else { " ".repeat(WARN_W) + &row };
+    rows.into_iter().enumerate().map(lead).collect()
+}
+
+/// A warning wrapped whole to `room` cells ([`wrap_whole`]), its mark among
+/// them; no rows where it has no words. They are lines ready to draw: a
+/// paragraph that trims would take the blanks of those after the first.
+pub fn warned_rows(words: &str, room: usize) -> Vec<String> {
+    hung(wrap_whole(words, room.saturating_sub(WARN_W).max(1)))
+}
+
 fn wrap_at(text: &str, width: usize, hard_break: bool) -> Vec<String> {
     use unicode_segmentation::UnicodeSegmentation;
     let mut lines = Vec::new();
@@ -2151,6 +2180,36 @@ mod tests {
         assert!(lines.iter().all(|l| width(l) <= 79), "{lines:?}");
         assert_eq!(lines.join(" "), text);
         assert_eq!(wrap_words("one two three", 7), vec!["one two", "three"], "a Latin line is as it was");
+    }
+
+    /// A form draws its error every frame, empty as a rule: a mark before no
+    /// words would stand under a field that is fine.
+    #[test]
+    fn a_warning_with_no_words_has_no_mark() {
+        assert_eq!(warned(""), "");
+        assert!(hung(Vec::new()).is_empty() && warned_rows("", 40).is_empty() && warned_rows(" ", 40).is_empty());
+        assert_eq!(warned("no answer"), "! no answer");
+    }
+
+    /// The first row alone has the mark, the others stand under the words,
+    /// none past the room and nothing lost. A second mark would read as a
+    /// second warning. Japanese and Chinese have no blanks to break at, so a
+    /// wrap by words left them on one row, cut at the room's end.
+    #[test]
+    fn a_warning_is_led_once_and_hangs_under_its_words_in_every_language() {
+        assert_eq!(warned_rows("the server did not answer", 12), ["! the server", "  did not", "  answer"]);
+        let packed = |text: &str| text.split_whitespace().collect::<String>();
+        for code in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
+            let words = rust_i18n::t!("gui.discover.turned_off", locale = code).repeat(4);
+            for room in [20, 47, 79] {
+                let rows = warned_rows(&words, room);
+                assert!(rows.len() > 1 && rows.iter().all(|row| width(row) <= room), "{code} at {room}: {rows:?}");
+                assert!(rows[0].starts_with(WARN) && !rows[0].starts_with("!  "), "{code} at {room}: {rows:?}");
+                assert!(rows[1..].iter().all(|row| row.starts_with("  ") && !row.starts_with("   ")), "{code} at {room}: {rows:?}");
+                let said: String = rows.iter().map(|row| &row[WARN_W..]).collect();
+                assert_eq!(packed(&said), packed(&words), "{code} at {room}: nothing lost");
+            }
+        }
     }
 
     #[test]

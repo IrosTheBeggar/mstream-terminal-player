@@ -1716,7 +1716,7 @@ fn way_label(way: Row) -> String {
 fn detect_lines(gui: &Gui, w: usize) -> Vec<(String, Style)> {
     match &gui.torrent.detect {
         Some((words, Tone::Ok)) => crate::kit::wrap_whole(words, w.max(1)).into_iter().map(|l| (l, ok())).collect(),
-        Some((words, Tone::Gold)) => super::ytdl::gold_rows(words, w).into_iter().map(|l| (l, gold())).collect(),
+        Some((words, Tone::Gold)) => crate::kit::warned_rows(words, w).into_iter().map(|l| (l, gold())).collect(),
         None => Vec::new(),
     }
 }
@@ -2156,7 +2156,7 @@ fn draw_meta_row(frame: &mut Frame, gui: &mut Gui, block: Rect, y: u16) {
     let m = gui.torrent.meta();
     if m.artist.is_empty() && m.album.is_empty() {
         let key = t!("gui.ytdl.key.type");
-        let words = clip(&format!("! {}", super::ytdl::page_words(&key).1), room);
+        let words = clip(&crate::kit::warned(super::ytdl::page_words(&key).1), room);
         put(frame, end.saturating_sub(width(&words) as u16), y, &words, gold());
         return;
     }

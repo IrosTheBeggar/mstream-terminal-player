@@ -2382,7 +2382,7 @@ pub(crate) fn disconnected_view(gui: &Gui) -> Disconnected {
         Disconnected::Offline {
             // Every gold line leads with "! " (the 2026-12-01 ruling); it is
             // put here, in the one view, so neither face adds its own.
-            line: format!("! {}", t!("gui.srv.offline", server = server)),
+            line: crate::kit::warned(&t!("gui.srv.offline", server = server)),
             hint: t!("gui.srv.offline_hint").to_string(),
         }
     } else {

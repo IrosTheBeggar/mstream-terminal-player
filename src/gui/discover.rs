@@ -1875,7 +1875,7 @@ fn indicator_runs(ind: JobsIndicator, squeezed: bool) -> Vec<(String, Style)> {
         if !runs.is_empty() {
             runs.push((" · ".to_string(), dim()));
         }
-        let word = if squeezed { "!".to_string() } else { format!("! {}", t!("gui.discover.copies.failed")) };
+        let word = if squeezed { "!".to_string() } else { crate::kit::warned(&t!("gui.discover.copies.failed")) };
         runs.push((word, gold));
     }
     runs

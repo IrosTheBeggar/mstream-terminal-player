@@ -23,7 +23,7 @@ use tui_input::backend::crossterm::EventHandler;
 use crate::api::types::GenreSource;
 use crate::dj::{self, GenreMode};
 use crate::kit::theme::{legacy_conhost, th};
-use crate::kit::{ListView, dim, scroll_list, width, wrap_whole};
+use crate::kit::{ListView, dim, scroll_list, warned, width, wrap_whole};
 use crate::tui::app::{DjEdit, DjRow};
 
 use super::super::{Act, Gui, List, accent, bright_bold, put, sel};
@@ -359,7 +359,7 @@ fn title_of(open: &Open, gui: &Gui) -> (String, (String, Tone)) {
         ),
         Draft::Sonic { on, floor, .. } => {
             let value = match super::sonic_drop(gui).filter(|_| open.draft.same(&open.was)) {
-                Some(why) => (format!("! {why}"), Tone::Warning),
+                Some(why) => (warned(&why), Tone::Warning),
                 None => super::sonic_value(*on, *floor),
             };
             (t!("gui.dj.sonic").to_string(), value)

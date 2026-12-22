@@ -55,7 +55,7 @@ use crate::tui::art::Art;
 use crate::api::ytdl::{LOOKUP_BOUND, YtdlCallError, YtdlListing, YtdlMetadata};
 use crate::config;
 use crate::kit::theme::{legacy_conhost, th};
-use crate::kit::{ListView, dim, width};
+use crate::kit::{ListView, dim, warned_rows, width};
 use crate::tui::app::{Focus, MessageKind};
 use crate::tui::worker::Event;
 use crate::ytdl::jobs::{
@@ -1788,13 +1788,6 @@ pub(super) fn dots() -> (&'static str, &'static str) {
     if legacy_conhost() { ("(*)", "( )") } else { ("(•)", "( )") }
 }
 
-/// A GOLD line's rows: `! ` and the words wrapped to `room`, each row after
-/// the first two cells in.
-pub(super) fn gold_rows(text: &str, room: usize) -> Vec<String> {
-    let lines = crate::kit::wrap_whole(text, room.saturating_sub(2).max(1));
-    lines.into_iter().enumerate().map(|(i, l)| if i == 0 { format!("! {l}") } else { format!("  {l}") }).collect()
-}
-
 /// Crumbs that fit `room` cells, giving up whole folders from the left —
 /// `… › Discovery` — and clipping the last one only when it alone is too
 /// wide.
@@ -1942,7 +1935,7 @@ fn link_rows(links: Vec<(String, bool, YtAct)>, w: usize) -> Vec<Row> {
 pub(super) fn form_rows(gui: &Gui, form: Form, view: &RoomView, w: usize) -> Vec<Row> {
     let mut rows = Vec::new();
     let draft = draft(gui, form);
-    let gold = |text: &str, rows: &mut Vec<Row>| rows.extend(gold_rows(text, w).into_iter().map(Row::Gold));
+    let gold = |text: &str, rows: &mut Vec<Row>| rows.extend(warned_rows(text, w).into_iter().map(Row::Gold));
     let plain = |text: &str, rows: &mut Vec<Row>| {
         rows.extend(crate::kit::wrap_whole(text, w.max(1)).into_iter().map(|l| Row::Plain(l, dim())))
     };
@@ -2034,7 +2027,7 @@ pub(super) fn form_rows(gui: &Gui, form: Form, view: &RoomView, w: usize) -> Vec
 /// is off, right-aligned: (text, style, right-aligned).
 pub(super) fn above_rows(view: &RoomView, w: usize) -> Vec<(String, Style, bool)> {
     match &view.above {
-        Some((Tone::Refusal | Tone::Warn, text)) => gold_rows(text, w).into_iter().map(|l| (l, gold(), false)).collect(),
+        Some((Tone::Refusal | Tone::Warn, text)) => warned_rows(text, w).into_iter().map(|l| (l, gold(), false)).collect(),
         // Wrapped, not clipped: in the 47-cell room most languages' reason
         // takes two lines.
         Some((_, text)) => crate::kit::wrap_whole(text, w.max(1)).into_iter().map(|l| (l, dim(), true)).collect(),
@@ -6166,20 +6159,6 @@ pub(crate) mod tests {
         serve(&mut gui, &mut nothing_added());
         let rows = draw(&mut gui);
         assert!(shows(&rows, &t!("gui.ytdl.room.empty_title"), (17, 64), &[]), "{code}:\n{}", rows.join("\n"));
-    }
-
-    /// A sentence with no blanks to break at (Japanese, Chinese) wraps
-    /// within its room — a GOLD line's rows, a row's words — never one line
-    /// past it.
-    #[test]
-    fn a_sentence_without_blanks_wraps_within_its_room() {
-        let text = "サーバーはこの動画の情報を読み込めませんでした。".repeat(3);
-        for room in [20, 46, 79] {
-            let rows = gold_rows(&text, room);
-            assert!(rows.len() > 1 && rows.iter().all(|r| width(r) <= room), "{room}: {rows:?}");
-            let back: String = rows.iter().map(|r| r.trim_start_matches('!').trim_start()).collect();
-            assert_eq!(back, text, "{room}: nothing lost");
-        }
     }
 
     /// The canvas's frames ("Add from YouTube · GUI", 2026-11-10), row by
