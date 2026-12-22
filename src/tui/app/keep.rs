@@ -1557,6 +1557,19 @@ impl KeepState {
         self.seq
     }
 
+    /// Its server takes the sign-in saved for it no longer. What every frame
+    /// asks for while it has no answer has one now: asked again it would be
+    /// refused again, as fast as the refusals come. The page's rows go
+    /// unmarked, and a picker's folders say why.
+    fn refused(&mut self) {
+        self.marks.lookup = None;
+        for folders in self.dest.folders.values_mut().filter(|folders| **folders == Folders::Asking) {
+            let words = t!("conn.expired").to_string();
+            *folders = Folders::Failed(PluginFailure::Refused { status: 401, words });
+        }
+        self.end_waits();
+    }
+
     /// Nothing asked for it will be answered.
     fn end_waits(&mut self) {
         self.gate.asking = false;
@@ -2818,6 +2831,12 @@ impl App {
     #[cfg(test)]
     pub(crate) fn keep_marks_worked(&self) -> usize {
         self.keep.marks.worked
+    }
+
+    /// Whether a lookup of the page's marks is waited for.
+    #[cfg(test)]
+    pub(crate) fn keep_marks_out(&self) -> bool {
+        self.keep.marks.lookup.is_some()
     }
 
     /// No page asked its marks this frame (another room, another screen):
@@ -4149,13 +4168,14 @@ impl App {
     }
 
     /// `token` was refused, and ended no session: an own server it is saved
-    /// for will answer nothing it is asked with it, in front or parked. Any
+    /// for will answer nothing it is asked with it, in front or parked. With
+    /// `None` that is one saved without: it had no accounts, and has now. Any
     /// other's waits stand: they were asked with a token of its own.
-    pub(super) fn keep_refused(&mut self, token: &str) {
-        for known in self.servers.iter().filter(|known| known.token.as_deref() == Some(token)) {
+    pub(super) fn keep_refused(&mut self, token: &Option<String>) {
+        for known in self.servers.iter().filter(|known| known.token == *token) {
             for state in std::iter::once(&mut self.keep).chain(&mut self.keep_shelf.parked) {
                 if crate::config::same_server(&state.owner, &known.id) {
-                    state.end_waits();
+                    state.refused();
                 }
             }
         }

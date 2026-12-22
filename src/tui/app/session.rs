@@ -329,15 +329,21 @@ impl App {
     /// The session has moved: what waited through the renewal is asked again,
     /// and the line that said it was being renewed goes.
     pub(super) fn access_renewed(&mut self) -> Vec<Effect> {
-        let renewing = t!("conn.renewing", server = self.server_name_of(&self.session.server_id));
-        if self.message.as_ref().is_some_and(|message| message.text == renewing) {
-            self.message = None;
-        }
+        self.take_renewing_down();
         let effects = self.ask_lapsed_rooms();
         if !effects.is_empty() {
             self.room_asks.renewals += 1;
         }
         effects
+    }
+
+    /// The line that says the session's access is being renewed goes, where
+    /// it still stands.
+    fn take_renewing_down(&mut self) {
+        let renewing = || t!("conn.renewing", server = self.server_name_of(&self.session.server_id));
+        if self.message.as_ref().is_some_and(|message| message.text == renewing()) {
+            self.message = None;
+        }
     }
 
     /// Each room that waits through a renewal asked for what it waits for,
@@ -402,12 +408,20 @@ impl App {
     }
 
     /// Rooms that wait for a renewal nothing out will bring do not wait for
-    /// ever: the parent cannot be asked, or its answer led to no move.
+    /// ever: the parent cannot be asked, or its answer led to no move. Where
+    /// none waits any longer nothing went wrong for anyone, and the line that
+    /// says it is being renewed goes, but for a row held for it.
     pub(super) fn end_waits_for_no_renewal(&mut self) {
-        if self.room_asks.lapsed == [false; 3] || self.renewal_coming() {
+        let Some((parent, _)) = self.session.peer.clone() else { return };
+        if self.renewal_coming() {
             return;
         }
-        let Some((parent, _)) = self.session.peer.clone() else { return };
+        if self.room_asks.lapsed == [false; 3] {
+            if self.connected && self.tunnel_wait.is_none() {
+                self.take_renewing_down();
+            }
+            return;
+        }
         let why = match self.tunnels.get(&parent) {
             Some(super::TunnelState::Down { why, .. }) => format!("{}: {why}", self.server_name_of(&parent)),
             _ => t!("conn.not_renewed", server = self.server_name_of(&self.session.server_id)).to_string(),
@@ -513,7 +527,12 @@ impl App {
     /// session's own identity or its peer's parent, the DJ's server and
     /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the
     /// lane's marks of them (decision 39).
-    pub(crate) fn rename_server(&mut self, old: &str, new: &str) {
+    ///
+    /// True where the session's own Connect is still out, asked under the
+    /// name it had: its answer is nobody's now, so nothing waits for it, and
+    /// the caller connects anew.
+    pub(crate) fn rename_server(&mut self, old: &str, new: &str) -> bool {
+        let picked = self.session.server_id.clone();
         let rename = |id: &mut String| {
             if let Some(renamed) = crate::config::renamed_identity(id, old, new) {
                 *id = renamed;
@@ -569,6 +588,9 @@ impl App {
                 self.lane.passed_over.push(key);
             }
         }
+        let overtaken = self.connecting && self.session.server_id != picked;
+        self.connecting &= !overtaken;
+        overtaken
     }
 
     /// The peer a sign-in at `identity` is for: the session's own, when
@@ -918,6 +940,7 @@ impl App {
                 {
                     self.tunnel_path = *path;
                 }
+                let just_signed_in = username.is_some() && token.is_some();
                 if token.is_some() {
                     self.session.token = token;
                 }
@@ -994,10 +1017,24 @@ impl App {
                 // Worth persisting when we hold a token we logged in for — or
                 // a pairing code, which is the only way back to this server
                 // even when it needs no login at all. A peer session holds
-                // the parent's, already saved under the parent.
+                // the parent's, saved under the parent already unless a
+                // sign-in was made on the way to it.
                 let signed_in = self.session.token.is_some() && self.session.username.is_some();
-                if (signed_in || self.session.tunnel_code.is_some()) && self.session.peer.is_none() {
+                let worth_saving = match self.session.peer {
+                    Some(_) => just_signed_in,
+                    None => signed_in || self.session.tunnel_code.is_some(),
+                };
+                if worth_saving {
                     effects.push(Effect::SaveSession);
+                }
+                // What asks the parent itself, Keep a copy and the peer's
+                // ticket, does so from here on: with the new one, though the
+                // save it is read back from is still to come.
+                if just_signed_in
+                    && let Some((parent, _)) = &self.session.peer
+                    && let Some(known) = self.servers.iter_mut().find(|known| crate::config::same_server(&known.id, parent))
+                {
+                    known.token = self.session.token.clone();
                 }
                 // The peers this server lists, folded into the saved list
                 // (contract clause 20); a server that stopped listing any
@@ -1340,7 +1377,17 @@ impl App {
                     effects.extend(self.play_row_resuming(index));
                 }
             }
-            DirectAnswer::Failed(why) => {
+            DirectAnswer::Failed(_) | DirectAnswer::SignedOut => {
+                let what = self.server_name_of(&pid);
+                // What a row that waited gives for its reason, and what the
+                // rooms say. A 401's own words are the command line's.
+                let (why, says) = match answer {
+                    DirectAnswer::Failed(why) => (why.clone(), format!("{what}: {why}")),
+                    _ => {
+                        let says = t!("conn.not_renewed", server = what).to_string();
+                        (says.clone(), says)
+                    }
+                };
                 let state = self.direct.entry(pid.clone()).or_default();
                 state.asking = false;
                 state.last_failure = Some(now);
@@ -1348,7 +1395,7 @@ impl App {
                 // may renew it, and this was asked for since the refusal.
                 let answered = state.last_ask.is_some();
                 if browsed && answered && !self.renewal_coming() {
-                    self.end_lapsed_waits(&format!("{}: {why}", self.server_name_of(&pid)));
+                    self.end_lapsed_waits(&says);
                 }
                 if let Some(wait) = self.tunnel_wait.as_ref().filter(|w| w.id == pid) {
                     let index = wait.index;

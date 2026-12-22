@@ -3056,9 +3056,7 @@ impl App {
     /// So does Keep a copy, which asks the parent with the token saved for
     /// it, unless that is the one refused.
     fn clear_pending_but_rooms(&mut self, refused: &Option<String>) {
-        if let Some(token) = refused {
-            self.keep_refused(token);
-        }
+        self.keep_refused(refused);
         let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
         self.clear_session_waits();
         for (tab, waits) in ASKING_ROOMS.into_iter().zip(waits) {
@@ -6571,11 +6569,15 @@ impl App {
             // it is over, or it would be waited for with nothing to come.
             Event::Unauthorized { token } if self.signed_out_by(token) => {
                 self.search_out = false;
+                self.dj_genres_refused();
                 self.clear_pending();
             }
             // A guest's is renewed, and what waits is asked again; any other
             // says nothing of what the rooms wait for.
-            Event::Unauthorized { token } => self.clear_pending_but_rooms(token),
+            Event::Unauthorized { token } => {
+                self.dj_genres_refused();
+                self.clear_pending_but_rooms(token);
+            }
             Event::Error(_) => self.clear_pending(),
             Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. } => self.room_asks.renewals = 0,
             _ => {}
@@ -7199,17 +7201,22 @@ impl App {
             }
             Event::RetargetFailed { identity, why, refused } => {
                 self.moves_out = self.moves_out.saturating_sub(1);
+                let what = self.server_name_of(&identity);
+                // A 401's own words are the command line's.
+                let says = match &refused {
+                    Some(_) => t!("conn.not_renewed", server = what).to_string(),
+                    None => format!("{what}: {why}"),
+                };
                 if let Some(guest) = refused {
                     self.refuse_ticket(&identity, &guest, false);
                 }
                 // The session keeps the transport it had; say why the move
-                // did not happen.
-                if crate::config::same_server(&identity, &self.session.server_id) {
-                    let what = self.server_name_of(&identity);
-                    let says = format!("{what}: {why} — staying on the current path");
-                    if self.renewal_coming() || !self.end_lapsed_waits(&says) {
-                        self.info(says);
-                    }
+                // did not happen. A room that waited for it is told the
+                // reason alone: where it stays is what refused it.
+                if crate::config::same_server(&identity, &self.session.server_id)
+                    && (self.renewal_coming() || !self.end_lapsed_waits(&says))
+                {
+                    self.info(format!("{what}: {why} — staying on the current path"));
                 }
                 Vec::new()
             }

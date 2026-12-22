@@ -429,6 +429,9 @@ pub enum DirectAnswer {
     Granted(DirectTicket),
     /// `direct: false` — an older peer, or federation switched off there.
     Denied(String),
+    /// The parent takes the sign-in saved for it no longer (a 401): there is
+    /// no ticket to be had from it until the user signs in there again.
+    SignedOut,
     /// The peer could not be reached for the mint, or the answer was not
     /// one of the shapes above.
     Failed(String),

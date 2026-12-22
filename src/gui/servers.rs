@@ -647,6 +647,16 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
     gui.note = Some((t!("gui.srv.reaching", server = shown).to_string(), false));
 }
 
+/// The server on its way was renamed by the edit just saved
+/// (`App::rename_server`): it is asked again as it is saved now, at its new
+/// address, with the token and the trust the edit left it.
+fn connect_renamed(gui: &mut Gui) {
+    let picked = gui.app.session.server_id.clone();
+    if let Some(index) = gui.config.servers.iter().position(|s| config::same_server(&s.url, &picked)) {
+        switch_to(gui, index);
+    }
+}
+
 /// The room's "Try again": the same server, asked once more — the switch's
 /// own note and marker, so the answer lands the way a switch's does.
 fn retry(gui: &mut Gui) {
@@ -818,11 +828,12 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             }
         });
         if saved {
+            let mut anew = false;
             if moved {
                 // What the App holds under the old identity — queued rows,
                 // owed plays, the session, the DJ — follows, and the book is
                 // reread.
-                gui.app.rename_server(&old, &new_url);
+                anew = gui.app.rename_server(&old, &new_url);
                 super::refresh_book(gui);
                 // The token was issued to the same server under its old
                 // spelling; it moves with the entry.
@@ -836,6 +847,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             let shown = crate::quickconnect::display_server(&new_url);
             gui.note = Some((t!("gui.srv.saved", server = shown).to_string(), false));
             gui.servers.form = None;
+            if anew {
+                connect_renamed(gui);
+            }
             if gui.settings_room == Some(SettingsRoom::Servers) {
                 probe_version(gui, new_url.clone(), new_url, self_signed);
             }
@@ -980,6 +994,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
     if !saved {
         return;
     }
+    let mut anew = false;
     if let Some(old) = editing.as_deref().filter(|_| moved) {
         if let Some(credentials) = credentials.as_mut() {
             config::store_token(credentials, old, None);
@@ -987,7 +1002,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         gui.servers.versions.remove(old);
         // What the App holds under the old identity — queued rows, owed
         // plays, the session, the DJ — follows too, and the book is reread.
-        gui.app.rename_server(old, &url);
+        anew = gui.app.rename_server(old, &url);
         super::refresh_book(gui);
     }
     if let Some(mut credentials) = credentials {
@@ -1007,6 +1022,9 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         }
     } else {
         gui.note = Some((t!("gui.srv.saved", server = shown).to_string(), false));
+        if anew {
+            connect_renamed(gui);
+        }
     }
     if gui.settings_room == Some(SettingsRoom::Servers) {
         probe_version(gui, url.clone(), url, self_signed);
@@ -3168,6 +3186,67 @@ mod tests {
         assert_eq!(gui.app.dj_server.as_deref(), Some(config::peer_identity(new, 7).as_str()));
         assert!(gui.app.servers.iter().any(|s| s.id == new), "the App's book is reread");
         assert!(gui.app.servers.iter().any(|s| s.peer.as_ref().is_some_and(|(p, _)| p == new)));
+    }
+
+    /// A server slow to answer, whose address is edited meanwhile: what it
+    /// was asked under the old name was nobody's answer by then, and the
+    /// rooms said "reaching…" for as long as they were open, with no Try
+    /// again. It is asked at the new address, with the token it has there,
+    /// by either way an edit is saved, for itself or for a peer of its.
+    #[test]
+    fn a_server_whose_address_is_edited_while_it_is_on_its_way_is_asked_at_the_new_one() {
+        let _en = english();
+        let scratch = Scratch::new("gui-edit-reaching");
+        let _ = &scratch;
+        let (old, new) = ("http://attic.local:3000", "http://attic.lan:3000");
+        for (of_a_peer, signed_in) in [(false, false), (true, false), (false, true), (true, true)] {
+            let what = format!("a peer's: {of_a_peer}, with a password: {signed_in}");
+            let mut config = Config::default();
+            let mut shed = entry(&config::peer_identity(old, 7), None);
+            shed.peer = Some(config::PeerEntry { parent: old.into(), id: 7, name: "Shed".into(), missing: false, hidden: false });
+            config.servers = vec![entry(old, Some("paul")), shed];
+            config::save(&config).unwrap();
+            let mut credentials = config::Credentials::default();
+            config::store_token(&mut credentials, old, Some("jwt".into()));
+            config::save_credentials(&credentials).unwrap();
+            let mut gui = Gui::new(config, true, App::new(None, None, None));
+            switch_to(&mut gui, usize::from(of_a_peer));
+            assert_eq!(connects(&gui), [old], "{what}");
+            gui.pending.clear();
+
+            open_edit(&mut gui, 0);
+            if signed_in {
+                let outcome = Outcome {
+                    url: new.into(),
+                    username: Some("paul".into()),
+                    token: Some("jwt2".into()),
+                    self_signed: false,
+                    switch: false,
+                    editing: Some(old.into()),
+                    result: Ok(()),
+                };
+                apply_outcome(&mut gui, outcome);
+            } else {
+                gui.servers.form.as_mut().unwrap().server = new.into();
+                submit_form(&mut gui);
+            }
+
+            assert_eq!(connects(&gui), [new], "{what}");
+            let token = if signed_in { "jwt2" } else { "jwt" };
+            assert_eq!(gui.app.session.token.as_deref(), Some(token), "{what}");
+            let id = if of_a_peer { config::peer_identity(new, 7) } else { new.to_string() };
+            assert_eq!(gui.servers.switching.as_deref(), Some(id.as_str()), "{what}");
+            let answered = |server: &str, id: &str| {
+                let (server, id) = (server.to_string(), id.to_string());
+                Event::Connected { server, id, username: None, token: None, ping: Box::default() }
+            };
+            let late = if of_a_peer { config::peer_identity(old, 7) } else { old.to_string() };
+            deliver(&mut gui, answered(old, &late));
+            assert!(!gui.app.connected, "{what}: the old address is not it");
+            deliver(&mut gui, answered(new, &id));
+            assert!(gui.app.connected && gui.servers.switching.is_none(), "{what}");
+            assert_eq!(gui.app.session.server_id, id, "{what}");
+        }
     }
 
     #[test]

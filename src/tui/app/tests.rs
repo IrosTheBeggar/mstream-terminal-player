@@ -2997,6 +2997,30 @@ fn a_lapse_with_nothing_out_asks_nothing_again() {
     assert_eq!(rooms(&app), shown);
 }
 
+/// Nothing waited, and the renewal fails: that is no error to anyone, and the
+/// line that said access was being renewed said so until something else did.
+#[test]
+fn a_renewal_nobody_waited_for_that_fails_takes_its_line_down() {
+    let failures: [fn(&mut App); 2] = [
+        |app| {
+            app.apply_event(not_granted());
+        },
+        |app| {
+            app.apply_event(granted("T1"));
+        },
+    ];
+    for fail in failures {
+        let mut app = reading_nas_directly();
+        app.apply_event(refused(&app));
+        let line = app.message.as_ref().map(|m| m.text.clone()).expect("the line");
+        ticks(&mut app);
+        assert_eq!(app.message.as_ref().map(|m| &m.text), Some(&line), "while the parent is asked");
+        fail(&mut app);
+        ticks(&mut app);
+        assert!(app.message.is_none(), "{:?}", app.message);
+    }
+}
+
 /// A room answered, left, or asked for something newer meanwhile is not
 /// asked for the old thing: Back out of the folder leaves nothing to ask for,
 /// and a newer press is its own ask.
@@ -3287,11 +3311,8 @@ fn a_renewal_that_fails_ends_the_wait_as_an_error_does() {
     let failures: [(&str, Failure, &str); 3] = [
         ("failed", || vec![not_granted()], "Nas: 502 Bad Gateway"),
         ("the same ticket", || vec![granted("T1")], "Couldn't renew access to Nas."),
-        (
-            "not moved",
-            || vec![granted("T2"), not_moved()],
-            "Nas: timed out — staying on the current path",
-        ),
+        // Not that it stays where it is: that is the ticket refused.
+        ("not moved", || vec![granted("T2"), not_moved()], "Nas: timed out"),
     ];
     for (how, events, says) in failures {
         for Wait { what, press, fails } in WAITS {
@@ -3709,6 +3730,157 @@ fn a_401_ends_the_waits_of_keep_a_copy_at_the_server_that_refused() {
     assert!(app.keep.gate.asking, "office is still to answer");
     app.adopt_server(nas_session(), None);
     assert!(!app.keep.gate.asking, "attic has");
+}
+
+/// The same of a parent with no accounts, which starts to ask for one: its
+/// 401 names no token, and the window said "starting" until it was closed.
+#[test]
+fn a_401_to_no_token_ends_the_waits_of_keep_a_copy_at_a_parent_without_accounts() {
+    let mut app = reading_nas_directly();
+    app.servers[0].token = None;
+    a_copy_starting(&mut app);
+    app.apply_event(Event::Unauthorized { token: None });
+    assert_eq!(app.keep.flow.as_ref().unwrap().phase, super::keep::KeepPhase::Choose);
+    assert!(app.connected && app.session_is_direct(), "the peer said nothing");
+}
+
+/// attic takes copies: its flags, and its answer to the gate they open.
+fn attic_takes_copies(app: &mut App) {
+    let ping = crate::api::types::Ping { discovery_plugins: true, ..Default::default() };
+    app.keep_own_pinged(ATTIC.into(), Some(Box::new(ping)));
+    let listing = serde_json::json!({
+        "plugins": [{ "name": "federation-copy", "capabilities": ["acquire"], "scopes": ["folder"] }],
+        "jobs": { "allowed": true }
+    });
+    let plugins = Ok(Box::new(serde_json::from_value(listing).expect("a listing")));
+    app.apply_event(Event::KeepGate { generation: app.keep.epoch, plugins, destination: None });
+    assert!(app.keep_listed());
+}
+
+/// What each frame of the folder `music/{name}` asks of its row's marks.
+fn marks_asked(app: &mut App, name: &str) -> usize {
+    use super::keep::{MarkAsk, MarksPage};
+    let row = format!("music/{name}/live");
+    let effects = app.keep_marks_ask(&MarksPage::Files(format!("music/{name}")), &[MarkAsk::Folder(&row)]);
+    effects.iter().filter(|e| matches!(e, Effect::Api(ApiCmd::JobsLookup { .. }))).count()
+}
+
+/// The parent's sign-in had died, and the peer was read over its own tunnel,
+/// which no 401 of the parent's ends. What a frame asks of the parent and has
+/// not got, it asks again: the page's marks were looked up as fast as the
+/// refusals came, and so were the folders of an open picker, for as long as
+/// they were on screen. Refused, they are as failed as with any other answer.
+#[test]
+fn what_a_frame_asks_of_a_parent_that_refuses_it_is_asked_once() {
+    let _en = english();
+    let mut app = reading_nas_directly();
+    attic_takes_copies(&mut app);
+    assert_eq!(marks_asked(&mut app, "Air"), 1);
+    app.apply_event(refused_to("at"));
+    assert_eq!(marks_asked(&mut app, "Air"), 0, "it would be refused again");
+    assert_eq!(marks_asked(&mut app, "Cassini"), 1, "another page asks for itself");
+    app.apply_event(refused_to("at"));
+    assert_eq!(marks_asked(&mut app, "Air"), 1, "and this one when it is opened anew");
+
+    let folders = |app: &mut App| app.keep_dest_list("/copies").len();
+    assert_eq!(folders(&mut app), 1);
+    app.apply_event(refused_to("at"));
+    assert_eq!(folders(&mut app), 0);
+    let told = app.keep_dest_folders("/copies");
+    let words = |folders: &super::keep::Folders| match folders {
+        super::keep::Folders::Failed(why) => why.words().to_string(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(told.map(words).as_deref(), Some("session expired — sign in again"));
+}
+
+/// Signed in again at the parent on the way to its peer, the user had that
+/// sign-in for the one session: it was not saved, so all else that asks the
+/// parent, Keep a copy and the peer's ticket too, went on with the token that
+/// had died, and the next start asked for the password again. A Connect with
+/// no sign-in before it has nothing to save.
+#[test]
+fn a_sign_in_made_for_a_peer_is_saved() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    assert!(!app.apply_event(connected_to(ATTIC, &nas(), "at")).contains(&Effect::SaveSession), "it had it");
+
+    app.adopt_server(nas_session(), None);
+    app.apply_event(attic_asks());
+    let ping = Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
+    let (username, token) = (Some("paul".into()), Some("new".into()));
+    let signed_in = Event::Connected { server: ATTIC.into(), id: nas(), username, token, ping };
+    let effects = app.apply_event(signed_in);
+    assert!(effects.contains(&Effect::SaveSession));
+    // What is asked of the parent beside it does not go with the dead one.
+    assert_eq!(app.servers[0].token.as_deref(), Some("new"));
+    assert!(!format!("{effects:?}").contains("\"at\""), "{effects:?}");
+
+    // Over the peer's tunnel the token is a guest's, whoever is signed in.
+    let mut app = reaching_nas_directly();
+    app.session.username = Some("paul".into());
+    assert!(!app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1")).contains(&Effect::SaveSession));
+}
+
+/// The parent takes its own sign-in no longer, and the peer's ticket has run
+/// out: each press ended in the words the command line has for a 401, in
+/// English and naming a command.
+#[test]
+fn a_parent_that_takes_its_sign_in_no_longer_is_not_told_of_in_the_command_lines_words() {
+    let _en = english();
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    let answer = crate::api::types::DirectAnswer::SignedOut;
+    app.apply_event(Event::DirectAccess { parent: ATTIC.into(), id: 3, answer });
+    assert!(!app.files.loading);
+    let said = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+    assert_eq!(said, Some(("Couldn't renew access to Nas.", MessageKind::Error)));
+}
+
+/// The Genres list of the DJ's own server, refused: that ends no session, and
+/// the picker said "loading genres" until it was closed. Nor does the answer
+/// that comes after all find it shut.
+#[test]
+fn a_401_ends_the_genres_pickers_loading() {
+    let _en = english();
+    let sheet: fn(&mut App) -> Vec<Effect> = |app| app.dj_genres_ask(GenreSource::Tag);
+    let picker: fn(&mut App) -> Vec<Effect> = App::open_genre_picker;
+    for open in [sheet, picker] {
+        let mut app = federated_app();
+        app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), ..app.servers[0].clone() });
+        app.dj_server = Some(OFFICE.into());
+        assert_eq!(open(&mut app).len(), 1);
+        app.apply_event(refused_to("ot"));
+        assert!(app.connected, "attic refused nobody");
+        let genres = app.dj_panel.genres.as_ref().expect("it stands open");
+        assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some("session expired — sign in again")));
+        app.apply_event(Event::Genres(Vec::new()));
+        let genres = app.dj_panel.genres.as_ref().expect("it stands open");
+        assert_eq!((genres.loading, genres.failed.as_deref()), (false, None));
+    }
+}
+
+/// The address of the server that is on its way edited in the servers room:
+/// the session took the new name at once, so the answer to the Connect that
+/// was out was another server's by then, and "reaching…" stood for ever, with
+/// no Try again. Whoever renames it is told to connect it anew.
+#[test]
+fn a_server_renamed_while_it_is_on_its_way_waits_for_nobody() {
+    for session in [attic_session as fn() -> Session, nas_session] {
+        let mut app = federated_app();
+        app.adopt_server(session(), None);
+        assert!(app.rename_server(ATTIC, "http://attic.lan:3000"));
+        assert!(!app.connecting, "nothing it could be answered with is taken for it");
+        assert_eq!(app.reconnect().len(), 1, "and it can be tried again");
+    }
+    // Another's name, and one that is up, are no news to a Connect.
+    let mut app = federated_app();
+    app.adopt_server(office_session(), None);
+    assert!(!app.rename_server(ATTIC, "http://attic.lan:3000"));
+    assert!(app.connecting);
+    assert!(!reading_nas_directly().rename_server(ATTIC, "http://attic.lan:3000"));
 }
 
 /// A peer browsed through its parent has no guest ticket: a 401 is the

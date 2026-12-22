@@ -2725,8 +2725,9 @@ fn retarget(
 
 /// Sort the parent's access answer (contract clause 27): a grant with every
 /// field is a ticket, `direct: false` is a refusal that holds for the
-/// session, and anything else — the peer unreachable for the mint (a 502),
-/// a 200 missing fields — is transient.
+/// session, a 401 is the parent's to its own sign-in, and anything else —
+/// the peer unreachable for the mint (a 502), a 200 missing fields — is
+/// transient.
 #[cfg(not(target_arch = "wasm32"))]
 fn direct_answer(
     result: Result<crate::api::types::DirectAccessResponse, ApiError>,
@@ -2734,6 +2735,7 @@ fn direct_answer(
     use crate::api::types::{DirectAnswer, DirectTicket};
     let response = match result {
         Ok(response) => response,
+        Err(ApiError::Unauthorized) => return DirectAnswer::SignedOut,
         Err(e) => return DirectAnswer::Failed(e.to_string()),
     };
     if !response.direct {
@@ -5735,6 +5737,9 @@ mod tests {
         assert!(matches!(direct_answer(Ok(half)), DirectAnswer::Failed(_)));
         let down = ApiError::Server { status: 502, message: "Peer unreachable".into() };
         assert!(matches!(direct_answer(Err(down)), DirectAnswer::Failed(why) if why.contains("502") || why.contains("unreachable")));
+        // Its own sign-in there is what is wrong, and not said in the words
+        // the command line has for it.
+        assert_eq!(direct_answer(Err(ApiError::Unauthorized)), DirectAnswer::SignedOut);
 
         // A token whose payload is not JSON still yields a ticket, with no
         // times to schedule by.

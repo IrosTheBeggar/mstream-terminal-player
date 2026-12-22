@@ -35,9 +35,15 @@
 //!   have come since it dialled ([`World::land`]).
 //! - A parent whose clock runs behind hands out the same ageing ticket, and is
 //!   asked again as soon as it has ([`World::access`]).
-//! - A peer's tunnel that came up lets its parent's go, though the session's
-//!   move onto it failed, or it waits for a sign-in there: nothing it asks is
-//!   answered until it is left and picked again ([`World::mend`]).
+//! - Three leave a peer's session where nothing it asks is answered until it
+//!   is left and picked again ([`World::stranded`]):
+//!   - a peer's tunnel that came up lets its parent's go, though the session's
+//!     move onto it failed, or it waits for a sign-in there;
+//!   - a peer's tunnel let go moves the session to the parent's proxies once,
+//!     and a move that fails is not made again: it stays at the closed port;
+//!   - a parent that takes its own sign-in no longer renews no ticket, and
+//!     while its peer is read over the peer's tunnel nobody is asked to sign
+//!     in at the parent again.
 
 use super::*;
 use crate::api::types::{Album, DirectAnswer, MoodFilter, Ping, SearchGroup};
@@ -172,9 +178,11 @@ struct World {
     /// Going back past what is remembered, the path is ahead of the rows
     /// until a folder answers, and stays so where none does.
     ahead: bool,
-    /// The asks of the parents and the moves, since the quiet began.
+    /// The asks of the parents, the moves and the lookups of a page's marks,
+    /// since the quiet began.
     renewals: u32,
     moves: u32,
+    lookups: u32,
     strict: bool,
     /// All that was said, once a run is known to fail: it takes most of a
     /// run's time to write.
@@ -250,6 +258,7 @@ impl World {
             ahead: false,
             renewals: 0,
             moves: 0,
+            lookups: 0,
             strict: std::env::var("MSTREAM_WALK_STRICT").is_ok(),
             log: None,
             fault: None,
@@ -341,7 +350,7 @@ impl World {
     fn access(&mut self, parent: &str, id: i64, refresh: bool, caller: &Caller) -> DirectAnswer {
         match self.ask(caller) {
             Ok(_) => {}
-            Err(No::Refused(_)) => return DirectAnswer::Failed("401 Unauthorized".into()),
+            Err(No::Refused(_)) => return DirectAnswer::SignedOut,
             Err(No::Down) => return DirectAnswer::Failed("no answer".into()),
         }
         let at = self.site(&crate::config::peer_identity(parent, id)).expect("a peer there is");
@@ -567,6 +576,11 @@ impl World {
                 generation: *generation,
                 answer: Err(crate::api::PluginFailure::Unreachable(why.into())),
             },
+            ApiCmd::JobsLookup { seq, generation, .. } => Event::JobsLookup {
+                seq: *seq,
+                generation: *generation,
+                answer: Err(crate::api::PluginFailure::Unreachable(why.into())),
+            },
             ApiCmd::OwnPing { server, .. } => Event::OwnPing { server: server.clone(), ping: None },
             ApiCmd::AlbumCredit { seq, generation, .. } => {
                 Event::AlbumCredit { seq: *seq, generation: *generation, rows: None }
@@ -625,6 +639,10 @@ impl World {
                 let plugins = Ok(serde_json::from_value(listing).expect("a listing"));
                 Event::KeepGate { generation: *generation, plugins, destination: None }
             }
+            ApiCmd::JobsLookup { seq, generation, recs, .. } => {
+                let answer = Ok(vec![Default::default(); recs.len()]);
+                Event::JobsLookup { seq: *seq, generation: *generation, answer }
+            }
             ApiCmd::OwnPing { server, .. } => Event::OwnPing { server: server.clone(), ping: Some(self.ping(site)) },
             _ => failed("nothing of the kind"),
         };
@@ -641,7 +659,13 @@ impl World {
             let cmd = match effect {
                 Effect::Api(cmd) => cmd,
                 Effect::SaveSession => {
-                    let (id, token) = (self.app.session.server_id.clone(), self.app.session.token.clone());
+                    // A peer's session is its parent's sign-in (`save_login`).
+                    let session = &self.app.session;
+                    let id = session.peer.as_ref().map_or(&session.server_id, |(parent, _)| parent).clone();
+                    let token = session.token.clone();
+                    if token.as_ref().is_some_and(|token| token.starts_with("guest-")) {
+                        self.fail("a guest's token was saved for a sign-in", format!("{token:?}"));
+                    }
                     if let Some(known) = self.app.servers.iter_mut().find(|s| s.id == id) {
                         known.token = token;
                     }
@@ -665,6 +689,7 @@ impl World {
                 self.asked_with[room] = Some(self.app.session.token.clone());
             }
             match &cmd {
+                ApiCmd::JobsLookup { .. } => self.lookups += 1,
                 ApiCmd::DirectAccess { .. } => self.renewals += 1,
                 ApiCmd::Retarget { .. } => self.moves += 1,
                 ApiCmd::Login { server, .. } => {
@@ -736,6 +761,24 @@ impl World {
             }
         }
         self.send(effects, anew);
+        self.frame();
+    }
+
+    /// A frame of Files, drawn after whatever may have changed it: what it
+    /// asks of the page's marks, as `keep_doors::ask` has it.
+    fn frame(&mut self) {
+        use crate::tui::app::keep::{MarkAsk, MarksPage};
+        let app = &mut self.app;
+        let path = app.path.clone();
+        let rows: Vec<String> = app
+            .files
+            .entries
+            .iter()
+            .filter_map(|entry| if let Entry::Dir { path, .. } = entry { Some(path.clone()) } else { None })
+            .collect();
+        let asks: Vec<MarkAsk> = std::iter::once(&path).chain(&rows).map(|row| MarkAsk::Folder(row)).collect();
+        let effects = app.keep_marks_ask(&MarksPage::Files(path.clone()), &asks);
+        self.send(effects, false);
     }
 
     /// Two answers read the clock themselves, which stands still here.
@@ -757,6 +800,7 @@ impl World {
         self.now += std::time::Duration::from_millis(millis);
         let effects = self.app.tick_at(self.now);
         self.send(effects, false);
+        self.frame();
     }
 
     /// How many Connects and sign-ins the App has not heard the end of.
@@ -1037,7 +1081,7 @@ impl World {
     /// Nobody presses anything and nothing changes out there, for four
     /// minutes: every wait ends, and nobody is asked without end.
     fn quiet(&mut self) {
-        (self.renewals, self.moves) = (0, 0);
+        (self.renewals, self.moves, self.lookups) = (0, 0, 0);
         self.tell(|| "quiet".into());
         for wait in std::iter::repeat_n(1_000, 15).chain(std::iter::repeat_n(12_000, 20)) {
             self.drain();
@@ -1049,9 +1093,10 @@ impl World {
         self.drain();
         self.look();
         // Two peers at most are the session's and the queue's; each refused
-        // ticket has its minute.
-        if self.renewals > 12 || self.moves > 12 {
-            self.fail("asked without end", format!("{} asks of the parents, {} moves", self.renewals, self.moves));
+        // ticket has its minute. A page's marks are looked up once.
+        if self.renewals > 12 || self.moves > 12 || self.lookups > 12 {
+            let (renewals, moves, lookups) = (self.renewals, self.moves, self.lookups);
+            self.fail("asked without end", format!("{renewals} asks of the parents, {moves} moves, {lookups} lookups"));
         }
         let app = &self.app;
         let waits = [
@@ -1060,6 +1105,7 @@ impl World {
             ("the search", app.search.loading || app.search_phase() == SearchPhase::Out),
             ("the gate", app.keep.gate.asking),
             ("the copies", app.keep.book.asking.is_some()),
+            ("the marks", app.keep_marks_out()),
             ("the connect", app.connecting),
             ("the move", app.moves_out > 0),
             ("the ticket", app.direct.values().any(|state| state.asking)),
@@ -1075,6 +1121,20 @@ impl World {
         } else if !told {
             self.fail("not connected, and nobody told", message);
         }
+    }
+
+    /// Whether the session is one of those that no press helps, by the older
+    /// faults of this module's list, until its server is left and picked
+    /// again.
+    fn stranded(&self) -> bool {
+        let Some((parent, _)) = self.app.session.peer.as_ref().filter(|_| !self.strict) else { return false };
+        let up = matches!(self.app.tunnels.get(parent), Some(TunnelState::Up { .. }));
+        let parent_let_go = crate::quickconnect::is_tunnel_id(parent) && !up;
+        let on_a_bridge = self.app.connected && self.app.session_on_peer_bridge();
+        let bridge_let_go = on_a_bridge && !self.app.session_is_direct() && self.app.moves_out == 0;
+        let saved = self.app.servers.iter().find(|known| known.id == *parent).and_then(|known| known.token.as_ref());
+        let parent_refuses = saved.is_some_and(|token| self.site(parent).is_some_and(|at| !self.sites[at].takes.contains(token)));
+        parent_let_go || bridge_let_go || on_a_bridge && parent_refuses
     }
 
     /// All is well out there again, and the user tries: at most a few presses
@@ -1101,13 +1161,15 @@ impl World {
             self.tell(|| "tries".into());
             if self.app.session.server_id != self.sites[self.picked].id {
                 self.switch(self.picked);
-            } else if self.app.connected && self.app.files.entries.is_empty() || in_vain && !self.strict {
+            } else if self.app.connected && self.app.files.entries.is_empty() || in_vain && self.stranded() {
                 in_vain = false;
                 // Its first folder failed: nothing there to press.
                 let back = self.picked;
                 self.step(Step::Switch(usize::from(back == 0)));
                 self.step(Step::Switch(back));
             } else if self.app.connected {
+                // What still stands from before is no answer to this press.
+                self.app.message = None;
                 self.open(Tab::Files, 0);
                 self.step(Step::Settle);
                 let said = self.app.message.as_ref().map(|message| message.kind);
