@@ -114,7 +114,7 @@ fn render_page(frame: &mut Frame, wizard: &mut Wizard) {
     };
     // One line for both, the busy note first: drawn over a longer note it
     // would leave the end of that one standing after it.
-    let line = match (wizard.busy.clone().filter(|busy| !busy.is_empty()), wizard.note.clone()) {
+    let line = match (wizard.busy.clone().filter(|busy| !busy.is_empty()), wizard.said()) {
         (Some(busy), _) => Some((busy, accent())),
         (None, Some((text, true))) => Some((text, Style::default().fg(th().gold))),
         (None, Some((text, false))) => Some((text, dim())),

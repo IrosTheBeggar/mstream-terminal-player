@@ -635,8 +635,12 @@ pub(crate) struct Wizard {
     /// polling, a "Quick Connect" heading, and Close instead of Finish.
     standalone: bool,
 
-    /// One line of status under the card: (text, is_error).
+    /// One line of status under the card: (text, is_error). The drawing
+    /// reads [`Wizard::said`], which has the folders' warning in it too.
     pub note: Option<(String, bool)>,
+    /// The folder whose check last found something wrong, by its path. What
+    /// is wrong is the row's to say ([`Wizard::warning`]).
+    warned: Option<String>,
     busy: Option<String>,
     queued: Option<Op>,
     /// The op that is running on the worker; further queues wait
@@ -711,6 +715,7 @@ impl Wizard {
             scan: None,
             standalone: false,
             note: None,
+            warned: None,
             busy: None,
             queued: None,
             sent: None,
@@ -744,6 +749,32 @@ impl Wizard {
         if self.queued.as_ref().is_some_and(which) {
             self.queued = None;
             self.busy = None;
+        }
+    }
+
+    /// The status line's words under anything busy, and whether they are
+    /// gold: the note, else the warning about a folder. A note is an answer
+    /// to something done here, and a check that lands after it does not take
+    /// its place.
+    fn said(&self) -> Option<(String, bool)> {
+        self.note.clone().or_else(|| self.warning().map(|words| (words, true)))
+    }
+
+    /// What is wrong with the folder whose check last found something, on
+    /// the page that has its row. Made from the row as it is now, so it goes
+    /// with the row, and says the name the row has.
+    fn warning(&self) -> Option<String> {
+        let path = self.warned.as_ref().filter(|_| self.screen == Screen::Folders)?;
+        let folder = self.folders.iter().find(|f| f.path == *path)?;
+        let name = &folder.name;
+        match folder.check {
+            FolderCheck::Missing => Some(format!("{name}: not found on this machine — the server has final say at commit")),
+            FolderCheck::NotADir => Some(format!("{name}: that is a file, not a folder")),
+            FolderCheck::Unreadable => Some(format!("{name}: no permission to read it")),
+            FolderCheck::Ok | FolderCheck::Pending => folder
+                .nested_in
+                .is_some()
+                .then(|| format!("{name} is inside another chosen folder — it would be scanned twice")),
         }
     }
 
@@ -1471,32 +1502,8 @@ impl Wizard {
                 self.folders[i].check = check;
                 self.folders[i].canonical = canonical;
                 self.recheck_nesting();
-                let name = &self.folders[i].name;
-                match check {
-                    FolderCheck::Missing => {
-                        self.note = Some((
-                            format!("{name}: not found on this machine — the server has final say at commit"),
-                            true,
-                        ));
-                    }
-                    FolderCheck::NotADir => {
-                        self.note =
-                            Some((format!("{name}: that is a file, not a folder"), true));
-                    }
-                    FolderCheck::Unreadable => {
-                        self.note = Some((
-                            format!("{name}: no permission to read it"),
-                            true,
-                        ));
-                    }
-                    FolderCheck::Ok | FolderCheck::Pending => {
-                        if self.folders[i].nested_in.is_some() {
-                            self.note = Some((
-                                format!("{name} is inside another chosen folder — it would be scanned twice"),
-                                true,
-                            ));
-                        }
-                    }
+                if self.folders[i].problem().is_some() {
+                    self.warned = Some(path);
                 }
             }
             Done::FoldersCommitted { committed, error } => {
@@ -1518,6 +1525,9 @@ impl Wizard {
                             || matches!(self.modal, Modal::PathEntry(_) | Modal::Browser(_));
                         if self.screen == Screen::Folders && !more {
                             self.screen = Screen::Extras;
+                            // The server has had its say, which the check
+                            // left to it: back here, the row's gold is enough.
+                            self.warned = None;
                         }
                     }
                 }
@@ -4406,7 +4416,7 @@ pub(crate) mod tests {
             canonical: Some("/media/music/rock".to_string()),
         });
         assert_eq!(wizard.folders[1].nested_in.as_deref(), Some("/media/music"));
-        assert!(wizard.note.as_ref().is_some_and(|(n, _)| n.contains("scanned twice")));
+        assert!(wizard.said().is_some_and(|(n, _)| n.contains("scanned twice")));
 
         // A symlink spelling of the parent lands: removed, with the why.
         wizard.apply(Done::Validated {
@@ -4430,7 +4440,52 @@ pub(crate) mod tests {
         });
         let bad = wizard.folders.iter().find(|f| f.path == "/definitely/not/real").unwrap();
         assert_eq!(bad.check, FolderCheck::Missing);
-        assert!(wizard.note.as_ref().is_some_and(|(n, err)| *err && n.contains("not found")));
+        assert!(wizard.said().is_some_and(|(n, err)| err && n.contains("not found")));
+    }
+
+    /// A folder's check lands beside the call that is out, before or after
+    /// it. What it found is said under a failed call's note, not over it,
+    /// and only while the folder is in the list, by the name it has there:
+    /// it stood on after its folder was removed. It is Folders' own: the
+    /// next page has other things to say, and it is not there again on the
+    /// way back from a server that took the folder.
+    #[test]
+    fn a_folders_warning_stands_under_a_failed_calls_note_and_goes_with_its_folder() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let missing = || Done::Validated { path: "/srv/gone".to_string(), check: FolderCheck::Missing, canonical: None };
+        // The page's own line for it, on the row over the keys.
+        let line = |wizard: &mut Wizard| row_text(&draw_100x30(wizard), 24).trim().to_string();
+        let (mut wizard, tx, _rx) = asking();
+        wizard.add_folder("/srv/gone".to_string());
+        wizard.dispatch_queued(&tx);
+        wizard.apply(Done::Ping(Err(ApiError::Network("refused".into()))));
+        wizard.apply(missing());
+        assert!(line(&mut wizard).starts_with("could not reach the server"), "{}", line(&mut wizard));
+
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(Vec::new())));
+        wizard.add_folder("/srv/gone".to_string());
+        wizard.dispatch_queued(&tx);
+        wizard.apply(missing());
+        assert!(line(&mut wizard).starts_with("media: not found on this machine"), "{}", line(&mut wizard));
+        wizard.add_folder("/srv/kept".to_string());
+        assert!(line(&mut wizard).starts_with("gone: not found on this machine"), "{}", line(&mut wizard));
+        wizard.act(Act::RemoveAt(0));
+        assert_eq!(line(&mut wizard), "", "gone with its folder");
+
+        wizard.add_folder("/srv/gone".to_string());
+        wizard.act(Act::ContinueFolders);
+        let went = vec![pair("kept", "/srv/kept"), pair("gone", "/srv/gone")];
+        assert_eq!(sent(&mut wizard, &tx, &rx), std::slice::from_ref(&went));
+        wizard.apply(missing());
+        assert!(wizard.said().is_some_and(|(_, gold)| gold));
+        wizard.screen = Screen::Extras;
+        assert_eq!(wizard.said(), None, "no other page's");
+        wizard.screen = Screen::Folders;
+        wizard.apply(Done::FoldersCommitted { committed: went, error: None });
+        assert_eq!(wizard.screen, Screen::Extras);
+        wizard.act(Act::BackToFolders);
+        assert_eq!(wizard.said(), None);
     }
 
     #[test]

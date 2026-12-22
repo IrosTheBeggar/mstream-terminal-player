@@ -426,13 +426,14 @@ fn logo_image(halvings: u32) -> Option<egui::ColorImage> {
 }
 
 /// The status line across `rect`, the cells' one row of it: what the
-/// wizard is busy with in the accent, else its note, gold for an error and
-/// dim otherwise (the kit's note line, cut with an ellipsis). A busy line
+/// wizard is busy with in the accent, else what it has to say
+/// ([`Wizard::said`]), gold for an error or a folder's warning and dim
+/// otherwise (the kit's note line, cut with an ellipsis). A busy line
 /// with no words (a quiet op's) hides no note, as the cells' draws nothing
 /// over it.
 fn status_line(ui: &Ui, rect: Rect, wizard: &Wizard, pal: &Pal) {
     let busy = wizard.busy.as_deref().filter(|busy| !busy.is_empty());
-    studio::note_line(ui, rect, busy, wizard.note.as_ref(), pal);
+    studio::note_line(ui, rect, busy, wizard.said().as_ref(), pal);
 }
 
 /// The tips line across `rect`: the cells' footer hint (the modal on top

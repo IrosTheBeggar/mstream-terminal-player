@@ -271,7 +271,7 @@ mod tests {
         let (out, _) = probe.settle(&mut wizard);
         assert_eq!(color_of(&out, "/home/anna/Music/Jazz"), Some(pal.gold), "the problem path in gold");
         assert_eq!(color_of(&out, "/home/anna/Music"), Some(pal.soft), "its parent plain");
-        let note = wizard.note.clone().expect("the gold note").0;
+        let note = wizard.said().expect("the gold warning").0;
         assert_eq!(color_of(&out, &note), Some(pal.gold), "and the status line says so: {note}");
         assert_eq!(color_of(&out, "CONTINUE"), Some(pal.on_accent), "checks advise: Continue stays live");
         // One gold LED, at the start of the problem row's FOLDER cell.
