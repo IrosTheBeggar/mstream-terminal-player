@@ -318,7 +318,7 @@ pub(crate) struct Spot {
 impl Spot {
     /// The cells' text: the word, or the state in the tile words.
     fn text(&self) -> String {
-        self.mark.map_or_else(|| t!("gui.discover.keep.keep_word").to_string(), keep::mark_word)
+        self.mark.map_or_else(keep_word, keep::mark_word)
     }
 
     /// The cells' ink at rest: the word's ACCENT, or the state's token.
@@ -406,7 +406,7 @@ pub(super) fn draw_spot(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, spot: 
 pub(crate) fn spot_words(spot: &PageSpot) -> Option<(SpotWords, bool)> {
     let Spot { mark, live } = spot.planned?;
     let words = match mark {
-        None => t!("gui.discover.keep.keep_word").to_string(),
+        None => keep_word(),
         Some(mark @ (JobMark::Failed | JobMark::Stopped | JobMark::Refused)) => format!("! {}", keep::mark_said(mark)),
         Some(mark) => keep::mark_said(mark),
     };
@@ -465,6 +465,11 @@ pub(super) struct Head<'a> {
     pub pager: u16,
     /// The word's or the state's (step 5).
     pub spot: u16,
+}
+
+/// Keep a copy's word, as both faces say it on a page of a peer's.
+pub(super) fn keep_word() -> String {
+    t!("gui.discover.keep.keep_word").to_string()
 }
 
 /// What a line one's subject ends in on a peer, which takes nothing

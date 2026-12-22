@@ -16,7 +16,9 @@
 //! spot's line read-only first, then the count, then the crumb from its
 //! left, then the spot; on the plain line read-only, then the crumb. What
 //! lights under the pointer has the room of the wider of its two faces, the
-//! one at rest and the semibold it lights in, so nothing moves then.
+//! one at rest and the semibold it lights in, so nothing moves then; and how
+//! a copy stands has the word's room at the least, so nothing moves as it
+//! starts and is kept.
 
 use egui::{Align2, Color32, Id, Ui, pos2};
 use rust_i18n::t;
@@ -24,7 +26,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::gui::Act;
 use crate::gui::browse::egui_view::{
-    BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, HeadSpot, IN, Pen, SPOT_GAP, SPOT_ROOM, WORDS, draw_spot, geom, spot_width,
+    BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, HeadSpot, IN, Pen, SPOT_GAP, SPOT_ROOM, WORDS, draw_spot, geom,
 };
 use crate::gui::discover;
 use crate::gui::window::studio::{self, Icon, Pal, body, mono};
@@ -208,7 +210,9 @@ fn head(pen: &mut Pen, head: &Head) {
 /// How line one stands with a crumb `whole` points wide from `x0`, a
 /// peer's read-only `tail` wide, a count `count` wide, and the page's spot,
 /// drawn or not. The spot's room is the most its words take, so a hover
-/// never puts the count out.
+/// never puts the count out, and on a peer as much as the word takes, so
+/// neither a copy that starts nor one that is kept moves the line
+/// ([`HeadSpot::room`]).
 fn lay_one(pen: &Pen, spot: Option<&HeadSpot>, x0: f32, whole: f32, tail: Option<f32>, count: Option<f32>) -> One {
     let right = pen.at.right - IN;
     let count_left = count.map(|w| right - w);
@@ -216,7 +220,7 @@ fn lay_one(pen: &Pen, spot: Option<&HeadSpot>, x0: f32, whole: f32, tail: Option
     let to_come = || right - studio::runs_width(pen.ui, &count_runs(&discover::plural("gui.files.items", 10), pen.cx.pal));
     let kept = tail.map(|tail| (tail, count_left.unwrap_or_else(to_come)));
     if let Some(spot) = spot {
-        let spot_w = spot_width(pen.ui, &spot.words);
+        let spot_w = spot.room(pen.ui);
         if let Some((tail, left)) = kept
             && x0 + whole + tail + SPOT_GAP + spot_w + SPOT_ROOM <= left
         {

@@ -1365,7 +1365,7 @@ pub(crate) fn album_line(pen: &mut Pen, way: &WayBack, head: &AlbumHead, spot: O
         year: year.as_ref().map_or(0.0, wide),
         count: count.as_ref().map_or(0.0, |runs| wide(runs) + clear),
         tail: 0.0,
-        spot: spot.map_or(0.0, |spot| SPOT_GAP + spot_width(ui, &spot.words)),
+        spot: spot.map_or(0.0, |spot| SPOT_GAP + spot.room(ui)),
     };
     let stands = fit(ui, &line, head.named);
     let mut end = back_and_name(pen, way, &line, &stands);
@@ -1475,26 +1475,38 @@ pub(crate) struct HeadSpot {
     /// Its control's name, a page's own: a press aimed at one page's spot is
     /// never another's, nor the door's.
     pub id: &'static str,
+    /// The word a copy's state stands in the place of; none for the door.
+    pub word: Option<String>,
 }
 
 impl HeadSpot {
     /// Add from YouTube's door (`ytdl_here::door_spot`), drawn wherever it
     /// stands.
     pub(crate) fn door(words: SpotWords) -> HeadSpot {
-        HeadSpot { words, shown: true, id: "library-files-door" }
+        HeadSpot { words, shown: true, id: "library-files-door", word: None }
     }
 
     /// Keep a copy's word, or the state of the page's own copy, and whether it
     /// is drawn (`keep_doors::spot_words`), under the page's name for it.
     pub(crate) fn keep(id: &'static str, (words, shown): (SpotWords, bool)) -> HeadSpot {
-        HeadSpot { words, shown, id }
+        HeadSpot { words, shown, id, word: Some(keep_doors::keep_word()) }
+    }
+
+    /// The room its line is planned with, drawn or not: what it says, and on a
+    /// peer the word at the least. A state is mostly the narrower; planned by
+    /// its own width what had given way to the word would come back as a copy
+    /// starts, and go again as it is let go, with no press. The state stands
+    /// at the left of that room, its box its own.
+    pub(crate) fn room(&self, ui: &Ui) -> f32 {
+        let own = spot_width(ui, &self.words);
+        self.word.as_deref().map_or(own, |word| own.max(name_width(ui, word)))
     }
 }
 
 /// How wide a spot stands: its check, and its words as wide as they get, lit
 /// or at rest ([`name_width`]), so the pointer on it moves nothing on the
 /// line and cuts no word.
-pub(crate) fn spot_width(ui: &Ui, spot: &SpotWords) -> f32 {
+fn spot_width(ui: &Ui, spot: &SpotWords) -> f32 {
     let tick = if spot.ticked { TICK + TICK_GAP } else { 0.0 };
     tick + name_width(ui, &spot.words)
 }
