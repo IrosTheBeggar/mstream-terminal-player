@@ -317,9 +317,12 @@ parent changes a peer's label only.
       away from the port of a tunnel that has gone: onto the tunnel dialled
       since, or the parent's proxies. One that failed is made again after 5,
       10, 20 and 40 seconds, then every minute, and past the tenth failure
-      every five; the first failure is said, and no other. One that has
-      nowhere to go yet, for the parent's own tunnel is down too, is made as
-      soon as that is up.
+      every five; the first failure is said, and no other until one has
+      landed. One that has nowhere to go yet, for the parent's own tunnel is
+      down too, is made as soon as that is up. A tunnel that has lost its way
+      and dials again on its port is not moved onto before it is connected:
+      what is pressed waits behind a move, and the parent's proxies answer
+      at once.
     - **No sign-in form opens there**: a password would go to another
       operator's server. A sign-in for a peer is made at its parent, the
       account and the token are saved under the parent as at any sign-in,

@@ -1949,10 +1949,14 @@ pub struct App {
     /// Moves of a session's transport still out: the worker answers each with
     /// a `Retargeted` or a `RetargetFailed`.
     moves_out: u32,
-    /// The failures of the move that the session is due, for the ladder it is
-    /// made again by ([`App::move_when_due`]). None once it has moved, or is
-    /// due none.
+    /// The failures of the session's moves since one last landed, for the
+    /// ladder they are made again by ([`App::move_when_due`]). None too once
+    /// the session is another.
     move_retry: Option<TunnelRetry>,
+    /// Whether the session was seated at a peer's own tunnel, by its Connected
+    /// or by its last move: with that tunnel let go, its port may be another's
+    /// ([`App::at_a_port_let_go`]).
+    seated_direct: bool,
     /// The name the session's Connected came under. The worker knows the
     /// session by it, whatever its server was renamed to since.
     seated_as: String,
@@ -2381,6 +2385,7 @@ impl App {
             room_asks: RoomAsks::default(),
             moves_out: 0,
             move_retry: None,
+            seated_direct: false,
             seated_as: String::new(),
             unpaired: String::new(),
             unlisted: Default::default(),
@@ -6268,6 +6273,7 @@ impl App {
                     self.session.server = server;
                     self.session.token = token;
                     self.move_retry = None;
+                    self.note_the_seat();
                     return self.access_renewed();
                 }
                 Vec::new()

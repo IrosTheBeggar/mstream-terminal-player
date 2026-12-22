@@ -2791,15 +2791,21 @@ fn an_answer_that_seats_the_session_at_another_servers_port_does_not_keep_it_the
 /// up either: there was nowhere to move to, so nothing was sent and nothing
 /// failed, and the parent's tunnel coming up again moved nobody. Nor where
 /// that was handed the very port the peer's had: the guest token went on to
-/// the parent.
+/// the parent. The ticket in hand told the two apart, until the parent took it
+/// back or sent the next one: the session was taken for one on the proxies.
 #[test]
 fn a_move_that_had_nowhere_to_go_is_made_once_the_parents_tunnel_is_up() {
+    use crate::api::types::DirectAnswer;
     for parents in ["http://127.0.0.1:7000", "http://127.0.0.1:6000"] {
-        a_parent_comes_up_at(parents);
+        for answer in [DirectAnswer::Denied("federation is off there".into()), DirectAnswer::Granted(guest("S2", 60, 86_340))] {
+            a_parent_comes_up_at(parents, answer);
+        }
     }
 }
 
-fn a_parent_comes_up_at(parents: &str) {
+/// The parent's tunnel comes up at `parents`. The first move there fails, and
+/// the parent gives its `answer` to an ask for a ticket before it does.
+fn a_parent_comes_up_at(parents: &str, answer: crate::api::types::DirectAnswer) {
     const OWN: &str = "http://127.0.0.1:6000";
     let pid = crate::config::peer_identity(FARAWAY, 7);
     let up = |id: &str, local_url: &str| Event::TunnelUp { id: id.into(), local_url: local_url.into(), local_token: "lt".into() };
@@ -2819,8 +2825,77 @@ fn a_parent_comes_up_at(parents: &str) {
     assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::TunnelOpen { id, .. }) if id == FARAWAY)), "{effects:?}");
     assert!(moves(&effects).is_empty(), "it is being dialled");
     app.apply_event(up(FARAWAY, parents));
-    assert_eq!(moves(&ticks(&mut app)), [(parents.to_string(), Some("t".to_string()))]);
+    let to_parent = [(parents.to_string(), Some("t".to_string()))];
+    assert_eq!(moves(&ticks(&mut app)), to_parent);
     assert!(moves(&ticks(&mut app)).is_empty(), "once");
+
+    assert!(moves(&app.apply_event(Event::DirectAccess { parent: FARAWAY.into(), id: 7, answer })).is_empty(), "it is out");
+    app.apply_event(Event::RetargetFailed { identity: pid.clone(), why: "timed out".into(), refused: None });
+    let failed = app.move_retry.as_ref().expect("a failure").failed_at;
+    assert_eq!(moves(&app.tick_at(failed + secs(5))), to_parent, "still at the port that was let go");
+    app.apply_event(Event::Retargeted { identity: pid, server: parents.into(), token: Some("t".into()) });
+    assert!(moves(&app.tick_at(failed + secs(3600))).is_empty(), "it has moved");
+}
+
+/// A session that reads Nas through attic. The move onto Nas' own tunnel, which
+/// came up meanwhile, had no answer, or the token `refused`.
+fn by_attic_after_a_move_that_failed(refused: Option<&str>) -> App {
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.adopt_server(nas_session(), None);
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    let effects = app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))]);
+    app.message = None;
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "no".into(), refused: refused.map(str::to_string) });
+    assert!(app.message.take().is_some(), "said the first time");
+    app
+}
+
+/// Nas takes none of the tickets attic has for it, and each new one moves the
+/// session, which stays on attic's proxies. With no move due between them the
+/// failure was forgotten, and said again with every ticket: once a minute, for
+/// as long as Nas was browsed.
+#[test]
+fn a_move_refused_with_one_ticket_after_another_is_said_once() {
+    let mut app = by_attic_after_a_move_that_failed(Some("guest-T1"));
+    for ticket in ["T2", "T3"] {
+        assert!(moves(&ticks(&mut app)).is_empty(), "none is due to a ticket that was refused");
+        let guest = format!("guest-{ticket}");
+        assert_eq!(moves(&app.apply_event(granted(ticket))), [(NAS_BRIDGE.to_string(), Some(guest.clone()))]);
+        app.apply_event(Event::RetargetFailed { identity: nas(), why: "401".into(), refused: Some(guest) });
+        assert!(app.message.is_none(), "{ticket}: {:?}", app.message);
+    }
+    // Another server's session has its own.
+    app.adopt_server(office_session(), None);
+    assert!(app.move_retry.is_none());
+}
+
+/// A tunnel that has lost its way is up while it dials again, on the same
+/// port. A read waits there for ten seconds, and what is pressed meanwhile
+/// waits behind a move onto it: made again by the ladder, that held a session
+/// up once a minute which attic's proxies served at once.
+#[test]
+fn a_tunnel_that_dials_again_is_moved_onto_once_it_is_connected() {
+    use crate::quickconnect::TunnelStatus;
+    let to_nas = [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))];
+    let says = |app: &mut App, status| moves(&app.apply_event(Event::TunnelStatus { id: nas(), status }));
+    let mut app = by_attic_after_a_move_that_failed(None);
+    let later = app.move_retry.as_ref().unwrap().failed_at + secs(3600);
+    assert!(says(&mut app, TunnelStatus::Reconnecting).is_empty());
+    assert!(moves(&app.tick_at(later)).is_empty(), "attic serves it meanwhile");
+    assert!(says(&mut app, TunnelStatus::Connected).is_empty());
+    assert_eq!(moves(&app.tick_at(later)), to_nas);
+
+    // Nor is one just seated by attic's answer held up there.
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.adopt_server(nas_session(), None);
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    says(&mut app, TunnelStatus::Reconnecting);
+    assert!(moves(&app.apply_event(connected_to(ATTIC, &nas(), "at"))).is_empty());
+    says(&mut app, TunnelStatus::Connected);
+    assert_eq!(moves(&ticks(&mut app)), to_nas);
 }
 
 /// A peer's own tunnel came up, and ten seconds on its parent's was let go.

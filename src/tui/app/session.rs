@@ -122,34 +122,49 @@ impl App {
             && ends.is_none_or(|ends| std::time::SystemTime::now() < ends)
     }
 
+    /// Whether it serves the session just now, too. A tunnel that has lost its
+    /// way and dials again has each read wait for seconds, and a move made
+    /// onto it all that is pressed meanwhile, where the parent's proxies
+    /// answer at once.
+    fn own_way_serves(&self) -> bool {
+        let connected = crate::quickconnect::TunnelStatus::Connected;
+        let tunnel = self.tunnels.get(&self.session.server_id);
+        matches!(tunnel, Some(super::TunnelState::Up { status, .. }) if *status == connected) && self.own_way_open()
+    }
+
+    /// The session has an address, by its Connected or by a move: whether
+    /// that is a peer's own tunnel's.
+    pub(super) fn note_the_seat(&mut self) {
+        self.seated_direct = self.session_is_direct() || self.session_on_peer_bridge();
+    }
+
     /// Whether the session is still at the port of a peer's tunnel that was
     /// let go: nothing answers there, or another server whose tunnel was
     /// handed the port since. Where that is the parent's, the address alone
-    /// would do, and the guest token tells: it is for the peer's own tunnel.
+    /// would do; how the session was seated tells, whatever became of the
+    /// ticket it was seated with.
     pub(super) fn at_a_port_let_go(&self) -> bool {
         if self.session.peer.is_none() || self.session_is_direct() {
             return false;
         }
         let anothers = |(id, _): (&str, &str)| !crate::config::same_server(id, self.session_transport());
-        let ticket = self.direct_ticket(&self.session.server_id);
-        self.session_on_peer_bridge()
+        self.seated_direct
+            || self.session_on_peer_bridge()
             || self.tunnel_at(&self.session.server).is_some_and(anothers)
-            || ticket.is_some_and(|ticket| self.session.token.as_ref() == Some(&ticket.guest_token))
     }
 
     /// Once a tick: the move that a peer's session is due, asked of where it
     /// stands and not of what went wrong (contract clause 27). At a port let
-    /// go it goes to the peer's own tunnel, where that is open, or to the
+    /// go it goes to the peer's own tunnel, where that serves, or to the
     /// parent's proxies; at the proxies, to the peer's own tunnel. The events
     /// that open or shut a way move it as they come: this makes the move that
     /// failed, or had nowhere to go yet, again. One that failed waits for its
     /// rung of the tunnels' ladder, one that could not be sent for the next
     /// tick.
     pub(super) fn move_when_due(&mut self, now: crate::clock::Instant) -> Option<Effect> {
-        let own_way = self.own_way_open();
+        let own_way = self.own_way_serves();
         let due = self.connected && (self.at_a_port_let_go() || own_way && !self.session_is_direct());
         if !due {
-            self.move_retry = None;
             return None;
         }
         let waits = self
@@ -168,7 +183,7 @@ impl App {
     }
 
     /// A move of the session's failed: one more rung before the next. Whether
-    /// it is the first since the session last moved.
+    /// it is the first since the session last moved, or was seated.
     pub(super) fn move_failed(&mut self) -> bool {
         let failed_at = crate::clock::Instant::now();
         let retry = self.move_retry.get_or_insert(super::TunnelRetry { failed_at, failures: 0 });
@@ -660,8 +675,10 @@ impl App {
         self.browse_undo = None;
         self.browse_undone = None;
         self.files.loading = true;
-        // What the rooms waited for through a lapse was the old server's.
+        // What the rooms waited for through a lapse was the old server's, and
+        // so were the moves that failed.
         self.room_asks = RoomAsks::default();
+        self.move_retry = None;
         // The album wall was the old server's too, and so were the
         // Artists and Genres lists.
         self.albums = None;
@@ -732,6 +749,7 @@ impl App {
                 self.move_retry = None;
                 self.session.server = server;
                 self.session.server_id = id;
+                self.note_the_seat();
                 let just_signed_in = username.is_some() && token.is_some();
                 if token.is_some() {
                     self.session.token = token;
@@ -860,8 +878,9 @@ impl App {
                 // A peer's own tunnel, or the ticket for it, came while the
                 // session was on its way through the parent. Each moves a
                 // session as it comes, and there was none to move. Behind the
-                // first folder's ask, which waits for no move.
-                if self.own_way_open() && !self.session_is_direct() {
+                // first folder's ask, which waits for no move. One that dials
+                // again takes it once it is connected ([`App::move_when_due`]).
+                if self.own_way_serves() && !self.session_is_direct() {
                     let pid = self.session.server_id.clone();
                     effects.extend(self.retarget_to_direct(&pid));
                 }
