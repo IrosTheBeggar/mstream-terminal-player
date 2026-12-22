@@ -1,7 +1,7 @@
 //! The Files room drawn by egui in the GUI's own window, a part of the
 //! Library's frame, which the chrome hosts (src/gui/middle.rs): Files on the
-//! session's own server. A peer's Files stays the cells', though line one
-//! here knows how to stand on one.
+//! session's own server, and on a peer once the room is whole there
+//! (`middle::PEERS_ON`).
 //!
 //! What every browse room draws alike is in a module of their own
 //! (src/gui/browse/egui_view.rs): the room's geometry, line two, the rows on
@@ -93,7 +93,6 @@ impl HeadSpot {
 
     /// Keep a copy's word, or the state of the folder's own copy, and whether
     /// it is drawn (`keep_doors::spot_words`).
-    #[cfg_attr(not(test), allow(dead_code))] // used from commit 8
     pub(crate) fn keep((words, shown): (SpotWords, bool)) -> HeadSpot {
         HeadSpot { words, shown, id: "library-files-keep" }
     }

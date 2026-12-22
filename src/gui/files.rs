@@ -6,7 +6,8 @@
 //! the other browse rooms share with it (the controls line, the marked
 //! rows, the count, back) stay there. In the GUI's own window Files on the
 //! session's own server has an egui face inside the Library's frame
-//! (`egui_view`), which draws from the same model (`view`).
+//! (`egui_view`), which draws from the same model (`view`); a peer's Files
+//! has it too, dark until it is whole (`middle::PEERS_ON`).
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -111,8 +112,10 @@ fn nothing_matched(gui: &Gui) -> bool {
 
 /// The Files room's marks on a connected server, asked of the App's holder
 /// (keep-a-copy spec §5.0): the open folder's own copy first — below a
-/// library's top — then the folder and file rows on screen.
-fn marks(gui: &mut Gui, (first, visible): (usize, usize)) {
+/// library's top — then the folder and file rows on screen. Asked every frame
+/// the room is up, by the cells' draw or by the slot egui's face has in its
+/// place (`middle::room_slot`).
+pub(super) fn marks(gui: &mut Gui, (first, visible): (usize, usize)) {
     if gui.app.session.peer.is_none() {
         return;
     }
@@ -157,7 +160,10 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 /// drew, with the window the room's slot laid out (`middle::room_slot`):
 /// what the cells' Files reads, in the same order. With no session, "Files"
 /// alone and what a room says then; while a folder lists, that; with nothing
-/// on view, the empty words; else the rows on view.
+/// on view, the empty words; else the rows on view. On a peer line one ends
+/// its crumb in read-only and has the spot the slot settled where the door
+/// would be, and the rows on view wear their copies' marks; the holder those
+/// are read from is the App's, which this only reads.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
     use super::browse::egui_view::{Body, Places, Rows};
@@ -165,12 +171,18 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
     }
+    // The door is on one's own server alone, and the copies on a peer: a page
+    // has one spot at the most.
+    let spot = match &slot.spot {
+        Some(page) => keep_doors::spot_words(page).map(HeadSpot::keep),
+        None => ytdl_here::door_spot(gui).map(HeadSpot::door),
+    };
     let head = Head {
         back: has_back(gui),
         path: &gui.app.path,
         tail: gui.app.session.peer.is_some(),
         count: count(gui),
-        spot: ytdl_here::door_spot(gui).map(HeadSpot::door),
+        spot,
     };
     let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), None);
     let files = &gui.app.files;
@@ -187,7 +199,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: None,
-            marks: Vec::new(),
+            marks: keep_doors::row_marks(&gui.app, &files.entries.iter().enumerate().skip(first).take(visible).collect::<Vec<_>>(), true),
             nothing_matched: nothing_matched(gui),
         }),
     };

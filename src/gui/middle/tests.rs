@@ -287,12 +287,12 @@ fn a_cells_room_inside_the_frame_is_drawn_and_claimed_as_before() {
 /// has an egui face: the room's columns from the row under the strip, where
 /// its line one reaches, to the bar; from the banner's row down under a pick,
 /// and wider with the queue folded. So are the six list rooms, the Albums
-/// room and Search there. A peer's Files, its lists, its albums and its Search,
-/// every other room, and Files with the room's face off are none: the cells
-/// draw them. Claimed for a peer, egui would blank the read-only crumb and the
-/// copy marks it cannot draw yet.
+/// room and Search there, and a peer's Files. A peer's lists, its albums and
+/// its Search, every other room, and Files with the room's face off are none:
+/// the cells draw them. Claimed for a peer, egui would blank the read-only
+/// line and the copy marks of a page it cannot draw yet.
 #[test]
-fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
+fn files_is_a_part_of_the_frame_on_the_own_server_and_on_a_peer_whose_other_rooms_are_not() {
     let _en = in_locale("en");
     let room = |gui: &mut Gui| -> Option<Rect> {
         draw(gui);
@@ -312,13 +312,15 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
         let own = [FILES_NAV, ALBUMS_NAV, SEARCH_NAV].contains(&index) || LISTS.contains(&index);
         assert_eq!(room(&mut gui), own.then_some(ROOM), "{up:?}");
         gui.app.session.peer = Some((HOST.into(), 3));
-        assert_eq!(room(&mut gui), None, "a peer's {up:?}");
+        assert_eq!(room(&mut gui), (index == FILES_NAV).then_some(ROOM), "a peer's {up:?}");
         gui.app.session.peer = None;
     }
     gui.active = FILES_NAV;
     assert_eq!(room(&mut gui), Some(ROOM));
     gui.chrome.forced = Some(Faces { room: false, ..FRAME });
     assert_eq!(room(&mut gui), None, "the room's face off");
+    gui.app.session.peer = Some((HOST.into(), 3));
+    assert_eq!(room(&mut gui), None, "and a peer's with it");
 }
 
 /// The six list rooms and the Albums room on the session's own server are a

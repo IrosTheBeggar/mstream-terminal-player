@@ -13,7 +13,8 @@ use super::*;
 use crate::api::types::{Album, DirListing, FileEntry, FileMetadata, GenreSource, MoodFilter, Track, TrackMetadata};
 use crate::config::{Config, ServerEntry};
 use crate::gui::browse::egui_view::Geom;
-use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, LISTS, artists, frame_gui, genres, land, list_gui, listed, openers_gui, relaxed, songs};
+use crate::gui::keep_doors::tests as keeping;
+use crate::gui::middle::tests::{FRAME, LAYERS_CELLS, LISTS, artists, files_view, frame_gui, genres, land, list_gui, listed, openers_gui, relaxed, songs};
 use crate::gui::moods::MoodAct;
 use crate::gui::search::tests as searches;
 use crate::gui::window::panel::Cells;
@@ -4132,14 +4133,14 @@ fn the_room_asks_no_pass_at_rest_and_its_tooltips_wake_it() {
 /// Without a panel, as `MSTREAM_WINDOW_CELLS=1` leaves the window, Files is
 /// the cells' as a terminal draws it: no slot of the frame's and nothing the
 /// chrome claims, its line one, its filter and its rows drawn and registered
-/// by the cells, a song's right press among them. With the frame's faces
-/// on, a peer's session keeps the cells' Files inside the frame: no room
-/// part and no room's view, its rows the cells registry's, the chrome
-/// claiming the nav and the queue alone. An egui room there would leave
-/// Files blank without a pass, or blank a peer's crumb and copy marks it
-/// cannot draw yet.
+/// by the cells, a song's right press among them; and so is a peer's, its
+/// line one saying read-only. With the frame's faces on, a peer's Files is
+/// a part of the frame as one's own server's is: its slot and its view, the
+/// cells drawing and registering nothing there, the chrome claiming it with
+/// the nav and the queue. An egui room without the panel would leave Files
+/// blank, and cells left drawn under egui's would take its presses.
 #[test]
-fn the_window_keeps_the_terminals_files_without_the_panel_and_for_a_peer() {
+fn the_window_keeps_the_terminals_files_without_the_panel_and_egui_has_a_peers_with_it() {
     if crate::setup::tests::in_own_process(&["en"]).is_none() {
         return;
     }
@@ -4164,14 +4165,94 @@ fn the_window_keeps_the_terminals_files_without_the_panel_and_for_a_peer() {
 
     let mut gui = frame_gui(3);
     gui.app.session.peer = Some(("http://host:3000".into(), 3));
-    let rows = draw(&mut gui);
-    let mark = gui.middle.mark.as_ref().expect("the frame's slot");
-    assert_eq!((mark.parts.room, mark.room.is_none()), (None, true), "a peer's Files: no room part, no slot");
-    assert!(middle::view(&gui).is_some_and(|view| view.room.is_none()), "nor a room's view");
-    assert_eq!(gui.chrome.claims.context, [NAV, QUEUE], "the frame's parts alone");
-    assert!(rows[2].chars().skip(17).collect::<String>().starts_with("Files"), "the cells' line one: {:?}", rows[2]);
     let song = Position { x: 20, y: 6 };
-    assert_eq!((gui.ui.hit(song), gui.ui.hit_context(song)), (Some(Act::PaneRow(List::Files, 1, RowVerb::Open)), Some(Act::More(Tab::Files, 1))));
+    for faces in [None, Some(FRAME)] {
+        gui.chrome.forced = faces;
+        let rows = draw(&mut gui);
+        let room = |y: usize| rows[y].chars().skip(17).take(47).collect::<String>();
+        if faces.is_none() {
+            assert!(gui.middle.mark.is_none() && gui.chrome.claims == Claims::default(), "a peer's without the panel: no slot, nothing claimed");
+            assert!(room(2).starts_with("Files · read-only"), "the cells' line one: {:?}", rows[2]);
+            assert_eq!((gui.ui.hit(song), gui.ui.hit_context(song)), (Some(Act::PaneRow(List::Files, 1, RowVerb::Open)), Some(Act::More(Tab::Files, 1))));
+            continue;
+        }
+        let mark = gui.middle.mark.as_ref().expect("the frame's slot");
+        assert_eq!((mark.parts.room, mark.room.is_some()), (Some(ROOM), true), "a peer's Files: a part, and its slot");
+        assert!(files_view(&gui).is_some(), "and its view");
+        assert_eq!(gui.chrome.claims.context, [NAV, ROOM, QUEUE], "claimed with the frame's others");
+        assert!((1..25).all(|y| room(y).trim().is_empty()), "nothing of the cells':\n{}", rows.join("\n"));
+        assert_eq!((gui.ui.hit(song), gui.ui.hit_context(song)), (None, None), "nor a press");
+    }
+}
+
+/// While egui draws a peer's folder in the running loop, a frame and its
+/// pass at a time, what its copies are known by lives on from one frame to
+/// the next, and through everything that can come up over the page, open as
+/// long as it likes: the marks once looked up, the poll a copy under way
+/// keeps, and the visit in which the word stood. Under a dialog, a popup and
+/// the quit's gate the spot is drawn and takes no press; its gate closed
+/// meanwhile, it answers again once they are gone, for the visit alone holds
+/// it then. So for the word, and for a copy's state. Guards a slot that skips
+/// its page's duties under a modal: the next frame let go of the marks, the
+/// poll and the visit, and the word was gone when the dialog was.
+#[test]
+fn a_peers_folder_keeps_its_marks_and_its_visit_frame_after_frame_under_every_dialog() {
+    use crate::api::types::JobMark;
+    use crate::gui::browse::egui_view::Body;
+    use crate::tui::app::keep::KeepWatch;
+    let _en = crate::setup::tests::in_locale("en");
+    let spot = |gui: &Gui| {
+        let spot = files_view(gui).and_then(|view| view.head).and_then(|head| head.spot);
+        spot.map(|spot| (spot.words.words, spot.words.act, spot.shown))
+    };
+    let marks = |gui: &Gui| match files_view(gui).map(|view| view.body) {
+        Some(Body::Rows(rows)) => rows.marks,
+        _ => panic!("the folder's rows"),
+    };
+    for copied in [false, true] {
+        for (what, up) in keeping::over_a_page() {
+            let what = format!("{what}, copied {copied}");
+            let (stage, mut gui) = (Stage::new(), keeping::peer_gui());
+            gui.chrome.forced = Some(FRAME);
+            gui.queue_open = what.starts_with(keeping::RECENTLY_PLAYED);
+            keeping::bouk_folder(&mut gui);
+            stage.turn(&mut gui, Vec::new());
+            let mut jobs = vec![keeping::job(72, "folder:peerlib/boukmanflow/harbour lights", Some("folder"), "running", 1, serde_json::Value::Null)];
+            if copied {
+                jobs.push(keeping::folder_job(JobMark::Kept));
+            }
+            assert_eq!(keeping::land_lookups(&mut gui, &jobs).len(), 4, "{what}: the folder and its three");
+            let words = if copied { "kept" } else { "keep a copy" };
+            let said = |act: Option<Act>| Some((words.to_string(), act, true));
+            let wears = vec![None, None, Some(JobMark::Copying), None];
+            let mut worked = None;
+            for _ in 0..4 {
+                stage.turn(&mut gui, Vec::new());
+                assert_eq!((spot(&gui), marks(&gui)), (said(Some(Act::KeepWord)), wears.clone()), "{what}: at rest");
+                assert_eq!(*worked.get_or_insert(gui.app.keep_marks_worked()), gui.app.keep_marks_worked(), "{what}: worked out once");
+            }
+
+            up(&mut gui);
+            if gui.queue_open {
+                // Its list hangs from the chip the last pass drew, and only
+                // now has the queue songs to offer one for.
+                stage.turn(&mut gui, Vec::new());
+                gui.act(Act::DjRecentOpen);
+            }
+            gui.app.keep.gate.view.as_mut().unwrap().destination = None;
+            for _ in 0..4 {
+                stage.turn(&mut gui, Vec::new());
+                assert!(gui.modal_open() || gui.servers.drop_open, "{what}: it is up");
+                assert_eq!((spot(&gui), marks(&gui)), (said(None), wears.clone()), "{what}: under it");
+                assert_eq!(Some(gui.app.keep_marks_worked()), worked, "{what}: the marks it had");
+                assert!(gui.app.keep_marks_live() && gui.app.keep.watch != KeepWatch::Away, "{what}: and their poll");
+            }
+
+            keeping::put_away(&mut gui);
+            stage.turn(&mut gui, Vec::new());
+            assert_eq!((spot(&gui), marks(&gui)), (said(Some(Act::KeepWord)), wears), "{what}: gone, a button again");
+        }
+    }
 }
 
 /// Without a panel the six list rooms, a genre's songs and forty artists

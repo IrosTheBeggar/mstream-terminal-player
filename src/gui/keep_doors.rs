@@ -403,7 +403,6 @@ pub(super) fn draw_spot(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, spot: 
 /// states are their words alone. The press goes with `live`. `None` where
 /// the page has no spot.
 #[cfg(feature = "window")]
-#[allow(dead_code)] // used from commit 8
 pub(crate) fn spot_words(spot: &PageSpot) -> Option<(SpotWords, bool)> {
     let Spot { mark, live } = spot.planned?;
     let words = match mark {
@@ -920,7 +919,7 @@ pub(super) fn room_tips(gui: &mut Gui, line: &str) -> String {
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -1045,7 +1044,7 @@ mod tests {
     }
 
     /// The lookups out, answered with `jobs` by key; the recs they asked.
-    fn land_lookups(gui: &mut Gui, jobs: &[PluginJob]) -> Vec<Value> {
+    pub(crate) fn land_lookups(gui: &mut Gui, jobs: &[PluginJob]) -> Vec<Value> {
         let asks: Vec<(u64, u64, Vec<Value>)> = gui
             .pending
             .iter()
@@ -1074,7 +1073,7 @@ mod tests {
         asked
     }
 
-    fn job(id: i64, key: &str, scope: Option<&str>, state: &str, peer: i64, result: Value) -> PluginJob {
+    pub(crate) fn job(id: i64, key: &str, scope: Option<&str>, state: &str, peer: i64, result: Value) -> PluginJob {
         serde_json::from_value(json!({
             "id": id, "plugin": "federation-copy", "key": key, "state": state,
             "params": scope.map(|s| json!({ "scope": s })),
@@ -1087,7 +1086,7 @@ mod tests {
 
     /// The user's own server, its gate open, Stage Peer B and C in its book;
     /// the queue folded (the room 80 cells, x 17–96).
-    fn own_gui() -> Gui {
+    pub(crate) fn own_gui() -> Gui {
         let mut gui = Gui::new(Config::default(), false, App::new(Some(HOST.into()), None, None));
         gui.app.connected = true;
         gui.app.session.server = HOST.into();
@@ -1105,7 +1104,7 @@ mod tests {
 
     /// Stage Peer B browsed: the move, its `Connected`, the gate asked again
     /// of the own server and answered.
-    fn peer_gui() -> Gui {
+    pub(crate) fn peer_gui() -> Gui {
         let mut gui = own_gui();
         let session = Session {
             server: HOST.into(),
@@ -1140,7 +1139,7 @@ mod tests {
         }
     }
 
-    fn tapes(credit: Option<&str>) -> Vec<Track> {
+    pub(crate) fn tapes(credit: Option<&str>) -> Vec<Track> {
         vec![
             song("01 - Rooftop Cypher.mp3", "Rooftop Cypher", credit),
             song("02 - Late Train Verse.mp3", "Late Train Verse", credit),
@@ -1188,22 +1187,22 @@ mod tests {
     }
 
     /// The Files room at `path` on Stage Peer B, with these rows.
-    fn files_at(gui: &mut Gui, path: &str, entries: Vec<Entry>) {
+    pub(crate) fn files_at(gui: &mut Gui, path: &str, entries: Vec<Entry>) {
         gui.active = FILES_NAV;
         gui.app.tab = Tab::Files;
         gui.app.path = path.into();
         gui.app.files.set(entries);
     }
 
-    fn dir(path: &str) -> Entry {
+    pub(crate) fn dir(path: &str) -> Entry {
         Entry::Dir { label: path.rsplit('/').next().unwrap().into(), path: path.into() }
     }
 
-    fn file_row(track: &Track) -> Entry {
+    pub(crate) fn file_row(track: &Track) -> Entry {
         Entry::Track { label: track.filepath.rsplit('/').next().unwrap().into(), track: Box::new(track.clone()) }
     }
 
-    fn bouk_folder(gui: &mut Gui) {
+    pub(crate) fn bouk_folder(gui: &mut Gui) {
         let rows = vec![
             Entry::Parent,
             dir("peerlib/Boukmanflow/Borrowed Tapes"),
@@ -1401,16 +1400,16 @@ mod tests {
 
     /// What a test does to a player before it looks: goes to a page, opens
     /// a dialog.
-    type Step = fn(&mut Gui);
+    pub(crate) type Step = fn(&mut Gui);
 
     /// The one of [`over_a_page`] that needs the queue panel open: it hangs
     /// from the empty queue's own row.
-    const RECENTLY_PLAYED: &str = "Recently played";
+    pub(crate) const RECENTLY_PLAYED: &str = "Recently played";
 
     /// Everything that can come up over a connected server's page, opened
     /// with the cursor stowed: a held row hides the word on its own and
     /// would prove nothing of the dialog.
-    fn over_a_page() -> Vec<(&'static str, Step)> {
+    pub(crate) fn over_a_page() -> Vec<(&'static str, Step)> {
         use super::super::actions::SheetAction;
         use super::super::dj::{QuickAct, quick::QStop};
         fn sheet(gui: &mut Gui) {
@@ -1513,6 +1512,17 @@ mod tests {
         ]
     }
 
+    /// Whatever of [`over_a_page`] is up, put away.
+    pub(crate) fn put_away(gui: &mut Gui) {
+        gui.actions.sheet = None;
+        super::super::discover::close_all(gui);
+        gui.app.keep.flow = None;
+        (gui.dj, gui.moods, gui.app.dj_chooser) = Default::default();
+        (gui.servers.drop_open, gui.servers.form) = (false, None);
+        gui.device.quit_gate = false;
+        assert!(!gui.modal_open(), "put away");
+    }
+
     /// Whatever comes up over a connected server's page leaves its header
     /// line as it stood, cell for cell with its colours, outside the
     /// dialog's own cells: the word, or the page's copy state in its place,
@@ -1612,13 +1622,7 @@ mod tests {
             draw(&mut gui);
             assert!(gui.modal_open() || gui.servers.drop_open, "{what}: it is up");
             assert_ne!(gui.ui.hit(word), Some(Act::KeepWord), "{what}");
-            gui.actions.sheet = None;
-            super::super::discover::close_all(&mut gui);
-            gui.app.keep.flow = None;
-            (gui.dj, gui.moods, gui.app.dj_chooser) = Default::default();
-            (gui.servers.drop_open, gui.servers.form) = (false, None);
-            gui.device.quit_gate = false;
-            assert!(!gui.modal_open(), "{what}: put away");
+            put_away(&mut gui);
             assert_eq!(cells(&draw(&mut gui), 2, 0, 64), cells(&[line], 0, 0, 64), "{what}: the word stayed for the visit");
             assert_eq!(gui.ui.hit(word), Some(Act::KeepWord), "{what}: a button again");
         }
@@ -2940,7 +2944,7 @@ mod tests {
 
     /// The Files folder's own copy, in the state `mark` names.
     #[cfg(feature = "window")]
-    fn folder_job(mark: JobMark) -> PluginJob {
+    pub(crate) fn folder_job(mark: JobMark) -> PluginJob {
         let done = |copied: i32, skipped: i32, stopped: Value| {
             let counts = json!({ "total": 3, "copied": copied, "skipped": skipped, "failed": 0 });
             json!({ "scope": "folder", "counts": counts, "stopped": stopped })
@@ -3054,5 +3058,194 @@ mod tests {
         let mut gui = own_gui();
         bouk_folder(&mut gui);
         assert_eq!(said(&mut gui), None, "your own server's folder");
+    }
+
+    /// The pane of the folder at `path` as it is while its listing is asked:
+    /// nothing in it yet.
+    #[cfg(feature = "window")]
+    fn listing_at(gui: &mut Gui, path: &str) {
+        files_at(gui, path, Vec::new());
+        gui.app.files.loading = true;
+    }
+
+    /// The songs of Borrowed Tapes, landed.
+    #[cfg(feature = "window")]
+    fn tapes_landed(gui: &mut Gui) {
+        files_at(gui, "peerlib/Boukmanflow/Borrowed Tapes", std::iter::once(Entry::Parent).chain(tapes(None).iter().map(file_row)).collect());
+    }
+
+    /// Two players walk a peer's folders side by side, Files drawn by the
+    /// cells in one and by egui in the other, and after every step the copies
+    /// stand alike: the same things looked up in the same order, the same
+    /// marks kept and the same poll for them, the same visit held, and the
+    /// same spot, with its press or without. The walk goes from a folder
+    /// that was kept into one that lists and lands, holds a row, takes text
+    /// in the filter, has its gate closed while a folder lists, loses its
+    /// session and gets it back, and stands on a library's top. What egui
+    /// draws from is that spot, under a name of its own, the crumb's
+    /// read-only, and a mark for each row on view. Guards a slot that asks for
+    /// no marks while a folder lists, or settles the spot before it asks them:
+    /// a folder's first frame said how the one before it stood.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_peers_files_drawn_by_egui_ask_and_keep_what_the_cells_do() {
+        use crate::gui::browse::egui_view::Body;
+        use crate::gui::files::egui_view::HeadSpot;
+        use crate::gui::middle::tests::{FRAME, files_view};
+        let _guard = english();
+        let mut pair = [None, Some(FRAME)].map(|faces| {
+            let mut gui = peer_gui();
+            gui.chrome.forced = faces;
+            gui
+        });
+        let jobs = [
+            folder_job(JobMark::Kept),
+            job(72, "folder:peerlib/boukmanflow/harbour lights", Some("folder"), "running", B, Value::Null),
+            job(73, "text:late train verse", None, "done", C, json!({ "copied": { "filepath": "copies/x.mp3" } })),
+        ];
+        let walk: [(&str, Step); 17] = [
+            ("a folder", bouk_folder),
+            ("the next frame", |_| {}),
+            ("a row held", |gui| key(gui, KeyCode::Down)),
+            ("put down", |gui| key(gui, KeyCode::Esc)),
+            ("into a folder, which lists", |gui| listing_at(gui, "peerlib/Boukmanflow/Borrowed Tapes")),
+            ("which lists still", |_| {}),
+            ("it lands", tapes_landed),
+            ("the filter takes text", |gui| {
+                gui.act(Act::BarFilter);
+                key(gui, KeyCode::Char('l'));
+            }),
+            ("and is cleared", |gui| {
+                gui.act(Act::BarClear);
+            }),
+            ("back, which lists", |gui| listing_at(gui, "peerlib/Boukmanflow")),
+            ("the gate closes meanwhile", |gui| gui.app.keep.gate.view.as_mut().unwrap().destination = None),
+            ("it lands with the gate closed", bouk_folder),
+            ("another folder, its gate closed from the first", |gui| files_at(gui, "peerlib/Color Out", vec![Entry::Parent, dir("peerlib/Color Out/Peer Sessions")])),
+            ("no session", |gui| gui.app.connected = false),
+            ("the session again", |gui| gui.app.connected = true),
+            ("the library's top", |gui| files_at(gui, "peerlib", vec![dir("peerlib/Boukmanflow"), dir("peerlib/Color Out")])),
+            ("another room", |gui| {
+                gui.act(Act::Nav(super::super::DJ_NAV));
+            }),
+        ];
+        let mut spots = Vec::new();
+        for (what, step) in walk {
+            for landed in [false, true] {
+                let what = format!("{what}, its marks landed {landed}");
+                let mut facts = Vec::new();
+                for gui in &mut pair {
+                    if !landed {
+                        step(gui);
+                    }
+                    draw(gui);
+                    let doors = (gui.doors.asked, gui.doors.spotted, gui.doors.latched, gui.doors.seen.is_some());
+                    // The cells drew theirs; asked again it is the same.
+                    let spot = match gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()) {
+                        Some(slot) => slot.spot.clone(),
+                        None if gui.active == FILES_NAV && gui.app.connected => Some(super::page_spot(gui)),
+                        None => None,
+                    };
+                    gui.doors.spotted = doors.1;
+                    let poll = (gui.app.keep.watch, gui.app.keep_marks_live(), gui.app.keep_marks_worked());
+                    let recs = land_lookups(gui, &jobs);
+                    facts.push((recs, doors, poll, spot));
+                }
+                let egui = facts.pop().unwrap();
+                assert_eq!(Some(&egui), facts.last(), "{what}: egui's, and the cells'");
+                let gui = &pair[1];
+                let Some(view) = files_view(gui) else {
+                    assert_ne!(gui.active, FILES_NAV, "{what}");
+                    continue;
+                };
+                assert_eq!(view.head.is_some(), gui.app.connected, "{what}");
+                let Some(head) = view.head else { continue };
+                assert!(head.tail, "{what}: read-only");
+                assert_eq!(head.spot, egui.3.as_ref().and_then(super::spot_words).map(HeadSpot::keep), "{what}: the slot's own");
+                spots.extend(head.spot.map(|spot| spot.words.words));
+                if let Body::Rows(rows) = view.body {
+                    assert_eq!(rows.marks.len(), rows.visible.min(rows.entries.len()), "{what}: a mark for each row on view");
+                }
+            }
+        }
+        spots.dedup();
+        assert_eq!(spots, ["keep a copy", "kept", "keep a copy", "kept"], "what the walk met");
+    }
+
+    /// The marks the rows of a peer's folder wear are egui's to draw from:
+    /// the rows on view alone, the top one's first, however far the folder is
+    /// scrolled, and a scroll asks for them a block at a time. Guards marks
+    /// told from the folder's top, a row's worn by the one it scrolled to.
+    #[cfg(feature = "window")]
+    #[test]
+    fn egui_wears_the_marks_of_the_rows_on_view_and_a_scroll_asks_them_by_the_block() {
+        use crate::gui::browse::egui_view::Body;
+        use crate::gui::middle::tests::{FRAME, files_view};
+        let _guard = english();
+        let mut gui = peer_gui();
+        gui.chrome.forced = Some(FRAME);
+        let path = |i: usize| format!("peerlib/Boukmanflow/Big/{i:03}");
+        files_at(&mut gui, "peerlib/Boukmanflow/Big", std::iter::once(Entry::Parent).chain((0..300).map(|i| dir(&path(i)))).collect());
+        let kept = |i: usize| i.is_multiple_of(7);
+        let jobs: Vec<PluginJob> = (0..300)
+            .filter(|i| kept(*i))
+            .map(|i| job(100 + i as i64, &format!("folder:{}", path(i).to_lowercase()), Some("folder"), "running", B, Value::Null))
+            .collect();
+        let (mut sent, mut tops) = (0, std::collections::BTreeSet::new());
+        for _ in 0..301 {
+            draw(&mut gui);
+            sent += gui.pending.iter().filter(|e| matches!(e, Effect::Api(ApiCmd::JobsLookup { .. }))).count();
+            land_lookups(&mut gui, &jobs);
+            let Some(Body::Rows(rows)) = files_view(&gui).map(|view| view.body) else { panic!("its rows") };
+            let want: Vec<Option<JobMark>> = (rows.first..rows.entries.len().min(rows.first + rows.visible))
+                .map(|at| (at > 0 && kept(at - 1)).then_some(JobMark::Copying))
+                .collect();
+            assert_eq!(rows.marks, want, "from row {}", rows.first);
+            tops.insert(rows.first);
+            key(&mut gui, KeyCode::Down);
+        }
+        assert!(tops.len() > 250, "scrolled to the end: {}", tops.len());
+        assert!(sent <= 5, "{sent} lookups for 300 rows");
+    }
+
+    /// On the user's own server egui's Files asks nothing of the copies and
+    /// keeps nothing for them: no lookup, no holder, no visit, and no spot but
+    /// Add from YouTube's, with its rows up, while a folder lists, with a row
+    /// held and with no session; nor does a peer's with no session. Guards
+    /// lookups the own server never answered for its own songs.
+    #[cfg(feature = "window")]
+    #[test]
+    fn on_your_own_server_egui_asks_nothing_of_the_copies() {
+        use crate::gui::middle::tests::{FRAME, files_view};
+        let _guard = english();
+        let still = |gui: &mut Gui, what: &str| {
+            for _ in 0..2 {
+                draw(gui);
+                let view = files_view(gui).unwrap_or_else(|| panic!("{what}: egui draws it"));
+                assert!(view.head.is_none_or(|head| !head.tail && head.spot.is_none_or(|spot| spot.id == "library-files-door")), "{what}");
+                let slot = gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()).expect("the slot");
+                assert_eq!(slot.spot, None, "{what}");
+                assert_eq!((gui.doors.asked, gui.doors.spotted, gui.doors.latched, gui.doors.seen), (false, false, None, None), "{what}");
+                assert_eq!((gui.app.keep.watch, gui.app.keep_marks_worked()), (KeepWatch::Away, 0), "{what}");
+                assert!(!gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::JobsLookup { .. }))), "{what}: {:?}", gui.pending);
+            }
+        };
+        let mut gui = own_gui();
+        gui.chrome.forced = Some(FRAME);
+        bouk_folder(&mut gui);
+        still(&mut gui, "its rows up");
+        key(&mut gui, KeyCode::Down);
+        still(&mut gui, "a row held");
+        listing_at(&mut gui, "peerlib/Boukmanflow/Borrowed Tapes");
+        still(&mut gui, "a folder lists");
+        tapes_landed(&mut gui);
+        still(&mut gui, "its songs");
+        gui.app.connected = false;
+        still(&mut gui, "no session");
+        let mut gui = peer_gui();
+        gui.chrome.forced = Some(FRAME);
+        bouk_folder(&mut gui);
+        gui.app.connected = false;
+        still(&mut gui, "a peer's, no session");
     }
 }
