@@ -5534,6 +5534,34 @@ mod tests {
         }
     }
 
+    /// The browsed server's parent is not in the list any more, so there is
+    /// nowhere to go first. That holds up neither: the server is parked, or
+    /// goes from the list, each says so, and the session stays where it is.
+    #[test]
+    fn hide_and_forget_do_their_part_where_there_is_no_parent_to_go_to() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-forget-no-parent");
+        for forget in [false, true] {
+            let (mut gui, pid) = reaching_nas();
+            answers(&mut gui, &pid);
+            gui.config.servers.retain(|e| e.url != ATTIC);
+            config::save(&gui.config).unwrap();
+            let at = saved_at(&gui, &pid);
+            if forget {
+                remove_server(&mut gui, at);
+                assert_eq!(said(&gui), Some(&*t!("gui.srv.removed", server = "Nas")));
+            } else {
+                set_hidden(&mut gui, at, true);
+                assert_eq!(said(&gui), Some(&*t!("gui.srv.hidden_note")));
+            }
+            let saved = config::load().unwrap().servers;
+            let nas = saved.iter().find(|e| e.url == pid).and_then(|e| e.peer.as_ref());
+            assert_eq!(nas.map(|peer| peer.hidden), (!forget).then_some(true), "{saved:?}");
+            assert_eq!((gui.app.session.server_id.as_str(), gui.app.connected), (pid.as_str(), true));
+            assert!(connects(&gui).is_empty(), "{:?}", gui.pending);
+        }
+    }
+
     /// A parent that is a Quick Connect server whose code is gone cannot be
     /// gone to. The line says that, and is not written over by the next frame
     /// or by the reason the session was to leave.
