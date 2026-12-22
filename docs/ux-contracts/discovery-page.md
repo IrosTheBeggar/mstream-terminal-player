@@ -4771,17 +4771,19 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     asked only while a copy on screen moves and as Copies opens (clause
     112), so a page left open with nothing moving goes on saying it until
     then; and of a copy that this client's list never held, one made and
-    cleared in the webapp, until it is opened anew. A list or a lookup asked
-    before the clear, or before a Retry, does not undo it.
+    cleared in the webapp, until it is opened anew or Clear finished is
+    pressed here. A list or a lookup asked before the clear, or before a
+    Retry, does not undo it.
   - **Your own server out of reach is said** (clauses 107 and 130). With a
     connected server browsed over its own tunnel, yours can be away for a
     while: a Quick Connect one whose tunnel is dialled anew. Keep a copy's
-    button, Retry, Cancel and Clear finished did nothing then and said
-    nothing; they say "your server didn't answer" in their own places, and
-    the next press tries again. A Cancel pressed in Keep a copy's own
-    window says it on the status line (clause 118), where one that was sent
-    and not answered is said now as well. And the connected server was asked
-    what you have, so no album was ever missing: that stays unknown.
+    button, Retry, Cancel, Clear finished and the picker's Save did nothing
+    then and said nothing; they say "your server didn't answer" in their own
+    places, and the next press tries again. A Cancel pressed in Keep a
+    copy's own window says it on the status line (clause 118), where one
+    that was sent and not answered is said now as well. And the connected
+    server was asked what you have, so no album was ever missing: that stays
+    unknown.
   - **Your own server's refusal is an answer** (clauses 143 and 161). While
     a connected server is browsed over its own tunnel, your own can refuse
     the sign-in saved for it, and that ends no session (multi-server.md
@@ -4789,9 +4791,18 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     again by every frame, as fast as the refusals came, for as long as they
     stood. Rows that wore no mark yet go without one now, the picker says
     why, and neither is asked for again until the page or the picker is
-    opened anew. A start or a Cancel that was refused with it said nothing:
-    the window went back to its choice, or on. It says why now.
+    opened anew. What was pressed, and refused with it, said nothing: a
+    start's window went back to its choice, and a Cancel, Clear finished and
+    a Save were as if never pressed. "Session expired" is said now: of a
+    start in its window, of a Save in the picker, of what was pressed in
+    Copies there, and of a Cancel in the window on the status line (clause
+    118). The refusal does not say what it answers, so a start that was
+    taken may be called refused for a moment: its own answer puts that
+    right.
   - **A queued song's window stays** (clause 159). Opened for a server that
-    is not browsed, it went away by itself as the browsed one answered the
-    ping that asks for its gate, and stood there again when the song's
-    server was next picked.
+    is not browsed, it went away by itself as another of your own servers
+    answered the ping that asks for its gate: the one behind the connected
+    server browsed, or behind another queued song. It stood there again when
+    the song's server was next picked, and until then nothing said what had
+    come of a start or a Cancel pressed in it. The status line does now, as
+    it comes.

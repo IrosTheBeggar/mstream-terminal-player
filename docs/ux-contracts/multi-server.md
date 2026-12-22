@@ -116,7 +116,10 @@ parent changes a peer's label only.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
-   deviations log — but never at a peer's own tunnel (clause 27).*
+   deviations log — but never at a peer's own tunnel (clause 27), nor over
+   what is open: a form being filled in, the question before a server is
+   removed, a pairing code's window. The room says then that the server is
+   offline, and Try again asks for the sign-in (2026-12-22).*
 9. **Each entry shows its server's version** when known ("Server
    v{version}", else "Server version unknown"), and a Quick Connect entry
    that is current shows its path — Direct or Relay — while connected.
@@ -939,16 +942,17 @@ additions to drawn idioms. Revisit if discussion disagrees.
     code was found gone.
   - **Back from the folder a server is opened in** has no column to show.
     Pressed while that folder was being opened it was undone as that
-    answered. Pressed later, its rows stood on under the name of the folder
+    answered. Pressed later, its rows were kept under the name of the folder
     above: until that came, with Play taking them unseen, and for good where
-    it did not. The pane says "listing…" now, as for any folder, and where
-    the one above does not come Back is undone, as any folder that will not
-    open is. Where the folder left had never come either there is nothing to
-    go back to: Back stands, and the next press goes further up.
+    it did not. They are let go of as Back goes now, and where the one above
+    does not come Back is undone, as any folder that will not open is. Where
+    the folder left had never come either there is nothing to go back to:
+    Back stands, the next press goes further up, and at the top it asks for
+    the top again.
   - **A folder that came late was thrown away.** An error does not say what
     failed. Any other request's put the way into a folder back, and that
     folder's rows, there a moment after, were let go by: they are shown now,
-    a Back's too, unless something else was opened since. And a row of the
+    a Back's too, unless a key or a row was pressed since. And a row of the
     folder one was in, opened just after a new sign-in there, was left again
     as that folder's own rows came anew.
   - **A pairing code was lost** (clause 2), the one way to its server and an
@@ -971,7 +975,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
     way to a peer it had neither the account nor the trust its parent is
     saved with. For a pasted code's server it turned off the trust of the
     one browsed. And any server's answer closed it, as it did Add a server,
-    with all that had been typed.
+    with all that had been typed. The other way about it took the place of
+    Add a server, half filled in, and it opened over the question before a
+    server is removed, which went on taking the keys: a "y" in the name was
+    its Yes. It opens over neither now (clause 8), nor by itself for a server
+    just removed, or once it was put away with its ask still out. And its
+    address, drawn as fixed, took what was typed; it takes nothing.
   - **A new code was not tried** where the server's tunnel was still there,
     refused with the old one: the form failed after ten seconds at every
     press, until the server and its peers had been left for ten seconds. In
@@ -980,7 +989,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   - **A tunnel dialled for a server left** came up all the same, and the
     server picked since was connected through it, its own token handed to
     the one left; a dial that failed ended the wait for the server picked,
-    in words about the last. The session waits for neither now.
+    in words about the last. The session waits for neither now. And the
+    local port that a tunnel lets go may be the next one's: a peer's access
+    ticket, still on its way there, went on to another server. It is not
+    passed on now.
   - **A sign-in made for a peer was the session's alone.** The 2026-09-26
     entry says it is filed under the parent, and nothing saved it: what
     else was asked of the parent went on with the dead token, and the next
@@ -1037,8 +1049,18 @@ additions to drawn idioms. Revisit if discussion disagrees.
   - a code pasted while its server's tunnel runs is not tried, and is saved
     all the same: an old one is what the next launch dials;
   - a code pasted for a server of the list asks for its password again;
-  - a server whose code is taken back while it is being connected opens for
-    that run, and is not listed;
+  - in the GUI a server whose code is taken back while it is being
+    connected opens for that run, and is not listed. In the terminal player
+    Esc takes no code back: the server opens, and is saved with it;
+  - any address typed into the terminal player's connect form is trusted as
+    the server that the player started on is: where that one's certificate
+    is accepted unchecked, so is the other's;
+  - the peers of a server opened with `--server`, one without accounts that
+    is on no list, are listed before it is: picked, they say that the server
+    they are reached through is gone, until another one is picked or the
+    player is closed;
+  - a server of several libraries whose first listing fails shows an empty
+    Files with no Back, until it is left and picked again;
   - a read of the last server that fails while the switch is out ends the
     wait for it: the room says that the server picked is offline until it
     answers, and a server left may open meanwhile;
