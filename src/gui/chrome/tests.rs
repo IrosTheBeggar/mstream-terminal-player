@@ -3622,12 +3622,17 @@ impl PeersWalk {
         };
         let named = |acts: &[Act]| by_name(acts, &rows_in(acts));
         let in_order = |acts: &[Act]| acts.iter().filter(|act| entry_of(act).is_none()).cloned().collect::<Vec<_>>();
-        let (mut shown, oracle) = (acts(egui), acts(cells));
-        // Beside a kept filter's chip the cells of the opening window have no
-        // room for the last of line two's verbs, which the points have.
-        let given_way = !self.whole && shown.contains(&Act::BarShuffle) && !oracle.contains(&Act::BarShuffle);
+        let (mut shown, mut oracle) = (acts(egui), acts(cells));
+        // The opening window may have no room for the last of line two's
+        // verbs in one face and have it in the other: beside a kept filter's
+        // chip the cells have none, and with a wide UI face (Linux's DejaVu
+        // Sans) the points have none at rest.
+        let shuffles = |acts: &[Act]| acts.contains(&Act::BarShuffle);
+        let given_way = !self.whole && shuffles(&shown) != shuffles(&oracle);
         if given_way {
-            shown.retain(|act| *act != Act::BarShuffle);
+            for acts in [&mut shown, &mut oracle] {
+                acts.retain(|act| *act != Act::BarShuffle);
+            }
         }
         assert_eq!(named(&shown), named(&oracle), "{step}: what can be pressed, in egui, then in cells");
         assert_eq!(in_order(&shown), in_order(&oracle), "{step}: in one order");
@@ -3641,7 +3646,8 @@ impl PeersWalk {
             oracle.one = says.one.clone();
         }
         if given_way {
-            assert!(says.two.starts_with(&oracle.two), "{step}: line two, {:?} and {:?}", says.two, oracle.two);
+            let one_of_the_other = says.two.starts_with(&oracle.two) || oracle.two.starts_with(&says.two);
+            assert!(one_of_the_other, "{step}: line two, {:?} and {:?}", says.two, oracle.two);
             oracle.two = says.two.clone();
         }
         // A server that would not answer is told on one line, cut in cells.
@@ -3680,9 +3686,9 @@ fn peers_listing(gui: &mut Gui, path: &str, dirs: &[&str], songs: &[Track]) {
 /// step what the script says came of it did, and the two stand alike: the
 /// model, Keep a copy's window among it, what was asked of the servers, what
 /// can be pressed and in which order, and what the room says ([`PageSays`]),
-/// every word of it in a wide window, and in the opening one all but what the
-/// cells cut there and the points need not: line one, of which the spot, the
-/// shuffle beside a kept filter, and the end of a line that says the server is
+/// every word of it in a wide window, and in the opening one all but what one
+/// face has no room for there: line one, of which the spot, the shuffle where
+/// it gives way, and in the cells the end of a line that says the server is
 /// offline. Guards a peer's Files that says or does one thing in the window
 /// and another in a terminal, and a lapse that leaves one of them listing for
 /// ever.
