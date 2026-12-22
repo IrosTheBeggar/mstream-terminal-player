@@ -364,10 +364,16 @@ to every room and the list about to play stay where they are.
       where that is installed; where a system has no semibold at all, the
       regular stands for it, its words as plain as the rest. The semibold
       sets kana, hanzi and hangul in each of those faces' bolds, where the
-      system keeps one and its semibold is a file heavier than its UI face,
-      each just ahead of its own regular (2026-12-10). The pages under the
-      chrome (Stats, the MP3 Player, Admin) and the setup wizard have the
-      same faces (2026-12-22).
+      system keeps one and its semibold is heavier than its UI face, each
+      just ahead of its own regular (2026-12-10). A bold stands on the
+      semibold's capitals as its regular does on the UI face's: where those
+      two are of one family, no name moves as its row lights. On a Mac a
+      bold taller than its regular stands higher, so that the lowest foot
+      of the letters it is measured on (日本語中文, or 한국어 for hangul)
+      is no lower than the regular's. A single letter's can be, and a name
+      there may go up a pixel as its row lights (2026-12-22). The pages
+      under the chrome (Stats, the MP3 Player, Admin) and the setup wizard
+      have the same faces (2026-12-22).
     - **Words too long for their place** are cut with an ellipsis, in any
       language: a name in the nav, a title, an opener.
     - **A tag's line breaks** and other control characters are not drawn, as
@@ -2221,7 +2227,8 @@ the other contracts are the chrome plan's.
       Gothic, Noto Sans CJK and NanumGothic are asked now; still regular
       in MS Gothic, SimSun, Gulim and the other faces with no bold, and
       on a Mac, whose semibold is SF at its regular weight, beside which
-      a bold would stand heavier than the Latin)*.
+      a bold would stand heavier than the Latin; asked there too since
+      2026-12-22)*.
 - **2026-12-15 — The six list rooms drawn by egui in the window (clauses
   29–35).** D-S4-1 to D-S4-22 are the list rooms' plan's decisions, Q-S4-1
   to Q-S4-3 its questions to the owner.
@@ -2661,6 +2668,16 @@ the other contracts are the chrome plan's.
   drawn there as plain as the rest: a Mac keeps every weight of its UI face
   in one file, which opens in the regular, and the semibold was read as the
   file opens. It is set at 600 now, on the pages and in the setup wizard
-  too, and its words take the room of that weight's letters. A Mac's kana,
-  hanzi and hangul stay regular beside it: their bolds' ink came a pixel
-  under the row's foot when they were tried on 2026-12-10.
+  too, and its words take the room of that weight's letters.
+- **2026-12-22 — Kana, hanzi and hangul bold on a Mac too** (clause 11). A
+  title in them kept its regular letters there as its row lit: the
+  semibold beside them was no heavier than the rest, and their bolds' ink
+  came a pixel under the row's foot when they were tried on 2026-12-10. The
+  semibold is heavier now, and the bolds are asked again. A Mac's bold is
+  centred on the capitals no longer where that puts the lowest foot of the
+  letters it is measured on under its regular's: what it is taller by goes
+  over it. A single letter's foot can still end lower, and at a pixel a
+  point a bold's can take a row of pixels that its regular's does not. On
+  every other system a bold stands where its regular does. It was centred
+  by its own letters there, and a title in hangul went a pixel down on
+  Windows as its row lit, at 125 % and 150 %.

@@ -500,6 +500,7 @@ pub(crate) fn everything() -> MoodFilter {
 /// the one of `bands` it stands on, at the rig's scale: how many lines it
 /// drew.
 pub(crate) fn feet_inside(shot: &Shot, ppp: f32, bands: &[Rangef], what: &str) -> usize {
+    use crate::gui::window::panel::tests::where_the_bolds_end;
     use egui::emath::GuiRounding;
     let mut texts = 0;
     for clipped in &shot.full.shapes {
@@ -511,7 +512,8 @@ pub(crate) fn feet_inside(shot: &Shot, ppp: f32, bands: &[Rangef], what: &str) -
         let (says, ink) = (text.galley.text(), text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2()));
         let line = bands.iter().find(|band| band.contains(ink.center().y));
         let line = line.unwrap_or_else(|| panic!("{what}: {says:?} on no line: {ink:?}"));
-        assert!(ink.min.y >= line.min - 0.01 && ink.max.y <= line.max + 0.01, "{what}: the ink of {says:?} {ink:?} out of {line:?}");
+        let inside = ink.min.y >= line.min - 0.01 && ink.max.y <= line.max + 0.01;
+        assert!(inside, "{what}: the ink of {says:?} {ink:?} out of {line:?}; {}", where_the_bolds_end());
     }
     texts
 }
