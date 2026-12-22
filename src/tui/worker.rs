@@ -5630,7 +5630,7 @@ mod tests {
         assert!(ticket.expires_at.is_some(), "the guest JWT carries its times");
 
         let pid = crate::config::peer_identity(&parent, peer.id);
-        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone() }).unwrap();
+        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone().into() }).unwrap();
         let up = wait("TunnelUp", &|e| matches!(e, Event::TunnelUp { .. } | Event::TunnelFailed { .. }));
         let Event::TunnelUp { local_url, local_token, .. } = up else { panic!("the peer's tunnel comes up: {up:?}") };
         eprintln!("peer tunnel at {local_url}");
@@ -5660,7 +5660,7 @@ mod tests {
         assert_eq!(bytes, 100);
 
         // A second peer tunnel request for the same identity re-reports it.
-        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone() }).unwrap();
+        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone().into() }).unwrap();
         wait("TunnelUp again", &|e| matches!(e, Event::TunnelUp { .. }));
 
         api.send(ApiCmd::TunnelClose { id: pid.clone() }).unwrap();

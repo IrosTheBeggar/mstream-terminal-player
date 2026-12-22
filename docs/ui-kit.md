@@ -1018,8 +1018,10 @@ remove. Its tooltip names the keyboard path ("Close — Esc"); the GUI's
 names it only while key hints are on (`tip_keyed`), as every GUI
 tooltip's key tail. Warning
 gates (the public-mode modal) get NO `[X]` — they force an explicit
-choice. The key that asks never answers: it goes on arriving while it is
-held, so that the yes of a removal is `y`. A gate may name its safe
+choice. The key that asks never says yes: it goes on arriving while it is
+held, so that the yes of a removal is `y`, and a warning that the same press
+answers (a password over plain http) takes none until it has stood for 1.2 s, counted anew from each
+that comes sooner. A gate may name its safe
 choice for what it keeps rather than "Cancel" (the MP3 Player page's "◂ Keep v0.8.0"); it is still first and
 still the modal primary.
 A modal may instead carry **its title on its top border** (TEXT BOLD,

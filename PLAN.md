@@ -1844,7 +1844,8 @@ a LATER secondary screen (party view), Columns retired.
   list rides `LibraryNode::Playlists` with the New card above it;
   hover (or `e`/`x` on the cursor row) reveals rename and the [X];
   create/rename share one name dialog with the record's no-op contract;
-  delete confirms through a warning gate where `x` answers and Enter
+  delete confirms through a warning gate where `y` answers (`x` until
+  2026-12-22) and Enter
   stays the safe way out. Activation drills to the shared track rows.
   New plumbing both surfaces share: `playlist_new/rename/delete` on the
   client and their ApiCmds — silent on success (the row changing IS the
