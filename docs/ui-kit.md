@@ -162,16 +162,17 @@ border, pointing at the target) · `█▀▄` half-blocks (QR only).
   glyph, BOLD in a row's lead: `✓` kept and already yours, `↓` copying and
   stopping, `◷` waiting, `!` failed, stopped and refused, `×` cancelled; a
   legacy console draws `+`, `v`, `~`, `!` and `x` (`keep::mark_glyph`).
-  Where egui draws the row, a connected server's Files in the desktop
-  window, it is a shape in a box of 12 points (`copy_mark`, `CopyShape`,
-  2026-12-22): a check; an arrow down; a clock, its hands at three; an
-  exclamation mark; a cross. Their strokes are 1.5 to 1.9 points wide,
-  standing in for the bold. The ink is the state's in either face: ACCENT
-  copying, OK kept, GOLD failed, stopped and refused, DIM the rest. It is
-  what tells the two checks apart, and the two arrows, so the shape keeps
-  it however its row stands, where a held row's glyph takes the selection's
-  colours. The words on a page's line one that say how its copy stands have
-  the same ink at rest, and so has Get it's job in a lead's sheet
+  Where egui draws the row, in the desktop window a connected server's in
+  every room but Discover, it is a shape in a box of 12 points
+  (`copy_mark`, `CopyShape`, 2026-12-22): a check; an arrow down; a clock,
+  its hands at three; an exclamation mark; a cross. Their strokes are 1.5
+  to 1.9 points wide, standing in for the bold. The ink is the state's in
+  either face: ACCENT copying, OK kept, GOLD failed, stopped and refused,
+  DIM the rest. It is what tells the two checks apart, and the two arrows,
+  so the shape keeps it however its row stands, where a held row's glyph
+  takes the selection's colours. The words on a page's line one that say
+  how its copy stands have the same ink at rest, as those on a card have,
+  and so has Get it's job in a lead's sheet
   (docs/ux-contracts/track-actions.md clause 29).
 - Glyphs live in code, never in the locale strings: a string that carries
   one bypasses the console gate (`legacy_conhost`) and draws as a question
@@ -288,14 +289,16 @@ still Back), the subject to a 12-cell floor (a title from its tail with
 `…`, a path by whole leading segments; a credit beside a title first,
 and a credit that goes whole gives back what gave way for it), and last
 the word or its state — the key still works. **In the desktop window**
-(2026-12-22, a connected server's Files) the word or its state is a
-**spot** on line one, drawn by the drawer of Add from YouTube's door under
-a name of its own (`HeadSpot`, `gui/files/egui_view.rs`), so a press aimed
-at one is never the other's. Its words are in their token at rest, and in
-TEXT and the semibold under the pointer, with the hand and no tooltip. It
-has the room of the wider of the two faces, so nothing on the line moves
-as it lights. What leads its words, its place, and what gives way for it,
-in points, are docs/ux-contracts/library-shell.md clause 13's.
+(2026-12-22) the word or its state is a **spot** on line one, drawn by the
+drawer of Add from YouTube's door under a name of each page's own
+(`HeadSpot`, `gui/browse/egui_view.rs`), so a press aimed at one is never
+another's. Its words are in their token at rest, and in TEXT and the
+semibold under the pointer, with the hand and no tooltip. It has the room
+of the wider of the two faces, so nothing on the line moves as it lights,
+and a state is given the word's room at the least, so nothing else moves as
+it takes the word's place and changes with no press. What leads its words,
+its place, and what gives way for it, in points, are
+docs/ux-contracts/library-shell.md clauses 13, 38 and 40's.
 
 ### Tabs
 One row, under the screen's state line (or first, on a page with none): the ACTIVE tab is a 1-row filled
@@ -741,16 +744,23 @@ and the words have the room of the widest page, so an arrow never slides
 from under the hand pressing it as the ninth page turns to the tenth.
 
 ### Card
-An album on a wall: its cover, its name, and a line under that, DIM. In
-cells the cover is 12 by 6 and the cards stand 2 columns and a row apart,
-the name BRIGHT + BOLD under the pointer. In the desktop window
-(2026-12-15) the cover is 96 points square with corners of 3, a hairline in
-the strong edge until there is a picture, the name 13 points on the 16
-under it and the other line 12.5 on the next, both cut with an ellipsis at
-the cover's width; the columns share the room's width. Under the pointer
-the card stands on a raised tile that reaches past it, its name in the
-semibold. The tile is paint: the card's own box takes the press. One press
-opens the album; a card has no verb, no right press and no tooltip
+An album on a wall: its cover, its name, and a line under that, DIM. On a
+connected server an album that has a copy says how it stands in that line's
+place, in the state's own ink (docs/ux-contracts/discovery-page.md clause
+162): in cells the word behind its glyph (`keep::mark_word`), in the
+selection's colours on the keyboard's card; in the desktop window as on a
+page's line one (2026-12-22; `keep_doors::mark_words`, `spot_look`), "! "
+before a trouble and the kit's check of 10 points, 6 clear, before kept and
+yours, its ink kept however the card stands. It is no control. In cells the
+cover is 12 by 6 and the cards stand 2 columns and a row apart, the name
+BRIGHT + BOLD under the pointer. In the desktop window (2026-12-15) the
+cover is 96 points square with corners of 3, a hairline in the strong edge
+until there is a picture, the name 13 points on the 16 under it and the
+other line 12.5 on the next, both cut with an ellipsis at the cover's
+width; the columns share the room's width. Under the pointer the card
+stands on a raised tile that reaches past it, its name in the semibold. The
+tile is paint: the card's own box takes the press. One press opens the
+album; a card has no verb, no right press and no tooltip
 (docs/ux-contracts/library-shell.md clause 37).
 
 ### List cursor
@@ -1128,12 +1138,12 @@ disabled controls' tips say WHY they're disabled. Harness note: the text
 reaches the pty as per-word runs (the diff renderer skips unchanged
 space cells) — e2e syncs must match word by word, not the whole phrase.
 **A tooltip egui draws is words alone**, with no glyph (the owner's ruling
-7 of 2026-12-01): a copy's mark says "kept" in a connected server's Files
-in the desktop window, and "✓ kept" in every room the cells draw, the ones
-in that window among them (`keep::mark_said`, `keep::mark_word`,
-2026-12-22). A part of a row with a tooltip and no press of its own, as
-that mark, senses the pointer over it and nothing else
-(`Gate::sense_hover`), so the row under it lights and takes the press.
+7 of 2026-12-01): a copy's mark says "kept" on the rows egui draws in the
+desktop window, and "✓ kept" in every room the cells draw, the ones in that
+window among them (`keep::mark_said`, `keep::mark_word`, 2026-12-22). A
+part of a row with a tooltip and no press of its own, as that mark, senses
+the pointer over it and nothing else (`Gate::sense_hover`), so the row
+under it lights and takes the press.
 
 ### Status, progress, notes
 One status line above the keyboard tips. Busy: fg LightBlue,

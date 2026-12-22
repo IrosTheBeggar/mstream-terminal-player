@@ -71,9 +71,11 @@ appear only when they would do something*.
    or the album with its credit and its year. A connected server's Files
    has egui's bar too *(2026-12-22)*: line two is your own server's, and
    line one ends the crumb in read-only and has Keep a copy's word where
-   the door would stand (library-shell.md clause 13). Playlists and a
-   connected server's other rooms keep the cells' bar until their own
-   faces are drawn.
+   the door would stand (library-shell.md clause 13). So have its other
+   rooms' *(the same day)*: Artists, Genres and Recent say read-only after
+   their name, and an artist's wall and an album's page have Keep a copy's
+   word (library-shell.md clauses 30, 38 and 40). Playlists keep the cells'
+   bar until their own face is drawn.
 3. The count reads `n items` (the wall keeps its `n albums`), in the
    locale's plural form — `1 item`, `1 album`, and ru's and pl's few and
    many; under an active filter it reads **`n of m`** — the narrowed view
@@ -339,3 +341,9 @@ drawing, the keys, and the three verbs composed from public App pieces
   library-shell.md's. Clause 3 left out what a count already gave way to on
   a connected server, and names it now: Keep a copy's word or the copy's
   state, and in cells the path.
+- **2026-12-22, later — A connected server's other bars drawn by egui**
+  (clause 2; docs/ux-contracts/library-shell.md, clauses 30, 38 and 40 and
+  its entry of that day on these rooms): those of Artists, Genres and
+  Recent, of the walls and of an album's page. Line two is your own
+  server's on each, and line one is too but for read-only, Keep a copy's
+  word and how a copy stands.

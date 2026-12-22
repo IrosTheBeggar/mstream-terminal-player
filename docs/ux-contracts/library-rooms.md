@@ -6,7 +6,7 @@
 | **Server API** | `GET/POST /api/v1/db/artists` → `{artists: [name…]}`, the server's order (A–Z, case-insensitive) · `POST /api/v1/db/artists-albums {artist}` → `{albums: [{name, year, album_art_file}]}` (since 6.28 with `album_artist`, null where the rows disagree, `artists` and `compilation`; no version sends an `artist`) in the server's order — every album the artist is on, compilations and features included (V17), plus one **name-less bucket** for the artist's loose tracks · `GET/POST /api/v1/db/genres` → `{genres: [{name, track_count}]}` — since mStream #716 (2026-10-28) `{source?}` in (`tag` · `model`, absent for both) and `sources: {tag, model}` out, the genre count of each kind · `POST /api/v1/db/genre-songs {genre, source?, limit?, offset?}` → tracks (everything when unpaged; `source` keeps the songs linked from that kind) · `POST /api/v1/db/recent/added {limit}` (required) → tracks newest first (`created_at DESC`), each carrying `created-at` · `POST /api/v1/db/album-songs {album, artist}` — `album: null` is the singles bucket (the webapp sends `album: null, artist: null`). All take `ignoreVPaths`; all answer through a federated peer's parent (the webapp's `peerReq` variants). **The play lists** (2026-09-23): `POST /api/v1/db/stats/recently-played {limit}` (required; `ignoreVPaths` optional) → tracks by `last_played DESC` · `POST /api/v1/db/stats/most-played {limit}` → tracks by `play_count DESC` where `play_count > 0`; both read the signed-in user's own `user_metadata`, render like every listing, and answer `[]` for a caller with no user (a federation key, a guest). A play is what the server has counted — the webapp's play sessions (`/api/v1/stats/plays`, 6.27) or the legacy 30-second scrobble; this player reports neither yet. **Rated** (2026-10-31): `GET /api/v1/db/rated` → a bare array of the signed-in user's rated tracks, highest rating first; `POST` with `{moods}` filtered; off the federation allowlist. **The mood filters** (mStream #1092, #1099): `moods` `{valence, energy, voice, tags[], threshold?}` in the POST body of `db/albums`, `db/artists`, `db/recent/added` (beside `limit`) and `db/rated`; a filtered song list's rows carry `moodMatch` (0–1, three places, or null) and keep the list's own order. |
 | **Already in this repo** | `LibraryNode::{Artists, Artist, Genres, Genre, Recent}` and `load_library` (`src/tui/worker.rs`, `RECENT_LIMIT = 100`); `entries_from_library` (`src/tui/app/entries.rs`: an artist row is its name, an album row `album_label` "Artist — Name (year)", a genre row `genre_label` "Name (count)", a track row `display_name`); the Library pane (`App.library`) with its `Drill` stack and the pane's **trail** — Back restores the parent listing and its cursor from the trail without asking again; `open_library_node`; the TUI's Library tab, which walks all five nodes today; the GUI's album wall (`src/gui/albums.rs`: cells, pages, per-slot covers, the drilled album's track list through `draw_pane_rows`) with `App.albums` as its cache; the browse top bar (docs/ux-contracts/browser-top-bar.md); the GUI nav rows Artists · Genres · Recent, placeholders that say the browse slice is coming. |
 | **Target surface** | the GUI player — three left-nav rooms (digits 3, 4, 5) over the shared App's Library pane; the artist's albums as the wall; the TUI changes nothing. **2026-09-23**: Last played and Most played as two more rows of the LIBRARY group over the same pane — no digit (the digits end at 9), the pointer's rooms; the TUI's Library root menu gains the two nodes. **2026-10-31**: **Rated** as one more LIBRARY row after Recent, no digit, hidden for a peer; the TUI's menu gains no row |
-| **Status** | contract extracted 2026-09-21 and **implemented the same day** in the GUI (`src/gui/library.rs`, the wall generalized in `src/gui/albums.rs`, the kit's `letter_strip`); **checked on the rig the same day** (`smoke/gui/scenario_library.py`: the artists list, Boukmanflow's wall with its Singles card, an album with the artist as Back, Esc up twice, chillhop's five tracks under the verbs, Recent's hundred). **2026-09-23**: Last played and Most played added (clauses 21–24), Recent's grammar over the same pane; the rig run opens both. **2026-10-31**: the mood filters redrawn as an overlay modal, and the Rated room (clauses 30–38), implemented and pinned by tests; not yet checked on the rig. **2026-12-15**: in the desktop window egui draws the six rooms' lists and a genre's songs on the session's own server (library-shell.md clauses 29–35); the same day the Albums wall, an artist's wall and an album's page followed (its clauses 36–43), and a wall's ↑ ↓, a card's and a song's words and the album's year changed in both faces (clauses 2, 7, 8 and 16); the mood modal and a peer's rooms are still the cells' there |
+| **Status** | contract extracted 2026-09-21 and **implemented the same day** in the GUI (`src/gui/library.rs`, the wall generalized in `src/gui/albums.rs`, the kit's `letter_strip`); **checked on the rig the same day** (`smoke/gui/scenario_library.py`: the artists list, Boukmanflow's wall with its Singles card, an album with the artist as Back, Esc up twice, chillhop's five tracks under the verbs, Recent's hundred). **2026-09-23**: Last played and Most played added (clauses 21–24), Recent's grammar over the same pane; the rig run opens both. **2026-10-31**: the mood filters redrawn as an overlay modal, and the Rated room (clauses 30–38), implemented and pinned by tests; not yet checked on the rig. **2026-12-15**: in the desktop window egui draws the six rooms' lists and a genre's songs on the session's own server (library-shell.md clauses 29–35); the same day the Albums wall, an artist's wall and an album's page followed (its clauses 36–43), and a wall's ↑ ↓, a card's and a song's words and the album's year changed in both faces (clauses 2, 7, 8 and 16); the mood modal is still the cells' there. **2026-12-22**: egui draws a connected server's Artists, Genres, Recent, walls and albums' pages there too, with their read-only and the marks of its copies (library-shell.md clauses 30, 37, 38, 40 and 41), and the kind of genre chosen on a connected server is kept to it, in both faces (clauses 26 and 27) |
 
 ## Intent
 
@@ -89,12 +89,12 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    "artist - title", so an album's song is found by an artist its row does
    not say.
 
-   *In the desktop window* egui draws these rows on the session's own
-   server, 20 points tall, as it draws Files' (library-shell.md clauses 15,
-   33 and 41): a genre's number in the monospace, 5 points after its name,
-   and only a number the server counted, where the cells dim any bracket
-   that ends an artist's or a genre's name; an album's numbers in the
-   monospace too.
+   *In the desktop window* egui draws these rows, whoever's server is
+   browsed *(2026-12-22)*, 20 points tall, as it draws Files'
+   (library-shell.md clauses 15, 33 and 41): a genre's number in the
+   monospace, 5 points after its name, and only a number the server
+   counted, where the cells dim any bracket that ends an artist's or a
+   genre's name; an album's numbers in the monospace too.
 3. **Counts** read `n items` in the header (the wall keeps `n albums`),
    `1 item` and `1 album` in their plural forms (clause 38); under the
    text filter, `n of m`. While a list is on its way with nothing on
@@ -148,13 +148,15 @@ matches nothing keeps the bar contract's rule (the way back is one key).
      list-cursor law). On an artist's wall `h`, Backspace, and Esc with the
      hand stowed climb back to the artists.
 
-   In the desktop window egui draws the walls on the session's own server
-   (library-shell.md clauses 36–39 and 43): covers of 96 points, spread so
-   that the last column ends under the pager, as many as stand whole over
-   the bar, their rows closing up where that fits one more. The keys and
-   the presses go by that page. In some windows it holds a row of cards
-   fewer than the cells', most often with a second strip up, and in a few
-   one more.
+   In the desktop window egui draws the walls, whoever's server is browsed
+   *(2026-12-22)* (library-shell.md clauses 36–39 and 43): covers of 96
+   points, spread so that the last column ends under the pager, as many as
+   stand whole over the bar, their rows closing up where that fits one
+   more. The keys and the presses go by that page. In some windows it holds
+   a row of cards fewer than the cells', most often with a second strip up,
+   and in a few one more. In either face a connected server's card whose
+   album has a copy says how that stands in place of the line under its
+   name (discovery-page.md clause 162).
 8. **The singles bucket**: the server's name-less album — the artist's
    loose tracks — is one card labelled **Singles**, no year, its art the
    server's pick; opening it asks album-songs with no album name and the
@@ -168,8 +170,8 @@ matches nothing keeps the bar contract's rule (the way back is one key).
    exists — and that view's Back reads the artist's name, not "Albums",
    because that is where Back goes. Its head names the album, its credit
    and the year its card knew (discovery-page.md clause 156). In the
-   desktop window egui draws it on the session's own server (library-shell.md
-   clauses 40 and 41).
+   desktop window egui draws it, whoever's server is browsed *(2026-12-22)*
+   (library-shell.md clauses 40 and 41).
 
 ### The letter strip
 
@@ -224,9 +226,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     names its credit and its year, "{album} — {credit} · {year}", on every
     server, and gives way in this order on every one (docs/ux-contracts/
     discovery-page.md, clauses 153–156). In the desktop window egui draws
-    a connected server's Files line, which gives way by points as
-    library-shell.md clause 13 says, its path by letters from the left, as
-    your own server's *(2026-12-22)*.
+    all these lines *(2026-12-22)*, which give way in this order by points:
+    the headings, an artist's wall and an album's page as library-shell.md
+    clauses 30, 38 and 40 say, and Files' as its clause 13 does, its path
+    by letters from the left, as your own server's.
 
 ### The play lists (2026-09-23)
 
@@ -257,19 +260,24 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     chosen — and the room opens on it. A kind with no genres on this server
     gives way to the other (an untagged library lists its generated
     genres); a server that predates the filter lists every genre, as
-    before.
+    before. *On a connected server* *(2026-12-22)* the kind chosen there is
+    that server's alone: the room opens on it there, on no other server,
+    and it is forgotten when the player quits, for a guest's choice is no
+    setting of yours. Where none was chosen the room opens on your own
+    server's kind.
 27. **The switch**: `Tags · Generated · Both` sits at the controls line's
     right, where a list of tracks wears its verbs — a list of genres has
     none — and the filter leads the line as in every room. The kind on
     screen is in the ok colour, the others dim, each a click (a pointer
     control, as the strip is). Choosing asks
     for the list again in place — no new level, so Back climbs where it did
-    — and keeps the choice; the kind already up asks nothing. Drawn only
-    while the server has both kinds, never over a genre's songs, and not
-    while the filter's field holds the line. In the desktop window it is a
-    segmented control on line two, the kind on screen marked in the accent,
-    and a kept filter's words are cut to leave it its room
-    (library-shell.md clause 31); in cells a long one runs under it.
+    — and keeps the choice, on a connected server for that server (clause
+    26); the kind already up asks nothing. Drawn only while the server has
+    both kinds, never over a genre's songs, and not while the filter's
+    field holds the line. In the desktop window it is a segmented control
+    on line two, the kind on screen marked in the accent, and a kept
+    filter's words are cut to leave it its room (library-shell.md clause
+    31); in cells a long one runs under it.
 28. **A genre's songs follow its list**: opened from the generated list, a
     genre lists the songs the model linked to it — never one that carries
     it only in its tags — and the other way round; from Both, or from a
@@ -607,6 +615,16 @@ or another wall stands there since; a cover asking once for its sharper
 copy, off the thread that draws, and a wall left or a page turned leaving
 nothing asked; and the same sizes, scales and languages.
 
+A connected server's rooms (2026-12-22): both faces ask how the same copies
+stand, in the same order, and so say the same word or state on a page and
+the same marks on its songs and cards; read-only on exactly Artists, Genres
+and Recent, besides Files; each state on a card in the year's place, in its
+own ink, a press on it opening the album; line one standing where it stood
+with the word in every state that is no wider, in ten languages; the same
+dead word under every dialog and popup; and none of it on your own server.
+In both faces, a kind of genre chosen on a connected server that is not in
+the settings, nor up on your own server or on another, and is up again there.
+
 ## Deviations log
 
 - **2026-09-21 — Implemented**: a wall's card opens through the pane's own
@@ -785,7 +803,8 @@ nothing asked; and the same sizes, scales and languages.
   29–35, whose log of the same day has the plan's decisions and where the
   two faces part). Their root lists and a genre's songs are egui's on the
   session's own server; an artist's wall, an album's page, the mood modal
-  and a peer's rooms are the cells' until their own changes.
+  and a peer's rooms are the cells' until their own changes *(a peer's are
+  egui's since 2026-12-22)*.
   - **The owner's answers.** Files' four fixes of 2026-12-08 hold here too,
     in both faces (Q-S4-1): no `0 items` while a list loads (clause 3), the
     empty words under a genre's lone `..` (clause 38), a press that drills
@@ -813,7 +832,8 @@ nothing asked; and the same sizes, scales and languages.
   decisions and where the two faces part). The Albums wall, an artist's
   wall and an album's page opened from either are egui's on the session's
   own server; a peer's are the cells', with their copy marks and their
-  read-only line one.
+  read-only line one *(egui's too since 2026-12-22, and it is the lists
+  that say read-only, not these)*.
   - **↑ and ↓ go from cover to cover** (Q-S5-1; clause 7), in both faces.
     They moved a row at a time, and ← → turn the page, so the covers inside
     a row were out of the keyboard's reach.
@@ -864,5 +884,21 @@ nothing asked; and the same sizes, scales and languages.
   whoever's server is browsed. A connected server's path gives way there
   by letters from the left, as your own server's does, the owner's answer
   of 2026-12-21; in cells it gives way by whole folders, as it did. The
-  rooms of this contract are the cells' on a connected server still, in
-  the window too.
+  rooms of this contract are the cells' on a connected server still, in the
+  window too *(no longer: the next entry)*.
+- **2026-12-22, later — A connected server's rooms drawn by egui in the
+  window** (clauses 2, 7, 9 and 16; library-shell.md clauses 29–43, whose
+  log of the same day has the plan's decisions and where the two faces
+  part). Artists, Genres and Recent, a genre's songs, both walls and an
+  album's page have the faces your own server's have, and say there what
+  the cells say: read-only after the three names, Keep a copy's word or the
+  copy's state on an artist's wall and an album's page, a copy's mark in a
+  song's lead and its state on a card.
+- **2026-12-22, later — The genres' switch keeps to its server** (clauses
+  26 and 27), in both faces. Pressed on a friend's server it was saved as
+  your own choice, so your own Genres opened on that kind from then on.
+  What is chosen on a connected server is now that server's, until the
+  player quits; that it is forgotten then is told to the owner, and was not
+  asked: a kind saved for each server would be a setting nobody asked for.
+  A connected server goes by its parent's address, so where that is edited
+  meanwhile its Genres open on your own kind again.
