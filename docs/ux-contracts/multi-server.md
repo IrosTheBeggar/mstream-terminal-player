@@ -1068,7 +1068,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
     player is closed;
   - a server that opens at its top (left there, or one of several libraries
     never opened before) shows an empty Files with no Back where that first
-    listing fails, until it is left and picked again;
+    listing fails, until it is left and picked again; so does Show in folder
+    for a song at the top of one with a single library;
+  - a folder on its way as its server asks for a new sign-in, and put back
+    by another request's error after that, takes the place of the rows put
+    back though they were used;
   - a read of the last server that fails while the switch is out ends the
     wait for it: the room says that the server picked is offline until it
     answers, and a server left may open meanwhile;

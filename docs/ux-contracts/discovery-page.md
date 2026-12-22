@@ -4805,7 +4805,8 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     answered the ping that asks for its gate: the one behind the connected
     server browsed, or behind another queued song. It stood there again when
     the song's server was next picked, and until then nothing said what had
-    come of a start or a Cancel pressed in it. The status line does now, as
+    come of a start or a Cancel pressed in it, nor of a Save in the picker
+    over it once both were closed (clause 144). The status line does now, as
     it comes.
 
   **Left as they are**, of what your own server refuses:
@@ -4813,6 +4814,4 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     for a start or a Save that is still out: where that is then refused,
     nothing says so;
   - a Save, a Clear finished or a Retry that was taken, and called refused
-    for another request's 401, is called so until the next press;
-  - a Save refused once the window of its queued song is closed is said only
-    when that song's server is next browsed.
+    for another request's 401, is called so until the next press.
