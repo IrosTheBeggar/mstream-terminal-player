@@ -799,6 +799,44 @@ fn the_pages_spot_drawn_lit_or_hidden_leaves_the_rest_of_the_line_where_it_was()
     assert_eq!(counted, [true, false], "the count stood, and gave way as the name grew");
 }
 
+/// A spot looks alike on line one and, smaller, on a card: its words in the
+/// regular of the size asked, in its tone, or while it is lit in the semibold
+/// and the text colour; a check in its first 10 points in the same ink, the
+/// words 16 in after it and at its left without one; and in too little room
+/// the words are cut there, the check's room taken off. Guards a card's state
+/// at line one's size, a check in another ink than its word, and a word that
+/// runs on over the next card.
+#[test]
+fn a_spot_looks_alike_at_either_size_and_is_cut_where_its_room_ends() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let states = [(JobMark::Kept, pal.ok), (JobMark::Yours, pal.dim), (JobMark::Copying, pal.accent), (JobMark::Failed, pal.gold)];
+    for (mark, tone) in states {
+        let short = keep_doors::mark_words(mark);
+        let long = SpotWords { words: format!("{} and what it would say in a longer language", short.words), ..short.clone() };
+        let indent = if short.ticked { 16.0 } else { 0.0 };
+        for (spot, cut) in [(&short, false), (&long, true)] {
+            for size in [WORDS, 12.5] {
+                for hot in [false, true] {
+                    let what = format!("{mark:?} at {size}, lit {hot}, cut {cut}");
+                    let shot = rig.drawn_by(Vec::new(), |ui, cx| {
+                        let at = pos2(LEFT, studio::caps_mid(ui, ONE, &body(size)));
+                        spot_look(ui, at, spot, size, 96.0, hot, cx.pal);
+                        BrowseShown::default()
+                    });
+                    let (ink, font) = if hot { (pal.text, strong(size)) } else { (tone, body(size)) };
+                    let word = shot.text(&spot.words);
+                    assert!(near(word.rect.min.x, LEFT + indent) && word.font == font && word.ink == ink, "{what}: {word:?}");
+                    assert!(word.cut == cut && near(word.wrap, 96.0 - indent), "{what}: {word:?}");
+                    let check = shot.inked_in(egui::Rect::from_x_y_ranges(LEFT..=LEFT + 10.0, ONE));
+                    assert_eq!(check.iter().map(|(.., ink)| *ink).collect::<Vec<_>>(), if spot.ticked { vec![ink] } else { Vec::new() }, "{what}: {check:?}");
+                }
+            }
+        }
+    }
+}
+
 // ── Keep a copy's marks ────────────────────────────────────────────────────
 
 /// Everything a copy can stand at.

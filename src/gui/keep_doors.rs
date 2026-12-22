@@ -396,28 +396,32 @@ pub(super) fn draw_spot(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, spot: 
     }
 }
 
-/// A page's spot in the words egui draws, and whether it is drawn or only
-/// keeps its room. The check of a kept copy and of one already yours is
-/// egui's to draw, as the YouTube door's is; a failure leads with its "! ",
-/// as every gold line does (the owner's ruling 6 of 2026-12-01); the other
-/// states are their words alone. The press goes with `live`. `None` where
-/// the page has no spot.
+/// How a copy that stands at `mark` is said in the words egui draws, on a
+/// page's line one and on a wall's card, with no press. The check of a kept
+/// copy and of one already yours is egui's to draw, as the YouTube door's is;
+/// a failure leads with its "! ", as every gold line does (the owner's ruling
+/// 6 of 2026-12-01); the other states are their words alone.
+#[cfg(feature = "window")]
+pub(crate) fn mark_words(mark: JobMark) -> SpotWords {
+    let said = keep::mark_said(mark);
+    let (words, tone) = match mark {
+        JobMark::Copying => (said, SpotTone::Accent),
+        JobMark::Kept => (said, SpotTone::Ok),
+        JobMark::Failed | JobMark::Stopped | JobMark::Refused => (format!("! {said}"), SpotTone::Gold),
+        JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled => (said, SpotTone::Dim),
+    };
+    SpotWords { words, tone, ticked: matches!(mark, JobMark::Kept | JobMark::Yours), act: None }
+}
+
+/// A page's spot in the words egui draws, the word or its copy's state
+/// ([`mark_words`]), and whether it is drawn or only keeps its room. The press
+/// goes with `live`. `None` where the page has no spot.
 #[cfg(feature = "window")]
 pub(crate) fn spot_words(spot: &PageSpot) -> Option<(SpotWords, bool)> {
     let Spot { mark, live } = spot.planned?;
-    let words = match mark {
-        None => keep_word(),
-        Some(mark @ (JobMark::Failed | JobMark::Stopped | JobMark::Refused)) => format!("! {}", keep::mark_said(mark)),
-        Some(mark) => keep::mark_said(mark),
-    };
-    let tone = match mark {
-        None | Some(JobMark::Copying) => SpotTone::Accent,
-        Some(JobMark::Kept) => SpotTone::Ok,
-        Some(JobMark::Failed | JobMark::Stopped | JobMark::Refused) => SpotTone::Gold,
-        Some(JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled) => SpotTone::Dim,
-    };
-    let ticked = matches!(mark, Some(JobMark::Kept | JobMark::Yours));
-    Some((SpotWords { words, tone, ticked, act: live.then_some(Act::KeepWord) }, spot.shown))
+    let word = || SpotWords { words: keep_word(), tone: SpotTone::Accent, ticked: false, act: None };
+    let words = mark.map_or_else(word, mark_words);
+    Some((SpotWords { act: live.then_some(Act::KeepWord), ..words }, spot.shown))
 }
 
 // ── The header line's give-way (spec §4.1.4) ────────────────────────────────
@@ -2950,6 +2954,24 @@ pub(crate) mod tests {
                 _ => format!("{} {said}", super::keep::mark_glyph(mark)),
             };
             assert_eq!(super::keep::mark_word(mark), word, "{code} {mark:?}");
+        }
+    }
+
+    /// Every state a copy can be in has its words for egui, the cancelled one
+    /// too, which a card says and a page's line one does not: the marks' own,
+    /// with "! " before the three troubles alone and a check before the two
+    /// that came through, none of them a press. Guards a trouble said without
+    /// its "! " on a card, or with two.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_copys_state_is_said_in_one_way_wherever_egui_says_it() {
+        let _guard = english();
+        for (mark, english) in MARKS {
+            let gold = matches!(mark, JobMark::Failed | JobMark::Stopped | JobMark::Refused);
+            let said = super::mark_words(mark);
+            assert_eq!(said.words, if gold { format!("! {english}") } else { english.to_string() }, "{mark:?}");
+            assert_eq!((said.tone == SpotTone::Gold, said.ticked), (gold, matches!(mark, JobMark::Kept | JobMark::Yours)), "{mark:?}");
+            assert_eq!(said.act, None, "{mark:?}");
         }
     }
 

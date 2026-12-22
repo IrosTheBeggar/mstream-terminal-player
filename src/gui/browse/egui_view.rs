@@ -1526,25 +1526,34 @@ pub(crate) fn draw_spot(pen: &mut Pen, spot: &HeadSpot, x: f32) {
         return;
     }
     let HeadSpot { words: spot, id, .. } = spot;
-    let (ui, pal) = (pen.ui, pen.cx.pal);
-    let w = spot_width(ui, spot);
+    let w = spot_width(pen.ui, spot);
     let rect = egui::Rect::from_x_y_ranges(x..=x + w, pen.at.line_one);
     let response = spot.act.clone().and_then(|act| pen.control(rect, Id::new(id), act));
     let hot = pen.cx.gate.hot(response.as_ref());
+    spot_look(pen.ui, pos2(x, pen.one()), spot, WORDS, w + 1.0, hot, pen.cx.pal);
+}
+
+/// How a spot looks at `size` points, on a page's line one ([`draw_spot`]) and
+/// on a wall's card: its check, where it has one, the kit's 10 points from
+/// `at`'s left, on the middle of the words' small letters, and its words 6
+/// after it; in its tone, or while `hot` in the text colour and the semibold.
+/// `at` is where the spot starts, on the middle its line's capitals stand by
+/// (`studio::caps_mid` at this size), and `room` how wide the two may be, which
+/// cuts the words with an ellipsis.
+pub(crate) fn spot_look(ui: &Ui, at: Pos2, spot: &SpotWords, size: f32, room: f32, hot: bool, pal: &Pal) {
     let tone = match spot.tone {
         SpotTone::Accent => pal.accent,
         SpotTone::Ok => pal.ok,
         SpotTone::Gold => pal.gold,
         SpotTone::Dim => pal.dim,
     };
-    let (ink, font) = if hot { (pal.text, strong(WORDS)) } else { (tone, body(WORDS)) };
-    let mid = pen.one();
-    let mut from = x;
+    let (ink, font) = if hot { (pal.text, strong(size)) } else { (tone, body(size)) };
+    let mut from = at.x;
     if spot.ticked {
-        studio::check(ui, pos2(from + TICK / 2.0, studio::led_mid(ui, mid, &body(WORDS), false)), ink);
+        studio::check(ui, pos2(from + TICK / 2.0, studio::led_mid(ui, at.y, &body(size), false)), ink);
         from += TICK + TICK_GAP;
     }
-    studio::text(ui, pos2(from, mid), &spot.words, font, ink, x + w - from + 1.0, Align2::LEFT_CENTER);
+    studio::text(ui, pos2(from, at.y), &spot.words, font, ink, at.x + room - from, Align2::LEFT_CENTER);
 }
 
 /// What a room's letters stand for: those something on its list starts
