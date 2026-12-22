@@ -763,10 +763,11 @@ fn a_press_aimed_at_one_spot_is_never_the_other_ones() {
 /// spot stands, is settled before the folder lands. So as it does the count
 /// comes in at the right, where it fits, and nothing else changes, with a
 /// spot and without one. The room a column narrower at a time, from one that
-/// holds all of it to one where the count goes too. Guards read-only gone
-/// with the count, which drew the word to the left at every drill and let it
-/// out again as the folder landed; and read-only let in by the count's room,
-/// which at the opening size put it on for as long as a folder listed.
+/// holds all of it to one where the count goes too, however narrow the face
+/// makes that. Guards read-only gone with the count, which drew the word to
+/// the left at every drill and let it out again as the folder landed; and
+/// read-only let in by the count's room, which at the opening size put it on
+/// for as long as a folder listed.
 #[test]
 fn as_a_peers_folder_lands_its_count_comes_in_and_nothing_else_moves() {
     let _en = in_locale("en");
@@ -777,7 +778,7 @@ fn as_a_peers_folder_lands_its_count_comes_in_and_nothing_else_moves() {
         let landed = Lines { count: Some("10 items".into()), ..Lines::peers("music/Vela", spot.clone()) };
         let listing = Lines { count: None, ..landed.clone() };
         let mut ways = std::collections::BTreeSet::new();
-        for width in (30..=90).rev() {
+        for width in (8..=90).rev() {
             rig.part.width = width;
             let before = rig.pass(&listing.view(), Vec::new());
             let after = rig.pass(&landed.view(), Vec::new());
