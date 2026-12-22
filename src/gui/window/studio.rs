@@ -11881,13 +11881,17 @@ mod copy_marks {
 
     /// Each mark keeps its ink, soft edges and all, inside its box of 12
     /// points at every scale, on the middle of whole points and beside it,
-    /// so a row's lead of 20 holds it and nothing beside it is touched; and
-    /// it is bold: some of it is lit whole. Guards a ring stroked outside its
-    /// radius, as egui strokes one, which ran over the box's edge.
+    /// and with its middle halfway across a pixel both ways (at 125 % a row
+    /// 20.4 down puts it there), so a row's lead of 20 holds it and nothing
+    /// beside it is touched; and it is bold: some of it is lit whole. Guards a
+    /// ring stroked outside its radius, as egui strokes one, which ran over
+    /// the box's edge, and a mark that greys, or grows past its box, on half
+    /// a pixel.
     #[test]
     fn a_copys_mark_keeps_its_ink_inside_its_twelve_points() {
-        for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
-            for at in [pos2(20.0, 20.0), pos2(20.3, 19.6)] {
+        for ppp in [1.0_f32, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            let half = ((20.0 * ppp).round() + 0.5) / ppp;
+            for at in [pos2(20.0, 20.0), pos2(20.3, 19.6), pos2(half, half), pos2(20.0, half)] {
                 let own = Rect::from_center_size(at, vec2(12.0, 12.0));
                 for shape in SHAPES {
                     let shot = seen(ppp, |ui| copy_mark(ui, at, shape, Color32::WHITE));

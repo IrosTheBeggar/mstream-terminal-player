@@ -1287,6 +1287,8 @@ struct Listed {
     playing: Option<String>,
     verbs: bool,
     nothing_matched: bool,
+    /// The marks of the rows on view, a peer's.
+    marks: Vec<Option<JobMark>>,
 }
 
 impl Listed {
@@ -1301,7 +1303,7 @@ impl Listed {
 
     /// `entries` from the top, 16 rows of them on view at 100×30.
     fn of(entries: Vec<Entry>) -> Listed {
-        Listed { lines: Lines::main(), entries, first: 0, fit: 16, cursor: None, playing: None, verbs: true, nothing_matched: false }
+        Listed { lines: Lines::main(), entries, first: 0, fit: 16, cursor: None, playing: None, verbs: true, nothing_matched: false, marks: Vec::new() }
     }
 
     /// What the face draws from: the window over the entries as the slot
@@ -1318,7 +1320,7 @@ impl Listed {
             playing: self.playing.as_deref(),
             verbs: self.verbs,
             words: None,
-            marks: Vec::new(),
+            marks: self.marks.clone(),
             nothing_matched: self.nothing_matched,
         };
         FilesView { body: Body::Rows(rows), ..self.lines.view() }
@@ -2110,6 +2112,88 @@ fn every_line_on_a_20_pt_row_keeps_its_feet_inside_at_every_scale() {
                 let shot = rig.rest(view, *at);
                 let texts = feet_inside(&shot, ppp, bands, &format!("{face} at {ppp}, {what}"));
                 assert!(texts >= 2, "{face} at {ppp}, {what}: {texts} lines drawn");
+            }
+        }
+    }
+}
+
+/// A peer's folder in every language, at the opening size at each scale, at
+/// the floor with key hints, wide, and in windows dragged to an odd size, in
+/// the system's face, Noto Sans, a wide face and a narrow one: its words stand
+/// whole or cut with an ellipsis inside the room, no two over one another, and
+/// each keeps the ink of its letters in its line. So for read-only, the word
+/// and each way the folder's own copy may stand, and for rows wearing every
+/// mark there is, whose names are full of letters that reach down: at rest,
+/// under the keyboard's cursor, and with the pointer on a name or on a mark.
+/// A mark keeps to its row's lead, with the row's name after it, and its
+/// tooltip hangs whole inside the window, the last row's over the bar too.
+/// Guards a mark over the name beside it or the row under it on half a pixel,
+/// a longer language's state run over the count, and a tooltip off the edge.
+#[test]
+fn every_language_lays_a_peers_files_out_inside_its_columns_in_every_window_and_face() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let items = crate::gui::discover::plural("gui.files.items", 1234);
+    let marks: Vec<JobMark> = KEEPS.into_iter().flatten().chain([JobMark::Cancelled]).collect();
+    let deep = "peerlib/Vela/Pocz\u{105}tek (gjpqy)/Live at the Kepler Observatory";
+    let long = "Gypsy jig (quickly), a title that runs on far past the room any row of any window has for it, and then on past that, \u{e7}\u{e3}o";
+    // `..`, then a folder and a song under each mark, the second song named
+    // longer than any room.
+    let mut entries = vec![Entry::Parent];
+    let mut worn = vec![None];
+    for (k, mark) in marks.iter().enumerate() {
+        entries.extend([folder(&format!("Pi\u{119}\u{107} jag\u{f3}d [gjpqy] {k}")), track(if k == 1 { long } else { "Qualquer can\u{e7}\u{e3}o (gjpqy)" }, 6012.0)]);
+        worn.extend([Some(*mark); 2]);
+    }
+    let wide = {
+        let points = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 800.0));
+        ("wide".to_string(), Cells { points, grid: Rect::new(0, 0, 160, 50), ppp: 1.0 }, part(160, 50, false, false, true))
+    };
+    let windows: Vec<_> = windows().into_iter().chain([wide]).collect();
+    for (face, fonts) in every_face() {
+        for (window, cells, part) in &windows {
+            let mut rig = Rig::new();
+            if let Some(fonts) = &fonts {
+                rig.set_in(fonts.clone());
+            }
+            (rig.cells, rig.part) = (*cells, *part);
+            let (at, room) = (geom(*cells, *part, 0), cells.rect(*part));
+            let end = at.right - 8.0;
+            let line = |k: usize| Rangef::new(at.rows.min.y + 20.0 * k as f32, at.rows.min.y + 20.0 * (k + 1) as f32);
+            let bands: Vec<Rangef> = [at.line_one, at.line_two].into_iter().chain((0..at.fit).map(line)).collect();
+            let fit = at.fit.min(entries.len());
+            let lead = |k: usize| egui::Rect::from_x_y_ranges(at.left..=at.left + 20.0, line(k));
+            let name = |k: usize| pos2(at.left + 60.0, line(k).center());
+            for (s, spot) in KEEPS.into_iter().enumerate() {
+                // Each spot over the rows from another place in the list.
+                let first = (s * 2).min(entries.len() - fit);
+                let marks = worn[first..first + fit].to_vec();
+                let path = if s % 2 == 0 { deep } else { "peerlib/Gypsy" };
+                let lines = Lines { count: Some(items.clone()), ..Lines::peers(path, Some(keeps(spot, true, true))) };
+                let listed = Listed { lines, first, fit, cursor: Some(first + 3), marks, ..Listed::of(entries.clone()) };
+                let view = listed.view();
+                for (to, under) in [(AWAY, "at rest"), (name(4), "on a song's name"), (lead(5).center(), "on a mark")] {
+                    let what = format!("{locale}, {face}, {window}, {spot:?}, {under}");
+                    let shot = rig.rest(&view, to);
+                    whole_or_cut(&shot, room, &what);
+                    assert!(feet_inside(&shot, cells.ppp, &bands, &what) > fit, "{what}: a line for each row, and the room's");
+                    let bounds = [(at.line_one, end), (at.line_two, end)].into_iter().chain((0..fit).map(|k| (line(k), at.right - 10.0 - 8.0)));
+                    for (band, ends) in bounds {
+                        let on = shot.line(band);
+                        for pair in on.windows(2) {
+                            assert!(pair[1].rect.min.x >= pair[0].rect.max.x - 0.5, "{what}: {:?} over {:?}", pair[1].words, pair[0].words);
+                        }
+                        assert!(on.last().is_none_or(|last| last.rect.max.x <= ends + 0.5), "{what}: ends by {ends}: {on:?}");
+                    }
+                    for k in 0..fit {
+                        let mark = lead(k);
+                        let over: Vec<_> = shot.inked().into_iter().filter(|(rect, ..)| rect.intersects(mark.shrink(0.1)) && !mark.expand(0.01).contains_rect(*rect)).collect();
+                        assert!(over.is_empty(), "{what}: row {k}'s mark out of its lead {mark:?}: {over:?}");
+                        assert!(!shot.inked_in(mark).is_empty() || first + k == 0, "{what}: row {k} wears its mark");
+                        let words = shot.line(line(k));
+                        assert!(words[0].rect.min.x >= mark.max.x - 0.01, "{what}: row {k}'s name after its lead: {words:?}");
+                    }
+                }
+                tips_whole(&mut rig, &view, lead(fit - 1).center(), &format!("{locale}, {face}, {window}: the last row's mark"));
             }
         }
     }

@@ -412,19 +412,27 @@ pub(crate) fn thumbs(shot: &Shot, pal: &Pal) -> Vec<(egui::Rect, Color32)> {
 /// regular, and its semibold, or else its bold, for the strong words; egui's
 /// own faces behind them. None where it has not.
 pub(crate) fn noto() -> Option<egui::FontDefinitions> {
+    systems(&["NotoSans-Regular.ttf"], &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"])
+}
+
+/// The room's faces with the first of `regular` this system has as the UI
+/// face, and the first of `strong` for the strong words, egui's own behind
+/// them; None where it has not both.
+fn systems(regular: &[&str], strong: &[&str]) -> Option<egui::FontDefinitions> {
     let windows = std::env::var_os("WINDIR").map(|dir| std::path::PathBuf::from(dir).join("Fonts"));
-    let linux = ["/usr/share/fonts/truetype/noto", "/usr/share/fonts/noto"].map(std::path::PathBuf::from);
-    let dirs: Vec<std::path::PathBuf> = windows.into_iter().chain(linux).collect();
+    let linux = ["noto", "dejavu", "liberation"].into_iter().flat_map(|dir| [format!("/usr/share/fonts/truetype/{dir}"), format!("/usr/share/fonts/{dir}")]);
+    let mac = std::path::PathBuf::from("/System/Library/Fonts/Supplemental");
+    let dirs: Vec<std::path::PathBuf> = windows.into_iter().chain(linux.map(std::path::PathBuf::from)).chain([mac]).collect();
     let read = |names: &[&str]| dirs.iter().flat_map(|dir| names.iter().map(move |name| dir.join(name))).find_map(|path| std::fs::read(path).ok());
-    let (regular, semibold) = (read(&["NotoSans-Regular.ttf"])?, read(&["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"])?);
+    let (regular, strong) = (read(regular)?, read(strong)?);
     let mut fonts = egui::FontDefinitions::default();
-    for (name, face) in [("noto", regular), ("noto-strong", semibold)] {
+    for (name, face) in [("system", regular), ("system-strong", strong)] {
         fonts.font_data.insert(name.into(), std::sync::Arc::new(egui::FontData::from_owned(face)));
     }
     let behind = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
     let family = |first: &[&str]| first.iter().map(|name| name.to_string()).chain(behind.iter().cloned()).collect::<Vec<String>>();
-    fonts.families.insert(egui::FontFamily::Proportional, family(&["noto"]));
-    fonts.families.insert(egui::FontFamily::Name(crate::gui::window::panel::STRONG.into()), family(&["noto-strong", "noto"]));
+    fonts.families.insert(egui::FontFamily::Proportional, family(&["system"]));
+    fonts.families.insert(egui::FontFamily::Name(crate::gui::window::panel::STRONG.into()), family(&["system-strong", "system"]));
     Some(fonts)
 }
 
@@ -469,6 +477,16 @@ pub(crate) fn windows() -> Vec<(String, Cells, Rect)> {
 /// it, and Noto Sans where the system has that.
 pub(crate) fn faces() -> Vec<(&'static str, Option<egui::FontDefinitions>)> {
     std::iter::once(("the UI face", None)).chain(noto().map(|fonts| ("Noto Sans", Some(fonts)))).collect()
+}
+
+/// [`faces`], and the widths of the faces other systems have, where this one
+/// has them: Verdana or DejaVu Sans, as wide as a Linux desktop's; Arial or
+/// Liberation Sans, as narrow as a Mac's.
+pub(crate) fn every_face() -> Vec<(&'static str, Option<egui::FontDefinitions>)> {
+    let wide = systems(&["verdana.ttf", "Verdana.ttf", "DejaVuSans.ttf"], &["verdanab.ttf", "Verdana Bold.ttf", "DejaVuSans-Bold.ttf"]);
+    let narrow = systems(&["arial.ttf", "Arial.ttf", "LiberationSans-Regular.ttf"], &["arialbd.ttf", "Arial Bold.ttf", "LiberationSans-Bold.ttf"]);
+    let more = [("a wide face", wide), ("a narrow face", narrow)];
+    faces().into_iter().chain(more.into_iter().filter_map(|(face, fonts)| Some((face, Some(fonts?))))).collect()
 }
 
 /// Every scale and every tag set, and a level: the longest run of moods.

@@ -5296,6 +5296,108 @@ fn painted_in_its_part(stage: &Stage, gui: &Gui, full: &egui::FullOutput, what: 
     assert!(drawn > 2, "{what}: {drawn} primitives");
 }
 
+/// A peer's Files stands where the user's own does, in every language, at the
+/// opening size, at the floor with key hints and wide, at every scale, the
+/// queue open and folded: its part is the content's columns from the row over
+/// its first to the bar, and all it paints lies in it, with the word, beside
+/// a crumb too long for the line as well, and with a copy's state, at rest,
+/// with the pointer on the spot, on a song's name with its verbs, and on a
+/// row's mark with its tooltip up, while the folder lists, and with no
+/// session. Every row's whole height is over the bar; the spot is a control on
+/// line one wherever it stands, clear of the way back, and its words are drawn
+/// whole; and the tooltip is a part of its own, whole inside the window. (In
+/// windows of an odd size the face's own tests stand it.) Guards a word run
+/// under the queue in a language longer than English, and a tooltip its row's
+/// part cuts.
+#[test]
+fn a_peers_files_stands_in_its_part_in_every_language_and_every_window() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let sizes = [(100, 30, false), (100, 24, true), (160, 50, false)];
+    let windows = sizes.into_iter().flat_map(|size| [1.0, 1.25, 1.5, 2.0, 3.0].map(|ppp| (size, ppp)));
+    for ((w, h, hints), ppp) in windows {
+        let short = "peerlib/Boukmanflow";
+        let deep = "peerlib/Boukmanflow/Live at the Kepler Observatory, the second night of three";
+        let states = [
+            (None, short, false),
+            (None, deep, true),
+            (Some(JobMark::Refused), short, true),
+            (Some(JobMark::Stopping), short, false),
+            (Some(JobMark::Kept), short, true),
+        ];
+        for (own, path, open) in states {
+            let what = format!("{locale}, {w}x{h} at {ppp}, {path}, {own:?}, queue {open}");
+            let stage = Stage::sized(w, h, ppp);
+            let cells = stage.cells;
+            let mut gui = keeping::peer_gui();
+            gui.chrome.forced = Some(FRAME);
+            (gui.config.gui.key_hints, gui.ui.key_hints, gui.queue_open) = (hints, hints, open);
+            marked_folder(&mut gui);
+            let mut entries = gui.app.files.entries.clone();
+            entries.extend((0..40).map(|k| {
+                let mut song = keeping::tapes(None)[0].clone();
+                song.filepath = format!("peerlib/Boukmanflow/Big/{k:02} - Rooftop Cypher, the long version for the end of the night.mp3");
+                keeping::file_row(&song)
+            }));
+            keeping::files_at(&mut gui, path, entries);
+            stage.turn(&mut gui, Vec::new());
+            while !keeping::land_lookups(&mut gui, &marked_jobs(own)).is_empty() {
+                stage.turn(&mut gui, Vec::new());
+            }
+            stage.turn(&mut gui, Vec::new());
+
+            let content = crate::gui::content_rect(w, h, open, hints);
+            let bar = bar::top(cells.grid, hints);
+            let part = Rect::new(content.x, 1, content.width, bar - 1);
+            let (_, at, shown) = laid_out(&gui);
+            let fit = shown.expect("its rows").1;
+            assert!(at.rows.min.y + 20.0 * fit as f32 <= cells.rect(Rect { y: bar, height: 1, ..part }).min.y + 0.01, "{what}: whole rows over the bar");
+            let spot = on_the_word(&stage, &gui);
+            assert!(spot.min.x >= at.left + 20.0 && spot.max.x <= at.right - 8.0 + 0.01, "{what}: the spot on line one: {spot:?}");
+            assert!((spot.center().y - at.line_one.center()).abs() < 1.0, "{what}: {spot:?}");
+            let mark = egui::pos2(at.left + 10.0, on_room_row(&gui, 3).y);
+            for (to, under, dwell) in [
+                (stage.cells.points.max - egui::vec2(20.0, 10.0), "at rest", false),
+                (spot.center(), "on the spot", false),
+                (on_room_row(&gui, 3), "on a song", false),
+                (mark, "on a mark", true),
+            ] {
+                let what = format!("{what}, the pointer {under}");
+                gui.ui.pointer = Some(cells.under(to));
+                draw_at(&mut gui, w, h);
+                let _ = stage.pass(&gui, vec![egui::Event::PointerMoved(to)]);
+                let _ = stage.pass(&gui, Vec::new());
+                if dwell {
+                    stage.clock.set(stage.clock.get() + crate::kit::TIP_DELAY.as_secs_f64());
+                }
+                let (out, full) = stage.shot(&gui, Vec::new(), false);
+                assert_eq!(laid_out(&gui).0, part, "{what}: the room's part");
+                painted_in_its_part(&stage, &gui, &full, &what);
+                let in_the_spot = |clipped: &egui::epaint::ClippedShape| match &clipped.shape {
+                    egui::Shape::Text(text) if spot.contains(text.pos + text.galley.size() / 2.0) => Some(!text.galley.elided),
+                    _ => None,
+                };
+                assert_eq!(full.shapes.iter().filter_map(in_the_spot).collect::<Vec<_>>(), [true], "{what}: the spot's words whole");
+                if dwell {
+                    let (said, room) = (crate::gui::keep::mark_said(JobMark::Kept), room_paint(&stage, &gui));
+                    let says = |shape: &egui::Shape| matches!(shape, egui::Shape::Text(text) if text.galley.text() == said && !text.galley.elided);
+                    let mut tips = full.shapes.iter().filter(|clipped| clipped.clip_rect != room && says(&clipped.shape)).map(|clipped| clipped.clip_rect);
+                    let tip = tips.next().unwrap_or_else(|| panic!("{what}: a tooltip that says {said:?}"));
+                    let own = out.parts.iter().any(|part| part.rect == tip && part.holes.is_empty());
+                    assert!(own && cells.points.contains_rect(tip), "{what}: its tooltip, whole in the window: {tip:?}");
+                }
+            }
+            // While it lists, and with no session.
+            gui.app.files.set(Vec::new());
+            for (loading, connected) in [(true, true), (false, false)] {
+                (gui.app.files.loading, gui.app.connected) = (loading, connected);
+                stage.turn(&mut gui, Vec::new());
+                let (_, full) = stage.shot(&gui, Vec::new(), false);
+                painted_in_its_part(&stage, &gui, &full, &format!("{what}, listing {loading}, connected {connected}"));
+            }
+        }
+    }
+}
+
 /// A list room stands where Files does, in its columns from the row over its
 /// first to the bar, at the floor with key hints and without, at the
 /// window's opening size and wide, the queue open and folded, at every
