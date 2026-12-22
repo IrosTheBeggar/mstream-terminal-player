@@ -395,8 +395,8 @@ fn draw_results(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     };
 
     // The failure taxonomy (clauses 40–44): pending and probe are quiet
-    // busy lines; an empty answer names itself, and Retry appears exactly
-    // where a retry can change the answer.
+    // busy lines; an empty answer names itself, behind a "! " where it is a
+    // warning, and Retry appears exactly where a retry can change the answer.
     if sonic.pending || sonic.probe {
         let busy =
             if sonic.probe { t!("gui.sonic.probing") } else { t!("gui.sonic.plotting") };
@@ -408,11 +408,14 @@ fn draw_results(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             .note
             .clone()
             .unwrap_or_else(|| t!("gui.sonic.no_matches").to_string());
-        let style = match sonic.empty {
-            SonicEmpty::TurnedOff | SonicEmpty::NotAnalyzed => Style::default().fg(th().gold),
-            SonicEmpty::Plain | SonicEmpty::ScanPending => dim(),
+        let room = body.width as usize;
+        let (rows, style) = match sonic.empty {
+            SonicEmpty::TurnedOff | SonicEmpty::NotAnalyzed => {
+                (crate::kit::warned_rows(&note, room), Style::default().fg(th().gold))
+            }
+            SonicEmpty::Plain | SonicEmpty::ScanPending => (crate::kit::wrap_words(&note, room), dim()),
         };
-        for (i, line) in crate::kit::wrap_words(&note, body.width as usize).into_iter().enumerate() {
+        for (i, line) in rows.into_iter().enumerate() {
             if i as u16 >= body.height {
                 break;
             }

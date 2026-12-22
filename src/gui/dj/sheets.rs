@@ -1118,7 +1118,8 @@ fn draw_genres(frame: &mut Frame, gui: &mut Gui, rect: Rect, open: &Open) -> Opt
         return note;
     }
     if let Some(err) = &picker.failed {
-        put(frame, x0, y, &t!("gui.dj.genres_failed"), Style::default().fg(th().gold));
+        let words = crate::kit::warned(&t!("gui.dj.genres_failed"));
+        put(frame, x0, y, &super::super::bar::clip(&words, TEXT_W as usize), Style::default().fg(th().gold));
         put(frame, x0, y + 1, &super::super::bar::clip(err, TEXT_W as usize), dim());
         return note;
     }

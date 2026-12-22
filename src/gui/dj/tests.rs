@@ -1618,6 +1618,8 @@ fn genres_are_ticked_in_the_sheet_and_written_to_the_dj_servers_entry() {
     assert_eq!(library.genre_mode, GenreMode::Blacklist);
 }
 
+/// The failure leads with its "! "; the reason under it, dim, is the same
+/// warning's and has none of its own.
 #[test]
 fn a_failed_genres_load_says_so_in_the_sheet() {
     let _en = english();
@@ -1627,7 +1629,7 @@ fn a_failed_genres_load_says_so_in_the_sheet() {
     let effects = gui.app.apply_event(Event::GenresFailed { seq, why: "the server said no".into() });
     gui.pend(effects);
     let all = sheet_text(&mut gui);
-    assert!(all.contains("Could not load genres") && all.contains("the server said no"), "{all}");
+    assert!(all.contains("! Could not load genres") && all.contains("the server said no") && !all.contains("! the server"), "{all}");
     key(&mut gui, KeyCode::Esc);
     assert!(gui.dj.sheet.is_none() && gui.app.dj_panel.genres.is_none());
 }

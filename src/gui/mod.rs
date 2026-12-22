@@ -9884,13 +9884,39 @@ mod tests {
             Some("the server hasn't analyzed any music yet — a path needs the discovery scan to have run".into());
         let text = draw(&mut gui).join("\n");
         assert!(text.contains("hasn't analyzed any music"), "got:\n{text}");
+        assert!(!text.contains("! the server"), "a wait is no warning:\n{text}");
         assert!(text.contains("Retry"), "scan-pending is worth retrying:\n{text}");
 
         gui.app.sonic.empty = crate::tui::app::SonicEmpty::TurnedOff;
         gui.app.sonic.note = Some("sonic discovery has been switched off on this server".into());
         let text = draw(&mut gui).join("\n");
-        assert!(text.contains("switched off"), "got:\n{text}");
+        assert!(text.contains("! sonic discovery has been switched off"), "got:\n{text}");
         assert!(!text.contains("Retry"), "nothing to retry when the feature is gone:\n{text}");
+    }
+
+    /// A warning in the narrow room, the queue open, has its "! " before its
+    /// first row alone, and says its last word in a language with no blanks to
+    /// break at, though the room's own are in English as yet: wrapped by words
+    /// such a sentence would stand on one row, cut.
+    #[test]
+    fn a_road_that_cannot_be_plotted_warns_to_its_last_word() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = sonic_gui();
+        gui.queue_open = true;
+        gui.app.sonic.start = Some(track("lib/a.mp3", "A", 200.0));
+        gui.app.sonic.end = Some(track("lib/b.mp3", "B", 210.0));
+        gui.app.sonic.view = crate::tui::app::SonicView::Results;
+        gui.app.sonic.fetched = true;
+        gui.app.sonic.empty = crate::tui::app::SonicEmpty::NotAnalyzed;
+        let note = "開始の曲はまだ解析されていません。解析はサーバーが自分のペースで進めます。";
+        gui.app.sonic.note = Some(note.into());
+        // The room's 47 cells, a wide character two of them.
+        let rows: Vec<String> = draw(&mut gui).iter().map(|row| row.chars().skip(17).take(47).collect()).collect();
+        let screen = rows.join("\n");
+        let at = rows.iter().position(|row| row.starts_with("! ")).unwrap_or_else(|| panic!("no mark:\n{screen}"));
+        assert!(rows[at + 1].starts_with("  ") && !rows[at + 1].starts_with("   "), "in under the words:\n{screen}");
+        let said: String = [&rows[at], &rows[at + 1]].iter().flat_map(|row| row.split_whitespace()).collect();
+        assert_eq!(said, format!("!{note}"), "\n{screen}");
     }
 
     #[test]

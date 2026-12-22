@@ -146,7 +146,7 @@ carries the config flag, the route carries the data — so:
     analyzed any music yet, so there's nothing to build a path through. It
     works once the discovery scan has run." with Retry (a scan that
     finished in the meantime resolves on the next try). Flag gone →
-    **turned off**: "Sonic discovery has been switched off on this
+    **turned off**: "! Sonic discovery has been switched off on this
     server.", no retry — and the nav entry goes with the next ping.
 41. Transport/server errors are **transient**: "No matches found." with
     Retry. (The record notes: don't blame the library for a build the

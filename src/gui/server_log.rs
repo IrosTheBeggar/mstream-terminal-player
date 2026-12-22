@@ -1336,11 +1336,11 @@ pub(crate) fn draw<A: Clone + 'static>(
         return;
     }
 
-    // With nothing to show, one sentence; a failure while lines are held
-    // takes the last row under them.
+    // With nothing to show, one sentence; a failure, a warning behind its
+    // "! ", takes the last row under the lines while some are held.
     if let Some(error) = &log.model.error {
         let at = if error_row { top + rows as u16 } else { top };
-        span(frame, area.x, at, right, error, Style::default().fg(th().gold));
+        span(frame, area.x, at, right, &crate::kit::warned(error), Style::default().fg(th().gold));
     } else if held == 0 {
         let words = if !log.model.answered {
             t!("gui.admin.log.waiting")
@@ -2581,7 +2581,8 @@ mod tests {
 
         log.model.fail(&ApiError::Network("connection refused".into()));
         let (text, fg) = sentence(&mut log, &mut ui);
-        assert!(text.starts_with(&*t!("gui.admin.log.failed")), "{text}");
+        let failed = crate::kit::warned(&t!("gui.admin.log.failed"));
+        assert!(text.starts_with(&failed), "{text}");
         assert_eq!(fg, th().gold);
         assert!(!log.model.gated, "a network failure only slows the poll");
 
@@ -2592,7 +2593,7 @@ mod tests {
         let buf = render(&mut log, &mut ui, (80, 5), area, &plain());
         assert!(row(&buf, 1).contains("quiet"));
         assert_eq!(buf[(0, 4)].fg, th().gold);
-        assert!(row(&buf, 4).starts_with(&*t!("gui.admin.log.failed")));
+        assert!(row(&buf, 4).starts_with(&failed), "{}", row(&buf, 4));
     }
 
     #[test]
@@ -2629,7 +2630,7 @@ mod tests {
 
         let mut ui = Surface::new();
         let buf = render(&mut log, &mut ui, (100, 4), Rect::new(0, 0, 100, 4), &plain());
-        assert_eq!(row(&buf, 1).trim_end(), t!("admin.gate_unauthorized"));
+        assert_eq!(row(&buf, 1).trim_end(), crate::kit::warned(&t!("admin.gate_unauthorized")));
     }
 
     // ── Copy, download and the highlight ────────────────────────────────────

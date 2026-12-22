@@ -671,7 +671,7 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     asked for last: what comes late for another kind, or from another
     server, changes nothing *(2026-12-22)*. Its empty states:
     "No genres found on this server." · "No genres match "{query}"." ·
-    "Could not load genres", the reason dim under it. A 401 that comes
+    "! Could not load genres", the reason dim under it. A 401 that comes
     while the list loads is taken for its answer *(2026-12-22)*, for it does
     not say what it refuses: the reason is "session expired — sign in
     again", and a list that comes after all still fills the sheet. A peer's

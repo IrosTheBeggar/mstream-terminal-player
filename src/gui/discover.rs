@@ -1580,7 +1580,10 @@ fn draw_table(frame: &mut Frame, gui: &mut Gui, content: Rect, table_y: u16, str
     let mut list = list;
     match pane_now {
         Pane::Off => {
-            sentence_lines(frame, list, &t!("gui.discover.turned_off"), Style::default().fg(th().gold));
+            let rows = crate::kit::warned_rows(&t!("gui.discover.turned_off"), list.width as usize);
+            for (y, row) in (list.y..list.bottom()).zip(rows) {
+                put(frame, list.x, y, &row, Style::default().fg(th().gold));
+            }
             return;
         }
         Pane::ScanPending => {
@@ -1651,13 +1654,13 @@ pub(crate) fn again_button(frame: &mut Frame, ui: &mut Surface<Act>, (x, y): (u1
     ui.click(rect, act);
 }
 
-/// "couldn't reach this source" in the warning colour, with Try again at
-/// its right (clause 83) — the server's words only under the pointer: the
-/// page shows no status codes.
+/// "couldn't reach this source" in the warning colour behind its "! ", with
+/// Try again at its right (clause 83) — the server's words only under the
+/// pointer: the page shows no status codes.
 fn failure_line(frame: &mut Frame, gui: &mut Gui, at: Rect, err: &str) {
     let retry = t!("gui.discover.retry").to_string();
     let retry_w = width(&retry) as u16;
-    let words = t!("gui.discover.failed").to_string();
+    let words = crate::kit::warned(&t!("gui.discover.failed"));
     let room = at.width.saturating_sub(retry_w + 2) as usize;
     let shown = super::bar::clip(&words, room).into_owned();
     put(frame, at.x, at.y, &shown, Style::default().fg(th().gold));
@@ -3550,7 +3553,7 @@ mod tests {
         assert_eq!(gui.app.taste.latch, TasteLatch::Probing);
         gui.app.apply_event(Event::DiscoveryProbe { available: false, taste: false });
         let all = draw(&mut gui).join("\n");
-        assert!(all.contains("Sonic discovery has been switched off on this server.") && !all.contains("• switched off"), "{all}");
+        assert!(all.contains("! Sonic discovery has been switched off on this server.") && !all.contains("• switched off"), "{all}");
         assert!(!all.contains("Try again") && !all.contains("Check again"), "no retry:\n{all}");
         // A transport failure: the half that failed says so, with Try again.
         let mut gui = session_gui();
@@ -3558,7 +3561,7 @@ mod tests {
         fail(&mut gui, TastePart::Main, TasteFailure::Failed("server error 502: bad gateway".into()));
         let rows = draw(&mut gui);
         let all = rows.join("\n");
-        assert!(all.contains("couldn't reach this source") && all.contains("Try again"), "{all}");
+        assert!(all.contains("! couldn't reach this source  Try again"), "{all}");
         assert!(!all.contains("502") && !all.contains("bad gateway"), "no status code on the page:\n{all}");
         assert!(!all.contains("no answer"), "the failure line alone, no state line:\n{all}");
         assert_no_counts(&rows);
@@ -3567,6 +3570,54 @@ mod tests {
         let act = gui.ui.hit(retry).expect("Try again is a click target");
         gui.act(act);
         assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Taste { .. }))), "Try again asks again");
+    }
+
+    /// The table's two warnings in every language, in the narrowest room (100
+    /// columns, the queue open): each has one "! ", before its first row. The
+    /// one for a room switched off says its sentence to the end, though
+    /// Japanese has no blanks to break it at: wrapped by words it was one row,
+    /// cut. A failure gives up the mark's cells and not the button's: led
+    /// after it was cut, it would push Try again two cells past the table.
+    #[test]
+    fn the_tables_warnings_lead_once_and_lose_neither_words_nor_button_in_every_language() {
+        let codes = ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let narrow = |failure: TasteFailure| {
+            let mut gui = session_gui();
+            key(&mut gui, KeyCode::Char('G'));
+            fail(&mut gui, TastePart::Main, failure);
+            gui.queue_open = true;
+            gui
+        };
+        // The gold rows that open at the room's left edge, 47 cells of it.
+        let gold = |buffer: &ratatui::buffer::Buffer| -> Vec<(u16, String)> {
+            let lit = |x: u16, y: u16| buffer[(x, y)].fg == th().gold;
+            let said = |y: u16| -> String { (17..64).filter(|x| lit(*x, y)).map(|x| buffer[(x, y)].symbol()).collect() };
+            (3..25).filter(|y| lit(17, *y)).map(|y| (y, said(y))).collect()
+        };
+        let packed = |text: &str| text.split_whitespace().collect::<String>();
+
+        let mut gui = narrow(TasteFailure::Forbidden);
+        gui.app.apply_event(Event::DiscoveryProbe { available: false, taste: false });
+        let rows = gold(&draw_buffer(&mut gui));
+        let whole = crate::kit::warned(&rust_i18n::t!("gui.discover.turned_off"));
+        assert_eq!(packed(&rows.iter().map(|(_, row)| row.as_str()).collect::<String>()), packed(&whole), "{code}");
+        assert!(rows.iter().enumerate().all(|(i, (_, row))| row.starts_with(if i == 0 { "! " } else { "  " })), "{code}: {rows:?}");
+
+        let mut gui = narrow(TasteFailure::Failed("server error 502".into()));
+        let buffer = draw_buffer(&mut gui);
+        let rows = gold(&buffer);
+        let [(y, said)] = &rows[..] else { panic!("{code}: one row: {rows:?}") };
+        assert!(said.starts_with("! ") && !said.starts_with("! !"), "{code}: {said}");
+        let retry = rust_i18n::t!("gui.discover.retry").to_string();
+        let first = 17 + crate::kit::width(said) as u16 + 2;
+        let end = first + crate::kit::width(&retry) as u16;
+        assert!(end <= 17 + 45, "{code}: Try again ends inside the table: {end}");
+        let drawn: String = (first..end).map(|x| buffer[(x, *y)].symbol()).collect();
+        assert_eq!(packed(&drawn), packed(&retry), "{code}");
+        for x in [first, end - 1] {
+            assert_eq!(gui.ui.hit(Position { x, y: *y }), Some(Act::Disc(DiscAct::Again)), "{code}: pressed where it is drawn");
+        }
     }
 
     #[test]

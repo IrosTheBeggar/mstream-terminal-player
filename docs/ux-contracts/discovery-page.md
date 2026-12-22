@@ -747,12 +747,12 @@ answer and the visit (the session generation, clause 31).
 82. **A 403 re-pings before it names a reason** (the sonic-path contract's
     clause 40, same probe, reading this room's gate): the gate still on →
     clause 81's sentence and Check again (the index is not there yet); the
-    gate gone → "Sonic discovery has been switched off on this server."
+    gate gone → "! Sonic discovery has been switched off on this server."
     in the pane (no state line since 2026-10-16), no retry, and the row
     goes with the next ping (clause 1). A failed probe leaves no "asking…" standing. Entering
     the room while the probe is out starts the visit afresh but asks
     nothing: the probe's verdict lands first.
-83. **Transport and server errors** say "couldn't reach this source" (the
+83. **Transport and server errors** say "! couldn't reach this source" (the
     webapp's words) in the warning colour, with **Try again**, in the
     panes of the half that failed — the line alone says so since the
     state line left (2026-10-16) — and the other half's rows stand, as do
