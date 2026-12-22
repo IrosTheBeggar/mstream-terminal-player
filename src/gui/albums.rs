@@ -935,10 +935,12 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
 /// what the cells' page reads. The frame gives the page its face only while a
 /// session is up (`middle::mark`). While the album holds no song it is on its
 /// way or empty, and says which; else the pane's whole listing, `..` first
-/// and never hidden, its songs in the page's own words.
+/// and never hidden, its songs in the page's own words. On a peer line one has
+/// the spot the slot settled, and the songs on view wear their copies' marks,
+/// read from the App's holder, which the slot asked.
 #[cfg(feature = "window")]
 pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::AlbumFace<'a> {
-    use super::browse::egui_view::{Body, Places, Rows};
+    use super::browse::egui_view::{Body, HeadSpot, Places, Rows};
     use super::search::RowWords;
     let pane = &gui.app.library;
     let body = match slot.window {
@@ -952,7 +954,12 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: Some(RowWords::Songs(song_words(gui))),
-            marks: Vec::new(),
+            marks: if gui.app.session.peer.is_some() {
+                let shown: Vec<_> = pane.entries.iter().enumerate().skip(first).take(visible).collect();
+                keep_doors::row_marks(&gui.app, &shown, false)
+            } else {
+                Vec::new()
+            },
             nothing_matched: super::library::nothing_matched(gui),
         }),
         None if pane.loading => Body::Listing,
@@ -960,6 +967,7 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
     };
     egui_view::AlbumFace {
         head: album_head(gui),
+        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(egui_view::KEEP, spot)),
         controls: super::browse::controls(gui, pane.has_tracks(), None),
         place: keep_doors::sig(|hasher| keep_doors::hash_node(gui.app.library_stack.here(), hasher)),
         body,

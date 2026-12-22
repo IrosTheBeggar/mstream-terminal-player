@@ -12,9 +12,10 @@
 //!
 //! An album's page ([`show_album`]) is a browse room whose line one is the way
 //! back to the wall it was opened from, the album, its credit and its year,
-//! and the count (the AlbumTracks board). It is drawn by the shared module
-//! ([`album_line`]), for a room that says an album alike on another line, and
-//! gives way in points in the order the cells' does ([`fit`]).
+//! on a peer Keep a copy's word or how the album's copy stands, and the count
+//! (the AlbumTracks board). It is drawn by the shared module ([`album_line`]),
+//! for a room that says an album alike on another line, and gives way in
+//! points in the order the cells' does ([`fit`]).
 //!
 //! A wall ([`show_wall`]) has line one, line two with no verbs, for it lists
 //! no song, on the Albums room's the strips, and a page of cards under them,
@@ -36,8 +37,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{AlbumHead, Grid, card_lines};
 use crate::api::types::Album;
 use crate::gui::browse::egui_view::{
-    APART, BACK, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, IN, Letters, Line, Pen, STEP, WORDS, WayBack, album_line, aside,
-    back_and_name, fit, geom, lead, opener, runs_from, strips,
+    APART, BACK, Body, BrowseCx, BrowseShown, Controls, FIGURES, Geom, HeadSpot, IN, Letters, Line, Pen, STEP, WORDS, WayBack, album_line,
+    aside, back_and_name, fit, geom, lead, opener, runs_from, strips,
 };
 use crate::gui::cover::egui_view::{Sharpener, keep_slots, sharp_picture};
 use crate::gui::moods::StripPart;
@@ -109,11 +110,16 @@ pub(crate) fn cards_over(at: &Geom, ppp: f32, grid: Grid, n: usize) -> Option<eg
 
 /// What the egui ids of the page's own controls are made from.
 const PAGE: &str = "library-album";
+/// Its page's name for Keep a copy's word ([`HeadSpot::keep`]).
+pub(crate) const KEEP: &str = "library-album-keep";
 
 /// What an album's page draws from: the model's own, none of it copied but
 /// its words.
 pub(crate) struct AlbumFace<'a> {
     pub head: AlbumHead,
+    /// Keep a copy's word on a peer's page, or how the album's own copy
+    /// stands; None on one's own server, and while the album has neither.
+    pub spot: Option<HeadSpot>,
     pub controls: Controls<'a>,
     /// What names the album on screen from pass to pass, its node's hash
     /// (`keep_doors::hash_node`): a press on a row goes by it.
@@ -130,7 +136,7 @@ pub(crate) struct AlbumFace<'a> {
 pub(crate) fn show_album(ui: &Ui, view: &AlbumFace, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
     let way = way_out(&pen, PAGE, &view.head.back, false);
-    album_line(&mut pen, &way, &view.head, None);
+    album_line(&mut pen, &way, &view.head, view.spot.as_ref());
     pen.controls(&view.controls);
     match &view.body {
         Body::Rows(rows) => pen.rows(rows, view.place),
