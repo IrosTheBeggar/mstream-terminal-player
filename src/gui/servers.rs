@@ -241,6 +241,9 @@ struct Owed {
     account: String,
     /// The session had been up, and what the App says of its end stands.
     ran_out: bool,
+    /// A window was up as it was last looked at. Whether a field has the keys
+    /// under it, the frame without it is the first to tell.
+    covered: bool,
 }
 
 pub(crate) struct ServersUi {
@@ -1554,7 +1557,7 @@ fn sign_in_form(gui: &Gui, account: String) -> Form {
 /// waited for meanwhile, and the line at the bottom has nothing newer.
 fn owe(gui: &mut Gui, account: String, ran_out: bool) {
     gui.servers.switching = None;
-    gui.servers.owed = Some(Owed { account, ran_out });
+    gui.servers.owed = Some(Owed { account, ran_out, covered: false });
     gui.note = None;
 }
 
@@ -1588,13 +1591,18 @@ pub(crate) fn settle(gui: &mut Gui) -> bool {
     let stands = !(app.connected || app.connecting || app.signing_in)
         && config::same_server(&owed.account, &app.keep_session_owner());
     let asks = t!("gui.srv.sign_in").to_string();
+    let covered = !gui.free_for_a_window();
+    let uncovered = !covered && owed.covered;
     let pressing = gui.pressed_at.is_some_and(|at| at.elapsed() < AT_REST);
-    if stands && (!gui.free_for_a_window() || pressing || gui.typing_words()) {
+    if stands && (covered || uncovered || pressing || gui.typing_words()) {
         let says = gui.note.is_none();
         if says {
             gui.note = Some((asks, false));
         }
-        return says;
+        if let Some(owed) = &mut gui.servers.owed {
+            owed.covered = covered;
+        }
+        return says || uncovered;
     }
     if !stands {
         return owes_nothing(gui);
@@ -5204,6 +5212,7 @@ mod tests {
                 assert!(!signs_in_at(&gui, ATTIC) && !gui.app.connected && gui.servers.switching.is_none(), "{what}");
                 assert_eq!(said(&gui), Some("this server needs a sign-in"), "{what}");
                 gui.act(close.clone());
+                assert!(settle(&mut gui) && !signs_in_at(&gui, ATTIC), "{what}: a frame without it first");
                 assert!(settle(&mut gui) && signs_in_at(&gui, ATTIC) && !gui.servers.drop_open, "{what}");
                 assert!(!settle(&mut gui), "{what}: once");
             }

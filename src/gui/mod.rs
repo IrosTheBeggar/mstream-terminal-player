@@ -10068,7 +10068,9 @@ mod tests {
     /// over it, and the next letters went into the account's name. The sign-in
     /// waits for the word, and the line at the bottom says so: in a room's
     /// field, and in Now Playing's, which does not say where its caret is. A
-    /// field that has the keys and no word holds nothing back.
+    /// field that has the keys and no word holds nothing back. Nor does the
+    /// form come between the two where a window that lay over the word closes:
+    /// under it, no field is known to have the keys.
     #[test]
     fn a_sign_in_waits_for_the_word_that_is_being_typed() {
         let _en = crate::setup::tests::in_locale("en");
@@ -10104,6 +10106,12 @@ mod tests {
                 frame_with(&mut gui, Vec::new());
                 assert!(gui.servers.form.is_none(), "{field}: it is there still, with no session");
                 assert_eq!(gui.note().map(|(text, _)| text).as_deref(), Some("this server needs a sign-in"), "{field}");
+                for up in [true, false, false] {
+                    let code = || servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() };
+                    gui.servers.qr = up.then(code);
+                    frame_with(&mut gui, Vec::new());
+                    assert!(gui.servers.form.is_none(), "{field}: under a code's window, and after it");
+                }
                 types(&mut gui, "");
                 frame_with(&mut gui, Vec::new());
                 assert!(gui.servers.form.is_some(), "{field}: the word is done with");
