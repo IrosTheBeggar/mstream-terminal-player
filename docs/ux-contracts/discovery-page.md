@@ -1595,7 +1595,10 @@ three other Boukmanflow albums, the destination `copies` with
      says what came of it (`App::keep_take_landed`): its copy live,
      "copying Borrowed Tapes…"; refused, "couldn't start: {the server's
      words}" (GOLD; a 403's too — the gate is asked again, clause 147);
-     its end, later, as any copy's.
+     its end, later, as any copy's. **A cancel that did not go out, or was
+     not answered**, is said there too, "couldn't cancel: your server
+     didn't answer" (GOLD), where no Copies list is up to say it
+     *(2026-12-22: pressed in Keep a copy's own window, nothing said it)*.
 119. **Tips** name a key only where it works: `c` only on a connected
      server's row, tile or sheet while the copy gate holds, `C` only
      while the indicator stands. Held connected-server row: "Enter play
@@ -2346,13 +2349,15 @@ screen names a choice, a place, a state or an action needed right there**
      Clear finished has been answered, or when the list no longer has that
      copy *(2026-12-22)*: asked, not cleared, for the list is the newest
      hundred and cannot say whether a copy was cleared or is only older
-     than those. So is the opener's row once its window closes, and a
-     lookup an error dropped (any failed request clears every wait, but a
-     401 that ends no session), its rows first on the next frame. Where
-     your own server refuses its sign-in while a connected one is browsed
-     over its own tunnel (multi-server.md clause 27), that is the lookup's
-     answer: its rows stand as they were, with no mark where none had
-     come, and that lookup is not made again until the page is opened anew
+     than those. A finished copy that this client's list never held keeps
+     its mark until the page is opened anew. The opener's row is asked again
+     too once its window closes, and a lookup an error dropped (any failed
+     request clears every wait, but a 401 that ends no session), its rows
+     first on the next frame. Where your own server refuses its sign-in
+     while a connected one is browsed over its own tunnel (multi-server.md
+     clause 27), that is the lookup's answer: its rows stand as they were,
+     with no mark where none had come, and that lookup is not made again
+     until the page is opened anew
      *(2026-12-22: every frame looked them up again, as fast as the
      refusals came)*. An album page waits for its credit before it asks,
      so its rows carry it and its own ask goes first. A
@@ -4762,15 +4767,18 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     what your server answers of them stands, in this room too. The list is
     asked only while a copy on screen moves and as Copies opens (clause
     112), so a page left open with nothing moving goes on saying it until
-    then, or until it is opened anew. A list or a lookup asked before the
-    clear, or before a Retry, does not undo it.
+    then; and of a copy that this client's list never held, one made and
+    cleared in the webapp, until it is opened anew. A list or a lookup asked
+    before the clear, or before a Retry, does not undo it.
   - **Your own server out of reach is said** (clauses 107 and 130). With a
     connected server browsed over its own tunnel, yours can be away for a
     while: a Quick Connect one whose tunnel is dialled anew. Keep a copy's
     button, Retry, Cancel and Clear finished did nothing then and said
     nothing; they say "your server didn't answer" in their own places, and
-    the next press tries again. And the connected server was asked what you
-    have, so no album was ever missing: that stays unknown.
+    the next press tries again. A Cancel pressed in Keep a copy's own
+    window says it on the status line (clause 118), where one that was sent
+    and not answered is said now as well. And the connected server was asked
+    what you have, so no album was ever missing: that stays unknown.
   - **Your own server's refusal is an answer** (clauses 143 and 161). While
     a connected server is browsed over its own tunnel, your own can refuse
     the sign-in saved for it, and that ends no session (multi-server.md

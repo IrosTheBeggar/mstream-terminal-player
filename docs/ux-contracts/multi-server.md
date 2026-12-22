@@ -109,9 +109,9 @@ parent changes a peer's label only.
    opens pre-filled (a server with no credentials opens in public mode);
    a login that yields a token replaces the stored one, a public save
    leaves it alone. A peer has no edit form: its row opens Info instead.
-   *This surface:* where the switch to that server, or to a peer of it, is
-   still out as a new address is saved, it is made anew at that address
-   *(2026-12-22)*.
+   *This surface:* where the session is that server's, or a peer of it's,
+   and none is up as an edit is saved, it is asked again at once, with the
+   address, the sign-in and the trust saved *(2026-12-22)*.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
@@ -271,6 +271,8 @@ parent changes a peer's label only.
       a Quick Connect server keeps its own tunnel for as long as its peer is
       browsed: a move may fail, a sign-in be typed there first, and Keep a
       copy, Stats and Admin ask the parent whichever way the session goes.
+      It keeps it for a queued song of its peer's as well, for as long as
+      Keep a copy is offered there (discovery-page.md clause 159).
     - **No sign-in form opens there**: a password would go to another
       operator's server. A sign-in for a peer is made at its parent, the
       account and the token are saved under the parent as at any sign-in,
@@ -353,7 +355,9 @@ parent changes a peer's label only.
     first survivor after it, else the last survivor; playing state,
     position (when the current track survived), shuffle and repeat are
     preserved. A queue that belonged entirely to the removed server ends
-    as a Clear would. A DJ pointed at that server is disarmed.
+    as a Clear would. A DJ pointed at that server is disarmed. *This
+    surface:* one removed while it is browsed is browsed on until another is
+    picked, and is not listed again by that *(2026-12-22)*.
 36. **A missing or hidden peer keeps its tracks in the queue**; a missing
     peer's tracks simply fail at play time and walk clause 37.
 37. **The failure walk** (a track that will not load): a local copy is
@@ -647,11 +651,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
   again with the new token, or through the proxy when the parent declines;
   `direct: false` holds for the session. A Quick Connect parent's tunnel is
   kept while the peer is not direct and whenever the ticket is due, and let
-  go once the peer is *(not while that is browsed, since 2026-12-22)*. Not
-  ported: the record's `federationMissing` gate on
-  wanting direct (a missing peer's access call fails at the parent and
-  waits for the gap, which comes to the same), and the endpoint-id dedupe
-  of one peer under two parents (the id is kept on the ticket for it).
+  go once the peer is *(since 2026-12-22 not while that is browsed, nor
+  while Keep a copy is offered on its songs)*. Not ported: the record's
+  `federationMissing` gate on wanting direct (a missing peer's access call
+  fails at the parent and waits for the gap, which comes to the same), and
+  the endpoint-id dedupe of one peer under two parents (the id is kept on
+  the ticket for it).
 - **2026-09-18 — Tunnels do not yet follow the queue** (clause 38): the
   api worker holds one Quick Connect bridge, so a queued row on another
   tunnel is skipped with a word until that server is dialled again. A
@@ -912,23 +917,44 @@ additions to drawn idioms. Revisit if discussion disagrees.
     peer the player opened on never left the longer way at all: its parent,
     not browsed first, was not known to hand out direct access. The session
     moves once it is open, the parent's tunnel is kept for as long as the
-    peer is browsed (clause 27), and the ping the parent is sent for Keep a
-    copy says what it hands out.
+    peer is browsed, and for a queued song that Keep a copy is offered on
+    (clause 27), and the ping the parent is sent for Keep a copy says what
+    it hands out.
   - **What stood behind a server left went on to the next** (clause 11).
     With a folder open, the next server stood at its top with the way back
     lit, and Back put the last one's folders under its name. A folder being
     opened as the server was left put its path back where the next one
     failed, and Try again opened the next one there. A server opened by a
     pasted code was asked for the folder the last one was in, which it does
-    not have; it opens where it was left, and the one the session is on,
-    its code pasted anew, stays where it is. The folder of the server it
-    takes the place of is kept, as a switch keeps it. How far down Files was
-    scrolled, the page of the Albums wall and a filter being typed went on
-    to the next server as well. In the terminal player the last one's
-    sign-in did too: a server opened there by a pasted code was sent its
-    token, and saved with its account. So was one opened, in either, after
-    the last one's pairing code was found gone. And Back, pressed while a
-    server's first folder was being opened, was undone as that answered.
+    not have. In the GUI it opens where it was left, and the folder of the
+    server it takes the place of is kept, as a switch keeps it; the terminal
+    player opens it at its top. The one the session is on, its code pasted
+    anew, stays where it is in either. How far down Files was scrolled, the
+    page of the Albums wall and a filter being typed went on to the next
+    server as well. In the terminal player the last one's sign-in did too: a
+    server opened there by a pasted code was sent its token, and saved with
+    its account. So was one opened, in either, after the last one's pairing
+    code was found gone.
+  - **Back from the folder a server is opened in** has no column to show.
+    Pressed while that folder was being opened it was undone as that
+    answered. Pressed later, that folder's rows stay until the one above has
+    come: where it did not come, or a row still shown was opened meanwhile
+    and failed, they stood under the wrong name for good. Back is undone
+    then, as any folder that will not open is.
+  - **A pairing code was lost** (clause 2), the one way to its server and an
+    admin's to hand out. A Quick Connect server that opened by its answer
+    alone (left for another before it had answered, or its code taken back)
+    was saved with the code of the one before it, or with none. The next
+    launch then said that its code was gone, or opened the other server
+    under its name, which was sent its sign-in. A code is saved for the
+    server that it names, none is taken away but by Remove, and one already
+    filed under another's name is not used: the server says that its code is
+    gone. And a parent's code, pasted with its peer as the session, was not
+    saved where the parent asked for a sign-in.
+  - **A new code was not tried** where the server's tunnel was still there,
+    refused with the old one: the form failed after ten seconds at every
+    press, until the server and its peers had been left for ten seconds. A
+    tunnel that was refused is dialled anew with the code pasted.
   - **A tunnel dialled for a server left** came up all the same, and the
     server picked since was connected through it, its own token handed to
     the one left; a dial that failed ended the wait for the server picked,
@@ -949,6 +975,16 @@ additions to drawn idioms. Revisit if discussion disagrees.
     the old one, and was let go under it. And the queue's rows of a server
     whose address or password was edited were asked for without its token,
     or with the old one, and skipped, until a server was next connected.
+  - **An edit made because the server would not open was not used** (clause
+    7). With the server offline, its address put right was saved, and Try
+    again asked at the old one. A password typed for one that had signed the
+    user out was asked for again by Try again; and a certificate trusted was
+    not. It is asked again as the edit is saved.
+  - **A server removed while it was browsed came back** into the list, first
+    and with no sign-in, as another was picked or the player closed (clause
+    35). And the question before a server is removed kept the number of a
+    row, which a switch that landed meanwhile gave to another: Yes removed
+    that one, its token and its pairing code with it.
 
   **Left as they are.** Two leave a peer's session where no press helps,
   until it is left and picked again, or its parent hands out another
@@ -974,8 +1010,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
     again as soon as it has answered.
 
   And of any switch:
-  - a server whose address is edited while it is offline is tried again at
-    the old one, until it is picked again;
+  - a code pasted while its server's tunnel runs is not tried, and is saved
+    all the same: an old one is what the next launch dials;
+  - a code pasted for a server of the list asks for its password again;
+  - a server whose code is taken back while it is being connected opens for
+    that run, and is not listed;
   - a read of the last server that fails while the switch is out ends the
     wait for it: the room says that the server picked is offline until it
     answers, and a server left may open meanwhile;
