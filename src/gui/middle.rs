@@ -1,15 +1,16 @@
 //! The Library's frame drawn by egui in the GUI's window: the nav column, an
 //! armed pick's banner on the row under the strip, and the queue panel, round
 //! the room. A room with a face of its own is a part of the frame too, drawn
-//! by egui on the session's own server: Files (src/gui/files/egui_view.rs);
-//! the six list rooms, Artists to Most played, at their lists and inside a
-//! genre (src/gui/library/egui_view.rs); the walls of covers, the Albums
+//! by egui: Files (src/gui/files/egui_view.rs), whoever's server is browsed;
+//! and on the session's own server the six list rooms, Artists to Most
+//! played, at their lists and inside a genre
+//! (src/gui/library/egui_view.rs); the walls of covers, the Albums
 //! room's and an artist's inside a list room, with the album's page opened
 //! from either (src/gui/albums/egui_view.rs); and Search, wherever its own
-//! drill stands (src/gui/search/egui_view.rs). On a peer's session Files alone
-//! is egui's. A peer's other rooms and every other room the cells draw as they
-//! always have. It is a part of the chrome's pass (src/gui/chrome.rs), and its
-//! face is `egui_view`; what is here happens in the cells' own draw.
+//! drill stands (src/gui/search/egui_view.rs). A peer's other rooms and every
+//! other room the cells draw as they always have. It is a part of the
+//! chrome's pass (src/gui/chrome.rs), and its face is `egui_view`; what is
+//! here happens in the cells' own draw.
 //!
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
 //! order ([`mark`]) instead of drawing the nav and the banner. Where the room

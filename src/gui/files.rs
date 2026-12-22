@@ -198,7 +198,12 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: None,
-            marks: keep_doors::row_marks(&gui.app, &files.entries.iter().enumerate().skip(first).take(visible).collect::<Vec<_>>(), true),
+            marks: if gui.app.session.peer.is_some() {
+                let shown: Vec<_> = files.entries.iter().enumerate().skip(first).take(visible).collect();
+                keep_doors::row_marks(&gui.app, &shown, true)
+            } else {
+                Vec::new()
+            },
             nothing_matched: nothing_matched(gui),
         }),
     };
@@ -260,7 +265,7 @@ fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: Optio
     let path = gui.app.path.clone();
     let files = t!("gui.nav.files").to_string();
     let prefix = format!("{files} {} ", forward_glyph());
-    let tail = format!(" · {}", t!("gui.srv.read_only"));
+    let tail = keep_doors::read_only_tail();
     let back = has_back(gui);
     let spot = keep_doors::page_spot(gui);
     // The count ends one cell in (browser-top-bar clause 1).

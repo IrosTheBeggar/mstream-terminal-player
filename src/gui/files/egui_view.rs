@@ -23,6 +23,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::gui::Act;
 use crate::gui::browse::egui_view::{BACK, BACK_GAP, Body, BrowseCx, BrowseShown, Controls, FIGURES, IN, Pen, WORDS, geom, name_width};
+use crate::gui::discover;
 use crate::gui::window::studio::{self, Icon, Pal, body, mono, strong};
 use crate::gui::ytdl_here::{SpotTone, SpotWords};
 
@@ -208,10 +209,11 @@ fn spot_width(ui: &Ui, spot: &SpotWords) -> f32 {
 /// left, to 96 points at the least, then the spot's line gives way to the
 /// plain one; on the plain line read-only goes, then the crumb is cut 16
 /// before the count, which stands. With no count, while a folder lists,
-/// read-only stands where it fits before the room's end: gone with the
-/// count, it would draw the spot in at every drill and let it out again as
-/// the listing lands. The rest of the line is laid out as though the count
-/// had already gone (Q-S2-4). A spot that is not drawn keeps its room.
+/// read-only stands where it will with one of two figures: gone with the
+/// count, or let in by its room, it would move the spot at every drill and
+/// again as the listing lands. The rest of the line is laid out as though
+/// the count had already gone (Q-S2-4), which moves nothing. A spot that is
+/// not drawn keeps its room.
 fn head(pen: &mut Pen, head: &Head) {
     let (ui, at, pal) = (pen.ui, pen.at, pen.cx.pal);
     if head.back {
@@ -219,9 +221,9 @@ fn head(pen: &mut Pen, head: &Head) {
     }
     let x0 = if head.back { at.left + BACK + BACK_GAP } else { at.left };
     let path = studio::one_line(head.path);
-    let count = head.count.as_deref().map(|count| studio::figured(count, &[], body(WORDS), mono(FIGURES), pal.dim));
+    let count = head.count.as_deref().map(|count| count_runs(count, pal));
     let count_w = count.as_deref().map(|runs| studio::runs_width(ui, runs));
-    let tail = head.tail.then(|| format!(" · {}", t!("gui.srv.read_only")));
+    let tail = head.tail.then(crate::gui::keep_doors::read_only_tail);
     let tail_w = tail.as_deref().map(|tail| studio::width_of(ui, tail, body(WORDS)));
     let whole = width(ui, &crumb(&path, pal));
     let (spot, room, reads, counts) = match lay_one(pen, head.spot.as_ref(), x0, whole, tail_w, count_w) {
@@ -247,12 +249,13 @@ fn head(pen: &mut Pen, head: &Head) {
 fn lay_one(pen: &Pen, spot: Option<&HeadSpot>, x0: f32, whole: f32, tail: Option<f32>, count: Option<f32>) -> One {
     let right = pen.at.right - IN;
     let count_left = count.map(|w| right - w);
+    // Where the count stands, or will: read-only gives way to either.
+    let to_come = || right - studio::runs_width(pen.ui, &count_runs(&discover::plural("gui.files.items", 10), pen.cx.pal));
+    let kept = tail.map(|tail| (tail, count_left.unwrap_or_else(to_come)));
     if let Some(spot) = spot {
         let spot_w = spot_width(pen.ui, &spot.words);
-        // The spot's end at the latest while all of the line stands.
-        let ends = count_left.map_or(right, |left| left - SPOT_ROOM);
-        if let Some(tail) = tail
-            && x0 + whole + tail + SPOT_GAP + spot_w <= ends
+        if let Some((tail, left)) = kept
+            && x0 + whole + tail + SPOT_GAP + spot_w + SPOT_ROOM <= left
         {
             return One::Spot { spot: x0 + whole + tail + SPOT_GAP, crumb: whole, tail: true, count: count.is_some() };
         }
@@ -274,7 +277,12 @@ fn lay_one(pen: &Pen, spot: Option<&HeadSpot>, x0: f32, whole: f32, tail: Option
         }
     }
     let room = count_left.map_or(right, |left| left - COUNT_ROOM) - x0;
-    One::Plain { crumb: room, tail: tail.is_some_and(|tail| whole + tail <= room) }
+    One::Plain { crumb: room, tail: kept.is_some_and(|(tail, left)| x0 + whole + tail + COUNT_ROOM <= left) }
+}
+
+/// The count's words as line one draws them, its figures in the monospace.
+fn count_runs(count: &str, pal: &Pal) -> Vec<studio::Run> {
+    studio::figured(count, &[], body(WORDS), mono(FIGURES), pal.dim)
 }
 
 /// Back, in its slot at the room's left: dim, in the text colour under

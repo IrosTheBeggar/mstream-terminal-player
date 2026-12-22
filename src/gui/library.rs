@@ -299,7 +299,7 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             // the words give way first, then the count, so the line never
             // runs under the queue panel (keep-a-copy spec §4.1.4).
             let heading = super::NAV[gui.active].label().to_string();
-            let tail = format!(" · {}", t!("gui.srv.read_only"));
+            let tail = keep_doors::read_only_tail();
             let cells = |text: &str| crate::kit::width(text) as u16;
             let head = keep_doors::Head {
                 // The count ends one cell in (browser-top-bar clause 1).

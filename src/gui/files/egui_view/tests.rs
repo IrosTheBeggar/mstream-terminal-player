@@ -758,40 +758,63 @@ fn a_press_aimed_at_one_spot_is_never_the_other_ones() {
     }
 }
 
-/// While a peer's folder lists there is no count, and read-only stands all
-/// the same wherever it fits before the room's end. So where all of the line
-/// fits with the count too, nothing of it moves as the listing lands: the
-/// count comes in at the right. Where the count then puts read-only out, the
-/// spot moves by no more than that. The room a column narrower at a time.
-/// Guards read-only gone with the count, which drew the word to the left at
-/// every drill and let it out again as the folder landed.
+/// While a peer's folder lists there is no count, and the line stands as it
+/// will with one of two figures: whether read-only is on it, and where the
+/// spot stands, is settled before the folder lands. So as it does the count
+/// comes in at the right, where it fits, and nothing else changes, with a
+/// spot and without one. The room a column narrower at a time, from one that
+/// holds all of it to one where the count goes too. Guards read-only gone
+/// with the count, which drew the word to the left at every drill and let it
+/// out again as the folder landed; and read-only let in by the count's room,
+/// which at the opening size put it on for as long as a folder listed.
 #[test]
 fn as_a_peers_folder_lands_its_count_comes_in_and_nothing_else_moves() {
     let _en = in_locale("en");
     let mut rig = Rig::sized(160, 30, true);
     let tail = read_only();
-    let tail_w = rig.width(&tail, body(13.0));
-    let landed = Lines { count: Some("2 items".into()), ..Lines::peers("music/Vela", Some(keeps(None, true, true))) };
-    let listing = Lines { count: None, ..landed.clone() };
     let word = t!("gui.discover.keep.keep_word").to_string();
-    let (mut still, mut moved) = (0, 0);
-    for width in (30..=90).rev() {
-        rig.part.width = width;
-        let before = rig.pass(&listing.view(), Vec::new());
-        let after = rig.pass(&landed.view(), Vec::new());
-        if after.has(&tail) {
-            still += 1;
+    for spot in [Some(keeps(None, true, true)), None] {
+        let landed = Lines { count: Some("10 items".into()), ..Lines::peers("music/Vela", spot.clone()) };
+        let listing = Lines { count: None, ..landed.clone() };
+        let mut ways = std::collections::BTreeSet::new();
+        for width in (30..=90).rev() {
+            rig.part.width = width;
+            let before = rig.pass(&listing.view(), Vec::new());
+            let after = rig.pass(&landed.view(), Vec::new());
+            // Below that the line is the plain one, its crumb cut for the
+            // count.
+            if !after.has(if spot.is_some() { word.as_str() } else { "Files" }) {
+                break;
+            }
             let mut line = stands(after.line(ONE));
-            assert_eq!(line.pop().map(|(words, ..)| words), Some("2 items".into()));
+            line.retain(|(words, ..)| words != "10 items");
             assert_eq!(stands(before.line(ONE)), line, "{width} columns: the count alone comes in");
-        } else if before.has(&word) && after.has(&word) {
-            moved += usize::from(before.has(&tail));
-            let (from, to) = (before.text(&word).rect.min.x, after.text(&word).rect.min.x);
-            assert!(from - to >= -0.01 && from - to <= tail_w + 0.01, "{width} columns: from {from} to {to}");
-            assert!(before.has(&tail) || near(from, to), "{width} columns: without read-only it stands still: from {from} to {to}");
+            ways.insert((after.has(&tail), after.has("10 items")));
+        }
+        let steps = if spot.is_some() { vec![(false, false), (false, true), (true, true)] } else { vec![(false, true), (true, true)] };
+        assert_eq!(ways.into_iter().collect::<Vec<_>>(), steps, "every step of it: read-only, and the count");
+    }
+}
+
+/// The same at the size the window opens in, for folders of a peer's library
+/// and in whatever face the system has: the word stands where it stood while
+/// the folder listed, and read-only is on both lines or on neither. Guards
+/// the 65 points the word went to the left at every drill.
+#[test]
+fn at_the_opening_size_a_drill_moves_neither_the_word_nor_read_only() {
+    let _en = in_locale("en");
+    let word = t!("gui.discover.keep.keep_word").to_string();
+    let mut rig = Rig::new();
+    for path in ["peerlib/Boukmanflow", "peerlib/Boukmanflow/Borrowed Tapes"] {
+        let landed = Lines::peers(path, Some(keeps(None, true, true)));
+        let listing = rig.pass(&Lines { count: None, ..landed.clone() }.view(), Vec::new());
+        for count in ["10 items", "37 items"] {
+            let shot = rig.pass(&Lines { count: Some(count.into()), ..landed.clone() }.view(), Vec::new());
+            assert_eq!(shot.has(&read_only()), listing.has(&read_only()), "{path}, {count}: read-only");
+            let (was, is) = (listing.text(&word).rect.min.x, shot.text(&word).rect.min.x);
+            assert!(near(was, is), "{path}, {count}: the word went from {was} to {is}");
         }
     }
-    assert!(still > 0 && moved > 0, "{still} widths with all of it, {moved} the count puts read-only out of");
 }
 
 /// In every language, in the system's face and in Noto Sans, at every scale
@@ -802,9 +825,10 @@ fn as_a_peers_folder_lands_its_count_comes_in_and_nothing_else_moves() {
 /// then with the crumb cut from its left, to 96 points; then the plain line,
 /// without the spot: all of it, the count 16 after; without read-only; and at
 /// last its crumb cut. With no count, or no spot, the pieces it has go in the
-/// same order. Once read-only is gone the line stands, piece for piece, as your
-/// own server's would with that spot. No piece lies over another, and every
-/// line's letters keep inside it. The room is the narrowest that holds each
+/// same order, read-only where a count of two figures would put it out. Once
+/// read-only is gone the line stands, piece for piece, as your own server's
+/// would with that spot. No piece lies over another, and every line's
+/// letters keep inside it. The room is the narrowest that holds each
 /// step, and a column less. No window is so narrow that the spot goes: the
 /// part of the frame alone is taken to that. Guards a piece out of turn, a
 /// spot that lost its word's room to a hair, and the cells' whole folders cut
@@ -838,6 +862,8 @@ fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_s
             // the other windows.
             let (paths, spots) = if k == 0 { (vec!["", "peerlib", "peerlib/Boukmanflow", deep], &every[..]) } else { (vec![deep], &every[1..2]) };
             let (tail_w, count_w) = (rig.width(&tail, body(13.0)), rig.count_width(&items));
+            // The count to come, which read-only leaves room for already.
+            let to_come = rig.count_width(&crate::gui::discover::plural("gui.files.items", 10));
             for (path, spot) in paths.iter().flat_map(|path| spots.iter().map(move |spot| (*path, spot))) {
                 let back = !path.is_empty();
                 let at = geom(cells, part, 0);
@@ -851,12 +877,12 @@ fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_s
                     // start that holds it.
                     let mut steps: Vec<(Way, f32)> = Vec::new();
                     if let Some(spot) = spot_w {
-                        steps.push((Way::Whole, crumb + tail_w + 24.0 + spot + count.map_or(0.0, |count| 8.0 + count)));
+                        steps.push((Way::Whole, crumb + tail_w + 24.0 + spot + 8.0 + count.unwrap_or(to_come)));
                         steps.extend(count.map(|count| (Way::NoTail, crumb + 24.0 + spot + 8.0 + count)));
                         steps.extend([(Way::NoCount, crumb + 24.0 + spot), (Way::Cut, crumb.min(96.0) + 24.0 + spot)]);
                     }
                     let after = count.map_or(0.0, |count| 16.0 + count);
-                    steps.extend([(Way::Plain, crumb + tail_w + after), (Way::PlainNoTail, crumb + after), (Way::PlainCut, 0.0)]);
+                    steps.extend([(Way::Plain, crumb + tail_w + 16.0 + count.unwrap_or(to_come)), (Way::PlainNoTail, crumb + after), (Way::PlainCut, 0.0)]);
                     let room = |width: u16| cells.rect(Rect { width, ..part }).max.x - 8.0 - x0;
                     let most = cells.grid.width - part.x;
                     let mut widths = vec![part.width];

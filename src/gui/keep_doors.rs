@@ -467,6 +467,12 @@ pub(super) struct Head<'a> {
     pub spot: u16,
 }
 
+/// What a line one's subject ends in on a peer, which takes nothing
+/// (contract clause 26): " · read-only".
+pub(super) fn read_only_tail() -> String {
+    format!(" · {}", t!("gui.srv.read_only"))
+}
+
 /// How a header line stands once it fits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct HeadPlan {
@@ -3074,6 +3080,34 @@ pub(crate) mod tests {
         files_at(gui, "peerlib/Boukmanflow/Borrowed Tapes", std::iter::once(Entry::Parent).chain(tapes(None).iter().map(file_row)).collect());
     }
 
+    /// How the copies stand after a frame: what it looked up, the visit held
+    /// (the room asked, its spot settled, the page it is latched to, its rows
+    /// asked for), the poll and its marks, and the page's spot.
+    #[cfg(feature = "window")]
+    #[derive(Debug, PartialEq)]
+    struct Stood {
+        recs: Vec<Value>,
+        doors: (bool, bool, Option<u64>, bool),
+        poll: (KeepWatch, bool, usize),
+        spot: Option<super::PageSpot>,
+    }
+
+    /// A frame of `size` drawn, and how the copies stand after it; what it
+    /// looked up is answered from `jobs`.
+    #[cfg(feature = "window")]
+    fn stood(gui: &mut Gui, size: (u16, u16), jobs: &[PluginJob]) -> Stood {
+        buffer(gui, size.0, size.1);
+        let doors = (gui.doors.asked, gui.doors.spotted, gui.doors.latched, gui.doors.seen.is_some());
+        // The cells drew theirs; asked again it is the same.
+        let spot = match gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()) {
+            _ if !doors.1 => None,
+            Some(slot) => slot.spot.clone(),
+            None => Some(super::page_spot(gui)),
+        };
+        let poll = (gui.app.keep.watch, gui.app.keep_marks_live(), gui.app.keep_marks_worked());
+        Stood { recs: land_lookups(gui, jobs), doors, poll, spot }
+    }
+
     /// Two players walk a peer's folders side by side, Files drawn by the
     /// cells in one and by egui in the other, and after every step the copies
     /// stand alike: the same things looked up in the same order, the same
@@ -3138,18 +3172,7 @@ pub(crate) mod tests {
                     if !landed {
                         step(gui);
                     }
-                    draw(gui);
-                    let doors = (gui.doors.asked, gui.doors.spotted, gui.doors.latched, gui.doors.seen.is_some());
-                    // The cells drew theirs; asked again it is the same.
-                    let spot = match gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()) {
-                        Some(slot) => slot.spot.clone(),
-                        None if gui.active == FILES_NAV && gui.app.connected => Some(super::page_spot(gui)),
-                        None => None,
-                    };
-                    gui.doors.spotted = doors.1;
-                    let poll = (gui.app.keep.watch, gui.app.keep_marks_live(), gui.app.keep_marks_worked());
-                    let recs = land_lookups(gui, &jobs);
-                    facts.push((recs, doors, poll, spot));
+                    facts.push(stood(gui, (100, 30), &jobs));
                 }
                 let egui = facts.pop().unwrap();
                 assert_eq!(Some(&egui), facts.last(), "{what}: egui's, and the cells'");
@@ -3161,7 +3184,7 @@ pub(crate) mod tests {
                 assert_eq!(view.head.is_some(), gui.app.connected, "{what}");
                 let Some(head) = view.head else { continue };
                 assert!(head.tail, "{what}: read-only");
-                assert_eq!(head.spot, egui.3.as_ref().and_then(super::spot_words).map(HeadSpot::keep), "{what}: the slot's own");
+                assert_eq!(head.spot, egui.spot.as_ref().and_then(super::spot_words).map(HeadSpot::keep), "{what}: the slot's own");
                 spots.extend(head.spot.map(|spot| spot.words.words));
                 if let Body::Rows(rows) = view.body {
                     assert_eq!(rows.marks.len(), rows.visible.min(rows.entries.len()), "{what}: a mark for each row on view");
@@ -3170,6 +3193,68 @@ pub(crate) mod tests {
         }
         spots.dedup();
         assert_eq!(spots, ["keep a copy", "kept", "keep a copy", "kept"], "what the walk met");
+    }
+
+    /// A peer's folder left and come back to, by the ways that open no other
+    /// room: the window made too small for one, Now Playing, a pick's banner
+    /// over it, and your own server and back. Drawn by the cells and by egui
+    /// the copies stand alike in the folder, away from it and back in it. The
+    /// word drawn while the gate was open stays for the visit though the gate
+    /// has closed: under the banner it is the same visit, and by the others it
+    /// has ended. Guards a visit that egui's slot ends or holds where the
+    /// cells' line does not.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_peers_files_left_and_come_back_to_stand_in_egui_as_in_the_cells() {
+        use crate::gui::middle::tests::FRAME;
+        use crate::tui::app::Capture;
+        fn on(gui: &mut Gui, peer: Option<i64>) {
+            let id = peer.map_or(HOST.to_string(), |id| crate::config::peer_identity(HOST, id));
+            let (server, token) = (HOST.to_string(), Some("tok".to_string()));
+            let session = Session { server: server.clone(), server_id: id.clone(), token, peer: peer.map(|id| (server.clone(), id)), ..Default::default() };
+            let moved = gui.app.adopt_server(session, None);
+            gui.pend(moved);
+            // Your own server takes copies, as `own_gui`'s does.
+            let ping = Box::new(Ping { discovery_plugins: peer.is_none(), no_upload: peer.is_none().then_some(false), ..Ping::default() });
+            apply(gui, Event::Connected { server, id, username: None, token: None, ping });
+            bouk_folder(gui);
+        }
+        const WHOLE: (u16, u16) = (100, 30);
+        /// What it is, the window's size there, the way out and the way
+        /// back, and whether it is the same visit after.
+        type Away = (&'static str, (u16, u16), Step, Step, bool);
+        let ways: [Away; 4] = [
+            ("the mini player", (90, 20), |_| {}, |_| {}, false),
+            ("Now Playing", WHOLE, |gui| gui.screen = Screen::NowPlaying, |gui| gui.screen = Screen::Library, false),
+            ("a pick's banner", WHOLE, |gui| gui.app.capture = Some(Capture::DjSeed), |gui| gui.app.capture = None, true),
+            ("your own server", WHOLE, |gui| on(gui, None), |gui| on(gui, Some(B)), false),
+        ];
+        for (what, size, leave, back, same_visit) in ways {
+            for closes in [false, true] {
+                let what = format!("{what}, the gate closes: {closes}");
+                let [cells, egui] = [None, Some(FRAME)].map(|faces| {
+                    let mut gui = peer_gui();
+                    gui.chrome.forced = faces;
+                    bouk_folder(&mut gui);
+                    let mut facts = Vec::new();
+                    let mut look = |gui: &mut Gui, size| facts.extend([(); 3].map(|()| stood(gui, size, &[])));
+                    look(&mut gui, WHOLE);
+                    if closes {
+                        gui.app.keep.gate.view.as_mut().unwrap().destination = None;
+                    }
+                    leave(&mut gui);
+                    look(&mut gui, size);
+                    back(&mut gui);
+                    look(&mut gui, WHOLE);
+                    facts
+                });
+                assert_eq!(cells, egui, "{what}: the cells', and egui's");
+                let word = |at: usize| egui[at].spot.as_ref().is_some_and(|page| page.planned.is_some());
+                assert!(word(2), "{what}: the word before");
+                assert_eq!(word(5), same_visit, "{what}: and away");
+                assert_eq!(word(8), same_visit || !closes, "{what}: and back");
+            }
+        }
     }
 
     /// The marks the rows of a peer's folder wear are egui's to draw from:
@@ -3216,6 +3301,7 @@ pub(crate) mod tests {
     #[cfg(feature = "window")]
     #[test]
     fn on_your_own_server_egui_asks_nothing_of_the_copies() {
+        use crate::gui::browse::egui_view::Body;
         use crate::gui::middle::tests::{FRAME, files_view};
         let _guard = english();
         let still = |gui: &mut Gui, what: &str| {
@@ -3223,6 +3309,7 @@ pub(crate) mod tests {
                 draw(gui);
                 let view = files_view(gui).unwrap_or_else(|| panic!("{what}: egui draws it"));
                 assert!(view.head.is_none_or(|head| !head.tail && head.spot.is_none_or(|spot| spot.id == "library-files-door")), "{what}");
+                assert!(!matches!(view.body, Body::Rows(rows) if !rows.marks.is_empty()), "{what}: no marks");
                 let slot = gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()).expect("the slot");
                 assert_eq!(slot.spot, None, "{what}");
                 assert_eq!((gui.doors.asked, gui.doors.spotted, gui.doors.latched, gui.doors.seen), (false, false, None, None), "{what}");
