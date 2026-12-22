@@ -6,7 +6,7 @@
 | **Server API** | `GET /api/` (capabilities — `federationBrowse`, `federationDirect`, transcode, discovery) with `GET /api/v1/ping` as the older fallback; `POST /api/v1/auth/login`; `GET /api/v1/federation/peers` (a parent's peer list, caller-scoped); the parent's proxies for a peer — `/api/v1/federation/peers/:id/api/*` (browse), `/api/v1/federation/peers/:id/stream/*path` (bytes, Range forwarded, no transcode), `/api/v1/federation/peers/:id/art/*path`; `GET /api/v1/federation/peers/:id/access` (a direct guest ticket, mStream #943); `GET /api/v1/iroh/code` (LAN Quick Connect). Checked against mStream 6.28.0 (`c791799a`). |
 | **Already in this repo** | Config: `ServerEntry` (url, username, last_path, per-entry `self_signed`), `default_server` outranking most-recently-used, `Credentials` (tokens + Quick Connect pairing codes), `preferred_server` / `set_default_server` / `remove_server` (the ONE flow that drops a pairing code) / `touch_server`. Session: `Session { server, server_id, tunnel_code, token, self_signed }`, `App::adopt_server` (a switch keeps what is streaming and keeps the queue, whose rows carry their servers — see clause 11). The GUI's servers room (`src/gui/servers.rs`): the header dropdown, the add chooser (Standard connect · Quick Connect with mDNS rows), Manage Servers with switch · edit · make default · pair phone · remove, a one-shot validation client, sign-in-needed answers opening the form. Engine: per-host TLS trust. The queue: `Queue` of `Track { filepath, metadata }` — **no origin** — with `Queue` / `QueueAll` / `RemoveFromQueue` / `ClearQueue` / `ToggleRepeat` / `ToggleShuffle`, `play_listing` / `queue_listing`. **Missing**: federated peers as browsable entries, queue items that carry their server, cross-server playback and per-server tunnels, the failure walk, queue persistence across launches, and the bundled-server mode. |
 | **Target surface** | the GUI player — the servers room and the queue panel — with the origin-carrying queue landing in the shared App so the TUI follows |
-| **Status** | contract extracted 2026-09-17; **one addition beyond the record** (§ The bundled server, clauses 50–58) requested for the installers. **Implemented 2026-09-18** in the shared App and the GUI (six commits on the PR branch), open questions 1–5 settled on their leans; **clause 38 and clause 27's direct sentence implemented 2026-09-19** on the shared `mstream-iroh-tunnel` crate (tunnels kept by identity, the grace, the ladder, the hold; guest tickets, a peer over a tunnel of its own), **verified live 2026-09-20** on a two-server rig — see the deviations log. **2026-12-22**: a peer's session over its own tunnel waits through a ticket that ran out, and asks for no sign-in there (clause 27) |
+| **Status** | contract extracted 2026-09-17; **one addition beyond the record** (§ The bundled server, clauses 50–58) requested for the installers. **Implemented 2026-09-18** in the shared App and the GUI (six commits on the PR branch), open questions 1–5 settled on their leans; **clause 38 and clause 27's direct sentence implemented 2026-09-19** on the shared `mstream-iroh-tunnel` crate (tunnels kept by identity, the grace, the ladder, the hold; guest tickets, a peer over a tunnel of its own), **verified live 2026-09-20** on a two-server rig — see the deviations log. **2026-12-22**: a peer's session over its own tunnel waits through a ticket that ran out, and asks for no sign-in there; a move of it that failed is made again; and a peer its parent lists no longer hands it back (clauses 23, 24 and 27) |
 
 ## Intent
 
@@ -231,18 +231,38 @@ parent changes a peer's label only.
     queued tracks keep resolving). New peers are appended; a rename
     updates the label only. Every peer's capabilities are pinned off
     (clause 26) at mint and on every refresh, whatever the peer reports.
+    A session on a peer that comes back under a fresh id goes on with it
+    there, in the folder it is in, at the moment clause 23 gives; nothing
+    says that it is no longer shared (2026-12-22).
 23. **Missing.** A peer the parent stops listing is **flagged, not
     deleted** — queued tracks point at it. It leaves the picker, its
     Manage row reads "No longer shared by {parent}", and **Forget** (the
     only removal a peer ever gets) drops the record. A missing peer that
     was being browsed hands the browser to its parent. Listed again → the
     flag clears.
+
+    *This surface, for the one being browsed* *(2026-12-22)*: the list
+    comes by itself, so the session does not go under the user's hands. The
+    note says "{peer}: no longer shared by {parent}", dim, and the session
+    goes to the parent once no window, no server menu and no field being
+    typed in is up, and no pasted code is being dialled; whether the peer
+    was open, on its way or had failed. "Reaching {parent}…" covers the note
+    meanwhile, and it stands again once the parent has answered. Where the
+    session has gone elsewhere by then, or the peer is listed again, nothing
+    moves. A parent that cannot be gone to, its pairing code gone, says so,
+    and one that is not saved any more leaves the note: the session stays.
+    The parent's list is asked as a session starts on the parent, so a peer
+    dropped during a long visit is noticed when the parent is next opened.
+    **Forget** of the browsed peer goes to the parent first, as Hide does
+    (clause 24).
 24. **Hidden.** A user choice that survives every reconcile (a "remove"
     would only last until the parent's list was mirrored again). A hidden
     peer leaves the picker but stays addressable — "Hidden peers keep
     playing what you queued from them." Hiding the browsed peer moves the
-    browser to its parent first. **Show** reverses it. Hidden reads as
-    parked, not gone (a dimmed row).
+    browser to its parent first, whether the peer is open, on its way or
+    down, and the sentence above stands once the parent has answered; with
+    no parent in the list the browser stays (2026-12-22). **Show** reverses
+    it. Hidden reads as parked, not gone (a dimmed row).
 25. **A peer's Manage row**: branch glyph, name, "via {parent}"; actions
     Info · Make default (if selectable) · Hide / Show (while listed) ·
     Forget (once missing). **No Edit, no Remove while listed** — a peer is
@@ -292,6 +312,14 @@ parent changes a peer's label only.
       copy, Stats and Admin ask the parent whichever way the session goes.
       It keeps it for a queued song of its peer's as well, for as long as
       Keep a copy is offered there (discovery-page.md clause 159).
+    - **A move that is due is made until it lands.** The session is due one
+      onto the tunnel while that is open and the parent carries it, and one
+      away from the port of a tunnel that has gone: onto the tunnel dialled
+      since, or the parent's proxies. One that failed is made again after 5,
+      10, 20 and 40 seconds, then every minute, and past the tenth failure
+      every five; the first failure is said, and no other. One that has
+      nowhere to go yet, for the parent's own tunnel is down too, is made as
+      soon as that is up.
     - **No sign-in form opens there**: a password would go to another
       operator's server. A sign-in for a peer is made at its parent, the
       account and the token are saved under the parent as at any sign-in,
@@ -305,7 +333,9 @@ parent changes a peer's label only.
       each room that still waits is asked once more for what it waits for.
       At most twice in a row, with no answer between: a peer that took each
       new ticket for the move and refused it for the read would have its
-      parent mint them for ever.
+      parent mint them for ever. An album's credit (discovery-page.md
+      clause 156) is no room's and waits beside them: it is asked once more,
+      and not counted.
     - **Where no renewal will come** the wait ends as a failed ask does,
       Files back in the folder it was opened from, and the note says why:
       "Couldn't renew access to {peer}." where the parent refuses its own
@@ -394,7 +424,11 @@ parent changes a peer's label only.
 38. **Tunnels follow the queue.** A Quick Connect server's or a direct
     peer's tunnel is kept up for as long as the queue references it,
     whichever server is browsed, and released only after a grace period
-    once its last track leaves.
+    once its last track leaves. The session keeps its own the same way, and
+    a peer's session its parent's beside it (clause 27); where one is let go
+    under a peer's session, for its ticket was refused, the session leaves
+    the port in that same moment, and where the port is handed to another
+    tunnel first it leaves it all the same (2026-12-22).
 39. **Persistence.** The queue is saved — items (title, album, artist,
     genre, duration, origin, path, art), index, position, shuffle, repeat —
     debounced on every edit and track change, checkpointed every 10 s
@@ -490,7 +524,7 @@ already exists (`gui.srv.*`).
 | Server pairing changed — re-pair to reconnect. / Re-pair | irohBannerRepair / irohRepairAction | gui.srv.no_code (partial) |
 | Server v{version} / Server version unknown | serverVersionLabel / serverVersionUnknown | (Manage shows a live version) |
 | via {parent} | serverPickerVia | — |
-| No longer shared by {parent} | federatedNoLongerListed | — |
+| No longer shared by {parent} | federatedNoLongerListed | gui.srv.no_longer_shared (the peer's row; behind "{peer}: " on the note line, clause 23) |
 | Forget / Hide from the picker / Show in the picker | federatedForget / federatedHide / federatedShow | — |
 | Show in server picker — Hidden peers keep playing what you queued from them. | federationShowInPicker / federationShowInPickerNote | — |
 | Unnamed server | federationUnnamedServer | — |
@@ -1058,20 +1092,14 @@ additions to drawn idioms. Revisit if discussion disagrees.
     switch that landed meanwhile gave to another: Yes removed that one, its
     token and its pairing code with it.
 
-  **Left as they are.** Two leave a peer's session where no press helps,
-  until it is left and picked again, or its parent hands out another
-  ticket:
-  - a peer's tunnel that goes moves the session onto the parent's proxies
-    once; where that move fails, or the parent's own tunnel is not up for
-    it, nothing makes it again, and after `direct: false` no ticket
-    follows either;
+  **Left as they are.** One leaves a peer's session where no press helps,
+  until it is left and picked again (a second, a move that failed and was
+  not made again, is mended by this day's entry on a peer's session):
   - a parent that no longer takes its sign-in renews no ticket, and while
     its peer is browsed over the tunnel nobody is offered the parent's
     sign-in. Leaving the peer and picking it again offers it.
 
   And these, of a peer's session:
-  - a move onto its tunnel that fails is made again with the next ticket
-    and no sooner; the parent carries the session until then;
   - a move that fails with no room waiting, or with another renewal still
     to come, says "{peer}: {why} — staying on the current path", in
     English in every language, and tells a refusal in the command line's
@@ -1146,3 +1174,34 @@ additions to drawn idioms. Revisit if discussion disagrees.
   theirs, where a test of them fails. And the page where Admin and Stats ask
   for a sign-in, Admin's Users and Torrents rooms, and the
   setup wizard, send a password over plain http without a word.
+- **2026-12-22 — A peer's session gets away, and is handed back** (clauses
+  22–24, 27 and 38). What the first entry of this day left of a peer's
+  session, and what clause 23 said and nothing did:
+  - **A move that failed was not made again**, and one with nowhere to go
+    was never sent: with a Quick Connect parent whose tunnel was down as its
+    peer's went, the session stood at a closed port, every press an error,
+    until the peer was left and picked again. The move is asked of where the
+    session stands now, at every tick, and spaced as a tunnel's dials are.
+    A port may have been handed to another tunnel by then, the parent's
+    among them: the session leaves that too.
+  - **A peer its parent stopped sharing kept the session**, whose own
+    Connect had often failed before the list came. It is handed to the
+    parent once the user's hands are free, or goes on with the peer where
+    that came back under another id. The record moves at once; here what
+    comes by itself waits.
+  - **Forget left the session on the peer forgotten**, and Hide on one that
+    was down. Both go to the parent first; what they say was gone as the
+    parent answered, and stands now.
+  - **An album's credit met by a 401 was not known for that visit**
+    (discovery-page.md clause 156). It is asked again once access is
+    renewed.
+  - **An album opened again while its credit was asked went on loading.**
+    The answer was put on the page that waited for its tracks, and those
+    were let go by as another page's.
+
+  **Left as they are:**
+  - the parent's list is asked only as a session starts there (clause 23);
+  - queued songs keep the id their peer had: where it comes back under
+    another, a song queued before is asked for by the old one;
+  - the facts in an open Keep a copy window that met a 401 stay unknown
+    until the window is opened again.

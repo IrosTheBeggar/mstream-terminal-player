@@ -3081,6 +3081,12 @@ impl App {
         self.keep_shelf.credit.as_ref().is_some_and(|ask| self.library_stack.wants(&ask.node))
     }
 
+    /// Since when it is asked, for the walk, whose clock is its own.
+    #[cfg(test)]
+    pub(super) fn album_credit_since(&mut self) -> Option<&mut crate::clock::Instant> {
+        self.keep_shelf.credit.as_mut().map(|ask| &mut ask.since)
+    }
+
     /// The album page on screen's credit, as it draws beside the album's
     /// name (the user's 2026-10-27 decision): its credit, or the artists its
     /// rows credit joined ", " where they disagree; nothing while it is
