@@ -3403,11 +3403,13 @@ impl Player {
 /// An answer of the worker's, folded in as the loop folds it: what the servers
 /// make of it first, then the App, then the room a session that came opens.
 fn heard(gui: &mut Gui, event: News) {
-    crate::gui::servers::observe(gui, &event);
+    if !crate::gui::servers::observe(gui, &event) {
+        return;
+    }
     let connected = matches!(event, News::Connected { .. });
     let effects = gui.app.apply_event(event);
     gui.pend(effects);
-    if connected {
+    if connected && gui.app.connected {
         gui.reopen_room();
     }
 }

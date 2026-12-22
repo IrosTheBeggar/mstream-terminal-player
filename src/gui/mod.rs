@@ -3455,7 +3455,11 @@ where
     while let Ok(ev) = ctx.channels.event_rx.try_recv() {
         // The servers layer looks first: session answers that would
         // land on the TUI's connect screen open the GUI's form instead.
-        servers::observe(gui, &ev);
+        // One that it keeps is news to nobody after it.
+        if !servers::observe(gui, &ev) {
+            ctx.dirty = true;
+            continue;
+        }
         torrent::observe(gui, &ev);
         ytdl::observe(gui, &ev);
         // A random pick that lands while results are up owes them a
@@ -3493,11 +3497,11 @@ where
         }
         // A room open through a switch or a late connect asked the old
         // server, or none: it asks this one now.
-        if connected {
-            gui.reopen_room();
+        if connected && gui.app.connected {
             stats::reopen(gui);
             admin::reopen(gui);
             dj::reopen(gui);
+            gui.reopen_room();
         }
     }
     // A session that came under another screen, or none before it: the room

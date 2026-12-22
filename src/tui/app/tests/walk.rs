@@ -15,8 +15,6 @@
 //! in):
 //! - A `Listing` says nothing of whose it is, so one asked of the last server
 //!   lands in the next ([`World::leave`]).
-//! - An `Error` says nothing of what failed: any read's ends the wait for a
-//!   Connect that is still out ([`World::land`]).
 //! - Between two servers and back before the first answered, the Connects
 //!   already left seat each in turn ([`World::switch`]).
 //! - A tunnel closed says nothing of which dial it closed: the word of the
@@ -774,8 +772,10 @@ impl World {
             Event::NeedsLogin { token, .. } if self.app.guest_turned_away(token) => return,
             Event::NeedsLogin { server, id, token } if sent || self.app.wants_sign_in(id, token) => Some(server.clone()),
             Event::Unauthorized { token } if self.app.signed_out_by(token) => Some(self.app.session.server.clone()),
-            Event::Error(_) | Event::ConnectFailed { .. } => {
-                self.form.iter_mut().for_each(|form| form.submitting = false);
+            Event::ConnectFailed { id, .. } => {
+                if crate::config::account_of(id) == self.app.keep_session_owner() {
+                    self.form.iter_mut().for_each(|form| form.submitting = false);
+                }
                 return;
             }
             _ => return,
@@ -802,15 +802,18 @@ impl World {
         let doubted: Vec<Option<String>> =
             self.sites.iter().map(|s| self.app.direct.get(&s.id).and_then(|d| d.refused.clone())).collect();
         let dialled = matches!(event, Event::TunnelFailed { .. } | Event::TunnelStatus { .. }) && !self.strict;
-        let still_out = matches!(event, Event::Error(_) | Event::ConnectFailed { .. }) && !self.strict && self.connects_out() > 0;
-        let waits = (self.app.connecting, self.form.as_ref().is_some_and(|form| form.submitting));
+        // What the pasted code's server says to the window's form, the App
+        // does not hear.
+        let kept = self.pasted
+            && matches!(&event, Event::NeedsLogin { id, .. } | Event::ConnectFailed { id, .. }
+                if *id == self.sites[PAIRED].id && !self.app.awaits(id));
         let connect = if self.pasted { self.of_the_paste(&event) } else { None };
-        self.observe(&event);
-        let effects = self.app.apply_event(event);
-        if still_out {
-            self.app.connecting = waits.0;
-            self.form.iter_mut().for_each(|form| form.submitting = waits.1);
-        }
+        let effects = if kept {
+            Vec::new()
+        } else {
+            self.observe(&event);
+            self.app.apply_event(event)
+        };
         if let Some(cmd) = connect {
             self.tell(|| format!("    the window asks {cmd:?}"));
             self.take(cmd);
@@ -897,7 +900,9 @@ impl World {
     /// How many Connects and sign-ins the App has not heard the end of.
     fn connects_out(&self) -> usize {
         let asked = |cmd: &&ApiCmd| matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. });
-        let told = |said: &&Said| matches!(said.event, Event::Connected { .. } | Event::NeedsLogin { .. });
+        let told = |said: &&Said| {
+            matches!(said.event, Event::Connected { .. } | Event::NeedsLogin { .. } | Event::ConnectFailed { .. })
+        };
         self.changing.iter().chain(&self.held).filter(asked).count() + self.out.iter().filter(told).count()
     }
 
@@ -970,14 +975,14 @@ impl World {
                     self.keep_place();
                     self.places.get(&PAIRED).cloned()
                 };
-                self.app.connecting = false;
+                (self.app.connecting, self.app.signing_in) = (false, false);
                 self.app.session.tunnel_code = Some(crate::quickconnect::testing::sample_code());
                 self.app.shed_server_state();
                 self.picked = PAIRED;
             }
             // It asks for a sign-in after all, and the form is put away.
-            Event::NeedsLogin { id, .. } | Event::TunnelFailed { id, .. } if *id == paired => {}
-            Event::Error(_) | Event::ConnectFailed { .. } if self.connects_out() == 0 => {}
+            Event::NeedsLogin { id, .. } | Event::ConnectFailed { id, .. } | Event::TunnelFailed { id, .. }
+                if *id == paired => {}
             _ => return None,
         }
         self.pasted = false;
@@ -1013,6 +1018,7 @@ impl World {
     fn sign_in(&mut self) {
         let Some(form) = self.form.as_mut().filter(|form| !form.submitting) else { return };
         form.submitting = true;
+        self.app.signing_in = true;
         let effect = Effect::Api(signing_in(&self.app, &form.server));
         self.send(vec![effect], true);
     }
@@ -1273,6 +1279,7 @@ impl World {
             ("the copies", app.keep.book.asking.is_some()),
             ("the marks", app.keep_marks_out()),
             ("the connect", app.connecting),
+            ("the sign-in", app.signing_in),
             ("the pasted code", self.pasted),
             ("the move", app.moves_out > 0),
             ("the ticket", app.direct.values().any(|state| state.asking)),

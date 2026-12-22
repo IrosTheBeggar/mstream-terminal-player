@@ -1966,6 +1966,11 @@ pub struct App {
     /// The guest token of the session's own Connect, the last one out, where
     /// it goes over a peer's own tunnel.
     connecting_direct: Option<String>,
+    /// The sign-in that the shell's form sent for the session is out
+    /// (`gui::servers::submit_form`): what comes of another server until it
+    /// is answered is not seated over it. The session is not `connecting`
+    /// meanwhile, and its room goes on saying that it is offline.
+    pub(crate) signing_in: bool,
     /// The rooms' asks, for a guest ticket that lapses under them.
     room_asks: RoomAsks,
     /// Moves of a session's transport still out: the worker answers each with
@@ -2414,6 +2419,7 @@ impl App {
             direct_offered: Default::default(),
             peer_bridges: Default::default(),
             connecting_direct: None,
+            signing_in: false,
             room_asks: RoomAsks::default(),
             moves_out: 0,
             move_retry: None,
@@ -6430,8 +6436,9 @@ impl App {
                 }
                 None => Vec::new(),
             },
+            // It names no ask, and ends no wait for a server: a Connect that
+            // fails says so itself (`Event::ConnectFailed`).
             Event::Error(e) => {
-                self.connecting = false;
                 self.undo_browse();
                 // A mood re-ask this error answers will never land: the
                 // node goes back to the rows' own filter, so the strip names

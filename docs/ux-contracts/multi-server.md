@@ -210,7 +210,12 @@ parent changes a peer's label only.
     server is the thing that failed. *This surface:* a server left for
     another before it answered opens no session, and asks for no sign-in,
     when it answers at last *(2026-12-22; the log has the few cases where
-    one still opens)*.
+    one still opens)*. The one picked is waited for until it has answered
+    itself, and so is a sign-in that is on its way: what another server
+    says meanwhile, or a request that fails in a room, ends neither, and
+    puts nobody in its place *(2026-12-22)*. A pasted code's server tells
+    the form it was pasted in, and the server that is browsed hears nothing
+    of it.
 
     *This surface:* the server the session is on, chosen again while it is
     down, is tried again and not switched to *(2026-12-22)*: in the picker,
@@ -1167,7 +1172,8 @@ additions to drawn idioms. Revisit if discussion disagrees.
     it, the `..` row does nothing until that library has been listed again;
   - a read of the last server that fails while the switch is out ends the
     wait for it: the room says that the server picked is offline until it
-    answers, and a server left may open meanwhile;
+    answers, and a server left may open meanwhile (mended by this day's
+    entry on what answers whom);
   - a server picked, left for another and picked again before it has
     answered opens twice, with the other in between;
   - a listing asked of the last server can land in the next one's room;
@@ -1291,3 +1297,17 @@ additions to drawn idioms. Revisit if discussion disagrees.
   nothing, though the close mark put the form away. In the Auto DJ room the
   arrows and Enter worked the room under a form, so that Enter could start
   the DJ or stop it: they are the form's there as everywhere else.
+- **2026-12-22 — What answers whom** (clauses 5, 8 and 13). An error did not
+  say what had failed, and an answer was not always asked whose it was. With
+  one server down and another picked, the first one's failure came in first:
+  the room called the second offline while it was on its way, and where that
+  asked for a sign-in next no form opened. A cover that would not load did
+  the same, and set free a form that was waiting, with its own words under
+  the password as if they were what became of it. While a sign-in was on its
+  way nothing was waited for at all, and a server left earlier could open in
+  its place. A server that does not answer is named now, and each wait (the
+  switch, the pasted code, the sign-in) ends by what its own server says.
+  After the failure of a server left the one picked is still the session, and
+  offline if it fails too: it was the one left that opened then. What a
+  pasted code's server says goes to its form alone; the browsed one's line
+  said it as well.

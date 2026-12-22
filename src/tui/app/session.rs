@@ -52,6 +52,7 @@ impl App {
         // paths, the guest token — rather than through the parent's
         // proxies (contract clause 27).
         self.connecting_direct = None;
+        self.signing_in = false;
         // The tunnel waited for until now may be the last server's: up later,
         // it would have this one's token sent through it.
         self.pending_tunnel = None;
@@ -305,11 +306,24 @@ impl App {
             && (self.session_is_direct() || self.moves_out == 0)
     }
 
+    /// Whether the session waits for its own server: its Connect is out, or
+    /// the sign-in that the shell's form sent for it.
+    fn is_asking(&self) -> bool {
+        self.connecting || self.signing_in
+    }
+
+    /// Whether an answer as `id` is the one that the session waits for. The
+    /// worker names whom an ask was for, one made at the parent for its peer
+    /// too: another peer of that parent's is another server.
+    pub(crate) fn awaits(&self, id: &str) -> bool {
+        self.is_asking() && self.is_picked(id)
+    }
+
     /// Whether a Connected as `id` is of a server left before it answered:
-    /// the Connect of the one picked since is still out, and what the session
-    /// is, its answer says. A sign-in may come back under another name.
+    /// the one picked since is still asked, or signed in at, and what the
+    /// session is, its answer says.
     pub(crate) fn overtaken(&self, id: &str) -> bool {
-        self.connecting && !self.is_picked(id)
+        self.is_asking() && !self.is_picked(id)
     }
 
     /// Whether `tab`'s room waits for an answer: a search out waits in the
@@ -595,6 +609,7 @@ impl App {
         let renamed = self.session.server_id != picked;
         let down = renamed && !self.connected;
         self.connecting &= !down;
+        self.signing_in &= !down;
         down || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
     }
 
@@ -848,7 +863,7 @@ impl App {
                 self.seated_as = id.clone();
                 self.unpaired.clear();
                 self.connected = true;
-                self.connecting = false;
+                (self.connecting, self.signing_in) = (false, false);
                 self.move_retry = None;
                 self.session.server = server;
                 self.session.server_id = id;
@@ -1010,6 +1025,11 @@ impl App {
                     self.info(t!("conn.renewing", server = what));
                     return self.begin();
                 }
+                // A sign-in sent without an account carries no token, whatever
+                // the session has: this answers it.
+                if token.is_none() && self.is_picked(&id) {
+                    self.signing_in = false;
+                }
                 // A reply from a connection attempt that has been overtaken —
                 // we already reached somewhere else, or are on the way there.
                 // Applying it would drag the session back to a login form.
@@ -1028,10 +1048,11 @@ impl App {
                 });
                 Vec::new()
             }
-            // Of a server left before it answered: nobody waits for it.
-            Event::ConnectFailed { id, .. } if self.overtaken(&id) => Vec::new(),
+            // Of a server left before it answered, or of an ask from before
+            // the one that was: nobody waits for it.
+            Event::ConnectFailed { id, .. } if self.connected || !self.is_picked(&id) => Vec::new(),
             Event::ConnectFailed { why, .. } => {
-                self.connecting = false;
+                (self.connecting, self.signing_in) = (false, false);
                 self.clear_pending();
                 self.undo_browse();
                 self.put_back_moods();

@@ -2046,7 +2046,7 @@ fn through_attic() -> Vec<(String, Option<i64>, Option<String>)> {
 #[test]
 fn a_direct_connect_that_fails_leaves_the_session_at_its_parents_address() {
     let mut app = reaching_nas_directly();
-    app.apply_event(Event::Error("connection refused".into()));
+    app.apply_event(did_not_answer(&nas()));
     assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
     assert!(!app.connecting);
     app.apply_event(Event::TunnelClosed { id: nas() });
@@ -2266,6 +2266,11 @@ fn office_session() -> Session {
     Session { server: OFFICE.into(), server_id: OFFICE.into(), token: Some("ot".into()), ..Default::default() }
 }
 
+/// `id` did not answer its Connect, or took no such password.
+fn did_not_answer(id: &str) -> Event {
+    Event::ConnectFailed { id: id.into(), why: "no answer".into() }
+}
+
 /// A Connect answered, as the worker says it: `id` is the server browsed.
 fn connected_to(server: &str, id: &str, token: &str) -> Event {
     let ping = Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
@@ -2293,7 +2298,7 @@ fn a_server_answering_after_the_session_went_on_seats_nothing() {
         let effects = app.apply_event(connected_to(server, &id, token));
         assert!(effects.is_empty(), "{id}: {effects:?}");
         assert!(!app.connected && app.connecting, "{id}: office has not answered");
-        app.apply_event(Event::Error("no answer".into()));
+        app.apply_event(did_not_answer(OFFICE));
         assert_eq!((app.session.server_id.as_str(), app.session.peer.clone()), (OFFICE, None), "{id}");
         assert_eq!(connects(&app.reconnect()), [(OFFICE.to_string(), None, Some("ot".to_string()))], "{id}");
         app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
@@ -2379,7 +2384,7 @@ fn nothing_behind_the_rooms_goes_on_to_the_next_server() {
 
     let mut app = on_attic();
     app.adopt_server(nas_session(), None);
-    app.apply_event(Event::Error("no answer".into()));
+    app.apply_event(did_not_answer(&nas()));
     assert_eq!((app.path.as_str(), rows(&app).len()), ("", 0), "nas has shown nothing yet");
     assert_eq!(connects(&app.reconnect()), through_attic());
     let its_top = [ApiCmd::Browse(crate::api::BEST_START.into())];
@@ -2792,17 +2797,100 @@ fn a_row_opened_before_its_folder_is_listed_again_stays_open() {
     assert_eq!((app.path.as_str(), labels(&app), app.files.trail.len()), ("music/Air/Moon", vec!["..", "Deep"], 1));
 }
 
-/// An error clears the Connect that is out, any read's: a peer's late answer
-/// is seated then, and was as a server of one's own. It lost "read-only",
-/// its tunnel was wanted by nobody, and the guest token's 401 opened a
-/// sign-in at another operator's server. It is the peer it is, until the
-/// server picked answers.
+/// Any error ended the wait for the server picked, a cover's that would not
+/// load too, and the peer left before it had answered was seated by its late
+/// answer. Office is what was picked: it is waited for until it answers
+/// itself, and where that says no it is the session still, and offline. The
+/// worker's last client is the peer's then, and nothing is read by it.
 #[test]
-fn a_peer_answering_after_the_session_went_on_is_seated_as_the_peer() {
+fn a_peer_answering_after_the_session_went_on_takes_no_seat() {
     for (server, token) in [(NAS_BRIDGE, "guest-T1"), (ATTIC, "at")] {
         let mut app = reaching_nas_directly();
         app.adopt_server(office_session(), None);
-        app.apply_event(Event::Error("no answer".into()));
+        app.apply_event(Event::Error("a cover failed".into()));
+        assert!(app.apply_event(connected_to(server, &nas(), token)).is_empty(), "{server}");
+        assert!(app.connecting, "{server}: office has not answered");
+        assert!(app.apply_event(did_not_answer(OFFICE)).is_empty(), "{server}");
+        assert_eq!((app.session.server_id.as_str(), &app.session.peer), (OFFICE, &None), "{server}");
+        assert!(!app.connected && !app.connecting, "{server}");
+        assert!(rooms_asked(&ticks(&mut app)).is_empty(), "{server}");
+    }
+}
+
+/// Another account's answer, or another peer's of the same parent: whose wait
+/// is over says the server it names, and no other's ends one. The parent asks
+/// for both of its peers, with the one account.
+#[test]
+fn a_server_picked_is_waited_for_until_it_answers_itself() {
+    let shed = crate::config::peer_identity(ATTIC, 5);
+    let to_shed = || Session {
+        server: ATTIC.into(),
+        server_id: crate::config::peer_identity(ATTIC, 5),
+        token: Some("at".into()),
+        peer: Some((ATTIC.into(), 5)),
+        ..Default::default()
+    };
+    for (session, picked) in [(office_session as fn() -> Session, OFFICE), (to_shed, shed.as_str())] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(session(), None);
+        let late = [
+            Event::Error("no such folder".into()),
+            did_not_answer(&nas()),
+            connected_to(ATTIC, &nas(), "at"),
+            Event::NeedsLogin { server: ATTIC.into(), id: nas(), token: None },
+        ];
+        for event in late {
+            let what = format!("{picked}: {event:?}");
+            assert!(app.apply_event(event).is_empty(), "{what}");
+            assert!(app.connecting && !app.connected, "{what}");
+            assert_eq!(app.session.server_id, picked, "{what}");
+        }
+        app.message = None;
+        app.apply_event(did_not_answer(picked));
+        assert!(!app.connecting && app.message.as_ref().is_some_and(|m| m.text == "no answer"), "{picked}");
+    }
+}
+
+/// The sign-in that the window's form had sent was no wait to the App, for
+/// the server's asking for it had ended that of the Connect. A server left
+/// before it answered was seated over the one being signed in to, and so was
+/// another peer of the same parent's.
+#[test]
+fn nobody_is_seated_over_the_server_that_is_being_signed_in_to() {
+    let shed = crate::config::peer_identity(ATTIC, 5);
+    for session in [attic_session as fn() -> Session, nas_session] {
+        let mut app = federated_app();
+        app.adopt_server(session(), None);
+        let picked = app.session.server_id.clone();
+        app.apply_event(Event::NeedsLogin { server: ATTIC.into(), id: picked.clone(), token: Some("at".into()) });
+        assert!(!app.connecting, "it has answered");
+        app.signing_in = true;
+        for (server, late) in [(OFFICE, OFFICE), (ATTIC, ATTIC), (ATTIC, shed.as_str())] {
+            if late == picked {
+                continue;
+            }
+            assert!(app.apply_event(connected_to(server, late, "at")).is_empty(), "{late} over {picked}");
+            app.apply_event(did_not_answer(late));
+            app.apply_event(Event::Error("no such folder".into()));
+            assert!(app.signing_in && !app.connected, "{late} over {picked}");
+            assert_eq!(app.session.server_id, picked);
+        }
+        app.apply_event(connected_to(ATTIC, &picked, "new"));
+        assert!(app.connected && !app.signing_in, "{picked}");
+        assert_eq!((app.session.server_id.as_str(), app.session.token.as_deref()), (picked.as_str(), Some("new")));
+    }
+}
+
+/// With nothing asked for the session, a Connected is a pasted code's, whose
+/// sign-in may come back as a peer. That was seated as a server of one's own:
+/// it lost "read-only", its tunnel was wanted by nobody, and the guest
+/// token's 401 opened a sign-in at another operator's server.
+#[test]
+fn a_peer_seated_by_its_answer_alone_is_the_peer() {
+    for (server, token) in [(NAS_BRIDGE, "guest-T1"), (ATTIC, "at")] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(office_session(), None);
+        app.apply_event(did_not_answer(OFFICE));
         app.apply_event(connected_to(server, &nas(), token));
         assert_eq!(app.session.peer, Some((ATTIC.to_string(), 3)), "{server}");
         assert_eq!((app.session.server_id.clone(), app.session.server.as_str()), (nas(), server));
@@ -2884,7 +2972,7 @@ fn two_direct_connects_refused_go_through_the_parent_once() {
 
     // One that failed is answered too, and is waited for no longer.
     let mut app = reaching_nas_directly();
-    app.apply_event(Event::Error("no answer".into()));
+    app.apply_event(did_not_answer(&nas()));
     assert_eq!(connects(&app.reconnect()).len(), 1);
     assert_eq!(connects(&app.apply_event(refusal())), through_attic());
 }
@@ -4642,7 +4730,9 @@ fn a_server_renamed_while_it_is_on_its_way_waits_for_nobody() {
         assert!(!app.connecting, "nothing it could be answered with is taken for it");
         assert_eq!(app.reconnect().len(), 1, "and it can be tried again");
         // Nor did it answer where it was: that is not the place to ask.
-        app.apply_event(Event::Error("no answer".into()));
+        let picked = app.session.server_id.clone();
+        app.apply_event(did_not_answer(&picked));
+        assert!(!app.connecting);
         assert!(app.rename_server("http://attic.lan:3000", ATTIC));
     }
     // Another's name, and one that is up, are no news to a Connect.
