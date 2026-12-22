@@ -791,7 +791,7 @@ pub(super) fn hash_node(node: &LibraryNode, hasher: &mut impl Hasher) {
 /// `rows_sig` moved since the last ask, copied out then; the App's holder
 /// batches them (at most 100 a lookup, one lookup out at a time), keeps
 /// them for the page and asks again only a row whose copy was live and
-/// ended. Never on the user's own server.
+/// ended, or was cleared or left the list. Never on the user's own server.
 pub(super) fn ask(gui: &mut Gui, page: MarksPage, own: Own, rows_sig: u64, rows: impl FnOnce(&App) -> Vec<Row>) {
     if gui.app.session.peer.is_none() {
         return;

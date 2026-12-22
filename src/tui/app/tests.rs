@@ -16975,6 +16975,169 @@ mod keep {
         assert_eq!(marks(&app), (None, None, Some(JobMark::Copying)));
     }
 
+    /// A connected server is read over a tunnel of its own while the user's
+    /// own server, reached by Quick Connect, is being dialled anew. The
+    /// window asked the connected one what the user has, so nothing was
+    /// missing; and Keep a copy's buttons and Copies' did nothing, and said
+    /// nothing.
+    #[test]
+    fn a_press_says_so_while_the_own_server_is_out_of_reach() {
+        let no_answer = |failure: &PluginFailure| matches!(failure, PluginFailure::Unreachable(_));
+        let mut app = peer_app();
+        let failed = copy_job(70, "text:song 1", None, "failed", B, serde_json::Value::Null);
+        let moving = copy_job(71, "text:song 2", None, "running", B, serde_json::Value::Null);
+        let asked = app.copies_open();
+        let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+        app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs: vec![failed, moving], runner: None })) });
+        let origin = Origin { server: HOST.into(), peer: Some(B) };
+        let song = peer_track("Boukmanflow/Borrowed Tapes/3.mp3", "Song 3", "Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"));
+        let target = app.keep_track(&origin, &song, None).unwrap();
+        let near = app.keep_open(target.clone());
+        assert!(!facts_ask(&near).1.own_away);
+        app.keep_close();
+
+        // Out of reach: its peer is in the list still.
+        let own = app.servers.iter().position(|s| s.id == HOST).unwrap();
+        let own = app.servers.remove(own);
+        let bare = Track { metadata: TrackMetadata::default(), ..song.clone() };
+        app.keep_open(app.keep_track(&origin, &bare, None).unwrap());
+        assert!(facts_ask(&app.keep_track_info_landed(&song)).1.own_away, "nor once a song's tags are known");
+        app.keep_close();
+        let opened = app.keep_open(target);
+        assert!(facts_ask(&opened).1.own_away, "{opened:?}");
+        assert!(app.keep_start().is_empty());
+        let stage = app.keep_view().unwrap().stage;
+        assert!(matches!(&stage, KeepStage::Refused { failure, verb: Some(_) } if no_answer(failure)), "{stage:?}");
+        assert!(app.copies_act(70).is_empty());
+        assert!(matches!(app.keep_take_note(), Some(KeepNote::StartFailed(failure)) if no_answer(&failure)), "a retry");
+        assert!(app.copies_act(71).is_empty());
+        assert!(matches!(app.keep_take_note(), Some(KeepNote::CancelFailed(failure)) if no_answer(&failure)), "a cancel");
+        assert!(app.copies_clear().is_empty());
+        assert!(matches!(app.keep_take_note(), Some(KeepNote::ClearFailed(failure)) if no_answer(&failure)), "a clear");
+
+        // It is back, and the same press goes out.
+        app.servers.push(own);
+        assert_eq!(starts(&app.keep_start()).len(), 1);
+    }
+
+    /// The list out as Clear finished is answered, or a Retry, was read
+    /// before it. Taken after it, it brought every cleared copy back, with
+    /// nothing running that would ask again; and it took the new copy off
+    /// the list, and put the failed one it is made after back there.
+    #[test]
+    fn a_list_asked_before_a_clear_or_a_retry_is_let_go_by() {
+        let failed = copy_job(70, "text:song 1", None, "failed", B, serde_json::Value::Null);
+        let answered = |app: &mut App, asked: &[Effect], jobs: Vec<PluginJob>| {
+            let (seq, generation) = (job_asks(asked)[0], app.session_gen());
+            app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) });
+        };
+        let listed = |app: &App| app.copies_rows().iter().map(|row| row.job.id).collect::<Vec<_>>();
+        let over_a_list = || {
+            let mut app = peer_app();
+            let asked = app.copies_open();
+            answered(&mut app, &asked, vec![failed.clone()]);
+            assert_eq!(listed(&app), [70]);
+            let before = app.copies_open();
+            (app, before)
+        };
+
+        let (mut app, before) = over_a_list();
+        app.copies_clear();
+        let generation = app.session_gen();
+        let anew = app.apply_event(Event::JobsCleared { generation, answer: Ok(1) });
+        answered(&mut app, &before, vec![failed.clone()]);
+        assert!(listed(&app).is_empty(), "cleared");
+        answered(&mut app, &anew, Vec::new());
+        assert!(listed(&app).is_empty() && app.keep.book.asking.is_none());
+
+        let (mut app, before) = over_a_list();
+        let retry = app.copies_act(70);
+        let job = copy_job(71, "text:song 1", None, "queued", B, serde_json::Value::Null);
+        let anew = land_start(&mut app, &retry, Ok(JobStarted { job: job.clone(), created: true }));
+        answered(&mut app, &before, vec![failed.clone()]);
+        assert_eq!(listed(&app), [71], "the one it is made after is old news");
+        answered(&mut app, &anew, vec![job, failed.clone()]);
+        assert_eq!(listed(&app), [71]);
+    }
+
+    /// A page's row may still wait for its first answer as a copy ends or is
+    /// cleared, and that answer was read before: it said nothing of the copy,
+    /// or drew the one just cleared, until the page was opened anew.
+    #[test]
+    fn a_row_still_waiting_for_its_answer_is_asked_again_too() {
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let song = peer_track("Boukmanflow/Borrowed Tapes/1.mp3", "Song 1", "Boukmanflow", "Borrowed Tapes", None);
+        let (page, asks) = (MarksPage::Files(here.into()), [MarkAsk::Folder(here), MarkAsk::Song(&song)]);
+        let job = |state: &str| copy_job(71, "text:song 1", None, state, B, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }));
+        let list = |app: &mut App, jobs: Vec<PluginJob>| {
+            let asked = app.copies_try_again();
+            let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+            app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) });
+        };
+
+        let mut app = peer_app();
+        list(&mut app, vec![job("running")]);
+        let first = app.keep_marks_ask(&page, &asks);
+        list(&mut app, vec![job("done")]);
+        answer_lookup(&mut app, &first, &[]);
+        assert_eq!(app.keep_song_mark(&song), None, "read before it was there");
+        let again = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &again, &[job("done")]);
+        assert_eq!(app.keep_song_mark(&song), Some(JobMark::Kept));
+        list(&mut app, vec![job("done")]);
+        assert!(app.keep_marks_ask(&page, &asks).is_empty(), "a list that says the same asks nothing");
+        let mut app = peer_app();
+        let first = app.keep_marks_ask(&page, &asks);
+        list(&mut app, vec![job("done")]);
+        answer_lookup(&mut app, &first, &[job("done")]);
+        assert!(app.keep_marks_ask(&page, &asks).is_empty(), "nor does one that takes nothing away");
+
+        let mut app = peer_app();
+        let first = app.keep_marks_ask(&page, &asks);
+        let generation = app.session_gen();
+        app.apply_event(Event::JobsCleared { generation, answer: Ok(1) });
+        answer_lookup(&mut app, &first, &[job("done")]);
+        let again = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &again, &[]);
+        assert_eq!(app.keep_song_mark(&song), None, "cleared");
+    }
+
+    /// A lookup and the list are asked apart, and either may land after the
+    /// other though it was read before it. What is newer stands: an ended
+    /// copy was drawn as copying until the next list, and one whose end had
+    /// been said was seen live again, so that list said it a second time.
+    #[test]
+    fn the_newer_of_a_lookup_and_the_list_stands() {
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let song = peer_track("Boukmanflow/Borrowed Tapes/1.mp3", "Song 1", "Boukmanflow", "Borrowed Tapes", None);
+        let (page, asks) = (MarksPage::Files(here.into()), [MarkAsk::Song(&song)]);
+        let result = serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } });
+        let running = PluginJob { updated_at: Some(1_000), ..copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null) };
+        let done = PluginJob { updated_at: Some(2_000), finished_at: Some(2_000), ..copy_job(71, "text:song 1", None, "done", B, result) };
+        let list = |app: &mut App, job: &PluginJob| {
+            let asked = app.copies_try_again();
+            let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+            let answer = Ok(Box::new(PluginJobList { jobs: vec![job.clone()], runner: None }));
+            app.apply_event(Event::Jobs { seq, generation, answer });
+            app.keep_take_news().len()
+        };
+
+        let mut app = peer_app();
+        assert_eq!(list(&mut app, &running), 0);
+        let asked = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &asked, std::slice::from_ref(&done));
+        assert_eq!(app.keep_song_mark(&song), Some(JobMark::Kept), "the list is the older");
+        assert_eq!(list(&mut app, &done), 1, "its end is said");
+
+        let mut app = peer_app();
+        assert_eq!(list(&mut app, &running), 0);
+        let asked = app.keep_marks_ask(&page, &asks);
+        assert_eq!(list(&mut app, &done), 1);
+        answer_lookup(&mut app, &asked, std::slice::from_ref(&running));
+        assert_eq!(app.keep_song_mark(&song), Some(JobMark::Kept), "the lookup is the older");
+        assert_eq!(list(&mut app, &done), 0, "said once");
+    }
+
     /// With no copy running nothing asks the list, so what this client
     /// remembers of a copy cleared elsewhere stays: it was put over every
     /// answer that no longer named the copy, on each visit to its page. What

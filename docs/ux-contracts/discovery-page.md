@@ -101,7 +101,7 @@ What persists, and what asks again:
 | The window | `GuiPrefs` (`[gui] discover_window`, beside the tab; default 30) | — |
 | The tab in front | `GuiPrefs` (`[gui] discover_tab`) | — |
 | The plug-in gate (the listing, the destination) | the session — dropped with the answer on a server switch | every visit (clause 101) |
-| The rows' copy marks | the answer they were looked up for — a new peers answer drops them at once | every peers answer; a copy ending; Clear finished (clause 111) |
+| The rows' copy marks | the answer they were looked up for — a new peers answer drops them at once | every peers answer; a copy ending or no longer listed; Clear finished (clause 111) |
 | Copies | the server's (a copy outlives every modal and the room) | the poll while one is live and shown (clause 112); the Copies modal's opening |
 
 Nothing is the server's: the route keeps nothing between calls, and its
@@ -1392,8 +1392,9 @@ three other Boukmanflow albums, the destination `copies` with
      (`LOOKUP_BATCH_MAX`, put back together in order) — after **every
      peers answer** (Try again's included) once the gate's listing says
      copies run here (the copy plug-in listed, jobs allowed), when that
-     listing lands over rows already on screen, **after a copy ends** and
-     after **Clear finished**. A row keeps the keys its lookup answered —
+     listing lands over rows already on screen, **after a copy ends** or is
+     no longer in the list *(2026-12-22)*, and after **Clear finished**. A
+     row keeps the keys its lookup answered —
      the song's, the album's, the artist's, the only-missing one; **never
      the folder's** — and the newest copy per scope under them
      (`RowJobs`); the poll's, a start's and a cancel's jobs are folded in
@@ -4756,8 +4757,20 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     copy was cleared, here or in the webapp, until the page was opened anew.
     Cleared in the webapp while no copy ran, it said so on every page that
     shows it until Copies was next opened: this client put what it
-    remembered of the copy over each answer. The rows are asked again now,
-    and what your server answers of them stands, in this room too.
+    remembered of the copy over each answer. The rows are asked again now
+    once Clear finished is answered or the list no longer has the copy, and
+    what your server answers of them stands, in this room too. The list is
+    asked only while a copy on screen moves and as Copies opens (clause
+    112), so a page left open with nothing moving goes on saying it until
+    then, or until it is opened anew. A list or a lookup asked before the
+    clear, or before a Retry, does not undo it.
+  - **Your own server out of reach is said** (clauses 107 and 130). With a
+    connected server browsed over its own tunnel, yours can be away for a
+    while: a Quick Connect one whose tunnel is dialled anew. Keep a copy's
+    button, Retry, Cancel and Clear finished did nothing then and said
+    nothing; they say "your server didn't answer" in their own places, and
+    the next press tries again. And the connected server was asked what you
+    have, so no album was ever missing: that stays unknown.
   - **Your own server's refusal is an answer** (clauses 143 and 161). While
     a connected server is browsed over its own tunnel, your own can refuse
     the sign-in saved for it, and that ends no session (multi-server.md

@@ -432,8 +432,14 @@ impl JobBook {
     /// names. A finished one it does not name was cleared, elsewhere, since
     /// the list was asked: nothing asks that while no copy runs.
     fn join(&self, jobs: &mut RowJobs, found: &JobLookup) {
-        for job in self.jobs.values().filter(|job| job.live() || found.jobs.iter().any(|named| named.id == job.id)) {
-            jobs.merge(job);
+        for job in self.jobs.values() {
+            let over = match found.jobs.iter().find(|named| named.id == job.id) {
+                Some(named) => job.updated_at >= named.updated_at,
+                None => job.live(),
+            };
+            if over {
+                jobs.merge(job);
+            }
         }
     }
 }
@@ -1863,7 +1869,7 @@ pub enum MarksPage {
 
 /// One row a page asks its mark of — the rows on screen, or near them; a
 /// row asked once is never asked again on that page until a copy of it
-/// that was live ends.
+/// that was live ends, or one it shows was cleared or left the list.
 #[derive(Debug, Clone, Copy)]
 pub enum MarkAsk<'a> {
     /// A song row, in any room ([`App::keep_song_mark`]).
@@ -1909,8 +1915,9 @@ struct MarkRow {
     /// failed: a failed lookup draws nothing.
     jobs: Option<RowJobs>,
     asked: bool,
-    /// A copy it held while live has ended: it is asked again once the
-    /// page lists it again — on screen, or near.
+    /// A copy it held while live has ended, or one it shows was cleared or
+    /// left the list: it is asked again once the page lists it again — on
+    /// screen, or near.
     stale: bool,
     of: MarkOf,
     mark: Option<JobMark>,
@@ -1932,7 +1939,8 @@ impl MarkRow {
 /// decision on Recent, a genre's page, Search's song hits and Files' file
 /// rows): rows asked as they come on screen (or near), one lookup of at
 /// most [`LOOKUP_BATCH`] at a time, kept for the page; the poll keeps a live
-/// one current, and only a row whose copy was live is asked again.
+/// one current, and only a row whose copy was live, or is no longer there,
+/// is asked again.
 #[derive(Debug, Clone, Default)]
 pub struct BrowseMarks {
     /// The page, and the session generation it was asked under.
@@ -2033,10 +2041,12 @@ impl BrowseMarks {
     /// Copies that were live ended, or left the server's list: the rows that
     /// hold one go stale — asked again once the page lists them again (spec
     /// §5.0, "re-ask only the live recs"), the ones scrolled far off never.
+    /// So does a row that has no answer yet: the one on its way may have
+    /// been read before.
     fn ended(&mut self, which: impl Fn(&PluginJob) -> bool) {
         let mut stirred = false;
         for row in self.rows.values_mut() {
-            if row.asked && row.jobs.as_ref().is_some_and(|jobs| jobs.held.values().any(&which)) {
+            if row.asked && row.jobs.as_ref().is_none_or(|jobs| jobs.held.values().any(&which)) {
                 row.stale = true;
                 stirred = true;
             }
@@ -2176,11 +2186,19 @@ impl App {
     /// the session is that server. `None` where that server cannot be
     /// reached now: nothing is sent.
     fn keep_cmd(&self) -> Option<(u64, Option<Reach>)> {
+        self.keep_way().ok()
+    }
+
+    /// [`App::keep_cmd`], or what a press says that cannot be sent: that
+    /// server's tunnel is down, or being dialled. Said as of one that did not
+    /// answer (clause 130).
+    fn keep_way(&self) -> Result<(u64, Option<Reach>), PluginFailure> {
         if self.keep_is_session() {
-            return Some((self.keep.epoch, None));
+            return Ok((self.keep.epoch, None));
         }
-        let reach = self.reach(&Origin { server: self.keep.owner.clone(), peer: None }).ok()?;
-        Some((self.keep.epoch, Some(reach)))
+        let owner = Origin { server: self.keep.owner.clone(), peer: None };
+        let reach = self.reach(&owner).map_err(PluginFailure::Unreachable)?;
+        Ok((self.keep.epoch, Some(reach)))
     }
 
     /// A session came up (its `Connected`): an own server's flags are kept
@@ -2766,8 +2784,9 @@ impl App {
     /// most [`LOOKUP_BATCH`] rows in the order they came (the page's own
     /// ask first, then its rows), never a request per row, one lookup out
     /// at a time — the rest wait for the next call; after that only a row
-    /// whose copy was live and has ended is asked again, once the page
-    /// lists it again. An album page waits while its credit is still asked,
+    /// whose copy was live and has ended, or was cleared or left the list,
+    /// is asked again, once the page lists it again. An album page waits
+    /// while its credit is still asked,
     /// so its rows carry it and its first lookup its own ask. Cheap when
     /// nothing is new: no request, nothing walked. Call it every frame the
     /// page shows.
@@ -2788,7 +2807,8 @@ impl App {
         for ask in rows {
             let Some(key) = self.keep_mark_key_of(ask) else { continue };
             if let Some(row) = self.keep.marks.rows.get_mut(&key) {
-                // A row whose copy ended, on the page again: asked again.
+                // A row whose copy ended or went, on the page again: asked
+                // again.
                 if row.stale {
                     row.stale = false;
                     row.asked = false;
@@ -2957,8 +2977,9 @@ impl App {
     // ── Lookups and the poll (clauses 111–112) ──────────────────────────────
 
     /// Look the Connected servers rows up (clause 111): after every peers
-    /// answer, when the gate opens over one, after a copy ends and after a
-    /// clear. Each row's raw JSON goes unchanged; the rows a new answer
+    /// answer, when the gate opens over one, after a copy ends or is no
+    /// longer in the list, and after a clear. Each row's raw JSON goes
+    /// unchanged; the rows a new answer
     /// replaced lose their jobs at once.
     pub(crate) fn keep_lookup_rows(&mut self) -> Vec<Effect> {
         let landed = self.keep.peers_landed;
@@ -3201,7 +3222,13 @@ impl App {
         if !self.keep.job(id).is_some_and(PluginJob::live) {
             return Vec::new();
         }
-        let Some((generation, reach)) = self.keep_cmd() else { return Vec::new() };
+        let (generation, reach) = match self.keep_way() {
+            Ok(way) => way,
+            Err(failure) => {
+                self.keep.note = Some(KeepNote::CancelFailed(failure));
+                return Vec::new();
+            }
+        };
         self.keep.book.cancelling.insert(id);
         vec![Effect::Api(ApiCmd::JobCancel { generation, reach, id })]
     }
@@ -3211,8 +3238,13 @@ impl App {
         if !self.keep_listed() {
             return Vec::new();
         }
-        let Some((generation, reach)) = self.keep_cmd() else { return Vec::new() };
-        vec![Effect::Api(ApiCmd::JobsClear { generation, reach })]
+        match self.keep_way() {
+            Ok((generation, reach)) => vec![Effect::Api(ApiCmd::JobsClear { generation, reach })],
+            Err(failure) => {
+                self.keep.note = Some(KeepNote::ClearFailed(failure));
+                Vec::new()
+            }
+        }
     }
 
     /// A Copies row's action: Retry, Copy again and Start again start the
@@ -3230,6 +3262,10 @@ impl App {
                 let (effects, ticket) = self.keep_restart(&job, place);
                 if let Some(ticket) = ticket {
                     self.keep.book.starts.insert(ticket);
+                } else if effects.is_empty()
+                    && let Err(failure) = self.keep_way()
+                {
+                    self.keep.note = Some(KeepNote::StartFailed(failure));
                 }
                 effects
             }
@@ -3445,6 +3481,7 @@ impl App {
             whole: subject.whole_album(),
             listed: facts.peer_albums.is_some(),
             folder: subject.folder.as_ref().map(|f| f.path.clone()),
+            own_away: self.keep_cmd().is_none(),
         };
         let own = self.keep_cmd().and_then(|(_, reach)| reach);
         effects.push(Effect::Api(ApiCmd::KeepFacts {
@@ -3582,6 +3619,7 @@ impl App {
             album_artist: flow.subject.album_artist.clone(),
             year: flow.subject.year,
             whole: flow.subject.whole_album(),
+            own_away: self.keep_cmd().is_none(),
             ..KeepFactsAsk::default()
         };
         let generation = self.keep.epoch;
@@ -3689,12 +3727,21 @@ impl App {
         // 409, and nothing starts (clause 145).
         let shown = Some(view.destination.clone());
         let (effect, ticket) = self.keep_start_job(view.subject.rec_for(view.scope), view.scope, shown.clone(), view.job_landing());
-        let Some(ticket) = ticket else { return Vec::new() };
-        if let Some(flow) = self.keep.flow.as_mut() {
+        self.keep_pressed(ticket, shown);
+        effect.into_iter().collect()
+    }
+
+    /// The open window's start went out under `ticket`, with the place it
+    /// showed; or it could not, and the window says why, as of one refused.
+    fn keep_pressed(&mut self, ticket: Option<u64>, shown: Option<Option<CollectionDestination>>) {
+        let unsent = if ticket.is_none() { self.keep_way().err() } else { None };
+        let Some(flow) = self.keep.flow.as_mut() else { return };
+        if let Some(ticket) = ticket {
             flow.phase = KeepPhase::Starting { ticket };
             flow.sent = shown;
+        } else if let Some(failure) = unsent {
+            flow.phase = KeepPhase::Refused(failure);
         }
-        effect.into_iter().collect()
     }
 
     /// `x` or Cancel copy: cancel the followed copy while it is live.
@@ -3764,9 +3811,8 @@ impl App {
             Some(JobAction::Retry | JobAction::CopyAgain) => {
                 let shown = Some(view.destination.clone());
                 let (effects, ticket) = self.keep_restart(&job, shown.clone());
-                if let (Some(ticket), Some(flow)) = (ticket, self.keep.flow.as_mut()) {
-                    flow.phase = KeepPhase::Starting { ticket };
-                    flow.sent = shown;
+                if ticket.is_some() || effects.is_empty() {
+                    self.keep_pressed(ticket, shown);
                 }
                 effects
             }
@@ -4259,8 +4305,10 @@ impl App {
                     // What went is gone from the book now; the list and the
                     // rows are asked again for the rest. A page's too, each
                     // that shows a finished copy: the book may never have
-                    // had it, for the list stops at the newest hundred.
+                    // had it, for the list stops at the newest hundred. A list
+                    // on its way was read before, and would bring them back.
                     self.keep.book.jobs.retain(|_, job| !job.state.finished());
+                    self.keep.book.asking = None;
                     self.keep.marks.ended(|held| held.state.finished());
                     let mut effects = self.copies_try_again();
                     effects.extend(self.keep_lookup_rows());
@@ -4458,11 +4506,15 @@ impl App {
         self.keep_seen(&results)
     }
 
-    /// A lookup's live jobs are seen live: their ending is news.
+    /// A lookup's live jobs are seen live: their ending is news. Not one the
+    /// book knows to have ended, which the answer was read before: that was
+    /// said already.
     fn keep_seen(&mut self, results: &[JobLookup]) -> Vec<Effect> {
+        let book = &mut self.keep.book;
         for job in results.iter().flat_map(|r| &r.jobs) {
-            if job.live() && listed_copy(job) {
-                self.keep.book.seen_live.insert(job.id);
+            let over = book.jobs.get(&job.id).is_some_and(|have| have.state.finished());
+            if job.live() && listed_copy(job) && !over {
+                book.seen_live.insert(job.id);
             }
         }
         Vec::new()
@@ -4494,7 +4546,9 @@ impl App {
         let listed: BTreeSet<i64> = list.jobs.iter().map(|j| j.id).collect();
         let gone: BTreeSet<i64> = keep.book.jobs.keys().copied().filter(|id| !listed.contains(id)).collect();
         keep.book.jobs.retain(|id, _| listed.contains(id));
-        keep.marks.ended(|held| gone.contains(&held.id));
+        if !gone.is_empty() {
+            keep.marks.ended(|held| gone.contains(&held.id));
+        }
         let mut ended = !gone.is_empty();
         for job in list.jobs.iter().filter(|j| j.plugin == COPY_PLUGIN) {
             ended |= keep.fold(job);
@@ -4517,6 +4571,12 @@ impl App {
         match answer {
             Ok(started) => {
                 let job = started.job;
+                // A list on its way was read before this copy was there, and
+                // would take it away again: asked anew.
+                let mut effects = Vec::new();
+                if self.keep.book.asking.take().is_some() {
+                    effects = self.copies_try_again();
+                }
                 let ended = self.keep.fold(&job);
                 if unseen {
                     self.keep.landed.push(Ok(job.clone()));
@@ -4543,7 +4603,10 @@ impl App {
                         KeepPhase::Following(job.id)
                     };
                 }
-                if ended { self.keep_lookup_rows() } else { Vec::new() }
+                if ended {
+                    effects.extend(self.keep_lookup_rows());
+                }
+                effects
             }
             Err(failure) => {
                 // The place shown is no longer where files land: LANDS IN

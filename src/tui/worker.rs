@@ -631,6 +631,9 @@ pub struct KeepFactsAsk {
     /// A folder on the connected server (its path there, its library
     /// first): its recursive listing, asked once (keep-a-copy spec §6.5.4).
     pub folder: Option<String>,
+    /// The user's own server is out of reach: what its library holds stays
+    /// unknown, and is not asked of the session, which is another's.
+    pub own_away: bool,
 }
 
 /// The Keep modal's sizes; `None` where a read was not asked or did not
@@ -3645,7 +3648,9 @@ pub(crate) async fn keep_facts(peer: Option<&Client>, local: &Client, ask: &Keep
         if let Some(peer) = peer.filter(|_| !ask.listed) {
             facts.peer_albums = peer.artist_album_rows_async(artist).await.ok();
         }
-        facts.local_albums = local.artist_album_rows_async(artist).await.ok();
+        if !ask.own_away {
+            facts.local_albums = local.artist_album_rows_async(artist).await.ok();
+        }
     }
     // A folder's files, once (keep-a-copy spec §6.5.4): never on a page
     // view, only with its window.
@@ -3950,6 +3955,12 @@ mod tests {
             let (own_port, _) = canned_server_bodies(vec![json_reply("200 OK", serde_json::json!({ "albums": [{ "name": "One" }] }))]);
             let facts = crate::api::wait(async { Ok::<_, ApiError>(keep_facts(None, &client(own_port), &ask).await) }).unwrap();
             assert_eq!((facts.album_songs, facts.peer_albums.is_none(), facts.local_albums.map(|a| a.len())), (None, true, Some(1)));
+            // The own server out of reach: the session is a connected one,
+            // whose albums are not the user's.
+            let (peer_port, _) = canned_server_bodies(vec![json_reply("200 OK", serde_json::json!({ "albums": [{ "name": "One" }] }))]);
+            let away = KeepFactsAsk { artist: Some("Peer Kim".into()), listed: true, own_away: true, ..Default::default() };
+            let facts = crate::api::wait(async { Ok::<_, ApiError>(keep_facts(None, &client(peer_port), &away).await) }).unwrap();
+            assert_eq!(facts, KeepFacts::default());
             // A browse song whose album's credit is not known: its album's
             // songs by name and year alone, never narrowed by its artist
             // (keep-a-copy spec §4.1.3, rule 1).
