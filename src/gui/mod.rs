@@ -3440,6 +3440,7 @@ where
     peer_recs::settle(gui);
     ctx.dirty |= settled != (gui.active, gui.note.clone());
     ctx.dirty |= servers::poll(gui);
+    ctx.dirty |= servers::hand_over(gui);
     ctx.dirty |= torrent::poll(gui);
     // Add from YouTube's lookups and folder checks, and its job tracker's
     // turn: answers in, polls and the POSTs that are due out, its news.
@@ -3457,6 +3458,10 @@ where
     // this copy's back — a Quick Connect add mints a whole new entry
     // there. Reload after, so the dropdown and the room list it.
     let saving = saves_config(&gui.pending);
+    // A parent's list may name the server that is browsed no longer: what it
+    // is called and whose it is, from before the list is folded in.
+    let lists = gui.pending.iter().any(|e| matches!(e, Effect::SavePeers { .. }));
+    let browsed = if lists { servers::browsed_peer(gui) } else { None };
     if gui.pending.iter().any(tui::awaits_answer) {
         ctx.asked.arm();
     }
@@ -3476,6 +3481,9 @@ where
     if saving && let Ok(fresh) = config::load() {
         gui.config = fresh;
         refresh_book(gui);
+        if let Some(was) = browsed {
+            servers::no_longer_listed(gui, was);
+        }
         ctx.dirty = true;
     }
     if !ctx.gate || ctx.dirty || host.must_draw() || moving(gui) || ctx.drawn.elapsed() >= REDRAW_ANYWAY {
