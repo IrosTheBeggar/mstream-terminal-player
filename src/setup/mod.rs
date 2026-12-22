@@ -655,6 +655,11 @@ pub(crate) struct Wizard {
     /// the next folder in it. Not once it was closed or left for a path
     /// typed, whatever is still to come ([`Wizard::stop_browsing`]).
     browsing: bool,
+    /// What was found to stand of a folder changed on its way
+    /// ([`Wizard::overtaken`]), and could not be read: a Continue pressed
+    /// after the change had the line, or another folder's failure. Said as
+    /// the folders have gone through.
+    unsaid: Option<String>,
     /// What the folder browser is to show next: the first listing waits here
     /// for a name being typed, for another window and for a button that is
     /// down ([`Wizard::open_browser`]).
@@ -739,6 +744,7 @@ impl Wizard {
             sent: None,
             pending_complete: None,
             browsing: false,
+            unsaid: None,
             listed: None,
             no_picker: None,
             held: false,
@@ -1591,11 +1597,19 @@ impl Wizard {
                 // New folders are new files to scan: the poll is brisk again.
                 self.idle_polls = 0;
                 let overtaken = self.overtaken(&committed);
+                let stands = self.unsaid.take().or(overtaken);
                 self.seed_folders(committed);
                 match error {
-                    Some((name, e)) => self.fail(&t!("note.could_not_add", name = name), e),
+                    Some((name, e)) => {
+                        self.unsaid = stands;
+                        self.fail(&t!("note.could_not_add", name = name), e);
+                    }
                     None => {
-                        self.note = overtaken.map(|words| (words, false));
+                        // Under the busy line of what waits nobody reads it.
+                        if self.queued.is_some() {
+                            self.unsaid.clone_from(&stands);
+                        }
+                        self.note = stands.map(|words| (words, false));
                         // A folder added while these were on their way, or
                         // one about to be picked or typed now, is this
                         // screen's to send yet; and a name being typed here
@@ -4230,6 +4244,36 @@ pub(crate) mod tests {
             wizard.apply(both());
             assert_eq!(rows(&wizard), [("a", "/srv/a", true), ("b", "/srv/b", true)], "as they were sent");
             assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, Some(said)));
+        }
+
+        // Continue pressed again after the change, its busy line over the
+        // words by the time they come, and the change followed by another
+        // folder's failure: they are said once the folders have gone through.
+        for fails in [false, true] {
+            let (mut wizard, tx, rx) = asking();
+            wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
+            wizard.add_folder("/srv/a".to_string());
+            wizard.add_folder("/srv/b".to_string());
+            wizard.act(Act::ContinueFolders);
+            assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("a", "/srv/a"), pair("b", "/srv/b")]]);
+            wizard.act(Act::RenameFolder(0));
+            type_keys(&mut wizard, &tx, "x\r");
+            if fails {
+                let error = Some(("b".to_string(), ApiError::Network("refused".into())));
+                wizard.apply(Done::FoldersCommitted { committed: vec![pair("a", "/srv/a")], error });
+                assert!(wizard.note.as_ref().is_some_and(|(_, gold)| *gold), "the failure first");
+            }
+            wizard.act(Act::ContinueFolders);
+            if !fails {
+                wizard.apply(both());
+                assert!(wizard.screen == Screen::Folders && wizard.busy.is_some(), "the second Continue has the line");
+            }
+            let rest = if fails { vec![pair("b", "/srv/b")] } else { Vec::new() };
+            assert_eq!(sent(&mut wizard, &tx, &rx), std::slice::from_ref(&rest));
+            wizard.apply(Done::FoldersCommitted { committed: rest, error: None });
+            let said = (t!("note.committed_renamed", name = "a").to_string(), false);
+            assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, Some(said)), "fails: {fails}");
+            assert!(wizard.unsaid.is_none(), "and once");
         }
 
         let (mut wizard, tx, rx) = asking();
