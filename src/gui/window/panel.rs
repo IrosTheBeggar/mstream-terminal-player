@@ -177,8 +177,10 @@ impl Cells {
 
     /// `cells` in points with its edges rounded out to whole pixels: a hole
     /// cut for the cells' own drawing never leaves a sliver of it covered.
+    /// An edge on a whole pixel stays there, though the arithmetic may put it
+    /// a hair beside: a pixel out, the hole showed a line of bare ground.
     pub(crate) fn hole(&self, cells: Rect) -> egui::Rect {
-        self.edges(cells, f32::floor, f32::ceil)
+        self.edges(cells, |px| (px + NOISE).floor(), |px| (px - NOISE).ceil())
     }
 
     fn edges(&self, cells: Rect, low: fn(f32) -> f32, high: fn(f32) -> f32) -> egui::Rect {
@@ -3016,6 +3018,19 @@ mod tests {
         }
         let hole = odd.hole(Rect::new(3, 5, 7, 2));
         assert!(hole.contains_rect(row), "{hole:?} round {row:?}");
+        // Where every cell is whole pixels a hole is the cells' own and no
+        // more, whichever they are: worked out in f32, row 28 of 45 ends at
+        // 448.00003.
+        for (w, h, columns, rows) in [(800.0, 480.0, 100, 30), (1280.0, 720.0, 160, 45)] {
+            for ppp in [1.0, 1.25, 1.5, 2.0] {
+                let grid = Rect::new(0, 0, columns, rows);
+                let cells = Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h)), grid, ppp };
+                for (x, y) in (0..columns).map(|x| (x, 0)).chain((0..rows).map(|y| (0, y))) {
+                    let cell = Rect::new(x, y, 1, 1);
+                    assert_eq!(cells.hole(cell), cells.rect(cell), "{columns}×{rows} at {ppp}: {cell:?}");
+                }
+            }
+        }
         assert_eq!(cells.under(pos2(17.0, 33.0)), Position { x: 2, y: 2 });
     }
 
