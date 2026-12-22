@@ -219,8 +219,9 @@ pub(crate) struct DeviceUi {
     pub(crate) quit_gate: bool,
     pub(crate) quit_since: Option<Instant>,
     /// The last frame was drawn as the mini player: no room for the gate,
-    /// so a quit there stops the sync at its next save as Ctrl+C does.
-    mini: bool,
+    /// so a quit there stops the sync at its next save as Ctrl+C does. Nor
+    /// is a screen drawn, so the loop asks for no visualizer's frames.
+    pub(crate) mini: bool,
     /// The last frame drew the page with egui (the window's panel), and
     /// the pointer was over something egui would act on: the hand.
     #[cfg(feature = "window")]

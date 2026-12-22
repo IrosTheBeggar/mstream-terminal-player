@@ -3807,6 +3807,15 @@ fn event_loop(
     }
 }
 
+/// Whether the Visualizer tab is on screen and its picture moves. Not in the
+/// mini player, which draws no screen: only a frame of the tab says that its
+/// picture came to rest, so with the window shrunk over it a paused tab was
+/// never still, and the loop kept thirty frames a second for a picture
+/// nobody saw, as long as the window stayed small.
+fn viz_moving(gui: &Gui) -> bool {
+    !gui.device.mini && gui.app.drawing_audio()
+}
+
 /// How long the pass waits for input before the next one.
 fn next_wait(gui: &Gui) -> Duration {
     // Effects this pass made after its dispatch go out at the top of the
@@ -3825,7 +3834,7 @@ fn next_wait(gui: &Gui) -> Duration {
     // caret wants its next frame ON the flip, not a poll tick after it.
     if gui.hot {
         HOT
-    } else if gui.app.drawing_audio() || vizwin::wants_frames(gui) {
+    } else if viz_moving(gui) || vizwin::wants_frames(gui) {
         // The visualizer tab, moving: the TUI's thirty frames a second —
         // and the visualizer window's feed, at the same pace, while it
         // has anything to say (silence, once settled, is said once).
@@ -3851,7 +3860,7 @@ fn next_wait(gui: &Gui) -> Duration {
 /// its footer counts the seconds (mp3-player-screen contract, clause 57).
 fn moving(gui: &mut Gui) -> bool {
     gui.hot
-        || gui.app.drawing_audio()
+        || viz_moving(gui)
         || gui.ui.stale()
         || stats::stale(gui)
         || matches!(gui.screen, Screen::Admin | Screen::Device)
@@ -6654,6 +6663,38 @@ mod tests {
         assert!(gui.dims_the_window(), "the sheet is up");
         assert!(lit(&mut gui, &mut terminal), "with the sheet left up the mini player's play lights all the same");
         assert_eq!(gui.ui.pointer, Some(play), "and the pointer is still the pointer after the frame");
+    }
+
+    /// The mini player idles, whatever screen waits behind it: with the
+    /// window shrunk over the Visualizer tab the loop takes its ordinary
+    /// wait and skips the passes that find nothing, playing or paused. The
+    /// tab is still only once a frame of it says so, and none is drawn here:
+    /// a pause under the mini player left thirty frames a second for good.
+    /// Grown back, the tab moves at its own pace again.
+    #[test]
+    fn the_mini_player_idles_over_the_visualizer_tab() {
+        use crate::tui::app::NowTab;
+        let mut gui = test_gui();
+        gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+        gui.app.status = crate::player::PlayerStatus { playing: true, position: 47.0, duration: 252.0, ..Default::default() };
+        gui.act(Act::Screen(Screen::NowPlaying));
+        gui.act(Act::NowTab(2));
+        assert_eq!(gui.app.now_tab(), NowTab::Visualizer);
+        // The pace after a frame at that size, and whether the loop draws
+        // with nothing happening.
+        let paced = |gui: &mut Gui, w: u16, h: u16| {
+            draw_sized(gui, w, h);
+            gui.pending.clear();
+            (next_wait(gui), moving(gui))
+        };
+        let (moves, idles) = ((Duration::from_millis(33), true), (POLL, false));
+        assert_eq!(paced(&mut gui, 100, 30), moves, "the tab on screen, a song playing");
+        assert_eq!(paced(&mut gui, 70, 20), idles, "the mini player over it");
+        assert_eq!(paced(&mut gui, 100, 30), moves, "grown back");
+        gui.app.status.playing = false;
+        gui.app.status.paused = true;
+        assert_eq!(paced(&mut gui, 70, 20), idles, "paused under the mini player");
+        assert!(gui.app.drawing_audio(), "the picture has not said that it is still");
     }
 
     #[test]

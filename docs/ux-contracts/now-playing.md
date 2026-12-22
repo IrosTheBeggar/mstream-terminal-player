@@ -105,7 +105,9 @@ pointer needs to drive the view: the transport under the cover.
    under `[gui] key_hints`); the view's own hint row is not drawn. Its
    left half carries the screen's note instead, its right the modes.
 10. **The visualizer asks for thirty frames a second** while it moves
-    (`App::drawing_audio`); every other tab idles at the poll.
+    (`App::drawing_audio`); every other tab idles at the poll. So does
+    this one while the window is too small for the screens and the mini
+    player stands in for it (mini-player.md clause 1, 2026-12-22).
 
 ### The cursor
 
