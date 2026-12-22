@@ -283,7 +283,7 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             let (back_glyph, forward) = if legacy_conhost() { ("<", ">") } else { ("◂", "▸") };
             let back_label = format!("{back_glyph} {}", t!("gui.nav.genres"));
             let back =
-                Rect { x: content.x, y: content.y, width: back_label.chars().count() as u16, height: 1 };
+                Rect { x: content.x, y: content.y, width: crate::kit::width(&back_label) as u16, height: 1 };
             let hover = gui.ui.hovers(back);
             put(frame, content.x, content.y, &back_label, if hover { bright_bold() } else { dim() });
             gui.ui.click(back, Act::LibBack);
@@ -291,7 +291,7 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             let x = back.right() + 1;
             let shown = super::bar::clip(&title, content.width.saturating_sub(back.width + 18) as usize);
             put(frame, x, content.y, &shown, Style::default().add_modifier(Modifier::BOLD));
-            x + shown.chars().count() as u16 + 2
+            x + crate::kit::width(&shown) as u16 + 2
         }
         _ => {
             // A peer is read-only, and the crumb says so (multi-server

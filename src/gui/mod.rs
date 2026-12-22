@@ -59,6 +59,8 @@ mod strip;
 mod torrent;
 mod torrent_meta;
 mod vizwin;
+#[cfg(test)]
+mod wide_words;
 mod ytdl;
 mod ytdl_here;
 mod ytdl_sheets;
@@ -2489,7 +2491,7 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
     // affordance.
     if !filter.is_empty() {
         let chip = format!("/ {}", bar::clip(&filter, 24));
-        let rect = Rect { x: content.x, y, width: chip.chars().count() as u16, height: 1 };
+        let rect = Rect { x: content.x, y, width: crate::kit::width(&chip) as u16, height: 1 };
         let hover = gui.ui.hovers(rect);
         put(
             frame,
@@ -2502,7 +2504,7 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
         close(frame, gui, rect.right() + 1);
     } else {
         let label = format!("/ {}", t!("gui.bar.filter"));
-        let rect = Rect { x: content.x, y, width: label.chars().count() as u16, height: 1 };
+        let rect = Rect { x: content.x, y, width: crate::kit::width(&label) as u16, height: 1 };
         let hover = gui.ui.hovers(rect);
         put(frame, content.x, y, &label, if hover { bright_bold() } else { dim() });
         gui.ui.click(rect, Act::BarFilter);
@@ -2522,15 +2524,18 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
         (format!("{shuffle_glyph}{}", t!("gui.shuffle_word")), Act::BarShuffle),
     ];
     let sep = " · ";
+    // In cells, not letters: a Japanese or a Chinese one takes two, and each
+    // verb was drawn over the end of the one before it.
+    let cells = |text: &str| crate::kit::width(text) as u16;
     let width_of = |verbs: &[(String, Act)]| -> u16 {
-        let labels: u16 = verbs.iter().map(|(l, _)| l.chars().count() as u16).sum();
-        labels + sep.chars().count() as u16 * verbs.len().saturating_sub(1) as u16
+        let labels: u16 = verbs.iter().map(|(l, _)| cells(l)).sum();
+        labels + cells(sep) * verbs.len().saturating_sub(1) as u16
     };
     let left_edge = content.x
         + if filter.is_empty() {
-            3 + t!("gui.bar.filter").chars().count() as u16
+            3 + cells(&t!("gui.bar.filter"))
         } else {
-            3 + bar::clip(&filter, 24).chars().count() as u16 + 5
+            3 + cells(&bar::clip(&filter, 24)) + 5
         };
     while verbs.len() > 1 && content.right().saturating_sub(left_edge + 2) < width_of(&verbs) {
         verbs.pop();
@@ -2539,9 +2544,9 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
     for (i, (label, act)) in verbs.iter().enumerate() {
         if i > 0 {
             put(frame, vx, y, sep, dim());
-            vx += sep.chars().count() as u16;
+            vx += cells(sep);
         }
-        let rect = Rect { x: vx, y, width: label.chars().count() as u16, height: 1 };
+        let rect = Rect { x: vx, y, width: cells(label), height: 1 };
         let hover = gui.ui.hovers(rect);
         let accent_verb = matches!(act, Act::BarPlay);
         let style = match (hover, accent_verb) {
@@ -2761,7 +2766,7 @@ fn draw_worded_rows(
                 if let Some(detail) = detail.filter(|d| !d.is_empty()) {
                     let shown = bar::clip(detail, 14);
                     let dstyle = if is_sel { sel() } else { dim() };
-                    put(frame, rect.right() - 1 - shown.chars().count() as u16, y, &shown, dstyle);
+                    put(frame, rect.right() - 1 - crate::kit::width(&shown) as u16, y, &shown, dstyle);
                 }
                 ui.click(rect, row_act(*index));
             }

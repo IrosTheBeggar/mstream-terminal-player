@@ -1797,8 +1797,8 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let add_label = format!("+ {}", view.add);
     let widest = entries
         .iter()
-        .map(|(_, label, _, _)| label.chars().count() + 4)
-        .chain([add_label.chars().count() + 2])
+        .map(|(_, label, _, _)| crate::kit::width(label) + 4)
+        .chain([crate::kit::width(&add_label) + 2])
         .max()
         .unwrap_or(20);
     // Wide enough for a peer's row with its marks; the 100-column floor
@@ -1992,7 +1992,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                     style: Style,
                     hover_style: Style,
                     act: Option<Act>| {
-        let width = label.chars().count() as u16;
+        let width = crate::kit::width(&label) as u16;
         let rect = Rect { x: *x, y: actions_y, width, height: 1 };
         let hovered = act.is_some() && gui.ui.hovers(rect);
         put(frame, *x, actions_y, &label, if hovered { hover_style } else { style });
@@ -2107,7 +2107,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         // No Remove: the mark says why, and its dwell tooltip says the rest
         // (contract clause 52).
         let label = t!("gui.srv.bundled").to_string();
-        let rect = Rect { x, y: actions_y, width: label.chars().count() as u16, height: 1 };
+        let rect = Rect { x, y: actions_y, width: crate::kit::width(&label) as u16, height: 1 };
         put(frame, x, actions_y, &label, dim());
         gui.ui.tip(rect, t!("gui.srv.bundled_note").to_string());
         return;
@@ -2239,7 +2239,7 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             let words = format!("v{version}");
             let shown = super::bar::clip(&words, 9);
             let vstyle = if selected { sel() } else { dim() };
-            put(frame, rect.right().saturating_sub(1 + shown.chars().count() as u16), y, &shown, vstyle);
+            put(frame, rect.right().saturating_sub(1 + crate::kit::width(&shown) as u16), y, &shown, vstyle);
         }
         gui.ui.click(rect, Act::FormPick(i));
     }
@@ -2432,7 +2432,7 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     {
         let y = inner.y + 10 + slot as u16;
         let text = format!("{} {}", if on { check_on } else { check_off }, label);
-        let rect = Rect { x: inner.x + 2, y, width: text.chars().count() as u16, height: 1 };
+        let rect = Rect { x: inner.x + 2, y, width: crate::kit::width(&text) as u16, height: 1 };
         let focused = view.focus == slot + 3;
         let hover = gui.ui.hovers(rect);
         let style = if focused {

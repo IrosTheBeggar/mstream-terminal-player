@@ -151,8 +151,9 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                 let x = if current { 1 } else { 3 };
                 let text = if current { format!("{forward} {label}") } else { label };
                 let dot = armed.then_some(" •");
-                let text_w = text.chars().count() as u16;
-                let width = text_w + dot.map_or(0, |d| d.chars().count() as u16);
+                let cells = |text: &str| crate::kit::width(text) as u16;
+                let text_w = cells(&text);
+                let width = text_w + dot.map_or(0, cells);
                 let rect = Rect { x, y: row, width, height: 1 };
                 let hover = gui.ui.hovers(rect);
                 let style = match (current, hover) {

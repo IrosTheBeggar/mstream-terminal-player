@@ -1201,18 +1201,19 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &SheetView) {
         let words = rating_words(Some(v));
         if words.is_empty() {
             put(frame, bx, by, &t!("gui.act.rate"), dim());
-            bx += t!("gui.act.rate").chars().count() as u16 + 3;
+            bx += crate::kit::width(&t!("gui.act.rate")) as u16 + 3;
         } else {
             put(frame, bx, by, &words, Style::default().fg(th().gold));
-            bx += words.chars().count() as u16 + 3;
+            bx += crate::kit::width(&words) as u16 + 3;
         }
     }
     // Each fact only where it ends a cell short of the frame, in order.
     for badge in &view.badges.facts {
         let (Badge::Figures(text) | Badge::Words(text)) = badge;
-        if bx + text.chars().count() as u16 + 1 < inner.right() {
+        let text_w = crate::kit::width(text) as u16;
+        if bx + text_w + 1 < inner.right() {
             put(frame, bx, by, text, dim());
-            bx += text.chars().count() as u16 + 3;
+            bx += text_w + 3;
         }
     }
     // A Discover room connected-server song names its server, as the
