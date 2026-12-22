@@ -266,9 +266,11 @@ parent changes a peer's label only.
       parent once it is not. Where the tunnel comes up, or the ticket for
       one that is, while the switch is still asking through the parent, the
       session moves onto it as soon as it is open; the first folder is
-      asked before the move and waits for none. A parent that is a Quick
-      Connect server keeps its own tunnel until the session has moved, for
-      a move may fail, or a sign-in be typed there first.
+      asked before the move and waits for none. A move asked for a session
+      whose place another has taken meanwhile is not made. A parent that is
+      a Quick Connect server keeps its own tunnel for as long as its peer is
+      browsed: a move may fail, a sign-in be typed there first, and Keep a
+      copy, Stats and Admin ask the parent whichever way the session goes.
     - **No sign-in form opens there**: a password would go to another
       operator's server. A sign-in for a peer is made at its parent, the
       account and the token are saved under the parent as at any sign-in,
@@ -645,7 +647,8 @@ additions to drawn idioms. Revisit if discussion disagrees.
   again with the new token, or through the proxy when the parent declines;
   `direct: false` holds for the session. A Quick Connect parent's tunnel is
   kept while the peer is not direct and whenever the ticket is due, and let
-  go once the peer is. Not ported: the record's `federationMissing` gate on
+  go once the peer is *(not while that is browsed, since 2026-12-22)*. Not
+  ported: the record's `federationMissing` gate on
   wanting direct (a missing peer's access call fails at the parent and
   waits for the gap, which comes to the same), and the endpoint-id dedupe
   of one peer under two parents (the id is kept on the ticket for it).
@@ -875,10 +878,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   with Search on screen and nothing searched opens the box.
 - **2026-12-22 — A peer's session holds** (clauses 7, 8, 11, 13 and 27), in
   the App both shells share. Most of it shows in the GUI alone: the terminal
-  player has no switch and no edit form, and a peer it opens on goes by the
-  parent's proxies. In the desktop window a peer's Files is egui's since
-  that day (library-shell.md), its offline words too. These faults, all of
-  them older and most of them a peer's session's, are mended:
+  player has no switch and no edit form. In the desktop window a peer's
+  Files is egui's since that day (library-shell.md), its offline words too.
+  These faults, all of them older and most of them a peer's session's, are
+  mended:
   - **Going back to a peer whose tunnel was up said it was offline**, and
     Try again said so again: the switch asked the ping, which mStream
     refuses a guest. A move onto the tunnel had always asked `GET /api/`,
@@ -904,15 +907,28 @@ additions to drawn idioms. Revisit if discussion disagrees.
     a day on. A Quick Connect parent's tunnel was let go ten seconds after
     the peer's came up, the session on it or not: there, and where the move
     had failed or a sign-in was being typed at the parent, every press
-    failed until the peer was left and picked again. The session moves once
-    it is open, and the parent's tunnel is kept until it has (clause 27).
+    failed until the peer was left and picked again. With the session on
+    the peer's tunnel, Keep a copy, Stats and Admin had nobody to ask. And a
+    peer the player opened on never left the longer way at all: its parent,
+    not browsed first, was not known to hand out direct access. The session
+    moves once it is open, the parent's tunnel is kept for as long as the
+    peer is browsed (clause 27), and the ping the parent is sent for Keep a
+    copy says what it hands out.
   - **What stood behind a server left went on to the next** (clause 11).
     With a folder open, the next server stood at its top with the way back
     lit, and Back put the last one's folders under its name. A folder being
     opened as the server was left put its path back where the next one
     failed, and Try again opened the next one there. A server opened by a
     pasted code was asked for the folder the last one was in, which it does
-    not have.
+    not have; it opens where it was left, and the one the session is on,
+    its code pasted anew, stays where it is. The folder of the server it
+    takes the place of is kept, as a switch keeps it. How far down Files was
+    scrolled, the page of the Albums wall and a filter being typed went on
+    to the next server as well. In the terminal player the last one's
+    sign-in did too: a server opened there by a pasted code was sent its
+    token, and saved with its account. So was one opened, in either, after
+    the last one's pairing code was found gone. And Back, pressed while a
+    server's first folder was being opened, was undone as that answered.
   - **A tunnel dialled for a server left** came up all the same, and the
     server picked since was connected through it, its own token handed to
     the one left; a dial that failed ended the wait for the server picked,
@@ -928,7 +944,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
     not.
   - **An address edited while its switch was out** left the session under
     the old address, which no server in the list had any longer. The switch
-    is made again, at the new one.
+    is made again, at the new one. So is the session of a peer browsed over
+    its own tunnel as its parent's address is edited: that tunnel goes by
+    the old one, and was let go under it. And the queue's rows of a server
+    whose address or password was edited were asked for without its token,
+    or with the old one, and skipped, until a server was next connected.
 
   **Left as they are.** Two leave a peer's session where no press helps,
   until it is left and picked again, or its parent hands out another

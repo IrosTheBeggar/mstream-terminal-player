@@ -614,15 +614,8 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
         (reach.url.clone(), None)
     };
 
-    // The outgoing session's place is worth keeping before it is replaced.
-    if gui.app.connected {
-        gui.flush_prefs();
-        crate::tui::remember(&gui.app);
-        if let Ok(fresh) = config::load() {
-            gui.config = fresh;
-        }
-    }
-
+    keep_place(gui);
+    at_the_top(gui);
     let effects = gui.app.adopt_server(
         crate::tui::app::Session {
             server,
@@ -647,10 +640,32 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
     gui.note = Some((t!("gui.srv.reaching", server = shown).to_string(), false));
 }
 
-/// The server on its way was renamed by the edit just saved
-/// (`App::rename_server`): it is asked again as it is saved now, at its new
-/// address, with the token and the trust the edit left it.
+/// The outgoing session's place is worth keeping before it is replaced.
+fn keep_place(gui: &mut Gui) {
+    if gui.app.connected {
+        gui.flush_prefs();
+        crate::tui::remember(&gui.app);
+        if let Ok(fresh) = config::load() {
+            gui.config = fresh;
+        }
+    }
+}
+
+/// How far down the last server's Files was, and which page its Albums wall
+/// was on, go with it: the next one's open at their top, as the list rooms
+/// do.
+fn at_the_top(gui: &mut Gui) {
+    gui.files_view = Default::default();
+    gui.albums.wall = Default::default();
+}
+
+/// The edit just saved renamed the session's server, and it has to be
+/// connected anew (`App::rename_server`): it is asked as it is saved now, at
+/// its new address, with the token and the trust the edit left it. One that
+/// is up, over a tunnel that goes by the old name, keeps its folder.
 fn connect_renamed(gui: &mut Gui) {
+    keep_place(gui);
+    gui.app.connected = false;
     let picked = gui.app.session.server_id.clone();
     if let Some(index) = gui.config.servers.iter().position(|s| config::same_server(&s.url, &picked)) {
         switch_to(gui, index);
@@ -831,10 +846,8 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             let mut anew = false;
             if moved {
                 // What the App holds under the old identity — queued rows,
-                // owed plays, the session, the DJ — follows, and the book is
-                // reread.
+                // owed plays, the session, the DJ — follows.
                 anew = gui.app.rename_server(&old, &new_url);
-                super::refresh_book(gui);
                 // The token was issued to the same server under its old
                 // spelling; it moves with the entry.
                 if let Some(token) = config::token_for(&credentials, &old) {
@@ -844,6 +857,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
                 }
                 gui.servers.versions.remove(&old);
             }
+            // The book is reread, and not before the token has moved: read
+            // without one, every row the queue has from there was refused.
+            super::refresh_book(gui);
             let shown = crate::quickconnect::display_server(&new_url);
             gui.note = Some((t!("gui.srv.saved", server = shown).to_string(), false));
             gui.servers.form = None;
@@ -1001,9 +1017,8 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         }
         gui.servers.versions.remove(old);
         // What the App holds under the old identity — queued rows, owed
-        // plays, the session, the DJ — follows too, and the book is reread.
+        // plays, the session, the DJ — follows too.
         anew = gui.app.rename_server(old, &url);
-        super::refresh_book(gui);
     }
     if let Some(mut credentials) = credentials {
         config::store_token(&mut credentials, &url, token);
@@ -1011,6 +1026,9 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
             gui.note = Some((t!("note.settings_save_failed", err = "credentials").to_string(), true));
         }
     }
+    // The book is reread with the token just saved, a server's whose address
+    // stayed too: the old one is what it had.
+    super::refresh_book(gui);
 
     gui.servers.form = None;
     let shown = crate::quickconnect::display_server(&url);
@@ -1054,6 +1072,17 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             // The switch landed: its "reaching…" note has nothing more to say.
             if gui.servers.switching.take().is_some() {
                 gui.note = None;
+            }
+            // Seated by its answer alone, a pasted code's server or one left
+            // before it answered opens where it was left. The one the
+            // session is on, paired again, stays where it is.
+            if !config::same_server(id, &gui.app.session.server_id) {
+                keep_place(gui);
+                let saved = gui.config.servers.iter().find(|s| config::same_server(&s.url, id));
+                gui.app.opens_at = saved.and_then(|s| s.last_path.clone());
+                at_the_top(gui);
+            } else if of_the_dial {
+                gui.app.opens_at = Some(gui.app.path.clone());
             }
             // A pairing-code dial answered — THIS dial's identity, not any
             // Connected that lands while a code waits (a launch dial
@@ -2943,6 +2972,8 @@ mod tests {
 
     #[test]
     fn a_pasted_code_dials_through_the_funnel_and_seats_on_answer() {
+        let scratch = Scratch::new("gui-pasted-code");
+        let _ = &scratch;
         let mut gui = two_server_gui();
         open_add(&mut gui);
         gui.act(Act::FormMethod(1));
@@ -3138,6 +3169,141 @@ mod tests {
         let credentials = config::load_credentials().unwrap();
         assert_eq!(config::token_for(&credentials, "http://attic.lan:3000"), Some("jwt".into()));
         assert_eq!(config::token_for(&credentials, "http://attic.local:3000"), None);
+    }
+
+    /// The App's book was read again before the token an edit moves, or gets,
+    /// was filed, and with the address unchanged not at all: the queue's rows
+    /// from that server were asked for with none, or with the old one, and
+    /// skipped one after another until a server was next connected.
+    #[test]
+    fn the_book_has_the_token_an_edit_leaves() {
+        let _en = english();
+        let scratch = Scratch::new("gui-edit-book");
+        let _ = &scratch;
+        for (new, signed_in) in [("http://attic.lan:3000", false), ("http://attic.lan:3000", true), (ATTIC, true)] {
+            let what = format!("{new}, with a password: {signed_in}");
+            let mut config = Config::default();
+            config.servers = vec![entry(ATTIC, Some("paul"))];
+            config::save(&config).unwrap();
+            let mut credentials = config::Credentials::default();
+            config::store_token(&mut credentials, ATTIC, Some("jwt".into()));
+            config::save_credentials(&credentials).unwrap();
+            let mut gui = Gui::new(config, true, App::new(None, None, None));
+            crate::gui::refresh_book(&mut gui);
+            open_edit(&mut gui, 0);
+            if signed_in {
+                let outcome = Outcome {
+                    url: new.into(),
+                    username: Some("paul".into()),
+                    token: Some("jwt2".into()),
+                    self_signed: false,
+                    switch: false,
+                    editing: Some(ATTIC.into()),
+                    result: Ok(()),
+                };
+                apply_outcome(&mut gui, outcome);
+            } else {
+                gui.servers.form.as_mut().unwrap().server = new.into();
+                submit_form(&mut gui);
+            }
+            let book: Vec<_> = gui.app.servers.iter().map(|s| (s.id.as_str(), s.token.as_deref())).collect();
+            assert_eq!(book, [(new, Some(if signed_in { "jwt2" } else { "jwt" }))], "{what}");
+        }
+    }
+
+    /// A server that takes its seat by its answer alone was asked for its
+    /// top, and that was what a switch then kept of it; the folder of the one
+    /// it took the seat of was not kept at all; and a code pasted anew for
+    /// the server one is on lost the folder one was in. How far the last
+    /// server's rooms were scrolled went on to the next, by a switch too: its
+    /// folder opened part of the way down.
+    #[test]
+    fn a_server_seated_by_its_answer_opens_where_it_was_left() {
+        let _en = english();
+        let scratch = Scratch::new("gui-seat");
+        let _ = &scratch;
+        let paired = crate::quickconnect::testing::sample_id();
+        let on = |server: &str, path: &str| {
+            let moon = ServerEntry { last_path: Some("music/Moon".into()), ..entry(&paired, None) };
+            let config = Config { servers: vec![entry(ATTIC, Some("paul")), moon], ..Default::default() };
+            config::save(&config).unwrap();
+            let mut gui = Gui::new(config, true, App::new(None, None, None));
+            (gui.app.session.server_id, gui.app.path) = (server.into(), path.into());
+            gui.app.connected = !server.is_empty();
+            (gui.files_view.scroll, gui.albums.wall.page) = (40, 3);
+            gui
+        };
+        let answers = |gui: &mut Gui| {
+            let (server, id) = (BRIDGE.to_string(), paired.clone());
+            deliver(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+            let folder = |effect: &Effect| if let Effect::Api(ApiCmd::Browse(path)) = effect { Some(path.clone()) } else { None };
+            gui.pending.iter().filter_map(folder).collect::<Vec<_>>()
+        };
+        let dialled = |gui: &mut Gui| {
+            gui.servers.pending_dial = Some(paired.clone());
+            gui.servers.pending_code = Some(crate::quickconnect::testing::sample_code());
+        };
+
+        let mut gui = on(ATTIC, "music/Air");
+        dialled(&mut gui);
+        assert_eq!(answers(&mut gui), ["music/Moon"], "another server's code");
+        assert_eq!((gui.files_view.scroll, gui.albums.wall.page), (0, 0));
+        let left = config::load().unwrap();
+        let left = left.servers.iter().find(|s| s.url == ATTIC).and_then(|s| s.last_path.as_deref());
+        assert_eq!(left, Some("music/Air"), "the one it took the seat of");
+        let mut gui = on(&paired, "music/Moon/Deep");
+        dialled(&mut gui);
+        assert_eq!(answers(&mut gui), ["music/Moon/Deep"], "its own, changed");
+        let mut gui = on("", "");
+        dialled(&mut gui);
+        assert_eq!(answers(&mut gui), ["music/Moon"], "its own, which was gone");
+        let mut gui = on(ATTIC, "music/Air");
+        assert_eq!(answers(&mut gui), ["music/Moon"], "left before it answered");
+        assert_eq!((gui.files_view.scroll, gui.albums.wall.page), (0, 0));
+
+        let mut gui = on("", "");
+        switch_to(&mut gui, 0);
+        assert_eq!((gui.files_view.scroll, gui.albums.wall.page), (0, 0), "a switch");
+    }
+
+    /// The address of a parent edited while its peer is browsed over the
+    /// peer's own tunnel: that goes by the parent's old address, and was let
+    /// go ten seconds on with the session still at it. No press was answered
+    /// from then on, until the peer was left and picked again. It is
+    /// connected anew, through the parent as it is saved now.
+    #[test]
+    fn a_peer_on_its_own_tunnel_is_connected_anew_as_its_parents_address_is_edited() {
+        let _en = english();
+        let scratch = Scratch::new("gui-edit-direct");
+        let _ = &scratch;
+        let new = "http://attic.lan:3000";
+        let (was, is) = (config::peer_identity(ATTIC, 7), config::peer_identity(new, 7));
+        let mut config = Config::default();
+        let mut shed = entry(&was, None);
+        shed.peer = Some(config::PeerEntry { parent: ATTIC.into(), id: 7, name: "Shed".into(), missing: false, hidden: false });
+        config.servers = vec![entry(ATTIC, Some("paul")), shed];
+        config::save(&config).unwrap();
+        let mut credentials = config::Credentials::default();
+        config::store_token(&mut credentials, ATTIC, Some("jwt".into()));
+        config::save_credentials(&credentials).unwrap();
+        let mut gui = Gui::new(config, true, App::new(None, None, None));
+        switch_to(&mut gui, 1);
+        let (id, ping) = (was.clone(), Box::default());
+        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id, username: None, token: None, ping });
+        deliver(&mut gui, Event::TunnelUp { id: was.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+        deliver(&mut gui, Event::Retargeted { identity: was, server: BRIDGE.into(), token: Some("guest-T1".into()) });
+        assert!(gui.app.session_is_direct());
+        gui.app.path = "music/Air".into();
+        gui.pending.clear();
+
+        open_edit(&mut gui, 0);
+        gui.servers.form.as_mut().unwrap().server = new.into();
+        submit_form(&mut gui);
+        assert_eq!(connects(&gui), [new]);
+        let session = &gui.app.session;
+        assert_eq!((&session.server_id, session.token.as_deref()), (&is, Some("jwt")), "not with the guest's token");
+        assert_eq!(gui.app.path, "music/Air", "where it was");
+        assert_eq!(gui.servers.switching.as_deref(), Some(is.as_str()));
     }
 
     #[test]
@@ -3732,9 +3898,12 @@ mod tests {
         submit_form(&mut gui);
         assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Login { peer: Some(3), .. }))), "{:?}", gui.pending);
         let (username, token) = (Some("paul".into()), Some("new".into()));
+        gui.app.path = "music/Air".into();
         deliver(&mut gui, Event::Connected { server: "http://127.0.0.1:6000".into(), id: pid, username, token, ping: Box::default() });
         assert!(gui.servers.pending_dial.is_none() && gui.app.tunnel_hold.is_none());
         assert_eq!(gui.app.session.tunnel_code.as_deref(), Some("mstr1:new"));
+        let stays = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Browse(path)) if path == "music/Air");
+        assert!(gui.pending.iter().any(stays), "where it was: {:?}", gui.pending);
     }
 
     #[test]

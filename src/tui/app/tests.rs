@@ -2218,6 +2218,7 @@ fn a_peer_whose_tunnel_is_up_is_browsed_through_it_and_back_when_it_goes() {
         effects,
         vec![Effect::Api(ApiCmd::Retarget {
             identity: nas(),
+            session: nas(),
             server: ATTIC.into(),
             token: Some("at".into()),
             self_signed: false,
@@ -2255,6 +2256,7 @@ fn a_browsed_peer_goes_direct_when_its_own_tunnel_comes_up() {
     assert!(
         effects.contains(&Effect::Api(ApiCmd::Retarget {
             identity: nas(),
+            session: nas(),
             server: "http://127.0.0.1:5000".into(),
             token: Some("guest-T1".into()),
             self_signed: false,
@@ -2635,9 +2637,85 @@ fn nothing_behind_the_rooms_goes_on_to_the_next_server() {
     let its_top = [ApiCmd::Browse(crate::api::BEST_START.into())];
     assert_eq!(rooms_asked(&app.apply_event(connected_to(ATTIC, &nas(), "at"))), its_top);
 
-    // Seated by its answer alone, as the server of a pasted code is.
+    // Seated by its answer alone, as the server of a pasted code is: at its
+    // top, or where the shell knows that it was left. That is said of this
+    // one alone.
     let mut app = on_attic();
+    app.filtering = true;
     assert_eq!(rooms_asked(&app.apply_event(connected_to(OFFICE, OFFICE, "ot"))), its_top);
+    assert!(!app.filtering, "the next key is no letter of attic's filter");
+    app.opens_at = Some("music/Moon".into());
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(ATTIC, ATTIC, "at"))), [ApiCmd::Browse("music/Moon".into())]);
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(OFFICE, OFFICE, "ot"))), its_top);
+}
+
+/// A code typed into the connect form while the last server is down, or has
+/// signed the user out: the new server was asked with the last one's token,
+/// saved under that account, and asked for that one's folder. The same
+/// server, its code changed or lost, keeps all three.
+#[test]
+fn a_code_for_another_server_carries_nothing_of_the_last_one() {
+    const LOCAL: &str = "http://127.0.0.1:7000";
+    let paired = crate::quickconnect::testing::sample_id();
+    let at_its_top = (None, crate::api::BEST_START);
+    let where_it_was = (Some("at"), "music/Air");
+    let on = |was: &str, code_gone: bool| {
+        let mut app = App::new(Some(ATTIC.into()), Some("at".into()), Some("paul".into()));
+        app.session.server_id = was.into();
+        app.path = "music/Air".into();
+        if code_gone {
+            assert!(app.begin().is_empty() && app.session.server_id.is_empty());
+        }
+        app
+    };
+    for (was, code_gone, (token, folder)) in [
+        (ATTIC, false, at_its_top),
+        (FARAWAY, true, at_its_top),
+        (paired.as_str(), false, where_it_was),
+        (paired.as_str(), true, where_it_was),
+    ] {
+        let mut app = on(was, code_gone);
+        app.connect.stage = ConnectStage::QuickConnect;
+        app.connect.code = crate::quickconnect::testing::sample_code();
+        app.connect.row = app.connect.paste_row();
+        app.handle_action(Action::Submit);
+        let up = Event::TunnelUp { id: paired.clone(), local_url: LOCAL.into(), local_token: "lt".into() };
+        assert_eq!(connects(&app.apply_event(up)), [(LOCAL.to_string(), None, token.map(String::from))], "{was}");
+        let answered = connected_to(LOCAL, &paired, token.unwrap_or_default());
+        assert_eq!(rooms_asked(&app.apply_event(answered)), [ApiCmd::Browse(folder.into())], "{was}");
+        assert_eq!(app.session.username.as_deref(), token.map(|_| "paul"), "{was}");
+    }
+    // Nor does one reached by its address, once the last one's code is gone.
+    let mut app = on(FARAWAY, true);
+    let (id, ping) = (OFFICE.to_string(), Box::default());
+    let answered = Event::Connected { server: OFFICE.into(), id, username: None, token: None, ping };
+    assert_eq!(rooms_asked(&app.apply_event(answered)), [ApiCmd::Browse(crate::api::BEST_START.into())]);
+    assert!(app.session.token.is_none() && app.session.username.is_none());
+}
+
+/// Back, pressed while a server's first folder was being opened, was undone
+/// as that answered: it was taken, whatever folder it was of, and the one
+/// Back had asked for was then let go by.
+#[test]
+fn back_holds_while_a_servers_first_folder_is_being_opened() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music/Air".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [ApiCmd::Browse("music".into())]);
+    app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Moon"], &[]))));
+    assert!(app.files.loading && app.path == "music", "{:?}", app.path);
+    app.apply_event(Event::Listing(Box::new(listing("music", &["Air", "Cassini"], &[]))));
+    assert!(!app.files.loading && app.path == "music");
+
+    // With no folder named yet, the one that comes is taken: of a server of
+    // one library it is that, and nothing above it is worth showing.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.handle_action(Action::Back);
+    app.apply_event(Event::Listing(Box::new(listing("music", &["Air"], &[]))));
+    app.apply_event(Event::Listing(Box::new(listing("", &["music"], &[]))));
+    assert!(!app.files.loading && app.path == "music", "{:?}", app.path);
 }
 
 /// An error clears the Connect that is out, any read's: a peer's late answer
@@ -2845,6 +2923,16 @@ fn a_peers_own_way_that_opens_before_its_session_does_is_taken_once_it_has() {
     assert!(moves(&app.apply_event(granted("T2"))).is_empty(), "no session to move yet");
     assert_eq!(moves(&answers(&mut app)), to_nas("guest-T2"));
 
+    // Its move failed, it goes on by the parent: with that ticket it is not
+    // made again, with the next one it is.
+    let mut app = holding(guest("T1", 60, 86_340));
+    app.adopt_server(nas_session(), None);
+    app.apply_event(bridge_up());
+    assert_eq!(moves(&answers(&mut app)), to_nas("guest-T1"));
+    app.apply_event(not_moved());
+    assert!(moves(&app.tick_at(crate::clock::Instant::now())).is_empty());
+    assert_eq!(moves(&app.apply_event(granted("T2"))), to_nas("guest-T2"));
+
     // None where that way is shut, and none where the session came by it.
     let mut run_out = holding(guest("T1", 86_400, 0));
     run_out.apply_event(bridge_up());
@@ -2859,12 +2947,13 @@ fn a_peers_own_way_that_opens_before_its_session_does_is_taken_once_it_has() {
     assert!(moves(&effects).is_empty(), "{effects:?}");
 }
 
-/// A peer's own tunnel came up, and ten seconds on its parent's was let go,
-/// with the session still going by the parent: its move had failed, or a
-/// sign-in was being typed there. Every press was a connection error from
-/// then on, until the peer was left and picked again.
+/// A peer's own tunnel came up, and ten seconds on its parent's was let go.
+/// Where the session still went by the parent, for its move had failed or a
+/// sign-in was being typed there, every press was a connection error from
+/// then on. And where it had moved, Keep a copy, Stats and Admin had nobody
+/// to ask: the window's button did nothing, and said nothing.
 #[test]
-fn a_tunnelled_parent_is_kept_for_as_long_as_its_peers_session_goes_by_it() {
+fn a_tunnelled_parent_is_kept_for_as_long_as_its_peer_is_browsed() {
     const LOCAL: &str = "http://127.0.0.1:4242";
     const OWN: &str = "http://127.0.0.1:6000";
     let pid = crate::config::peer_identity(FARAWAY, 7);
@@ -2912,7 +3001,30 @@ fn a_tunnelled_parent_is_kept_for_as_long_as_its_peers_session_goes_by_it() {
     app.apply_event(connected_to(LOCAL, &pid, "t"));
     own_up(&mut app);
     app.apply_event(Event::Retargeted { identity: pid.clone(), server: OWN.into(), token: Some("guest-S1".into()) });
-    assert!(app.session_is_direct() && let_go(&mut app), "nothing goes by the parent any more");
+    assert!(app.session_is_direct() && !let_go(&mut app), "a copy is the parent's to make");
+    assert!(app.reach(&Origin { server: FARAWAY.into(), peer: None }).is_ok());
+    app.adopt_server(office_session(), None);
+    assert!(let_go(&mut app), "nothing goes by the parent any more");
+}
+
+/// A peer the player opens on goes by its parent, which is not browsed first
+/// and so never said that it hands out direct access: the peer stayed on the
+/// longer way for the whole run. The parent's own ping, asked for Keep a
+/// copy, says it.
+#[test]
+fn a_parent_never_browsed_says_whether_it_hands_out_direct_access() {
+    for (offers, asks) in [(true, vec![(3, false)]), (false, Vec::new())] {
+        let mut app = federated_app();
+        app.direct_offered.clear();
+        app.adopt_server(nas_session(), None);
+        let effects = app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::OwnPing { server, .. }) if server == ATTIC)), "{effects:?}");
+        let now = crate::clock::Instant::now();
+        assert!(direct_asks(&app.tick_at(now)).is_empty(), "nothing is known of it yet");
+        let ping = Some(Box::new(crate::api::types::Ping { federation_direct: offers, ..Default::default() }));
+        app.apply_event(Event::OwnPing { server: ATTIC.into(), ping });
+        assert_eq!(direct_asks(&app.tick_at(now + secs(1))), asks, "offers: {offers}");
+    }
 }
 
 /// A parent behind a pairing code asked for a sign-in, on the way to its
@@ -4072,7 +4184,30 @@ fn a_server_renamed_while_it_is_on_its_way_waits_for_nobody() {
     app.adopt_server(office_session(), None);
     assert!(!app.rename_server(ATTIC, "http://attic.lan:3000"));
     assert!(app.connecting);
-    assert!(!reading_nas_directly().rename_server(ATTIC, "http://attic.lan:3000"));
+    // One read over the peer's own tunnel is: that goes by the old name. So
+    // is one whose move onto it is out: its answer names the old one.
+    assert!(reading_nas_directly().rename_server(ATTIC, "http://attic.lan:3000"));
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let bridge_up = Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+    assert_eq!(moves(&app.apply_event(bridge_up)).len(), 1);
+    assert!(app.rename_server(ATTIC, "http://attic.lan:3000"));
+    // Through the parent it goes on. The worker knows it by the name it was
+    // connected as, and moves it as that one's.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(!app.rename_server(ATTIC, "http://attic.lan:3000"));
+    let renamed = crate::config::peer_identity("http://attic.lan:3000", 3);
+    app.direct.insert(renamed.clone(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    let effects = app.apply_event(Event::TunnelUp { id: renamed.clone(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    let moved = effects.iter().find_map(|e| match e {
+        Effect::Api(ApiCmd::Retarget { identity, session, .. }) => Some((identity.clone(), session.clone())),
+        _ => None,
+    });
+    assert_eq!(moved, Some((renamed, nas())));
 }
 
 /// A peer browsed through its parent has no guest ticket: a 401 is the

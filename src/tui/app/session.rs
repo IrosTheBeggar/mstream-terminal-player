@@ -138,7 +138,7 @@ impl App {
             let Some(credential) = credential else {
                 // Remembered, but the code that reaches it is gone — deleted
                 // credentials, or a config copied without them.
-                self.session.server_id.clear();
+                self.unpaired = std::mem::take(&mut self.session.server_id);
                 self.error(t!("conn.code_gone"));
                 return Vec::new();
             };
@@ -157,6 +157,12 @@ impl App {
             peer: self.session.peer.as_ref().map(|(_, id)| *id),
             local_token: None,
         })]
+    }
+
+    /// The server the session is for, or was until its pairing code was found
+    /// gone: whose the token, the account and the folder in hand are.
+    fn last_server(&self) -> &str {
+        if self.session.server_id.is_empty() { &self.unpaired } else { &self.session.server_id }
     }
 
     /// Try the session's server again — the GUI's "Try again" on a server
@@ -445,6 +451,7 @@ impl App {
         let guest = self.direct_ticket(pid)?.guest_token.clone();
         let effect = Effect::Api(ApiCmd::Retarget {
             identity: pid.to_string(),
+            session: self.seated_as.clone(),
             server: local_url.clone(),
             token: Some(guest),
             self_signed: false,
@@ -463,6 +470,7 @@ impl App {
         self.moves_out += 1;
         Some(Effect::Api(ApiCmd::Retarget {
             identity: self.session.server_id.clone(),
+            session: self.seated_as.clone(),
             server: reach.base,
             token: reach.token,
             self_signed: reach.self_signed,
@@ -535,9 +543,11 @@ impl App {
     /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the
     /// lane's marks of them (decision 39).
     ///
-    /// True where the session's own Connect is still out, asked under the
-    /// name it had: its answer is nobody's now, so nothing waits for it, and
-    /// the caller connects anew.
+    /// True where the caller has to connect the session anew. Its Connect is
+    /// still out, asked under the name it had: the answer is nobody's now,
+    /// and nothing waits for it. Or it is read over the peer's own tunnel,
+    /// which goes by the old name and is let go with it; or a move onto that
+    /// or off it is still out, whose answer names the old one too.
     pub(crate) fn rename_server(&mut self, old: &str, new: &str) -> bool {
         let picked = self.session.server_id.clone();
         let rename = |id: &mut String| {
@@ -595,9 +605,10 @@ impl App {
                 self.lane.passed_over.push(key);
             }
         }
-        let overtaken = self.connecting && self.session.server_id != picked;
+        let renamed = self.session.server_id != picked;
+        let overtaken = renamed && self.connecting;
         self.connecting &= !overtaken;
-        overtaken
+        overtaken || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
     }
 
     /// The peer a sign-in at `identity` is for: the session's own, when
@@ -649,8 +660,9 @@ impl App {
         self.search_summary = None;
         self.query.clear();
         // Shut, too: left open, the keys of whatever the next server brings
-        // up went into it unseen.
+        // up went into it unseen. So is a filter being typed over its rows.
         self.editing_query = false;
+        self.filtering = false;
         // The box is empty, so no search is wanted: the marker that guards
         // stale results goes with it.
         self.search_submitted = None;
@@ -830,6 +842,13 @@ impl App {
                 return Vec::new();
             }
         };
+        // Another server than the last: that one's sign-in is not for it to
+        // see, nor to be filed under it, and its folder is not one it has.
+        if !crate::config::same_server(self.last_server(), &id) {
+            self.session.token = None;
+            self.session.username = None;
+            self.shed_server_state();
+        }
         self.connecting = true;
         self.connect.submitting = true;
         // Kept from here on: it is the only way back to this server, and
@@ -917,6 +936,7 @@ impl App {
     pub(super) fn consume_session(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Connected { server, id, username, token, ping } => {
+                let opens_at = self.opens_at.take();
                 if self.overtaken(&id) {
                     return Vec::new();
                 }
@@ -929,8 +949,8 @@ impl App {
                 // keeps what it had. A peer is seated as the peer its
                 // identity names: as a server of one's own it would lose
                 // its tunnel, and its 401 would ask for a password.
-                let fresh = !self.session.server_id.is_empty()
-                    && !crate::config::same_server(&id, &self.session.server_id);
+                let last = self.last_server();
+                let fresh = !last.is_empty() && !crate::config::same_server(&id, last);
                 if fresh {
                     self.session.peer =
                         crate::config::peer_identity_parts(&id).map(|(row, parent)| (parent.to_string(), row));
@@ -942,6 +962,11 @@ impl App {
                     }
                     self.shed_server_state();
                 }
+                if let Some(path) = opens_at {
+                    self.path = path;
+                }
+                self.seated_as = id.clone();
+                self.unpaired.clear();
                 // A fresh session starts with no verdict on how its tunnel
                 // runs; the sampler speaks within a couple of seconds when
                 // there is one, and a direct server never sets it at all.

@@ -2107,6 +2107,16 @@ pub struct App {
     /// Moves of a session's transport still out: the worker answers each with
     /// a `Retargeted` or a `RetargetFailed`.
     moves_out: u32,
+    /// The name the session's Connected came under. The worker knows the
+    /// session by it, whatever its server was renamed to since.
+    seated_as: String,
+    /// The server whose pairing code was found gone ([`App::begin`]). The
+    /// session names none from then on, and what it still holds is that one's.
+    unpaired: String,
+    /// The folder the next session seated opens at, where the shell knows
+    /// one: it reads the saved places, and says so just before the App hears
+    /// of a server it did not pick.
+    pub(crate) opens_at: Option<String>,
     /// Booted with `--bundled-server`: the installer's own server, which the
     /// servers room never offers to remove (contract clauses 50–58).
     pub bundled_server: Option<String>,
@@ -2569,6 +2579,9 @@ impl App {
             connecting_direct: None,
             room_asks: RoomAsks::default(),
             moves_out: 0,
+            seated_as: String::new(),
+            unpaired: String::new(),
+            opens_at: None,
             bundled_server: None,
             resume_queue: true,
             resume_spot: None,
@@ -3968,6 +3981,12 @@ impl App {
                     Some((head, _)) => head.to_string(),
                     None => String::new(),
                 };
+                // The server's first folder may still be on its way: taken
+                // after this, it undid the press. Not where no folder is
+                // named yet: this then goes on from the one that comes.
+                if !self.path.is_empty() {
+                    self.opening = false;
+                }
                 self.path = parent.clone();
                 // Going out is answered from the trail; if this refresh
                 // fails, path and pane still agree on the parent. Nothing
@@ -5647,9 +5666,9 @@ impl App {
     /// of its own when its parent offers direct access and a ticket is in
     /// hand; and its parent's tunnel, when the parent is one, until the
     /// peer is direct — and whenever the ticket is due, since the access
-    /// call rides the parent. The browsed peer is direct once the session
-    /// is: a move onto its tunnel may fail, and what the session asks goes
-    /// by the parent until one is made.
+    /// call rides the parent. The browsed peer's parent is needed for as
+    /// long as it is browsed: a move onto the peer's tunnel may fail, and
+    /// Keep a copy, Stats and Admin ask the parent whichever way it goes.
     fn want_for_peer(&self, wanted: &mut std::collections::BTreeSet<String>, parent: &str, id: i64) {
         let pid = crate::config::peer_identity(parent, id);
         if self.direct_ready(&pid, parent) {
@@ -5658,8 +5677,7 @@ impl App {
         if crate::quickconnect::is_tunnel_id(parent) {
             let peer_up = matches!(self.tunnels.get(&pid), Some(TunnelState::Up { .. }));
             let browsed = self.session.peer.is_some() && crate::config::same_server(&pid, &self.session.server_id);
-            let moved = self.connected && self.session_is_direct() && self.moves_out == 0;
-            if !peer_up || browsed && !moved || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
+            if !peer_up || browsed || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
                 wanted.insert(parent.to_string());
             }
         }

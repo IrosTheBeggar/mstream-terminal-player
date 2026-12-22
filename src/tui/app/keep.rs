@@ -2233,6 +2233,14 @@ impl App {
     pub(super) fn keep_own_pinged(&mut self, server: String, ping: Option<Box<crate::api::types::Ping>>) -> Vec<Effect> {
         self.keep_shelf.pinging.remove(&server);
         let Some(ping) = ping else { return Vec::new() };
+        // Whether it hands out direct access, too (multi-server contract,
+        // clause 27). Browsed, it says so as it connects; with a peer the
+        // player opened on, this is all that is heard of it.
+        if ping.federation_direct {
+            self.direct_offered.insert(server.clone());
+        } else {
+            self.direct_offered.remove(&server);
+        }
         let caps = Capabilities::from(ping.as_ref());
         self.keep_shelf.caps.retain(|id, _| !crate::config::same_server(id, &server));
         self.keep_shelf.caps.insert(server.clone(), caps);

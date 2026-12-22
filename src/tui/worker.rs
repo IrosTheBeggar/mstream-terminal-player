@@ -197,9 +197,12 @@ pub enum ApiCmd {
     /// going direct once its own tunnel is up, or back to the parent's
     /// proxy when that tunnel goes — after `server` answers. Nothing about
     /// the session but its transport changes; a connect would re-open the
-    /// browser.
+    /// browser. `session` is the name that session's Connected came under:
+    /// with another connected since, the move is refused, or that one's
+    /// pages would be read from the server left.
     Retarget {
         identity: String,
+        session: String,
         server: String,
         token: Option<String>,
         self_signed: bool,
@@ -1846,6 +1849,8 @@ pub(crate) fn playlist_verb_event(verb: PlaylistVerb<'_>, result: Result<(), Api
 #[derive(Default)]
 struct SessionSlot {
     client: Option<Arc<Client>>,
+    /// Whose session `client` is: the name its Connected went out under.
+    whose: Option<String>,
     changing: bool,
     held: std::collections::VecDeque<ApiCmd>,
 }
@@ -1921,6 +1926,7 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
             return;
         };
         let mut client = slot.client.clone();
+        let mut whose = slot.whose.clone();
         if !is_connection_change(&cmd) {
             // Handed on before the session is let go, so a withdrawal
             // meanwhile finds the cover in one place or the other.
@@ -1930,7 +1936,17 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
         drop(slot);
         let retarget = matches!(cmd, ApiCmd::Retarget { .. });
         let before = client.clone();
-        let event = run_change(&mut client, cmd);
+        let event = match &cmd {
+            // Asked before the App heard of the server connected since.
+            ApiCmd::Retarget { identity, session, .. } if whose.as_ref() != Some(session) => {
+                let why = "another server was connected first".to_string();
+                Some(Event::RetargetFailed { identity: identity.clone(), why, refused: None })
+            }
+            _ => run_change(&mut client, cmd),
+        };
+        if let Some(Event::Connected { id, .. }) = &event {
+            whose = Some(id.clone());
+        }
         // The change's own event first, before anything is asked of the
         // client it made. A retarget's waiting covers move onto that client
         // just below and are asked there at once, on the lane's threads;
@@ -1945,6 +1961,7 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
             lock_lanes(lanes).session_moved(client.clone(), retarget, events);
         }
         slot.client = client;
+        slot.whose = whose;
         drop(slot);
         if gone {
             return;
@@ -1973,7 +1990,7 @@ fn run_change(client: &mut Option<Arc<Client>>, cmd: ApiCmd) -> Option<Event> {
         ApiCmd::Login { server, identity, username, password, self_signed, local_token, peer } => {
             login(client, &server, &identity, &username, &password, self_signed, local_token, peer)
         }
-        ApiCmd::Retarget { identity, server, token, self_signed, peer, local_token } => {
+        ApiCmd::Retarget { identity, server, token, self_signed, peer, local_token, .. } => {
             Some(retarget(client, &server, &identity, token, self_signed, peer, local_token))
         }
         _ => None,
@@ -6310,6 +6327,58 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// A move of a session can stand behind the Connect of another server,
+    /// sent before the App knew that the first was left. It took that one's
+    /// client away: under its name stood the library of the server left, and
+    /// nothing said so.
+    #[test]
+    fn a_move_leaves_the_session_of_a_server_connected_since_alone() {
+        let named = |name: &'static str| {
+            test_server(move |path| match path {
+                "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+                "/api/" => (Duration::ZERO, "200 OK", "{}"),
+                _ => (Duration::ZERO, "200 OK", name),
+            })
+        };
+        let listing = |name: &str| format!(r#"{{"path":"/{name}/","directories":[],"files":[]}}"#);
+        let [nas, bridge, office] = ["nas", "bridge", "office"].map(|name| named(listing(name).leak()));
+        let (tx, rx) = mpsc::channel();
+        let (events_tx, events) = mpsc::channel();
+        let worker = thread::spawn(move || api_loop(&rx, &events_tx));
+        let onto_the_bridge = || ApiCmd::Retarget {
+            identity: nas.clone(),
+            session: nas.clone(),
+            server: bridge.clone(),
+            token: None,
+            self_signed: false,
+            peer: None,
+            local_token: None,
+        };
+        let folder = |events: &mpsc::Receiver<Event>| {
+            tx.send(ApiCmd::Browse("music".into())).unwrap();
+            match next_answer(events, Duration::from_secs(5)) {
+                Event::Listing(listing) => listing.path.trim_matches('/').to_string(),
+                other => panic!("no folder: {other:?}"),
+            }
+        };
+        tx.send(connect_to(&nas)).unwrap();
+        tx.send(onto_the_bridge()).unwrap();
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Retargeted { .. }), "its own");
+        assert_eq!(folder(&events), "bridge");
+
+        tx.send(connect_to(&office)).unwrap();
+        tx.send(onto_the_bridge()).unwrap();
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
+        match next_answer(&events, Duration::from_secs(5)) {
+            Event::RetargetFailed { identity, refused: None, .. } => assert_eq!(identity, nas),
+            other => panic!("another server's session was moved: {other:?}"),
+        }
+        assert_eq!(folder(&events), "office");
+        tx.send(ApiCmd::Shutdown).unwrap();
+        worker.join().unwrap();
+    }
+
     #[test]
     fn a_retarget_moves_the_waiting_covers_onto_the_new_path() {
         // The same server by another way: its claims stand in the App, so
@@ -6329,6 +6398,7 @@ mod tests {
 
         tx.send(ApiCmd::Retarget {
             identity: old.clone(),
+            session: old.clone(),
             server: new,
             token: None,
             self_signed: false,
