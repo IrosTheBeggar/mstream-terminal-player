@@ -14,8 +14,8 @@
 //! " · read-only". It gives way in points, in the cells' order: on the
 //! spot's line read-only first, then the count, then the crumb from its
 //! left, then the spot; on the plain line read-only, then the crumb. What
-//! lights under the pointer has the room of the semibold it lights in, so
-//! nothing moves then.
+//! lights under the pointer has the room of the wider of its two faces, the
+//! one at rest and the semibold it lights in, so nothing moves then.
 
 use egui::{Align2, Color32, Id, Ui, pos2};
 use rust_i18n::t;
@@ -137,8 +137,8 @@ enum Piece {
 }
 
 /// The crumb whole: "Files", the step and `path`, its leaf (after its last
-/// '/') in the soft ink. At a library's top "Files" alone, soft too, for it
-/// is the leaf there (D-S2-16).
+/// '/') in the soft ink. Where the libraries are listed, above them all,
+/// "Files" alone, soft too, for it is the leaf there (D-S2-16).
 fn crumb(path: &str, pal: &Pal) -> Vec<Piece> {
     let files = t!("gui.nav.files").to_string();
     if path.is_empty() {
@@ -308,8 +308,8 @@ fn draw_crumb(pen: &Pen, path: &str, x: f32, room: f32) -> f32 {
     let mut x = x;
     for piece in cut_crumb(ui, path, room, pal) {
         match piece {
-            // Measured to fit, it stands whole: only "Files" alone, at a
-            // library's top in a room narrower than it, is cut here.
+            // Measured to fit, it stands whole: only "Files" alone, above
+            // the libraries in a room narrower than it, is cut here.
             Piece::Words(words, ink) if !words.is_empty() => {
                 let room = (end - x).max(0.0) + 0.5;
                 x = studio::text(ui, pos2(x, mid), &words, body(WORDS), ink, room, Align2::LEFT_CENTER).max.x;

@@ -157,6 +157,22 @@ border, pointing at the target) · `█▀▄` half-blocks (QR only).
   outline; the star under the pointer keeps its share of fill and turns to
   the text colour, fill and outline, so a star is never drawn set before
   its press (docs/ux-contracts/library-shell.md clause 21).
+- **How a copy stands** (Keep a copy's marks,
+  docs/ux-contracts/discovery-page.md clauses 113 and 162) is in cells one
+  glyph, BOLD in a row's lead: `✓` kept and already yours, `↓` copying and
+  stopping, `◷` waiting, `!` failed, stopped and refused, `×` cancelled; a
+  legacy console draws `+`, `v`, `~`, `!` and `x` (`keep::mark_glyph`).
+  Where egui draws the row, a connected server's Files in the desktop
+  window, it is a shape in a box of 12 points (`copy_mark`, `CopyShape`,
+  2026-12-22): a check; an arrow down; a clock, its hands at three; an
+  exclamation mark; a cross. Their strokes are 1.5 to 1.9 points wide,
+  standing in for the bold. The ink is the state's in either face: ACCENT
+  copying, OK kept, GOLD failed, stopped and refused, DIM the rest. It is
+  what tells the two checks apart, and the two arrows, so the shape keeps
+  it however its row stands, where a held row's glyph takes the selection's
+  colours. The words on a page's line one that say how its copy stands have
+  the same ink at rest, and so has Get it's job in a lead's sheet
+  (docs/ux-contracts/track-actions.md clause 29).
 - Glyphs live in code, never in the locale strings: a string that carries
   one bypasses the console gate (`legacy_conhost`) and draws as a question
   mark on bare conhost. The GUI's `forward_glyph`, `check_glyphs`,
@@ -258,7 +274,7 @@ named by the tips line instead) and while the room has the keys (not the
 queue panel, not a filter taking text) — and the line is planned with its
 cells whenever the page has it this visit, so hiding it blanks those
 cells and moves nothing else. Under a modal, a popup or the quit's gate it
-stays where it stood, at rest: no press, no light (since 2026-12-21; it
+stays where it stood, at rest: no press, no light (since 2026-12-22; it
 was hidden there). Once drawn it stays for the visit, whatever its right
 does meanwhile: a press then says why it no longer works. **Its state
 form**: where the thing the key acts on has a state of its own (a copy
@@ -271,7 +287,15 @@ qualifier (" · read-only"), the count, the way back to its glyph (`◂`,
 still Back), the subject to a 12-cell floor (a title from its tail with
 `…`, a path by whole leading segments; a credit beside a title first,
 and a credit that goes whole gives back what gave way for it), and last
-the word or its state — the key still works.
+the word or its state — the key still works. **In the desktop window**
+(2026-12-22, a connected server's Files) the word or its state is a
+**spot** on line one, drawn by the drawer of Add from YouTube's door under
+a name of its own (`HeadSpot`, `gui/files/egui_view.rs`), so a press aimed
+at one is never the other's. Its words are in their token at rest, and in
+TEXT and the semibold under the pointer, with the hand and no tooltip. It
+has the room of the wider of the two faces, so nothing on the line moves
+as it lights. What leads its words, its place, and what gives way for it,
+in points, are docs/ux-contracts/library-shell.md clause 13's.
 
 ### Tabs
 One row, under the screen's state line (or first, on a page with none): the ACTIVE tab is a 1-row filled
@@ -777,7 +801,10 @@ that takes its presses another way draws a row's look alone,
 `list_row_look` (2026-12-09): the keyboard's cursor the raised fill and
 the accent's ring, else the raised fill under the pointer — the track
 sheet's rows and the picker's names, and the kit's own list rows through
-it.
+it. A browse room's row starts with a **lead slot** of 20 points, one mark
+on its middle or none: the playing track's triangle, else a copy's mark,
+else a folder's outline (docs/ux-contracts/library-shell.md clause 15). It
+is no control, and the row takes its presses (Tooltip, below).
 
 **On a grid** (the album walls) the cursor is a card. ↓ goes to the next
 card and ↑ to the one before, over the rows' ends and held at the page's,
@@ -1068,7 +1095,10 @@ target's center: `┴` on the top border when the box hangs below the
 target (`╭───┴───╮`), `┬` on the bottom border when it floats above
 (`╰───┬───╯`) — one cell, DIM like the border, clamped off the corners,
 tracking the target center even when the box is pulled sideways.
-Hides the instant the pointer leaves and on any keypress. A modal
+Hides the instant the pointer leaves and on any keypress, and with the
+next frame where the page turns and its target goes from under a pointer
+at rest *(2026-12-22: a terminal draws only what has changed, and kept
+either tooltip up for as much as a second)*. A modal
 drops the base screen's tips with the rest of its rects — but the
 modal's own controls may carry tips (the close control's "Close — Esc"). Tip targets are a per-frame rect registry parallel to the click
 registry — a tip rect need not be clickable (the disabled-button
@@ -1078,6 +1108,13 @@ line and on-screen copy stay canonical); never tooltip the self-evident;
 disabled controls' tips say WHY they're disabled. Harness note: the text
 reaches the pty as per-word runs (the diff renderer skips unchanged
 space cells) — e2e syncs must match word by word, not the whole phrase.
+**A tooltip egui draws is words alone**, with no glyph (the owner's ruling
+7 of 2026-12-01): a copy's mark says "kept" in a connected server's Files
+in the desktop window, and "✓ kept" in every room the cells draw, the ones
+in that window among them (`keep::mark_said`, `keep::mark_word`,
+2026-12-22). A part of a row with a tooltip and no press of its own, as
+that mark, senses the pointer over it and nothing else
+(`Gate::sense_hover`), so the row under it lights and takes the press.
 
 ### Status, progress, notes
 One status line above the keyboard tips. Busy: fg LightBlue,

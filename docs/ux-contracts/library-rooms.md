@@ -223,7 +223,10 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     also carry Keep a copy's word or its copy state there; the album page
     names its credit and its year, "{album} — {credit} · {year}", on every
     server, and gives way in this order on every one (docs/ux-contracts/
-    discovery-page.md, clauses 153–156).
+    discovery-page.md, clauses 153–156). In the desktop window egui draws
+    a connected server's Files line, which gives way by points as
+    library-shell.md clause 13 says, its path by letters from the left, as
+    your own server's *(2026-12-22)*.
 
 ### The play lists (2026-09-23)
 
@@ -856,3 +859,10 @@ nothing asked; and the same sizes, scales and languages.
     albums by name and year, another's name said where it is another's
     (clause 7's words, on rows and not cards), and his loose songs are
     Singles (clause 8), where they read "(untitled album)".
+- **2026-12-22 — A connected server's path in the window** (clause 16;
+  library-shell.md clause 13). Files is egui's in the desktop window
+  whoever's server is browsed. A connected server's path gives way there
+  by letters from the left, as your own server's does, the owner's answer
+  of 2026-12-21; in cells it gives way by whole folders, as it did. The
+  rooms of this contract are the cells' on a connected server still, in
+  the window too.

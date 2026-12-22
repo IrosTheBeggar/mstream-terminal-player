@@ -309,8 +309,9 @@ session.
     `! failed` the gold. The give-way is measured in points, in the same
     order: the count goes where it would come within 8 points of the word
     (the log, 2026-12-08), the crumb keeps 96 points at the least, and the
-    word ends 8 points in from the room's right at the latest. The word's
-    room is measured in the semibold, so the pointer on it moves nothing.
+    word ends 8 points in from the room's right at the latest. The word has
+    the room of the wider of its two faces *(2026-12-22: it was the
+    semibold's alone)*, so the pointer on it moves nothing.
 31. **The window** (Files): Keep a copy's shape and place — 76 cells wide,
     centred in the room with its band at x 19–94 (queue folded), over the
     whole frame at x 12–87 with no band when the room is narrower than 80;
@@ -892,3 +893,8 @@ and Settings keeping TORRENTS to the torrent switch; both Add labels within
   gate for `y` and the press is the one it was. While a folder lists
   there is no count, and the word stands after the crumb wherever it
   fits there.
+- **2026-12-22 — The word whole at rest in the window** (clause 30). Its
+  room was the semibold's alone, the face it lights in, so where a face's
+  regular is the wider an ellipsis cut the word until the pointer came.
+  On a connected server the spot is Keep a copy's now, drawn by the same
+  drawer (library-shell.md clause 13).
