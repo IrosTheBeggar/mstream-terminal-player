@@ -823,16 +823,11 @@ pub(crate) fn remember(app: &App) {
     config.player.adopt(app.prefs());
     adopt_log_level(&mut config, &app);
     // Keyed on the identity, never the endpoint: a tunnel session's loopback
-    // port is meaningless by the next run.
-    // A server taken off the list is not put back by remembering where it
-    // was. Nor is a tunnel's identity, which would come back without its
-    // pairing code, become the launch server, and fail every launch; nor a
-    // peer's, which is its parent's to list and no address by itself.
+    // port is meaningless by the next run. A peer's is its parent's to list,
+    // and no address by itself.
     let id = app.session.server_id.as_str();
-    let taken_off = app.unlisted.iter().any(|gone| config::same_server(gone, id));
-    let resurrects = !listed(&config, id)
-        && (taken_off || crate::quickconnect::is_tunnel_id(id) || id.starts_with(config::PEER_ID_PREFIX));
-    if !id.is_empty() && !resurrects {
+    let a_peers = id.starts_with(config::PEER_ID_PREFIX) && !listed(&config, id);
+    if !id.is_empty() && !a_peers && !stays_off(app, &config, id) {
         config::touch_server(&mut config, id, app.session.username.clone());
         config::set_last_path(&mut config, id, &app.path);
     }
@@ -1104,6 +1099,21 @@ fn listed(config: &config::Config, id: &str) -> bool {
     config.servers.iter().any(|s| config::same_server(&s.url, id))
 }
 
+/// Whether `id` was taken off the saved list in this run, and is not on it
+/// again. Nothing that is saved by the way puts it back.
+#[cfg(not(target_arch = "wasm32"))]
+fn taken_off(app: &App, config: &config::Config, id: &str) -> bool {
+    !listed(config, id) && app.unlisted.iter().any(|gone| config::same_server(gone, id))
+}
+
+/// Whether `id` is not listed where no pairing code is at hand: one taken
+/// off the list, and a tunnel's identity, which would come without its code,
+/// become the launch server, and fail every launch.
+#[cfg(not(target_arch = "wasm32"))]
+fn stays_off(app: &App, config: &config::Config, id: &str) -> bool {
+    taken_off(app, config, id) || crate::quickconnect::is_tunnel_id(id) && !listed(config, id)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save_login(app: &App) -> Result<(), String> {
     let mut config = config::load()?;
@@ -1114,8 +1124,10 @@ pub(crate) fn save_login(app: &App) -> Result<(), String> {
     let owner = session.peer.as_ref().map_or(session.server_id.as_str(), |(parent, _)| parent.as_str());
     let tunnelled = crate::quickconnect::is_tunnel_id(owner);
     // One that opened although its code was taken back is not listed: with
-    // no code to go there by, it would fail every launch.
-    let kept = !tunnelled || session.tunnel_code.is_some() || listed(&config, owner);
+    // no code to go there by, it would fail every launch. Nor is one taken off
+    // the list, by an answer that came after.
+    let kept = !taken_off(app, &config, owner)
+        && (!tunnelled || session.tunnel_code.is_some() || listed(&config, owner));
     if kept {
         config::touch_server(&mut config, owner, session.username.clone());
     }
@@ -1201,7 +1213,10 @@ pub(crate) fn dispatch(
             // A parent's peer list folds into the saved servers; nothing is
             // written when nothing changed (contract clauses 20–23).
             Effect::SavePeers { parent, listed } => {
+                // The peers of one that is not listed could be neither
+                // opened nor removed.
                 if let Ok(mut config) = config::load()
+                    && !stays_off(app, &config, &parent)
                     && config::reconcile_peers(&mut config, &parent, &listed)
                     && let Err(e) = config::save(&config)
                 {
@@ -1897,6 +1912,36 @@ mod tests {
         assert_eq!(listed_after(attic, &[attic]), [office]);
         assert_eq!(listed_after(&config::peer_identity(attic, 7), &[attic]), [office]);
         assert_eq!(listed_after(office, &[office]), [office], "added again since");
+    }
+
+    /// One taken off the list while it was still being reached, or signed in
+    /// to again since, was put back by its answer: first in the list, with its
+    /// token and its pairing code, and the servers connected to it.
+    #[test]
+    fn a_server_taken_off_the_list_stays_off_it_whatever_it_answers() {
+        let scratch = crate::config::testing::Scratch::new("save-unlisted");
+        let _ = &scratch;
+        let (code, barn) = crate::quickconnect::testing::code_for(1);
+        let after = |id: &str, coded: bool, unlisted: &[&str]| {
+            config::save(&config::Config::default()).unwrap();
+            config::save_credentials(&config::Credentials::default()).unwrap();
+            let mut app = App::new(None, Some("jwt".into()), Some("paul".into()));
+            app.session.server_id = id.into();
+            app.session.tunnel_code = coded.then(|| code.clone());
+            app.unlisted = unlisted.iter().map(|gone| gone.to_string()).collect();
+            let ((audio, _a), (api, _b), (events, _c)) =
+                (std::sync::mpsc::channel(), std::sync::mpsc::channel(), std::sync::mpsc::channel());
+            let mut pending = vec![Effect::SaveSession, Effect::SavePeers { parent: id.into(), listed: vec![(7, "Shed".into())] }];
+            dispatch(&app, &mut pending, &audio, &api, &events);
+            let credentials = config::load_credentials().unwrap();
+            (config::load().unwrap().servers.len(), credentials.tokens.len(), credentials.pairings.len())
+        };
+        assert_eq!(after("http://attic:3000", false, &[]), (2, 1, 0), "a server and its peer");
+        assert_eq!(after("http://attic:3000", false, &["http://attic:3000/"]), (0, 0, 0));
+        assert_eq!(after(&barn, true, &["http://attic:3000"]), (2, 1, 1));
+        assert_eq!(after(&barn, true, &[&barn]), (0, 0, 0));
+        // One that opened although its code was taken back.
+        assert_eq!(after(&barn, false, &[]), (0, 0, 0));
     }
 
     #[test]
