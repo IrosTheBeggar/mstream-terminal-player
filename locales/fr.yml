@@ -1644,6 +1644,8 @@ gui:
     remove_tunnel_note: "Son code d'appairage est le seul chemin du retour — le retirer l'oublie."
     remove_yes: "Retirer"
     remove_keep: "Garder"
+    forget_title: "OUBLIER LE SERVEUR"
+    forget_yes: "Oublier"
     bundled: "livré avec l'installateur"
     bundled_note: "Ce serveur a été installé avec le lecteur : il ne peut pas être retiré d'ici. Les autres serveurs s'ajoutent et se retirent comme d'habitude."
     via: "via %{parent}"

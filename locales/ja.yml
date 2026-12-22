@@ -1644,6 +1644,8 @@ gui:
     remove_tunnel_note: "ペアリングコードは戻る唯一の道です — 削除すると失われます。"
     remove_yes: "削除"
     remove_keep: "残す"
+    forget_title: "共有サーバーを削除"
+    forget_yes: "削除"
     bundled: "インストーラー付属"
     bundled_note: "このサーバーはプレイヤーと一緒にインストールされたため、ここからは削除できません。ほかのサーバーは通常どおり追加・削除できます。"
     via: "%{parent} 経由"

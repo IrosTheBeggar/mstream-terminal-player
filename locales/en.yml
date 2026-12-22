@@ -1644,6 +1644,8 @@ gui:
     remove_tunnel_note: "Its pairing code is the only way back in — removing forgets it."
     remove_yes: "Remove"
     remove_keep: "Keep"
+    forget_title: "FORGET SERVER"
+    forget_yes: "Forget"
     bundled: "came with the installer"
     bundled_note: "This server was installed with the player, so it can't be removed from here. Other servers can be added and removed as usual."
     via: "via %{parent}"

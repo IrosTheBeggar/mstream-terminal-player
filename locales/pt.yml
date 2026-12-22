@@ -1644,6 +1644,8 @@ gui:
     remove_tunnel_note: "Seu código de pareamento é o único caminho de volta — remover o esquece."
     remove_yes: "Remover"
     remove_keep: "Manter"
+    forget_title: "ESQUECER SERVIDOR"
+    forget_yes: "Esquecer"
     bundled: "veio com o instalador"
     bundled_note: "Este servidor foi instalado junto com o player, por isso não pode ser removido daqui. Os outros servidores podem ser adicionados e removidos normalmente."
     via: "via %{parent}"

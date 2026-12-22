@@ -1644,6 +1644,8 @@ gui:
     remove_tunnel_note: "它的配对码是唯一的回路 — 移除即遗忘。"
     remove_yes: "移除"
     remove_keep: "保留"
+    forget_title: "移除共享服务器"
+    forget_yes: "移除"
     bundled: "随安装程序附带"
     bundled_note: "此服务器随播放器一同安装，无法在此移除。其他服务器可照常添加和移除。"
     via: "经由 %{parent}"

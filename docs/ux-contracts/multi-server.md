@@ -324,7 +324,9 @@ parent changes a peer's label only.
 25. **A peer's Manage row**: branch glyph, name, "via {parent}"; actions
     Info · Make default (if selectable) · Hide / Show (while listed) ·
     Forget (once missing). **No Edit, no Remove while listed** — a peer is
-    the parent admin's data. Row activation is Info.
+    the parent admin's data. Row activation is Info. Forget asks in its own
+    words, "FORGET SERVER" and "Forget", where a server of the reader's own
+    is removed *(2026-12-22)*.
 26. **A peer is read-only.** Its home leads with an inert note — "Read-only
     server" / "Playlists and ratings stay on your own server" (the
     terminal GUI says it with one word, "read-only", on the Files crumb
@@ -472,11 +474,13 @@ parent changes a peer's label only.
     as a Clear would. A DJ pointed at that server is disarmed. *This
     surface:* one removed while it is browsed is browsed on until another is
     picked. Neither that nor its answer lists it again, nor its peers, and
-    nor does a sign-in there *(2026-12-22)*: only adding it does. Its token
-    and its pairing code go with it. Where their file cannot be read or
-    written it is left as it is, for the other servers' are in it: the
-    server is removed all the same, and the line at the bottom says that its
-    sign-in is not *(2026-12-22)*.
+    nor does a sign-in there *(2026-12-22)*: only adding it does. It is asked
+    first, and the safe answer is the one that is lit: Keep stands first and
+    Enter gives it, as Esc does; `y` or a press on the other removes the
+    server *(2026-12-22)*. Its token and its pairing code go with it. Where
+    their file cannot be read or written it is left as it is, for the other
+    servers' are in it: the server is removed all the same, and the line at
+    the bottom says that its sign-in is not *(2026-12-22)*.
 36. **A missing or hidden peer keeps its tracks in the queue**; a missing
     peer's tracks simply fail at play time and walk clause 37.
 37. **The failure walk** (a track that will not load): a local copy is
@@ -594,7 +598,7 @@ already exists (`gui.srv.*`).
 | Server v{version} / Server version unknown | serverVersionLabel / serverVersionUnknown | (Manage shows a live version) |
 | via {parent} | serverPickerVia | — |
 | No longer shared by {parent} | federatedNoLongerListed | gui.srv.no_longer_shared (the peer's row; behind "{peer}: " on the note line, clause 23) |
-| Forget / Hide from the picker / Show in the picker | federatedForget / federatedHide / federatedShow | — |
+| Forget / Hide from the picker / Show in the picker | federatedForget / federatedHide / federatedShow | gui.srv.act_forget / act_hide / act_show; the question before Forget: forget_title / forget_yes |
 | Show in server picker — Hidden peers keep playing what you queued from them. | federationShowInPicker / federationShowInPickerNote | — |
 | Unnamed server | federationUnnamedServer | — |
 | Read-only server / Playlists and ratings stay on your own server | browserFederatedReadOnly / browserFederatedReadOnlyNote | gui.srv.read_only "read-only" (the note's first half alone, since 2026-10-27) |
@@ -659,7 +663,7 @@ Idiom mapping, per the kit's conventions (docs/ui-kit.md):
 |---|---|
 | App-bar picker | The header dropdown — exists; gains grouped peers, "via {parent}", the branch glyph, and the Add server row |
 | Manage Servers screen + ⋮ row menu | The Manage Servers room — exists; verbs are keys (Enter switch · e edit · d default · p pair · x remove) and hover verbs; peers add h hide/show and, once missing, x Forget |
-| Remove dialog | The kit warning modal — exists ("REMOVE SERVER · Forget %{server}?" with the pairing-code note); no checkbox |
+| Remove dialog | The kit warning modal — exists ("REMOVE SERVER · Forget %{server}?" with the pairing-code note; "FORGET SERVER" for a peer): gold, no [X], Keep first and lit; `y` removes, Enter or Esc keeps; no checkbox |
 | Peer row (`└` branch glyph) | The same glyph — the record's `kPeerBranch` is a box-drawing character; hidden peers dim |
 | Read-only note row | The word "read-only" after the Files crumb and on the Artists, Genres and Recent headings (` · read-only`), giving way first where the line is short (discovery-page clause 155) |
 | Snackbars / toasts | The note line above the bar |
@@ -1412,9 +1416,13 @@ additions to drawn idioms. Revisit if discussion disagrees.
   as it is:** the file is not cleaned later on, once it can be read, and a
   server's address edited meanwhile leaves its token under the old one,
   unsaid.
-- **2026-12-22 — The servers' windows, their keys and their words** (clause
-  5). In the desktop window a paste with the cursor on a server that was
+- **2026-12-22 — The servers' windows, their keys and their words** (clauses
+  5, 25, 35). In the desktop window a paste with the cursor on a server that was
   found went nowhere, for no field had said that it had the keys, and Ctrl+V
   typed a "v" there instead. So did Ctrl with any letter, at the end of a
   password unseen. A code pasted there goes to the code's field now, and
   Ctrl with a letter types nothing.
+  The question before a server goes (clauses 25, 35) lit Remove and put it
+  first, in a red frame with a cross, and Enter did nothing there. It is a
+  gate like the others now, with Keep first and lit. Of a peer it asks "Forget",
+  the word that its row has.

@@ -1644,6 +1644,8 @@ gui:
     remove_tunnel_note: "Sein Kopplungscode ist der einzige Weg zurück — Entfernen vergisst ihn."
     remove_yes: "Entfernen"
     remove_keep: "Behalten"
+    forget_title: "SERVER VERGESSEN"
+    forget_yes: "Vergessen"
     bundled: "mit dem Installer gekommen"
     bundled_note: "Dieser Server wurde zusammen mit dem Player installiert und kann hier nicht entfernt werden. Andere Server lassen sich wie gewohnt hinzufügen und entfernen."
     via: "über %{parent}"

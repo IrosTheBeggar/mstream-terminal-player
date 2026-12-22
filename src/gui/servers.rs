@@ -24,7 +24,7 @@ use rust_i18n::t;
 use crate::api::{ApiError, Client};
 use crate::config::{self, Config};
 use crate::input::typed_letter;
-use crate::kit::{dim, modal_frame_on, modal_close, tall_button, tall_secondary};
+use crate::kit::{dim, modal_frame_on, modal_close, tall_button, tall_frame, tall_secondary};
 use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::worker::{ApiCmd, Event};
 use crate::tui::app::Effect;
@@ -1975,7 +1975,8 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
             KeyCode::Char('y') => {
                 gui.act(Act::SrvConfirm(true));
             }
-            KeyCode::Char('n') | KeyCode::Esc => {
+            // Enter answers with the button that is lit, the safe one.
+            KeyCode::Char('n') | KeyCode::Enter | KeyCode::Esc => {
                 gui.act(Act::SrvConfirm(false));
             }
             _ => {}
@@ -3016,6 +3017,10 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     tall_secondary(frame, &mut gui.ui, beside, &words, act);
 }
 
+/// The gate before a server goes: a gold frame and no cross, the safe answer
+/// first and lit, the other red under the pointer alone (the kit's law). A
+/// peer that its server shares no longer is forgotten, which is the word of
+/// its row, and not removed.
 fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, url: &str) {
     gui.ui.click(area, Act::Guard);
     let Some(entry) = gui.config.servers.iter().find(|e| config::same_server(&e.url, url)) else {
@@ -3024,9 +3029,12 @@ fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, url: &str) {
     };
     let shown = config::display_name(entry);
     let tunnel = crate::quickconnect::is_tunnel_id(url);
-    let inner = modal_frame_on(frame, &mut gui.ui, area, 56, if tunnel { 11 } else { 9 }, th().danger);
-    put(frame, inner.x + 1, inner.y, &t!("gui.srv.remove_title"), bright_bold());
-    modal_close(frame, &mut gui.ui, inner, Act::SrvConfirm(false));
+    let (title, yes) = match entry.peer {
+        Some(_) => (t!("gui.srv.forget_title"), t!("gui.srv.forget_yes")),
+        None => (t!("gui.srv.remove_title"), t!("gui.srv.remove_yes")),
+    };
+    let inner = modal_frame_on(frame, &mut gui.ui, area, 56, if tunnel { 11 } else { 9 }, th().gold);
+    put(frame, inner.x + 1, inner.y, &title, Style::default().fg(th().gold).add_modifier(Modifier::BOLD));
 
     put(
         frame,
@@ -3038,25 +3046,21 @@ fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, url: &str) {
         ),
         Style::default(),
     );
+    let buttons_y = inner.bottom().saturating_sub(3);
     if tunnel {
-        frame.render_widget(
-            ratatui::widgets::Paragraph::new(t!("gui.srv.remove_tunnel_note").to_string())
-                .style(Style::default().fg(th().gold))
-                .wrap(ratatui::widgets::Wrap { trim: true }),
-            Rect { x: inner.x + 2, y: inner.y + 3, width: inner.width - 4, height: 2 },
-        );
+        draw_error(frame, inner, inner.y + 3, buttons_y, &t!("gui.srv.remove_tunnel_note"));
     }
 
-    let buttons_y = inner.bottom().saturating_sub(3);
     let at = Rect { x: inner.x + 1, y: buttons_y, width: inner.width - 1, height: 3 };
-    let yes = tall_button(frame, &mut gui.ui, at, &t!("gui.srv.remove_yes"), true, Act::SrvConfirm(true));
+    let keep = tall_button(frame, &mut gui.ui, at, &t!("gui.srv.remove_keep"), true, Act::SrvConfirm(false));
     let beside = Rect {
-        x: yes.right() + 2,
+        x: keep.right() + 2,
         y: buttons_y,
-        width: inner.right().saturating_sub(yes.right() + 2),
+        width: inner.right().saturating_sub(keep.right() + 2),
         height: 3,
     };
-    tall_secondary(frame, &mut gui.ui, beside, &t!("gui.srv.remove_keep"), Act::SrvConfirm(false));
+    let tone = |hovered: bool| if hovered { (th().danger, true) } else { (th().dim, false) };
+    tall_frame(frame, &mut gui.ui, beside, &yes, 2, tone, Some(Act::SrvConfirm(true)));
 }
 
 fn draw_qr(frame: &mut Frame, gui: &mut Gui, area: Rect) {
@@ -4625,6 +4629,53 @@ mod tests {
             let dumped = dumped(&mut gui);
             assert!(!dumped.contains(&code), "{shown}");
             assert!(shown == "its code" || dumped.contains(&barn), "{shown} names it");
+        }
+    }
+
+    /// Remove was lit and stood first, in a red frame with a cross, as if it
+    /// were the answer to give, and Enter gave none. A peer that is shared no
+    /// longer was asked about as a server of the reader's own.
+    #[test]
+    fn the_remove_question_lights_the_safe_answer_and_forget_has_its_own_words() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        gui.queue_open = false;
+        gui.config.servers.push(ServerEntry {
+            peer: Some(config::PeerEntry {
+                parent: "http://attic.local:3000".into(),
+                id: 3,
+                name: "Barn".into(),
+                missing: true,
+                hidden: false,
+            }),
+            ..entry(&config::peer_identity("http://attic.local:3000", 3), None)
+        });
+        // The answers' frames, and the colour that each is drawn in.
+        let buttons = |gui: &mut Gui| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| super::super::render(frame, gui)).unwrap();
+            [false, true].map(|yes| {
+                let answers: Vec<Rect> = gui.ui.clicks.iter().filter(|(_, act)| *act == Act::SrvConfirm(yes)).map(|(rect, _)| *rect).collect();
+                assert_eq!(answers.len(), 1, "no cross says it too: {answers:?}");
+                (answers[0], terminal.backend().buffer()[(answers[0].x, answers[0].y)].fg)
+            })
+        };
+        for (index, title, verb) in [(1, "REMOVE SERVER", "Remove"), (2, "FORGET SERVER", "Forget")] {
+            gui.act(Act::SrvRemove(gui.config.servers[index].url.clone()));
+            gui.ui.pointer = None;
+            let [(keep, lit), (go, rest)] = buttons(&mut gui);
+            assert!(keep.right() < go.x, "{title}: the safe answer is first");
+            assert_eq!((lit, rest), (th().accent, th().dim), "{title}");
+            gui.ui.pointer = Some(Position { x: go.x + 1, y: go.y + 1 });
+            assert_eq!(buttons(&mut gui)[1].1, th().danger, "{title}: red under the pointer");
+            let rows = draw(&mut gui);
+            assert!(rows.iter().any(|row| row.contains(title)), "{title}: {rows:#?}");
+            let said = &rows[go.y as usize + 1];
+            assert!(said.contains("Keep") && said.contains(verb), "{title}: {said}");
+            handle_key(&mut gui, KeyEvent::from(KeyCode::Enter));
+            assert!(gui.servers.confirm.is_none(), "{title}: Enter keeps it");
+            assert_eq!(gui.config.servers.len(), 3);
         }
     }
 

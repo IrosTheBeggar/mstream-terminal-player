@@ -1644,6 +1644,8 @@ gui:
     remove_tunnel_note: "Jego kod parowania to jedyna droga powrotu — usunięcie go zapomina."
     remove_yes: "Usuń"
     remove_keep: "Zostaw"
+    forget_title: "ZAPOMNIJ SERWER"
+    forget_yes: "Zapomnij"
     bundled: "z instalatora"
     bundled_note: "Ten serwer został zainstalowany razem z odtwarzaczem, więc nie da się go stąd usunąć. Pozostałe serwery można dodawać i usuwać jak zwykle."
     via: "przez %{parent}"
