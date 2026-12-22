@@ -529,12 +529,12 @@ mod tests {
     fn a_skipped_frame_with_egui_on_screen_is_skipped() {
         use ratatui::layout::Rect;
         use super::super::covers::Board;
-        use super::super::panel::Paint;
+        use super::super::panel::{Cells, Paint};
         let board = Board::default();
         let grid = Rect::new(0, 0, 100, 30);
         let mut stats = Stats::new(PathBuf::new());
         board.begin_frame();
-        board.panel_drawn(grid, Paint::default());
+        board.panel_drawn(grid, Cells::opening(grid), Paint::default());
         board.chrome_drawn(grid, Paint::default());
         board.end_frame(true);
         stats.frame(0, board.panel_painted(), false, Duration::ZERO, Duration::ZERO);

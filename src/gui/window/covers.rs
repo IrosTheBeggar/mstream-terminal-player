@@ -64,7 +64,7 @@ use wgpu::{
     TextureView,
 };
 
-use super::panel::{Paint, Painter};
+use super::panel::{Cells, Paint, Painter};
 use super::studio;
 use crate::gui::cover::egui_view::{SharpKey, Sharpener, Want};
 use crate::tui::art::Art;
@@ -262,7 +262,7 @@ impl Board {
         panel.under = false;
         panel.shown = false;
         panel.fresh = false;
-        panel.overlays.clear();
+        panel.were_overlays = std::mem::take(&mut panel.overlays);
         drop(panel);
         let mut chrome = self.chrome();
         chrome.shown = false;
@@ -283,6 +283,7 @@ impl Board {
         let mut panel = self.panel();
         if !drew {
             panel.under = panel.was_under;
+            panel.overlays = std::mem::take(&mut panel.were_overlays);
         } else if !panel.shown && panel.area.is_some() {
             panel.off();
         }
@@ -432,26 +433,28 @@ impl Board {
         panel.area.is_some() && !panel.under
     }
 
-    /// The frame just drawn painted egui anew: its face showed the panel
-    /// with no overlay over it, or showed the chrome, and that layer's pass
+    /// The frame just drawn painted egui anew: its face showed the panel,
+    /// under an overlay or not, or showed the chrome, and that layer's pass
     /// changed what it paints ([`Paint::land`]). Its pass presents though
     /// no cell changed (`needs_update`), which is how the window knows a
     /// frame of a face drawn by egui alone was presented.
     pub(super) fn panel_painted(&self) -> bool {
         let page = {
             let panel = self.panel();
-            panel.shown && !panel.under && panel.fresh
+            panel.shown && panel.fresh
         };
         let chrome = self.chrome();
         page || (chrome.shown && chrome.fresh)
     }
 
     /// The face's pass over `area` this frame, news only where it changed
-    /// what the panel paints ([`Paint::land`]).
-    pub(super) fn panel_drawn(&self, area: Rect, pass: Paint) {
+    /// what the panel paints ([`Paint::land`]), and where the grid's `cells`
+    /// stood in it, by which what the cells draw over it is cut out.
+    pub(super) fn panel_drawn(&self, area: Rect, cells: Cells, pass: Paint) {
         let mut panel = self.panel();
         panel.under = panel.overlays.iter().any(|overlay| overlay.intersects(area));
         panel.area = Some(area);
+        panel.cells = Some(cells);
         panel.shown = true;
         panel.land(pass);
     }
@@ -480,7 +483,8 @@ impl Board {
                 placed.under = true;
             }
         }
-        // The panel stands down under it too, shown before it or after.
+        // The panel hears no pointer under it and is painted round it, shown
+        // before it or after.
         let mut panel = self.panel();
         panel.overlays.push(rect);
         if panel.shown && panel.area.is_some_and(|area| area.intersects(rect)) {
@@ -1365,28 +1369,29 @@ mod tests {
 
     /// A frame whose face showed the panel painted it, and so presented
     /// though it handed the backend no cell (the setup wizard drawn by egui
-    /// leaves its whole grid blank): the window shows itself on it. A frame
-    /// that showed none, skipped its draw, or had an overlay over the panel
-    /// painted nothing of it.
+    /// leaves its whole grid blank): the window shows itself on it. One with
+    /// an overlay over the panel painted it too, round the overlay. A frame
+    /// that showed none, or skipped its draw, painted nothing of it.
     #[test]
     fn a_frame_that_showed_the_panel_painted_it() {
         let board = Board::default();
         let grid = Rect::new(0, 0, 160, 50);
+        let cells = Cells::opening(grid);
         board.begin_frame();
         board.end_frame(true);
         assert!(!board.panel_painted(), "no panel shown");
         board.begin_frame();
-        board.panel_drawn(grid, Paint::default());
+        board.panel_drawn(grid, cells, Paint::default());
         board.end_frame(true);
         assert!(board.panel_painted(), "the panel over the whole grid");
         board.begin_frame();
         board.end_frame(false);
         assert!(!board.panel_painted(), "a skipped draw painted nothing");
         board.begin_frame();
-        board.panel_drawn(grid, Paint::default());
+        board.panel_drawn(grid, cells, Paint::default());
         board.overlay(Rect::new(10, 10, 20, 5));
         board.end_frame(true);
-        assert!(!board.panel_painted(), "stood down under an overlay");
+        assert!(board.panel_painted(), "under an overlay too");
     }
 
     /// The page hears nothing under an overlay of the cells' alone, never
@@ -1394,21 +1399,21 @@ mod tests {
     /// the modal layer over Admin's room, which registers no overlay, leaves
     /// the page as it was, its room drawn under the egui sheet's scrim; a
     /// frame whose cells registered an overlay over it, as their sheet does,
-    /// takes the pointer from it, and the chrome stays. A page stood down by
-    /// the chrome would leave Admin's room blank under the egui sheet. It is
+    /// takes the pointer from it, and the chrome stays. It is
     /// on screen under either: with one question for both, a page under a
     /// dialog had no pass of its own accord, and its spinner stood.
     #[test]
     fn the_page_hears_nothing_under_an_overlay_alone_and_stays_on_screen() {
         let board = Board::default();
         let (grid, page) = (Rect::new(0, 0, 100, 30), Rect::new(17, 2, 83, 22));
+        let cells = Cells::opening(grid);
         board.begin_frame();
-        board.panel_drawn(page, Paint::default());
+        board.panel_drawn(page, cells, Paint::default());
         board.chrome_drawn(grid, Paint::default());
         board.end_frame(true);
         assert!(board.panel_on_screen() && board.panel_hears(), "the chrome's pass over it: the page stands");
         board.begin_frame();
-        board.panel_drawn(page, Paint::default());
+        board.panel_drawn(page, cells, Paint::default());
         board.chrome_drawn(grid, Paint::default());
         board.overlay(Rect::new(17, 4, 66, 14));
         board.end_frame(true);
@@ -1471,7 +1476,7 @@ mod tests {
             let frame = |paint: Option<Paint>| {
                 board.begin_frame();
                 if let Some(paint) = paint {
-                    if page { board.panel_drawn(grid, paint) } else { board.chrome_drawn(grid, paint) }
+                    if page { board.panel_drawn(grid, Cells::opening(grid), paint) } else { board.chrome_drawn(grid, paint) }
                 }
                 board.end_frame(true);
                 let news = layer().is_news();

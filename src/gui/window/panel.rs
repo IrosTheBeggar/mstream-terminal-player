@@ -8,8 +8,10 @@
 //!   over the whole grid), its pass run mid-draw where the face draws the
 //!   page ([`Panel::show`]). egui is told the region IS its screen, so
 //!   everything it draws, popups included, stays inside the cells the page
-//!   owns; and any cells overlay that touches the region (a modal, the
-//!   cells' server menu, a tooltip) stands the whole layer down.
+//!   owns. It stays painted under any overlay of the cells' that touches the
+//!   region (a modal, the cells' server menu, a tooltip), cut round it by
+//!   the post-processor ([`Paint::holes`]), and hears none of the pointer
+//!   while one is up.
 //! - the CHROME layer: the GUI's own top strip, transport bar and Library
 //!   frame, with the room in it where egui draws that too, and their popups
 //!   (src/gui/chrome.rs),
@@ -581,6 +583,7 @@ impl Panel {
         );
         *region = Some(px);
         let ppp = window.scale_factor() as f32 * ctx.zoom_factor();
+        let cells = window_cells(size, ppp, grid)?;
         let mut input = state.take_egui_input(&window);
         input.screen_rect = Some(egui::Rect::from_min_max(px.min / ppp, px.max / ppp));
         // Off the screen (another screen, the mini player) egui heard none
@@ -601,7 +604,7 @@ impl Panel {
             .map(|delay| Instant::now() + delay);
         let hand = output.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
         let jobs = ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
-        self.board.panel_drawn(area, Paint::pass(jobs, output.pixels_per_point, output.textures_delta));
+        self.board.panel_drawn(area, cells, Paint::pass(jobs, output.pixels_per_point, output.textures_delta));
         Some(Shown { hand })
     }
 
@@ -1049,6 +1052,10 @@ fn pointer_button(button: &Button) -> egui::PointerButton {
 pub(crate) struct Paint {
     /// The panel's cells this frame; None while no panel is on screen.
     pub area: Option<Rect>,
+    /// Where the grid's cells stand in the page's points, which are the
+    /// whole window's, as its last pass had them. The page's alone: the
+    /// chrome cuts its own holes as it draws.
+    pub cells: Option<Cells>,
     /// A new pass since the post-processor last took one: the shapes to
     /// paint from now on (empty to paint none).
     pub jobs: Option<Vec<ClippedPrimitive>>,
@@ -1064,15 +1071,18 @@ pub(crate) struct Paint {
     pub set: Vec<(TextureId, ImageDelta)>,
     pub free: Vec<TextureId>,
     /// Something drawn over the base layer this frame touches the region:
-    /// the panel is not painted while it is up.
+    /// the page hears no pointer while it is up, and is painted round it
+    /// ([`Paint::holes`]).
     pub under: bool,
     /// The face's draw showed the panel this frame.
     pub shown: bool,
-    /// The overlays drawn so far this frame, for a panel shown after them.
+    /// The overlays drawn so far this frame: what a panel shown after them
+    /// stands under, and what is cut out of its paint.
     pub overlays: Vec<Rect>,
-    /// `under` as the last drawn frame left it, put back when the face
-    /// skips its draw.
+    /// `under` and `overlays` as the last drawn frame left them, put back
+    /// when the face skips its draw.
     pub was_under: bool,
+    pub were_overlays: Vec<Rect>,
 }
 
 impl Paint {
@@ -1119,6 +1129,15 @@ impl Paint {
         self.painted = Some(Vec::new());
     }
 
+    /// What to cut out of the page's paint: each overlay of this frame's that
+    /// touches its region, in egui's points, out to whole pixels
+    /// ([`Cells::hole`]). The cells under it are the overlay's own, and the
+    /// page is painted after them.
+    pub(super) fn holes(&self) -> Vec<egui::Rect> {
+        let (Some(area), Some(cells)) = (self.area, self.cells) else { return Vec::new() };
+        self.overlays.iter().filter(|overlay| overlay.intersects(area)).map(|overlay| cells.hole(*overlay)).collect()
+    }
+
     /// The post-processor must present though no cell changed.
     pub fn is_news(&self) -> bool {
         self.jobs.is_some() || !self.set.is_empty()
@@ -1148,24 +1167,19 @@ pub(crate) struct Painter {
     page: Vec<ClippedPrimitive>,
     chrome: Vec<ClippedPrimitive>,
     pixels_per_point: f32,
-    /// What one pass paints: the page's shapes while it is not stood down,
-    /// then the chrome's; made again when either changes.
+    /// What one pass paints: the page's shapes, cut round what the cells drew
+    /// over it (`holes`), then the chrome's; made again when any of the three
+    /// changes.
     jobs: Vec<ClippedPrimitive>,
-    page_shown: bool,
+    holes: Vec<egui::Rect>,
     stale: bool,
 }
 
 impl Painter {
-    pub(super) fn process(
-        &mut self,
-        board: &Board,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        surface_config: &wgpu::SurfaceConfiguration,
-        surface_view: &wgpu::TextureView,
-    ) {
-        let (mut set, mut free, page_shown) = {
+    /// What the board holds for both layers is taken, and `jobs` made again
+    /// where it changed. Gives back the textures to set and to free.
+    fn take(&mut self, board: &Board) -> (Vec<(TextureId, ImageDelta)>, Vec<TextureId>) {
+        let (mut set, mut free, holes) = {
             let mut paint = board.panel();
             if let Some(jobs) = paint.jobs.take() {
                 self.page = jobs;
@@ -1176,7 +1190,7 @@ impl Painter {
                 self.page.clear();
                 self.stale = true;
             }
-            (std::mem::take(&mut paint.set), std::mem::take(&mut paint.free), !paint.under)
+            (std::mem::take(&mut paint.set), std::mem::take(&mut paint.free), paint.holes())
         };
         {
             let mut paint = board.chrome();
@@ -1192,14 +1206,27 @@ impl Painter {
             set.append(&mut paint.set);
             free.append(&mut paint.free);
         }
-        if page_shown != self.page_shown {
-            self.page_shown = page_shown;
+        if holes != self.holes {
+            self.holes = holes;
             self.stale = true;
         }
         if std::mem::take(&mut self.stale) {
-            let page = self.page.iter().filter(|_| page_shown);
-            self.jobs = page.chain(&self.chrome).cloned().collect();
+            self.jobs = holed(self.page.clone(), &[], &self.holes);
+            self.jobs.extend_from_slice(&self.chrome);
         }
+        (set, free)
+    }
+
+    pub(super) fn process(
+        &mut self,
+        board: &Board,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        surface_config: &wgpu::SurfaceConfiguration,
+        surface_view: &wgpu::TextureView,
+    ) {
+        let (set, free) = self.take(board);
         if set.is_empty() && free.is_empty() && self.jobs.is_empty() {
             return;
         }
@@ -2257,11 +2284,55 @@ mod tests {
         panel.lock().page.repaint_at = Some(soon);
         assert!(!panel.wants_pass() && panel.wake_at().is_none(), "no page on screen");
         board.begin_frame();
-        board.panel_drawn(page, Paint::default());
+        board.panel_drawn(page, Cells::opening(Rect::new(0, 0, 100, 30)), Paint::default());
         board.overlay(Rect::new(17, 4, 66, 14));
         board.end_frame(true);
         assert!(!board.panel_hears(), "a dialog over it");
         assert!(panel.wants_pass() && panel.wake_at() == Some(soon), "and its passes go on");
+    }
+
+    /// A page under a dialog of the cells' is painted round it: the shape
+    /// beside it whole, the page's ground on every side of it, nothing where
+    /// it stands, though the page's own paint is no news; the same while the
+    /// face skips its draw, and all of it as the dialog goes.
+    /// An overlay apart from the page cuts nothing. The whole page was left
+    /// out before, so a room was a blank field round the dialog.
+    #[test]
+    fn a_page_is_painted_round_what_the_cells_drew_over_it() {
+        let board = Board::default();
+        let mut painter = Painter::default();
+        let (grid, page, dialog) = (Rect::new(0, 0, 100, 30), Rect::new(17, 2, 83, 22), Rect::new(40, 8, 30, 8));
+        let cells = Cells::opening(grid);
+        let (whole, over) = (cells.rect(page), cells.rect(dialog));
+        let (beside, beneath) = (cells.rect(Rect::new(20, 4, 10, 2)), cells.rect(Rect::new(45, 10, 10, 2)));
+        // One frame with the page and `overlay`, or a skipped one: the clip
+        // rects of what the post-processor paints from it.
+        let mut frame = |drew: bool, overlay: Option<Rect>| -> Vec<egui::Rect> {
+            board.begin_frame();
+            if drew {
+                let jobs = vec![mesh_job(whole), mesh_job(beside), mesh_job(beneath)];
+                board.panel_drawn(page, cells, Paint { jobs: Some(jobs), pixels_per_point: 1.0, ..Paint::default() });
+            }
+            if let Some(overlay) = overlay {
+                board.overlay(overlay);
+            }
+            board.end_frame(drew);
+            let _ = painter.take(&board);
+            painter.jobs.iter().map(|job| job.clip_rect).collect()
+        };
+        let bare = frame(true, None);
+        assert_eq!(bare, [whole, beside, beneath], "nothing over it: all of it");
+        assert!(board.panel_hears());
+        let under = frame(true, Some(dialog));
+        assert!(!board.panel_hears(), "the dialog over it: it hears no pointer");
+        assert!(under.contains(&beside), "what stands beside it is painted: {under:?}");
+        assert!(!under.iter().any(|clip| clip.intersect(over).is_positive()), "nothing over the dialog: {under:?}");
+        let ground: f32 = under.iter().filter(|clip| **clip != beside).map(|clip| clip.area()).sum();
+        assert_eq!(ground, whole.area() - over.area(), "its ground on every side: {under:?}");
+        assert_eq!(frame(false, None), under, "a skipped draw leaves it as it was");
+        assert!(!board.panel_hears(), "and the pointer the dialog's");
+        assert_eq!(frame(true, None), bare, "the dialog gone: all of it again");
+        assert_eq!(frame(true, Some(Rect::new(0, 26, 40, 2))), bare, "an overlay apart from it cuts nothing");
     }
 
     #[test]

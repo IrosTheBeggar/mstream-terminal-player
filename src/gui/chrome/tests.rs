@@ -8682,7 +8682,7 @@ fn the_sheets_keys_drive_the_model_the_face_draws() {
 /// router's popup claim telling the page the pointer went (the proxy for
 /// `PointerGone`, which only a real window's pass sends), and no overlay of
 /// the cells' after the modal layers' mark, so the page stays drawn under
-/// the scrim (`covers`' Board stands it down under an overlay alone). With
+/// the scrim, whole (only an overlay of the cells' is cut out of it). With
 /// one of Admin's own page modals up (the Users room's add form) the card's
 /// right press opens nothing: the room's modal has every press under the top
 /// bar, so two scrims never lie over Admin. A page blanked under the sheet,
