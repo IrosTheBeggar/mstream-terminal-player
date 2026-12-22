@@ -2599,6 +2599,47 @@ fn a_tunnel_dialled_for_a_server_left_connects_nothing() {
     assert_eq!(connects(&app.apply_event(up())), [(bridge.to_string(), None, Some("t".to_string()))]);
 }
 
+/// The columns behind Files and the library outlived the server they were
+/// walked on: with a folder open there, the next server stood at its top with
+/// the way back lit, and Back put the last one's folders under its name. So
+/// did a folder being opened as the server was left: the next one's failure
+/// put the last one's path back, and Try again opened the next one there.
+#[test]
+fn nothing_behind_the_rooms_goes_on_to_the_next_server() {
+    let on_attic = || {
+        let mut app = federated_app();
+        app.apply_event(Event::Listing(Box::new(listing("music", &["Air", "Cassini"], &[]))));
+        open_an_album(&mut app);
+        open_a_folder(&mut app);
+        app
+    };
+    let rows = |app: &App| app.files.entries.iter().map(|e| e.label().to_string()).collect::<Vec<_>>();
+
+    let mut app = on_attic();
+    app.apply_event(Event::Listing(Box::new(listing("music/Air", &["Moon"], &[]))));
+    assert!(app.files_has_back() && !app.library.trail.is_empty());
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.apply_event(Event::Listing(Box::new(listing("music", &["Boards"], &[]))));
+    assert!(!app.files_has_back(), "nas is at its top: {:?}", app.path);
+    assert!(app.library.trail.is_empty());
+    let before = rows(&app);
+    app.handle_action(Action::Back);
+    assert_eq!(rows(&app), before, "attic's folders under nas's name");
+
+    let mut app = on_attic();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(Event::Error("no answer".into()));
+    assert_eq!((app.path.as_str(), rows(&app).len()), ("", 0), "nas has shown nothing yet");
+    assert_eq!(connects(&app.reconnect()), through_attic());
+    let its_top = [ApiCmd::Browse(crate::api::BEST_START.into())];
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(ATTIC, &nas(), "at"))), its_top);
+
+    // Seated by its answer alone, as the server of a pasted code is.
+    let mut app = on_attic();
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(OFFICE, OFFICE, "ot"))), its_top);
+}
+
 /// An error clears the Connect that is out, any read's: a peer's late answer
 /// is seated then, and was as a server of one's own. It lost "read-only",
 /// its tunnel was wanted by nobody, and the guest token's 401 opened a

@@ -655,6 +655,13 @@ impl App {
         self.search.trail.clear();
         self.search_stack = super::nav::Drill::new(super::SearchNode::Root);
         self.files.set(Vec::new());
+        // The folder it was in too, the columns behind that, and the way back
+        // from one being opened: the new server was asked for the old one's
+        // folder, Back showed the old one's rows under the new one's name,
+        // and the new one's failure put the old one's path back.
+        self.path.clear();
+        self.files.trail.clear();
+        self.browse_undo = None;
         self.files.loading = true;
         // What the rooms waited for through a lapse was the old server's.
         self.room_asks = RoomAsks::default();
@@ -668,6 +675,7 @@ impl App {
         self.song_ranks = None;
         self.mood_undo = None;
         self.library.set(Vec::new());
+        self.library.trail.clear();
         self.library_stack = super::nav::Drill::new(crate::tui::worker::LibraryNode::Root);
         // The Discover room's answer, pins and prefs were the old server's
         // (discovery-page clause 31).
