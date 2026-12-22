@@ -1214,7 +1214,8 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         }
         return Some(false);
     }
-    if !in_room(gui) {
+    // Nor the room's under a servers' dialog, which has the keys next.
+    if !in_room(gui) || gui.servers.modal_open() {
         return None;
     }
     // Under an armed pick Esc is the shell's, which lets the pick go: a row

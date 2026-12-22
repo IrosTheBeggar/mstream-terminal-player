@@ -732,6 +732,28 @@ fn the_button_is_the_status_and_stop_always_stops() {
     assert!(room(&rows, row_of(&rows, "Play from")).ends_with(" host ▸"));
 }
 
+/// A servers' dialog over the room had none of the keys that work the room:
+/// with Add a server up ↓ and Enter started the DJ under it.
+#[test]
+fn a_servers_form_over_the_room_has_the_keys() {
+    use super::super::servers::FormStage;
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.queue.items = vec![queued("a.mp3", None)];
+    gui.act(Act::SrvAdd);
+    let form = |gui: &Gui| gui.servers.form.as_ref().map(|form| (form.stage, form.focus));
+    key(&mut gui, KeyCode::Down);
+    assert_eq!(form(&gui), Some((FormStage::Choosing, 1)));
+    key(&mut gui, KeyCode::Enter);
+    assert_eq!(form(&gui).map(|(stage, _)| stage), Some(FormStage::QuickConnect));
+    assert!(gui.dj.cursor.is_none() && gui.app.dj_server.is_none(), "the DJ is as it was");
+    key(&mut gui, KeyCode::Esc);
+    key(&mut gui, KeyCode::Esc);
+    assert_eq!(form(&gui), None);
+    key(&mut gui, KeyCode::Down);
+    assert_eq!(gui.dj.cursor, Some(Item::Toggle), "the room's again");
+}
+
 #[test]
 fn the_nav_row_opens_the_room_and_the_keyboard_walks_its_rows() {
     let _en = english();

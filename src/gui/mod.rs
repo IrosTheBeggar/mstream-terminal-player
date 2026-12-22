@@ -2968,6 +2968,16 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if gui.screen == Screen::Device && device::writing(gui) {
         return device::handle_key(gui, key);
     }
+    // The mini player draws no window. One left up, or a dialog of the
+    // page's, waits for the room to be drawn in, and no key answers it unseen:
+    // the keys that work are the player's (mini-player contract, clause 9).
+    if gui.device.mini && (gui.window_here() || gui.page_modal_up() || gui.lent_picker_up()) {
+        return match key.code {
+            KeyCode::Char('q') => true,
+            KeyCode::Char(' ' | 'p' | 'n' | '-' | '+' | '=') => transport_key(gui, key.code).unwrap_or(false),
+            _ => false,
+        };
+    }
     // Auto DJ's chooser owns the keyboard while it is up; then the servers
     // surfaces: an open modal owns the keyboard outright, the room takes its
     // row keys, and everything else falls through untouched.
@@ -3277,8 +3287,8 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
 
 /// The transport's letters as the Library binds them — Space, `p`, `n`,
 /// `s`, `r`, `A`, `-`, `+` and `=` — for a screen that takes them outside
-/// the Library's own tail (the Admin tab's hallway). `None` when `code` is
-/// none of them; else whether to quit.
+/// the Library's own tail (the Admin tab's hallway, the mini player over a
+/// window). `None` when `code` is none of them; else whether to quit.
 fn transport_key(gui: &mut Gui, code: KeyCode) -> Option<bool> {
     let act = match code {
         KeyCode::Char(' ') => Act::PlayPause,
@@ -4299,6 +4309,13 @@ impl Gui {
             Screen::Admin => admin::modal_up(&self.admin),
             Screen::Device => device::modal_up(self),
         }
+    }
+
+    /// Whether one of Auto DJ's pickers is up on Now Playing, which borrows
+    /// them: no window of the GUI's, and it has the keys.
+    fn lent_picker_up(&self) -> bool {
+        let panel = &self.app.dj_panel;
+        self.screen == Screen::NowPlaying && (panel.sources.is_some() || panel.genres.is_some())
     }
 
     /// Whether the screen's own has Esc before an armed pick: Now Playing's
@@ -9898,6 +9915,56 @@ mod tests {
                     assert_eq!(gui.app.capture, None, "{at}: the next Esc is the pick's");
                 }
             }
+        }
+    }
+
+    /// What has the keys as a window has and is none of the GUI's modals: a
+    /// page's own, and the pickers that Now Playing borrows of Auto DJ.
+    fn windows_that_are_no_modals() -> [(&'static str, Opens); 3] {
+        [
+            ("the Stats page's period list", |gui| {
+                go(gui, Screen::Stats);
+                handle_key(gui, KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+            }),
+            ("the sources picker", |gui| {
+                go(gui, Screen::NowPlaying);
+                gui.app.dj_panel.sources = Some(Default::default());
+            }),
+            ("the genres picker", |gui| {
+                go(gui, Screen::NowPlaying);
+                gui.app.dj_panel.genres = Some(Default::default());
+            }),
+        ]
+    }
+
+    /// With the window under the screens' size a window left up is drawn
+    /// nowhere, and had the keys all the same: a "y" removed a server that
+    /// nobody saw asked about, and Enter sent a form. So had a dialog of the
+    /// page's. The player's own keys work there, and nothing else does.
+    #[test]
+    fn no_key_answers_a_window_that_the_mini_player_hides() {
+        let _en = crate::setup::tests::in_locale("en");
+        let up = |gui: &Gui| gui.window_here() || gui.page_modal_up() || gui.lent_picker_up();
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        // The server menu is no window: any key closes it.
+        let shared = windows_of_every_screen().into_iter().filter(|(window, _)| *window != "the server menu");
+        for (window, opens) in shared.chain(windows_of_the_library()).chain(windows_that_are_no_modals()) {
+            let mut gui = six_tools_gui();
+            gui.active = FILES_NAV;
+            opens(&mut gui);
+            assert!(up(&gui), "{window} is up");
+            draw_sized(&mut gui, 70, 20);
+            for code in ['y', 'n', 'x', 'p', ' '].map(KeyCode::Char).into_iter().chain([KeyCode::Down, KeyCode::Backspace, KeyCode::Enter, KeyCode::Esc]) {
+                assert!(!press(&mut gui, code) && up(&gui), "{window}, {code:?}");
+            }
+            let volume = gui.app.volume;
+            press(&mut gui, KeyCode::Char('-'));
+            assert!(gui.app.volume < volume, "{window}: the player's own keys work");
+            assert!(press(&mut gui, KeyCode::Char('q')), "{window}: and q quits");
+            // Drawn again, it has its keys.
+            device::drawn_as_mini(&mut gui, false);
+            esc(&mut gui);
+            assert!(!up(&gui), "{window}: Esc closes it");
         }
     }
 

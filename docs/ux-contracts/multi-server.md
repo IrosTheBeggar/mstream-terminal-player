@@ -111,6 +111,14 @@ parent changes a peer's label only.
    a name without a dot, and the private addresses, a tailnet's among them.
    A password goes with the page it was typed on: Back, or a server picked
    from those found, empties it *(2026-12-22)*.
+   *This surface:* one of the servers' dialogs is up at a time: a form, the
+   question before a server is removed, or a pairing code's window. Opening
+   one closes the server menu, and puts away what was up as its own way out
+   does, a password typed there and a code being dialled with it. A pasted
+   code whose server asks for a sign-in goes on in the sign-in's form, and
+   is kept. Once a form was sent only Cancel does anything until the answer
+   comes: the button beside its own says so then, in the place of Back, and
+   the close mark and Esc do the same, at a sign-in too *(2026-12-22)*.
 6. **Adding — the connect check, in order.** Ping the origin (5 s). A 200
    saves the entry with no token. Otherwise, public access on → "Could not
    reach server. If it requires login, turn off "Public access" and add
@@ -1273,3 +1281,13 @@ additions to drawn idioms. Revisit if discussion disagrees.
   and switched to another, where the list had been written by a second
   player since. They carry the server itself now, as the question before a
   removal did already.
+- **2026-12-22 — One of the servers' dialogs at a time, and one way out**
+  (clause 5). The form, the question before a removal and a pairing code's
+  window stood over one another, and the one that had the keys was not
+  always the one that was drawn: a "y" typed in a form could be the Yes to
+  a question under it. A form that waited for its answer took presses still:
+  its boxes and fields changed what it said it had sent, and Back let go of
+  a dial in passing. And at a sign-in whose server did not answer Esc did
+  nothing, though the close mark put the form away. In the Auto DJ room the
+  arrows and Enter worked the room under a form, so that Enter could start
+  the DJ or stop it: they are the form's there as everywhere else.
