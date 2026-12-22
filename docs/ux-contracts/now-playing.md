@@ -100,10 +100,15 @@ pointer needs to drive the view: the transport under the cover.
    playing row (the Queue tab), **`v`** and **`.`** are the visualizer's
    mode and dots. **Space, `p`, `n`, `s`, `r`, `A`, `-`, `+`** are the
    transport as everywhere in the GUI; **`m`** the sheet; **`D`** the
-   Auto DJ room; **`0`, Esc** back to the Library.
+   Auto DJ room; **`0`, Esc** back to the Library. With a pick armed Esc
+   lets the pick go instead, home to the room that asked for it, once the
+   Auto-DJ tab's word field or picker is closed *(2026-12-22; sonic-path
+   clause 12)*.
 9. **The key hints are the GUI footer's** (`gui.tips.now`, off by default
    under `[gui] key_hints`); the view's own hint row is not drawn. Its
-   left half carries the screen's note instead, its right the modes.
+   left half carries the screen's note instead, its right the modes. With
+   a pick armed the line stays the screen's *(2026-12-22)*: Enter plays
+   here, and answers a pick on the Library alone.
 10. **The visualizer asks for thirty frames a second** while it moves
     (`App::drawing_audio`); every other tab idles at the poll. So does
     this one while the window is too small for the screens and the mini
@@ -246,3 +251,9 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   it. On the Admin screen the same sheet leaves the room's page drawn
   under it (admin-screen.md clause 36), where here there is no page to
   stand down.
+- **2026-12-22 — A pick armed over the screen** (clauses 8 and 9). The
+  pick's banner says that Esc cancels, and Esc went back to the Library
+  with the pick still armed. The footer named the pick's keys in place of
+  the screen's, "Enter picks" among them, which Enter does not do here.
+  Esc is the pick's now, after the Auto-DJ tab's modes, and the line is
+  the screen's own.

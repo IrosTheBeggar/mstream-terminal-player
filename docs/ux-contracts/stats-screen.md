@@ -61,7 +61,10 @@ federated peer's parent serves it as it serves the queue.
    rows, `[` `]` periods, `p`, `t`, `m`, `o`, `x`, and inside its modals).
    `q` quits the player, as on every GUI screen. Esc goes to the page
    first — it closes the page's modal or lets go of its row — and with
-   nothing left to close, back to the Library. `T` goes back, `M` to the
+   nothing left to close, back to the Library. With a pick armed the
+   page's modal still has it first, and then the pick, before a row that
+   is merely selected: it goes, home to the room that asked *(2026-12-22;
+   sonic-path clause 12)*. `T` goes back, `M` to the
    Admin tab. `0`, the digits and `D` reach the other screen and the
    rooms as from anywhere, unless a modal of the page's is open, which
    keeps every key.
@@ -75,7 +78,10 @@ federated peer's parent serves it as it serves the queue.
    whole while open, as elsewhere.
 6. **The footer** shows the page's hint line — the keys that work now, in
    the page's order — with "Esc library" after it while nothing on the
-   page is selected or open.
+   page is selected or open. With a pick armed the part that names Esc
+   says what it does to the pick, as the pick's own line does on the
+   Library; where that would not fit the line names no Esc. Under a modal
+   of the page's the line is the modal's *(2026-12-22)*.
 7. **The tab wears the slab** while the screen is up, as the other tabs do.
 
 ### The charts
@@ -248,3 +254,9 @@ the no-session sentence; `gui.tips.base` names `T` (and `M`, since
   name of a friend's server had all the cells it wanted: at 80 columns none
   was left for the song, and what became of the play was written over the
   end of the name.
+- **2026-12-22 — A pick armed over the page (clauses 4 and 6).** Esc went
+  back to the Library with the pick still armed, under a banner that says
+  it cancels; the DJ's first song went from under the open period list.
+  And the footer offered the pick's "Enter picks", which the page does not
+  hear. Esc is the modal's, then the pick's, and the page's hint stands
+  with its part on Esc told as it is.

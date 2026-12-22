@@ -395,6 +395,11 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
     Drew::Page
 }
 
+/// Whether a modal of the page's is up.
+pub(super) fn modal_up(gui: &Gui) -> bool {
+    gui.device.page.as_ref().is_some_and(HostedRoom::modal_up)
+}
+
 /// The screen's keys (clauses 9 and 12). Returns true to quit.
 pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     // A write holds every key: the page's own (only `l` does anything

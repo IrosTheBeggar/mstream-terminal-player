@@ -615,12 +615,7 @@ fn listed_anew(gui: &Gui, was: &HandOver) -> Option<usize> {
 /// Library room; or a pasted code is being dialled. What the MP3 Player tab has
 /// open, a switch leaves alone.
 pub(super) fn hands_full(gui: &Gui) -> bool {
-    let page = match gui.screen {
-        Screen::Library | Screen::Device => false,
-        Screen::NowPlaying => super::now::mode_up(gui),
-        Screen::Stats => super::stats::modal_up(gui),
-        Screen::Admin => super::admin::modal_up(&gui.admin) || super::admin::holds_keys(&gui.admin),
-    };
+    let page = gui.screen != Screen::Device && gui.page_has_esc();
     // The last frame tells of a field that has the keyboard, the App of a filter
     // and of Search's box, which it keeps open behind another screen.
     let field = gui.ui.caret_at().is_some() || gui.app.filtering || gui.app.editing_query;
@@ -1781,6 +1776,8 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
         let entry = stored.and_then(|i| gui.config.servers.get(i)).cloned();
         let peer = entry.as_ref().and_then(|e| e.peer.clone());
         match key.code {
+            // An armed pick's first, by the shell (sonic-path clause 12).
+            KeyCode::Esc if gui.app.capture.is_some() => return None,
             KeyCode::Esc => gui.settings_room = None,
             KeyCode::Down => {
                 gui.servers.cursor = (gui.servers.cursor + 1).min(rows);

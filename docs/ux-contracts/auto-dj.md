@@ -109,8 +109,11 @@ from ONE server: the DJ's.
    opening song — choose a track anywhere in the library"; the DJ switches
    on when a row lands, not before; the pick is track one and the sonic
    seed; the user stays where the pick was made. Esc cancels the pick and
-   leaves the DJ off. In the desktop window the banner, clause 65's too,
-   stands on the row under the strip (library-shell.md clause 8).
+   leaves the DJ off, on every screen, once what stands on top is closed
+   *(2026-12-22; sonic-path clause 12)*: the screen stays up, for this pick
+   was asked from no room, and the next Esc leaves it. In the desktop
+   window the banner, clause 65's too, stands on the row under the strip
+   (library-shell.md clause 8).
 5. The opening seed is **one-shot**: it opens exactly one session and is
    consumed by the queue clear that starts it, so no later empty-queue
    start can replay it. A seed that cannot open (its track gone, its
@@ -909,8 +912,9 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
       Either way the sheet comes back.
     - **Esc and `[X]`** let the pick go and return the same way, once the
       pick is gone. Esc takes one layer at a time — whatever holds the
-      keys first (a filter being typed, a standing filter, a Search query
-      being edited), then the pick — while `[X]` cancels the pick
+      keys first (a window, a filter being typed, a standing filter, a
+      Search query being edited, a dialog or a field of the screen's own),
+      then the pick — while `[X]` cancels the pick
       outright, in one click.
     - Re-entering the Auto DJ room through the nav disarms a stale pick
       and opens the room without the sheet (sonic-path clause 13); the MP3
@@ -2658,3 +2662,14 @@ where this player differs, the build settled it so:
   any other kind. And one from a DJ's server that is not the one browsed no
   longer signs the user out of the one browsed, unless it was asked without
   a token (multi-server.md clause 27), so nothing else would tell of it.
+- **2026-12-22 — Esc lets the DJ's picks go on every screen, under what
+  stands on top** (clauses 4 and 65; sonic-path clause 12). Add song's
+  stayed armed on Now Playing, Stats and Admin while Esc left the screen.
+  "Let me choose" had the other fault: Esc took that pick first, from
+  under the servers' form, the server menu, Add torrent's question or the
+  Stats page's period list, which stayed up, and before a standing filter
+  and the queue panel. The other picks waited for a row merely held in the
+  Auto DJ room, Add torrent and Add from YouTube, and in Manage servers for
+  the room itself; all five go before those now. Their tips lines, whose
+  Enter picks on the Library alone, show there alone, and not over another
+  window's.
