@@ -3087,6 +3087,13 @@ impl App {
         self.keep_shelf.credit.as_mut().map(|ask| &mut ask.since)
     }
 
+    /// Whether the page's credit waits for the session's access to be renewed,
+    /// for the walk: its 8 s end that too, and hide what does not.
+    #[cfg(test)]
+    pub(super) fn album_credit_waits(&self) -> bool {
+        self.keep_shelf.credit.as_ref().is_some_and(|ask| ask.waits && self.library_stack.wants(&ask.node))
+    }
+
     /// The album page on screen's credit, as it draws beside the album's
     /// name (the user's 2026-10-27 decision): its credit, or the artists its
     /// rows credit joined ", " where they disagree; nothing while it is

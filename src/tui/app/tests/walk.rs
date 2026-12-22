@@ -158,7 +158,8 @@ struct Form {
 #[derive(Default)]
 struct Slot {
     tunnel: Option<Tunnel>,
-    dialling: bool,
+    /// The number of its dial that is out.
+    dialling: Option<u64>,
 }
 
 struct World {
@@ -176,7 +177,9 @@ struct World {
     held: VecDeque<ApiCmd>,
     reads: Vec<Asked>,
     slots: BTreeMap<String, Slot>,
-    dials: Vec<(String, String)>,
+    dials: Vec<(u64, String, String)>,
+    /// How many dials were made: each has a number, as the worker's have.
+    dialled: u64,
     out: VecDeque<Said>,
     /// Which site each loopback port was last handed to.
     ports: BTreeMap<u16, usize>,
@@ -270,6 +273,7 @@ impl World {
             reads: Vec::new(),
             slots: BTreeMap::new(),
             dials: Vec::new(),
+            dialled: 0,
             out: VecDeque::new(),
             ports: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -420,9 +424,10 @@ impl World {
                 if let Some(tunnel) = &slot.tunnel {
                     let port = tunnel.port;
                     self.say(self.tunnel_up(id, port));
-                } else if !slot.dialling {
-                    slot.dialling = true;
-                    self.dials.push((id, credential.reveal().to_string()));
+                } else if slot.dialling.is_none() {
+                    self.dialled += 1;
+                    slot.dialling = Some(self.dialled);
+                    self.dials.push((self.dialled, id, credential.reveal().to_string()));
                 }
             }
             ApiCmd::TunnelClose { id } => {
@@ -507,21 +512,23 @@ impl World {
         if self.dials.is_empty() {
             return;
         }
-        let (id, credential) = self.dials.remove(n % self.dials.len());
-        match self.handshake(&id, &credential) {
-            Ok(at) => match self.slots.get_mut(&id) {
-                Some(slot) if slot.dialling => {
-                    slot.dialling = false;
-                    let open: Vec<u16> = self.slots.values().filter_map(|s| s.tunnel.as_ref()).map(|t| t.port).collect();
-                    let free = self.ports.keys().copied().find(|port| reuse && !open.contains(port));
-                    let port = free.unwrap_or(FIRST_PORT + self.ports.len() as u16);
-                    self.ports.insert(port, at);
-                    let status = crate::quickconnect::TunnelStatus::Connected;
-                    self.slots.get_mut(&id).expect("dialled").tunnel = Some(Tunnel { port, credential, status });
-                    self.say(self.tunnel_up(id, port));
-                }
-                _ => self.say(Event::TunnelClosed { id }),
-            },
+        let (number, id, credential) = self.dials.remove(n % self.dials.len());
+        let came = self.handshake(&id, &credential);
+        // Let go meanwhile, and asked for again since or not: it says nothing
+        // of the next one's, and leaves that alone (`worker::dial_over`).
+        if self.slots.get(&id).is_none_or(|slot| slot.dialling != Some(number)) {
+            return;
+        }
+        match came {
+            Ok(at) => {
+                let open: Vec<u16> = self.slots.values().filter_map(|s| s.tunnel.as_ref()).map(|t| t.port).collect();
+                let free = self.ports.keys().copied().find(|port| reuse && !open.contains(port));
+                let port = free.unwrap_or(FIRST_PORT + self.ports.len() as u16);
+                self.ports.insert(port, at);
+                let status = crate::quickconnect::TunnelStatus::Connected;
+                self.slots.insert(id.clone(), Slot { tunnel: Some(Tunnel { port, credential, status }), dialling: None });
+                self.say(self.tunnel_up(id, port));
+            }
             Err(rejected) => {
                 self.slots.remove(&id);
                 self.say(Event::TunnelFailed { id, rejected, why: "no such luck".into() });
@@ -786,6 +793,8 @@ impl World {
         }
         self.tell(|| format!("  lands {event:?}"));
         let anew = matches!(event, Event::Connected { .. });
+        let moved = matches!(&event, Event::Retargeted { identity, .. }
+            if self.app.connected && *identity == self.app.session.server_id);
         if anew || matches!(event, Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. }) {
             self.asks = [0; 3];
         }
@@ -807,6 +816,9 @@ impl World {
             self.take(cmd);
         }
         self.stamp();
+        if moved && self.app.album_credit_waits() {
+            self.fail("an album's credit waits on", "the session has moved");
+        }
         if self.app.session.server_id != was.2 {
             self.leave();
         }
@@ -875,6 +887,9 @@ impl World {
     fn wait(&mut self, millis: u64) {
         self.now += std::time::Duration::from_millis(millis);
         let effects = self.app.tick_at(self.now);
+        if self.app.album_credit_waits() && !self.app.renewal_coming() {
+            self.fail("an album's credit waits on", "nothing is to renew the session's access");
+        }
         self.send(effects, false);
         self.frame();
     }
@@ -1253,7 +1268,6 @@ impl World {
             ("the gate", app.keep.gate.asking),
             ("the copies", app.keep.book.asking.is_some()),
             ("the marks", app.keep_marks_out()),
-            ("the credit", app.album_credit_resolving()),
             ("the connect", app.connecting),
             ("the pasted code", self.pasted),
             ("the move", app.moves_out > 0),
@@ -1278,14 +1292,15 @@ impl World {
     }
 
     /// Whether the session goes by its peer's parent though the peer's own
-    /// tunnel is up and nothing is known against the ticket. Not where its
-    /// move failed and waits for its turn: after ten of them that is five
+    /// tunnel is connected and nothing is known against the ticket. Not where
+    /// its move failed and waits for its turn: after ten of them that is five
     /// minutes, longer than the quiet is.
     fn passed_by(&self) -> bool {
         let app = &self.app;
         let Some((parent, _)) = &app.session.peer else { return false };
         let id = &app.session.server_id;
-        let up = matches!(app.tunnels.get(id), Some(TunnelState::Up { .. }));
+        let connected = crate::quickconnect::TunnelStatus::Connected;
+        let up = matches!(app.tunnels.get(id), Some(TunnelState::Up { status, .. }) if *status == connected);
         let ends = app.direct_ticket(id).and_then(|ticket| ticket.expires_at);
         let in_date = ends.is_none_or(|ends| std::time::SystemTime::now() < ends);
         app.connected && !app.session_is_direct() && !self.move_waits() && up && app.direct_ready(id, parent) && in_date
