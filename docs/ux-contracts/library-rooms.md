@@ -338,7 +338,8 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     kit's modal stands over the whole frame — x17–x82, r10–r19 (r9–r19
     with SORT) at 100×30, r7–r16 (r6–r16) at 100×24 — or, with the queue
     folded, centred in the room's 80 cells (x24–x89) with the room's width
-    cleared on its rows (the kit's band); its bottom never passes the
+    cleared on its rows (the kit's band), which quick config's windows over
+    the Admin tab do not have *(2026-12-22)*; its bottom never passes the
     room's last row. A rounded ACCENT border (`+ - |` on the legacy
     console) carries the title `Filters` (TEXT BOLD) on its top border:
     no title row, no `[X]`, nothing on the bottom border — `[ Done ]` is
@@ -909,3 +910,8 @@ the settings, nor up on your own server or on another, and is up again there.
   session went to**, once, as the Library comes back, in both faces
   (States & flows; library-shell.md's log of the same day). It stood empty
   until its nav row was pressed.
+- **2026-12-22, later — Nothing is cleared beside a window over the Admin
+  tab** (clause 32), in both faces. Quick config opens Smart filters, the
+  Seeds sheet and Play from there too, and each cleared the width of the
+  Library's room on its rows, a stripe of the admin room and its log. That
+  width is the Library room's own ground; the windows stand where they did.

@@ -864,7 +864,7 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let Some(mut open) = gui.dj.sheet.clone() else { return };
     settle(&mut open, gui);
     let h = body_rows(&open, gui, area) + 2;
-    let (rect, band) = super::super::moods::place(area, gui.room_rect(), h);
+    let (rect, band) = super::super::moods::placed(gui, area, h);
     gui.ui.clear_registries();
     gui.ui.click(area, Act::Guard);
     let own = band.unwrap_or(rect);

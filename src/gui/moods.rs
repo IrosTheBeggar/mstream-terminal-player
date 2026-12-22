@@ -446,6 +446,15 @@ pub(crate) fn place(area: Rect, room: Rect, h: u16) -> (Rect, Option<Rect>) {
     (rect, band)
 }
 
+/// [`place`] on the screen that is up. The band is the Library room's own
+/// ground: over another screen's page, where quick config opens these windows
+/// too, nothing beside the window is cleared, and the page is in sight up to
+/// its edge.
+pub(crate) fn placed(gui: &Gui, area: Rect, h: u16) -> (Rect, Option<Rect>) {
+    let (rect, band) = place(area, gui.room_rect(), h);
+    (rect, band.filter(|_| gui.screen == super::Screen::Library))
+}
+
 /// One row of choice stops, by column; a column with none is `None`.
 type StopRow = [Option<MoodStop>; 3];
 
@@ -844,7 +853,7 @@ pub(crate) fn draw_modal(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     }
     let Some(draft) = gui.moods.draft else { return };
     let locale = rust_i18n::locale();
-    let (rect, band) = place(area, gui.room_rect(), modal_rows(draft.sorts()));
+    let (rect, band) = placed(gui, area, modal_rows(draft.sorts()));
     gui.ui.clear_registries();
     gui.ui.click(area, Act::Guard);
     let own = band.unwrap_or(rect);
