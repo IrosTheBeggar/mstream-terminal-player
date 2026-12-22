@@ -56,8 +56,8 @@ use crate::api::ytdl::{LOOKUP_BOUND, YtdlCallError, YtdlListing, YtdlMetadata};
 use crate::config;
 use crate::kit::theme::{legacy_conhost, th};
 use crate::kit::{ListView, dim, width};
-use crate::tui::app::{Focus, MessageKind, Tab};
-use crate::tui::worker::{ApiCmd, Event};
+use crate::tui::app::{Focus, MessageKind};
+use crate::tui::worker::Event;
 use crate::ytdl::jobs::{
     AddedRow, Answer, Call, CallId, Clock, Job, JobEvent, JobState, Note, Origin, Redo, SlotStore, StartOutcome,
     StartRequest, Store, Tracker, Transport, WallClock, Way,
@@ -3689,7 +3689,8 @@ pub(crate) mod tests {
     use crate::api::types::TranscodeInfo;
     use crate::api::ytdl::{YtdlEntry, YtdlStarted};
     use crate::config::Config;
-    use crate::tui::app::{App, KnownServer};
+    use crate::tui::app::{App, KnownServer, Tab};
+    use crate::tui::worker::ApiCmd;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
