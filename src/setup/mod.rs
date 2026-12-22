@@ -655,6 +655,18 @@ pub(crate) struct Wizard {
     /// the next folder in it. Not once it was closed or left for a path
     /// typed, whatever is still to come ([`Wizard::stop_browsing`]).
     browsing: bool,
+    /// What the folder browser is to show next: the first listing waits here
+    /// for a name being typed, for another window and for a button that is
+    /// down ([`Wizard::open_browser`]).
+    listed: Option<Browse>,
+    /// Why this system shows no folder dialog of its own: said as the
+    /// browser that stands in for it opens.
+    no_picker: Option<String>,
+    /// The button is down in the window, where a press is a click only as it
+    /// is let go: a browser that opened meanwhile would take it from what was
+    /// pressed ([`Wizard::open_browser`]). A terminal's press acts at once,
+    /// and never sets this.
+    held: bool,
     last_poll: Instant,
     /// Scan reports in a row that said everything is idle; from
     /// [`IDLE_REPORTS`] on the poll backs off, until a commit gives the
@@ -727,6 +739,9 @@ impl Wizard {
             sent: None,
             pending_complete: None,
             browsing: false,
+            listed: None,
+            no_picker: None,
+            held: false,
             last_poll: Instant::now(),
             idle_polls: 0,
             tscroll: 0,
@@ -816,7 +831,31 @@ impl Wizard {
     /// slow disk it opened the browser again after Esc.
     fn stop_browsing(&mut self) {
         self.browsing = false;
+        self.listed = None;
+        self.no_picker = None;
         self.withdraw(|op| matches!(op, Op::OpenBrowser(_) | Op::BrowseTo(_)));
+    }
+
+    /// Shows the folder browser what was listed for it. The first listing
+    /// opens it, and waits while a name is typed or another window is up:
+    /// over the open field the rest of the word was the browser's keys, and
+    /// an `a` among them adds the folder it shows. It waits for a button that
+    /// is down as well: a press on Continue ends the name, and is its click
+    /// only as the button comes up, with the browser in its place by then.
+    /// Asked before every frame, so it opens as that is done with.
+    fn open_browser(&mut self) {
+        if self.held {
+            return;
+        }
+        if self.editing.is_some() || !matches!(self.modal, Modal::None | Modal::Browser(_)) {
+            return;
+        }
+        let Some(browse) = self.listed.take() else { return };
+        if let Some(why) = self.no_picker.take() {
+            self.note = Some((t!("note.no_picker", why = why).to_string(), false));
+        }
+        self.modal = Modal::Browser(browse);
+        self.dirty = true;
     }
 
     // ── Folder naming rules ─────────────────────────────────────────────────
@@ -1025,6 +1064,8 @@ impl Wizard {
                 if self.folders.is_empty() {
                     self.note = Some((t!("note.need_folder").to_string(), true));
                 } else {
+                    // On to the next page: no browser is waited for here.
+                    self.stop_browsing();
                     self.send_folders();
                 }
             }
@@ -1442,15 +1483,13 @@ impl Wizard {
             Done::Picked(picker::Pick::Unavailable(why)) => {
                 // The browser stands in for the dialog, unless something
                 // else was asked for while that was being tried: a Continue
-                // that waits goes, and a window that is up stays. The words
-                // say that the browser opens, so they are said with it
-                // alone. A listing the typing asked for is nothing to wait
-                // for.
-                if self.modal == Modal::None && matches!(self.queued, None | Some(Op::Complete(_))) {
-                    self.note = Some((
-                        t!("note.no_picker", why = why).to_string(),
-                        false,
-                    ));
+                // that waits goes, a path is typed instead, and a browser
+                // that is up stays where it is. The words say that the
+                // browser opens, so they are said as it does. A listing the
+                // typing asked for is nothing to wait for.
+                let instead = matches!(self.modal, Modal::PathEntry(_) | Modal::Browser(_));
+                if !instead && matches!(self.queued, None | Some(Op::Complete(_))) {
+                    self.no_picker = Some(why);
                     let start = local_home().unwrap_or_else(|| "/".to_string());
                     self.browse(Op::OpenBrowser(start));
                 }
@@ -1458,11 +1497,12 @@ impl Wizard {
             // Nobody waits for it now; a refusal is no news then either.
             Done::Browsed(_) if !self.browsing => {}
             Done::Browsed(Ok(listing)) => {
-                self.modal = Modal::Browser(Browse {
+                self.listed = Some(Browse {
                     path: listing.path,
                     dirs: listing.directories.into_iter().map(|d| d.name).collect(),
                     sel: 0,
                 });
+                self.open_browser();
             }
             Done::Browsed(Err(e)) => {
                 self.note = Some((t!("note.browse_failed", err = e).to_string(), true));
@@ -2332,6 +2372,7 @@ where
         wizard.dirty = true;
     }
     wizard.flight.track(wizard.sent.is_some());
+    wizard.open_browser();
 
     let mut hand = None;
     if !wizard.gate || wizard.dirty || wizard.ui.stale() || wizard.drawn.elapsed() >= REDRAW_ANYWAY {
@@ -4257,13 +4298,112 @@ pub(crate) mod tests {
             }
         }
 
-        let (mut wizard, tx, _rx) = asking();
-        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
-        wizard.browse(Op::OpenBrowser("/home/anna".to_string()));
-        wizard.dispatch_queued(&tx);
-        esc(&mut wizard);
-        wizard.apply(Done::Browsed(Ok(listing("/home/anna"))));
-        assert_eq!(wizard.modal, Modal::None, "called off before it was up");
+        // Called off before it was up: no words about it stay behind.
+        for (how, close) in [("Esc", &esc as Close), ("a path typed", &typed)] {
+            let (mut wizard, tx, _rx) = asking();
+            wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
+            wizard.act(Act::BrowseNative);
+            wizard.dispatch_queued(&tx);
+            wizard.apply(Done::Picked(picker::Pick::Unavailable("no session bus".into())));
+            wizard.dispatch_queued(&tx);
+            assert!(matches!(wizard.sent, Some(Op::OpenBrowser(_))));
+            close(&mut wizard);
+            wizard.apply(Done::Browsed(Ok(listing("/home/anna"))));
+            wizard.open_browser();
+            assert!(!matches!(wizard.modal, Modal::Browser(_)), "{how}");
+            assert_eq!(wizard.note, None, "{how}: said of a browser that does not open");
+        }
+    }
+
+    /// The browser that stands in for a folder dialog comes when it can, and
+    /// never over what is being done: a name being typed keeps its keys (an
+    /// `a` among them was the browser's own, and added the folder it showed),
+    /// and the language list stays. It opens as they are done with, and says
+    /// why it is there. A Continue pressed meanwhile goes on to the next page
+    /// without it.
+    #[test]
+    fn the_folder_browser_waits_for_a_name_being_typed_and_for_another_window() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let press = |w: &mut Wizard, code: KeyCode| {
+            assert!(handle_key(w, KeyEvent::new(code, KeyModifiers::NONE)).is_none());
+        };
+        // One frame, with an answer of the worker's come before it.
+        let frame = |w: &mut Wizard, wires: &Wires, done: Option<Done>| {
+            if let Some(done) = done {
+                wires.done.send(done).expect("the frame half listens");
+            }
+            let _ = frame_once(w, wires, &mut Vec::new());
+        };
+        let none = || Some(Done::Picked(picker::Pick::Unavailable("no session bus".into())));
+        let listing = || {
+            let dirs = vec![crate::api::types::DirEntry { name: "Music".to_string() }];
+            let listing = crate::api::types::DirListing { path: "/home/anna".to_string(), directories: dirs, files: Vec::new() };
+            Some(Done::Browsed(Ok(listing)))
+        };
+        let why = Some((t!("note.no_picker", why = "no session bus").to_string(), false));
+        let up = |w: &Wizard| matches!(&w.modal, Modal::Browser(b) if b.path == "/home/anna");
+        // `early`: what is done here comes before the word that there is no
+        // dialog, else after it, the first listing still out.
+        for early in [true, false] {
+            let picked = |busy: Act| {
+                let wires = wires();
+                let mut wizard = Wizard::new(Client::new("http://127.0.0.1:9").expect("client"));
+                wizard.queue(Op::Ping, "");
+                wizard.dispatch_queued(&wires.to_worker);
+                frame(&mut wizard, &wires, Some(Done::Ping(Ok(Ok(Vec::new())))));
+                wizard.add_folder("/srv/new".to_string());
+                wizard.act(Act::BrowseNative);
+                frame(&mut wizard, &wires, None);
+                assert_eq!(wizard.sent, Some(Op::PickNative));
+                if early {
+                    wizard.act(busy.clone());
+                }
+                frame(&mut wizard, &wires, none());
+                if !early {
+                    assert!(matches!(wizard.sent, Some(Op::OpenBrowser(_))));
+                    wizard.act(busy);
+                }
+                (wizard, wires)
+            };
+
+            for (end, name) in [(KeyCode::Enter, "mediaaa"), (KeyCode::Esc, "media")] {
+                let (mut wizard, wires) = picked(Act::RenameFolder(0));
+                press(&mut wizard, KeyCode::Char('a'));
+                frame(&mut wizard, &wires, listing());
+                press(&mut wizard, KeyCode::Char('a'));
+                frame(&mut wizard, &wires, None);
+                assert!(wizard.editing.is_some() && wizard.modal == Modal::None, "early: {early}: typed on");
+                assert_eq!((wizard.folders.len(), wizard.note.clone()), (1, None), "early: {early}");
+                press(&mut wizard, end);
+                assert_eq!(wizard.folders[0].name, name, "early: {early}: every letter was the name's");
+                frame(&mut wizard, &wires, None);
+                assert!(up(&wizard) && wizard.note == why, "early: {early}: then it opens");
+            }
+
+            let (mut wizard, wires) = picked(Act::OpenLanguage);
+            frame(&mut wizard, &wires, listing());
+            assert!(wizard.modal == Modal::Language(0) && wizard.note.is_none(), "early: {early}: the list stays");
+            press(&mut wizard, KeyCode::Esc);
+            frame(&mut wizard, &wires, None);
+            assert!(up(&wizard) && wizard.note == why, "early: {early}: then it opens");
+
+            // Continue asks for no browser: neither one still to be listed
+            // nor one that waits behind the name opens on the way on.
+            for named in [false, true] {
+                let (mut wizard, wires) = picked(if named { Act::RenameFolder(0) } else { Act::ContinueFolders });
+                if named || !early {
+                    frame(&mut wizard, &wires, listing());
+                }
+                if named {
+                    wizard.act(Act::ContinueFolders);
+                }
+                let said = format!("early: {early}, a name being typed: {named}");
+                assert_eq!(sent(&mut wizard, &wires.to_worker, &wires.jobs), [[pair("media", "/srv/new")]], "{said}");
+                let committed = Done::FoldersCommitted { committed: vec![pair("media", "/srv/new")], error: None };
+                frame(&mut wizard, &wires, Some(committed));
+                assert_eq!((wizard.screen, &wizard.modal), (Screen::Extras, &Modal::None), "{said}");
+            }
+        }
     }
 
     /// No folder dialog on this system, said late: the wizard's own browser
@@ -4287,7 +4427,7 @@ pub(crate) mod tests {
         let (mut wizard, _tx, _rx) = picking();
         wizard.apply(none());
         assert!(matches!(wizard.queued, Some(Op::OpenBrowser(_))) && wizard.browsing);
-        assert_eq!(wizard.note, Some((t!("note.no_picker", why = "no session bus").to_string(), false)));
+        assert_eq!(wizard.note, None, "said as the browser opens");
 
         let (mut wizard, tx, rx) = picking();
         wizard.act(Act::ContinueFolders);
@@ -4300,6 +4440,12 @@ pub(crate) mod tests {
         wizard.act(Act::TypePath);
         wizard.apply(none());
         assert!(matches!(wizard.modal, Modal::PathEntry(_)) && wizard.queued.is_none() && wizard.note.is_none());
+
+        let (mut wizard, _tx, _rx) = picking();
+        let up = Modal::Browser(Browse { path: "/srv/music".to_string(), dirs: Vec::new(), sel: 0 });
+        wizard.modal = up.clone();
+        wizard.apply(none());
+        assert!(wizard.modal == up && wizard.queued.is_none(), "one that is up stays where it is");
     }
 
     /// The add card pressed twice opens one folder dialog: the second press

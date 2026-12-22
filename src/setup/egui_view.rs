@@ -23,7 +23,8 @@
 //! (where the table stands, the window over a field's line, the wordmark's
 //! texture) it keeps in egui's memory under its own ids, and the one thing
 //! egui cannot know, when a key was last pressed, in [`View`], which the
-//! host holds; the wizard holds nothing for it.
+//! host holds; the wizard is told one thing by it, that the button is down,
+//! which the folder browser waits for ([`Wizard::open_browser`]).
 //!
 //! Built only with the window: the terminal build has no panel to draw in.
 
@@ -151,6 +152,8 @@ struct Drawn {
 /// dropped and its field has the keys no more. The acts asked for are
 /// applied; what the host needs is handed back.
 pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, view: &View, composition: &str, key_hints: bool) -> Shown {
+    // On a page under the floor too: the folder browser waits for it.
+    wizard.held = ui.input(|i| i.pointer.primary_down());
     let pal = studio::begin(ui);
     faces(ui.ctx());
     studio::dwell(ui.ctx());
