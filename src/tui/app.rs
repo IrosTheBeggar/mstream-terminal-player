@@ -524,6 +524,16 @@ pub struct Trail {
     pub chosen: usize,
 }
 
+/// A folder asked for that did not come, and the one Files is in again since
+/// (see [`App::undo_browse`]).
+#[derive(Debug)]
+struct Undone {
+    asked: String,
+    at: String,
+    /// The rows that were put back have been used.
+    used: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Pane {
     pub entries: Vec<Entry>,
@@ -564,6 +574,11 @@ impl Pane {
         // Every reply lands here, so this is the one place that has to
         // remember to stop the spinner.
         self.loading = false;
+    }
+
+    /// Whether it has a row at all, shown or not by the filter.
+    fn has_rows(&self) -> bool {
+        !self.all().is_empty()
     }
 
     /// The listing, taken off the pane as a column keeps it: whole, not the
@@ -2448,10 +2463,11 @@ pub struct App {
     /// listing that answers; consumed by the error that doesn't. Back arms it
     /// where no column is behind it, and keeps the rows it leaves here.
     browse_undo: Option<(String, Option<Trail>)>,
-    /// The folder last walked back from, and the one that led to. An error
-    /// names no ask, so it may have been another's: the folder comes then,
-    /// and is taken unless an action used the rows that were put back.
-    browse_undone: Option<(String, String)>,
+    /// The folder last walked back from. An error names no ask, so it may
+    /// have been another's: the folder comes then, and is taken unless an
+    /// action used the rows that were put back. Where it was Back that asked,
+    /// the next one goes on from there ([`App::back_from`]).
+    browse_undone: Option<Undone>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
     /// position heard is stale while a seek is in flight: status refreshes a
@@ -3078,10 +3094,20 @@ impl App {
     }
 
     /// Whether anything is further out than the folder Files is in. With none
-    /// named, the server's first one is still to come; where it did not, the
-    /// top is.
+    /// named, Files is at the list of the libraries, or the server's first
+    /// folder is still to come; where neither came, the top is further out.
     fn files_further_out(&self) -> bool {
-        !self.at_browser_root() && (!self.path.is_empty() || self.connected && !self.files.loading)
+        let named = !self.path.trim_matches('/').is_empty();
+        let none_came = || self.connected && !self.files.loading && !self.files.has_rows();
+        !self.at_browser_root() && (named || none_came())
+    }
+
+    /// The folder that Back leads out of: the one Files is in, or the one
+    /// further out that Back last asked for from there in vain. That can be
+    /// gone for good: asked for again at every press, it led nowhere.
+    fn back_from(&self) -> &str {
+        let last = self.browse_undone.as_ref().filter(|last| last.at == self.path && !last.asked.starts_with(&last.at));
+        last.map_or(&self.path, |last| &last.asked).trim_matches('/')
     }
 
     /// Whether Files' back has somewhere to go: a folder below the browse
@@ -3234,7 +3260,9 @@ impl App {
     /// A key or a press came: a folder that comes late does not take the
     /// place of the rows on screen.
     pub(crate) fn rows_in_use(&mut self) {
-        self.browse_undone = None;
+        if let Some(last) = &mut self.browse_undone {
+            last.used = true;
+        }
     }
 
     /// What every action's and every event's batch is followed by: the
@@ -4018,8 +4046,11 @@ impl App {
                 if !self.files_further_out() {
                     return None;
                 }
-                let parent = match self.path.rsplit_once('/') {
+                let parent = match self.back_from().rsplit_once('/') {
                     Some((head, _)) => head.to_string(),
+                    // The column behind a library is the list of them, and no
+                    // folder of the one that a new sign-in may have left.
+                    None if !self.files.trail.is_empty() => String::new(),
                     None => self.browser_root().to_string(),
                 };
                 // The server's first folder may still be on its way: taken
@@ -6633,7 +6664,7 @@ impl App {
     fn undo_browse(&mut self) {
         let Some((path, held)) = self.browse_undo.take() else { return };
         let asked = std::mem::replace(&mut self.path, path.clone());
-        self.browse_undone = Some((asked, path));
+        self.browse_undone = Some(Undone { asked, at: path, used: false });
         if let Some(step) = held.or_else(|| self.files.trail.pop()) {
             self.files.filter.clear();
             self.files.unfiltered = None;
@@ -6899,10 +6930,10 @@ impl App {
             Event::Listing(listing) => {
                 let path = listing.path.trim_matches('/');
                 // One walked back from by an error that was not its own.
-                let late = self.browse_undone.take_if(|(asked, at)| asked == path && *at == self.path);
-                if let Some((_, at)) = late {
+                let late = self.browse_undone.take_if(|last| !last.used && last.asked == path && last.at == self.path);
+                if let Some(last) = late {
                     // Further in, the folder it was opened from is a column.
-                    if path.starts_with(&at) {
+                    if path.starts_with(&last.at) {
                         let left = self.files.lift();
                         self.files.trail.extend(left);
                     }
@@ -6919,6 +6950,11 @@ impl App {
                 self.browse_undo = None;
                 self.browse_undone = None;
                 self.path = path.to_string();
+                // Nothing is further out than the top: the list of a server's
+                // one library is no column of it.
+                if self.at_browser_root() {
+                    self.files.trail.clear();
+                }
                 let root = self.browser_root().to_string();
                 self.files.set(entries_from_listing(&listing, &root));
                 Vec::new()
