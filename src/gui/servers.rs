@@ -234,9 +234,10 @@ pub(crate) struct ServersUi {
     /// The identity that code parsed to — what the dial is filed under,
     /// and what `TunnelUp` is matched against.
     pub pending_dial: Option<String>,
-    /// A sign-in form was put away with an ask without a password still out:
-    /// that it is refused opens no other.
-    called_off: bool,
+    /// Whose sign-in form was put away last: none opens by itself for that
+    /// server again. More than one ask can be out as one is, and its tunnel
+    /// is dialled again for as long as it is the session's.
+    called_off: Option<String>,
     /// How many Adds and Edits were sent.
     asks: u64,
     versions: HashMap<String, Probe>,
@@ -259,7 +260,7 @@ impl ServersUi {
             switching: None,
             pending_code: None,
             pending_dial: None,
-            called_off: false,
+            called_off: None,
             asks: 0,
             versions: HashMap::new(),
             tx,
@@ -428,9 +429,9 @@ fn form_back(gui: &mut Gui) {
 /// The form put away, and a dial of its own called off. The line goes on
 /// asking for no sign-in, over all that is said next.
 fn close_form(gui: &mut Gui) {
-    let form = gui.servers.form.take();
-    if let Some(form) = form.filter(|f| f.session_login) {
-        gui.servers.called_off = form.sent_public;
+    if gui.servers.form.take().is_some_and(|f| f.session_login) {
+        let of_the_dial = gui.servers.pending_dial.clone();
+        gui.servers.called_off = Some(of_the_dial.unwrap_or_else(|| gui.app.keep_session_owner()));
         gui.note = None;
     }
     drop_dial(gui);
@@ -702,7 +703,7 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
 /// whatever was called off before.
 fn wait_for(gui: &mut Gui, id: String) {
     gui.servers.switching = Some(id);
-    gui.servers.called_off = false;
+    gui.servers.called_off = None;
 }
 
 /// The outgoing session's place is worth keeping before it is replaced.
@@ -764,7 +765,8 @@ fn ask_as_saved(gui: &mut Gui, url: &str) {
 /// own note and marker, so the answer lands the way a switch's does.
 fn retry(gui: &mut Gui) {
     let effects = gui.app.reconnect();
-    if effects.is_empty() {
+    // Its tunnel can be on its way already, by itself: that is waited for.
+    if effects.is_empty() && !gui.app.connecting {
         return;
     }
     wait_for(gui, gui.app.session.server_id.clone());
@@ -1176,7 +1178,7 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             if !of_the_dial && gui.app.overtaken(id) {
                 return;
             }
-            gui.servers.called_off = false;
+            gui.servers.called_off = None;
             // The switch landed, the dial, or the sign-in: its note has
             // nothing more to say.
             if gui.servers.switching.take().is_some() || of_the_dial || signed_in {
@@ -1260,12 +1262,19 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // starts; or the pasted code's; or the one the form on screen was
         // sent to without a password.
         Event::NeedsLogin { server, id, token } => {
+            // The form that signs in there is up already. Only what it sent
+            // without a password is answered so: one with a password opens the
+            // server or ends in an error. This is the answer to an ask from
+            // before, and took what was being typed, or that password's end.
+            let of_the_form = signs_in_at(gui, server);
+            if of_the_form && !gui.servers.form.as_ref().is_some_and(|f| f.submitting && f.sent_public) {
+                return;
+            }
             let of_the_dial = gui.servers.pending_dial.as_ref() == Some(id);
-            let of_the_form = signs_in_at(gui, server) && gui.servers.form.as_ref().is_some_and(|f| f.submitting);
             // For a peer its parent asks: that has the account and the trust.
             let asks = if of_the_dial { id.clone() } else { gui.app.keep_session_owner() };
             if !of_the_dial && !of_the_form {
-                let called_off = std::mem::take(&mut gui.servers.called_off) && gui.servers.switching.is_none();
+                let called_off = gui.servers.called_off.as_ref().is_some_and(|away| config::same_server(away, &asks));
                 if called_off || !gui.app.wants_sign_in(id, token) {
                     return;
                 }
@@ -1322,6 +1331,12 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // Whose this is it does not say.
         Event::Error(message) => {
             switch_failed(gui);
+            // Set free by one before it, the form does not take this one: it is
+            // said on the line, which asked for the sign-in over it. It can be
+            // what became of the password.
+            if gui.servers.form.as_ref().is_some_and(|f| f.session_login && !f.submitting) {
+                gui.note = None;
+            }
             form_failed(gui, message);
         }
         _ => {}
@@ -4064,7 +4079,8 @@ mod tests {
 
     /// A tunnel that will not come up ends the wait of the switch that is for
     /// it. Any other's did too, and where the server picked asked for a
-    /// sign-in after that, no form opened.
+    /// sign-in after that, no form opened. It is dialled again by itself, and
+    /// Try again pressed meanwhile waited for nothing, and said nothing.
     #[test]
     fn only_its_own_tunnel_ends_a_switchs_wait() {
         let _en = english();
@@ -4082,6 +4098,12 @@ mod tests {
             deliver(&mut gui, Event::TunnelFailed { id, rejected: false, why: "no answer".into() });
             assert_eq!((gui.servers.switching.is_some(), gui.app.connecting), (waits, waits));
         }
+        gui.app.tunnels.insert(barn.clone(), crate::tui::app::TunnelState::Dialling);
+        assert!(gui.note.is_none());
+        gui.pending.clear();
+        gui.act(Act::SrvRetry);
+        assert_eq!((gui.servers.switching.as_ref(), gui.app.connecting, gui.note.is_some()), (Some(&barn), true, true));
+        assert!(gui.pending.is_empty(), "the dial that is out is the one waited for: {:?}", gui.pending);
     }
 
     /// The server the player starts on, its token run out: it was said to be
@@ -4358,6 +4380,86 @@ mod tests {
             }
             deliver(&mut gui, asks());
             assert!(signs_in_at(&gui, ATTIC), "let in: {let_in}");
+        }
+    }
+
+    /// More than one ask can be out at a server, picked twice or tried again,
+    /// and each is refused. The next refusal brought the form just put away up
+    /// again, or a new one in the place of the one being filled in, or whose
+    /// password was on its way. Put away, it comes back by Try again or by a
+    /// pick, and no other server's is put away with it.
+    #[test]
+    fn a_second_refusal_brings_no_form_and_takes_none() {
+        let _en = english();
+        let asks = || Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None };
+        let asked = || {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            deliver(&mut gui, asks());
+            gui
+        };
+        let send = |gui: &mut Gui, password: &str| {
+            gui.servers.form.as_mut().unwrap().password = password.into();
+            if password.is_empty() {
+                gui.act(Act::FormToggle(4));
+            }
+            gui.act(Act::FormSubmit);
+            assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting));
+        };
+        let mut gui = asked();
+        send(&mut gui, "wrong");
+        deliver(&mut gui, asks());
+        assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting), "the password is still on its way");
+        deliver(&mut gui, Event::Error("login failed".into()));
+        assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("login failed"));
+
+        for sent in [None, Some("wrong"), Some("")] {
+            let mut gui = asked();
+            if let Some(password) = sent {
+                send(&mut gui, password);
+            }
+            gui.act(Act::FormCancel);
+            for _ in 0..2 {
+                deliver(&mut gui, asks());
+                assert!(gui.servers.form.is_none(), "{sent:?}");
+            }
+            gui.act(Act::SrvRetry);
+            deliver(&mut gui, asks());
+            assert!(signs_in_at(&gui, ATTIC), "{sent:?}");
+        }
+
+        // A pasted code's, sent twice, and put away.
+        let mut gui = two_server_gui();
+        gui.app.connected = false;
+        let dial = crate::quickconnect::testing::sample_id();
+        gui.servers.pending_dial = Some(dial.clone());
+        let codes = || Event::NeedsLogin { server: BRIDGE.into(), id: dial.clone(), token: None };
+        deliver(&mut gui, codes());
+        gui.servers.form.as_mut().unwrap().username = "ann".into();
+        deliver(&mut gui, codes());
+        assert_eq!(gui.servers.form.as_ref().map(|f| f.username.as_str()), Some("ann"));
+        send(&mut gui, "");
+        gui.act(Act::FormCancel);
+        deliver(&mut gui, asks());
+        assert!(signs_in_at(&gui, ATTIC));
+    }
+
+    /// Another request's failure lets the form be sent again. What became of
+    /// the password comes after that, and was said nowhere: the line went on
+    /// asking for the sign-in.
+    #[test]
+    fn a_wrong_password_is_said_whatever_failed_before_it() {
+        let _en = english();
+        let mut gui = two_server_gui();
+        gui.app.connected = false;
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+        gui.servers.form.as_mut().unwrap().password = "wrong".into();
+        gui.act(Act::FormSubmit);
+        let said = |gui: &Gui| gui.note().map(|(text, _)| text);
+        for (error, line) in [("no such folder", "this server needs a sign-in"), ("login failed", "login failed")] {
+            deliver(&mut gui, Event::Error(error.into()));
+            assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("no such folder"));
+            assert_eq!(said(&gui).as_deref(), Some(line));
         }
     }
 
