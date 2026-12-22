@@ -151,8 +151,8 @@ fn the_strip_is_live_where_the_cells_registry_leaves_it() {
 }
 
 /// The server menu and quick config hold the whole grid while up, but
-/// what the cells stack over them: the quit's gate's buttons over the open
-/// menu take their own presses. A sheet the bar card's right press opens
+/// what the cells stack over them: the quit's gate's box over the open
+/// menu takes its own presses. A sheet the bar card's right press opens
 /// over the menu closes the menu as it opens (D-S3-37), so the popup's
 /// claim goes with it and the sheet's backdrop takes every press; the menu
 /// does not come back as the sheet closes.
@@ -170,7 +170,7 @@ fn a_popup_holds_the_grid_less_what_the_cells_stack_over_it() {
     gui.device.quit_gate = true;
     draw(&mut gui);
     let over: Vec<Rect> = gui.ui.clicks_since(gui.chrome.menu.expect("the menu's slot")).iter().map(|(rect, _)| *rect).collect();
-    assert!(!over.is_empty(), "the gate's buttons, stacked over the menu");
+    assert!(!over.is_empty(), "the gate's box, stacked over the menu");
     let held = live(&gui, grid());
     assert!(claims(&held).popup, "the menu holds the grid still");
     for at in grid().positions() {
@@ -1755,9 +1755,9 @@ fn what_the_hand_did_in_the_mini_player_moves_nothing_when_the_frame_comes_back(
 /// playlist's gate or a Sonic dialog, and their own nav lights under those:
 /// the queue would offer a remove under a modal that has every press. A
 /// song's sheet egui draws holds the pointer as a popup does, its catcher
-/// showing the hand. The quit's gate is no such modal: it lays no catcher, so
-/// under it a press works the frame, which lights to say so, as with nothing
-/// up.
+/// showing the hand. The quit's gate is no such modal: it holds no more than
+/// its own box, so beside it a press works the frame, which lights to say so,
+/// as with nothing up.
 #[test]
 fn nothing_of_the_frame_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     let _en = crate::setup::tests::in_locale("en");
@@ -1792,8 +1792,8 @@ fn nothing_of_the_frame_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup()
     let away = egui::pos2(300.0, 470.0);
 
     // With nothing up each of them answers, and so it does under the quit's
-    // gate, as its cells do: a press on the remove there removes, so the
-    // remove is drawn.
+    // gate, whose box covers none of them, as its cells do: a press on the
+    // remove there removes, so the remove is drawn.
     for gate in [false, true] {
         let (stage, mut gui) = (Stage::new(), frame_gui(12));
         gui.device.quit_gate = gate;
@@ -3608,11 +3608,23 @@ fn searchs_keys_and_presses_do_in_egui_what_they_do_in_cells() {
 /// That after `step` the two players of the walk stand alike, Search in egui
 /// in the one and in cells in the other: the model, what was asked of the
 /// server, and while Search is up with no window over it, what can be pressed,
-/// in which order it reads, and what the room says.
+/// in which order it reads, and what the room says; under the quit's gate,
+/// what can be pressed off the rows, which its box lies over.
 fn they_stand_alike(step: &str, egui: &mut Player, cells: &mut Player) {
     assert_eq!(search_model(&egui.gui), search_model(&cells.gui), "{step}: the model, in egui, then in cells");
     assert_eq!(format!("{:?}", egui.gui.pending), format!("{:?}", cells.gui.pending), "{step}: what was asked, in egui, then in cells");
     if egui.gui.active != SEARCH_NAV || egui.gui.modal_but_the_gate() {
+        return;
+    }
+    let read = |player: &Player| {
+        let mut off_the_rows: Vec<_> = player.rooms().into_iter().filter(|(_, act)| entry_of(act).is_none()).collect();
+        off_the_rows.sort_by(|(a, _), (b, _)| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).expect("a place"));
+        off_the_rows.into_iter().map(|(_, act)| act).collect::<Vec<_>>()
+    };
+    assert_eq!(read(egui), read(cells), "{step}: in one order");
+    // The quit's gate's box lies over the rows and the words: there egui
+    // lists no row, and the cells' stay registered under the box.
+    if egui.gui.modal_open() {
         return;
     }
     let acts = |player: &Player| player.rooms().into_iter().map(|(_, act)| act).collect::<Vec<_>>();
@@ -3623,15 +3635,8 @@ fn they_stand_alike(step: &str, egui: &mut Player, cells: &mut Player) {
     assert_eq!(rows_in(&shown).len(), rows, "{step}: every row the room has the space for: {shown:?}");
     assert!(rows_in(&oracle).len().abs_diff(rows) <= 1 && both.is_empty() == (rows == 0), "{step}: rows both show: {shown:?}\n{oracle:?}");
     assert_eq!(by_name(&shown, &both), by_name(&oracle, &both), "{step}: what can be pressed, in egui, then in cells");
-    let read = |player: &Player| {
-        let mut off_the_rows: Vec<_> = player.rooms().into_iter().filter(|(_, act)| entry_of(act).is_none()).collect();
-        off_the_rows.sort_by(|(a, _), (b, _)| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).expect("a place"));
-        off_the_rows.into_iter().map(|(_, act)| act).collect::<Vec<_>>()
-    };
-    assert_eq!(read(egui), read(cells), "{step}: in one order");
-    // With no session egui's room has its name over what both say, and the
-    // quit's gate lies over the words.
-    if egui.gui.app.connected && !egui.gui.modal_open() {
+    // With no session egui's room has its name over what both say.
+    if egui.gui.app.connected {
         let (mut says, mut oracle) = (egui.says(), cells.says());
         let room = says.under.is_some() && oracle.under.is_some();
         for said in [&mut says, &mut oracle] {
@@ -4160,7 +4165,7 @@ fn walk_a_peers_files(w: u16, h: u16) {
     walk.does("c is inert", Do::Key(Char('c')), |g| !in_window(g));
     walk.comes("the gate opens", &gate(true), |_| true);
 
-    // Under the quit's gate the rows work and the spot does not.
+    // Beside the quit's gate's box the rows work and the spot does not.
     walk.comes("the quit's gate", &|g| g.device.quit_gate = true, |g| g.modal_open());
     assert!(walk.players.iter().all(|player| !player.rooms().iter().any(|(_, act)| *act == Act::KeepWord)), "the spot dead under it");
     walk.does("a row under it", open(2), |g| g.app.path == "peerlib/Boukmanflow/Harbour Lights");
@@ -4637,11 +4642,12 @@ fn the_files_keys_drive_the_model_the_face_draws() {
 /// takes a press or a right press. That holds under the servers' add form
 /// too (D-S2-6), as it now does for the cells' Files (D-S3-39). A song's
 /// sheet egui draws holds the pointer as a popup does, its catcher showing
-/// the hand. The quit's gate lays no catcher: under it a press works the
-/// room, which lights to say so, as with nothing up; a right press on a song
-/// is heard there and opens no sheet, as no right press does in cells while
-/// a modal is up. Guards D17 broken by the room: a press through a modal on
-/// a row or a verb it hid.
+/// the hand. The quit's gate holds no more than its own box: beside it a
+/// press works the room, which lights to say so, as with nothing up, and
+/// under it nothing does; a right press on a song beside it is heard and
+/// opens no sheet, as no right press does in cells while a modal is up.
+/// Guards D17 broken by the room: a press through a modal on a row or a verb
+/// it hid.
 #[test]
 fn nothing_of_the_room_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
     let _en = crate::setup::tests::in_locale("en");
@@ -4703,11 +4709,12 @@ fn see(stage: &Stage, gui: &mut Gui, at: egui::Pos2) -> (Vec<egui::Shape>, bool)
     on_the_frame(stage, gui, &full)
 }
 
-/// With nothing up, and under the quit's gate, which lays no catcher, each
-/// of `points` on the room `up` draws lights, shows the hand and answers a
-/// press, the room's thumb by taking hold of it. A right press on `song`, a
-/// point with the sheet it asks for, is heard in both and opens it only with
-/// nothing up.
+/// With nothing up, and beside the quit's gate, each of `points` on the room
+/// `up` draws lights, shows the hand and answers a press, the room's thumb by
+/// taking hold of it. Under the gate's box, which takes its own presses, none
+/// of that is so: the room is drawn as at rest there. A right press on
+/// `song`, a point with the sheet it asks for, is heard in both but under the
+/// box, and opens it only with nothing up.
 fn the_room_answers(room: &str, up: &dyn Fn() -> Gui, points: &[egui::Pos2], song: Option<(egui::Pos2, Act)>) {
     let (left, right) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
     for gate in [false, true] {
@@ -4716,16 +4723,23 @@ fn the_room_answers(room: &str, up: &dyn Fn() -> Gui, points: &[egui::Pos2], son
         gui.device.quit_gate = gate;
         let rest = see(&stage, &mut gui, OFF_THE_ROOM);
         let thumb = on_room_thumb(&gui);
+        let boxed = |gui: &Gui, at: egui::Pos2| gate && matches!(gui.ui.hit(stage.cells.under(at)), Some(Act::Guard | Act::QuitSync(_)));
         for at in points.iter().copied() {
             let seen = see(&stage, &mut gui, at);
-            assert!(seen.1 && seen.0 != rest.0, "{what}: {at:?} lights");
             let out = stage.pass(&gui, vec![button(at, left, true), button(at, left, false)]);
             let works = out.presses.iter().any(|(_, act)| act.as_ref().is_some_and(the_rooms));
+            if boxed(&gui, at) {
+                assert!(!seen.1 && seen.0 == rest.0, "{what}: under its box {at:?} is at rest");
+                assert!(!works, "{what}: a press on its box at {at:?}: {:?}", out.presses);
+                continue;
+            }
+            assert!(seen.1 && seen.0 != rest.0, "{what}: {at:?} lights");
             assert!(works || at == thumb, "{what}: a press at {at:?}, or the thumb taken: {:?}", out.presses);
         }
         let Some((at, sheet)) = song.clone() else { continue };
+        let heard = if boxed(&gui, at) { Vec::new() } else { vec![(at, Some(sheet))] };
         let (_, contexts, _) = stage.press(&mut gui, at, right);
-        assert_eq!(contexts, [(at, Some(sheet))], "{what}: a right press on the song");
+        assert_eq!(contexts, heard, "{what}: a right press on the song");
         assert_eq!(gui.actions.sheet.is_some(), !gate, "{what}: its sheet, only with nothing up");
     }
 }
@@ -4759,8 +4773,8 @@ fn the_room_is_dead(room: &str, up: &dyn Fn() -> Gui, over: Over, points: &[egui
 /// clear and a letter; Genres' switch; a genre's way back, a song and its
 /// verb; the filter, a row and the thumb. So it is under the playing song's
 /// sheet, and under the Filters themselves, a cells modal that the egui
-/// opener opened. Under the quit's gate each lights and answers, as with
-/// nothing up. Guards a mood let go, or a genre's kind changed, through a
+/// opener opened. Beside the quit's gate's box each lights and answers, as
+/// with nothing up. Guards a mood let go, or a genre's kind changed, through a
 /// window over them.
 #[test]
 fn nothing_of_a_list_room_lights_shows_the_hand_or_acts_under_a_modal_or_a_popup() {
@@ -5526,8 +5540,8 @@ fn a_peers_spot_stands_at_rest_and_dead_under_every_dialog() {
 
 /// A peer's folder, its rows wearing marks, answers as one's own does: the
 /// way back, the filter, a marked song's name, its verb and a marked folder's
-/// row each light, show the hand and act, with nothing up and under the
-/// quit's gate, under which Keep a copy's spot alone is dead; and none does
+/// row each light, show the hand and act, with nothing up and beside the
+/// quit's gate's box, where Keep a copy's spot alone is dead; and none does
 /// under a modal or a popup. A right press on the song opens its sheet with
 /// nothing up. Guards rows that die with the spot, and a room that answers
 /// through a dialog on a peer alone.
@@ -6902,7 +6916,7 @@ fn a_press_under_the_scrim_is_the_cells_modals_as_ruling_3_says() {
 
 /// While egui draws the modal layer, a song's sheet or the empty queue's
 /// Recently played list, it holds the whole grid less what the cells stacked
-/// over its slot, the quit's gate's buttons, and nothing else of the
+/// over its slot, the quit's gate's box, and nothing else of the
 /// chrome's is live: not the strip's row 0, not the server menu put up under
 /// the sheet, not the Library's frame. The router hears it as a popup, so
 /// the page is told the pointer went; the bar lights nothing, the strip does
@@ -6959,7 +6973,7 @@ fn the_modal_layer_holds_the_grid_less_what_stacks_over_it() {
     draw(&mut gui);
     let sheet = gui.chrome.sheet.expect("the sheet's slot");
     let over: Vec<Rect> = gui.ui.clicks_since(sheet).iter().map(|(rect, _)| *rect).collect();
-    assert!(!over.is_empty(), "the gate's buttons, stacked over the sheet");
+    assert!(!over.is_empty(), "the gate's box, stacked over the sheet");
     let held = only_the_layer(&gui, "the quit's gate over the sheet");
     for at in grid().positions() {
         let theirs = over.iter().any(|rect| rect.contains(at));

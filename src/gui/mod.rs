@@ -4169,8 +4169,8 @@ impl Gui {
         self.modal_open() || self.servers.drop_open
     }
 
-    /// Whether any modal but the quit's gate is up. The gate lays no guard:
-    /// what is under it still takes its presses.
+    /// Whether any modal but the quit's gate is up. The gate's guard is its
+    /// own box's: what stands beside the box still takes its presses.
     fn modal_but_the_gate(&self) -> bool {
         actions::modal_open(self)
             || dj::modal_open(self)
@@ -4187,7 +4187,7 @@ impl Gui {
     /// Whether a modal is up that dims the whole window beneath it, strip
     /// and bar included (the Library's ruling 2; D-S3-3): every modal of the
     /// GUI's drawn this frame, on whichever screen it stands, but the quit's
-    /// gate, which lays no catcher, and the lists that hang from a control
+    /// gate, which holds no more than its box, and the lists that hang from a control
     /// (Recently played, First song's, a tile's, the taste menus, a YouTube
     /// song's), which hang over the window at rest as the server menu and
     /// quick config do (Q-S3-3 b). Each family's helper keeps the gate its
@@ -8185,7 +8185,7 @@ mod tests {
     /// any room; Add from YouTube's sheets and Add torrent's; the servers'
     /// form, on Admin too, its remove confirm and the QR. Not the chrome's
     /// popups, the server menu and quick config; not the quit's gate, which
-    /// lays no catcher; not the lists that hang from a control (Q-S3-3 b),
+    /// holds no more than its box; not the lists that hang from a control (Q-S3-3 b),
     /// though each holds the pointer; and not a modal left standing where it
     /// is not drawn: Based on with Files the room, the Copies list off the
     /// Library. A scrim under a menu, none under a dialog, or one under a

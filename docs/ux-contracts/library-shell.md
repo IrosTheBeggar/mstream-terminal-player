@@ -146,7 +146,8 @@ to every room and the list about to play stay where they are.
      lights where the pointer is.
    - **Under the quit's gate** (mp3-player-screen.md clause 57), which lays
      no catcher over the window, the frame lights and a left press works
-     it.
+     it, but not on the gate's own box, where the press is the gate's
+     *(2026-12-22)*.
    - **The keys** never ask where the pointer is: they are those of the
      field being typed in, a room's filter or Search's box (search-room.md
      clause 2), else the queue's while it holds them (track-actions.md
@@ -318,7 +319,8 @@ to every room and the list about to play stay where they are.
       Files, a list room, a wall, an album's page or Search, is a part of
       the frame here.
     - **Under the quit's gate** (clause 5) the frame lights and a left press
-      works it, as in cells. A right press opens no sheet there.
+      works it beside the gate's box, as in cells; under the box nothing of
+      it lights. A right press opens no sheet there.
     - **A drag** ends at any release of the left button the chrome hears,
       wherever the pointer is, when the pointer leaves the window and when
       the window loses the keyboard. One whose release nobody heard is
@@ -500,7 +502,8 @@ to every room and the list about to play stay where they are.
       server is back *(2026-12-17)*.
 17. **The pointer and the keys in Files.** Clause 10 holds for the room:
     under the servers' add form and Add torrent's windows too it is dead
-    and unlit, and under the quit's gate a left press works it.
+    and unlit, and under the quit's gate a left press beside the gate's
+    box works it.
     - **A press on a row** plays, opens or climbs as Enter does; on a
       verb it does that verb. It acts on the row that was on screen as
       it came down, and on nothing where no row stood there or that row's
@@ -1135,7 +1138,7 @@ to every room and the list about to play stay where they are.
     of it ripens.
 28. **The pointer and the keys under the modal layer.** While a window of
     it stands it holds the whole window, all but the quit's gate's
-    buttons, which stand over it, as a popup holds it: the strip, the
+    box, which stands over it, as a popup holds it: the strip, the
     server menu, quick config and the frame claim nothing and light
     nothing, the bar is unlit, and a page beneath, Admin's, stays drawn
     and hears none of the pointer (admin-screen.md clause 36).
@@ -1436,7 +1439,9 @@ the other contracts are the chrome plan's.
      does not fit.
 5. **The frame under the quit's gate** lights and takes presses, as the
    cells' does, and the strip with them (the chrome plan's R4). So a press
-   on `clear` empties the queue there, and asks nothing.
+   on `clear` empties the queue there, and asks nothing. The gate's own box
+   takes its presses *(2026-12-22)*; whether the gate holds the rest of the
+   window too, as a dialog, is the owner's to say.
 6. **Popups over egui** (the chrome plan's R10) are still to be ruled on.
    The server menu and quick config float over the frame, which stays drawn
    beneath them.
@@ -2026,7 +2031,8 @@ the other contracts are the chrome plan's.
       Recently played list opens with its cursor where the pointer lit
       it, and the wheel steps that cursor wherever the pointer is;
     - under the quit's gate a press on its words is the layer's beneath,
-      and closes the sheet (open question 5);
+      and closes the sheet (open question 5). *(No longer, since
+      2026-12-22: the gate's box takes it.)*
     - at 100×24 with key hints off the cells' lead sheet can cover the
       band's row (peer-recommendations.md §1.9.2);
     - a note that lands on the bar while a modal is up is dimmed with the
@@ -2514,3 +2520,9 @@ the other contracts are the chrome plan's.
       and often its year and the way back's word;
     - Keep a copy's own windows and the Copies list are the cells', on the
       scrim over these rooms as over Files.
+- **2026-12-22 — The quit's gate's box is its own** (clauses 5, 10, 17 and
+  28; open question 5). A press on its words worked the row, the queue's
+  song or the sheet's catcher behind them. The box takes its presses now,
+  in both faces, and under it nothing of the window's frame lights
+  (mp3-player-screen.md clause 57). Beside the box the frame answers as
+  before.

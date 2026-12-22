@@ -1012,8 +1012,8 @@ fn a_marks_tooltip_is_its_words_alone_and_its_row_works_under_it() {
 /// place, nor on a row with no mark. None under a dialog or a popup, though
 /// it stand elsewhere: the track sheet, the server menu, quick config; and
 /// none where a layer of the cells' lies over the lead, though the rest of
-/// the row is its own. Under the quit's gate the rows work, and it hangs as
-/// ever. The mark is drawn under every one of them. egui alone hovers through
+/// the row is its own, nor under the quit's gate's box, which lies over this
+/// one. The mark is drawn under every one of them. egui alone hovers through
 /// all of these: without the gate the tooltip came up over the dialog.
 #[test]
 fn a_marks_tooltip_hangs_only_where_the_pointer_works_the_mark() {
@@ -1039,7 +1039,7 @@ fn a_marks_tooltip_hangs_only_where_the_pointer_works_the_mark() {
     type Up = fn(&mut Gui);
     let states: [(&str, Up, bool); 5] = [
         ("nothing up", |_| {}, true),
-        ("the quit's gate", |gui| gui.device.quit_gate = true, true),
+        ("the quit's gate", |gui| gui.device.quit_gate = true, false),
         ("the track sheet", |gui| {
             gui.act(Act::NowMore);
         }, false),

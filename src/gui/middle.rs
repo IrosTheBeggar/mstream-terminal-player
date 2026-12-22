@@ -495,8 +495,9 @@ fn recent_anchor(gui: &Gui) -> Option<Rect> {
 
 /// Whether hover may light the frame: the pointer stood where the Library
 /// began to draw, no popup of the chrome's holds it, and no modal is up. The
-/// quit's gate is none here: a press works the frame under it, so the frame
-/// must show what that press would do, as the cells' does.
+/// quit's gate is none here: a press beside its box works the frame, so the
+/// frame must show what that press would do, as the cells' does. Under the
+/// box no cell is the frame's (`chrome::live`), and nothing lights.
 pub(super) fn lit(gui: &Gui, popup: bool) -> bool {
     !popup && !gui.modal_but_the_gate() && gui.middle.mark.as_ref().is_some_and(|mark| mark.pointer)
 }

@@ -388,8 +388,8 @@ was, asking the server nothing.
     (library-shell.md clause 16).
 37. **The pointer and the keys** are Files' (library-shell.md clauses 10 and
     17): the room is dead and unlit under every modal, popup and hung list,
-    and works under the quit's gate. The keys are clauses 2–4, 14 and 15 in
-    either face, and go by the rows on screen.
+    and works beside the quit's gate's box. The keys are clauses 2–4, 14
+    and 15 in either face, and go by the rows on screen.
     - **A press on a row**, left or right, acts on the row that was on
       screen as it came down, and on nothing where another list came to
       stand there since: a class opened, an artist's albums landed, a class

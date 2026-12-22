@@ -555,6 +555,12 @@ pub(crate) fn draw_quit_gate(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if inner.height == 0 {
         return;
     }
+    // Its box takes its own presses: one on its words, or on the air round
+    // them, worked the row that lay behind. The guard stands before the
+    // buttons, which are over it; beside the box the window answers as it
+    // did. A right press needs none, for no context answers while the gate
+    // is up (`Gui::modal_open`).
+    gui.ui.click(crate::kit::modal_rect(area, width, height, height), Act::Guard);
     for (i, line) in lines.into_iter().enumerate() {
         let y = inner.y + i as u16;
         if y + 1 >= inner.bottom() {
@@ -1841,6 +1847,49 @@ mod tests {
         stopped(&tell);
         frame(&mut gui);
         assert!(quit_ready(&gui), "the sync saved and ended: the quit goes");
+    }
+
+    /// The gate's box takes the presses on it: one on its title's line, over
+    /// the queue's rows, plays none of them, and the gate stands. Its buttons
+    /// answer, and with it gone the same press plays. The box registered
+    /// nothing but its buttons, so a hand that meant to read the question, or
+    /// missed a button by a cell, changed the song behind it.
+    #[test]
+    fn a_press_on_the_gates_words_changes_nothing_behind_it() {
+        let _en = english();
+        let (mut gui, (inbox, _tell)) = syncing_gui();
+        let host = "http://host:3000";
+        gui.app.session.server = host.into();
+        gui.app.session.server_id = host.into();
+        for n in 0..8 {
+            let path = format!("music/{n}.mp3");
+            gui.app.queue.push(super::super::queue::tests::queued(&path, "A song", None, None, 180.0, host));
+        }
+        key_in(&mut gui, KeyCode::Char('q'), KeyModifiers::NONE);
+        let buf = render_at(&mut gui, 100, 30);
+        let title = (0..30).find(|y| row(&buf, *y).contains("Stop syncing Car music and quit?")).expect("the gate's title");
+        // The first line of the gate from its title down with a row of the
+        // queue behind it.
+        let plays = |gui: &Gui, at: Position| {
+            let clicks = gui.ui.clicks_since(crate::kit::Mark::default());
+            clicks.iter().any(|(rect, act)| matches!(act, Act::QueueRow(_)) && rect.contains(at))
+        };
+        let at = (title..title + 6).map(|y| Position::new(80, y)).find(|at| plays(&gui, *at)).expect("a row of the queue behind it");
+        assert_eq!(gui.ui.hit(at), Some(Act::Guard));
+        click(&mut gui, at.x, at.y);
+        assert_eq!(gui.app.queue.current, None, "nothing behind it played");
+        assert!(quit_gate_open(&gui), "and the gate stands");
+        assert!(worker::sent(&inbox).is_empty());
+
+        // Keep syncing answers, and then the row does.
+        render_at(&mut gui, 100, 30);
+        let clicks = gui.ui.clicks_since(crate::kit::Mark::default());
+        let keep = clicks.iter().find(|(_, act)| *act == Act::QuitSync(false)).expect("Keep syncing").0;
+        click(&mut gui, keep.x + 1, keep.y);
+        assert!(!quit_gate_open(&gui) && !quit_waiting(&gui));
+        render_at(&mut gui, 100, 30);
+        click(&mut gui, at.x, at.y);
+        assert!(gui.app.queue.current.is_some(), "with the gate gone the row plays");
     }
 
     /// The gate's yes in a window saves the queue as it closes it, by `y` as
