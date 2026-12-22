@@ -253,7 +253,8 @@ pub(crate) struct ServersUi {
     /// The session leaves a connected server that is no longer listed as it
     /// was, once the user's hands are free ([`hand_over`]).
     handing_over: Option<HandOver>,
-    /// What is said once the switch to this server has landed.
+    /// What is said once the switch to this server has landed. An error that
+    /// comes meanwhile may be the one's that was left: it takes nothing of it.
     after: Option<(String, String)>,
     /// How many Adds and Edits were sent.
     asks: u64,
@@ -861,6 +862,21 @@ fn at_the_top(gui: &mut Gui) {
     gui.albums.wall = Default::default();
 }
 
+/// The saved server `old` is `new` from now on, and what is kept of it under
+/// its old address follows: all that the App holds, and the session that waits
+/// to leave one of its connected servers ([`hand_over`]). True where the
+/// session has to be connected anew (`App::rename_server`).
+fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
+    if let Some(was) = gui.servers.handing_over.as_mut() {
+        for id in [&mut was.id, &mut was.parent].into_iter().chain(&mut was.namesakes) {
+            if let Some(renamed) = config::renamed_identity(id, old, new) {
+                *id = renamed;
+            }
+        }
+    }
+    gui.app.rename_server(old, new)
+}
+
 /// The edit just saved renamed the session's server, and it has to be
 /// connected anew (`App::rename_server`): it is asked as it is saved now, at
 /// its new address, with the token and the trust the edit left it, and opens
@@ -1107,7 +1123,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             if moved {
                 // What the App holds under the old identity — queued rows,
                 // owed plays, the session, the DJ — follows.
-                anew = gui.app.rename_server(&old, &new_url);
+                anew = follow_the_edit(gui, &old, &new_url);
                 // The token was issued to the same server under its old
                 // spelling; it moves with the entry.
                 if let Some(token) = config::token_for(&credentials, &old) {
@@ -1270,7 +1286,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         gui.servers.versions.remove(old);
         // What the App holds under the old identity — queued rows, owed
         // plays, the session, the DJ — follows too.
-        anew = gui.app.rename_server(old, &url);
+        anew = follow_the_edit(gui, old, &url);
     }
     if let Some(mut credentials) = credentials {
         config::store_token(&mut credentials, &url, token);
@@ -1516,7 +1532,6 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
 /// note has nothing more to say — the App's own error takes the line, and
 /// the room says the server is offline (contract clause 13).
 fn switch_failed(gui: &mut Gui) {
-    gui.servers.after = None;
     if gui.servers.switching.take().is_some() {
         gui.note = None;
     }
@@ -5165,6 +5180,16 @@ mod tests {
             assert_eq!(own_ones(), 2);
         }
 
+        // Nas' own Connect fails behind the move, and is not attic's.
+        let (mut gui, _) = reaching_nas();
+        attic_lists(&mut gui, &[]);
+        let words = said(&gui).expect("it is said").to_string();
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+        deliver(&mut gui, Event::Error("no answer".into()));
+        answers(&mut gui, ATTIC);
+        assert_eq!(said(&gui), Some(words.as_str()));
+
         // Its parent is not saved any more: there is nowhere to go.
         let (mut gui, pid) = reaching_nas();
         answers(&mut gui, &pid);
@@ -5227,6 +5252,31 @@ mod tests {
         switch_to(&mut gui, office);
         next_frame(&mut gui);
         assert_eq!(gui.app.session.server_id, "http://office.local:3000", "the user had gone elsewhere");
+    }
+
+    /// attic's Edit form is up when its list comes without Nas, and the
+    /// address saved there is another. What waited to leave Nas had both under
+    /// the old one, and was let go as if the user had gone elsewhere: the session
+    /// stayed on a server that nobody shares.
+    #[test]
+    fn a_session_that_waits_to_leave_goes_to_its_parents_new_address() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-delisted-edited");
+        let new = "http://attic.lan:3000";
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        let at = saved_at(&gui, ATTIC);
+        open_edit(&mut gui, at);
+        attic_lists(&mut gui, &[]);
+        let words = said(&gui).expect("it is said").to_string();
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, pid, "the form has the keys");
+        gui.servers.form.as_mut().unwrap().server = new.into();
+        submit_form(&mut gui);
+        next_frame(&mut gui);
+        assert_eq!((gui.app.session.server_id.as_str(), &gui.app.session.peer), (new, &None));
+        deliver(&mut gui, Event::Connected { server: new.into(), id: new.into(), username: None, token: None, ping: Box::default() });
+        assert_eq!(said(&gui), Some(words.as_str()));
     }
 
     /// An admin who takes a server off and adds it again hands it another
@@ -5301,6 +5351,21 @@ mod tests {
         retry(&mut gui);
         answers(&mut gui, ATTIC);
         assert_eq!(said(&gui), None);
+
+        // Pressed with Nas' own Connect still out, which fails behind it.
+        type Leaves = fn(&mut Gui, usize);
+        let leaves: [(Leaves, String); 2] = [
+            (|gui, at| set_hidden(gui, at, true), t!("gui.srv.hidden_note").to_string()),
+            (remove_server, t!("gui.srv.removed", server = "Nas").to_string()),
+        ];
+        for (leave, words) in leaves {
+            let (mut gui, pid) = reaching_nas();
+            let at = saved_at(&gui, &pid);
+            leave(&mut gui, at);
+            deliver(&mut gui, Event::Error("no answer".into()));
+            answers(&mut gui, ATTIC);
+            assert_eq!(said(&gui), Some(words.as_str()));
+        }
     }
 
     /// A parent that is a Quick Connect server whose code is gone cannot be
