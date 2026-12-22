@@ -439,7 +439,7 @@ impl Panel {
         ) {
             return;
         }
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
         let Live { page, chrome, window, cursor, grid_held, .. } = &mut *live;
@@ -475,7 +475,7 @@ impl Panel {
     /// took, the wheel over the page, a move while the chrome holds a press.
     /// Any other move goes to the grid too, so the GUI's hovers let go.
     pub(super) fn route(&self, raw: &Raw) -> bool {
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
         // The pointer's place is kept while the layers stand down too (an
@@ -515,7 +515,7 @@ impl Panel {
 
     /// The face's frame must run its passes though the player has nothing
     /// new: a layer on screen was given input, or asked to run again by
-    /// now.
+    /// now. A page under a dialog is on screen, and asks as ever.
     pub(super) fn wants_pass(&self) -> bool {
         let page_on = self.board.panel_on_screen();
         let chrome_on = self.board.chrome_on_screen();
@@ -605,7 +605,7 @@ impl Panel {
         every: &[Rect],
         run: &mut dyn FnMut(&mut egui::Ui, Cells) -> (Vec<Part>, Option<Duration>),
     ) -> Option<ChromeShown> {
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
         let Live { page, chrome, window, screen, claims: kept, grid_held, cursor, left, areas, .. } = &mut *live;
@@ -764,7 +764,8 @@ fn remapped(mut paint: Paint) -> Paint {
 /// Where the pointer is, as the router reads it for one event.
 #[derive(Clone, Copy, Debug)]
 struct Seat {
-    /// The page layer is on screen and painted (`Board::panel_on_screen`).
+    /// The page layer is on screen and nothing of the cells' stands over
+    /// it (`Board::panel_hears`).
     page_on: bool,
     /// The chrome layer is on screen (`Board::chrome_on_screen`).
     chrome_on: bool,
@@ -2190,6 +2191,27 @@ mod tests {
         // Nothing held, a release under an overlay is the grid's.
         let (given, ours) = feed(&[(button(false), false)], &mut captured);
         assert!(given.is_empty() && ours == [false], "{given:?}");
+    }
+
+    /// A page under a dialog of the cells' hears no pointer, and still has
+    /// the passes egui asked for: the frame owes them, and the loop wakes
+    /// for the next one. Asked by the one question that kept the pointer
+    /// from it, the page had none, so the spinner of a room that waits, and
+    /// the server's log beside it, stood until the dialog went.
+    #[test]
+    fn a_page_under_a_dialog_keeps_its_own_passes() {
+        let board = Arc::new(Board::default());
+        let panel = Panel::new(board.clone());
+        let page = Rect::new(17, 2, 83, 22);
+        let soon = Instant::now();
+        panel.lock().page.repaint_at = Some(soon);
+        assert!(!panel.wants_pass() && panel.wake_at().is_none(), "no page on screen");
+        board.begin_frame();
+        board.panel_drawn(page, Paint::default());
+        board.overlay(Rect::new(17, 4, 66, 14));
+        board.end_frame(true);
+        assert!(!board.panel_hears(), "a dialog over it");
+        assert!(panel.wants_pass() && panel.wake_at() == Some(soon), "and its passes go on");
     }
 
     #[test]

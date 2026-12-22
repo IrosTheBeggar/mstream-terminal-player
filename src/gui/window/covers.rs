@@ -417,9 +417,17 @@ impl Board {
         chrome.land(pass);
     }
 
-    /// A panel is on screen and painted: the last drawn frame showed one,
-    /// and no overlay stands over it.
+    /// A panel is on screen: the last drawn frame showed one, whatever
+    /// stands over it. Its passes run on, so what moves by itself on it (a
+    /// spinner, the server's log) goes on under a dialog.
     pub(super) fn panel_on_screen(&self) -> bool {
+        self.panel().area.is_some()
+    }
+
+    /// The panel on screen hears the pointer: no overlay stands over it. A
+    /// tooltip's, a menu's and a dialog's count alike, and one that touches
+    /// it anywhere stands over the whole of it.
+    pub(super) fn panel_hears(&self) -> bool {
         let panel = self.panel();
         panel.area.is_some() && !panel.under
     }
@@ -1384,26 +1392,34 @@ mod tests {
     /// The page stands down under an overlay of the cells' alone, never
     /// under the chrome's pass over it (Q-S3-4 a): a frame whose chrome drew
     /// the modal layer over Admin's room, which registers no overlay, leaves
-    /// the page on screen, its room drawn under the egui sheet's scrim; a
+    /// the page as it was, its room drawn under the egui sheet's scrim; a
     /// frame whose cells registered an overlay over it, as their sheet does,
-    /// stands it down, and the chrome stays. A page stood down by the chrome
-    /// would leave Admin's room blank under the egui sheet.
+    /// takes the pointer from it, and the chrome stays. A page stood down by
+    /// the chrome would leave Admin's room blank under the egui sheet. It is
+    /// on screen under either: with one question for both, a page under a
+    /// dialog had no pass of its own accord, and its spinner stood.
     #[test]
-    fn the_page_stands_down_under_an_overlay_alone_not_under_the_chromes_pass() {
+    fn the_page_hears_nothing_under_an_overlay_alone_and_stays_on_screen() {
         let board = Board::default();
         let (grid, page) = (Rect::new(0, 0, 100, 30), Rect::new(17, 2, 83, 22));
         board.begin_frame();
         board.panel_drawn(page, Paint::default());
         board.chrome_drawn(grid, Paint::default());
         board.end_frame(true);
-        assert!(board.panel_on_screen(), "the chrome's pass over it: the page stands");
+        assert!(board.panel_on_screen() && board.panel_hears(), "the chrome's pass over it: the page stands");
         board.begin_frame();
         board.panel_drawn(page, Paint::default());
         board.chrome_drawn(grid, Paint::default());
         board.overlay(Rect::new(17, 4, 66, 14));
         board.end_frame(true);
-        assert!(!board.panel_on_screen(), "an overlay of the cells' over it: stood down");
-        assert!(board.chrome_on_screen(), "and the chrome stays");
+        assert!(!board.panel_hears(), "an overlay of the cells' over it: it hears no pointer");
+        assert!(board.panel_on_screen() && board.chrome_on_screen(), "and is on screen, the chrome too");
+        board.begin_frame();
+        board.end_frame(false);
+        assert!(!board.panel_hears() && board.panel_on_screen(), "a skipped draw leaves both as they were");
+        board.begin_frame();
+        board.end_frame(true);
+        assert!(!board.panel_on_screen() && !board.panel_hears(), "a drawn frame without it: neither");
     }
 
     /// The chrome's paint is on screen from the frame that showed it until
