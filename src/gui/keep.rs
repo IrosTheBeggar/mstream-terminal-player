@@ -4537,8 +4537,13 @@ fn copies_held(gui: &Gui) -> (Vec<CopyRow>, Option<usize>) {
     (rows, held)
 }
 
-/// The Copies modal's acts (clause 117).
+/// The Copies modal's acts (clause 117). What became of the press before is
+/// not said over this one.
 pub(crate) fn copies_act(gui: &mut Gui, act: &DiscAct) {
+    let scrolls = matches!(act, DiscAct::CopiesScroll(_) | DiscAct::CopiesJump(_));
+    if let Some(ui) = gui.discover.copies.as_mut().filter(|_| !scrolls) {
+        ui.note = None;
+    }
     let effects = match act {
         // A row's action: Retry, Copy again and Start again start the same
         // copy again; Play your copy plays it.
@@ -11326,6 +11331,25 @@ pub(crate) mod tests {
         key(&mut gui, KeyCode::Esc);
         assert!(gui.discover.copies.is_none());
         assert!(gui.pending.iter().all(|e| !matches!(e, Effect::Api(ApiCmd::JobCancel { .. }))));
+    }
+
+    /// A clear that failed was still said to have failed under the list that
+    /// the next one had emptied, where a pointer had pressed it.
+    #[test]
+    fn a_copies_press_takes_the_words_of_the_last_one_away() {
+        use crate::api::PluginFailure;
+        let _en = english();
+        let mut gui = copies_gui(&copies_jobs());
+        let failed = PluginFailure::Refused { status: 503, words: "try again later".into() };
+        let said = |gui: &mut Gui| draw(gui, 100, 30).iter().any(|row| row.contains("try again later"));
+        for press in [DiscAct::CopiesClear, DiscAct::CopiesAct(39), DiscAct::CopiesCancel(40), DiscAct::CopiesTryAgain] {
+            gui.app.keep.note = Some(super::KeepNote::ClearFailed(failed.clone()));
+            assert!(said(&mut gui), "{press:?}");
+            gui.act(Act::Disc(DiscAct::CopiesScroll(1)));
+            assert!(said(&mut gui), "to scroll is no press");
+            gui.act(Act::Disc(press.clone()));
+            assert!(!said(&mut gui), "{press:?}");
+        }
     }
 
     /// The modal's rows once `gui` drew at 100 × 30.
