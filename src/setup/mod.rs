@@ -919,7 +919,13 @@ impl Wizard {
                     }
                 }
             }
-            Act::BrowseNative => self.queue(Op::PickNative, "opening the folder picker…"),
+            Act::BrowseNative => {
+                // One dialog at a time: a second press asked for another,
+                // which came up as the first was put away.
+                if self.sent != Some(Op::PickNative) {
+                    self.queue(Op::PickNative, "opening the folder picker…");
+                }
+            }
             Act::TypePath => {
                 self.withdraw(Op::is_of_the_folders);
                 self.stop_browsing();
@@ -1342,12 +1348,20 @@ impl Wizard {
             // a folder dialog; matched so the enum stays exhaustive.
             Done::Picked(picker::Pick::Cancelled | picker::Pick::File(_)) => {}
             Done::Picked(picker::Pick::Unavailable(why)) => {
-                self.note = Some((
-                    t!("note.no_picker", why = why).to_string(),
-                    false,
-                ));
-                let start = local_home().unwrap_or_else(|| "/".to_string());
-                self.browse(Op::OpenBrowser(start));
+                // The browser stands in for the dialog, unless something
+                // else was asked for while that was being tried: a Continue
+                // that waits goes, and a window that is up stays. The words
+                // say that the browser opens, so they are said with it
+                // alone. A listing the typing asked for is nothing to wait
+                // for.
+                if self.modal == Modal::None && matches!(self.queued, None | Some(Op::Complete(_))) {
+                    self.note = Some((
+                        t!("note.no_picker", why = why).to_string(),
+                        false,
+                    ));
+                    let start = local_home().unwrap_or_else(|| "/".to_string());
+                    self.browse(Op::OpenBrowser(start));
+                }
             }
             // Nobody waits for it now; a refusal is no news then either.
             Done::Browsed(_) if !self.browsing => {}
@@ -4076,6 +4090,64 @@ pub(crate) mod tests {
         esc(&mut wizard);
         wizard.apply(Done::Browsed(Ok(listing("/home/anna"))));
         assert_eq!(wizard.modal, Modal::None, "called off before it was up");
+    }
+
+    /// No folder dialog on this system, said late: the wizard's own browser
+    /// opens in its place where nothing else was asked for since. A Continue
+    /// that waits goes up, where the browser's listing took its place, and a
+    /// path being typed is left alone, neither with words about a browser
+    /// that does not open.
+    #[test]
+    fn no_folder_dialog_opens_the_browser_only_where_nothing_else_is_wanted() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let none = || Done::Picked(picker::Pick::Unavailable("no session bus".into()));
+        let picking = || {
+            let (mut wizard, tx, rx) = asking();
+            wizard.apply(Done::Ping(Ok(Vec::new())));
+            wizard.add_folder("/srv/new".to_string());
+            wizard.act(Act::BrowseNative);
+            wizard.dispatch_queued(&tx);
+            assert_eq!(wizard.sent, Some(Op::PickNative));
+            (wizard, tx, rx)
+        };
+        let (mut wizard, _tx, _rx) = picking();
+        wizard.apply(none());
+        assert!(matches!(wizard.queued, Some(Op::OpenBrowser(_))) && wizard.browsing);
+        assert_eq!(wizard.note, Some((t!("note.no_picker", why = "no session bus").to_string(), false)));
+
+        let (mut wizard, tx, rx) = picking();
+        wizard.act(Act::ContinueFolders);
+        wizard.dispatch_queued(&tx);
+        wizard.apply(none());
+        assert_eq!((wizard.queued.clone(), wizard.note.clone()), (Some(Op::CommitFolders), None));
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("media", "/srv/new")]], "Continue goes");
+
+        let (mut wizard, _tx, _rx) = picking();
+        wizard.act(Act::TypePath);
+        wizard.apply(none());
+        assert!(matches!(wizard.modal, Modal::PathEntry(_)) && wizard.queued.is_none() && wizard.note.is_none());
+    }
+
+    /// The add card pressed twice opens one folder dialog: the second press
+    /// waited behind the first, and its dialog came up as the first was put
+    /// away. Once that is answered, a press opens it again.
+    #[test]
+    fn two_presses_of_the_add_card_open_one_dialog() {
+        let picks = |jobs: &Receiver<(Arc<Client>, Job)>| {
+            jobs.try_iter().filter(|(_, job)| matches!(job, Job::Plain(Op::PickNative))).count()
+        };
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(Vec::new())));
+        for _ in 0..2 {
+            wizard.act(Act::BrowseNative);
+            wizard.dispatch_queued(&tx);
+        }
+        wizard.apply(Done::Picked(picker::Pick::Cancelled));
+        wizard.dispatch_queued(&tx);
+        assert_eq!(picks(&rx), 1);
+        wizard.act(Act::BrowseNative);
+        wizard.dispatch_queued(&tx);
+        assert_eq!(picks(&rx), 1, "and again once it is answered");
     }
 
     /// A folder's check comes beside the call that is out, not as its
