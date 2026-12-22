@@ -3830,7 +3830,7 @@ fn walk_a_peers_files(w: u16, h: u16) {
         walk.does(words, Do::Press(Act::KeepWord), in_window);
         walk.does("Esc", Do::Key(Esc), |g| !in_window(g));
         let one = walk.does("a row held", Do::Key(Down), |g| g.files_view.held && at(g) == Some(1));
-        assert_eq!(spot_said(&one), Some(said).filter(|_| mark != JobMark::Cancelled), "a state never hides: {one}");
+        assert_eq!(spot_said(&one), (mark != JobMark::Cancelled).then_some(said), "a state never hides: {one}");
         let one = walk.does("and the way out", Do::Key(Up), |g| at(g) == Some(0));
         assert_eq!(spot_said(&one), Some(said), "{one}");
         walk.does("stowed", Do::Key(Esc), |g| !g.files_view.held);

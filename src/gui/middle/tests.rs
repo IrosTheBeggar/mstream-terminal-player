@@ -485,7 +485,7 @@ fn a_peers_files_is_egui_in_the_window_and_its_other_rooms_are_the_cells() {
     // session's own server.
     let album = || LibraryData::Albums(vec![Album { name: Some("Dummy".into()), artist: Some("Artist 00".into()), ..Default::default() }]);
     let cells_on_a_peer = |gui: &mut Gui, face: Room| {
-        let forced = std::mem::replace(&mut gui.chrome.forced, None);
+        let forced = gui.chrome.forced.take();
         gui.faces = FRAME;
         assert_eq!(face_of(gui), Some(face), "on the session's own server");
         gui.app.session.peer = Some((HOST.into(), 3));
