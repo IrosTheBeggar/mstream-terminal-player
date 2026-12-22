@@ -1620,13 +1620,16 @@ pub fn spawn_api(events: Sender<Event>) -> Sender<ApiCmd> {
 #[derive(Default)]
 struct Tunnels {
     slots: std::collections::HashMap<String, TunnelSlot>,
+    /// How many dials have gone out, which is how they are told apart.
+    dials: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct TunnelSlot {
     tunnel: Option<iroh_tunnel::Tunnel>,
-    dialling: bool,
+    /// The number of the dial that is out for it.
+    dialling: Option<u64>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2448,8 +2451,9 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
 /// dial is out wins: the tunnel is shut down as soon as it arrives.
 #[cfg(not(target_arch = "wasm32"))]
 fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: Secret, events: Sender<Event>) {
-    {
+    let dial = {
         let mut table = lock(tunnels);
+        let table = &mut *table;
         let slot = table.slots.entry(id.clone()).or_default();
         if let Some(tunnel) = &slot.tunnel {
             // Refused, it dials no more: the server's code has changed, and
@@ -2472,48 +2476,58 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: Secret, event
             });
             return;
         }
-        if slot.dialling {
+        if slot.dialling.is_some() {
             return; // the dial in flight will report
         }
-        slot.dialling = true;
-    }
+        table.dials += 1;
+        slot.dialling = Some(table.dials);
+        table.dials
+    };
     let tunnels = Arc::clone(tunnels);
     let _ = thread::Builder::new().name("mstream-tunnel-dial".into()).spawn(move || {
         let dialled = match crate::runtime::block_on(iroh_tunnel::connect_tunnel(credential.reveal(), 0)) {
             Ok(dialled) => dialled,
             Err(why) => Err(iroh_tunnel::DialError::Local(why)),
         };
-        let event = match dialled {
-            Ok(tunnel) => {
-                let local_url = tunnel.local_url();
-                let local_token = tunnel.local_token();
-                let mut table = lock(&tunnels);
-                match table.slots.get_mut(&id) {
-                    Some(slot) if slot.dialling => {
-                        slot.dialling = false;
-                        slot.tunnel = Some(tunnel);
-                        Event::TunnelUp { id, local_url, local_token }
-                    }
-                    // Closed while the dial was out.
-                    _ => {
-                        drop(table);
-                        if let Ok(rt) = crate::runtime::handle() {
-                            tunnel.begin_shutdown(rt);
-                        }
-                        Event::TunnelClosed { id }
-                    }
-                }
-            }
-            Err(e) => {
-                lock(&tunnels).slots.remove(&id);
-                // A refused credential is the one failure a re-dial with
-                // the same code cannot fix; everything else is a server
-                // that did not answer.
-                Event::TunnelFailed { id, rejected: e.is_rejected(), why: e.to_string() }
-            }
-        };
-        let _ = events.send(event);
+        if let Some(event) = dial_over(&tunnels, id, dial, dialled) {
+            let _ = events.send(event);
+        }
     });
+}
+
+/// What came of a dial, where its tunnel is still waited for. One let go
+/// meanwhile was said to be closed then, and may have been asked for again
+/// since: this dial says nothing of the next one's, and leaves it alone.
+#[cfg(not(target_arch = "wasm32"))]
+fn dial_over(
+    tunnels: &TunnelTable,
+    id: String,
+    dial: u64,
+    dialled: Result<iroh_tunnel::Tunnel, iroh_tunnel::DialError>,
+) -> Option<Event> {
+    let mut table = lock(tunnels);
+    let waited_for = table.slots.get(&id).is_some_and(|slot| slot.dialling == Some(dial));
+    match dialled {
+        Ok(tunnel) if waited_for => {
+            let (local_url, local_token) = (tunnel.local_url(), tunnel.local_token());
+            table.slots.insert(id.clone(), TunnelSlot { tunnel: Some(tunnel), dialling: None });
+            Some(Event::TunnelUp { id, local_url, local_token })
+        }
+        Ok(tunnel) => {
+            drop(table);
+            if let Ok(rt) = crate::runtime::handle() {
+                tunnel.begin_shutdown(rt);
+            }
+            None
+        }
+        Err(e) => waited_for.then(|| {
+            table.slots.remove(&id);
+            // A refused credential is the one failure a re-dial with the same
+            // code cannot fix; everything else is a server that did not
+            // answer.
+            Event::TunnelFailed { id, rejected: e.is_rejected(), why: e.to_string() }
+        }),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -3764,6 +3778,38 @@ pub(crate) fn journey_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dial can give up half a minute after its tunnel was let go. Where the
+    /// server had been picked again by then, it took the next dial's tunnel
+    /// down with it: the port answered nothing, and all that was asked of the
+    /// server failed.
+    #[test]
+    fn a_dial_given_up_late_leaves_the_next_ones_tunnel_alone() {
+        let tunnels = TunnelTable::default();
+        let gives_up = |dial| dial_over(&tunnels, "a".into(), dial, Err(iroh_tunnel::DialError::Local("no answer".into())));
+        lock(&tunnels).slots.insert("a".into(), TunnelSlot { tunnel: None, dialling: Some(2) });
+        assert!(gives_up(1).is_none());
+        assert_eq!(lock(&tunnels).slots["a"].dialling, Some(2));
+        assert!(matches!(gives_up(2), Some(Event::TunnelFailed { rejected: false, .. })));
+        assert!(gives_up(2).is_none() && lock(&tunnels).slots.is_empty());
+    }
+
+    /// The numbers are given where a tunnel is asked for: each dial has its
+    /// own, and a second ask while one is out sends none.
+    #[test]
+    fn every_dial_has_a_number_of_its_own() {
+        let tunnels: Arc<TunnelTable> = Arc::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for dials in [1, 2] {
+            open_tunnel(&tunnels, "a".into(), "no code at all".into(), tx.clone());
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(20)), Ok(Event::TunnelFailed { .. })));
+            let table = lock(&tunnels);
+            assert_eq!((table.dials, table.slots.len()), (dials, 0));
+        }
+        lock(&tunnels).slots.insert("a".into(), TunnelSlot { tunnel: None, dialling: Some(2) });
+        open_tunnel(&tunnels, "a".into(), "no code at all".into(), tx);
+        assert_eq!(lock(&tunnels).dials, 2);
+    }
 
     /// A command prints whole, and with it went the password typed, or the
     /// code that opens a server.

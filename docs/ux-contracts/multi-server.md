@@ -1133,10 +1133,6 @@ additions to drawn idioms. Revisit if discussion disagrees.
     answers, and a server left may open meanwhile;
   - a server picked, left for another and picked again before it has
     answered opens twice, with the other in between;
-  - a Quick Connect server left while it was being dialled, and picked again
-    before that dial has given up: as it does, up to half a minute later, it
-    takes the tunnel of the second one down. Everything asked of the server
-    fails then, until it and its peers have been left for ten seconds;
   - a listing asked of the last server can land in the next one's room;
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
