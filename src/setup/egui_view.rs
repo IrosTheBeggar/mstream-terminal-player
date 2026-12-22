@@ -198,10 +198,11 @@ fn field_up(wizard: &Wizard) -> bool {
     }
 }
 
-/// The faces this view draws with: the panel's, with a CJK face behind
-/// them whatever the language (`panel::fonts_every_script`), since the
-/// chip and the language list name 日本語 and 中文 in every language and a
-/// click can switch the page to either. Set on the context's first pass
+/// The faces this view draws with: the panel's, a CJK one the first behind
+/// the UI face whatever the language (`panel::fonts_every_script`), since
+/// the chip and the language list name 日本語 and 中文 in every language and
+/// a click can switch the page to either. A folder may be named in any
+/// script, and the panel's others draw it. Set on the context's first pass
 /// and again on a switch of language, which egui takes from its next pass.
 fn faces(ctx: &egui::Context) {
     let id = Id::new("setup-faces");

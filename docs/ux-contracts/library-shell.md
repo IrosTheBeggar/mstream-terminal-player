@@ -341,7 +341,9 @@ to every room and the list about to play stay where they are.
       letters stand centred on the capitals beside them. The semibold
       sets kana, hanzi and hangul in each of those faces' bolds, where the
       system keeps one and its semibold is heavier than its UI face, each
-      just ahead of its own regular (2026-12-10).
+      just ahead of its own regular (2026-12-10). The pages under the
+      chrome (Stats, the MP3 Player, Admin) and the setup wizard have the
+      same faces (2026-12-22).
     - **Words too long for their place** are cut with an ellipsis, in any
       language: a name in the nav, a title, an opener.
     - **A tag's line breaks** and other control characters are not drawn, as
@@ -1342,9 +1344,9 @@ the other contracts are the chrome plan's.
    face here has is drawn plain (on Windows the symbol face has all but the
    newer ones): 🎵 is a plain ♪, ❤️ a plain heart. Any other is a box, as
    🥰 is. The window's cells draw them in colour.
-2. **The pages' faces** (R2): Stats, the MP3 Player and Admin have a face
-   for Japanese or Chinese only while the player speaks it. The chrome has
-   one for every script in every language (clause 11).
+2. **The pages' faces** (R2). Settled 2026-12-22: Stats, the MP3 Player and
+   Admin have a face for every script in every language, as the chrome has
+   (clause 11).
 3. **Words that multi-server.md and the code do not share** (R4): the empty
    queue's label, and a queue row's keys (its log, 2026-12-03).
 4. **Long labels** (R5) are cut with an ellipsis, as the kit cuts them
@@ -2387,3 +2389,19 @@ the other contracts are the chrome plan's.
       leads with the triangle, in place of its copy's mark.
   - **What a guest's lapsed ticket does to a folder that lists**, in both
     faces, is multi-server.md clause 27's, and its log's of the same day.
+- **2026-12-22 — A title in any script, on every page and in the cells'
+  rooms** (clause 11; open question 2 settled).
+  - **The pages.** Stats, the MP3 Player and Admin drew a box for each letter
+    of a Japanese, Chinese or Korean name unless the player spoke Japanese or
+    Chinese, and Korean was boxes even then. They have the chrome's faces
+    now, and so has the setup wizard, where a folder named in hanzi or in
+    hangul was boxes. What was drawn before is where it was: the faces added
+    are asked last.
+  - **The cells' rooms** counted a word's letters for its cells, and a
+    Japanese or a Chinese letter takes two. In both languages the bar's
+    verbs, the filter's words, the way back out of a genre, a song's rating
+    and facts, the playlists' and the servers' verbs and Sonic path's were
+    each drawn over by the word after them, and a press on a word's second
+    half did nothing. They are measured in cells now.
+  - **Not mended here**: Admin's rooms in cells count letters too; an emoji
+    is still a box or has no colour (open question 1).
