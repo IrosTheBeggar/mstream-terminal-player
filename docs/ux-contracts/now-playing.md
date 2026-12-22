@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Design of record** | This repo's own TUI full-screen view — `src/tui/ui.rs`: `render_now_playing` and what it calls (`now_regions`, `now_playing_card`, `render_facts_cover`, `render_now_panel` with the tab renderers, `waveform_top_line`, `progress_line`, `mode_readout`), `src/tui/keymap.rs` (the `now-playing` bindings: digits, Tab, ↑↓, ←→, `v`, `.`, Esc), `src/tui/app.rs` (`fullscreen`, `NowTab`, `now_tabs`, `SelectNowTab`, `NowTabNext/Prev`, `NowLeft/Right`, `CycleViz`, `ToggleScatter`, `JumpToPlaying`, `drawing_audio`) — at commit `69a7f53` (2026-09-26). PLAN.md had the mobile app's player panel, lyrics screen and visualizer down as the record; the direction on 2026-09-26 was to reuse this view instead, whole, and add only a transport under the album art. |
-| **Server API** | The track's waveform (`Client::waveform_async`, `ApiCmd::Waveform`, cached per path in `App.waveforms`, prefetched for the next row); the tags the pane already holds; Discover's neighbours (`App.now_discover`, the sonic-path contract's). Nothing new. |
+| **Server API** | The track's waveform (`Client::waveform_async`, `ApiCmd::Waveform`, cached per server and path in `App.waveforms`, prefetched for the next row); the tags the pane already holds; Discover's neighbours (`App.now_discover`, the sonic-path contract's). Nothing new. |
 | **Already in this repo** | All of the above, live in the TUI. The GUI had a first-cut screen (2026-09-22: the cover as large as the stage allowed with the card's four lines beneath) in `src/gui/now.rs`, drawn beside the GUI's queue panel and over its bar. |
 | **Status** | Implemented 2026-09-26, this document and the code in one commit. |
 
@@ -32,7 +32,8 @@ pointer needs to drive the view: the transport under the cover.
 - **Playing without a shape** (no ffmpeg on the server, an unscanned or
   federated track, a request still out): the scrubber is a plain bar.
   **With a shape**: the band is the mirrored waveform, the played part in
-  the accent.
+  the accent. A shape is its server's: a song that another server has
+  under the same path never wears it (since 2026-12-22).
 - **Tabs**: Queue, Auto-DJ and Visualizer always; Lyrics while the track
   has them; Similar (titled Discover before 2026-10-05, the log) while the
   server has discovery. The tab kept comes
@@ -339,3 +340,11 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   It said so too when some other request had failed and the answer was
   still on its way. After a switch of servers the last one's neighbours
   stayed, and a song that both have under one path showed the other's.
+- **2026-12-22 — A shape belongs to its server** (the states). Shapes were
+  kept by the song's path alone. In a queue of two servers' songs, the
+  second song of one path was drawn in the first one's shape, and the
+  scrubber's loud and quiet places were another recording's. A song
+  started while its server was still on its way could get the last
+  server's too, and so could one started while a pasted code's was. A
+  server given a new address keeps its shapes, and one that was still on
+  its way is asked for anew.

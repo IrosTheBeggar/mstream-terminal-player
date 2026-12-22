@@ -937,6 +937,16 @@ fn waveforms_asked(effects: &[Effect]) -> Vec<String> {
         .collect()
 }
 
+/// A song of the test server's, as its shape is filed.
+fn here(path: &str) -> SeedKey {
+    SeedKey::new(&item(path).origin, path)
+}
+
+/// The answer to the ask for its shape.
+fn shape_of(path: &str, bars: Option<Vec<u8>>, settled: bool) -> Event {
+    Event::Waveform { filepath: path.into(), origin: item(path).origin, bars, settled }
+}
+
 #[test]
 fn a_waveform_is_asked_for_once_per_track() {
     let mut app = connected_app();
@@ -950,13 +960,13 @@ fn a_waveform_is_asked_for_once_per_track() {
     let effects = app.play_index(0);
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
 
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: Some(vec![7; 800]), settled: true });
-    assert_eq!(app.waveforms.get("a").unwrap().as_ref().unwrap().len(), 800);
+    app.apply_event(shape_of("a", Some(vec![7; 800]), true));
+    assert_eq!(app.waveforms.get(&here("a")).unwrap().as_ref().unwrap().len(), 800);
 
     // And a server with nothing to give is remembered just as firmly — a
     // track with no shape must not be re-asked on every replay.
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: true });
-    assert!(app.waveforms.get("a").unwrap().is_none());
+    app.apply_event(shape_of("a", None, true));
+    assert!(app.waveforms.get(&here("a")).unwrap().is_none());
     assert!(waveforms_asked(&app.play_index(0)).is_empty());
 }
 
@@ -970,8 +980,8 @@ fn a_shape_nobody_answered_for_is_asked_for_again() {
     app.replace_queue(vec![track("a")]);
     assert!(waveforms_asked(&app.handle_action(Action::PlayPause)).contains(&"a".to_string()));
 
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: false });
-    assert!(!app.waveforms.contains_key("a"), "nothing was learned, so nothing is remembered");
+    app.apply_event(shape_of("a", None, false));
+    assert!(!app.waveforms.contains_key(&here("a")), "nothing was learned, so nothing is remembered");
     assert!(
         waveforms_asked(&app.play_index(0)).contains(&"a".to_string()),
         "and playing it again asks again"
@@ -979,7 +989,7 @@ fn a_shape_nobody_answered_for_is_asked_for_again() {
 
     // A settled "no shape" still stops the asking — the two must not have
     // been collapsed the other way round either.
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: true });
+    app.apply_event(shape_of("a", None, true));
     assert!(waveforms_asked(&app.play_index(0)).is_empty());
 }
 
@@ -999,10 +1009,10 @@ fn the_next_tracks_waveform_is_fetched_before_it_plays() {
 
     // It lands while the first track is still on, and is waiting when the
     // second starts — which is the whole point.
-    app.apply_event(Event::Waveform { filepath: "b".into(), bars: Some(vec![9; 800]), settled: true });
+    app.apply_event(shape_of("b", Some(vec![9; 800]), true));
     let effects = app.handle_action(Action::NextTrack);
     assert!(waveforms_asked(&effects).is_empty(), "already in hand: {effects:?}");
-    assert!(app.waveforms.get("b").unwrap().is_some());
+    assert!(app.waveforms.get(&here("b")).unwrap().is_some());
 }
 
 #[test]
@@ -1012,7 +1022,7 @@ fn a_queue_edit_moves_the_prefetch_with_it() {
     let mut app = connected_app();
     app.replace_queue(vec![track("a"), track("b")]);
     app.handle_action(Action::PlayPause);
-    assert!(app.waveforms.contains_key("b"));
+    assert!(app.waveforms.contains_key(&here("b")));
 
     // Drop 'b' and put 'c' in its place.
     app.queue.state.select(Some(1));
@@ -1021,6 +1031,89 @@ fn a_queue_edit_moves_the_prefetch_with_it() {
     app.push_queue(track("c"));
     let effects = app.handle_action(Action::JumpToPlaying);
     assert!(waveforms_asked(&effects).contains(&"c".to_string()), "{effects:?}");
+}
+
+/// Two servers with a song under one path: the second played in the first
+/// one's shape, and was never asked for its own.
+#[test]
+fn a_waveform_belongs_to_its_server() {
+    let mut app = connected_app();
+    app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), ..faraway() });
+    app.push_queue(track("music/a.mp3"));
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    let effects = app.handle_action(Action::PlayPause);
+    assert_eq!(waveforms_asked(&effects), ["music/a.mp3", "music/a.mp3"], "each server for its own");
+    app.apply_event(shape_of("music/a.mp3", Some(vec![1; 800]), true));
+    assert_eq!(app.playing_shape(), Some([1; 800].as_slice()));
+
+    app.handle_action(Action::NextTrack);
+    assert_eq!(app.playing_shape(), None, "a plain bar until office says");
+    let office = |bars: Option<Vec<u8>>, settled: bool| Event::Waveform {
+        filepath: "music/a.mp3".into(),
+        origin: at(OFFICE, "music/a.mp3").origin,
+        bars,
+        settled,
+    };
+    // One that went unanswered gives back its own slot alone.
+    app.apply_event(office(None, false));
+    assert!(app.waveforms.get(&here("music/a.mp3")).is_some_and(Option::is_some));
+    app.apply_event(office(Some(vec![2; 800]), true));
+    assert_eq!(app.playing_shape(), Some([2; 800].as_slice()));
+    // And the first one's again, late, is not taken for it.
+    app.apply_event(shape_of("music/a.mp3", Some(vec![3; 800]), true));
+    assert_eq!(app.playing_shape(), Some([2; 800].as_slice()));
+}
+
+/// A song played while its server is on its way: the ask went to the client
+/// of the server left, where the new one does not answer, and what came was
+/// filed as the new one's. A connected server's songs are asked of it by its
+/// address as well: a pasted code's server takes the client over while this
+/// one is still the session's.
+#[test]
+fn a_shape_is_asked_of_no_other_server() {
+    let by_address = |effects: &[Effect], server: &str| {
+        let asked = |e: &Effect| matches!(e, Effect::Api(ApiCmd::Waveform { reach: Some(reach), .. }) if reach.base == server);
+        assert!(effects.iter().any(asked), "of {server}, by its address: {effects:?}");
+    };
+    let mut app = connected_app();
+    app.push_queue(track("music/a.mp3"));
+    by_address(&app.play_index(0), "http://host:3000");
+
+    let mut app = connected_app();
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.adopt_server(office_session(), None);
+    by_address(&app.play_index(0), OFFICE);
+    // One that has no address yet is asked for nothing.
+    app.waveforms.clear();
+    app.session.server.clear();
+    assert!(app.fetch_waveform("music/a.mp3", &at(OFFICE, "music/a.mp3").origin).is_none());
+}
+
+/// A server given another address while its song plays keeps the shape under
+/// the playhead. One still out, whose answer goes by the old name, is asked
+/// for again, the playing song's too: a song's start alone asked for that,
+/// and its bar stayed plain to the end.
+#[test]
+fn a_server_given_another_address_keeps_its_shapes() {
+    const MOVED: &str = "http://host.lan:3000";
+    for landed in [true, false] {
+        let mut app = connected_app();
+        app.replace_queue(vec![track("a"), track("b")]);
+        app.handle_action(Action::PlayPause);
+        if landed {
+            app.apply_event(shape_of("a", Some(vec![1; 800]), true));
+        }
+        app.rename_server("http://host:3000", MOVED);
+        let shape = [1; 800];
+        assert_eq!(app.playing_shape(), landed.then_some(shape.as_slice()));
+        let kept: &[SeedKey] = &[SeedKey::new(&at(MOVED, "a").origin, "a")];
+        assert_eq!(app.waveform_order, if landed { kept } else { &[] });
+        let asked = waveforms_asked(&app.apply_event(Event::PlaylistNames { names: None }));
+        assert_eq!(asked, if landed { vec!["b"] } else { vec!["a", "b"] });
+        let anew = Event::Waveform { filepath: "a".into(), origin: at(MOVED, "a").origin, bars: Some(vec![1; 800]), settled: true };
+        app.apply_event(anew);
+        assert_eq!(app.playing_shape(), Some(shape.as_slice()));
+    }
 }
 
 #[test]
@@ -5052,7 +5145,7 @@ fn a_playing_row_from_another_server_asks_that_server_for_its_cover_and_shape() 
     assert!(
         effects.iter().any(|e| matches!(
             e,
-            Effect::Api(ApiCmd::Waveform { filepath, reach: Some(_) }) if filepath == "music/far.mp3"
+            Effect::Api(ApiCmd::Waveform { filepath, reach: Some(_), .. }) if filepath == "music/far.mp3"
         )),
         "and so does the shape: {effects:?}"
     );
@@ -12492,14 +12585,18 @@ fn a_shape_that_lands_after_the_cache_let_go_of_its_claim_is_still_evictable() {
         app.fetch_waveform(&format!("t{i}.mp3"), &origin);
     }
     for i in 0..ART_CACHE_CAP {
-        app.apply_event(Event::Waveform { filepath: format!("t{i}.mp3"), bars: Some(vec![1]), settled: true });
+        app.apply_event(shape_of(&format!("t{i}.mp3"), Some(vec![1]), true));
     }
     assert_eq!(app.waveforms.len(), ART_CACHE_CAP);
     assert_eq!(app.waveform_order.len(), app.waveforms.len());
 }
 
 /// Pretend `name`'s last failed ask happened `secs` ago.
-fn age_rung(retry: &mut HashMap<String, TunnelRetry>, name: &str, secs: u64) {
+fn age_rung<K, Q>(retry: &mut HashMap<K, TunnelRetry>, name: &Q, secs: u64)
+where
+    K: std::borrow::Borrow<Q> + Eq + std::hash::Hash,
+    Q: Eq + std::hash::Hash + ?Sized,
+{
     retry.get_mut(name).expect("a failure on the ladder").failed_at =
         crate::clock::Instant::now() - std::time::Duration::from_secs(secs);
 }
@@ -12564,7 +12661,7 @@ fn failed_asks_leave_no_names_behind_in_the_eviction_order() {
         assert!(!app.fetch_art_from("aa.jpeg", None, true).is_empty());
         app.apply_event(unanswered("aa.jpeg"));
         assert!(app.fetch_waveform("a.mp3", &origin).is_some());
-        app.apply_event(Event::Waveform { filepath: "a.mp3".into(), bars: None, settled: false });
+        app.apply_event(shape_of("a.mp3", None, false));
     }
     assert!(app.art_order.is_empty() && app.art.is_empty());
     assert!(app.waveform_order.is_empty() && app.waveforms.is_empty());
@@ -12605,12 +12702,12 @@ fn the_next_tracks_shape_whose_ask_failed_is_not_asked_after_every_event() {
     app.replace_queue(vec![track("a"), track("b")]);
     assert!(waveforms_asked(&app.handle_action(Action::PlayPause)).contains(&"b".to_string()));
 
-    let effects = app.apply_event(Event::Waveform { filepath: "b".into(), bars: None, settled: false });
+    let effects = app.apply_event(shape_of("b", None, false));
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
     let effects = app.apply_event(Event::PlaylistNames { names: None });
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
 
-    age_rung(&mut app.waveform_retry, "b", 5);
+    age_rung(&mut app.waveform_retry, &here("b"), 5);
     let effects = app.apply_event(Event::PlaylistNames { names: None });
     assert_eq!(waveforms_asked(&effects), vec!["b".to_string()]);
 }
@@ -12642,12 +12739,12 @@ fn a_long_session_keeps_the_shape_cache_at_its_cap() {
     for n in 0..399 {
         app.play_index(n);
         for filepath in [format!("lib/{n}.mp3"), format!("lib/{}.mp3", n + 1)] {
-            app.apply_event(Event::Waveform { filepath, bars: Some(vec![1]), settled: true });
+            app.apply_event(shape_of(&filepath, Some(vec![1]), true));
         }
     }
     assert!(app.waveforms.len() <= ART_CACHE_CAP, "{}", app.waveforms.len());
     for held in ["lib/398.mp3", "lib/399.mp3"] {
-        assert!(app.waveforms.get(held).is_some_and(|bars| bars.is_some()), "{held}: playing and next stay");
+        assert!(app.waveforms.get(&here(held)).is_some_and(|bars| bars.is_some()), "{held}: playing and next stay");
     }
 }
 

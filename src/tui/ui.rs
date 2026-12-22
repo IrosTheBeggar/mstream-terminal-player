@@ -1183,9 +1183,7 @@ fn waveform_top_line(app: &App, width: usize) -> Line<'static> {
 /// and every one of them draws the plain bar instead. It is a decoration on
 /// a control that works without it.
 fn playing_waveform(app: &App, columns: usize) -> Option<Vec<u8>> {
-    let filepath = &app.now_playing.as_ref()?.filepath;
-    let bars = app.waveforms.get(filepath)?.as_ref()?;
-    Some(resample_bars(bars, columns))
+    Some(resample_bars(app.playing_shape()?, columns))
 }
 
 /// The scrubber: the shape, the playhead, the hover marker and the time.
@@ -2253,7 +2251,7 @@ mod tests {
 
         // A shape that starts silent and ends loud.
         let bars: Vec<u8> = (0..800).map(|i| (i / 4) as u8).collect();
-        app.waveforms.insert("lib/a.mp3".into(), Some(bars));
+        app.waveforms.insert(app.playing_song().unwrap(), Some(bars));
         let line = progress_line(&app, 40, None, false);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.ends_with("0:30 / 1:00"), "the time is untouched: {text}");
@@ -2277,7 +2275,7 @@ mod tests {
 
         // A track the server has no shape for keeps the plain bar rather
         // than drawing nothing.
-        app.waveforms.insert("lib/a.mp3".into(), None);
+        app.waveforms.insert(app.playing_song().unwrap(), None);
         let none: String =
             progress_line(&app, 40, None, false).spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(none.contains('█') && none.contains('░'), "{none}");
@@ -2295,7 +2293,7 @@ mod tests {
         app.now_playing = Some(Track { filepath: "lib/a.mp3".into(), metadata: Default::default() });
         // Quiet at one end, loud at the other.
         let bars: Vec<u8> = (0..800).map(|i| (i / 4) as u8).collect();
-        app.waveforms.insert("lib/a.mp3".into(), Some(bars));
+        app.waveforms.insert(app.playing_song().unwrap(), Some(bars));
 
         // Whether there is a mirror at all is the font's call, so this
         // asserts whichever answer is in force on the machine running it —
@@ -2343,7 +2341,7 @@ mod tests {
 
         // With no shape to draw there is no half to draw it in — and the
         // scrubber falls back to the flat bar it always was.
-        app.waveforms.insert("lib/a.mp3".into(), None);
+        app.waveforms.insert(app.playing_song().unwrap(), None);
         assert!(waveform_top_line(&app, 40).spans.is_empty());
         let plain: String = progress_line(&app, 40, None, true)
             .spans
@@ -2406,7 +2404,7 @@ mod tests {
         app.status.position = 0.0;
         app.status.duration = 60.0;
         app.now_playing = Some(Track { filepath: "lib/a.mp3".into(), metadata: Default::default() });
-        app.waveforms.insert("lib/a.mp3".into(), Some(vec![255; 800]));
+        app.waveforms.insert(app.playing_song().unwrap(), Some(vec![255; 800]));
 
         let text: String =
             progress_line(&app, 40, Some(3), false).spans.iter().map(|s| s.content.as_ref()).collect();

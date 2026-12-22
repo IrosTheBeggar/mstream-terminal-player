@@ -416,8 +416,10 @@ pub enum ApiCmd {
     ArtWithdraw { file: String },
     /// Fetch a track's shape for the progress bar. Keyed by filepath rather
     /// than by an art file: a waveform belongs to one recording, not to an
-    /// album. `reach` as for [`ApiCmd::AlbumArt`].
-    Waveform { filepath: String, reach: Option<crate::tui::app::Reach> },
+    /// album. `origin` is the server the song is on, for the App to file the
+    /// answer by: the same path is another recording on another server.
+    /// `reach` as for [`ApiCmd::AlbumArt`].
+    Waveform { filepath: String, origin: crate::tui::app::Origin, reach: Option<crate::tui::app::Reach> },
     /// Rate a track on its own server (track-actions contract, clause 11);
     /// `seq` comes back so the App can tell a stale refusal from the latest
     /// write. `reach` as for [`ApiCmd::AlbumArt`].
@@ -1028,8 +1030,8 @@ pub enum Event {
     /// is worth keeping — and nobody answering at all. Collapsing the two
     /// meant one dropped connection cached a permanent "this track has no
     /// shape", on the endpoint whose whole design assumes the first call is
-    /// the slow one.
-    Waveform { filepath: String, bars: Option<Vec<u8>>, settled: bool },
+    /// the slow one. `origin` echoes the ask's: whose song it is.
+    Waveform { filepath: String, origin: crate::tui::app::Origin, bars: Option<Vec<u8>>, settled: bool },
     /// Credentials are missing or expired — the UI asks for a sign-in,
     /// where they are the session's own. `token` is the one
     /// that was refused: a read may ride another server's, or one the
@@ -2440,7 +2442,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
             let art = answer.ok().and_then(|bytes| art::decode(&bytes));
             Ok(Event::AlbumArt { file, art, settled, small })
         }
-        ApiCmd::Waveform { filepath, .. } => {
+        ApiCmd::Waveform { filepath, origin, .. } => {
             // Same rule as art: a shape nobody could draw is not news. The
             // client already folds the server's four ways of saying "no
             // waveform" into `Ok(None)`; anything left is a real transport
@@ -2448,7 +2450,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
             // not an answer, so it must not be remembered as one.
             let answer = c.waveform(&filepath);
             let settled = answer.is_ok();
-            Ok(Event::Waveform { filepath, bars: answer.ok().flatten(), settled })
+            Ok(Event::Waveform { filepath, origin, bars: answer.ok().flatten(), settled })
         }
         // The connection commands never reach here; api_loop keeps them.
         // The probe answered above, before the session client was needed.

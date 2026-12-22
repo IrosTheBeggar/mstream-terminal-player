@@ -583,8 +583,8 @@ impl App {
 
     /// `old` goes by `new` in all that names a server but the session: the
     /// queued rows' origins and the plays owed under them, the DJ's server and
-    /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the lane's
-    /// marks of them (decision 39).
+    /// Play from's home, Auto DJ's seed rows (auto-dj clause 66), the lane's
+    /// marks of them (decision 39) and the waveforms in hand.
     fn rename_kept(&mut self, old: &str, new: &str) {
         let rename = |id: &mut String| {
             if let Some(renamed) = crate::config::renamed_identity(id, old, new) {
@@ -641,6 +641,16 @@ impl App {
                 self.lane.passed_over.push(key);
             }
         }
+        // The shapes in hand too. One still out answers under the old name,
+        // so it is let go, and what plays and what comes next are asked for
+        // anew ([`App::prefetch_waveform`]).
+        self.waveforms = std::mem::take(&mut self.waveforms)
+            .into_iter()
+            .filter(|(_, bars)| bars.is_some())
+            .map(|(song, bars)| (rekey(&song), bars))
+            .collect();
+        self.waveform_order =
+            self.waveform_order.iter().map(rekey).filter(|song| self.waveforms.contains_key(song)).collect();
     }
 
     /// The peer a sign-in at `identity` is for: the session's own, when
