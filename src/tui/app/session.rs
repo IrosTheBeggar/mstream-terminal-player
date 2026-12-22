@@ -537,6 +537,35 @@ impl App {
         }))
     }
 
+    /// The edit just saved is of the server whose session is up, or of the
+    /// parent of its peer: `saved`, from the book. The session goes on where
+    /// it is, with the token and the trust that are saved now, once that has
+    /// answered to them. A peer read over its own tunnel has its guest's, and
+    /// no other. Nor is the new token shown to the address that a session was
+    /// left at as its server's was edited: it is another server's, perhaps.
+    pub(crate) fn take_up_the_edit(&mut self, saved: &super::KnownServer) -> Option<Effect> {
+        let trust = saved.self_signed && !crate::quickconnect::is_tunnel_id(&saved.id);
+        let as_it_was = self.session.token == saved.token && self.session.self_signed == trust;
+        if as_it_was || self.session_is_direct() || self.session_on_peer_bridge() {
+            return None;
+        }
+        let (server, local_token) = self.sign_in_address(&saved.id)?;
+        if !crate::config::same_server(&server, &self.session.server) {
+            return None;
+        }
+        self.session.self_signed = trust;
+        self.moves_out += 1;
+        Some(Effect::Api(ApiCmd::Retarget {
+            identity: self.session.server_id.clone(),
+            session: self.seated_as.clone(),
+            server,
+            token: saved.token.clone(),
+            self_signed: trust,
+            peer: self.session.peer.as_ref().map(|(_, id)| *id),
+            local_token,
+        }))
+    }
+
     /// Connect the session through the tunnel under `transport`: at once
     /// when it is up, after opening it when it is not — `TunnelUp` then
     /// finishes the job.

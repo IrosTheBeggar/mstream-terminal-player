@@ -138,7 +138,9 @@ parent changes a peer's label only.
    leaves it alone. A peer has no edit form: its row opens Info instead.
    *This surface:* where the server picked is that one, or a peer of it,
    and no session is up, an edit that changes its address, its sign-in or
-   its trust has it asked again as it is saved, with those; and a form put
+   its trust has it asked again as it is saved, with those. A session that
+   is up goes on with the new sign-in and the trust where it is, and as
+   another account it is connected anew. And a form put
    away before its server has answered, an Add's or an Edit's, saves
    nothing and opens nothing *(2026-12-22)*.
 8. **Sessions.** Credentials belong to the entry. The record never
@@ -1200,9 +1202,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
     called offline, and Try again opens it;
   - an edit of a server whose session is up is saved and not used until it
     is next connected, its new address among it, and as it is left the
-    account's name goes back to the one the session had; and a song held
-    for a server that is away (clause 37) does not go on by itself once
-    that server's address has been put right.
+    account's name goes back to the one the session had (mended by this
+    day's entry on an edit of the server one is on, but for the address);
+    and a song held for a server that is away (clause 37) does not go on by
+    itself once that server's address has been put right.
 - **2026-12-22 — Passwords and codes stay where they belong** (clauses 5
   and 8). A sign-in sent its password over plain http past the local network
   without a word, where an Add asked first. That warning ran off the form's
@@ -1379,3 +1382,16 @@ additions to drawn idioms. Revisit if discussion disagrees.
   asked for a song of a saved server whose address is no address went to the
   browsed one. **Left as it is:** Auto DJ, armed on a server that is not
   connected, still asks through the session's connection.
+- **2026-12-22 — An edit of the server one is on is used at once** (clauses 7
+  and 8). A password typed for it in Manage servers was tried and saved, and
+  the session went on with the old token until it was next connected; where
+  that was refused, the password just typed was asked for again. The session
+  takes up the new one now, and the trust in the certificate, once the
+  server has answered to them: nothing on the screen moves. So does a peer's
+  that is read through that server; one read over its own tunnel has its
+  guest's ticket. Signed in as somebody else it is connected anew, in the
+  folder it is in, and the name typed is no longer written over as the server
+  is left. **Left as it is:** with its address edited too, or alone, the
+  session stays at the old one until it is next connected, and neither the
+  new token nor the trust goes there. And the Stats page and an Admin room
+  that are open go on with the old token until they are opened again.

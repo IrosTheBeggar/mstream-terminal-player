@@ -1016,7 +1016,8 @@ fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
 }
 
 /// The edit just saved renamed the session's server, and it has to be
-/// connected anew (`App::rename_server`): it is asked as it is saved now, at
+/// connected anew (`App::rename_server`), or signed in there as somebody else
+/// ([`goes_on_as_saved`]): it is asked as it is saved now, at
 /// its new address, with the token and the trust the edit left it, and opens
 /// in the folder it is in where the session goes by the name that is saved.
 /// That is a switch, and no Try again: what answers at another address may be
@@ -1038,18 +1039,23 @@ fn connect_renamed(gui: &mut Gui) {
     }
 }
 
-/// The edit just saved is of the session's server, or its peer's parent, with
-/// no session up: it is asked again, with the token and the trust it has now.
-/// The session kept the old ones, and Try again and every song from there
-/// went with those. With another account it is a switch, as it is where it is
-/// chosen (`App::is_chosen_again`).
+/// The edit just saved is of the session's server, or its peer's parent. One
+/// that is up goes on with it ([`goes_on_as_saved`]). With no session up it is
+/// asked again, with the token and the trust it has now. The session kept the
+/// old ones, and Try again and every song from there went with those. With
+/// another account it is a switch, as it is where it is chosen
+/// (`App::is_chosen_again`).
 fn ask_as_saved(gui: &mut Gui, url: &str) {
     let session = &gui.app.session;
     let asked = session.peer.as_ref().map_or(session.server_id.as_str(), |(parent, _)| parent.as_str());
-    if gui.app.connected || !config::same_server(asked, url) {
+    if !config::same_server(asked, url) {
         return;
     }
     let Some(saved) = gui.app.servers.iter().find(|s| config::same_server(&s.id, url)).cloned() else { return };
+    if gui.app.connected {
+        goes_on_as_saved(gui, &saved);
+        return;
+    }
     let another = session.username != saved.username;
     if !another && session.token == saved.token && session.self_signed == saved.self_signed {
         return;
@@ -1069,6 +1075,27 @@ fn ask_as_saved(gui: &mut Gui, url: &str) {
     // let go by.
     gui.app.connecting = false;
     retry(gui);
+}
+
+/// The session that is up goes on with what the edit left of its server,
+/// which is `saved` in the book now. The name is the session's at once: it is
+/// written back with the folder as the server is left. Signed in as somebody
+/// else it is connected anew, for the rooms are that one's then. Where the
+/// file with the sign-ins cannot be read, the book has none, and nothing is
+/// taken from it.
+fn goes_on_as_saved(gui: &mut Gui, saved: &crate::tui::app::KnownServer) {
+    if config::load_credentials().is_err() {
+        return;
+    }
+    let app = &mut gui.app;
+    let was = std::mem::replace(&mut app.session.username, saved.username.clone());
+    let signed_in_anew = app.session.token != saved.token && !app.session_is_direct();
+    if signed_in_anew && was != saved.username {
+        connect_renamed(gui);
+        return;
+    }
+    let moves = app.take_up_the_edit(saved);
+    gui.pend(moves.into_iter().collect());
 }
 
 /// The room's "Try again", or the server chosen again ([`ask_again`]): the
@@ -4236,6 +4263,70 @@ mod tests {
             signs_in(&mut gui, "newer");
             assert!(gui.app.connected && asked(&mut gui).is_empty(), "{what}");
             assert_eq!(gui.app.session.token.as_deref(), Some("new"), "{what}");
+        }
+    }
+
+    /// A sign-in put right in Manage servers while its server was browsed was
+    /// saved, and used from the next connect on: the old token went out with
+    /// every ask until then, and the first that was refused asked for the
+    /// password just typed. The session goes on where it is with the new one,
+    /// a peer's of that server too. As somebody else it is connected anew, in
+    /// the folder it is in; and the name that was typed stays, where the
+    /// session wrote its own back as the server was left.
+    #[test]
+    fn a_session_that_is_up_goes_on_with_the_sign_in_that_an_edit_saved() {
+        let _en = english();
+        let scratch = Scratch::new("gui-edit-connected");
+        let _ = &scratch;
+        let edited = |gui: &mut Gui, url: &str, username: &str, token: &str| {
+            let (url, username, token) = (url.to_string(), Some(username.to_string()), Some(token.to_string()));
+            apply_outcome(gui, Outcome { url, username, token, self_signed: false, switch: false, editing: Some(ATTIC.into()), result: Ok(()) });
+        };
+        let moves = |gui: &mut Gui| -> Vec<(String, String, Option<String>, Option<i64>)> {
+            let of = |effect: Effect| match effect {
+                Effect::Api(ApiCmd::Retarget { identity, server, token, peer, .. }) => Some((identity, server, token, peer)),
+                _ => None,
+            };
+            std::mem::take(&mut gui.pending).into_iter().filter_map(of).collect()
+        };
+        for row in [None, Some(7)] {
+            let id = row.map_or(ATTIC.to_string(), |row| config::peer_identity(ATTIC, row));
+            let up = || {
+                let mut shed = entry(&config::peer_identity(ATTIC, 7), None);
+                shed.peer = Some(config::PeerEntry { parent: ATTIC.into(), id: 7, name: "Shed".into(), missing: false, hidden: false });
+                let config = Config { servers: vec![entry(ATTIC, Some("paul")), shed], ..Default::default() };
+                config::save(&config).unwrap();
+                let mut credentials = config::Credentials::default();
+                config::store_token(&mut credentials, ATTIC, Some("old".into()));
+                config::save_credentials(&credentials).unwrap();
+                let mut gui = Gui::new(config, true, App::new(None, None, None));
+                switch_to(&mut gui, usize::from(row.is_some()));
+                let (server, id) = (ATTIC.to_string(), id.clone());
+                deliver(&mut gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+                gui.app.path = "music/Air".into();
+                gui.pending.clear();
+                gui
+            };
+            let mut gui = up();
+            edited(&mut gui, ATTIC, "paul", "new");
+            assert_eq!(moves(&mut gui), [(id.clone(), ATTIC.to_string(), Some("new".to_string()), row)], "{id}");
+            deliver(&mut gui, Event::Retargeted { identity: id.clone(), server: ATTIC.into(), token: Some("new".into()) });
+            assert!(gui.app.connected && gui.app.session.token.as_deref() == Some("new"), "{id}");
+            assert_eq!(gui.app.path, "music/Air", "{id}");
+
+            let mut gui = up();
+            edited(&mut gui, ATTIC, "ann", "ann's");
+            assert_eq!(asked_with(&gui), [(ATTIC, Some("ann's"))], "{id}, as somebody else");
+            assert_eq!(gui.app.path, "music/Air", "{id}, as somebody else");
+            let saved = config::load().unwrap();
+            let name = saved.servers.iter().find(|s| s.url == ATTIC).and_then(|s| s.username.clone());
+            assert_eq!(name.as_deref(), Some("ann"), "{id}");
+
+            // With its address edited as well, the session is at the old one
+            // still, where another server may answer: that is not told.
+            let mut gui = up();
+            edited(&mut gui, "http://attic.lan:3000", "paul", "new");
+            assert!(moves(&mut gui).is_empty(), "{id}, at another address");
         }
     }
 
