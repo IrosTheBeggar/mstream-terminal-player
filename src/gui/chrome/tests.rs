@@ -3131,8 +3131,8 @@ fn searchs_controls_are_the_cells_controls_state_by_state() {
     };
     let failed = || {
         let mut gui = out();
-        let generation = gui.app.session_gen();
-        gui.app.apply_event(News::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+        let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+        gui.app.apply_event(News::SearchFailed { query: "light".into(), seq, generation, why: "could not reach server".into() });
         gui
     };
     let pressed = |mut gui: Gui, keys: &[KeyCode]| {
@@ -3481,8 +3481,8 @@ fn searchs_keys_and_presses_do_in_egui_what_they_do_in_cells() {
         gui.app.search.trail.len()
     }
     fn fails(gui: &mut Gui) {
-        let (query, generation) = (gui.app.searched().unwrap_or_default().to_string(), gui.app.session_gen());
-        heard(gui, News::SearchFailed { query, generation, why: "could not reach server".into() });
+        let (query, seq, generation) = (gui.app.searched().unwrap_or_default().to_string(), gui.app.search_seq, gui.app.session_gen());
+        heard(gui, News::SearchFailed { query, seq, generation, why: "could not reach server".into() });
     }
     fn lands(gui: &mut Gui) {
         searches::land(gui, "moon", searches::hits([2, 3, 30, 1, 2]));

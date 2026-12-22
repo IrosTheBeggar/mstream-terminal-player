@@ -401,18 +401,22 @@ impl App {
     /// once: where it is now, which is where the first ask was for.
     fn ask_lapsed_rooms(&mut self) -> Vec<Effect> {
         let lapsed = std::mem::take(&mut self.room_asks.lapsed);
-        ASKING_ROOMS
+        let waiting: Vec<Tab> = ASKING_ROOMS
             .into_iter()
             .zip(lapsed)
             .filter(|(tab, lapsed)| *lapsed && self.room_waits(*tab))
-            .filter_map(|(tab, _)| match tab {
+            .map(|(tab, _)| tab)
+            .collect();
+        waiting
+            .into_iter()
+            .filter_map(|tab| match tab {
                 Tab::Files => {
                     let path = if self.opening { self.opening_path() } else { self.path.clone() };
                     Some(Effect::Api(ApiCmd::Browse(path)))
                 }
                 Tab::Search if self.search_out => {
                     let query = self.searched()?.to_string();
-                    Some(Effect::Api(ApiCmd::Search { query, generation: self.session_gen }))
+                    Some(self.ask_search(query))
                 }
                 Tab::Search => match self.search_node() {
                     SearchNode::Library(node) => Some(self.ask_library(node.clone(), Tab::Search)),

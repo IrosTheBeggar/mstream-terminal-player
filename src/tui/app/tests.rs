@@ -3336,12 +3336,16 @@ fn reading_nas_directly() -> App {
     app
 }
 
-/// What the rooms ask among `effects`.
+/// What the rooms ask among `effects`: a search with no number, for it has
+/// another each time that it is asked.
 fn rooms_asked(effects: &[Effect]) -> Vec<ApiCmd> {
     effects
         .iter()
         .filter_map(|e| match e {
-            Effect::Api(cmd @ (ApiCmd::Browse(_) | ApiCmd::Library { .. } | ApiCmd::Search { .. })) => Some(cmd.clone()),
+            Effect::Api(ApiCmd::Search { query, generation, .. }) => {
+                Some(ApiCmd::Search { query: query.clone(), seq: 0, generation: *generation })
+            }
+            Effect::Api(cmd @ (ApiCmd::Browse(_) | ApiCmd::Library { .. })) => Some(cmd.clone()),
             _ => None,
         })
         .collect()
@@ -3440,7 +3444,7 @@ const WAITS: [Wait; 5] = [
     Wait {
         what: "a search",
         press: search_moon,
-        fails: |app| Event::SearchFailed { query: "moon".into(), generation: app.session_gen(), why: "no answer".into() },
+        fails: |app| search_failed(app, "moon", app.search_seq),
     },
     Wait { what: "a found artist", press: open_a_found_artist, fails: any_error },
 ];
@@ -3515,6 +3519,25 @@ fn a_room_asked_again_that_fails_ends_as_its_first_ask_would() {
         app.apply_event(end);
         assert_eq!(rooms(&app), rooms(&plain), "{what}");
     }
+}
+
+/// The ask that met the lapse may fail yet, by the tunnel it went through:
+/// that is not the failure of the one made with the new ticket. Under one
+/// number the room said that the search had failed, with its answer on its way.
+#[test]
+fn a_search_asked_again_outlasts_the_failure_of_its_first_ask() {
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    let first = app.search_seq;
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert_eq!(app.apply_event(moved("guest-T2")), search_ask(&app, "moon"));
+    app.apply_event(search_failed(&app, "moon", first));
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    assert!(app.message.is_none(), "{:?}", app.message);
+    fail_search(&mut app, "moon");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false), "its own");
 }
 
 /// The folder the browser opens at, whose answer says where it is: asked
@@ -5873,7 +5896,7 @@ fn searching_from_the_query_box_emits_one_search() {
         app.handle_action(Action::Input(c));
     }
     let effects = app.handle_action(Action::Submit);
-    assert_eq!(effects, vec![Effect::Api(ApiCmd::Search { query: "moon".into(), generation: app.session_gen() })]);
+    assert_eq!(effects, vec![Effect::Api(ApiCmd::Search { query: "moon".into(), seq: 1, generation: app.session_gen() })]);
     assert!(!app.editing_query);
 }
 
@@ -7549,9 +7572,14 @@ fn land_search(app: &mut App, words: &str, titles: &[&str]) {
     app.apply_event(Event::SearchResults { generation: app.session_gen(), query: words.into(), results: Box::new(results) });
 }
 
-/// `words`' search comes to nothing.
+/// The failure of ask `seq`, which was for `words`.
+fn search_failed(app: &App, words: &str, seq: u64) -> Event {
+    Event::SearchFailed { query: words.into(), seq, generation: app.session_gen(), why: "could not reach server".into() }
+}
+
+/// `words`' search comes to nothing, by the newest ask's number.
 fn fail_search(app: &mut App, words: &str) {
-    app.apply_event(Event::SearchFailed { query: words.into(), generation: app.session_gen(), why: "could not reach server".into() });
+    app.apply_event(search_failed(app, words, app.search_seq));
 }
 
 /// The open class: the second row of the menu `land_search` makes.
@@ -7561,9 +7589,9 @@ fn open_titles(app: &mut App) {
     assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles));
 }
 
-/// The ask a search makes.
+/// The ask a search has just made.
 fn search_ask(app: &App, words: &str) -> Vec<Effect> {
-    vec![Effect::Api(ApiCmd::Search { query: words.into(), generation: app.session_gen() })]
+    vec![Effect::Api(ApiCmd::Search { query: words.into(), seq: app.search_seq, generation: app.session_gen() })]
 }
 
 /// A search took the place of the last one in the box at once, and in the
@@ -7647,10 +7675,10 @@ fn a_search_that_fails_says_why_keeps_its_words_and_gives_way_to_the_next() {
 fn a_failure_of_a_search_no_longer_wanted_is_dropped() {
     let mut app = connected_app();
     searched(&mut app, "moon");
-    let left = app.session_gen();
+    let (left, first) = (app.session_gen(), app.search_seq);
     searched(&mut app, "light");
     let note = app.message.as_ref().map(|m| m.text.clone());
-    fail_search(&mut app, "moon");
+    app.apply_event(search_failed(&app, "moon", first));
     assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "light is still out");
     assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is still light's");
     land_search(&mut app, "light", &["Light Years"]);
@@ -7659,22 +7687,33 @@ fn a_failure_of_a_search_no_longer_wanted_is_dropped() {
 
     app.shed_server_state();
     searched(&mut app, "light");
-    app.apply_event(Event::SearchFailed { query: "light".into(), generation: left, why: "gone".into() });
+    app.apply_event(Event::SearchFailed { query: "light".into(), seq: app.search_seq, generation: left, why: "gone".into() });
     assert_eq!(app.search_phase(), SearchPhase::Out, "the old server's failure is not the new one's");
 }
 
-/// What is left of B1 (moon, light, moon, and the first moon fails): it says
-/// Failed until the one still out lands, and then the rows are there.
+/// Moon, light, moon, and the first moon fails: told by its words alone it was
+/// taken for the third's, and the room said that the search had failed with
+/// its answer on its way. A failure is the newest ask's or nobody's. An answer
+/// is good whichever ask it is of, also after the newest was called failed.
 #[test]
-fn a_search_called_failed_by_an_older_ask_of_the_same_words_still_lands() {
-    let mut app = connected_app();
-    searched(&mut app, "moon");
-    searched(&mut app, "light");
-    searched(&mut app, "moon");
-    fail_search(&mut app, "moon");
-    assert_eq!(app.search_phase(), SearchPhase::Failed);
-    land_search(&mut app, "moon", &["Moonstruck"]);
-    assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+fn a_failure_of_an_older_ask_of_the_same_words_leaves_the_newest_out() {
+    for newest_fails in [false, true] {
+        let mut app = connected_app();
+        searched(&mut app, "moon");
+        let first = app.search_seq;
+        searched(&mut app, "light");
+        searched(&mut app, "moon");
+        let note = app.message.as_ref().map(|m| m.text.clone());
+        app.apply_event(search_failed(&app, "moon", first));
+        assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "the third is still out");
+        assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is its own");
+        if newest_fails {
+            fail_search(&mut app, "moon");
+            assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+        }
+        land_search(&mut app, "moon", &["Moonstruck"]);
+        assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+    }
 }
 
 /// Any pane's error puts out every pane's wait. With the list emptied as a

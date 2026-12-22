@@ -398,8 +398,9 @@ pub enum ApiCmd {
     /// server 404s, and the arm words that as the server's age.
     RenamePlaylist { from: String, to: String },
     DeletePlaylist { name: String },
-    /// A search, stamped like `Library`.
-    Search { query: String, generation: u64 },
+    /// A search, stamped like `Library`. `seq` numbers the asks: the same
+    /// words may be out twice, and a failure is of one of them.
+    Search { query: String, seq: u64, generation: u64 },
     /// Fetch and decode one cover, named by the art file a track's metadata
     /// carries. The app caches the answer under that name. `reach` names
     /// the row's own server when it is not the session's (contract clause
@@ -1010,9 +1011,9 @@ pub enum Event {
     SearchResults { query: String, results: Box<SearchResults>, generation: u64 },
     /// The search for `query` came to nothing, and why. Never an
     /// [`Event::Error`], which any pane's ask may be: the App has to know
-    /// that it is the search it is waiting for that failed. A 401 stays
-    /// [`Event::Unauthorized`].
-    SearchFailed { query: String, generation: u64, why: String },
+    /// that it is the search it is waiting for that failed. `seq` as the ask
+    /// carried it. A 401 stays [`Event::Unauthorized`].
+    SearchFailed { query: String, seq: u64, generation: u64, why: String },
     /// A cover, decoded and shrunk to terminal scale — or `None` with
     /// `settled` saying which kind of `None` it is: the server's word that
     /// there is no art (remembered), or a failure to ask (forgotten, so
@@ -1758,9 +1759,9 @@ pub(crate) fn track_info_event(filepath: String, result: Result<Track, ApiError>
 /// so no way of failing is missed: a server that refused it or could not be
 /// reached, and no session to ask through, which is said before the search
 /// is even looked at.
-pub(crate) fn search_event(answered: Event, query: String, generation: u64) -> Event {
+pub(crate) fn search_event(answered: Event, query: String, seq: u64, generation: u64) -> Event {
     match answered {
-        Event::Error(why) => Event::SearchFailed { query, generation, why },
+        Event::Error(why) => Event::SearchFailed { query, seq, generation, why },
         answered => answered,
     }
 }
@@ -2043,8 +2044,9 @@ fn spawn_read(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) {
 #[cfg(not(target_arch = "wasm32"))]
 fn read_job(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) -> impl FnOnce() + Send + 'static {
     let lost = match &cmd {
-        ApiCmd::Search { query, generation } => Some(Event::SearchFailed {
+        ApiCmd::Search { query, seq, generation } => Some(Event::SearchFailed {
             query: query.clone(),
+            seq: *seq,
             generation: *generation,
             why: "the search was lost before it was answered".into(),
         }),
@@ -2248,9 +2250,9 @@ fn spawn_art_runner(lane: Lane, events: Sender<Event>) {
 #[cfg(not(target_arch = "wasm32"))]
 fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
     match &cmd {
-        ApiCmd::Search { query, generation } => {
-            let (query, generation) = (query.clone(), *generation);
-            search_event(answer_read(client, cmd), query, generation)
+        ApiCmd::Search { query, seq, generation } => {
+            let (query, seq, generation) = (query.clone(), *seq, *generation);
+            search_event(answer_read(client, cmd), query, seq, generation)
         }
         ApiCmd::Discover { seed, generation } => {
             let (seed, generation) = (seed.filepath.clone(), *generation);
@@ -2425,7 +2427,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
         ApiCmd::DeletePlaylist { name } => {
             playlist_verb_event(PlaylistVerb::Delete(&name), c.playlist_delete(&name))
         }
-        ApiCmd::Search { query, generation } => {
+        ApiCmd::Search { query, generation, .. } => {
             c.search(&query).map(|r| Event::SearchResults { query, results: Box::new(r), generation })
         }
         ApiCmd::AlbumArt { file, small, .. } => {
@@ -5116,7 +5118,8 @@ mod tests {
             let (mut app, cmd) = asked();
             let answered = answer(client, cmd);
             assert!(
-                matches!(&answered, Event::SearchFailed { query, generation, why } if query == "moon" && *generation == app.session_gen() && why.contains(said)),
+                matches!(&answered, Event::SearchFailed { query, seq, generation, why }
+                    if query == "moon" && (*seq, *generation) == (app.search_seq, app.session_gen()) && why.contains(said)),
                 "{answered:?}"
             );
             app.apply_event(answered);
@@ -5131,11 +5134,9 @@ mod tests {
         let (mut app, cmd) = asked();
         app.apply_event(answer(Some(&c), cmd));
         assert_eq!(app.search_phase(), SearchPhase::Landed);
-        // The browser build's worker puts the same shaper over its own two
-        // ways out, which no native test reaches.
-        let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 4);
-        assert!(matches!(shaped, Event::SearchFailed { generation: 4, .. }), "{shaped:?}");
-        let refused = search_event(Event::Unauthorized { token: None }, "moon".into(), 4);
+        let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 7, 4);
+        assert!(matches!(shaped, Event::SearchFailed { seq: 7, generation: 4, .. }), "{shaped:?}");
+        let refused = search_event(Event::Unauthorized { token: None }, "moon".into(), 7, 4);
         assert!(matches!(refused, Event::Unauthorized { .. }), "{refused:?}");
     }
 
@@ -5165,7 +5166,7 @@ mod tests {
         // one it unwinds.
         drop(read_job(None, events.clone(), cmd));
         let lost = heard.try_recv().expect("an answer, though no thread ran");
-        assert!(matches!(&lost, Event::SearchFailed { query, .. } if query == "moon"), "{lost:?}");
+        assert!(matches!(&lost, Event::SearchFailed { query, seq, .. } if query == "moon" && *seq == app.search_seq), "{lost:?}");
         app.apply_event(lost);
         assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
         let again = ask(&mut app);

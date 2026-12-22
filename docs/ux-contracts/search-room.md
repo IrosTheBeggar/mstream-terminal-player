@@ -105,15 +105,20 @@ was, asking the server nothing.
 9. **Only the search waited for is heard**, and once. An answer to other
    words, to words of the server before, or a second answer to the same
    words fills nothing, and leaves the class that was opened meanwhile
-   open. One that comes after its words were called failed still lands.
+   open. Words asked twice, with others between, take the first answer
+   that comes, whichever ask it is of. One that comes after its words were
+   called failed still lands.
 10. **A failure is the search's own.** The room says it failed (clause 11),
     the note line says why, and no other room's wait ends with it; nor does
-    another room's failure end this one's. A search whose thread is lost
-    fails by itself. An expired sign-in ends it too. On a peer browsed over
-    its own tunnel a guest ticket that runs out does not *(2026-12-22)*:
-    the search stays out, as an artist or an album on its way does, and is
-    asked again once access is renewed, or fails with the reason where it
-    cannot be (multi-server.md clause 27).
+    another room's failure end this one's. Where the same words were asked
+    more than once, only the newest ask's failure is the search's
+    *(2026-12-22)*: an older one's says nothing, for the newest is still on
+    its way. A search whose thread is lost fails by itself. An expired
+    sign-in ends it too. On a peer browsed over its own tunnel a guest
+    ticket that runs out does not *(2026-12-22)*: the search stays out, as
+    an artist or an album on its way does, and is asked again once access is
+    renewed, which is a newer ask, or fails with the reason where it cannot
+    be (multi-server.md clause 27).
 
 ### With no row to show
 
@@ -444,10 +449,10 @@ search ("Filenames", "20 matches") are English too, and its own.
   terminal player and in the browser build too; the two hands, the place
   line and the words of clause 11 are this room's. `search_phase` and
   `searched` (the words the rows answer), `end_query_edit`, and
-  `Event::SearchFailed`, which names its search where `Event::Error` names
-  no ask. A search's job on a thread answers for itself if it is dropped
-  (`OwedSearch`, `src/tui/worker.rs`); the browser build has no threads, and
-  no such answer.
+  `Event::SearchFailed`, which names its search, by its words and its ask's
+  number (`search_seq`), where `Event::Error` names no ask. A search's job
+  on a thread answers for itself if it is dropped (`Owed`,
+  `src/tui/worker.rs`).
 - **Both faces** read one answer to each question, in `src/gui/search.rs`:
   `shown` (the rows on show, by their places in the pane), `settle` and
   `window` (the cursor on one, and the rows on view), `place_line`,
@@ -480,8 +485,8 @@ search ("Filenames", "20 matches") are English too, and its own.
 
 - **The search** (`src/tui/app/tests.rs`, `src/tui/worker.rs`,
   `src/api/types.rs`): the rows, the count and the drill gone at the ask;
-  words trimmed and cut; a stale answer, a second one and a stale failure
-  unheard; each way of failing, a lost thread's among them; a rating in every
+  words trimmed and cut; a stale answer, a second one, a stale failure and
+  an older ask's of the same words unheard; each way of failing, a lost thread's among them; a rating in every
   class; a hit with no name, and the matched line read.
 - **The room** (`src/gui/search/tests.rs`, in cells, and the rows' words in
   both faces): the box's keys in its room alone, by every way out of it,
@@ -615,7 +620,8 @@ search ("Filenames", "20 matches") are English too, and its own.
     - an artist or an album on its way whose wait another room's failure
       ended says "(nothing here)" until it comes;
     - of "moon", "light" and "moon" again asked in a row, a failure of the
-      first is taken for the third's until that one lands;
+      first is taken for the third's until that one lands *(2026-12-22: no
+      longer; that day's entry on failures)*;
     - a session lost while the box was open leaves it open for the same
       server's return, unless the room is left first;
     - an album from a server older than 6.31 comes with no credit, so each
@@ -638,3 +644,10 @@ search ("Filenames", "20 matches") are English too, and its own.
   words with it where it was pressed in the server menu, or chosen in the
   Servers room: a press that means what Try again means. It keeps them now,
   as Try again does (multi-server.md clause 13).
+- **2026-12-22 — A failure is of one ask** (clauses 9 and 10). It was
+  told by its words alone. Of "moon", "light" and "moon" again asked in a
+  row, a failure of the first ended the wait for the third: the room said
+  "! Could not finish the search" with the answer on its way, until it
+  landed. So it did where a search was asked again after a renewal and the
+  first ask of it failed later. Each ask has a number now, and only the
+  newest one's failure counts.

@@ -607,8 +607,8 @@ impl World {
             cmd => cmd.reach().map(Caller::of).or_else(|| caller.cloned()),
         };
         let failed = |why: &str| match cmd {
-            ApiCmd::Search { query, generation } => {
-                Event::SearchFailed { query: query.clone(), generation: *generation, why: why.into() }
+            ApiCmd::Search { query, seq, generation } => {
+                Event::SearchFailed { query: query.clone(), seq: *seq, generation: *generation, why: why.into() }
             }
             ApiCmd::FederationPeers { parent } => Event::FederationPeers { parent: parent.clone(), peers: None },
             ApiCmd::KeepGate { generation, .. } => Event::KeepGate {
@@ -679,7 +679,7 @@ impl World {
                 };
                 Event::Library { node: node.clone(), dest: *dest, data, generation: *generation }
             }
-            ApiCmd::Search { query, generation } => {
+            ApiCmd::Search { query, generation, .. } => {
                 let artists = vec![SearchGroup { name: format!("{name} {query}"), ..Default::default() }];
                 let results = Box::new(SearchResults { artists, ..Default::default() });
                 Event::SearchResults { query: query.clone(), results, generation: *generation }

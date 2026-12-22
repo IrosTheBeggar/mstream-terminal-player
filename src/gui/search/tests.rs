@@ -660,8 +660,8 @@ fn the_box_opens_by_itself_where_a_search_is_next_and_nowhere_else() {
         (SearchPhase::Failed, |gui| {
             type_search(gui, "moon");
             key(gui, KeyCode::Enter);
-            let generation = gui.app.session_gen();
-            gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+            let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+            gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
         }, true),
         (SearchPhase::Landed, |gui| {
             type_search(gui, "moon");
@@ -756,8 +756,8 @@ fn search_is_arrived_at_from_another_screen_as_from_its_nav_row() {
         gui.reopen_room();
     };
     let failed: Step = |gui| {
-        let generation = gui.app.session_gen();
-        gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+        let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+        gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
     };
     let asked = || {
         let mut gui = stage();
@@ -1639,8 +1639,9 @@ fn the_place_line_is_blank_where_there_is_no_place() {
     assert_eq!(row(&mut gui, PLACE), want, "the rows under the next words are still the last search's");
     key(&mut gui, KeyCode::Enter);
     assert_eq!(row(&mut gui, PLACE), "", "out");
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "light".into(), seq, generation, why: "could not reach server".into() });
+    assert_eq!(gui.app.search_phase(), SearchPhase::Failed);
     assert_eq!(row(&mut gui, PLACE), "", "failed");
     land(&mut gui, "light", hits([0; 5]));
     assert_eq!(gui.app.search_phase(), SearchPhase::Landed);
@@ -1898,8 +1899,8 @@ fn a_list_with_no_row_says_which_empty_it_is() {
     type_text(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
     assert_eq!(said(&mut gui), ("searching…".into(), theme.accent));
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
     assert_eq!(said(&mut gui), ("! Could not finish the search".into(), theme.gold));
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
