@@ -941,7 +941,7 @@ pub(crate) mod tests {
     use crate::tui::app::{App, Effect, Entry, Focus, KnownServer, Origin, Queued, Session, Tab};
     use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
-    const HOST: &str = "http://host:3000";
+    pub(crate) const HOST: &str = "http://host:3000";
     const B: i64 = 1;
     const C: i64 = 4;
     const LOCALES: [&str; 10] = ["en", "de", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
@@ -2908,7 +2908,7 @@ pub(crate) mod tests {
     }
 
     /// Every mark there is, and what its words are in English.
-    const MARKS: [(JobMark, &str); 9] = [
+    pub(crate) const MARKS: [(JobMark, &str); 9] = [
         (JobMark::Waiting, "waiting"),
         (JobMark::Copying, "copying…"),
         (JobMark::Stopping, "stopping…"),

@@ -1,7 +1,6 @@
 //! The Files room drawn by egui in the GUI's own window, a part of the
 //! Library's frame, which the chrome hosts (src/gui/middle.rs): Files on the
-//! session's own server, and on a peer once the room is whole there
-//! (`middle::PEERS_ON`).
+//! session's own server and on a peer's.
 //!
 //! What every browse room draws alike is in a module of their own
 //! (src/gui/browse/egui_view.rs): the room's geometry, line two, the rows on

@@ -453,6 +453,65 @@ fn search_is_egui_in_the_window_and_a_peers_is_the_cells() {
     assert_eq!(face_of(&gui), None, "a peer's");
 }
 
+/// In the running window a peer's Files is egui's, with no test asking for it
+/// ([`ChromeUi::forced`]), with a session and without one, and it alone of the
+/// peer's rooms: Search is the cells' there, and every list room, a genre's
+/// songs, both walls and an album's page of either, and the rooms nobody's
+/// face draws. With the room's face off Files is the cells' too. Guards a
+/// peer's Files every test sees in egui and nobody else does, and a room of a
+/// peer's whose face came on with it.
+///
+/// [`ChromeUi::forced`]: crate::gui::chrome::ChromeUi
+#[test]
+fn a_peers_files_is_egui_in_the_window_and_its_other_rooms_are_the_cells() {
+    let mut gui = frame_gui(0);
+    // As the window's own panel leaves them.
+    (gui.faces, gui.chrome.forced) = (FRAME, None);
+    gui.app.session.peer = Some((HOST.into(), 3));
+    for (index, room) in ROOMS.iter().enumerate() {
+        gui.active = index;
+        for connected in [true, false] {
+            gui.app.connected = connected;
+            let face = (index == FILES_NAV).then_some(Room::Files);
+            assert_eq!(face_of(&gui), face, "a peer's {}, connected: {connected}", room.label());
+        }
+    }
+    gui.app.connected = true;
+    gui.active = FILES_NAV;
+    gui.faces.room = false;
+    assert_eq!(face_of(&gui), None, "with the room's face off");
+
+    // Down each drill of the Library rooms, whose own face each has on the
+    // session's own server.
+    let album = || LibraryData::Albums(vec![Album { name: Some("Dummy".into()), artist: Some("Artist 00".into()), ..Default::default() }]);
+    let cells_on_a_peer = |gui: &mut Gui, face: Room| {
+        let forced = std::mem::replace(&mut gui.chrome.forced, None);
+        gui.faces = FRAME;
+        assert_eq!(face_of(gui), Some(face), "on the session's own server");
+        gui.app.session.peer = Some((HOST.into(), 3));
+        assert_eq!(face_of(gui), None, "a peer's {face:?}");
+        gui.app.session.peer = None;
+        gui.chrome.forced = forced;
+    };
+    let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
+    gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+    land(&mut gui, songs(3));
+    cells_on_a_peer(&mut gui, Room::Lists);
+    for nav in [ALBUMS_NAV, ARTISTS_NAV] {
+        let mut gui = frame_gui(0);
+        gui.act(Act::Nav(nav));
+        if nav == ARTISTS_NAV {
+            land(&mut gui, listed(nav));
+            gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+        }
+        land(&mut gui, album());
+        cells_on_a_peer(&mut gui, Room::Wall);
+        gui.act(Act::AlbCell(0));
+        land(&mut gui, songs(3));
+        cells_on_a_peer(&mut gui, Room::Album);
+    }
+}
+
 /// Where egui draws Files, the cells draw nothing in the room's columns and
 /// register nothing there, no press, right press or scroll bar, though its
 /// list overflows; the room neither opened nor closed in cells, so nothing of

@@ -4,10 +4,9 @@
 //! line two the controls every browse room shares, then the rows. Its
 //! cells face is here ([`draw`]), moved whole from the shell; the pieces
 //! the other browse rooms share with it (the controls line, the marked
-//! rows, the count, back) stay there. In the GUI's own window Files on the
-//! session's own server has an egui face inside the Library's frame
-//! (`egui_view`), which draws from the same model (`view`); a peer's Files
-//! has it too, dark until it is whole (`middle::PEERS_ON`).
+//! rows, the count, back) stay there. In the GUI's own window Files, on the
+//! session's own server and on a peer's, has an egui face inside the
+//! Library's frame (`egui_view`), which draws from the same model (`view`).
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
