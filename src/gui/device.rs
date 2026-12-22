@@ -741,7 +741,9 @@ fn take_wants(gui: &mut Gui) {
         // Signed in again to that server only: its own edit form.
         Some(crate::device::Wants::SignIn(id)) => {
             let saved = id.filter(|id| super::servers::place_of(gui, id).is_some());
-            gui.act(saved.map_or(Act::SrvAdd, Act::SrvEdit))
+            let quit = gui.act(saved.map_or(Act::SrvAdd, Act::SrvEdit));
+            super::servers::edit_signs_in(gui);
+            quit
         }
         None => false,
     };
@@ -1005,6 +1007,21 @@ mod tests {
             assert_eq!(row(&buf, 22).trim(), "Updated from v0.7.0 just now. The SD card was not touched.");
             assert_eq!(row(&buf, 23).trim(), "o advanced · d details · Esc library");
         }
+    }
+
+    /// A card's server that has refused this computer is signed in to again in
+    /// its own edit form. That opened out of public mode where the entry has
+    /// no account, and the password had no field.
+    #[test]
+    fn a_cards_sign_in_opens_its_servers_edit_on_the_account() {
+        let _en = english();
+        let mut gui = on_tab();
+        let attic = "http://attic.local:3000".to_string();
+        gui.config.servers = vec![crate::config::ServerEntry { url: attic.clone(), ..Default::default() }];
+        gui.device.page.as_mut().expect("the page").want(crate::device::Wants::SignIn(Some(attic.clone())));
+        take_wants(&mut gui);
+        let form = gui.servers.form.as_ref().expect("its form");
+        assert_eq!((form.editing.as_ref(), form.public, form.focus), (Some(&attic), false, 1));
     }
 
     #[test]

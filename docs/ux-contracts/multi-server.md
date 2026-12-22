@@ -148,7 +148,14 @@ parent changes a peer's label only.
    is up goes on with the new sign-in and the trust where it is, and as
    another account it is connected anew. And a form put
    away before its server has answered, an Add's or an Edit's, saves
-   nothing and opens nothing *(2026-12-22)*.
+   nothing and opens nothing *(2026-12-22)*. What it is to save and cannot
+   write, it says, and stays with what was typed, but for the password; a
+   default, a hide or a removal that is not written is said at the bottom,
+   and so is a sign-in that is not kept with its server, once that is up
+   *(2026-12-22)*. The MP3 Player page opens an edit to sign in again, on
+   the account, not in public mode. A server behind a pairing code has no
+   edit here, and nothing opens for it yet; picked in the header it asks for
+   its sign-in.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
@@ -1417,14 +1424,13 @@ additions to drawn idioms. Revisit if discussion disagrees.
   in the list, and it was the default still. It goes with all of that now;
   what stays in the file is said, and the file is never written over. **Left
   as it is:** the file is not cleaned later on, once it can be read, and a
-  server's address edited meanwhile leaves its token under the old one,
-  unsaid.
+  server's address edited meanwhile leaves its token under the old one.
 - **2026-12-22 — The servers' windows, their keys and their words** (clauses
-  5, 25, 35). In the desktop window a paste with the cursor on a server that was
-  found went nowhere, for no field had said that it had the keys, and Ctrl+V
-  typed a "v" there instead. So did Ctrl with any letter, at the end of a
-  password unseen. A code pasted there goes to the code's field now, and
-  Ctrl with a letter types nothing.
+  5, 7, 25, 35). In the desktop window a paste with the cursor on a server
+  that was found went nowhere, for no field had said that it had the keys,
+  and Ctrl+V typed a "v" there instead. So did Ctrl with any letter, at the
+  end of a password unseen. A code pasted there goes to the code's field
+  now, and Ctrl with a letter types nothing.
   The question before a server goes (clauses 25, 35) lit Remove and put it
   first, in a red frame with a cross, and Enter did nothing there. It is a
   gate like the others now, with Keep first and lit. Of a peer it asks "Forget",
@@ -1432,3 +1438,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
   Of the servers found on the network a fifth was never drawn, though the
   cursor went to it and Enter took it. The list follows the cursor and the
   wheel.
+  An edit (clause 7) opened out of public mode at a server without an
+  account, and saved nothing without one. And where the player could not
+  read its config as it started, which it then does not write over, an Add,
+  an Edit, Make default, Hide, Remove and the Settings switches did nothing
+  or forgot it, without a word. Each says now that it could not be saved,
+  and why. A sign-in that could not be kept as its server was added or
+  edited was said and written over in the same moment, by "saved" or
+  "reaching". It is said after that.

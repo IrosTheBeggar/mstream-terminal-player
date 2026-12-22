@@ -307,9 +307,9 @@ pub(crate) struct ServersUi {
     /// The session leaves a connected server that is no longer listed as it
     /// was, once the user's hands are free ([`hand_over`]).
     handing_over: Option<HandOver>,
-    /// What is said once the switch to this server has landed. What fails
-    /// meanwhile takes nothing of it.
-    after: Option<(String, String)>,
+    /// What is said once the switch to this server has landed, and whether it
+    /// is an error. What fails meanwhile takes nothing of it.
+    after: Option<(String, (String, bool))>,
     /// How many Adds and Edits were sent.
     asks: u64,
     versions: HashMap<String, Probe>,
@@ -452,19 +452,38 @@ fn open_edit(gui: &mut Gui, index: usize) {
         return; // a tunnel identity is not an editable address
     }
     let locked_url = is_bundled(gui, &entry.url);
+    // Where nobody has an account, none is asked for. One known by a token
+    // alone has one: a public save would let that go.
+    let has_a_token = gui.app.servers.iter().any(|s| s.token.is_some() && config::same_server(&s.id, &entry.url));
+    let public = entry.username.is_none() && !has_a_token;
     let form = Form {
         stage: FormStage::Direct,
         server: entry.url.clone(),
         username: entry.username.clone().unwrap_or_default(),
         self_signed: entry.self_signed,
+        public,
         editing: Some(entry.url.clone()),
         switch: false,
         locked_url,
         // The address cannot take a key, so the cursor starts past it.
-        focus: if locked_url { 1 } else { 0 },
+        focus: match (locked_url, public) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 3,
+        },
         ..Form::add()
     };
     show_form(gui, form);
+}
+
+/// The Edit that is up was opened to sign in, as the MP3 Player page opens
+/// one for a card whose server has refused this computer: on the account,
+/// whether or not the entry has one.
+pub(crate) fn edit_signs_in(gui: &mut Gui) {
+    if let Some(form) = gui.servers.form.as_mut().filter(|form| form.editing.is_some()) {
+        form.public = false;
+        form.focus = 1;
+    }
 }
 
 /// Whether `url` is the server this player was installed beside (contract
@@ -593,29 +612,51 @@ fn open_qr(gui: &mut Gui, index: usize) {
 /// fresh copy back to the Gui — so a stale in-memory config can never
 /// undo what another flow (a connect's SaveSession, an exit-time
 /// remember) has written since boot.
+///
+/// False where nothing was written, and the note line says why.
 pub(crate) fn update_config(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> bool {
+    let Err(words) = write_config(gui, mutate) else { return true };
+    if let Some(words) = words {
+        gui.note = Some((words, true));
+    }
+    false
+}
+
+/// [`update_config`] for a form, which says why itself and stays: what was
+/// typed is there still, but for the password.
+fn update_config_from_form(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> bool {
+    let Err(words) = write_config(gui, mutate) else { return true };
+    if let Some(form) = gui.servers.form.as_mut() {
+        form.submitting = false;
+        form.password.clear();
+        form.error = words;
+    }
+    false
+}
+
+/// The write, or what to say of it.
+fn write_config(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> Result<(), Option<String>> {
     if !gui.config_ok {
-        return false;
+        return Err(unsaved(gui));
     }
     gui.flush_prefs();
-    let mut config = match config::load() {
-        Ok(config) => config,
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            return false;
-        }
-    };
+    let mut config = config::load().map_err(|e| Some(could_not_save(&e)))?;
     mutate(&mut config);
-    match config::save(&config) {
-        Ok(()) => {
-            gui.config = config;
-            true
-        }
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            false
-        }
-    }
+    config::save(&config).map_err(|e| Some(could_not_save(&e)))?;
+    gui.config = config;
+    Ok(())
+}
+
+/// What is said of a choice that is not kept, since the config would not
+/// load as the player started and is not written over: nothing where it did.
+pub(crate) fn unsaved(gui: &Gui) -> Option<String> {
+    gui.config_fault.as_deref().map(could_not_save)
+}
+
+/// The first line of the fault: which file, and where in it. The parser
+/// draws the place under that.
+fn could_not_save(fault: &str) -> String {
+    t!("note.settings_save_failed", err = fault.lines().next().unwrap_or_default()).to_string()
 }
 
 /// The room's rows in display order — peers under their parent — as
@@ -772,7 +813,7 @@ pub(crate) fn to_parent(gui: &mut Gui, url: &str, after: Option<String>) -> bool
     switch_to(gui, index);
     let there = config::same_server(&gui.app.session.server_id, &parent);
     if there {
-        gui.servers.after = after.map(|words| (parent, words));
+        gui.servers.after = after.map(|words| (parent, (words, false)));
     }
     there
 }
@@ -1310,9 +1351,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
     {
         let username = (!username.is_empty()).then_some(username);
         let new_url = server.clone();
-        let mut credentials = config::load_credentials().unwrap_or_default();
+        let credentials = config::load_credentials();
         let moved = !config::same_server(&old, &new_url);
-        let saved = update_config(gui, |config| {
+        let saved = update_config_from_form(gui, |config| {
             if let Some(entry) =
                 config.servers.iter_mut().find(|s| config::same_server(&s.url, &old))
             {
@@ -1328,17 +1369,19 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         });
         if saved {
             let mut anew = false;
+            let mut kept = true;
             if moved {
                 // What the App holds under the old identity — queued rows,
                 // owed plays, the session, the DJ — follows.
                 anew = follow_the_edit(gui, &old, &new_url);
                 // The token was issued to the same server under its old
                 // spelling; it moves with the entry.
-                if let Some(token) = config::token_for(&credentials, &old) {
+                kept = credentials.is_ok_and(|mut credentials| {
+                    let Some(token) = config::token_for(&credentials, &old) else { return true };
                     config::store_token(&mut credentials, &old, None);
                     config::store_token(&mut credentials, &new_url, Some(token));
-                    let _ = config::save_credentials(&credentials);
-                }
+                    config::save_credentials(&credentials).is_ok()
+                });
                 gui.servers.versions.remove(&old);
             }
             // The book is reread, and not before the token has moved: read
@@ -1351,6 +1394,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
                 connect_renamed(gui);
             } else {
                 ask_as_saved(gui, &new_url);
+            }
+            if !kept {
+                say_unkept(gui, &new_url);
             }
             if gui.settings_room == Some(SettingsRoom::Servers) {
                 probe_version(gui, new_url.clone(), new_url, self_signed);
@@ -1444,16 +1490,13 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         return;
     }
     // An unreadable credentials file is not written over with the one token
-    // in hand (every other server's would go with it): said, and skipped.
-    let mut credentials = match config::load_credentials() {
-        Ok(credentials) => Some(credentials),
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            None
-        }
-    };
+    // in hand: every other server's would go with it.
+    let mut credentials = config::load_credentials().ok();
     let moved = editing.as_deref().is_some_and(|old| !config::same_server(old, &url));
-    let saved = update_config(gui, |config| {
+    // Left out of it is the sign-in just made, or the one that is filed under
+    // the address that was.
+    let mut unkept = credentials.is_none() && (token.is_some() || moved);
+    let saved = update_config_from_form(gui, |config| {
         match &editing {
             Some(old) => {
                 if let Some(entry) =
@@ -1497,9 +1540,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
     }
     if let Some(mut credentials) = credentials {
         config::store_token(&mut credentials, &url, token);
-        if config::save_credentials(&credentials).is_err() {
-            gui.note = Some((t!("note.settings_save_failed", err = "credentials").to_string(), true));
-        }
+        unkept = config::save_credentials(&credentials).is_err();
     }
     // The book is reread with the token just saved, a server's whose address
     // stayed too: the old one is what it had.
@@ -1519,8 +1560,23 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
             ask_as_saved(gui, &url);
         }
     }
+    if unkept {
+        say_unkept(gui, &url);
+    }
     if gui.settings_room == Some(SettingsRoom::Servers) {
         probe_version(gui, url.clone(), url, self_signed);
+    }
+}
+
+/// The line after `url` was saved without its sign-in: the server will ask
+/// for it at the next start. Where it is being gone to, "reaching…" stands
+/// first, and this once it has answered.
+fn say_unkept(gui: &mut Gui, url: &str) {
+    let note = (could_not_save("credentials"), true);
+    let reached = gui.servers.switching.clone().filter(|id| config::same_server(config::account_of(id), url));
+    match reached {
+        Some(id) => gui.servers.after = Some((id, note)),
+        None => gui.note = Some(note),
     }
 }
 
@@ -1667,10 +1723,10 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) -> bool {
                 gui.note = None;
             }
             // Why it was gone to outlasts the "reaching…" that covered it.
-            if let Some((to, words)) = gui.servers.after.take()
+            if let Some((to, note)) = gui.servers.after.take()
                 && config::same_server(&to, id)
             {
-                gui.note = Some((words, false));
+                gui.note = Some(note);
             }
             // Seated by its answer alone, a pasted code's server or one left
             // before it answered opens where it was left. The one the
@@ -4111,6 +4167,140 @@ mod tests {
         let credentials = config::load_credentials().unwrap();
         assert_eq!(config::token_for(&credentials, "http://attic.lan:3000"), Some("jwt".into()));
         assert_eq!(config::token_for(&credentials, "http://attic.local:3000"), None);
+    }
+
+    /// Edit asked for an account at a server that has none, and saved nothing
+    /// without one: its address could not be put right until "public" was
+    /// found and ticked. From the MP3 Player page it is opened to sign in.
+    #[test]
+    fn an_edit_opens_public_where_there_is_no_account() {
+        let office = "http://office.local:3000";
+        let mut gui = two_server_gui();
+        let opens = |gui: &mut Gui, row: usize| {
+            gui.act(Act::SrvEdit(gui.config.servers[row].url.clone()));
+            let form = gui.servers.form.as_ref().expect("the edit is up");
+            (form.public, form.focus)
+        };
+        assert_eq!(opens(&mut gui, 0), (false, 0), "paul's");
+        assert_eq!(opens(&mut gui, 1), (true, 0));
+        edit_signs_in(&mut gui);
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.public, form.focus, form.server.as_str()), (false, 1, office), "the page's own door");
+        // The installer's server has its address locked, and then nothing to
+        // type in.
+        gui.app.bundled_server = Some(office.into());
+        assert_eq!(opens(&mut gui, 1), (true, 3));
+        // A token without a name is a sign-in, which a public save drops.
+        let mut credentials = config::Credentials::default();
+        config::store_token(&mut credentials, office, Some("jwt".into()));
+        gui.app.servers = crate::tui::known_servers(&gui.config, &credentials);
+        assert_eq!(opens(&mut gui, 1), (false, 1));
+        // No door opens an Add on its account.
+        gui.act(Act::SrvAdd);
+        edit_signs_in(&mut gui);
+        assert_eq!(gui.servers.form.as_ref().unwrap().focus, 0);
+    }
+
+    /// With a config that would not load nothing is written over it, and
+    /// nothing said so: an Add that had answered stood there as if nobody had
+    /// pressed Connect, and Make default did nothing.
+    #[test]
+    fn what_could_not_be_saved_is_said_in_the_form_and_on_the_line() {
+        let _en = english();
+        let scratch = Scratch::new("gui-unsaved");
+        for broken_at_start in [true, false] {
+            std::fs::write(scratch.dir.join("config.toml"), "servers = what\n").unwrap();
+            let fault = config::load().map(|_| ()).expect_err("it does not load");
+            assert!(fault.lines().count() > 1, "{fault}");
+            let mut gui = two_server_gui();
+            gui.config_ok = !broken_at_start;
+            gui.config_fault = broken_at_start.then(|| fault.clone());
+            let words = t!("note.settings_save_failed", err = fault.lines().next().unwrap()).to_string();
+
+            for editing in [None, Some("http://office.local:3000".to_string())] {
+                open_add(&mut gui);
+                let form = gui.servers.form.as_mut().unwrap();
+                (form.stage, form.submitting) = (FormStage::Direct, true);
+                (form.server, form.password) = ("http://barn.local:3000".into(), "s3cret".into());
+                form.editing = editing.clone();
+                let (username, token) = (Some("paul".to_string()), Some("jwt".to_string()));
+                apply_outcome(&mut gui, Outcome { url: "http://barn.local:3000".into(), username, token, self_signed: false, switch: editing.is_none(), editing, result: Ok(()) });
+                let form = gui.servers.form.as_ref().expect("the form stays");
+                assert_eq!(form.error.as_deref(), Some(words.as_str()));
+                assert_eq!((form.server.as_str(), form.password.as_str(), form.submitting), ("http://barn.local:3000", "", false));
+            }
+            // An edit that types no password is saved from the form itself.
+            gui.act(Act::SrvEdit("http://attic.local:3000".into()));
+            gui.servers.form.as_mut().unwrap().server = "http://attic.lan:3000".into();
+            submit_form(&mut gui);
+            assert_eq!(gui.servers.form.as_ref().expect("the form stays").error.as_deref(), Some(words.as_str()));
+            gui.act(Act::FormCancel);
+
+            let office = || "http://office.local:3000".to_string();
+            let mut acts = vec![vec![Act::SrvDefault(office())], vec![Act::SrvRemove(office()), Act::SrvConfirm(true)]];
+            if broken_at_start {
+                acts.push(vec![Act::Row(crate::gui::ROW_GAPLESS)]);
+            }
+            for presses in acts {
+                gui.note = None;
+                for act in presses.clone() {
+                    gui.act(act);
+                }
+                assert_eq!(gui.note, Some((words.clone(), true)), "{presses:?}");
+            }
+            assert!(gui.config.servers.len() == 2 && gui.pending.iter().all(|e| !matches!(e, Effect::Api(ApiCmd::Connect { .. }))));
+            assert!(config::token_for(&config::load_credentials().unwrap(), "http://barn.local:3000").is_none());
+        }
+    }
+
+    /// Where the file with the sign-ins could not be read, the one that an Add
+    /// or an Edit had made was not kept, and "saved…" or "reaching…" stood over
+    /// the word of it at once: the password was asked for again at the next
+    /// start, and nobody had said why. A server without an account has none.
+    #[test]
+    fn a_sign_in_that_was_not_kept_is_said_where_nothing_stands_over_it() {
+        let _en = english();
+        let scratch = Scratch::new("gui-unkept");
+        let _ = &scratch;
+        let (office, barn) = ("http://office.local:3000", "http://barn.local:3000");
+        let broken = "not = [toml";
+        let unkept = Some(("could not save settings: credentials".to_string(), true));
+        let gui = || {
+            let mut gui = two_server_gui();
+            config::save(&gui.config).unwrap();
+            std::fs::write(config::credentials_path().unwrap(), broken).unwrap();
+            gui.config_ok = true;
+            gui
+        };
+        let answered = |url: &str, token: Option<&str>, editing: Option<&str>| {
+            let (username, token) = (token.map(|_| "paul".to_string()), token.map(str::to_string));
+            let (switch, editing) = (editing.is_none(), editing.map(str::to_string));
+            Outcome { url: url.into(), username, token, self_signed: false, switch, editing, result: Ok(()) }
+        };
+        // Edited: a password for it, another address, and neither.
+        for (url, token, says) in [(office, Some("ot"), true), (barn, None, true), (office, None, false)] {
+            let mut gui = gui();
+            apply_outcome(&mut gui, answered(url, token, Some(office)));
+            assert_eq!(gui.note == unkept, says, "{url}, {token:?}: {:?}", gui.note);
+            assert!(gui.config.servers.iter().any(|s| s.url == url));
+        }
+        // Another address, and no password typed.
+        let mut one = gui();
+        open_edit(&mut one, 0);
+        one.servers.form.as_mut().unwrap().server = "http://attic.lan:3000".into();
+        one.app.connected = false;
+        one.app.session = Default::default();
+        submit_form(&mut one);
+        assert_eq!(one.note, unkept);
+        // Added: the server is gone to, and says it once it is up.
+        for (token, says) in [(Some("bt"), true), (None, false)] {
+            let mut gui = gui();
+            apply_outcome(&mut gui, answered(barn, token, None));
+            assert!(gui.servers.switching.as_deref() == Some(barn) && said(&gui).is_some_and(|line| line.starts_with("reaching")), "{:?}", gui.note);
+            deliver(&mut gui, Event::Connected { server: barn.into(), id: barn.into(), username: None, token: None, ping: Box::default() });
+            assert_eq!(gui.note == unkept, says, "{token:?}: {:?}", gui.note);
+        }
+        assert_eq!(std::fs::read_to_string(config::credentials_path().unwrap()).unwrap(), broken, "the others' are left as they are");
     }
 
     /// The App's book was read again before the token an edit moves, or gets,

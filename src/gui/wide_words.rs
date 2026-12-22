@@ -269,8 +269,10 @@ fn servers(look: &mut Look) {
 
     gui.act(Act::SrvEdit(OFFICE.into()));
     look.draw("a server's form", &mut gui);
-    for (field, words) in [(3, t!("gui.srv.self_signed")), (4, t!("gui.srv.public"))] {
-        look.answers(&gui, &Act::FormToggle(field), &format!("{} {words}", check_glyphs().1));
+    // It has no account, so the form is on "public".
+    let (on, off) = check_glyphs();
+    for (field, words, tick) in [(3, t!("gui.srv.self_signed"), off), (4, t!("gui.srv.public"), on)] {
+        look.answers(&gui, &Act::FormToggle(field), &format!("{tick} {words}"));
     }
 }
 

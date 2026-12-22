@@ -625,6 +625,8 @@ pub(crate) struct Gui {
     /// A config that failed to LOAD is never written back — the wizard and
     /// player rule, kept here too.
     config_ok: bool,
+    /// Why it failed, for what is asked to be kept and is not.
+    config_fault: Option<String>,
     ui: Surface<Act>,
     /// Index into [`NAV`].
     active: usize,
@@ -785,6 +787,7 @@ impl Gui {
             pending: Vec::new(),
             config,
             config_ok,
+            config_fault: None,
             ui,
             active: FILES_NAV,
             room_gen: None,
@@ -1074,6 +1077,12 @@ impl Gui {
             }
             ROW_HINTS => self.set_key_hints(!self.config.gui.key_hints),
             _ => {}
+        }
+        // A setting that goes with the player when it closes says so.
+        if matches!(row, ROW_BLEND | ROW_GAPLESS | ROW_BLEND_SKIPS | ROW_PAUSE_FADE | ROW_RESUME | ROW_HINTS)
+            && let Some(words) = servers::unsaved(self)
+        {
+            self.note = Some((words, true));
         }
     }
 
@@ -1556,8 +1565,8 @@ impl Gui {
             // Activation is the TUI's Enter: toggles flip, the blend steps
             // up, radios choose.
             Act::Row(i) => self.adjust_row(i, 1),
-            Act::BlendDown => self.adjust_blend(-1),
-            Act::BlendUp => self.adjust_blend(1),
+            Act::BlendDown => self.adjust_row(ROW_BLEND, -1),
+            Act::BlendUp => self.adjust_row(ROW_BLEND, 1),
             Act::NowTab(index) => {
                 now::shut_modes(self);
                 self.forward(Action::SelectNowTab(index));
@@ -4745,9 +4754,9 @@ fn start(
     // server — then the GUI's read of what is on disk (the [gui] section,
     // and the save guard).
     let start = tui::startup(server, token, bundled);
-    let (config, config_ok) = match config::load() {
-        Ok(config) => (config, true),
-        Err(_) => (Config::default(), false),
+    let (config, config_fault) = match config::load() {
+        Ok(config) => (config, None),
+        Err(e) => (Config::default(), Some(e)),
     };
     let (event_tx, event_rx) = std::sync::mpsc::channel();
     let (audio_tx, tap) = worker::spawn_audio(event_tx.clone());
@@ -4761,7 +4770,8 @@ fn start(
     app.tap = Some(tap);
     let pending = app.start();
 
-    let mut gui = Gui::new(config, config_ok, app);
+    let mut gui = Gui::new(config, config_fault.is_none(), app);
+    gui.config_fault = config_fault;
     gui.pending = pending;
     // The SD card transfer's worker is the GUI's, for the whole session
     // (mp3-player-screen contract, clause 55).
