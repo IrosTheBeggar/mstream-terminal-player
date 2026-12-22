@@ -130,7 +130,7 @@ pub(crate) struct AlbumFace<'a> {
 pub(crate) fn show_album(ui: &Ui, view: &AlbumFace, cx: &BrowseCx) -> BrowseShown {
     let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
     let way = way_out(&pen, PAGE, &view.head.back, false);
-    album_line(&mut pen, &way, &view.head);
+    album_line(&mut pen, &way, &view.head, None);
     pen.controls(&view.controls);
     match &view.body {
         Body::Rows(rows) => pen.rows(rows, view.place),
@@ -348,6 +348,8 @@ fn artist_head(pen: &mut Pen, artist: &str, head: &WallHead) {
         credit: None,
         year: 0.0,
         count: count.as_ref().map_or(0.0, |runs| APART + studio::runs_width(ui, runs)),
+        tail: 0.0,
+        spot: 0.0,
     };
     let stands = fit(ui, &line, false);
     let way = way_out(pen, ARTIST_WALL, &back, true);

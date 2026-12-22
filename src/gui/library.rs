@@ -515,7 +515,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
     }
     let way = match here {
         LibraryNode::Genre(genre, _) => Way::Genre(genre),
-        _ => Way::Root { opener: moods::offered_here(gui) },
+        _ => Way::Root { opener: moods::offered_here(gui), tail: false },
     };
     let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), switch_on(gui));
     let (skip, rows) = rows_of(&gui.app, at_root(gui));

@@ -1222,6 +1222,9 @@ pub(crate) const APART: f32 = 16.0;
 /// to before it goes (the cells' 12 cells).
 const CREDIT_SEP: &str = " \u{2014} ";
 const CREDIT_FLOOR: f32 = 96.0;
+/// The least the name is cut to while the page's spot stands beside it (the
+/// cells' 12 cells).
+const NAME_FLOOR: f32 = 96.0;
 
 /// A line that says where the room stands, measured in points, each piece as
 /// wide as it is drawn: what `keep_doors::Head` is in cells.
@@ -1236,6 +1239,10 @@ pub(crate) struct Line<'a> {
     /// The year, and the count with the room it keeps before it; 0 for none.
     pub year: f32,
     pub count: f32,
+    /// A peer's " · read-only" after the name, and the page's spot, drawn or
+    /// not, with the room before it ([`SPOT_GAP`]); 0 for none.
+    pub tail: f32,
+    pub spot: f32,
 }
 
 /// How a [`Line`] stands once it fits.
@@ -1249,15 +1256,19 @@ pub(crate) struct Stands {
     pub room: f32,
     pub year: bool,
     pub count: bool,
+    pub tail: bool,
+    pub spot: bool,
 }
 
 /// `line` with what does not fit gone, as the cells' line gives way
 /// (`keep_doors::fit_album`), by the one order the two faces share
-/// ([`LADDER`]): the count, the year, then the way back to its chevron. Then
-/// the credit is cut, to [`CREDIT_FLOOR`] at the least, and goes; and last the
-/// name is cut. A credit that went whole gives the way back, the year and the
-/// count back as far as they fit without it. One that the way back names
-/// (`named`) is said only once the word has gone.
+/// ([`LADDER`]): the read-only, the count, the year, then the way back to its
+/// chevron. Then the credit is cut, to [`CREDIT_FLOOR`] at the least, and goes;
+/// and last the name is cut. A credit that went whole gives the way back, the
+/// year and the count back as far as they fit without it. One that the way
+/// back names (`named`) is said only once the word has gone. The page's spot
+/// has its room before any of them: it goes only where the name would be cut
+/// to less than [`NAME_FLOOR`] beside it, and the name takes the room.
 pub(crate) fn fit(ui: &Ui, line: &Line, named: bool) -> Stands {
     let bare = named.then(|| fit_with(ui, line, None)).filter(|bare| !bare.short);
     bare.unwrap_or_else(|| fit_with(ui, line, line.credit))
@@ -1268,22 +1279,27 @@ fn fit_with(ui: &Ui, line: &Line, credit: Option<&str>) -> Stands {
     let wide = |words: &str| studio::width_of(ui, words, strong(WORDS));
     let title = credit.map_or_else(|| line.name.to_string(), |credit| format!("{}{CREDIT_SEP}{credit}", line.name));
     let title_w = wide(&title);
-    for keep_doors::Step { count, year, short, .. } in LADDER {
-        let (count, year) = (count && line.count > 0.0, year && line.year > 0.0);
+    let spot = line.spot > 0.0;
+    let some = |stands: bool, wide: f32| if stands { wide } else { 0.0 };
+    for keep_doors::Step { tail, count, year, short } in LADDER {
+        let (tail, count, year) = (tail && line.tail > 0.0, count && line.count > 0.0, year && line.year > 0.0);
         let lead = if short { line.lead.1 } else { line.lead.0 };
-        let used = lead + title_w + if year { line.year } else { 0.0 } + if count { line.count } else { 0.0 };
+        let used = lead + title_w + some(year, line.year) + some(count, line.count) + some(tail, line.tail) + line.spot;
         if used <= line.room {
-            return Stands { short, title, room: title_w + 1.0, year, count };
+            return Stands { short, title, room: title_w + 1.0, year, count, tail, spot };
         }
     }
-    let left = line.room - line.lead.1;
+    let bare = line.room - line.lead.1;
+    let left = bare - line.spot;
     if let Some(credit) = credit
         && wide(line.name) + wide(CREDIT_SEP) + wide(credit).min(CREDIT_FLOOR) > left
     {
         return fit_with(ui, line, None);
     }
     // Cut at the whole points under its room, where egui cuts.
-    Stands { short: true, title, room: left.floor(), year: false, count: false }
+    let spot = spot && title_w.min(NAME_FLOOR) <= left;
+    let room = if spot { left } else { bare };
+    Stands { short: true, title, room: room.floor(), year: false, count: false, tail: false, spot }
 }
 
 /// How far in from the room's left what follows the way back starts: `after`
@@ -1323,30 +1339,42 @@ pub(crate) fn runs_from(pen: &Pen, line: Rangef, x: f32, runs: &[Run]) {
 /// `head`'s: the way back, named for where it goes; the album 16 after it, or
 /// after the small pointer where the way back is stepped, in the semibold and
 /// the text colour, its credit after a dash in the same; its year after a
-/// dot, dim, its figures in the monospace; and the count at the room's right.
-/// Short of room it gives way ([`fit`]), and shrunk to its chevron the way
-/// back leaves the album 24 in, as Files' back leaves its crumb. The way back
-/// is the one control on it. A head with no credit and no year, as a class
-/// of Search's or an artist has, is its name.
-pub(crate) fn album_line(pen: &mut Pen, way: &WayBack, head: &AlbumHead) {
+/// dot, dim, its figures in the monospace; the page's `spot`, on a peer's
+/// album page, 24 after what stands before it ([`draw_spot`]); and the count
+/// at the room's right. Short of room it gives way ([`fit`]), and shrunk to
+/// its chevron the way back leaves the album 24 in, as Files' back leaves its
+/// crumb. The way back is the one control on it but the spot. A head with no
+/// credit and no year, as a class of Search's or an artist has, is its name.
+///
+/// The count keeps 16 before it, or the spot's 8 where the page has one, drawn
+/// or not: by the drawn one alone the count would come and go as a row is
+/// held.
+pub(crate) fn album_line(pen: &mut Pen, way: &WayBack, head: &AlbumHead, spot: Option<&HeadSpot>) {
     let ui = pen.ui;
     let (back, name) = (studio::one_line(way.word), studio::one_line(&head.title));
     let credit = head.credit.as_deref().map(studio::one_line);
     let year = head.year.map(|year| aside(pen, &format!(" · {year}")));
     let count = head.count.as_deref().map(|count| aside(pen, count));
     let wide = |runs: &Vec<Run>| studio::runs_width(ui, runs);
+    let clear = if spot.is_some() { SPOT_ROOM } else { APART };
     let line = Line {
         room: pen.at.right - IN - pen.at.left,
         lead: lead(ui, &back, if way.stepped { STEP } else { APART }),
         name: &name,
         credit: credit.as_deref(),
         year: year.as_ref().map_or(0.0, wide),
-        count: count.as_ref().map_or(0.0, |runs| wide(runs) + APART),
+        count: count.as_ref().map_or(0.0, |runs| wide(runs) + clear),
+        tail: 0.0,
+        spot: spot.map_or(0.0, |spot| SPOT_GAP + spot_width(ui, &spot.words)),
     };
     let stands = fit(ui, &line, head.named);
-    let end = back_and_name(pen, way, &line, &stands);
+    let mut end = back_and_name(pen, way, &line, &stands);
     if let Some(runs) = year.filter(|_| stands.year) {
         runs_from(pen, way.on, end, &runs);
+        end += line.year;
+    }
+    if let Some(spot) = spot.filter(|_| stands.spot) {
+        draw_spot(pen, spot, end + SPOT_GAP);
     }
     if let Some(runs) = count.filter(|_| stands.count) {
         pen.count(way.on, &runs);

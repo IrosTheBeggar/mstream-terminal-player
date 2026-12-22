@@ -171,7 +171,7 @@ fn place(pen: &mut Pen, place: &PlaceLine, depth: usize) {
         PlaceLine::Menu(found) => runs_from(pen, on, pen.at.left, &aside(pen, found)),
         PlaceLine::Inside(head) => {
             let id = Id::new("library-search-back").with(depth);
-            album_line(pen, &WayBack { on, id, act: Act::SearchBack, word: &head.back, stepped: true }, head);
+            album_line(pen, &WayBack { on, id, act: Act::SearchBack, word: &head.back, stepped: true }, head, None);
         }
     }
 }

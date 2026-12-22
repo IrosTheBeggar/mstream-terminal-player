@@ -582,13 +582,15 @@ fn an_albums_head_gives_way_in_points_in_the_cells_order() {
                     credit,
                     year: runs(" · 2019"),
                     count: runs("3 items") + 16.0,
+                    tail: 0.0,
+                    spot: 0.0,
                 };
                 let stands = fit(ui, &line, named);
                 let credited = stands.title.len() > name.len();
                 if credit.is_some() && !named && !credited {
                     assert_eq!(stands, fit(ui, &Line { credit: None, ..line }, false), "{name} in {room}: as with no credit");
                 }
-                let Stands { short, title, room: given, year, count } = stands;
+                let Stands { short, title, room: given, year, count, .. } = stands;
                 let wide = studio::width_of(ui, &title, strong(13.0));
                 let whole = wide <= given;
                 let used = if short { 24.0 } else { line.lead.0 } + wide.min(given) + if year { line.year } else { 0.0 } + if count { line.count } else { 0.0 };
@@ -1113,7 +1115,7 @@ fn an_artists_line_one_is_the_way_back_his_name_the_count_and_the_pager() {
     let in_points = rig.measure(|ui| {
         let count = studio::runs_width(ui, &studio::figured("6 albums", &[], body(13.0), mono(12.0), egui::Color32::WHITE)) + 16.0;
         let wide = studio::width_of(ui, long, strong(13.0));
-        let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count };
+        let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count, tail: 0.0, spot: 0.0 };
         (80..=800).rev().map(|room| fit(ui, &line(room), false)).map(|stands| Told { count: stands.count, year: stands.year, word: !stands.short, credit: None, name: wide <= stands.room }).collect::<Vec<_>>()
     });
     let (cells, points) = (steps(in_cells), steps(in_points.into_iter()));

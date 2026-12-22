@@ -34,7 +34,7 @@ fn room(gui: &Gui) -> ListsView<'_> {
 /// Line one of the room `name` at its list, with `count` and, while they are
 /// `offered`, the mood Filters' opener, over nothing else; built by hand.
 fn root(name: &str, offered: bool, count: &str) -> ListsView<'static> {
-    let head = Head { way: Way::Root { opener: offered }, count: Some(count.into()) };
+    let head = Head { way: Way::Root { opener: offered, tail: false }, count: Some(count.into()) };
     let (lines, body) = (usize::from(offered), Body::Empty("".into()));
     ListsView { name: name.into(), head: Some(head), controls: None, lines, mood: None, letters: None, place: 0, body }
 }
@@ -205,6 +205,47 @@ fn inside_a_genre_line_one_is_the_way_back_and_the_genres_name() {
     let room = END - rig.count_width("2 items") - 16.0 - from;
     assert!(name.cut && near(name.wrap, room.floor()), "the whole points of {room}: {name:?}");
     assert!(name.rect.max.x <= count.rect.min.x - 16.0 + 0.01, "16 before the count: {name:?} {count:?}");
+}
+
+/// On a peer a list's name ends in " · read-only", regular and dim, on line
+/// one's baseline, the count at the right as ever, and none of it a control.
+/// It stands while the list loads, with no count. Short of room the read-only
+/// goes first, then the count, and only then is the name cut, 8 in from the
+/// room's right. Guards a count given up for the read-only in a wide face,
+/// and one laid over the other.
+#[test]
+fn a_peers_list_says_read_only_after_its_name_and_drops_it_before_its_count() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let tail = crate::gui::keep_doors::read_only_tail();
+    let peers = |name: &str, count: Option<&str>| {
+        let head = Head { way: Way::Root { opener: false, tail: true }, count: count.map(str::to_string) };
+        ListsView { head: Some(head), ..root(name, false, "") }
+    };
+    let shot = rig.rest(&peers("Artists", Some("3 items")), AWAY);
+    let (name, reads, count) = (shot.text("Artists"), shot.text(&tail), shot.text("3 items"));
+    assert!(near(name.rect.min.x, LEFT) && name.font == strong(13.0) && name.ink == pal.text, "{name:?}");
+    assert!(near(reads.rect.min.x, name.rect.max.x) && reads.font == body(13.0) && reads.ink == pal.dim && !reads.cut, "at its end: {reads:?}");
+    assert!(near(count.rect.max.x, END) && shot.line(ONE).len() == 3, "{:?}", shot.line(ONE));
+    let baseline = rig.baseline(ONE);
+    assert!(shot.line(ONE).iter().all(|text| near(text.baseline, baseline)), "on one baseline: {:?}", shot.line(ONE));
+    assert!(shot.out.spots.is_empty(), "no control: {:?}", shot.out.spots);
+    let loads = rig.rest(&peers("Artists", None), AWAY);
+    assert!(loads.has(&tail) && loads.line(ONE).len() == 2, "while it loads: {:?}", loads.line(ONE));
+
+    let mut steps = Vec::new();
+    let mut long = String::from("Artists ");
+    for _ in 0..60 {
+        long.push('m');
+        let shot = rig.rest(&peers(&long, Some("3 items")), AWAY);
+        let line = shot.line(ONE);
+        assert!(line.windows(2).all(|pair| pair[0].rect.max.x <= pair[1].rect.min.x + 0.01), "{long}: nothing over the next: {line:?}");
+        assert!(line.iter().all(|text| text.rect.max.x <= END + 0.01), "{long}: 8 in: {line:?}");
+        steps.push((shot.has(&tail), shot.has("3 items"), !shot.text(&long).cut));
+    }
+    steps.dedup();
+    assert_eq!(steps, [(true, true, true), (false, true, true), (false, false, true), (false, false, false)]);
 }
 
 /// The count is never dropped for the opener, and never meets it (clause
