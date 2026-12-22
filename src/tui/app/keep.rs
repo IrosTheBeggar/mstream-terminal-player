@@ -426,6 +426,18 @@ pub struct JobBook {
     unseen: BTreeSet<u64>,
 }
 
+impl JobBook {
+    /// What the book knows, put over a lookup's answer that may be older
+    /// than it: a copy still moving, and the newer word on one the answer
+    /// names. A finished one it does not name was cleared, elsewhere, since
+    /// the list was asked: nothing asks that while no copy runs.
+    fn join(&self, jobs: &mut RowJobs, found: &JobLookup) {
+        for job in self.jobs.values().filter(|job| job.live() || found.jobs.iter().any(|named| named.id == job.id)) {
+            jobs.merge(job);
+        }
+    }
+}
+
 /// A folder's folders as the picker asked them (clause 143).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Folders {
@@ -1559,8 +1571,8 @@ impl KeepState {
 
     /// Its server takes the sign-in saved for it no longer. What every frame
     /// asks for while it has no answer has one now: asked again it would be
-    /// refused again, as fast as the refusals come. The page's rows go
-    /// unmarked, and a picker's folders say why.
+    /// refused again, as fast as the refusals come. The page's rows keep
+    /// the marks they have, and a picker's folders say why.
     fn refused(&mut self) {
         self.marks.lookup = None;
         for folders in self.dest.folders.values_mut().filter(|folders| **folders == Folders::Asking) {
@@ -1645,7 +1657,7 @@ impl KeepState {
         if self.book.seen_live.remove(&job.id) {
             self.book.cancelling.remove(&job.id);
             self.news.push(job.clone());
-            self.marks.ended(job.id);
+            self.marks.ended(|held| held.id == job.id);
             return true;
         }
         false
@@ -2018,13 +2030,13 @@ impl BrowseMarks {
         }
     }
 
-    /// A copy that was live ended: the rows that held it go stale — asked
-    /// again once the page lists them again (spec §5.0, "re-ask only the
-    /// live recs"), the ones scrolled far off never.
-    fn ended(&mut self, id: i64) {
+    /// Copies that were live ended, or left the server's list: the rows that
+    /// hold one go stale — asked again once the page lists them again (spec
+    /// §5.0, "re-ask only the live recs"), the ones scrolled far off never.
+    fn ended(&mut self, which: impl Fn(&PluginJob) -> bool) {
         let mut stirred = false;
         for row in self.rows.values_mut() {
-            if row.asked && row.jobs.as_ref().is_some_and(|jobs| jobs.held.values().any(|j| j.id == id)) {
+            if row.asked && row.jobs.as_ref().is_some_and(|jobs| jobs.held.values().any(&which)) {
                 row.stale = true;
                 stirred = true;
             }
@@ -4245,8 +4257,11 @@ impl App {
             Event::JobsCleared { answer, .. } => match answer {
                 Ok(_) => {
                     // What went is gone from the book now; the list and the
-                    // rows are asked again for the rest.
+                    // rows are asked again for the rest. A page's too, each
+                    // that shows a finished copy: the book may never have
+                    // had it, for the list stops at the newest hundred.
                     self.keep.book.jobs.retain(|_, job| !job.state.finished());
+                    self.keep.marks.ended(|held| held.state.finished());
                     let mut effects = self.copies_try_again();
                     effects.extend(self.keep_lookup_rows());
                     effects
@@ -4396,9 +4411,7 @@ impl App {
             if let Some(found) = answer.as_ref().ok().and_then(|list| list.first()) {
                 // A folder's window holds its folder copies alone.
                 let mut jobs = if flow.jobs.folders { RowJobs::from_folder_lookup(found) } else { RowJobs::from_lookup(found) };
-                for job in self.keep.book.jobs.values() {
-                    jobs.merge(job);
-                }
+                self.keep.book.join(&mut jobs, found);
                 if flow.phase == KeepPhase::Choose
                     && let Some(phase) = opening_phase(&jobs, &flow.subject, flow.scope(&self.keep.gate))
                 {
@@ -4418,9 +4431,7 @@ impl App {
                     MarkKey::Folder(_) => RowJobs::from_folder_lookup(found),
                     _ => RowJobs::from_lookup(found),
                 };
-                for job in self.keep.book.jobs.values() {
-                    jobs.merge(job);
-                }
+                self.keep.book.join(&mut jobs, found);
                 self.keep.marks.land(key, jobs);
             }
             return self.keep_seen(&results);
@@ -4440,9 +4451,7 @@ impl App {
         let mut rows = BTreeMap::new();
         for (at, found) in lines.into_iter().zip(results.iter()) {
             let mut jobs = RowJobs::from_lookup(found);
-            for job in self.keep.book.jobs.values() {
-                jobs.merge(job);
-            }
+            self.keep.book.join(&mut jobs, found);
             rows.insert(at, jobs);
         }
         self.keep.rows = rows;
@@ -4478,16 +4487,21 @@ impl App {
         keep.book.failed = None;
         keep.book.listed = true;
         // The list is the server's word on the caller's copies: what it no
-        // longer lists (cleared) leaves the book.
+        // longer lists (cleared, here or elsewhere) leaves the book. The
+        // rows that show one are asked again, never cleared on the list's
+        // word alone: it stops at the newest hundred, and a copy pushed off
+        // its end is still theirs.
         let listed: BTreeSet<i64> = list.jobs.iter().map(|j| j.id).collect();
+        let gone: BTreeSet<i64> = keep.book.jobs.keys().copied().filter(|id| !listed.contains(id)).collect();
         keep.book.jobs.retain(|id, _| listed.contains(id));
-        let mut ended = false;
+        keep.marks.ended(|held| gone.contains(&held.id));
+        let mut ended = !gone.is_empty();
         for job in list.jobs.iter().filter(|j| j.plugin == COPY_PLUGIN) {
             ended |= keep.fold(job);
         }
         keep.book.seen_live.retain(|id| listed.contains(id));
-        // A copy ended: the rows are looked up again, its lookups' slots
-        // being the ones that changed (clause 111).
+        // A copy ended, or left the list: the rows are looked up again, its
+        // lookups' slots being the ones that changed (clause 111).
         if ended { self.keep_lookup_rows() } else { Vec::new() }
     }
 

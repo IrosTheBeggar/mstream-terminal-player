@@ -16761,6 +16761,112 @@ mod keep {
         assert_eq!(again.iter().map(|(_, recs)| recs.len()).collect::<Vec<_>>(), vec![99]);
     }
 
+    /// A copy cleared elsewhere (the web app's Clear finished) leaves the
+    /// list this client polls while another copy runs: a page's row that
+    /// shows it is asked again, and its mark goes with the answer. Asked,
+    /// never dropped on the list's word alone: the list stops at the
+    /// newest hundred, and a copy pushed off its end is still the row's.
+    #[test]
+    fn a_copy_the_server_lists_no_more_is_asked_again_where_a_page_shows_it() {
+        let mut app = peer_app();
+        let generation = app.session_gen();
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let songs: Vec<Track> = (0..2).map(|i| peer_track(&format!("Boukmanflow/Borrowed Tapes/{i}.mp3"), &format!("Song {i}"), "Boukmanflow", "Borrowed Tapes", None)).collect();
+        let page = MarksPage::Files(here.into());
+        let asks = [MarkAsk::Folder(here), MarkAsk::Song(&songs[0]), MarkAsk::Song(&songs[1])];
+        let stopped = copy_job(70, &format!("folder:{}", here.to_lowercase()), Some("folder"), "done", B,
+            serde_json::json!({ "scope": "folder", "counts": { "total": 3, "copied": 1, "skipped": 0, "failed": 2 }, "stopped": "quota" }));
+        let running = copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null);
+        let start = crate::clock::Instant::now();
+        app.keep_watch(KeepWatch::Room);
+        let polled = |app: &mut App, after: u64, jobs: Vec<PluginJob>| {
+            let asked = app.tick_at(start + std::time::Duration::from_secs(after));
+            app.apply_event(Event::Jobs { seq: job_asks(&asked)[0], generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) })
+        };
+        let asked = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &asked, &[running.clone(), stopped.clone()]);
+        polled(&mut app, 10, vec![running.clone(), stopped.clone()]);
+        assert_eq!((app.keep_page_state(), app.keep_song_mark(&songs[1])), (Some(JobMark::Stopped), Some(JobMark::Copying)));
+        let stirred = app.keep_marks_stirred();
+        polled(&mut app, 20, vec![running.clone(), stopped.clone()]);
+        assert_eq!(app.keep_marks_stirred(), stirred, "a list that says the same asks nothing");
+        // Cleared elsewhere, the other copy still running.
+        polled(&mut app, 30, vec![running.clone()]);
+        assert!(app.keep_marks_stirred() > stirred, "the page lists its rows again");
+        let again = app.keep_marks_ask(&page, &asks);
+        assert_eq!(lookups(&again)[0].1.len(), 1, "the open folder's alone: the song's copy is listed still");
+        answer_lookup(&mut app, &again, std::slice::from_ref(&running));
+        assert_eq!((app.keep_page_state(), app.keep_song_mark(&songs[1])), (None, Some(JobMark::Copying)));
+        polled(&mut app, 40, vec![running]);
+        assert!(app.keep_marks_ask(&page, &asks).is_empty(), "asked once");
+    }
+
+    /// The same of a copy cleared here, in the Copies list over the page: the
+    /// page said how it had ended until it was left. One pushed off the
+    /// list's end is cleared with the rest, though this client's own list
+    /// never had it.
+    #[test]
+    fn a_copy_cleared_here_is_asked_again_where_a_page_shows_it() {
+        let mut app = peer_app();
+        let generation = app.session_gen();
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let songs: Vec<Track> = (0..2).map(|i| peer_track(&format!("Boukmanflow/Borrowed Tapes/{i}.mp3"), &format!("Song {i}"), "Boukmanflow", "Borrowed Tapes", None)).collect();
+        let page = MarksPage::Files(here.into());
+        let asks = [MarkAsk::Folder(here), MarkAsk::Song(&songs[0]), MarkAsk::Song(&songs[1])];
+        let stopped = copy_job(70, &format!("folder:{}", here.to_lowercase()), Some("folder"), "done", B,
+            serde_json::json!({ "scope": "folder", "counts": { "total": 3, "copied": 1, "skipped": 0, "failed": 2 }, "stopped": "quota" }));
+        let kept = copy_job(60, "text:song 0", None, "done", B, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }));
+        let running = copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null);
+        app.keep_watch(KeepWatch::Room);
+        let asked = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &asked, &[running.clone(), stopped.clone(), kept]);
+        let list = app.tick_at(crate::clock::Instant::now() + std::time::Duration::from_secs(10));
+        app.apply_event(Event::Jobs { seq: job_asks(&list)[0], generation, answer: Ok(Box::new(PluginJobList { jobs: vec![running.clone(), stopped], runner: None })) });
+        let marks = |app: &App| (app.keep_page_state(), app.keep_song_mark(&songs[0]), app.keep_song_mark(&songs[1]));
+        assert_eq!(marks(&app), (Some(JobMark::Stopped), Some(JobMark::Kept), Some(JobMark::Copying)));
+        app.apply_event(Event::JobsCleared { generation, answer: Ok(2) });
+        let again = app.keep_marks_ask(&page, &asks);
+        assert_eq!(lookups(&again).iter().map(|(_, recs)| recs.len()).collect::<Vec<_>>(), [2], "the two that ended");
+        answer_lookup(&mut app, &again, std::slice::from_ref(&running));
+        assert_eq!(marks(&app), (None, None, Some(JobMark::Copying)));
+    }
+
+    /// With no copy running nothing asks the list, so what this client
+    /// remembers of a copy cleared elsewhere stays: it was put over every
+    /// answer that no longer named the copy, on each visit to its page. What
+    /// an answer was too early for still goes over it: a copy running, and
+    /// how one it names has ended since.
+    #[test]
+    fn a_finished_copy_an_answer_does_not_name_is_gone() {
+        let mut app = peer_app();
+        let generation = app.session_gen();
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let song = peer_track("Boukmanflow/Borrowed Tapes/1.mp3", "Song 1", "Boukmanflow", "Borrowed Tapes", None);
+        let page = MarksPage::Files(here.into());
+        let asks = [MarkAsk::Folder(here), MarkAsk::Song(&song)];
+        let folder = |state: &str, result| copy_job(70, &format!("folder:{}", here.to_lowercase()), Some("folder"), state, B, result);
+        let stopped = folder("done", serde_json::json!({ "scope": "folder", "counts": { "total": 3, "copied": 1, "skipped": 0, "failed": 2 }, "stopped": "quota" }));
+        let running = copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null);
+        let visit = |app: &mut App, named: &[PluginJob]| {
+            let above = "peerlib/Boukmanflow";
+            let elsewhere = app.keep_marks_ask(&MarksPage::Files(above.into()), &[MarkAsk::Folder(above)]);
+            answer_lookup(app, &elsewhere, &[]);
+            let asked = app.keep_marks_ask(&page, &asks);
+            answer_lookup(app, &asked, named);
+            (app.keep_page_state(), app.keep_song_mark(&song))
+        };
+        let listed = |app: &mut App, jobs: Vec<PluginJob>| {
+            let asked = app.copies_try_again();
+            app.apply_event(Event::Jobs { seq: job_asks(&asked)[0], generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) });
+        };
+        listed(&mut app, vec![stopped.clone()]);
+        assert_eq!(visit(&mut app, std::slice::from_ref(&stopped)), (Some(JobMark::Stopped), None));
+        assert_eq!(visit(&mut app, &[]), (None, None), "cleared in the web app");
+        listed(&mut app, vec![running, stopped]);
+        let before = folder("running", serde_json::Value::Null);
+        assert_eq!(visit(&mut app, &[before]), (Some(JobMark::Stopped), Some(JobMark::Copying)));
+    }
+
     #[test]
     fn a_folder_of_exactly_the_cap_is_no_cap() {
         let mut app = peer_app();
