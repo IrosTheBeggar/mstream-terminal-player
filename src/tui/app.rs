@@ -5035,9 +5035,12 @@ impl App {
     }
 
     /// The loopback token the session's own requests carry, when its
-    /// address is a tunnel's bridge.
+    /// address is its tunnel's bridge. A port let go may be another tunnel's
+    /// before the session has moved off it: with that one's token, a guest's
+    /// was sent on to a server it is not for.
     pub(crate) fn session_local_token(&self) -> Option<String> {
-        self.tunnel_at(&self.session.server).map(|(_, token)| token.to_string())
+        let (id, token) = self.tunnel_at(&self.session.server)?;
+        crate::config::same_server(id, self.session_transport()).then(|| token.to_string())
     }
 
     /// What to call a server identity: the book's name, else the identity

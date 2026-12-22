@@ -317,25 +317,35 @@ impl World {
         self.sites[site].parent.map_or(site, |(parent, _)| parent)
     }
 
+    /// The site a request of `caller`'s gets to. A bridge drops what comes
+    /// without its own loopback token.
+    fn reached(&self, caller: &Caller) -> Option<usize> {
+        let at = self.owner(&caller.base)?;
+        let Some(port) = caller.base.trim_end_matches('/').strip_prefix("http://127.0.0.1:") else { return Some(at) };
+        let port: u16 = port.parse().unwrap();
+        let up = self.slots.values().filter_map(|slot| slot.tunnel.as_ref()).any(|tunnel| {
+            tunnel.port == port && tunnel.status == crate::quickconnect::TunnelStatus::Connected
+        });
+        (up && caller.local == Some(format!("lt-{port}-{}", self.sites[at].name))).then_some(at)
+    }
+
+    /// What is wrong with it, where that site is not to see its token. Each
+    /// token is called by the server it is for.
+    fn astray(&self, caller: &Caller) -> Option<&'static str> {
+        let site = &self.sites[self.reached(caller)?];
+        let token = caller.token.as_deref().unwrap_or_default();
+        if site.parent.is_some() && !token.starts_with("guest-") {
+            return Some("another operator's server was sent a sign-in");
+        }
+        let own = token.is_empty() || token.trim_start_matches("guest-").starts_with(site.name);
+        (!own).then_some("a server was sent another's token")
+    }
+
     /// One request of `caller`'s, answered by the site it reaches.
     fn ask(&mut self, caller: &Caller) -> Result<usize, No> {
-        let at = self.owner(&caller.base).ok_or(No::Down)?;
-        if let Some(port) = caller.base.trim_end_matches('/').strip_prefix("http://127.0.0.1:") {
-            let port: u16 = port.parse().unwrap();
-            // A bridge drops what comes without its own loopback token.
-            let up = self.slots.values().filter_map(|slot| slot.tunnel.as_ref()).any(|tunnel| {
-                tunnel.port == port && tunnel.status == crate::quickconnect::TunnelStatus::Connected
-            });
-            if !up || caller.local != Some(format!("lt-{port}-{}", self.sites[at].name)) {
-                return Err(No::Down);
-            }
-        }
-        if !self.sites[at].up {
-            return Err(No::Down);
-        }
-        let guest = caller.token.as_deref().is_some_and(|token| token.starts_with("guest-"));
-        if self.sites[at].parent.is_some() && !guest {
-            self.fail("another operator's server was sent a sign-in", format!("{caller:?}"));
+        let at = self.reached(caller).filter(|at| self.sites[*at].up).ok_or(No::Down)?;
+        if let Some(wrong) = self.astray(caller) {
+            self.fail(wrong, format!("{caller:?}"));
         }
         let token = caller.token.clone().unwrap_or_default();
         if !self.sites[at].takes.contains(&token) {
@@ -1110,9 +1120,20 @@ impl World {
         if self.app.connected {
             let guest = session.token.as_deref().is_some_and(|token| token.starts_with("guest-"));
             let at = self.owner(&session.server);
-            if at != Some(if guest { me } else { own }) {
+            // The port of a peer's tunnel let go may be another's by now. The
+            // session is moved off it, and what goes there meanwhile gets no
+            // further than that one's bridge.
+            let let_go = guest && !self.app.session_is_direct();
+            if !let_go && at != Some(if guest { me } else { own }) {
                 let what = format!("{} with {:?} at {}", self.sites[me].name, session.token, session.server);
                 return self.fail("the session's address and its token differ", what);
+            }
+            // What a song or a cover of the session's is asked for with.
+            if let Ok(reach) = self.app.reach(&self.app.origin()) {
+                let caller = Caller { base: reach.base, token: reach.token, peer: reach.peer, local: reach.local_token };
+                if let Some(wrong) = self.astray(&caller) {
+                    return self.fail(wrong, format!("{caller:?}"));
+                }
             }
         }
         // Rows and places: called by the site they came from.

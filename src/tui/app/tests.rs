@@ -3686,6 +3686,19 @@ fn a_port_a_peers_tunnel_had_is_the_next_ones() {
     assert_eq!((app.connected, app.connect.stage), (false, ConnectStage::Direct));
 }
 
+/// The port a peer's tunnel let go may be the next one's before the session
+/// has moved off it. The peer's songs and covers were asked for there with
+/// that one's loopback token, and its server was sent the guest's.
+#[test]
+fn a_song_asked_for_at_a_port_let_go_carries_no_other_tunnels_token() {
+    let mut app = on_nas_directly();
+    let local = |app: &App| app.reach(&app.origin()).unwrap().local_token;
+    assert_eq!(local(&app).as_deref(), Some("lt"));
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    app.apply_event(Event::TunnelUp { id: faraway().id, local_url: NAS_BRIDGE.into(), local_token: "ft".into() });
+    assert_eq!((app.session.server.as_str(), local(&app)), (NAS_BRIDGE, None));
+}
+
 /// A room waits for the ticket to be renewed when another 401 lands, to a
 /// token the session has nothing to do with: the parent's own, to Keep a
 /// copy. The room was asked again at once, with the ticket just refused.
