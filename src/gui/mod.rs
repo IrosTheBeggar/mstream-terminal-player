@@ -4499,6 +4499,16 @@ impl Gui {
             || ytdl::dims(self)
     }
 
+    /// What stands over the page that the screen hosts and egui draws, as
+    /// each of the three hosts tells it before its pass
+    /// (`studio::note_above`). The window dims for the GUI's own modals
+    /// alone: counted in, a modal of the page's would lose the scrim that it
+    /// lays itself.
+    #[cfg(feature = "window")]
+    fn above_the_page(&self) -> window::studio::Above {
+        window::studio::Above { window_dims: self.dims_the_window(), dialog: self.modal_open() }
+    }
+
     /// Which App tab the active browse room's pane rides — the bar's acts
     /// and keys seat it before forwarding (docs/ux-contracts/browser-top-bar.md).
     fn browse_tab(&self) -> Tab {

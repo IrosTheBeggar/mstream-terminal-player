@@ -230,6 +230,34 @@ pub(crate) fn style_once(ctx: &egui::Context, pal: &Pal) {
     ctx.data_mut(|d| d.insert_temp(id, true));
 }
 
+/// What the host has standing over a page this frame, which the page cannot
+/// see for itself: egui draws the page on a layer of its own, and the
+/// host's dialogs are in the cells or on the chrome's layer. The host notes
+/// it in the page's context ahead of each pass ([`note_above`]). A page
+/// whose host notes nothing (the setup wizard's) has nothing over it, and
+/// neither has the chrome, whose own windows share its context.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Above {
+    /// A modal that dims the whole window is up (`Gui::dims_the_window`): the
+    /// host's scrim lies over the page, and a modal of the page's own lays
+    /// none ([`modal_window`]).
+    pub window_dims: bool,
+    /// A dialog of the host's is up (`Gui::modal_open`), which has the
+    /// keyboard: the page's open field rests ([`field_box`]). The server
+    /// menu is none, under which typing goes on.
+    pub dialog: bool,
+}
+
+/// The host's word on what stands over the page whose context `ctx` is.
+pub(crate) fn note_above(ctx: &egui::Context, above: Above) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("above-the-page"), above));
+}
+
+/// What stands over the page, by the last word of its host.
+fn above(ctx: &egui::Context) -> Above {
+    ctx.data(|d| d.get_temp(Id::new("above-the-page"))).unwrap_or_default()
+}
+
 /// Rows of the list that the field with the keyboard narrows with every letter,
 /// as this pass draws them ([`Table::narrowed`]), for the host to note beside its
 /// caret (`Surface::note_narrowed`).
@@ -2141,6 +2169,11 @@ pub(crate) struct Input<'a> {
     pub caret: usize,
     /// The field has the page's keyboard: the accent's edge and the caret.
     pub focused: bool,
+    /// Open but away: the field that has the page's keyboard rests, for a
+    /// dialog over it has the keys. The resting edge, unlit by the pointer,
+    /// no caret and no composition; a long value stays scrolled as it was,
+    /// and all of it is back as the dialog goes.
+    pub away: bool,
     /// The input method's uncommitted text, drawn underlined before the
     /// caret while the field is focused.
     pub composition: &'a str,
@@ -2161,7 +2194,7 @@ pub(crate) struct Input<'a> {
 
 impl<'a> Input<'a> {
     pub(crate) fn new(value: &'a str, caret: usize) -> Self {
-        Input { value, caret, focused: false, composition: "", masked: false, mono: false, enabled: true, placeholder: "", search: false, lit: false }
+        Input { value, caret, focused: false, away: false, composition: "", masked: false, mono: false, enabled: true, placeholder: "", search: false, lit: false }
     }
 
     /// One of a page's own inputs: its value and its caret.
@@ -2206,8 +2239,8 @@ impl<'a> Input<'a> {
 pub(crate) struct Typed {
     /// The box's response: a click on it is the page's to focus the field.
     pub response: Response,
-    /// The foot of the caret, in egui's points, while the field is focused:
-    /// where the host floats the input method's candidates.
+    /// The foot of the caret, in egui's points, while the field is focused
+    /// and not away: where the host floats the input method's candidates.
     pub caret: Option<Pos2>,
 }
 
@@ -2268,7 +2301,10 @@ pub(crate) fn field_beside(ui: &mut Ui, id: Id, label: &str, input: &Input, box_
 /// window kept from pass to pass under `id` as a text field's is. Its look
 /// is [`field_look`] at [`FIELD_H`]: words of 14 points, 10 points in, and
 /// for a search box the admin rooms' 14-point magnifier, the words 30 in.
+/// Under a dialog of the host's ([`Above::dialog`]) it is away: two carets
+/// would stand on the screen, and only the dialog's is where letters go.
 pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -> Typed {
+    let input = &Input { away: input.away || above(ui.ctx()).dialog, ..*input };
     let sense = if input.enabled { Sense::click() } else { Sense::hover() };
     let mut response = ui.interact(rect, id, sense);
     if input.enabled {
@@ -2303,20 +2339,22 @@ pub(crate) struct FieldStyle {
 /// whether the pointer lights it (`hot`), the strong edge turning dim
 /// then. The magnifier, the placeholder dim while the line is empty, the
 /// value windowed to the caret and the steady caret stand as `style`
-/// puts them. The caret's foot while focused, where the host floats the
-/// input method's candidates.
+/// puts them; a field that is away ([`Input::away`]) rests. The caret's foot
+/// while focused and not away, where the host floats the input method's
+/// candidates.
 pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &FieldStyle, hot: bool, pal: &Pal) -> Option<Pos2> {
-    let hovered = input.enabled && hot;
+    let hovered = input.enabled && hot && !input.away;
     let focused = input.enabled && input.focused;
+    let typing = focused && !input.away;
     let (fill, edge, ink) = if input.enabled {
         let edge = if hovered {
             pal.dim
-        } else if focused {
+        } else if typing {
             pal.accent
         } else {
             pal.edge_strong
         };
-        (pal.ground, edge, if focused && input.lit { pal.accent } else { pal.text })
+        (pal.ground, edge, if typing && input.lit { pal.accent } else { pal.text })
     } else {
         (pal.panel, pal.edge, pal.dim)
     };
@@ -2355,9 +2393,13 @@ pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &Fie
     let memory = id.with("window");
     let offset = if focused {
         let last = ui.ctx().data(|d| d.get_temp::<f32>(memory)).unwrap_or(0.0);
-        let offset = scroll_to_caret(last, caret_x, galley.size().x, view.width());
-        ui.ctx().data_mut(|d| d.insert_temp(memory, offset));
-        offset
+        if typing {
+            let offset = scroll_to_caret(last, caret_x, galley.size().x, view.width());
+            ui.ctx().data_mut(|d| d.insert_temp(memory, offset));
+            offset
+        } else {
+            last
+        }
     } else {
         ui.ctx().data_mut(|d| d.remove::<f32>(memory));
         0.0
@@ -2372,7 +2414,7 @@ pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &Fie
         reach.galley(origin, galley, ink);
     }
 
-    focused.then(|| {
+    typing.then(|| {
         let x = (origin.x + caret_x).round();
         let h = font.size + 5.0;
         let bar = Rect::from_min_size(pos2(x, rect.center().y - h / 2.0), vec2(1.0, h));
@@ -2408,12 +2450,12 @@ fn whole_glyph(galley: &egui::Galley, offset: f32) -> f32 {
 /// The line a field lays out, the caret's index in it and where the
 /// composition runs in it, both in characters: the value (or its bullets)
 /// with the composition (or its bullets) spliced in at the caret while
-/// the field is focused.
+/// the field is focused and not away.
 fn field_line(input: &Input) -> (String, usize, Range<usize>) {
     let bullets = |s: &str| -> String { s.chars().map(|_| MASK).collect() };
     let shown = if input.masked { bullets(input.value) } else { input.value.to_string() };
     let caret = input.caret.min(shown.chars().count());
-    if !(input.focused && input.enabled) || input.composition.is_empty() {
+    if !(input.focused && input.enabled) || input.away || input.composition.is_empty() {
         return (shown, caret, caret..caret);
     }
     let composing = if input.masked { bullets(input.composition) } else { input.composition.to_string() };
@@ -4234,11 +4276,23 @@ impl Title {
 /// one: the scrim across `over`, taking every press there outside the
 /// window (what is under it is inert), and the window on its ground
 /// ([`window_ground`]) in an `edge` hairline (the strong edge, a gate's
-/// gold). For a gate that lays its own body out in it.
+/// gold). For a gate that lays its own body out in it. Where a modal of the
+/// host's dims the whole window ([`Above::window_dims`]) its scrim is the one
+/// that is painted, over this window too: two would show the page darker
+/// than the window beside it. What takes the presses stays.
 pub(crate) fn modal_window(ui: &mut Ui, over: Rect, window: Rect, edge: Color32, pal: &Pal) {
     let _scrim = ui.allocate_rect(over, Sense::click_and_drag());
-    ui.painter().rect_filled(over, 0.0, SCRIM);
+    page_scrim(ui, over);
     window_ground(ui, window, edge, pal);
+}
+
+/// The paint alone of a page's own scrim across `over` ([`modal_window`]'s),
+/// for a modal that takes its presses itself: Stats' question over a play,
+/// which a press beside it answers.
+pub(crate) fn page_scrim(ui: &Ui, over: Rect) {
+    if !above(ui.ctx()).window_dims {
+        ui.painter().rect_filled(over, 0.0, SCRIM);
+    }
 }
 
 /// The ground of a modal's window at `frame`: the canvas's shadow under it
@@ -11049,6 +11103,98 @@ mod frame_pieces {
             let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
             assert_eq!(woke.get(), wakes, "the window up {shown}: the page's control under the scrim hovered or pressed");
         }
+    }
+
+    /// Under a modal of the host's that dims the whole window a page's modal
+    /// paints its window and no scrim: the host's lies over the page and its
+    /// modal alike. What takes the presses beside the window stays, so the
+    /// page under it wakes for none. The host's modal gone, or up and dimming
+    /// nothing, the scrim is painted as ever. Two scrims would show a room
+    /// under the servers' form darker than the window round it.
+    #[test]
+    fn a_pages_modal_lays_no_scrim_under_one_that_dims_the_window() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let over = Rect::from_min_size(pos2(20.0, 10.0), vec2(360.0, 180.0));
+        let window = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 100.0));
+        let beneath = Rect::from_min_size(pos2(30.0, 20.0), vec2(40.0, 20.0));
+        let at = beneath.center();
+        let woke = Cell::new(false);
+        let mut drawn = Vec::new();
+        for above in [Above::default(), Above { window_dims: false, dialog: true }, Above { window_dims: true, dialog: true }] {
+            let mut run = |ui: &mut Ui| {
+                note_above(ui.ctx(), above);
+                let response = ui.interact(beneath, Id::new("probe-beneath"), Sense::click());
+                woke.set(woke.get() || response.hovered() || pressed(&response));
+                modal_window(ui, over, window, pal.edge_strong, &pal);
+            };
+            let _ = rig.pass(vec![moved(pos2(390.0, 195.0))], &mut run);
+            drawn.push(rig.pass(Vec::new(), &mut run).shapes);
+            for events in [vec![moved(at)], vec![button(at, Primary, true)], vec![button(at, Primary, false)]] {
+                let _ = rig.pass(events, &mut run);
+            }
+            assert!(!woke.get(), "{above:?}: the page's control beside the window hovered or pressed");
+        }
+        let scrim = |shape: &Shape| matches!(shape, Shape::Rect(r) if r.fill == SCRIM);
+        assert!(drawn[0] == drawn[1] && drawn[0].iter().any(|c| scrim(&c.shape)), "its own scrim where nothing dims the window: {:?}", drawn[1]);
+        let ground: Vec<_> = drawn[0].iter().filter(|c| !scrim(&c.shape)).cloned().collect();
+        assert!(!ground.is_empty() && drawn[2] == ground, "the window alone, as it was: {:?} for {ground:?}", drawn[2]);
+    }
+
+    /// A page's open field under a dialog of the host's rests: the strong
+    /// edge, under the pointer too, no caret drawn or given, none of the
+    /// input method's letters and a lit field's ink the text's. Its long
+    /// value stays where it was scrolled to, and as the dialog goes it is
+    /// drawn as it was before, caret and all, though the caret would not
+    /// have brought it there again. Without it an Admin form's field and the
+    /// servers' form over it showed a caret each.
+    #[test]
+    fn a_pages_open_field_rests_under_a_dialog_and_is_as_it_was_after() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let id = Id::new("probe-away");
+        let rect = Rect::from_min_size(pos2(20.0, 40.0), vec2(200.0, FIELD_H));
+        let long = "/Volumes/NAS/Field Recordings 2024/a very long folder name/track.flac";
+        let end = long.chars().count();
+        let look = |rig: &mut Rig, above: Above, caret: usize, composition: &str| {
+            let foot = Cell::new(None);
+            let mut run = |ui: &mut Ui| {
+                note_above(ui.ctx(), above);
+                foot.set(field_box(ui, id, rect, &Input::new(long, caret).lit().focused(true, composition), &pal).caret);
+            };
+            // The pointer on it, known from the pass before.
+            let _ = rig.pass(vec![moved(rect.center())], &mut run);
+            (rig.pass(Vec::new(), &mut run).shapes, foot.get())
+        };
+        let edge = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.rect == rect && r.stroke.width == 1.0 => Some(r.stroke.color),
+                _ => None,
+            })
+        };
+        let words = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().find_map(|c| match &c.shape {
+                Shape::Text(t) => Some((t.pos, c.clip_rect, t.galley.text().to_string(), t.galley.job.sections[0].format.color)),
+                _ => None,
+            })
+        };
+        let inked = |shapes: &[egui::epaint::ClippedShape]| shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == pal.accent));
+
+        // Scrolled to its end, then the caret back into it, still in view.
+        let _ = look(&mut rig, Above::default(), end, "");
+        let (before, foot) = look(&mut rig, Above::default(), end - 6, "");
+        assert!(foot.is_some() && inked(&before), "with the keys: its caret");
+        assert_eq!(edge(&before), Some(pal.dim), "lit by the pointer on it");
+        let (at, clip, text, ink) = words(&before).expect("its words");
+        assert!(at.x < rect.min.x && ink == pal.accent, "scrolled, in the accent: {at:?}");
+
+        let away = Above { window_dims: true, dialog: true };
+        let (rests, caret) = look(&mut rig, away, end - 6, "\u{304b}\u{306a}");
+        assert!(caret.is_none() && !inked(&rests), "under a dialog: no caret");
+        assert_eq!(edge(&rests), Some(pal.edge_strong), "at rest, the pointer on it or not");
+        assert_eq!(words(&rests), Some((at, clip, text, pal.text)), "its words where they stood, no composition among them");
+
+        assert_eq!(look(&mut rig, Above::default(), end - 6, ""), (before, foot), "the dialog gone: as it was");
     }
 
     /// A window laid on the chrome reports a press off it as its catcher's

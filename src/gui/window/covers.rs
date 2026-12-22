@@ -1389,8 +1389,8 @@ mod tests {
         assert!(!board.panel_painted(), "stood down under an overlay");
     }
 
-    /// The page stands down under an overlay of the cells' alone, never
-    /// under the chrome's pass over it (Q-S3-4 a): a frame whose chrome drew
+    /// The page hears nothing under an overlay of the cells' alone, never
+    /// for the chrome's pass over it (Q-S3-4 a): a frame whose chrome drew
     /// the modal layer over Admin's room, which registers no overlay, leaves
     /// the page as it was, its room drawn under the egui sheet's scrim; a
     /// frame whose cells registered an overlay over it, as their sheet does,

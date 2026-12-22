@@ -712,7 +712,8 @@ fn egui_frame(gui: &mut Gui, grid: Rect, lay: &Layout, look: Option<&Look>, room
     // room's modal the log neither lights nor takes the pointer (clause 18).
     let gui_owns_pointer = gui.modal_open() || gui.servers.drop_open;
     let key_hints = gui.config.gui.key_hints;
-    let Some(pass) = egui_pass(&panel, &mut gui.admin, &parts, look, key_hints, room_modal || gui_owns_pointer, grid)
+    let above = gui.above_the_page();
+    let Some(pass) = egui_pass(&panel, &mut gui.admin, &parts, look, key_hints, room_modal || gui_owns_pointer, above, grid)
     else {
         return ByEgui::default();
     };
@@ -801,7 +802,7 @@ struct Pass {
 
 /// One egui pass over `parts` on the window's panel: None while the
 /// panel drew nothing (there is no window yet), when the parts draw their
-/// cells instead.
+/// cells instead. The room is told what of the GUI's stands `above` it.
 #[cfg(feature = "window")]
 #[allow(clippy::too_many_arguments)]
 fn egui_pass(
@@ -811,11 +812,13 @@ fn egui_pass(
     look: Option<&Look>,
     key_hints: bool,
     inert: bool,
+    above: super::window::studio::Above,
     grid: Rect,
 ) -> Option<Pass> {
     let mut seen = Seen::default();
     let focused = admin.focus == Focus::Log;
     let shown = panel.show(parts.region, grid, &mut |ui| {
+        super::window::studio::note_above(ui.ctx(), above);
         let log = look.map(|look| LogFace { log: &mut admin.log, look, key_hints, inert, focused });
         let run = run_parts(ui, parts, admin.room.as_mut(), log);
         seen = std::mem::take(&mut seen).and(run);
@@ -1743,6 +1746,62 @@ mod tests {
         assert!(gui.dims_the_window(), "the servers' form is up");
         assert!(gui.admin.room.as_ref().is_some_and(|room| room.modal_up()), "over the add form");
         assert_eq!(beside_modal(&gui, true, modal, &lay, true), Vec::<Rect>::new(), "under the servers' form: none");
+    }
+
+    /// The Users room's add form with its password's field open, and the
+    /// servers' form up over it, as the strip's [+] opens it: the field
+    /// rests, its edge the strong one and no caret of its own to give, and
+    /// both are back as the servers' form is put away. The server menu over
+    /// it leaves the field as it was, for typing goes on under a menu. The
+    /// two forms showed a caret each, with the letters going to one.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_rooms_open_field_rests_while_the_servers_form_is_over_it() {
+        use super::super::window::{panel, studio};
+        let _en = english();
+        let mut gui = admin_gui();
+        gui.act(Act::Adm(AdmAct::Open(Hall::Room(RoomId::Users))));
+        render_at(&mut gui, 176, 46);
+        press(&mut gui, KeyCode::Char('a'));
+        press(&mut gui, KeyCode::Tab);
+        render_at(&mut gui, 176, 46);
+        let parts = egui_parts(&layout(176, 46, gui.footer(), false, gui.admin.showing), true, false).expect("the room");
+        let ctx = egui::Context::default();
+        panel::fonts(&ctx);
+        let pal = studio::Pal::now();
+        // The password's edge, whether the room gives a caret and how many
+        // scrims its form lays, in the last of the passes a form takes to
+        // settle.
+        let look = |gui: &mut Gui| {
+            let above = gui.above_the_page();
+            let mut got = (None, false, 0);
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(points_at(parts.region)), ..Default::default() };
+                let mut caret = None;
+                let mut out = ctx.run_ui(input, |ui| {
+                    studio::note_above(ui.ctx(), above);
+                    caret = run_parts(ui, &parts, gui.admin.room.as_mut(), None).caret;
+                });
+                out.textures_delta.clear();
+                let boxed = ctx.read_response(egui::Id::new("users-add-field").with(1usize)).expect("the password's box").rect;
+                let edge = out.shapes.iter().find_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.rect == boxed && r.stroke.width == 1.0 => Some(r.stroke.color),
+                    _ => None,
+                });
+                let scrims = out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == studio::SCRIM)).count();
+                got = (edge, caret.is_some(), scrims);
+            }
+            got
+        };
+        assert_eq!(look(&mut gui), (Some(pal.accent), true, 1), "the password has the keys, its form over a scrim");
+        gui.act(Act::SrvAdd);
+        assert!(gui.modal_open(), "the servers' form over it");
+        assert_eq!(look(&mut gui), (Some(pal.edge_strong), false, 0), "it rests, under the servers' scrim alone");
+        gui.act(Act::FormCancel);
+        assert!(!gui.modal_open(), "put away");
+        assert_eq!(look(&mut gui), (Some(pal.accent), true, 1), "and has them again");
+        gui.servers.drop_open = true;
+        assert_eq!(look(&mut gui), (Some(pal.accent), true, 1), "under the server menu too");
     }
 
     /// The ground the GUI paints, as the dimming reads it.

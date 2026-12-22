@@ -110,9 +110,14 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
     #[cfg(feature = "window")]
     {
         gui.stats.egui_hand = false;
+        let above = gui.above_the_page();
         if let (Some(panel), Some(page)) = (gui.panel.clone(), gui.stats.page.as_mut()) {
             let grid = frame.area();
-            if let Some(shown) = panel.show(view, grid, &mut |ui| page::egui_view::show(ui, page)) {
+            let shown = panel.show(view, grid, &mut |ui| {
+                super::window::studio::note_above(ui.ctx(), above);
+                page::egui_view::show(ui, page);
+            });
+            if let Some(shown) = shown {
                 gui.stats.egui_hand = shown.hand;
                 return;
             }

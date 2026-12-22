@@ -372,6 +372,7 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
         return Drew::Cells;
     }
     let grid = frame.area();
+    let above = gui.above_the_page();
     let Some(page) = gui.device.page.as_mut() else {
         let Some((parting, _)) = &gui.device.parting else { return Drew::Cells };
         let words = parting.parting_words();
@@ -383,6 +384,7 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
     let mut caret: Option<(egui::Rect, egui::Pos2)> = None;
     let shown = panel.show(area, grid, &mut |ui| {
         let points = ui.max_rect();
+        super::window::studio::note_above(ui.ctx(), above);
         // egui may run a frame's pass twice: the caret is the last run's.
         caret = HostedRoom::draw_egui(page, ui).and_then(|pass| pass.caret).map(|foot| (points, foot));
     });
