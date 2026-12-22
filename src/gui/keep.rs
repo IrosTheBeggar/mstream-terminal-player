@@ -5244,10 +5244,10 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
     }
     // A cancel that could not go out or was not answered: the window it was
     // pressed in goes on as it was, so nothing there says so. Nor does the
-    // Copies list once it is closed. One that came too late is said by what
-    // the copy came to (clause 133).
-    if gui.discover.copies.is_none()
-        && let Some(note) = gui.app.keep_take_note()
+    // Copies list once it is closed, or where it is another server's. One that
+    // came too late is said by what the copy came to (clause 133).
+    let note = if gui.discover.copies.is_none() { gui.app.keep_take_note() } else { None };
+    if let Some(note) = note.or_else(|| gui.app.keep_take_parked_note())
         && !matches!(note, KeepNote::TooLate { .. })
     {
         let (words, _) = copies_note_words(&note);
@@ -8476,15 +8476,17 @@ pub(crate) mod tests {
 
     /// The window went back to "Copying · x cancel copy", and nothing said
     /// that the cancel had not been answered: only the Copies list showed it,
-    /// which is not up over the window, and forgot it as it opened.
+    /// which is not up over the window, and forgot it as it opened. Nor is it
+    /// kept for when that server is next browsed, where another is by now.
     #[test]
     fn a_cancel_the_server_did_not_answer_is_said_under_the_window() {
         use crate::api::types::CancelAnswer;
         use crate::tui::app::MessageKind;
         let _en = english();
-        let cancelled = |over_the_list: bool, answer: Result<CancelAnswer, crate::api::PluginFailure>| {
+        let cancelled = |over_the_list: bool, gone_on: bool, answer: Result<CancelAnswer, crate::api::PluginFailure>| {
             let mut gui = keep_in("L2");
             draw(&mut gui, 100, 30);
+            let generation = gui.app.session_gen();
             gui.pending.clear();
             key(&mut gui, KeyCode::Char('x'));
             let id = gui.pending.iter().find_map(|e| match e {
@@ -8496,16 +8498,22 @@ pub(crate) mod tests {
                 key(&mut gui, KeyCode::Char('C'));
                 assert!(gui.discover.copies.is_some());
             }
-            let generation = gui.app.session_gen();
+            if gone_on {
+                key(&mut gui, KeyCode::Esc);
+                let server = "http://other:3000".to_string();
+                gui.app.adopt_server(crate::tui::app::Session { server_id: server.clone(), server, ..Default::default() }, None);
+            }
             apply(&mut gui, Event::JobCancelled { id: id.expect("a cancel"), generation, answer });
             let rows = draw(&mut gui, 100, 30).join("\n");
             assert_eq!(rows.contains("couldn't cancel: your server didn't answer"), over_the_list, "{rows}");
             gui.app.message.clone().filter(|m| !m.text.starts_with("copying")).map(|m| (m.text, m.kind))
         };
         let unanswered = || Err(crate::api::PluginFailure::Unreachable("connection refused".into()));
-        assert_eq!(cancelled(false, unanswered()), Some(("couldn't cancel: your server…".into(), MessageKind::Error)));
-        assert_eq!(cancelled(true, unanswered()), None, "the list says it itself");
-        assert_eq!(cancelled(false, Ok(CancelAnswer::AlreadyFinished)), None, "what it came to says so");
+        for gone_on in [false, true] {
+            assert_eq!(cancelled(false, gone_on, unanswered()), Some(("couldn't cancel: your server…".into(), MessageKind::Error)));
+            assert_eq!(cancelled(false, gone_on, Ok(CancelAnswer::AlreadyFinished)), None, "what it came to says so");
+        }
+        assert_eq!(cancelled(true, false, unanswered()), None, "the list says it itself");
     }
 
     #[test]

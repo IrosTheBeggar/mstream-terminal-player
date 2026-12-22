@@ -4166,10 +4166,17 @@ fn a_guests_401_to_a_room_ends_no_wait_of_keep_a_copys() {
     assert!(!app.keep.gate.asking);
 }
 
+/// Keep a copy's window says that its start was refused with a 401.
+fn start_refused(app: &App) -> bool {
+    use super::keep::KeepPhase;
+    let phase = &app.keep.flow.as_ref().expect("its window").phase;
+    matches!(phase, KeepPhase::Refused(crate::api::PluginFailure::Refused { status: 401, .. }))
+}
+
 /// The parent's own token may be the dead one: its 401 to Keep a copy's
 /// start left the window saying "starting" until it was closed, no mark and
 /// no word coming either. It ends Keep's waits, with a room waiting or none,
-/// and no wait of the room's, which asked the peer.
+/// and no wait of the room's, which asked the peer. The window says why.
 #[test]
 fn a_parents_401_leaves_no_wait_of_keep_a_copys_for_ever() {
     for reading in [false, true] {
@@ -4179,8 +4186,7 @@ fn a_parents_401_leaves_no_wait_of_keep_a_copys_for_ever() {
         }
         a_copy_starting(&mut app);
         assert!(app.apply_event(refused_to("at")).is_empty());
-        let phase = &app.keep.flow.as_ref().unwrap().phase;
-        assert_eq!((phase, app.keep.gate.asking), (&super::keep::KeepPhase::Choose, false), "reading: {reading}");
+        assert!(start_refused(&app) && !app.keep.gate.asking, "reading: {reading}");
         assert_eq!(app.files.loading, reading, "the peer has not answered");
     }
 }
@@ -4210,7 +4216,7 @@ fn a_401_to_no_token_ends_the_waits_of_keep_a_copy_at_a_parent_without_accounts(
     app.servers[0].token = None;
     a_copy_starting(&mut app);
     app.apply_event(Event::Unauthorized { token: None });
-    assert_eq!(app.keep.flow.as_ref().unwrap().phase, super::keep::KeepPhase::Choose);
+    assert!(start_refused(&app));
     assert!(app.connected && app.session_is_direct(), "the peer said nothing");
 }
 
@@ -16428,6 +16434,53 @@ mod keep {
         app.keep_peers_listed(HOST, vec![9]);
         let gone = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &late, None).unwrap();
         assert!(app.keep_choices(gone).is_empty());
+    }
+
+    /// Another own server browsed, a copy of a queued song of Stage Peer B's
+    /// running, and the window open on it. The session's own server answered
+    /// its probe ping: the window was gone with that, and stood there again
+    /// when its server was next in front. And a Cancel that failed once the
+    /// window was closed was said then, over whatever was open.
+    #[test]
+    fn a_queue_items_window_stays_and_its_cancel_is_heard_whichever_server_is_browsed() {
+        let other = "http://other:3000";
+        let mut app = peer_app();
+        let copy = copy_job(71, "text:late train verse", None, "running", B, serde_json::Value::Null);
+        let asked = app.copies_open();
+        let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+        app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs: vec![copy], runner: None })) });
+        app.servers.push(KnownServer { id: other.into(), name: "Other".into(), token: Some("o".into()), username: None, self_signed: false, peer: None, pairing: None, dj: Default::default() });
+        app.adopt_server(Session { server: other.into(), server_id: other.into(), token: Some("o".into()), ..Default::default() }, None);
+        let ping = || Box::new(Ping { discovery_plugins: true, ..Ping::default() });
+        app.apply_event(Event::Connected { server: other.into(), id: other.into(), username: None, token: None, ping: ping() });
+
+        let late = peer_track("Boukmanflow/Borrowed Tapes/02.mp3", "Late Train Verse", "Boukmanflow", "Borrowed Tapes", None);
+        let target = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &late, None).unwrap();
+        app.keep_open(target);
+        app.apply_event(Event::OwnPing { server: other.into(), ping: Some(ping()) });
+        assert!(app.keep.flow.is_some() && app.keep.owner == HOST, "{}", app.keep.owner);
+
+        let cancel = app.copies_act(71);
+        let Some(Effect::Api(ApiCmd::JobCancel { generation, .. })) = cancel.first() else { panic!("{cancel:?}") };
+        let generation = *generation;
+        app.keep_close();
+        assert_eq!(app.keep.owner, other);
+        app.apply_event(Event::JobCancelled { id: 71, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
+        assert!(app.keep_take_note().is_none(), "not in the list of the server in front");
+        assert!(matches!(app.keep_take_parked_note(), Some(KeepNote::CancelFailed(_))));
+        assert!(app.keep_take_parked_note().is_none(), "said once");
+
+        // So with a start whose window was closed before it was answered.
+        let bus = peer_track("Boukmanflow/Borrowed Tapes/03.mp3", "Night Bus", "Boukmanflow", "Borrowed Tapes", None);
+        let target = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &bus, None).unwrap();
+        app.keep_open(target);
+        let start = app.keep_start();
+        let Some(Effect::Api(ApiCmd::JobStart { ticket, generation, .. })) = start.first() else { panic!("{start:?}") };
+        let (ticket, generation) = (*ticket, *generation);
+        app.keep_close();
+        app.apply_event(Event::JobStarted { ticket, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
+        assert_eq!(app.keep.owner, other);
+        assert!(matches!(app.keep_take_landed()[..], [Err(_)]));
     }
 
     /// Stage Peer B browsed, its own server's gate open.

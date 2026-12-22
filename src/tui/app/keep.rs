@@ -1578,14 +1578,26 @@ impl KeepState {
     /// Its server takes the sign-in saved for it no longer. What every frame
     /// asks for while it has no answer has one now: asked again it would be
     /// refused again, as fast as the refusals come. The page's rows keep
-    /// the marks they have, and a picker's folders say why.
+    /// the marks they have, and a picker's folders say why. So does what was
+    /// pressed, a start or a Cancel: no other answer comes to those.
     fn refused(&mut self) {
+        let expired = || PluginFailure::Refused { status: 401, words: t!("conn.expired").to_string() };
         self.marks.lookup = None;
         for folders in self.dest.folders.values_mut().filter(|folders| **folders == Folders::Asking) {
-            let words = t!("conn.expired").to_string();
-            *folders = Folders::Failed(PluginFailure::Refused { status: 401, words });
+            *folders = Folders::Failed(expired());
         }
+        if !self.book.starts.is_empty() {
+            self.note = Some(KeepNote::StartFailed(expired()));
+        }
+        if !self.book.cancelling.is_empty() {
+            self.note = Some(KeepNote::CancelFailed(expired()));
+        }
+        self.landed.extend(self.book.unseen.iter().map(|_| Err(expired())));
+        let starting = self.flow.as_ref().is_some_and(|flow| matches!(flow.phase, KeepPhase::Starting { .. }));
         self.end_waits();
+        if starting && let Some(flow) = self.flow.as_mut() {
+            flow.phase = KeepPhase::Refused(expired());
+        }
     }
 
     /// Nothing asked for it will be answered.
@@ -2247,12 +2259,14 @@ impl App {
         if crate::config::same_server(&self.keep.owner, &server) {
             return self.keep_ask_gate();
         }
-        // A parked own server's — a queue item's (W10): asked in its own
-        // state, the session's put back in front.
+        // A parked own server's: asked in its own state, and the one in front
+        // put back. That is a queue item's while its window is open (W10), the
+        // session's else.
         if self.keep_shelf.parked.iter().any(|k| crate::config::same_server(&k.owner, &server)) {
+            let front = self.keep.owner.clone();
             self.keep_focus(&server);
             let effects = self.keep_ask_gate();
-            self.keep_sync();
+            self.keep_focus(&front);
             return effects;
         }
         Vec::new()
@@ -3145,14 +3159,26 @@ impl App {
     }
 
     /// The starts a closed window sent that answered since — the job, or
-    /// the refusal — for the status line (clause 118), taken once.
+    /// the refusal — for the status line (clause 118), taken once. Another
+    /// own server's too, whose window was a queue item's: kept until that is
+    /// in front again, they were said over whatever was open there.
     pub(crate) fn keep_take_landed(&mut self) -> Vec<Result<PluginJob, PluginFailure>> {
-        std::mem::take(&mut self.keep.landed)
+        self.keep_states().flat_map(|state| std::mem::take(&mut state.landed)).collect()
     }
 
     /// The Copies modal's and the room's one-off note, taken.
     pub(crate) fn keep_take_note(&mut self) -> Option<KeepNote> {
         self.keep.note.take()
+    }
+
+    /// One of a server whose state is not in front, for the status line alone.
+    pub(crate) fn keep_take_parked_note(&mut self) -> Option<KeepNote> {
+        self.keep_shelf.parked.iter_mut().find_map(|state| state.note.take())
+    }
+
+    /// Every own server's state, the one in front first.
+    fn keep_states(&mut self) -> impl Iterator<Item = &mut KeepState> {
+        std::iter::once(&mut self.keep).chain(&mut self.keep_shelf.parked)
     }
 
     // ── The Copies list (clause 117) ────────────────────────────────────────
@@ -4706,6 +4732,27 @@ mod tests {
             "result": result, "progress": if state == "running" { serde_json::json!(0.4) } else { serde_json::Value::Null },
         }))
         .unwrap()
+    }
+
+    /// A press refused with a 401 was undone without a word: the window went
+    /// back to the choice, or on as if nothing had been asked.
+    #[test]
+    fn a_press_its_own_server_refuses_with_a_401_is_said() {
+        let expired = |failure: &PluginFailure| matches!(failure, PluginFailure::Refused { status: 401, .. });
+        let mut state = KeepState::default();
+        state.refused();
+        assert!(state.note.is_none() && state.landed.is_empty(), "nothing was pressed");
+        state.book.starts.insert(1);
+        state.refused();
+        assert!(matches!(state.note.take(), Some(KeepNote::StartFailed(failure)) if expired(&failure)), "a retry");
+        state.book.cancelling.insert(7);
+        state.refused();
+        assert!(matches!(state.note.take(), Some(KeepNote::CancelFailed(failure)) if expired(&failure)), "a cancel");
+        state.book.unseen.insert(2);
+        state.refused();
+        assert!(matches!(&state.landed[..], [Err(failure)] if expired(failure)), "a start whose window was closed");
+        state.refused();
+        assert!(state.note.is_none() && state.landed.len() == 1, "said once");
     }
 
     fn album_done(copied: u64) -> serde_json::Value {
