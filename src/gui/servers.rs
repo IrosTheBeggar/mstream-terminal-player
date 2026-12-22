@@ -266,6 +266,11 @@ pub(crate) struct ServersUi {
     /// The identity that code parsed to — what the dial is filed under,
     /// and what `TunnelUp` is matched against.
     pub pending_dial: Option<String>,
+    /// What the dial's Connect, or its sign-in, will be answered as, for as
+    /// long as it is out.
+    dial_asks: Vec<String>,
+    /// The same of a dial that was called off: that answer is nobody's.
+    let_go_of: Vec<String>,
     /// Whose sign-in form was put away last: none opens by itself for that
     /// server again. More than one ask can be out as one is, and its tunnel
     /// is dialled again for as long as it is the session's.
@@ -298,6 +303,8 @@ impl ServersUi {
             switching: None,
             pending_code: None,
             pending_dial: None,
+            dial_asks: Vec::new(),
+            let_go_of: Vec::new(),
             called_off: None,
             handing_over: None,
             after: None,
@@ -508,12 +515,23 @@ fn close_form(gui: &mut Gui) {
 
 /// A dial walked away from must not ambush a later connect, and its tunnel
 /// is not held any longer. Nor does the line go on asking for its sign-in.
+///
+/// What it has asked is answered all the same, and the worker puts the server
+/// in the place of the session's where that goes well: it is told to put the
+/// session back, and nobody hears of the answer ([`observe`]). Of a server
+/// that the session itself is on its way to, only the answer is let go by.
 fn drop_dial(gui: &mut Gui) {
     gui.servers.pending_code = None;
     if gui.servers.pending_dial.take().is_some() {
         gui.note = None;
     }
     gui.app.tunnel_hold = None;
+    for identity in std::mem::take(&mut gui.servers.dial_asks) {
+        gui.servers.let_go_of.push(identity.clone());
+        if !gui.app.awaits(&identity) {
+            gui.pend(vec![Effect::Api(ApiCmd::LetGo { identity })]);
+        }
+    }
 }
 
 fn open_qr(gui: &mut Gui, index: usize) {
@@ -1208,6 +1226,10 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         }
         // A peer session's parent asked: the sign-in keeps the peer (clause 26).
         let peer = gui.app.peer_behind(&account);
+        if gui.servers.pending_dial.is_some() {
+            let answered_as = peer.map_or_else(|| account.clone(), |row| config::peer_identity(&account, row));
+            gui.servers.dial_asks.push(answered_as);
+        }
         let effect = if public {
             Effect::Api(ApiCmd::Connect { server, identity: account, token: None, self_signed, peer, local_token })
         } else {
@@ -1466,15 +1488,37 @@ fn is_the_dials(gui: &Gui, id: &str) -> bool {
     config::same_server(dial, id) || signing_in && config::same_server(dial, config::account_of(id))
 }
 
+/// Whom `event` answers for, where it can be what a pasted code's dial has
+/// asked: its Connect carries no token, and its sign-in brings one back with
+/// the name it is for. The session's own Connect of the same server, which can
+/// be out as well, has a token and no name.
+fn can_be_a_dials(event: &Event) -> Option<&str> {
+    match event {
+        Event::Connected { id, username, token, .. } if username.is_some() == token.is_some() => Some(id),
+        Event::NeedsLogin { id, token: None, .. } | Event::ConnectFailed { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
 /// Watch the worker's session events go by, BEFORE the App applies them:
 /// a server that asks for a sign-in opens the form. Each answers what asked
 /// it and nothing else, by the server it names: the pasted code's dial, the
 /// switch, or the sign-in that the form has sent (contract clause 13).
 ///
 /// False for one that nobody after this is to have: the answer of a server
-/// left before it came, and what a dial's says to its own form. The session
-/// that the App has asked neither.
+/// left before it came or of a dial called off, and what a dial's says to its
+/// own form. The session that the App has asked none of them.
 pub(crate) fn observe(gui: &mut Gui, event: &Event) -> bool {
+    if let Some(id) = can_be_a_dials(event) {
+        // The worker answers in turn: the one called off was asked first.
+        if let Some(at) = gui.servers.let_go_of.iter().position(|gone| gone == id) {
+            gui.servers.let_go_of.remove(at);
+            return false;
+        }
+        if let Some(at) = gui.servers.dial_asks.iter().position(|asked| asked == id) {
+            gui.servers.dial_asks.remove(at);
+        }
+    }
     match event {
         Event::Connected { id, .. } => {
             let signed_in = signs_in_at(gui, id);
@@ -1551,6 +1595,7 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) -> bool {
         Event::TunnelUp { id, local_url, local_token }
             if gui.servers.pending_dial.as_deref() == Some(id.as_str()) =>
         {
+            gui.servers.dial_asks.push(id.clone());
             gui.pend(vec![Effect::Api(ApiCmd::Connect {
                 server: local_url.clone(),
                 identity: id.clone(),
@@ -4655,6 +4700,124 @@ mod tests {
     /// Nothing of a dial is left: not the code, nor the hold on its tunnel.
     fn let_go(gui: &Gui, id: &str) -> bool {
         gui.servers.pending_code.is_none() && gui.servers.pending_dial.is_none() && !gui.app.tunnel_targets().contains(id)
+    }
+
+    /// A code called off once its tunnel was up opened its server all the
+    /// same, over the one that was browsed; called off with the password on
+    /// its way it did that too, and was saved with its token and without its
+    /// code. Its answer is nobody's now, whatever it says, and the worker is
+    /// told to put the session back. The next one of that server's is news
+    /// again.
+    #[test]
+    fn a_code_called_off_opens_nothing_whatever_its_server_answers() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-dial-called-off");
+        let told = |gui: &Gui| {
+            let to_let_go = |effect: &Effect| if let Effect::Api(ApiCmd::LetGo { identity }) = effect { Some(identity.clone()) } else { None };
+            gui.pending.iter().filter_map(to_let_go).collect::<Vec<_>>()
+        };
+        let up = |id: &str| Event::TunnelUp { id: id.into(), local_url: BRIDGE.into(), local_token: "lt".into() };
+        let opened = |id: &str, signed_in: bool| {
+            let given = |what: &str| signed_in.then(|| what.to_string());
+            Event::Connected { server: BRIDGE.into(), id: id.into(), username: given("ann"), token: given("ann's"), ping: Box::default() }
+        };
+        for signing_in in [false, true] {
+            for answer in [opened as fn(&str, bool) -> Event, |id, _| failed(id, "no answer")] {
+                let (mut gui, id) = dialling();
+                config::save(&gui.config).unwrap();
+                deliver(&mut gui, up(&id));
+                if signing_in {
+                    deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+                    let form = gui.servers.form.as_mut().unwrap();
+                    (form.username, form.password) = ("ann".into(), "pw".into());
+                    gui.act(Act::FormSubmit);
+                }
+                assert!(gui.servers.sending());
+                gui.pending.clear();
+                gui.act(Act::FormCancel);
+                let what = format!("signing in: {signing_in}, {:?}", answer(&id, signing_in));
+                assert_eq!(told(&gui), [id.clone()], "{what}");
+                let before = (gui.app.session.server_id.clone(), gui.app.session.server.clone());
+                assert!(!observe(&mut gui, &answer(&id, signing_in)), "{what}");
+                assert_eq!((gui.app.session.server_id.clone(), gui.app.session.server.clone()), before, "{what}");
+                assert!(gui.app.connected && gui.app.session.tunnel_code.is_none(), "{what}");
+                assert!(observe(&mut gui, &answer(&id, signing_in)), "{what}: the next is another ask's");
+            }
+        }
+        // Nothing was asked yet, or it has been answered: nothing to let go of.
+        for asked in [false, true] {
+            let (mut gui, id) = dialling();
+            if asked {
+                deliver(&mut gui, up(&id));
+                deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+            }
+            gui.act(Act::FormCancel);
+            assert!(told(&gui).is_empty() && gui.servers.let_go_of.is_empty(), "asked: {asked}");
+        }
+        // The session is on its way there itself, and gets there.
+        let (mut gui, id) = dialling();
+        config::save(&gui.config).unwrap();
+        deliver(&mut gui, up(&id));
+        gui.app.session.server_id = id.clone();
+        (gui.app.connected, gui.app.connecting) = (false, true);
+        gui.act(Act::FormCancel);
+        assert!(told(&gui).is_empty());
+        let its_own = Event::Connected { server: BRIDGE.into(), id: id.clone(), username: None, token: Some("jwt".into()), ping: Box::default() };
+        deliver(&mut gui, its_own);
+        assert!(gui.app.connected && gui.app.session.server_id == id);
+        assert!(!observe(&mut gui, &opened(&id, false)), "and the dial's is let go by");
+    }
+
+    /// A code pasted while a connected server of its own is browsed: the
+    /// sign-in is made for that one, and its answer names it. The code is
+    /// saved under the server it leads to, with that server's token. Where
+    /// that asked for no account the code was not saved at all; and the token
+    /// in hand is then a guest's of the connected server, which is nobody's to
+    /// save.
+    #[test]
+    fn a_code_that_comes_back_as_a_connected_server_is_saved_under_its_own() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-dial-as-a-peer");
+        let (code, barn) = crate::quickconnect::testing::code_for(1);
+        let shed = config::peer_identity(&barn, 7);
+        for public in [false, true] {
+            let mut config = Config { servers: vec![entry(&barn, Some("paul")), entry(&shed, None)], ..Default::default() };
+            config.servers[1].peer = Some(config::PeerEntry { parent: barn.clone(), id: 7, name: "Shed".into(), missing: false, hidden: false });
+            config::save(&config).unwrap();
+            let mut credentials = config::Credentials::default();
+            config::store_pairing(&mut credentials, &barn, Some("mstr1:old".into()));
+            config::store_token(&mut credentials, &barn, Some("old".into()));
+            config::save_credentials(&credentials).unwrap();
+            let mut gui = Gui::new(config, true, App::new(None, None, None));
+            super::super::refresh_book(&mut gui);
+            gui.app.connected = true;
+            let session = &mut gui.app.session;
+            (session.server, session.server_id, session.peer) = ("http://127.0.0.1:7000".into(), shed.clone(), Some((barn.clone(), 7)));
+            (session.token, session.tunnel_code) = (Some("guest-T1".into()), Some("mstr1:old".into()));
+
+            open_add(&mut gui);
+            gui.act(Act::FormMethod(1));
+            gui.servers.form.as_mut().unwrap().code = code.clone();
+            gui.act(Act::FormSubmit);
+            deliver(&mut gui, Event::TunnelUp { id: barn.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: barn.clone(), token: None });
+            let form = gui.servers.form.as_mut().expect("its sign-in");
+            (form.password, form.public) = ("pw".into(), public);
+            gui.act(Act::FormSubmit);
+            gui.pending.clear();
+            let given = |what: &str| (!public).then(|| what.to_string());
+            let (server, id, username, token) = (BRIDGE.to_string(), shed.clone(), given("paul"), given("new"));
+            deliver(&mut gui, Event::Connected { server, id, username, token, ping: Box::default() });
+            assert_eq!(gui.app.session.server_id, shed, "public: {public}");
+
+            assert!(gui.pending.contains(&Effect::SaveSession), "public: {public}");
+            crate::tui::save_login(&gui.app).unwrap();
+            let credentials = config::load_credentials().unwrap();
+            assert_eq!(config::pairing_for(&credentials, &barn), Some(code.clone()), "public: {public}");
+            let own = if public { "old" } else { "new" };
+            assert_eq!(config::token_for(&credentials, &barn).as_deref(), Some(own), "public: {public}");
+            assert!(config::pairing_for(&credentials, &shed).is_none() && config::token_for(&credentials, &shed).is_none());
+        }
     }
 
     /// The servers' dialogs stood over one another, and the one that had the

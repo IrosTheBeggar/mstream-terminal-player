@@ -887,6 +887,7 @@ impl App {
                 self.session.server_id = id;
                 self.note_the_seat();
                 let just_signed_in = username.is_some() && token.is_some();
+                let asked_no_account = username.is_none() && token.is_none();
                 if token.is_some() {
                     self.session.token = token;
                 }
@@ -903,6 +904,19 @@ impl App {
                 }
                 if username.is_some() {
                     self.session.username = username;
+                }
+                // A code pasted while a peer is browsed, whose parent it leads
+                // to and is saved under. Where that asks for no account the
+                // token in hand is from before, and can be the peer's guest's:
+                // the parent is saved with its own.
+                let parent = self.session.peer.as_ref().map(|(parent, _)| parent);
+                let known = parent.and_then(|parent| self.servers.iter().find(|s| crate::config::same_server(&s.id, parent)));
+                let newly_paired = asked_no_account
+                    && parent.is_some()
+                    && self.session.tunnel_code.is_some()
+                    && known.and_then(|known| known.pairing.as_ref()) != self.session.tunnel_code.as_ref();
+                if newly_paired {
+                    self.session.token = known.and_then(|known| known.token.clone());
                 }
                 self.capabilities = crate::api::types::Capabilities::from(ping.as_ref());
                 // A peer keeps none of the optional features: its similar
@@ -978,10 +992,10 @@ impl App {
                 // a pairing code, which is the only way back to this server
                 // even when it needs no login at all. A peer session holds
                 // the parent's, saved under the parent already unless a
-                // sign-in was made on the way to it.
+                // sign-in was made on the way to it, or its code pasted.
                 let signed_in = self.session.token.is_some() && self.session.username.is_some();
                 let worth_saving = match self.session.peer {
-                    Some(_) => just_signed_in,
+                    Some(_) => just_signed_in || newly_paired,
                     None => signed_in || self.session.tunnel_code.is_some(),
                 };
                 if worth_saving {

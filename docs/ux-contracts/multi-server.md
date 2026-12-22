@@ -118,7 +118,10 @@ parent changes a peer's label only.
    code whose server asks for a sign-in goes on in the sign-in's form, and
    is kept. Once a form was sent only Cancel does anything until the answer
    comes: the button beside its own says so then, in the place of Back, and
-   the close mark and Esc do the same, at a sign-in too *(2026-12-22)*.
+   the close mark and Esc do the same, at a sign-in too *(2026-12-22)*. A
+   pasted code that is called off opens nothing, however far it had got: the
+   server that was browsed is browsed still, and nothing is saved
+   *(2026-12-22)*.
 6. **Adding — the connect check, in order.** Ping the origin (5 s). A 200
    saves the entry with no token. Otherwise, public access on → "Could not
    reach server. If it requires login, turn off "Public access" and add
@@ -1160,7 +1163,8 @@ additions to drawn idioms. Revisit if discussion disagrees.
     all the same: an old one is what the next launch dials;
   - a code pasted for a server of the list asks for its password again;
   - in the GUI a server whose code is taken back while it is being
-    connected opens for that run, and is not listed;
+    connected opens for that run, and is not listed (mended by this day's
+    entry on a code that is called off);
   - the peers of a server opened with `--server`, one without accounts that
     is on no list, are listed before it is: picked, they say that the server
     they are reached through is gone, until another one is picked or the
@@ -1323,3 +1327,17 @@ additions to drawn idioms. Revisit if discussion disagrees.
   down it went to a port that anything may have taken. The form holds the
   server now, and its address is looked up as it is sent. It also showed
   that port as the server's name.
+- **2026-12-22 — A code that is called off opens nothing** (clause 5). With
+  Cancel pressed once the tunnel was up, or with a password on its way, the
+  server opened all the same, over the one that was browsed: its folder and
+  its search went, and what was opened was not in the list at the next
+  launch, or was there without its code. The server that was browsed is put
+  back now if the other had come in by then, the covers it was still asked
+  for with it, and what the other says is let go by. A password that is on
+  its way cannot be called back: it went to the server it was typed for, and
+  what it brought is not kept. And a code pasted while a connected server is
+  browsed is saved under the server it leads to also where that asks for no
+  account. **Left as it is:** what a room asks the browsed server while the
+  other is still being reached waits for that answer, and what was asked
+  before Cancel is asked of the other one: the room says that it failed, or
+  is opened again.
