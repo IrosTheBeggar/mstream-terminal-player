@@ -4200,6 +4200,12 @@ impl App {
         self.keep.dest.saved.take()
     }
 
+    /// The refusal of one whose server's state is not in front any more, for
+    /// the status line alone: no picker that is open sent it.
+    pub(crate) fn keep_dest_take_parked_refusal(&mut self) -> Option<PluginFailure> {
+        self.keep_shelf.parked.iter_mut().find_map(|state| state.dest.saved.take()?.1.err())
+    }
+
     /// Ask the folders of `path` (`/{library}/{folder}`) for the picker's
     /// completion (clause 143) and the Into a folder chooser's list (spec
     /// §6.6) — the user's own server's file explorer, whichever server is

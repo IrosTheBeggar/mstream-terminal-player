@@ -2817,8 +2817,12 @@ fn close_dest(gui: &mut Gui) {
 /// place — or the server's words in GOLD, the fields as they were and the
 /// hand back where it was (on Save, where it was nowhere). A refusal whose
 /// picker is gone (Esc while saving) is said on the status line, never
-/// lost; an answer never closes or fills a picker opened since.
+/// lost, though its server is not the one browsed any more; an answer never
+/// closes or fills a picker opened since.
 fn dest_landed(gui: &mut Gui) {
+    if let Some(failure) = gui.app.keep_dest_take_parked_refusal() {
+        say_save_failed(gui, &failure);
+    }
     let Some((seq, answer)) = gui.app.keep_dest_take_saved() else { return };
     let ours = gui.discover.keep.dest.as_ref().is_some_and(|ui| ui.sent == Some(seq));
     match answer {
@@ -2831,12 +2835,14 @@ fn dest_landed(gui: &mut Gui) {
                 ui.hand = ui.before.take().or(Some(DestStop::Save));
             }
         }
-        Err(failure) => {
-            let words = t!("gui.discover.dest.save_failed", words = failure_words(&failure)).to_string();
-            let room = note_room(gui);
-            set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
-        }
+        Err(failure) => say_save_failed(gui, &failure),
     }
+}
+
+fn say_save_failed(gui: &mut Gui, failure: &crate::api::PluginFailure) {
+    let words = t!("gui.discover.dest.save_failed", words = failure_words(failure)).to_string();
+    let room = note_room(gui);
+    set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
 }
 
 /// The picker's Save, while it is on: the library and the layout with no
@@ -10402,6 +10408,26 @@ pub(crate) mod tests {
         key(&mut gui, KeyCode::Esc);
         let rows = draw(&mut gui, 100, 30);
         assert!(rows.iter().any(|r| r.contains("Files go to music › Boukmanflow ›")), "{}", rows.join("\n"));
+        // Its window closed as well, and another of the user's own servers
+        // browsed since: said all the same. It waited for that one to come
+        // back.
+        for refused in [true, false] {
+            let mut gui = dest_gui("");
+            for code in [KeyCode::Left, KeyCode::Enter, KeyCode::Esc, KeyCode::Esc] {
+                key(&mut gui, code);
+            }
+            let (server, id) = ("http://barn.local:3000".to_string(), "http://barn.local:3000".to_string());
+            let ping = Box::new(crate::api::types::Ping { discovery_plugins: true, ..Default::default() });
+            gui.app.adopt_server(crate::tui::app::Session { server: server.clone(), server_id: id.clone(), ..Default::default() }, None);
+            apply(&mut gui, Event::Connected { server, id, username: None, token: None, ping });
+            gui.app.message = None;
+            land_save(&mut gui, if refused { Err(refusal()) } else { Ok(dest_view("", "user")) });
+            draw(&mut gui, 100, 30);
+            let said = gui.app.message.take().map(|m| m.text);
+            assert_eq!(said.is_some_and(|words| words.starts_with("couldn't save: destination")), refused);
+            draw(&mut gui, 100, 30);
+            assert!(gui.app.message.is_none(), "once");
+        }
     }
 
     /// The destination read again (another tab saved one), answered as
