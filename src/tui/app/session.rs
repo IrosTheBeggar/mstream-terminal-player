@@ -813,14 +813,24 @@ impl App {
                         crate::config::peer_identity_parts(&id).map(|(row, parent)| (parent.to_string(), row));
                     self.session.server_id = id.clone();
                     self.session.token = None;
-                    self.session.username = None;
+                    // It does not say who it was asked as: that is who is saved
+                    // of it.
+                    let owner = crate::config::account_of(&id);
+                    let saved = self.servers.iter().find(|s| crate::config::same_server(&s.id, owner));
+                    self.session.username = saved.and_then(|s| s.username.clone());
                     // A code leads to the server it names. The last one's was
                     // saved as this one's, whose own it took the place of, and
                     // whose sign-in then went where that code leads.
-                    let owner = self.session.peer.as_ref().map_or(id.as_str(), |(parent, _)| parent.as_str());
                     self.session.tunnel_code = self.session.tunnel_code.take().filter(|code| {
                         crate::quickconnect::parse_code(code).is_ok_and(|code| crate::config::same_server(&code.server_id(), owner))
                     });
+                    // Whether a certificate no one vouches for is taken goes
+                    // by who answered, too: the last one's yes was this one's,
+                    // or its no. A tunnel has no certificate. One that is not
+                    // saved was asked with what the session has, where the
+                    // sign-in's form has put its box.
+                    self.session.self_signed = !crate::quickconnect::is_tunnel_id(owner)
+                        && saved.map_or(self.session.self_signed, |s| s.self_signed);
                     self.shed_server_state();
                 }
                 if let Some(path) = opens_at {

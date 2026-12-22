@@ -748,10 +748,7 @@ fn remove_server(gui: &mut Gui, index: usize) {
     if saved {
         gui.app.unlisted.insert(url.clone());
         // Nobody waits for it any longer, nor for a peer of its.
-        let gone = |id: &String| {
-            let parent = config::peer_identity_parts(id).map_or(id.as_str(), |(_, parent)| parent);
-            config::same_server(parent, &url)
-        };
+        let gone = |id: &String| config::same_server(config::account_of(id), &url);
         if gui.servers.switching.as_ref().is_some_and(gone) {
             gui.servers.switching = None;
         }
@@ -5783,6 +5780,32 @@ mod tests {
         assert_eq!((gui.app.searched(), gui.app.path.as_str()), (Some("moon"), "music/Air"));
         deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: Some("at".into()) });
         assert!(gui.servers.form.is_none() && gui.app.connecting);
+    }
+
+    /// A sign-in's box for a certificate that nobody vouches for goes into the
+    /// session as it is sent. Where the server that answers is not saved,
+    /// nothing else knows of it: dropped there, the sign-in went well, and all
+    /// that was asked after it was refused.
+    #[test]
+    fn a_sign_in_at_a_server_that_is_not_saved_keeps_the_trust_it_was_sent_with() {
+        let _en = english();
+        let elsewhere = "https://attic.lan:3000";
+        for trusted in [true, false] {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui.app.session.self_signed = !trusted;
+            deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+            let form = gui.servers.form.as_mut().expect("the form");
+            (form.server, form.self_signed, form.password) = (elsewhere.into(), trusted, "pw".into());
+            submit_form(&mut gui);
+            let sent = |e: &Effect| matches!(e, Effect::Api(ApiCmd::Login { self_signed, .. }) if *self_signed == trusted);
+            assert!(gui.pending.iter().any(sent), "{:?}", gui.pending);
+            let (server, id) = (elsewhere.to_string(), elsewhere.to_string());
+            let (username, token) = (Some("paul".into()), Some("new".into()));
+            deliver(&mut gui, Event::Connected { server, id, username, token, ping: Box::default() });
+            assert_eq!(gui.app.session.server_id, elsewhere);
+            assert_eq!(gui.app.session.self_signed, trusted);
+        }
     }
 
     #[test]

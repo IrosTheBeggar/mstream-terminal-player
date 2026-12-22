@@ -133,7 +133,12 @@ parent changes a peer's label only.
    removed, a pairing code's window. The room says then that the server is
    offline, and Try again asks for the sign-in. So it does once the form
    was put away: it stays away, whatever is refused after that, until Try
-   again or a pick asks (2026-12-22).*
+   again or a pick asks (2026-12-22).* The trust in a self-signed
+   certificate belongs to the entry as well: *on this surface a server that
+   comes up in the place of another, by its answer alone, has the trust its
+   own entry has, a connected one its parent's, and one reached through a
+   tunnel none. One that is not saved keeps what its sign-in was sent with
+   (2026-12-22).*
 9. **Each entry shows its server's version** when known ("Server
    v{version}", else "Server version unknown"), and a Quick Connect entry
    that is current shows its path — Direct or Relay — while connected.
@@ -1241,3 +1246,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   kept both, which were the last account's: that is a switch now. Left as it
   is: a sign-in as somebody else in the session's own form keeps what was
   open, but for the lists of artists and genres.
+- **2026-12-22 — The trust in a certificate and the account's name go with
+  the server** (clause 8). A server that came up in the place of another (a
+  pasted code's, or one left before it had answered) was given a session of
+  its own but for these. It went on with the last one's trust: a certificate
+  nobody vouches for was taken from it unasked, or its own, which the user
+  had said yes to, was refused. And it had nobody's name, so what was played
+  there was reported under none.

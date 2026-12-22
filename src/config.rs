@@ -663,6 +663,12 @@ pub fn peer_identity_parts(identity: &str) -> Option<(i64, &str)> {
     Some((id.parse().ok()?, parent))
 }
 
+/// Whose account, token and trust serve `identity`: a peer's parent's, for a
+/// peer has none of its own (contract clause 26), and any other's its own.
+pub fn account_of(identity: &str) -> &str {
+    peer_identity_parts(identity).map_or(identity, |(_, parent)| parent)
+}
+
 /// What `identity` becomes when the saved server `old` is re-addressed as
 /// `new` (contract clause 1: the URL is the identity, so everything that
 /// named it follows): the server itself, or a peer minted under it.

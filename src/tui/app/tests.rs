@@ -12321,6 +12321,44 @@ fn a_connected_for_another_identity_starts_a_fresh_session_without_the_old_token
     assert_eq!(app.session.token.as_deref(), Some("tok-b"));
 }
 
+/// A server that comes up in the place of another, by its answer alone, had
+/// the other's word on certificates: one that nobody vouches for was taken from
+/// it, or its own, which the user had said yes to, was refused. It has what is
+/// saved of it, a connected server what is saved of its parent, whatever its own
+/// entry says, and a tunnel none. One that is not saved keeps what it was asked
+/// with. So is the account's name saved, which nobody's took the place of: what
+/// is played there is reported under it, and the server chosen again known by it.
+#[test]
+fn a_server_that_comes_up_in_the_place_of_another_has_its_own_trust_and_account() {
+    let [shed, new, barn] = ["https://shed:3000", "https://new:3000", "mstream+iroh://endpointb"];
+    let of_shed = crate::config::peer_identity(shed, 7);
+    let nas = nas();
+    let cases = [
+        // The server, where it answers, the last one's flag, and its own.
+        (OFFICE, OFFICE, true, false),
+        (shed, shed, false, true),
+        (of_shed.as_str(), shed, false, true),
+        (of_shed.as_str(), NAS_BRIDGE, false, true),
+        (nas.as_str(), ATTIC, true, false),
+        (barn, NAS_BRIDGE, true, false),
+        (new, new, true, true),
+        (new, new, false, false),
+    ];
+    for (id, server, last, own) in cases {
+        let mut app = federated_app();
+        app.servers.push(known_server(OFFICE));
+        app.servers.push(KnownServer { self_signed: true, username: Some("ann".into()), ..known_server(shed) });
+        app.servers.push(KnownServer { peer: Some((shed.into(), 7)), ..known_server(&of_shed) });
+        app.session.self_signed = last;
+        app.session.username = Some("bo".into());
+        app.apply_event(connected_to(server, id, "t"));
+        assert_eq!(app.session.server_id, id);
+        assert_eq!(app.session.self_signed, own, "{id} at {server}, after one with {last}");
+        let who = (crate::config::account_of(id) == shed).then_some("ann");
+        assert_eq!(app.session.username.as_deref(), who, "{id}");
+    }
+}
+
 #[test]
 fn a_restored_spot_follows_its_track_through_queue_edits() {
     let mut app = stats_app();
