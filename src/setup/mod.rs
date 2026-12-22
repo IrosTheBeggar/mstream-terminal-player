@@ -1326,6 +1326,23 @@ impl Wizard {
                             };
                             let path = self.folders[gone].path.clone();
                             let name = self.folders[kept].name.clone();
+                            // A name being typed in the row that goes is
+                            // typed on in the one that stays, brought into
+                            // view for it: with its field gone the rest of
+                            // the word would be the screen's keys, and a
+                            // `q` quits.
+                            if let Some((row, _)) = &mut self.editing
+                                && *row == gone
+                            {
+                                *row = kept;
+                                self.reveal = Some(kept);
+                            }
+                            // So does the arrow keys' mark: in its place is
+                            // another folder then, which `r` would take off
+                            // the list.
+                            if self.sel == Some(gone) {
+                                self.sel = Some(kept);
+                            }
                             self.remove_at(gone);
                             self.note = Some((
                                 t!("note.removed_same", path = path, name = name).to_string(),
@@ -3653,6 +3670,62 @@ pub(crate) mod tests {
         assert_eq!(batches(&rx), [Vec::new()], "nothing new for the server");
     }
 
+    /// Of two spellings of one folder, the row that goes can be the one whose
+    /// name is being typed. The name is typed on in the row that stays: the
+    /// field went with its row, the rest of the word was the screen's keys,
+    /// and the next `q` quit the wizard. So too where the row that stays is
+    /// the server's, which takes no name: the field ends as it always does
+    /// on such a row.
+    #[test]
+    fn a_name_being_typed_outlives_its_row_where_that_was_a_second_spelling() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let checked = |path: &str| Done::Validated {
+            path: path.to_string(),
+            check: FolderCheck::Ok,
+            canonical: Some("/srv/music".to_string()),
+        };
+        let (mut wizard, tx, _rx) = asking();
+        wizard.add_folder("/srv/music".to_string());
+        wizard.add_folder("/srv/music/".to_string());
+        wizard.act(Act::RenameFolder(1));
+        type_keys(&mut wizard, &tx, "-");
+        wizard.apply(checked("/srv/music"));
+        wizard.apply(checked("/srv/music/"));
+        assert_eq!(wizard.folders.len(), 1, "the second spelling went");
+        assert_eq!(wizard.reveal, Some(0), "the row with the field is brought into view");
+        type_keys(&mut wizard, &tx, "q\r");
+        assert_eq!(rows(&wizard), [("music-2-q", "/srv/music", false)]);
+
+        // The server's row stays, under the one that goes.
+        let (mut wizard, tx, _rx) = asking();
+        wizard.add_folder("/srv/music/".to_string());
+        wizard.act(Act::RenameFolder(0));
+        wizard.apply(Done::Ping(Ok(vec![pair("tunes", "/srv/music")])));
+        wizard.apply(checked("/srv/music/"));
+        wizard.apply(checked("/srv/music"));
+        assert_eq!(rows(&wizard), [("tunes", "/srv/music", true)]);
+        type_keys(&mut wizard, &tx, "q\r");
+        assert!(wizard.editing.is_none());
+        assert_eq!(rows(&wizard), [("tunes", "/srv/music", true)]);
+        assert_eq!(wizard.note, Some((t!("note.committed_rename").to_string(), false)));
+
+        // The arrow keys' mark goes along with the name: left where it was,
+        // it would lie on another folder, which `r` takes off the list.
+        let (mut wizard, tx, _rx) = asking();
+        wizard.add_folder("/srv/music/".to_string());
+        wizard.add_folder("/srv/films".to_string());
+        handle_key(&mut wizard, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        type_keys(&mut wizard, &tx, "\r-");
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("tunes", "/srv/music")]))));
+        wizard.apply(checked("/srv/music/"));
+        wizard.apply(checked("/srv/music"));
+        type_keys(&mut wizard, &tx, "\r");
+        let paths = |wizard: &Wizard| wizard.folders.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        assert_eq!((paths(&wizard), wizard.sel), (vec!["/srv/films".to_string(), "/srv/music".to_string()], Some(1)));
+        type_keys(&mut wizard, &tx, "r");
+        assert_eq!(paths(&wizard), ["/srv/films"]);
+    }
+
     /// A Continue pressed while the first answer is still out goes when it
     /// comes: the listing the path's typing asked for doesn't take its
     /// place, and its note stays up.
@@ -3820,11 +3893,12 @@ pub(crate) mod tests {
         wizard.folders.iter().map(|f| (f.name.as_str(), f.path.as_str(), f.committed)).collect()
     }
 
-    /// Types `keys`, a frame's dispatch after each.
+    /// Types `keys`, a frame's dispatch after each. None of them ends the
+    /// wizard.
     fn type_keys(wizard: &mut Wizard, to_worker: &Sender<(Arc<Client>, Job)>, keys: &str) {
         for c in keys.chars() {
             let code = if c == '\r' { KeyCode::Enter } else { KeyCode::Char(c) };
-            handle_key(wizard, KeyEvent::new(code, KeyModifiers::NONE));
+            assert!(handle_key(wizard, KeyEvent::new(code, KeyModifiers::NONE)).is_none(), "{c:?} quit the wizard");
             wizard.dispatch_queued(to_worker);
         }
     }
