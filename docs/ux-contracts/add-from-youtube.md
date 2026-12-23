@@ -137,7 +137,9 @@ session.
     press is out it is dropped. Over a sheet, Saves to or Choose a folder
     a paste is that surface's field's, typed; so is one while another's
     surface stands over the room — the sign-in form a lapsed token opens,
-    Add a server, the header's server list, a dialog.
+    Add a server, the header's server list, a dialog. Where the mini player
+    hides the Files window a paste is dropped (mini-player contract,
+    clause 9).
     **`Paste`** (Main; the window's too): a DIM tall frame one cell after
     the link's card, BRIGHT under the pointer, putting the clipboard's
     text through the same paste — drawn only where the build can read the

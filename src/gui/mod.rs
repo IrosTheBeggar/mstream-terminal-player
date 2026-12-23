@@ -3043,7 +3043,7 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     // The mini player draws no window. One left up, or a dialog of the
     // page's, waits for the room to be drawn in, and no key answers it unseen:
     // the keys that work are the player's (mini-player contract, clause 9).
-    if gui.device.mini && (gui.window_here() || gui.page_modal_up() || gui.lent_picker_up()) {
+    if gui.hides_a_window() {
         return match key.code {
             KeyCode::Char('q') => true,
             KeyCode::Char(' ' | 'p' | 'n' | '-' | '+' | '=') => transport_key(gui, key.code).unwrap_or(false),
@@ -3915,10 +3915,15 @@ fn input(gui: &mut Gui, ctx: &mut Ctx, event: TermEvent) -> Flow {
         }
         // A paste, whole: bracketed paste is on only while Add from
         // YouTube's link field or Add torrent's room wants one (the window
-        // hands its clipboard over the same way, `Face::takes_paste`).
+        // hands its clipboard over the same way, `Face::takes_paste`). It is
+        // on where the mini player hides the field's window too, and what
+        // comes is dropped: typed out, it would be the player's keys.
         TermEvent::Paste(text) => {
             gui.ui.dismiss_tooltip();
             gui.ui.caret_touch();
+            if gui.hides_a_window() {
+                return Flow::Continue;
+            }
             if torrent::wants_paste(gui) {
                 torrent::paste(gui, &text);
             } else {
@@ -4417,6 +4422,13 @@ impl Gui {
     fn lent_picker_up(&self) -> bool {
         let panel = &self.app.dj_panel;
         self.screen == Screen::NowPlaying && (panel.sources.is_some() || panel.genres.is_some())
+    }
+
+    /// Whether a window is up, or a dialog of the page's, that the mini player
+    /// does not draw. It waits for the room to be drawn in, and neither a key
+    /// nor a paste goes to it unseen (mini-player contract, clause 9).
+    fn hides_a_window(&self) -> bool {
+        self.device.mini && (self.window_here() || self.page_modal_up() || self.lent_picker_up())
     }
 
     /// Whether the field with the keys has words in it: a window that opens

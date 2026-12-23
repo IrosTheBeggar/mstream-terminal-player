@@ -77,8 +77,8 @@ for the whole player again.
    small window before — Space, `p`, `n`, `-` `+` and `q` do what the bar
    names; the rest act on the screen that waits. While a window waits with
    it, undrawn, a modal of the GUI's or a dialog of the page's, those six do
-   the same and the rest do nothing: no key answers what nobody sees
-   *(2026-12-22)*.
+   the same and the rest do nothing: no key answers what nobody sees, and no
+   paste goes there *(2026-12-22)*.
 
 ## Wording
 
@@ -134,6 +134,7 @@ words are the track's; the stars, the key's `♪` and `BPM` are the card's.
   left up as the terminal shrank had every key, though nobody saw it: a "y"
   removed the server that was asked about, Enter sent a form, and Space and
   `p` were letters in it, not the player's. The page's own dialogs, on
-  Stats, Admin and the MP3 Player tab, had them likewise. A field of a page
-  or of a room that holds the keys with no window up has them still, and any
-  key closes the server menu, as before.
+  Stats, Admin and the MP3 Player tab, had them likewise. And a link pasted
+  went into the hidden window of Add from YouTube, and was looked up. A field
+  of a page or of a room that holds the keys with no window up has them
+  still, and any key closes the server menu, as before.
