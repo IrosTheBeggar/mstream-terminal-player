@@ -2402,6 +2402,8 @@ the other contracts are the chrome plan's.
     verbs, the filter's words, the way back out of a genre, a song's rating
     and facts, the playlists' and the servers' verbs and Sonic path's were
     each drawn over by the word after them, and a press on a word's second
-    half did nothing. They are measured in cells now.
+    half did nothing. They are measured in cells now, and so are the tables
+    of the Stats page, where the server that a song was heard from was drawn
+    over the second half of its name.
   - **Not mended here**: Admin's rooms in cells count letters too; an emoji
     is still a box or has no colour (open question 1).

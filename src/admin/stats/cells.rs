@@ -736,10 +736,10 @@ fn draw_top(frame: &mut Frame, page: &mut Page, body: Rect) {
         let cell = |x: u16, w: u16| Rect { x, y: rect.y, width: w, height: 1 };
         let base = cell_style(selected, hovered, Style::default());
         frame.render_widget(Paragraph::new(Span::styled(format!("{:>2}", i + 1), cell_style(selected, hovered, dim()))), cell(body.x, 2));
-        let via_w = via.as_ref().map_or(0, |v| v.chars().count() as u16);
+        let via_w = via.as_ref().map_or(0, |v| kit::width(v) as u16);
         let title_w = name_w.saturating_sub(via_w);
         let title = clip(name, title_w);
-        let title_len = title.chars().count() as u16;
+        let title_len = kit::width(&title) as u16;
         frame.render_widget(
             Paragraph::new(Span::styled(title, if selected || hovered { base.add_modifier(Modifier::BOLD) } else { base })),
             cell(name_x, title_w),
@@ -808,10 +808,10 @@ fn draw_recent(frame: &mut Frame, page: &mut Page, body: Rect) {
         let dimmed = cell_style(selected, hovered, dim());
         frame.render_widget(Paragraph::new(Span::styled(r.time.clone(), base)), cell(time_x, 5));
         frame.render_widget(Paragraph::new(Span::styled(clip(&r.day, day_w), dimmed)), cell(day_x, day_w));
-        let via_w = r.via.as_ref().map_or(0, |v| v.chars().count() as u16);
+        let via_w = r.via.as_ref().map_or(0, |v| kit::width(v) as u16);
         let title_w = track_w.saturating_sub(via_w);
         let title = clip(&r.track, title_w);
-        let title_len = title.chars().count() as u16;
+        let title_len = kit::width(&title) as u16;
         frame.render_widget(
             Paragraph::new(Span::styled(title, if selected || hovered { base.add_modifier(Modifier::BOLD) } else { base })),
             cell(track_x, title_w),
@@ -827,7 +827,7 @@ fn draw_recent(frame: &mut Frame, page: &mut Page, body: Rect) {
         );
         let client = if !r.counted {
             t!("sta.not_counted").to_string()
-        } else if r.client.chars().count() as u16 <= client_w {
+        } else if kit::width(&r.client) as u16 <= client_w {
             r.client.clone()
         } else {
             r.client_short.clone()
@@ -1005,17 +1005,29 @@ fn cell_style(selected: bool, hovered: bool, own: Style) -> Style {
     }
 }
 
+/// What of `s` stands in `w` cells, ending in a mark where some of it is left
+/// out. In cells, not in letters: one of kana, hanzi or hangul takes two.
 fn clip(s: &str, w: u16) -> String {
-    let w = w as usize;
-    if s.chars().count() <= w {
-        s.to_string()
-    } else if w == 0 {
-        String::new()
-    } else {
-        let mut out: String = s.chars().take(w - 1).collect();
-        out.push('…');
-        out
+    use unicode_segmentation::UnicodeSegmentation;
+    let w = usize::from(w);
+    if kit::width(s) <= w {
+        return s.to_string();
     }
+    if w == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut left = w - 1;
+    for grapheme in s.graphemes(true) {
+        let cells = kit::grapheme_cells(grapheme);
+        if cells > left {
+            break;
+        }
+        left -= cells;
+        out.push_str(grapheme);
+    }
+    out.push('…');
+    out
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────
@@ -1481,6 +1493,53 @@ mod tests {
         assert!(row(&frame, "Boards of Canada").contains("14 tracks"), "{frame}");
         press(&mut p, KeyCode::Down);
         assert!(draw(&mut p).contains("Boards of Canada · 14 tracks · 96 plays · 7h 02m"));
+    }
+
+    /// A name of kana or hanzi was measured by its letters, each of which takes
+    /// two cells: whose server it was heard from was drawn over its second
+    /// half, and one too long for its column ended without the mark that says
+    /// so.
+    #[test]
+    fn a_name_two_cells_a_letter_stands_whole_in_its_column() {
+        let _en = english();
+        // The rows as they are read: without the cell that a wide letter covers.
+        let rows = |p: &mut Page| -> Vec<String> {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| render(frame, p)).unwrap();
+            let buffer = terminal.backend().buffer();
+            let row = |y: u16| {
+                let (mut row, mut x) = (String::new(), 0);
+                while x < 100 {
+                    let letter = buffer[(x, y)].symbol();
+                    row.push_str(letter);
+                    x += kit::width(letter).max(1) as u16;
+                }
+                row
+            };
+            (0..30).map(row).collect()
+        };
+        let long = "夜明けの歌".repeat(12);
+        let heard = |title: &str| Some(track("宇多田", title, "花", 2001));
+        let mut p = ready();
+        press(&mut p, KeyCode::Right);
+        let items = vec![top_item(1, 30, 60_000, heard("夜明"), None, Some("図書館")), top_item(2, 20, 50_000, heard(&long), None, None)];
+        let seq = p.seq;
+        p.apply(Done::Top { seq, result: Ok(StatsTop { entity: "tracks".into(), metric: "plays".into(), items }) });
+        let top = rows(&mut p);
+        press(&mut p, KeyCode::Right);
+        assert_eq!(p.tab, Tab::Recent);
+        p.history.clear();
+        for (id, title, peer) in [("w1", "夜明", Some("図書館")), ("w2", long.as_str(), None)] {
+            let mut play = play(id, today0(), "completed", 200_000, Some(200_000), true, None, None);
+            (play.track, play.peer_name) = (heard(title), peer.map(str::to_string));
+            play.origin = if peer.is_some() { "peer" } else { "local" }.into();
+            p.history.push(play);
+        }
+        let recent = rows(&mut p);
+        for (tab, rows) in [("Top", top), ("Recent", recent)] {
+            assert!(rows.iter().any(|row| row.contains("宇多田 - 夜明 · via 図書館 ")), "{tab}: {rows:#?}");
+            assert!(rows.iter().any(|row| row.contains("宇多田 - 夜明けの歌夜明け") && row.contains('…')), "{tab}: {rows:#?}");
+        }
     }
 
     #[test]
