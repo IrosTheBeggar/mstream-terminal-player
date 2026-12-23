@@ -878,8 +878,8 @@ pub enum Event {
     NeedsLogin { server: String, id: String, token: Option<String> },
     /// The Connect or the sign-in for `id` came to nothing: its server did
     /// not answer, or took no such password. It names the server as its
-    /// [`Event::Connected`] would have. An [`Event::Error`] names none, for
-    /// it can be any read's.
+    /// [`Event::Connected`] would have, and ends the wait for it and all that
+    /// was to follow, where an [`Event::Failed`] ends one ask's.
     ConnectFailed { id: String, why: String },
     /// What came of a pasted code's Connect or sign-in, asked under this
     /// number ([`ApiCmd::Dial`]): one of the three above, or a Connected.
@@ -957,7 +957,7 @@ pub enum Event {
     /// end it. A 401 stays [`Event::Unauthorized`].
     DiscoverFailed { seed: String, generation: u64, why: String },
     /// One part of the Discover room's answer, or why there is none —
-    /// never an [`Event::Error`], which would clear every other wait: the
+    /// never an [`Event::Failed`], whose reason goes to the bar: the
     /// failed half says so in its own panes and the other stands (clause
     /// 83).
     Taste { seq: u64, generation: u64, part: TastePart, answer: Result<Box<TasteResponse>, TasteFailure> },
@@ -974,7 +974,7 @@ pub enum Event {
     },
     // The Discover room's plug-ins (clauses 100–149): every reply carries
     // its session generation and, where several may be out, its seq, and
-    // never turns into an [`Event::Error`] — the room says each failure in
+    // never turns into an [`Event::Failed`] — the room says each failure in
     // its own place, with the server's words.
     /// The gate's listing and — asked only behind the copy plug-in —
     /// its destination.
@@ -1032,10 +1032,10 @@ pub enum Event {
     /// `query` is the search these results answer — replies can pass each
     /// other now, and the box's contents name the one still wanted.
     SearchResults { query: String, results: Box<SearchResults>, generation: u64 },
-    /// The search for `query` came to nothing, and why. Never an
-    /// [`Event::Error`], which any pane's ask may be: the App has to know
-    /// that it is the search it is waiting for that failed. `seq` as the ask
-    /// carried it. A 401 stays [`Event::Unauthorized`].
+    /// The search for `query` came to nothing, and why: its own
+    /// [`Event::Failed`], for the same words may be out twice, and the App
+    /// waits for the newest ask of them alone. `seq` as the ask carried it. A
+    /// 401 stays [`Event::Unauthorized`].
     SearchFailed { query: String, seq: u64, generation: u64, why: String },
     /// A cover, decoded and shrunk to terminal scale — or `None` with
     /// `settled` saying which kind of `None` it is: the server's word that

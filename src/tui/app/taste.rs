@@ -1191,7 +1191,8 @@ impl App {
         self.clear_keep_waits();
     }
 
-    /// An error cleared every wait (`clear_pending`): a probe or a part
+    /// Every wait is put out (`clear_session_waits`), for a 401 or a server
+    /// that did not come, never for another ask's failure: a probe or a part
     /// nothing will answer must not leave "asking…" standing (clauses 17
     /// and 82) — nor keep [`App::taste_open`] from asking after a re-login
     /// to the same server, which resets nothing. Each part still out ends

@@ -48,10 +48,8 @@ to every room and the list about to play stay where they are.
   again. A room the new session has not gives way to Files *(2026-12-22)*.
   What was asked of the server left fills nothing on this one, a folder no
   more than a list *(2026-12-22)*.
-- **Something failed**: only the wait that it answers ends, with its reason
-  in the bar, and a folder's way in or a mood's choice put back. All else on
-  its way stays so. What failed for a place since left, or a server since
-  left, says nothing; a write that failed is always said *(2026-12-22)*.
+- **Something failed**: only the wait that it answers ends, and all else on
+  its way stays so (clause 44) *(2026-12-22)*.
 - **A peer's session**: the nav leaves out the rooms a peer has not
   (library-rooms.md clause 37). What the others say there besides, their
   read-only, Keep a copy's word and the copies' marks and states, is in
@@ -1180,6 +1178,31 @@ to every room and the list about to play stay where they are.
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
     exists draw the sheet, its layers and the Recently played list in
     cells, as their own contracts tell it, on the kit's `Clear`.
+
+### When something fails
+
+44. **A failure ends only the wait it answers** *(2026-12-22)*, in both
+    faces and in every room. Rooms wait side by side, and what goes wrong in
+    one says nothing of what is on its way to another: a press is lost only
+    where its own answer did not come.
+    - **What was waited for** waits no longer, and the bar says why. A folder
+      that was opened is left again, for the one it was opened from, with its
+      rows and the cursor where they were; one shown from another room has
+      none before it, and stays with no rows. A list stays with none, but
+      for a mood's, whose old rows stand and whose choice is put back
+      (library-rooms.md clause 34). A search, similar songs, a sonic path and
+      Discover's halves say so in their room, as search-room.md clauses 10
+      and 11, now-playing.md clause 12, sonic-path.md clause 41 and
+      discovery-page.md clause 83 have it.
+    - **What nobody waits for any more** fails in silence: a folder or a list
+      since left, or whatever a server since left was asked for its rooms.
+    - **What no room waits for** is always said, and changes nothing else: a
+      playlist not saved, made, renamed or deleted (playlists.md clauses 50
+      and 51), a seek refused.
+    - **Every wait at once** ends only with the session: its sign-in is no
+      longer taken, or its server, or the tunnel to it, does not answer. A
+      connected server's guest ticket that ran out ends none of the rooms'
+      (multi-server.md clause 27).
 
 ## Wording
 
@@ -2579,9 +2602,9 @@ the other contracts are the chrome plan's.
   next one's name. They are let go by now. And no answer of the server left
   says any longer that this one's guest ticket works: its parent could be
   asked for more tickets than the two in a row that it is asked for.
-- **2026-12-22 — A failure ends only the wait it answers** (States & flows,
-  "Something failed"; search-room.md clause 10, sonic-path.md clause 41,
-  discovery-page.md clauses 83 and 143). An error said nothing of what had
+- **2026-12-22 — A failure ends only the wait it answers** (clause 44;
+  library-rooms.md clause 34, search-room.md clause 11, sonic-path.md clause
+  41, discovery-page.md clauses 83 and 161). An error said nothing of what had
   failed, so any error ended every wait there was. A playlist that could not
   be renamed, or a seek refused, put back the way into the folder that was on
   its way, and the press on it was lost; a mood's choice went the same way, a
@@ -2594,3 +2617,6 @@ the other contracts are the chrome plan's.
   code is gone, and a path whose end was changed as it was plotted. And the
   line "loading …" goes as a list that is in hand is opened over the one it
   was of.
+  Left as it is: a folder, or a mood, asked for twice before anything came.
+  The first of the two to fail ends the wait, though the other may still
+  answer; the folder is shown then, where nothing was pressed meanwhile.

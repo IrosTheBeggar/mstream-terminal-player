@@ -397,7 +397,8 @@ matches nothing keeps the bar contract's rule (the way back is one key).
     beside them — the room **asks once**: the wall from its first page, a
     list from its top, the cursor stowed; the rows on screen stand until
     the answer lands, and a list asked under the old choice is dropped
-    when it lands. An ask that fails, or a drill from the rows still
+    when it lands. An ask that fails (its own, and no other room's:
+    library-shell.md clause 44), or a drill from the rows still
     standing, puts the room's choice back to the one those rows carry: the
     strip never names a filter they lack, Back comes back to them under
     their own, and Done with the new choice asks again. Where only a song list's shown order changed, it

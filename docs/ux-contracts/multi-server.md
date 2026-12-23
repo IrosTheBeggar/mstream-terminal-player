@@ -1223,7 +1223,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
     for a song at the top of one with a single library;
   - a folder on its way as its server asks for a new sign-in, and put back
     by another request's error after that, takes the place of the rows put
-    back though they were used;
+    back though they were used (since this day's change to what a failure
+    ends, library-shell.md clause 44, only where the folder's own first ask
+    is what failed);
   - where a new sign-in sees one library alone and Files is at the top of
     it, the `..` row does nothing until that library has been listed again;
   - a read of the last server that fails while the switch is out ends the
@@ -1234,7 +1236,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
     answered opens twice, with the other in between (it opens twice still,
     and the other no longer, by this day's entry on the rooms that read the
     server taken);
-  - a listing asked of the last server can land in the next one's room;
+  - a listing asked of the last server can land in the next one's room
+    (mended the same day: library-shell.md, States & flows, "Another
+    server");
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
   - an edit of a server whose session is up is saved and not used until it

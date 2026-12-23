@@ -563,9 +563,9 @@ impl App {
         }
     }
 
-    /// An error cleared every wait (`clear_pending`, which any
-    /// `Event::Error` runs, a playlist rename's included; a door ask with
-    /// no session answers one): only the asking flags go — the taste
+    /// Every wait is put out (`clear_session_waits`), for a 401 or a server
+    /// that did not come, never for another ask's failure, a playlist
+    /// rename's say: only the asking flags go — the taste
     /// ask's, the poll in flight (its cadence resumes), the sheet's job
     /// read and start, and the previews' resolve flight — so the next ask
     /// can go. No fence moves, no clip ends and no answer is dropped: a

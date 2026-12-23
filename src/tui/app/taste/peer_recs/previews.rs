@@ -415,8 +415,8 @@ impl PreviewState {
         self.session.is_some()
     }
 
-    /// An unrelated error cleared the room's waits (`clear_peer_recs_waits`):
-    /// the resolve in flight no longer holds the next one back. Its answer
+    /// The room's waits are put out (`clear_peer_recs_waits`): the resolve in
+    /// flight no longer holds the next one back. Its answer
     /// still lands when its ticket is the session's.
     pub(crate) fn clear_waits(&mut self) {
         if self.flight.take().is_some() {

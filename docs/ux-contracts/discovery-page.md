@@ -761,7 +761,8 @@ answer and the visit (the session generation, clause 31).
     both.
     The server's own words (a status code among them) are the line's
     tooltip, never on the page; a wait that ended with the session reads
-    "no answer" there. Another request's failure ends none *(2026-12-22)*.
+    "no answer" there. Another request's failure ends none *(2026-12-22;
+    library-shell.md clause 44)*.
 
 ### The floor
 
@@ -2799,7 +2800,7 @@ order, supersession, titles and servers, Clear finished, the indicator's
 two halves and its gate; Retry from the list, a refused restart as a
 note, an unpaired failure asking the room again; Open elsewhere asked on
 open with the row unchanged, without a links plug-in nothing; a server
-switch and an error clearing it all. The drawing's render tests,
+switch and a refused sign-in clearing it all. The drawing's render tests,
 locales and e2e leg come with the drawing.
 
 Render tests at TestBackend 100×30 and 100×24, footer on and off,
@@ -4833,7 +4834,7 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   **Left as they are**, of what your own server refuses:
   - an error does not say what failed, so any other request's ends the wait
     for a start or a Save that is still out: where that is then refused,
-    nothing says so;
+    nothing says so *(mended the same day: library-shell.md clause 44)*;
   - a Save, a Clear finished or a Retry that was taken, and called refused
     for another request's 401, is called so until the next press.
 - **2026-12-22, later — A connected server's other rooms drawn by egui in

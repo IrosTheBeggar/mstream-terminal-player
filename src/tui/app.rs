@@ -2132,16 +2132,17 @@ pub struct App {
     /// result set has to name the search it belongs to.
     search_submitted: Option<String>,
     /// That query is out, neither answered nor failed. Not the pane's
-    /// `loading`: a drill into an artist lights that too, and a failure of
-    /// any pane's puts it out ([`App::search_phase`]).
+    /// `loading`, which a drill into an artist lights too
+    /// ([`App::search_phase`]).
     search_out: bool,
     /// The number of the newest search asked. The same words may be out
     /// twice, and only the newest ask's failure ends the wait.
     pub(crate) search_seq: u64,
     /// The session generation: bumped whenever the browse state is shed
-    /// for another server, stamped on the library and search asks and
-    /// checked on their replies — a slow answer from the server the
-    /// session left never fills the new one's same-named list.
+    /// for another server, stamped on the folder, library and search asks
+    /// and checked on their replies — a slow answer from the server the
+    /// session left never fills the new one's same-named folder or list,
+    /// and its failure ends no wait of the new one's.
     session_gen: u64,
 
     pub queue: Queue,
@@ -2273,13 +2274,13 @@ pub struct App {
     /// flakes mid-browse otherwise left the navigation standing — path one
     /// level deep, a phantom column beside a listing that never changed —
     /// and every retry of the click stacked another copy. Cleared by the
-    /// listing that answers; consumed by the error that doesn't. Back arms it
+    /// listing that answers; consumed by the failure of that ask. Back arms it
     /// where no column is behind it, and keeps the rows it leaves here.
     browse_undo: Option<(String, Option<Trail>)>,
-    /// The folder last walked back from. An error names no ask, so it may
-    /// have been another's: the folder comes then, and is taken unless an
-    /// action used the rows that were put back. Where it was Back that asked,
-    /// the next one starts from it ([`App::folder_above`]).
+    /// The folder last walked back from. It may have been asked for twice, and
+    /// the first ask alone have failed: the folder comes then, and is taken
+    /// unless an action used the rows that were put back. Where it was Back
+    /// that asked, the next one starts from it ([`App::folder_above`]).
     browse_undone: Option<Undone>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
@@ -2904,8 +2905,8 @@ impl App {
             self.sonic.fetched = true;
             self.refresh_sonic_rows();
         }
-        // And its probe of why the path is off: a ping that failed leaves
-        // an "asking the server why…" nothing will answer.
+        // And its probe of why the path is off, or "asking the server why…"
+        // stands for as long.
         if self.sonic.probe {
             self.sonic.probe = false;
             self.refresh_sonic_rows();
@@ -3627,8 +3628,8 @@ impl App {
                 let left = std::mem::replace(&mut self.path, parent.clone());
                 // Going out is answered from the trail; if this refresh
                 // fails, path and pane still agree on the parent. Nothing
-                // to walk back — and an undo left armed here would fire on
-                // some later unrelated error and yank the path deeper. With
+                // to walk back — and an undo left armed here would fire with
+                // the next folder that fails and yank the path deeper. With
                 // no column behind, the server is asked, and the rows left
                 // are kept by for where it has no such folder. Pressed again
                 // before it answers, those are the first one's. A folder that
