@@ -167,7 +167,10 @@ drags it; `clear` empties the queue and ends playback.
     the picker. Where the names outgrow the picker the wheel and a scroll
     bar move them, and ↑ ↓ keep the cursor in sight (2026-12-09). The
     wheel moves nothing while they are listing or could not be listed,
-    so they open at their top when they land (2026-12-10).
+    so they open at their top when they land (2026-12-10). Where the
+    song's server cannot be asked at all, its tunnel being down, the
+    picker says "Could not load playlists" at once, and the line at the
+    bottom why (2026-12-22).
 13. **A failure is one sentence**: "Couldn't add to the playlist." — the
     playlists contract's habit is followed where the server said
     something: `Couldn't add to the playlist — <the server's words>`.
@@ -581,6 +584,11 @@ while the queue has focus and stop when a browse click takes it back;
   both faces a right press on one, or a press on a verb of it, ends what is
   being typed in the box; and a rating set anywhere stands on the song in
   every class of the search it was found in.
+- **2026-12-22 — The picker waits for no answer where nobody was asked**
+  (clause 12). Opened on a song whose server could not be asked, its tunnel
+  being down, it said "listing…" until it was closed, over the line at the
+  bottom that said why. It says at once now that the playlists could not be
+  loaded.
 - **2026-12-22 — The rows of a connected server's Files drawn by egui in
   the window** (entry point 1, clauses 5–6; library-shell.md clause 15):
   the verbs and their tooltips are those of your own server's Files. A

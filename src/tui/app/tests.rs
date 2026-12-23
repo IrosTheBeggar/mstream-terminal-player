@@ -2306,7 +2306,8 @@ fn office_session() -> Session {
 /// A song rated, put into a playlist or drawn with its cover while its server
 /// was on its way: the worker had the client of the server left still, which
 /// was asked for the song of that name, and kept the stars. The song's own is
-/// asked, by its address, or nobody.
+/// asked, by its address, or nobody. Where nobody was, the picker of the
+/// playlists waited all the same, and said "listing…" until it was closed.
 #[test]
 fn a_rating_a_playlist_and_a_cover_go_to_no_server_but_the_songs_own() {
     let _en = english();
@@ -2345,6 +2346,8 @@ fn a_rating_a_playlist_and_a_cover_go_to_no_server_but_the_songs_own() {
     app.tunnels.insert("mstream+iroh://barn".into(), tunnel_up(bridge));
     assert!(asked(&mut app, FARAWAY).is_empty());
     assert!(app.message.as_ref().is_some_and(|m| m.text.contains("is offline")), "{:?}", app.message);
+    assert!(app.fetch_playlist_names(&at(FARAWAY, "music/a.mp3").origin).is_empty());
+    assert_eq!(app.playlist_names, PlaylistNames::Failed, "no answer is on its way");
     app.tunnels.clear();
     app.tunnels.insert(FARAWAY.into(), tunnel_up(bridge));
     assert_eq!(asked(&mut app, FARAWAY), by(bridge, "t"));
