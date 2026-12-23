@@ -1972,7 +1972,7 @@ fn a_press_opens_the_album_that_was_on_screen_or_nothing() {
     };
     assert_eq!(across(vela(), 1, &other), [], "another artist's wall");
     let mut asked = wall_gui(1);
-    asked.app.albums = None;
+    (asked.app.albums, asked.app.library.loading) = (None, true);
     let landed = |gui: &mut Gui| land(gui, LibraryData::Albums(vec![album("One", "Vela", 2019, None); 24]));
     assert_eq!(across(shown(asked), 1, &landed), [], "no card there as the hand came down");
 }
@@ -1981,12 +1981,13 @@ fn a_press_opens_the_album_that_was_on_screen_or_nothing() {
 /// is its name, the Albums room's in the semibold or the artist's after his
 /// way back, and nothing else: no count, no opener, no pager, no line two and
 /// no strip, with "loading albums…" in the searching shape under the line kept
-/// for the moods'. An empty library says so, dim; a filter or a mood that left
+/// for the moods'; where the list did not come, "Nothing here yet" is there,
+/// dim. An empty library says so, dim; a filter or a mood that left
 /// nothing says "(nothing here)" instead, the count, the filter, the opener
 /// and the moods' strip standing over it to let it go, the pager gone; and so
 /// the artists' walls say. With no session the Albums room is its name, dim,
 /// over what every room says then. Guards "0 albums" over a wall still on its
-/// way, and a mood with no way back out of it.
+/// way, a wall that loads for ever, and a mood with no way back out of it.
 #[test]
 fn a_wall_says_why_it_has_no_card_to_show() {
     let _en = in_locale("en");
@@ -2008,17 +2009,25 @@ fn a_wall_says_why_it_has_no_card_to_show() {
     };
     let loading = t!("gui.alb.loading").to_string();
     let (empty, nothing) = (t!("gui.alb.empty").to_string(), t!("gui.files.empty").to_string());
+    let here = t!("gui.lib.empty").to_string();
 
     let mut gui = wall_gui(1);
-    gui.app.albums = None;
+    (gui.app.albums, gui.app.library.loading) = (None, true);
     let shot = says(scored(gui), "the Albums room's, on its way", SECOND, &loading, pal.accent);
     assert!(matches!(&shot.line(ONE)[..], [name] if name.words == "Albums" && name.font == strong(13.0)), "its name alone: {:?}", shot.line(ONE));
     assert!(shot.out.spots.is_empty(), "nothing to press: {:?}", shot.out.spots);
     let mut gui = artist_gui("Vela", Vec::new());
-    gui.app.artist_albums = None;
+    (gui.app.artist_albums, gui.app.library.loading) = (None, true);
     let shot = says(scored(gui), "an artist's, on its way", FIRST, &loading, pal.accent);
     let line: Vec<String> = shot.line(ONE).into_iter().map(|text| text.words).collect();
     assert_eq!((line, shot.out.spots.len()), (vec!["Artists".to_string(), "Vela".into()], 1), "his way back and his name");
+
+    let mut gui = wall_gui(1);
+    gui.app.albums = None;
+    says(scored(gui), "the Albums room's, that did not come", SECOND, &here, pal.dim);
+    let mut gui = artist_gui("Vela", Vec::new());
+    gui.app.artist_albums = None;
+    says(scored(gui), "an artist's, that did not come", FIRST, &here, pal.dim);
 
     let shot = says(wall_gui(0), "an empty library", FIRST, &empty, pal.dim);
     assert!(shot.has("0 albums") && shot.spot(&Act::BarFilter).is_some(), "{:?}", shot.line(ONE));

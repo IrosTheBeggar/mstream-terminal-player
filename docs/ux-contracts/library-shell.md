@@ -862,8 +862,10 @@ to every room and the list about to play stay where they are.
       behind the way back, with no count, no `mood` and no pager, but on a
       connected server how the copy stands, where that is known; no line
       two and no strip; and the searching shape and "loading albums…" on
-      the cards' first 20 points. A mood's new list leaves the old cards
-      and their count up until it lands (library-rooms.md clause 34).
+      the cards' first 20 points. Where the list did not come, "Nothing
+      here yet" is there instead, dim *(2026-12-22)*. A mood's new list
+      leaves the old cards and their count up until it lands
+      (library-rooms.md clause 34).
     - **A wall with no card**: "(no albums in the library)", dim, there, or
       "(nothing here)" where a filter or a mood left none, under line one,
       line two and the strips that stand, so the way back is on screen. The
@@ -2623,6 +2625,9 @@ the other contracts are the chrome plan's.
   code is gone, and a path whose end was changed as it was plotted. And the
   line "loading …" goes as a list that is in hand is opened over the one it
   was of.
+  The Albums wall and an artist's went on saying "loading albums…" after their
+  list had been refused, until their room was opened again. They say "Nothing
+  here yet" now, as the list rooms do (clause 42).
   A sign-in that is refused says whose it is, and not what was asked with it.
   One of another server's, which Auto DJ plays from or a queued song is on,
   ended the path on its way, Discover's halves and what Peer recs waited for:
