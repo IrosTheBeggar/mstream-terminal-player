@@ -5577,9 +5577,11 @@ mod tests {
         deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
         code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
         for password in ["wrong", "right"] {
-            deliver(&mut gui, Event::Error("no such folder".into()));
+            for other in other_failures() {
+                deliver(&mut gui, other);
+            }
             deliver(&mut gui, answer(ATTIC, ATTIC));
-            let form = gui.servers.form.as_mut().expect("neither was for this form");
+            let form = gui.servers.form.as_mut().expect("none of it was for this form");
             assert!(form.signs_in() && !form.submitting);
             (form.username, form.password) = ("paul".into(), password.into());
             gui.pending.clear();
@@ -6346,7 +6348,9 @@ mod tests {
             } else {
                 deliver(&mut gui, failed(ATTIC, "no answer"));
                 gui.act(Act::SrvRetry);
-                deliver(&mut gui, Event::Error("no such folder".into()));
+                for other in other_failures() {
+                    deliver(&mut gui, other);
+                }
                 assert!(gui.servers.switching.is_some(), "that is no answer of its");
             }
             deliver(&mut gui, asks());
@@ -6548,25 +6552,37 @@ mod tests {
         Event::ConnectFailed { id: id.into(), why: why.into() }
     }
 
+    /// What failed for others, in the two ways it is told: an error that names
+    /// no ask, and a room's ask with why. The folder is the first that a test's
+    /// window asks for, of the server it is at, or was until it was left.
+    fn other_failures() -> [Event; 3] {
+        let folder = ApiCmd::Browse { path: crate::api::BEST_START.into(), generation: 0 };
+        let path = ApiCmd::Journey { start: "a.mp3".into(), end: "b.mp3".into(), length: 10 };
+        let did_not_come = |ask: ApiCmd| Event::Failed { ask: Box::new(ask), why: "no such folder".into() };
+        [Event::Error("couldn't rename Road: gone".into()), did_not_come(folder), did_not_come(path)]
+    }
+
     /// What can land while a server is waited for and is no answer of its: a
     /// room's failure, and all that another says, which was left before it
     /// had answered or has a song in the queue.
     fn of_others() -> Vec<Event> {
         let barn = || "http://barn.local:3000".to_string();
         let (_, far) = crate::quickconnect::testing::code_for(9);
-        vec![
-            Event::Error("no such folder".into()),
+        let mut all = Vec::from(other_failures());
+        all.extend([
             failed(&barn(), "no answer"),
             Event::NeedsLogin { server: barn(), id: barn(), token: None },
             Event::TunnelFailed { id: far, rejected: true, why: "wrong or rotated".into() },
             Event::Connected { server: barn(), id: barn(), username: None, token: None, ping: Box::default() },
-        ]
+        ]);
+        all
     }
 
     /// Whatever failed while a switch was out ended it, and so did the server
     /// left before it, answering late: the room said that the one picked was
     /// offline while it was on its way, and where that asked for a sign-in
-    /// next, no form opened.
+    /// next, no form opened. The bar goes on saying where the switch leads:
+    /// only what names no ask is said over it.
     #[test]
     fn a_switch_waits_for_the_server_picked_and_for_no_other() {
         let _en = english();
@@ -6580,13 +6596,16 @@ mod tests {
             gui
         };
         for event in of_others() {
-            let what = format!("{event:?}");
+            let (what, names_no_ask) = (format!("{event:?}"), matches!(event, Event::Error(_)));
             let mut gui = switching();
-            let says = said(&gui).map(str::to_string);
+            gui.hear();
+            let says = gui.note();
             deliver(&mut gui, event);
+            gui.hear();
             assert_eq!((gui.servers.switching.as_deref(), gui.app.session.server_id.as_str()), (Some(office), office), "{what}");
             assert_eq!(disconnected_view(&gui), Disconnected::Reaching, "{what}");
-            assert!(gui.servers.form.is_none() && says.is_some() && said(&gui) == says.as_deref(), "{what}: {:?}", gui.note);
+            assert!(gui.servers.form.is_none() && says.is_some(), "{what}");
+            assert_eq!(gui.note() != says, names_no_ask, "{what}: {:?}", gui.note());
         }
         let mut gui = switching();
         deliver(&mut gui, failed(office, "no answer"));
@@ -7098,7 +7117,9 @@ mod tests {
         submit_form(&mut gui);
         assert!(matches!(code_asks(&gui)[..], [ApiCmd::Login { peer: Some(3), .. }]), "{:?}", gui.pending);
         if another_failed {
-            deliver(&mut gui, Event::Error("no such folder".into()));
+            for other in other_failures() {
+                deliver(&mut gui, other);
+            }
         }
         let (username, token) = (Some("paul".into()), Some("new".into()));
         gui.app.path = "music/Air".into();

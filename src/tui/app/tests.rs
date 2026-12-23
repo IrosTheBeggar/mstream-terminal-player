@@ -3333,17 +3333,21 @@ fn a_server_picked_is_waited_for_until_it_answers_itself() {
     };
     for (session, picked) in [(office_session as fn() -> Session, OFFICE), (to_shed, shed.as_str())] {
         let mut app = reaching_nas_directly();
+        let folder = folder_failed(&app, crate::api::BEST_START);
         app.adopt_server(session(), None);
         let late = [
-            Event::Error("no such folder".into()),
+            Event::Error("couldn't rename Road: gone".into()),
+            folder,
             did_not_answer(&nas()),
             connected_to(ATTIC, &nas(), "at"),
             Event::NeedsLogin { server: ATTIC.into(), id: nas(), token: None },
         ];
         for event in late {
-            let what = format!("{picked}: {event:?}");
+            let (what, names_no_ask) = (format!("{picked}: {event:?}"), matches!(event, Event::Error(_)));
+            app.message = None;
             assert!(app.apply_event(event).is_empty(), "{what}");
             assert!(app.connecting && !app.connected, "{what}");
+            assert_eq!(app.message.is_some(), names_no_ask, "{what}");
             assert_eq!(app.session.server_id, picked, "{what}");
         }
         app.message = None;
@@ -3373,6 +3377,7 @@ fn nobody_is_seated_over_the_server_that_is_being_signed_in_to() {
     let shed = crate::config::peer_identity(ATTIC, 5);
     for session in [attic_session as fn() -> Session, nas_session] {
         let mut app = federated_app();
+        let folder = folder_ask(&app, crate::api::BEST_START);
         app.adopt_server(session(), None);
         let picked = app.session.server_id.clone();
         app.apply_event(Event::NeedsLogin { server: ATTIC.into(), id: picked.clone(), token: Some("at".into()) });
@@ -3384,7 +3389,8 @@ fn nobody_is_seated_over_the_server_that_is_being_signed_in_to() {
             }
             assert!(app.apply_event(connected_to(server, late, "at")).is_empty(), "{late} over {picked}");
             app.apply_event(did_not_answer(late));
-            app.apply_event(Event::Error("no such folder".into()));
+            app.apply_event(Event::Error("couldn't rename Road: gone".into()));
+            app.apply_event(came_to_nothing(folder.clone()));
             assert!(app.signing_in && !app.connected, "{late} over {picked}");
             assert_eq!(app.session.server_id, picked);
         }

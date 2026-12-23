@@ -1899,6 +1899,10 @@ fn the_place_line_gives_way_in_order_at_every_width_in_every_language() {
 fn a_list_with_no_row_says_which_empty_it_is() {
     let _en = in_locale("en");
     let said = |gui: &mut Gui| (row(gui, FIRST), ink(gui, FIRST));
+    let files_fails = |gui: &mut Gui| {
+        let ask = ApiCmd::Browse { path: "music".into(), generation: gui.app.session_gen() };
+        gui.app.apply_event(Event::Failed { ask: Box::new(ask), why: "server error 500".into() });
+    };
     let theme = th();
     let mut gui = stage();
     gui.act(Act::Nav(SEARCH_NAV));
@@ -1912,7 +1916,7 @@ fn a_list_with_no_row_says_which_empty_it_is() {
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
     assert_eq!(said(&mut gui), ("searching…".into(), theme.accent), "asked again");
-    gui.app.apply_event(Event::Error("server error 500".into()));
+    files_fails(&mut gui);
     assert_eq!(said(&mut gui), ("searching…".into(), theme.accent), "another room's failure is not its");
     land(&mut gui, "moon", hits([0; 5]));
     assert_eq!(said(&mut gui), ("No matches found.".into(), theme.dim));
@@ -1929,7 +1933,7 @@ fn a_list_with_no_row_says_which_empty_it_is() {
     open(&mut gui, 0);
     open(&mut gui, 1);
     assert_eq!(said(&mut gui), ("listing…".into(), theme.accent));
-    gui.app.apply_event(Event::Error("server error 500".into()));
+    files_fails(&mut gui);
     assert_eq!(said(&mut gui), ("listing…".into(), theme.accent), "nor is it the artist's");
     fail_drill(&mut gui);
     assert_eq!(said(&mut gui), ("(nothing here)".into(), theme.dim));
