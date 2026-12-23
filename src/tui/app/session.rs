@@ -532,11 +532,9 @@ impl App {
     }
 
     /// The saved server `old` was re-addressed as `new` (the servers room's
-    /// edit; multi-server clause 1): every reference the App holds follows
-    /// — the queued rows' origins and the plays owed under them, the
-    /// session's own identity or its peer's parent, the DJ's server and
-    /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the
-    /// lane's marks of them (decision 39).
+    /// edit; multi-server clause 1): every reference the App holds follows,
+    /// the session's own identity, or its peer's parent, and all the others
+    /// ([`App::rename_kept`]).
     ///
     /// True where the caller has to connect the session anew. None is up: it
     /// did not answer at the old address, or its Connect is still out, asked
@@ -545,21 +543,69 @@ impl App {
     /// old name and is let go with it; or a move onto that or off it is still
     /// out, whose answer names the old one too.
     pub(crate) fn rename_server(&mut self, old: &str, new: &str) -> bool {
+        self.rename_kept(old, new);
         let picked = self.session.server_id.clone();
+        if let Some(renamed) = crate::config::renamed_identity(&picked, old, new) {
+            self.session.server_id = renamed;
+        }
+        if let Some((parent, _)) = self.session.peer.as_mut()
+            && let Some(renamed) = crate::config::renamed_identity(parent, old, new)
+        {
+            *parent = renamed;
+        }
+        let renamed = self.session.server_id != picked;
+        let down = renamed && !self.connected;
+        self.connecting &= !down;
+        down || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
+    }
+
+    /// The parent of the connected server `old` lists it as `new` now, under
+    /// another number (multi-server clause 22): all that is kept of it follows
+    /// ([`App::rename_kept`]). The session does not: its reads name the number
+    /// it was seated with, so it goes over by a switch, once the user's hands
+    /// are free (`gui::servers::hand_over`).
+    ///
+    /// A row that waits for access to be renewed is not renewed as the old one,
+    /// and is played as the new.
+    pub(crate) fn renumbered(&mut self, old: &str, new: &str) -> Vec<Effect> {
+        self.rename_kept(old, new);
+        // The saved list has the new one alone by now, and it is of one name
+        // with the old.
+        if crate::config::same_server(&self.session.server_id, old) {
+            self.session_name = Some(self.server_name_of(new));
+        }
+        match self.tunnel_wait.take_if(|wait| crate::config::same_server(&wait.id, old)) {
+            Some(wait) => self.play_row_resuming(wait.index),
+            None => Vec::new(),
+        }
+    }
+
+    /// `old` goes by `new` in all that names a server but the session: the
+    /// queued rows' origins and the plays owed under them, the DJ's server and
+    /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the lane's
+    /// marks of them (decision 39).
+    fn rename_kept(&mut self, old: &str, new: &str) {
         let rename = |id: &mut String| {
             if let Some(renamed) = crate::config::renamed_identity(id, old, new) {
                 *id = renamed;
             }
         };
+        let follow = |origin: &mut super::Origin| {
+            if let Some((server, peer)) = crate::config::renamed_row(&origin.server, origin.peer, old, new) {
+                *origin = super::Origin { server, peer };
+            }
+        };
         for item in &mut self.queue.items {
-            rename(&mut item.origin.server);
+            follow(&mut item.origin);
         }
         self.queue.touch();
         for owed in &mut self.stats.outbox {
-            rename(&mut owed.origin.server);
+            follow(&mut owed.origin);
+            // A parent lets a play go by whose number it does not list.
+            owed.play.peer_id = owed.origin.peer;
         }
         if let Some(session) = self.stats.session.as_mut() {
-            rename(&mut session.origin.server);
+            follow(&mut session.origin);
         }
         let backoff = std::mem::take(&mut self.stats.backoff);
         self.stats.backoff = backoff
@@ -569,10 +615,6 @@ impl App {
                 (server, until)
             })
             .collect();
-        rename(&mut self.session.server_id);
-        if let Some((parent, _)) = self.session.peer.as_mut() {
-            rename(parent);
-        }
         if let Some(server) = self.dj_server.as_mut() {
             rename(server);
         }
@@ -585,10 +627,7 @@ impl App {
             rename(home);
         }
         self.seeds.rename_server(old, new);
-        let rekey = |key: &super::SeedKey| match crate::config::renamed_identity(&key.server, old, new) {
-            Some(server) => super::SeedKey { server: server.trim_end_matches('/').to_string(), ..key.clone() },
-            None => key.clone(),
-        };
+        let rekey = |key: &super::SeedKey| key.renamed(old, new).unwrap_or_else(|| key.clone());
         self.lane.picked = self.lane.picked.iter().map(rekey).collect();
         self.lane.last_started = self.lane.last_started.as_ref().map(rekey);
         // The blend's marks follow too (decision 39): a quick skip of the
@@ -601,10 +640,6 @@ impl App {
                 self.lane.passed_over.push(key);
             }
         }
-        let renamed = self.session.server_id != picked;
-        let down = renamed && !self.connected;
-        self.connecting &= !down;
-        down || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
     }
 
     /// The peer a sign-in at `identity` is for: the session's own, when
@@ -650,6 +685,7 @@ impl App {
         // The tunnel it may still be waiting for goes too: a server seated by
         // its answer alone, as a pasted code's is, never comes by `begin`.
         self.pending_tunnel = None;
+        self.session_name = None;
         self.announced = None;
         self.search_hits = None;
         self.search_summary = None;

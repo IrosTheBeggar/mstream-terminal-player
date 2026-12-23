@@ -9907,6 +9907,69 @@ fn a_removed_server_takes_its_seeds_and_a_renamed_one_keeps_them() {
     assert_eq!(app.seeds.negatives(&other), ["far"], "another server's row stays");
 }
 
+/// attic lists Nas under another number, for it was taken off there and added
+/// again: all that is kept of it by the old one follows, and what is kept of
+/// attic and of attic's other servers stays. The session waits (its reads name
+/// the number it was seated with), and a row held for Nas' access is played.
+#[test]
+fn what_is_kept_of_a_connected_server_follows_it_to_its_new_number() {
+    let now = crate::clock::Instant::now();
+    let numbered = |peer: i64| Origin { server: ATTIC.into(), peer: Some(peer) };
+    let owed = |peer: i64| crate::tui::app::stats::Owed {
+        origin: numbered(peer),
+        play: crate::tui::app::stats::Play {
+            id: format!("p{peer}"),
+            file_path: "music/y.mp3".into(),
+            peer_id: Some(peer),
+            started_at: 1,
+            ended_at: 2,
+            played_ms: 1,
+            duration_ms: None,
+            outcome: crate::tui::app::stats::Outcome::Completed,
+            source: "queue".into(),
+            session_id: "s".into(),
+            pause_count: 0,
+            track: None,
+        },
+        account: None,
+    };
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let mut lofts = nas_row("music/z.mp3");
+    lofts.origin = numbered(4);
+    app.queue.items = vec![nas_row("music/y.mp3"), lofts, at(ATTIC, "music/x.mp3")];
+    app.stats.outbox = vec![owed(3), owed(4)];
+    (app.dj_server, app.dj_home) = (Some(nas()), Some(nas()));
+    app.seeds.add_manual(SeedList::MoreLike, SeedKey::new(&numbered(3), "theirs"), track("theirs"), now);
+    app.lane.picked = [SeedKey::new(&numbered(3), "p"), SeedKey::new(&numbered(4), "q")].into_iter().collect();
+    app.tunnel_wait = Some(TunnelWait { index: 0, id: nas() });
+
+    let renumbered = crate::config::peer_identity(ATTIC, 9);
+    app.servers[1].id = renumbered.clone();
+    app.servers[1].peer = Some((ATTIC.into(), 9));
+    let effects = app.renumbered(&nas(), &renumbered);
+    assert_eq!(played_url(&effects), "http://attic:3000/api/v1/federation/peers/9/stream/music/y.mp3?token=at");
+    assert!(app.tunnel_wait.is_none());
+    let rows: Vec<Option<i64>> = app.queue.items.iter().map(|item| item.origin.peer).collect();
+    assert_eq!(rows, [Some(9), Some(4), None]);
+    let plays: Vec<(Option<i64>, Option<i64>)> = app.stats.outbox.iter().map(|owed| (owed.origin.peer, owed.play.peer_id)).collect();
+    assert_eq!(plays, [(Some(9), Some(9)), (Some(4), Some(4))], "a number attic does not list is let go by there");
+    assert_eq!((app.dj_server.as_deref(), app.dj_home.as_deref()), (Some(&*renumbered), Some(&*renumbered)));
+    assert_eq!(app.seeds.positives(&numbered(9)), ["theirs"]);
+    assert!(app.lane.picked.contains(&SeedKey::new(&numbered(9), "p")) && app.lane.picked.contains(&SeedKey::new(&numbered(4), "q")));
+    assert_eq!((app.session.server_id.as_str(), &app.session.peer), (&*nas(), &Some((ATTIC.to_string(), 3))));
+
+    // And it is called by its name till the session has gone over.
+    let name = app.servers[1].name.clone();
+    assert_eq!((app.server_display(), app.server_name_of(&nas())), (format!("{name} via {ATTIC}"), name));
+    app.adopt_server(attic_session(), None);
+    assert_eq!(app.server_name_of(&nas()), nas(), "no other session's");
+    let elsewhere = "http://elsewhere:3000";
+    app.adopt_server(Session { server: elsewhere.into(), server_id: elsewhere.into(), ..Session::default() }, None);
+    assert_eq!(app.server_name_of(elsewhere), crate::quickconnect::display_server(elsewhere), "nor is it a server's that is not saved");
+}
+
 #[test]
 fn a_removal_that_empties_the_queue_is_a_new_lane_though_the_dj_stays() {
     // The DJ on the session's server, the queue wholly another's: its

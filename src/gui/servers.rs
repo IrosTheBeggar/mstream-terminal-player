@@ -5315,6 +5315,48 @@ mod tests {
         assert_eq!(own_ones(), 2);
     }
 
+    /// What named it by its old number asked attic for one that it does not
+    /// list: a song queued from it was skipped, Auto DJ stopped, and the player
+    /// opened on another server than the default. It all goes by the new one at
+    /// once, though the session waits; and until that has gone over too, the
+    /// server is called by its name, where the header said
+    /// "mstream+peer://3@http://attic.local:3000".
+    #[test]
+    fn all_that_is_kept_of_a_server_follows_it_to_its_new_number() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-renumbered-kept");
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        config::set_default_server(&mut gui.config, Some(&pid));
+        config::save(&gui.config).unwrap();
+        let row = |peer: Option<i64>, path: &str| crate::tui::app::Queued {
+            dj: None,
+            origin: crate::tui::app::Origin { server: ATTIC.into(), peer },
+            track: crate::api::types::Track { filepath: path.into(), metadata: Default::default() },
+        };
+        gui.app.queue.items = vec![row(Some(3), "music/a.mp3"), row(None, "music/b.mp3"), row(Some(4), "music/c.mp3")];
+        gui.app.dj_server = Some(pid.clone());
+        gui.servers.drop_open = true;
+        gui.prefs_unsaved = None;
+        attic_lists(&mut gui, &[(9, "Nas")]);
+        let now = config::peer_identity(ATTIC, 9);
+        let numbers: Vec<Option<i64>> = gui.app.queue.items.iter().map(|item| item.origin.peer).collect();
+        assert_eq!(numbers, [Some(9), None, Some(4)]);
+        assert_eq!(gui.app.dj_server.as_deref(), Some(&*now));
+        assert_eq!(config::load().unwrap().default_server.as_deref(), Some(&*now));
+        assert!(gui.prefs_unsaved.is_some(), "and Auto DJ's server is saved");
+        for _ in 0..3 {
+            next_frame(&mut gui);
+            assert_eq!(gui.app.session.server_id, pid, "the menu is open");
+            let shown = gui.app.server_display();
+            assert!(shown.starts_with("Nas via ") && !shown.contains("mstream+peer"), "{shown}");
+        }
+        gui.servers.drop_open = false;
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, now);
+        assert!(gui.app.server_display().starts_with("Nas via "));
+    }
+
     /// Forget left the session on the server just forgotten; Hide did where
     /// that one was down. What each says was covered by the switch it made,
     /// and gone as the parent answered.

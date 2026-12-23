@@ -3479,8 +3479,16 @@ where
         gui.flush_prefs();
     }
     if saving && let Ok(fresh) = config::load() {
+        let renumbered = config::renumbered(&gui.config.servers, &fresh.servers);
         gui.config = fresh;
         refresh_book(gui);
+        // One added again under another number is followed there by all that
+        // is kept of it (multi-server contract, clause 22).
+        for (was, now) in &renumbered {
+            let effects = gui.app.renumbered(was, now);
+            gui.pend(effects);
+            gui.save_soon();
+        }
         if let Some(was) = browsed {
             servers::no_longer_listed(gui, was);
         }

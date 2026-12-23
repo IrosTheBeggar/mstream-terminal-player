@@ -1960,6 +1960,10 @@ pub struct App {
     /// The name the session's Connected came under. The worker knows the
     /// session by it, whatever its server was renamed to since.
     seated_as: String,
+    /// What the session's server is called once its parent lists it under
+    /// another number and the saved list has it no more under the session's,
+    /// until the session has gone over ([`App::renumbered`]).
+    session_name: Option<String>,
     /// The server whose pairing code was found gone ([`App::begin`]). The
     /// session names none from then on, and what it still holds is that one's.
     unpaired: String,
@@ -2387,6 +2391,7 @@ impl App {
             move_retry: None,
             seated_direct: false,
             seated_as: String::new(),
+            session_name: None,
             unpaired: String::new(),
             unlisted: Default::default(),
             opens_at: None,
@@ -2913,12 +2918,7 @@ impl App {
     pub fn server_display(&self) -> String {
         // A peer is named, and named through its parent.
         if let Some((parent, _)) = &self.session.peer {
-            let name = self
-                .servers
-                .iter()
-                .find(|s| crate::config::same_server(&s.id, &self.session.server_id))
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| self.session.server_id.clone());
+            let name = self.server_name_of(&self.session.server_id);
             return format!("{name} via {}", crate::quickconnect::display_server(parent));
         }
         if crate::quickconnect::is_tunnel_id(&self.session.server_id) {
@@ -4102,14 +4102,13 @@ impl App {
         crate::config::same_server(id, self.session_transport()).then(|| token.to_string())
     }
 
-    /// What to call a server identity: the book's name, else the identity
-    /// as it should be shown.
+    /// What to call a server identity: the book's name, else the name of the
+    /// session's own server that the book has under another number by now, else
+    /// the identity as it should be shown.
     pub(crate) fn server_name_of(&self, id: &str) -> String {
-        self.servers
-            .iter()
-            .find(|s| crate::config::same_server(&s.id, id))
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| crate::quickconnect::display_server(id))
+        let booked = self.servers.iter().find(|s| crate::config::same_server(&s.id, id)).map(|s| s.name.clone());
+        let own = || self.session_name.clone().filter(|_| crate::config::same_server(id, &self.session.server_id));
+        booked.or_else(own).unwrap_or_else(|| crate::quickconnect::display_server(id))
     }
 
     /// Whether a row is the session's own — same server, same peer or none.
