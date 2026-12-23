@@ -3113,7 +3113,7 @@ mod tests {
         let _en = english();
         use super::super::{
             ALBUMS_NAV, ARTISTS_NAV, DISCOVER_NAV, FILES_NAV, GENRES_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV,
-            PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, SEARCH_NAV, SONIC_NAV, bar::clip,
+            PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, SEARCH_NAV, SONIC_NAV, TORRENT_NAV, bar::clip,
         };
         use ratatui::layout::Position;
         let reaching = || {
@@ -3141,7 +3141,7 @@ mod tests {
         let rooms = [
             (FILES_NAV, 2), (ALBUMS_NAV, 0), (ARTISTS_NAV, 0), (GENRES_NAV, 0), (RECENT_NAV, 0), (RATED_NAV, 0),
             (LAST_PLAYED_NAV, 0), (MOST_PLAYED_NAV, 0), (SEARCH_NAV, 0), (DISCOVER_NAV, 2), (PEER_RECS_NAV, 2),
-            (PLAYLISTS_NAV, 2), (SONIC_NAV, 2),
+            (PLAYLISTS_NAV, 2), (SONIC_NAV, 2), (TORRENT_NAV, 2),
         ];
         let states: [fn() -> Gui; 3] = [reaching, offline, alone];
         for make in states {

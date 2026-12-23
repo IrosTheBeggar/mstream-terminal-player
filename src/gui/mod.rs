@@ -2183,7 +2183,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             PLAYLISTS_NAV if gui.app.connected => {
                 std::borrow::Cow::from(playlists::tips(gui))
             }
-            TORRENT_NAV => std::borrow::Cow::from(torrent::tips(gui)),
+            TORRENT_NAV if gui.app.connected => std::borrow::Cow::from(torrent::tips(gui)),
             YOUTUBE_NAV => std::borrow::Cow::from(ytdl::tips(gui)),
             _ => t!("gui.tips.base"),
         };
