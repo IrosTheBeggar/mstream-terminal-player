@@ -10587,6 +10587,35 @@ mod tests {
         assert_eq!(narrow, "↑ ↓ rooms · Enter open · Tab focus · L log · q quit");
     }
 
+    /// A window has the keys, over the queue panel that had them and over the
+    /// Auto DJ room. The footer went on naming the panel's, or the room's:
+    /// under Add a server, Smart filters and most others.
+    #[test]
+    fn under_a_window_the_footer_names_no_key_of_the_queues_or_the_auto_dj_rooms() {
+        use crate::tui::app::Focus;
+        let _en = crate::setup::tests::in_locale("en");
+        let told = |gui: &Gui| actions::tips(gui).or_else(|| dj::tips(gui));
+        for (active, focus) in [(FILES_NAV, Focus::Queue), (DJ_NAV, Focus::Browser)] {
+            let under = || {
+                let mut gui = six_tools_gui();
+                (gui.queue_open, gui.active, gui.app.focus) = (true, active, focus);
+                gui
+            };
+            // The server menu is no window: any key closes it and goes on.
+            let shared = windows_of_every_screen().into_iter().filter(|(window, _)| *window != "the server menu");
+            for (window, opens) in shared.chain(windows_of_the_library()) {
+                let mut gui = under();
+                let beneath = told(&gui).expect("the panel's, or the room's");
+                opens(&mut gui);
+                assert_ne!(told(&gui), Some(beneath), "{window}");
+            }
+            let mut gui = under();
+            gui.config.gui.key_hints = true;
+            gui.act(Act::SrvAdd);
+            assert_eq!(draw(&mut gui).pop().unwrap().trim(), t!("gui.tips.srv_choose"));
+        }
+    }
+
     /// No language's footer on Now Playing, Stats or Admin says that Enter
     /// picks, or that Esc goes to the Library, while a pick is armed: Enter
     /// answers one on the Library alone, and Esc is the pick's. All ten said

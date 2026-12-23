@@ -1526,7 +1526,8 @@ pub(crate) fn tips(gui: &Gui) -> Option<String> {
     {
         return (!gui.window_here()).then(|| super::pick_keys(pick).into_owned());
     }
-    if !in_room(gui) {
+    // So it is with the room's.
+    if !in_room(gui) || gui.window_here() {
         return None;
     }
     let tip = match gui.dj.cursor {

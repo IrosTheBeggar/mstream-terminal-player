@@ -2018,11 +2018,11 @@ pub(crate) fn tips(gui: &Gui) -> Option<String> {
         };
         return Some(tip.to_string());
     }
-    // Keep a copy (or a chooser of its) opened from a queue item's sheet
-    // holds every key: its tips, never the queue's. Nor are they another
-    // screen's, which has no panel for keys left in it.
+    // A window over the panel holds every key, Keep a copy opened from a
+    // queue item's sheet among them: its tips, never the queue's. Nor are
+    // they another screen's, which has no panel for keys left in it.
     let at_library = gui.screen == super::Screen::Library;
-    if at_library && gui.queue_open && gui.app.focus == Focus::Queue && !super::keep_doors::window_open(gui) {
+    if at_library && gui.queue_open && gui.app.focus == Focus::Queue && !gui.window_here() {
         // Stowed, how to pick the cursor up and what works without a row.
         let tip = if gui.queue_view.held { t!("gui.tips.queue") } else { t!("gui.tips.queue_stowed") };
         return Some(tip.to_string());

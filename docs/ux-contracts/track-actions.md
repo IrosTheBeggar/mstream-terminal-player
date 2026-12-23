@@ -242,7 +242,8 @@ drags it; `clear` empties the queue and ends playback.
     playing track's sheet). `C` clears either way. A click in a browse
     room, or Esc, hands the keys back and stows the cursor. The footer
     names how to pick the cursor up while the panel has the keys and the
-    cursor is stowed, and these keys once it is up. While a room's filter
+    cursor is stowed, and these keys once it is up; with a window up, the
+    window's *(2026-12-22)*. While a room's filter
     or Search's box is being typed in, every key is that field's first: `C`
     is a letter, and Esc ends the typing. Enter on words in Search's box
     hands the keys to its list *(2026-12-17; search-room.md clauses 2 and
@@ -593,7 +594,9 @@ while the queue has focus and stop when a browse click takes it back;
 - **2026-12-22 — The queue's keys are the queue's over every room** (clause
   19). In Manage servers and in the Auto DJ room the room had them first: `d`
   on a song in hand made a server the default and switched to it, and Enter
-  started or stopped the DJ.
+  started or stopped the DJ. And the footer named the panel's keys, or the
+  Auto DJ room's, under almost any window that was up over them: it names
+  the window's now.
 - **2026-12-22 — The rows of a connected server's Files drawn by egui in
   the window** (entry point 1, clauses 5–6; library-shell.md clause 15):
   the verbs and their tooltips are those of your own server's Files. A
