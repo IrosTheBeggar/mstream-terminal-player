@@ -661,7 +661,7 @@ fn a_way_backs_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
 
 /// Keep a copy's word on a page of the tests' own, drawn or not.
 fn keep_word(shown: bool) -> HeadSpot {
-    HeadSpot::keep("a page's", (SpotWords { words: "keep a copy".into(), tone: SpotTone::Accent, ticked: false, act: Some(Act::KeepWord) }, shown))
+    HeadSpot::keep(None, (SpotWords { words: "keep a copy".into(), tone: SpotTone::Accent, ticked: false, act: Some(Act::KeepWord) }, shown))
 }
 
 /// Of a line with the page's spot the count goes, then the year, then the way

@@ -1287,7 +1287,7 @@ search-room.md's.
   (the bands and the kept lines, `geom`; the way back by name, `WayBack`, on
   whichever line it stands; an album's line one, `album_line`, which is
   Search's place line too, and how such a line gives way in points, `fit`;
-  the page's spot, `HeadSpot`, a control of the page's own name, whose
+  the page's spot, `HeadSpot`, a control named after the page, whose
   looks, `spot_look`, a card's state wears too; `mood`, the count, line two
   with the genres' switch, the strips, the rows, what the room says with no
   list). `Rows` takes its rows from the pane by `Places`: all of them after
@@ -2491,10 +2491,11 @@ the other contracts are the chrome plan's.
     count came back as a copy started, with nobody's hand on anything, and
     went again where it was cancelled. On an album's page it would have
     been the way back's word, and the name beside it would have jumped.
-  - **Each page's spot has a name of its own** (D-S7b-5). The three can
-    stand at one place, and a press aimed at an album's word, heard as its
-    artist's wall came up under it, would have opened the window for all of
-    theirs. It does nothing.
+  - **Each page's spot has a name of its own** (D-S7b-5): an album's, an
+    artist's wall's, and each folder's. They can stand at one place, and a
+    press aimed at an album's word, heard as its artist's wall came up under
+    it, would have opened the window for all of theirs; one on a folder's,
+    as Backspace brought the folder above, for that. It does nothing.
   - **Where the two faces part**, besides what the entry on Files names of
     the path, the marks and the states' glyphs:
     - the line is planned here by the wider of the word and the state, and

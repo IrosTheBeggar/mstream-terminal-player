@@ -3,6 +3,8 @@
 //! on the rig the browse rooms' faces share (`browse::egui_view::tests`),
 //! handed a view built by hand or read off a Gui the cells drew.
 
+use std::hash::Hash;
+
 use egui::epaint::Shape;
 use egui::{FontId, PointerButton, Pos2, Rangef, Stroke};
 use ratatui::layout::Rect;
@@ -11,7 +13,7 @@ use super::*;
 use crate::api::types::{JobMark, Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::browse::egui_view::{Geom, Places, Rows};
-use crate::gui::keep_doors::{PageSpot, Spot, spot_words};
+use crate::gui::keep_doors::{PageSpot, Spot, sig, spot_words};
 use crate::gui::middle::tests::{FRAME, files_view, frame_gui};
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::strong;
@@ -145,7 +147,8 @@ impl Lines {
     /// What the face draws from: these lines, over an empty folder, whose
     /// words stand on the first row's line, clear of both.
     fn view(&self) -> FilesView<'_> {
-        let spot = |words| if self.peer { HeadSpot::keep(KEEP, (words, self.shown)) } else { HeadSpot::door(words) };
+        let page = sig(|hasher| self.path.hash(hasher));
+        let spot = |words| if self.peer { HeadSpot::keep(Some(page), (words, self.shown)) } else { HeadSpot::door(words) };
         let head = Head { back: self.back, path: &self.path, tail: self.peer, count: self.count.clone(), spot: self.door.clone().map(spot) };
         let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, switch: None, composition: &self.composition };
         FilesView { head: Some(head), controls: Some(controls), body: Body::Empty(t!("gui.files.empty")) }
@@ -738,24 +741,28 @@ fn a_spots_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
 
 /// A press is the spot's it was aimed at: one on Add from YouTube's word,
 /// heard by the pass that drew a peer's in its place, opens nothing, and one
-/// on Keep a copy's opens no YouTube window. A session may move between the
-/// two. Guards the two under one name.
+/// on Keep a copy's opens no YouTube window; a session may move between the
+/// two. Nor does one on a folder's word, heard once Backspace has the folder
+/// above up. Guards two of them under one name.
 #[test]
 fn a_press_aimed_at_one_spot_is_never_the_other_ones() {
     let _en = in_locale("en");
     let own = Lines::at("music/Vela", Some(door()));
-    let peers = Lines { back: true, ..Lines::peers("music/Vela", Some(keeps(None, true, true))) };
+    let peers = |path| Lines { back: true, ..Lines::peers(path, Some(keeps(None, true, true))) };
+    let (folder, inside) = (peers("music/Vela"), peers("music/Vela/CD 1"));
     let mut rig = Rig::sized(160, 30, true);
-    // Where the two words lie over one another, so that a press stands on
-    // both.
-    let words = [door().words, t!("gui.discover.keep.keep_word").to_string()];
-    let boxes = [(&own, &words[0]), (&peers, &words[1])].map(|(lines, words)| rig.pass(&lines.view(), Vec::new()).text(words).rect);
-    let both = boxes[0].intersect(boxes[1]);
-    assert!(both.is_positive(), "{boxes:?}");
-    for (from, to) in [(&own, &peers), (&peers, &own)] {
-        let _ = rig.rest(&from.view(), both.center());
-        let press = vec![button(both.center(), true), button(both.center(), false)];
-        assert!(rig.pass(&to.view(), press).presses.is_empty(), "nobody's");
+    let (door, keep) = (door().words, t!("gui.discover.keep.keep_word").to_string());
+    for two in [[(&own, &door), (&folder, &keep)], [(&folder, &keep), (&inside, &keep)]] {
+        // Where the two words lie over one another, so that a press stands on
+        // both.
+        let boxes = two.map(|(lines, words)| rig.pass(&lines.view(), Vec::new()).text(words).rect);
+        let both = boxes[0].intersect(boxes[1]);
+        assert!(both.is_positive(), "{boxes:?}");
+        for (from, to) in [(two[0].0, two[1].0), (two[1].0, two[0].0)] {
+            let _ = rig.rest(&from.view(), both.center());
+            let press = vec![button(both.center(), true), button(both.center(), false)];
+            assert!(rig.pass(&to.view(), press).presses.is_empty(), "nobody's: {} to {}", from.path, to.path);
+        }
     }
 }
 

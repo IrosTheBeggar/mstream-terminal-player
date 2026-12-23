@@ -1474,7 +1474,7 @@ pub(crate) struct HeadSpot {
     pub shown: bool,
     /// Its control's name, a page's own: a press aimed at one page's spot is
     /// never another's, nor the door's.
-    pub id: &'static str,
+    pub id: Id,
     /// The word a copy's state stands in the place of; none for the door.
     pub word: Option<String>,
 }
@@ -1483,13 +1483,15 @@ impl HeadSpot {
     /// Add from YouTube's door (`ytdl_here::door_spot`), drawn wherever it
     /// stands.
     pub(crate) fn door(words: SpotWords) -> HeadSpot {
-        HeadSpot { words, shown: true, id: "library-files-door", word: None }
+        HeadSpot { words, shown: true, id: Id::new("library-files-door"), word: None }
     }
 
     /// Keep a copy's word, or the state of the page's own copy, and whether it
-    /// is drawn (`keep_doors::spot_words`), under the page's name for it.
-    pub(crate) fn keep(id: &'static str, (words, shown): (SpotWords, bool)) -> HeadSpot {
-        HeadSpot { words, shown, id, word: Some(keep_doors::keep_word()) }
+    /// is drawn (`keep_doors::spot_words`), on `page` (`keep_doors::page_id`).
+    /// The page is in its name: Backspace alone brings the folder above to
+    /// where a folder's word was pressed.
+    pub(crate) fn keep(page: Option<u64>, (words, shown): (SpotWords, bool)) -> HeadSpot {
+        HeadSpot { words, shown, id: Id::new("library-keep").with(page), word: Some(keep_doors::keep_word()) }
     }
 
     /// The room its line is planned with, drawn or not: what it says, and on a
@@ -1528,7 +1530,7 @@ pub(crate) fn draw_spot(pen: &mut Pen, spot: &HeadSpot, x: f32) {
     let HeadSpot { words: spot, id, .. } = spot;
     let w = spot_width(pen.ui, spot);
     let rect = egui::Rect::from_x_y_ranges(x..=x + w, pen.at.line_one);
-    let response = spot.act.clone().and_then(|act| pen.control(rect, Id::new(id), act));
+    let response = spot.act.clone().and_then(|act| pen.control(rect, *id, act));
     let hot = pen.cx.gate.hot(response.as_ref());
     spot_look(pen.ui, pos2(x, pen.one()), spot, WORDS, w + 1.0, hot, pen.cx.pal);
 }

@@ -903,7 +903,7 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
     let head = gui.app.connected.then(|| egui_view::WallHead {
         artist,
         count: page.map(|page| wall_count(gui, page.all)),
-        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(egui_view::ARTIST_KEEP, spot)),
+        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(keep_doors::page_id(gui), spot)),
         opener: page.is_some() && super::moods::offered_here(gui),
         pager: page.filter(|page| page.total > 0).map(|page| (page.page + 1, page.pages)),
     });
@@ -976,7 +976,7 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
     };
     egui_view::AlbumFace {
         head: album_head(gui),
-        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(egui_view::KEEP, spot)),
+        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(keep_doors::page_id(gui), spot)),
         controls: super::browse::controls(gui, pane.has_tracks(), None),
         place: keep_doors::sig(|hasher| keep_doors::hash_node(gui.app.library_stack.here(), hasher)),
         body,

@@ -173,7 +173,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
     // The door is on one's own server alone, and the copies on a peer: a page
     // has one spot at the most.
     let spot = match &slot.spot {
-        Some(page) => keep_doors::spot_words(page).map(|spot| HeadSpot::keep(egui_view::KEEP, spot)),
+        Some(page) => keep_doors::spot_words(page).map(|spot| HeadSpot::keep(keep_doors::page_id(gui), spot)),
         None => ytdl_here::door_spot(gui).map(HeadSpot::door),
     };
     let head = Head {

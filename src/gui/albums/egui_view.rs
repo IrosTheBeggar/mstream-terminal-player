@@ -110,8 +110,6 @@ pub(crate) fn cards_over(at: &Geom, ppp: f32, grid: Grid, n: usize) -> Option<eg
 
 /// What the egui ids of the page's own controls are made from.
 const PAGE: &str = "library-album";
-/// Its page's name for Keep a copy's word ([`HeadSpot::keep`]).
-pub(crate) const KEEP: &str = "library-album-keep";
 
 /// What an album's page draws from: the model's own, none of it copied but
 /// its words.
@@ -160,9 +158,6 @@ fn way_out<'a>(pen: &Pen, room: &str, word: &'a str, stepped: bool) -> WayBack<'
 /// other's.
 const WALL: &str = "library-wall";
 const ARTIST_WALL: &str = "library-artist-wall";
-/// The artist's wall's name for Keep a copy's word ([`HeadSpot::keep`]); the
-/// Albums room's has none.
-pub(crate) const ARTIST_KEEP: &str = "library-artist-wall-keep";
 /// How far in from the room's right the mood Filters' opener ends, clear of a
 /// pager of two digits a side; and the room it leaves before a wider pager,
 /// which pulls it along (Albums.dc.html, LINE ONE; the cells' 13 and 3).

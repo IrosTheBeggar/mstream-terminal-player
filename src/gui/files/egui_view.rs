@@ -31,9 +31,6 @@ use crate::gui::browse::egui_view::{
 use crate::gui::discover;
 use crate::gui::window::studio::{self, Icon, Pal, body, mono};
 
-/// Its page's name for Keep a copy's word ([`HeadSpot::keep`]).
-pub(crate) const KEEP: &str = "library-files-keep";
-
 /// The crumb's step: its box, and the room either side of it
 /// (Main.dc.html:70-71).
 const STEP_W: f32 = 7.0;

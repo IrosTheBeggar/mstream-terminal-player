@@ -1086,7 +1086,7 @@ fn holds_still<F: Face>(rig: &mut Rig, what: &str, draw: &dyn Fn(HeadSpot) -> F)
         // The line without its spot, and where that starts, its check's room
         // and all.
         let mut line = |spot: &SpotWords| {
-            let shot = rig.pass(&draw(HeadSpot::keep("a page's", (spot.clone(), true))), Vec::new());
+            let shot = rig.pass(&draw(HeadSpot::keep(None, (spot.clone(), true))), Vec::new());
             let (own, rest): (Vec<Drawn>, Vec<Drawn>) = shot.line(ONE).into_iter().partition(|text| text.words == spot.words);
             let rest: Vec<_> = rest.into_iter().map(|text| (text.words, text.rect, text.cut)).collect();
             (own.first().map(|text| text.rect.min.x - tick(spot)), rest)
@@ -1358,7 +1358,7 @@ fn an_artists_line_one_is_the_way_back_his_name_the_count_and_the_pager() {
         let in_points = rig.measure(|ui| {
             let count = studio::runs_width(ui, &studio::figured("6 albums", &[], body(13.0), mono(12.0), egui::Color32::WHITE)) + 16.0;
             let wide = studio::width_of(ui, long, strong(13.0));
-            let spot = word.clone().map_or(0.0, |word| SPOT_GAP + HeadSpot::keep(ARTIST_KEEP, (word, true)).room(ui));
+            let spot = word.clone().map_or(0.0, |word| SPOT_GAP + HeadSpot::keep(None, (word, true)).room(ui));
             let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count, tail: 0.0, spot };
             let told = |stands: Stands| (stands.spot, Told { count: stands.count, year: stands.year, word: !stands.short, credit: None, name: wide <= stands.room });
             (80..=900).rev().map(|room| told(fit(ui, &line(room), false))).collect::<Vec<_>>()
@@ -1468,7 +1468,7 @@ fn a_copy_that_starts_and_is_kept_leaves_an_artists_line_one_where_the_word_had_
     // before them its arrow in back's slot.
     let mut stands = |spot: &SpotWords, width: u16| {
         rig.part.width = width;
-        let shot = rig.pass(&wall(HeadSpot::keep(ARTIST_KEEP, (spot.clone(), true))), Vec::new());
+        let shot = rig.pass(&wall(HeadSpot::keep(None, (spot.clone(), true))), Vec::new());
         let own = shot.spot(&Act::KeepWord)?;
         Some((own.width(), shot.text("1/1").rect.min.x - PAGER_GAP - BACK - own.max.x))
     };

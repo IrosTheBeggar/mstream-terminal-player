@@ -263,9 +263,10 @@ pub(super) fn open_page(gui: &mut Gui) {
     }
 }
 
-/// The page on screen, as its spot remembers the visit: the room, the
-/// session, its node or its Files path. `None` off the pages a word serves.
-fn page_id(gui: &Gui) -> Option<u64> {
+/// The page on screen, as its spot remembers the visit, and as its control is
+/// named in the window: the room, the session, its node or its Files path.
+/// `None` off the pages a word serves.
+pub(super) fn page_id(gui: &Gui) -> Option<u64> {
     let files = gui.active == FILES_NAV;
     if !served(gui) || !(files || library_room(gui)) {
         return None;
@@ -3151,7 +3152,6 @@ pub(crate) mod tests {
     #[test]
     fn a_peers_files_drawn_by_egui_ask_and_keep_what_the_cells_do() {
         use crate::gui::browse::egui_view::{Body, HeadSpot};
-        use crate::gui::files::egui_view::KEEP;
         use crate::gui::middle::tests::{FRAME, files_view};
         let _guard = english();
         let mut pair = [None, Some(FRAME)].map(|faces| {
@@ -3211,7 +3211,7 @@ pub(crate) mod tests {
                 assert_eq!(view.head.is_some(), gui.app.connected, "{what}");
                 let Some(head) = view.head else { continue };
                 assert!(head.tail, "{what}: read-only");
-                let own = egui.spot.as_ref().and_then(super::spot_words).map(|spot| HeadSpot::keep(KEEP, spot));
+                let own = egui.spot.as_ref().and_then(super::spot_words).map(|spot| HeadSpot::keep(super::page_id(gui), spot));
                 assert_eq!(head.spot, own, "{what}: the slot's own");
                 spots.extend(head.spot.map(|spot| spot.words.words));
                 if let Body::Rows(rows) = view.body {
@@ -3448,7 +3448,7 @@ pub(crate) mod tests {
             for _ in 0..2 {
                 draw(gui);
                 let view = files_view(gui).unwrap_or_else(|| panic!("{what}: egui draws it"));
-                assert!(view.head.is_none_or(|head| !head.tail && head.spot.is_none_or(|spot| spot.id == "library-files-door")), "{what}");
+                assert!(view.head.is_none_or(|head| !head.tail && head.spot.is_none_or(|spot| spot.id == egui::Id::new("library-files-door"))), "{what}");
                 assert!(!matches!(view.body, Body::Rows(rows) if !rows.marks.is_empty()), "{what}: no marks");
                 let slot = gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()).expect("the slot");
                 assert_eq!(slot.spot, None, "{what}");
