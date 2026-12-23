@@ -1630,6 +1630,7 @@ gui:
     saved: "%{server} enregistré"
     removed: "%{server} retiré"
     removed_not_signin: "ses identifiants sont gardés"
+    signin_unsaved: "identifiants non enregistrés"
     made_default: "%{server} est désormais le serveur par défaut"
     need_username: "saisissez un utilisateur, ou marquez le serveur comme public"
     need_password: "saisissez un mot de passe, ou marquez le serveur comme public"

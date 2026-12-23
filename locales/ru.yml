@@ -1630,6 +1630,7 @@ gui:
     saved: "%{server} сохранён"
     removed: "%{server} удалён"
     removed_not_signin: "данные для входа остались"
+    signin_unsaved: "данные входа не сохранены"
     made_default: "%{server} теперь основной"
     need_username: "введите имя пользователя или отметьте сервер как публичный"
     need_password: "введите пароль или отметьте сервер как публичный"

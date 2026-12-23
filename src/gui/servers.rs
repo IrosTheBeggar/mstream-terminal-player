@@ -1635,7 +1635,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
 /// for it at the next start. Where it is being gone to, "reaching…" stands
 /// first, and this once it has answered.
 fn say_unkept(gui: &mut Gui, url: &str) {
-    let note = (could_not_save("credentials"), true);
+    let note = (t!("gui.srv.signin_unsaved").to_string(), true);
     let reached = gui.servers.switching.clone().filter(|id| config::same_server(config::account_of(id), url));
     match reached {
         Some(id) => gui.servers.after = Some((id, note)),
@@ -4341,6 +4341,7 @@ mod tests {
     /// start, and nobody had said why. A server without an account has none.
     /// One that was added was gone to without it, and asked for the password
     /// at once: it has the one just typed, and says the rest once it is up.
+    /// And the words were cut before the one that told what was not saved.
     #[test]
     fn a_sign_in_that_was_not_kept_is_said_where_nothing_stands_over_it() {
         let _en = english();
@@ -4348,7 +4349,7 @@ mod tests {
         let _ = &scratch;
         let (office, barn) = ("http://office.local:3000", "http://barn.local:3000");
         let broken = "not = [toml";
-        let unkept = Some(("could not save settings: credentials".to_string(), true));
+        let unkept = Some(("its sign-in is not saved".to_string(), true));
         let gui = || {
             let mut gui = two_server_gui();
             config::save(&gui.config).unwrap();
@@ -4366,6 +4367,7 @@ mod tests {
             let mut gui = gui();
             apply_outcome(&mut gui, answered(url, token, Some(office)));
             assert_eq!(gui.note == unkept, says, "{url}, {token:?}: {:?}", gui.note);
+            assert_eq!(draw(&mut gui).join("\n").contains("its sign-in is not saved"), says, "{url}, {token:?}");
             assert!(gui.config.servers.iter().any(|s| s.url == url));
         }
         // Another address, and no password typed.
@@ -7518,7 +7520,10 @@ mod tests {
         }
         // The bar has 30 cells for a note, two of them the "! ".
         let gone = no_code();
-        assert!(gone.contains(&*t!("gui.srv.method_qc")) && crate::kit::width(&gone) <= 28, "{code}: {gone}");
+        assert!(gone.contains(&*t!("gui.srv.method_qc")), "{code}: {gone}");
+        for words in [gone, t!("gui.srv.signin_unsaved").to_string()] {
+            assert!(!words.contains("gui.") && crate::kit::width(&words) <= 28, "{code}: {words}");
+        }
     }
 
     /// A parent that is a Quick Connect server whose code is gone cannot be

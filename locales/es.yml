@@ -1630,6 +1630,7 @@ gui:
     saved: "%{server} guardado"
     removed: "%{server} eliminado"
     removed_not_signin: "su sesión sigue guardada"
+    signin_unsaved: "su sesión no se guardó"
     made_default: "%{server} es ahora el predeterminado"
     need_username: "escribe un usuario, o marca el servidor como público"
     need_password: "escribe una contraseña, o marca el servidor como público"
