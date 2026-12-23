@@ -231,9 +231,12 @@ parent changes a peer's label only.
     queued tracks keep resolving). New peers are appended; a rename
     updates the label only. Every peer's capabilities are pinned off
     (clause 26) at mint and on every refresh, whatever the peer reports.
-    A session on a peer that comes back under a fresh id goes on with it
-    there, in the folder it is in, at the moment clause 23 gives; nothing
-    says that it is no longer shared (2026-12-22).
+    *This surface* *(2026-12-22)*: all that is kept of it by its id goes by
+    the fresh one with the record: its queued tracks, the default server,
+    Auto DJ's server and its seed songs, the plays not reported yet. A
+    session on it goes on with it there, in the folder it is in, at the
+    moment clause 23 gives; until then the peer is called by its name, and
+    nothing says that it is no longer shared.
 23. **Missing.** A peer the parent stops listing is **flagged, not
     deleted** — queued tracks point at it. It leaves the picker, its
     Manage row reads "No longer shared by {parent}", and **Forget** (the
@@ -241,20 +244,21 @@ parent changes a peer's label only.
     was being browsed hands the browser to its parent. Listed again → the
     flag clears.
 
-    *This surface, for the one being browsed* *(2026-12-22)*: the list
-    comes by itself, so the session does not go under the user's hands. The
-    note says "{peer}: no longer shared by {parent}", dim, and the session
-    goes to the parent once no window, no server menu and no field being
-    typed in is up, and no pasted code is being dialled; whether the peer
-    was open, on its way or had failed. "Reaching {parent}…" covers the note
-    meanwhile, and it stands again once the parent has answered. Where the
-    session has gone elsewhere by then, or the peer is listed again, nothing
-    moves. A parent that cannot be gone to, its pairing code gone, says so,
-    and one that is not saved any more leaves the note: the session stays.
-    The parent's list is asked as a session starts on the parent, so a peer
-    dropped during a long visit is noticed when the parent is next opened.
-    **Forget** of the browsed peer goes to the parent first, as Hide does
-    (clause 24).
+    *This surface, for the one being browsed* *(2026-12-22)*: the list comes
+    by itself, so the session does not go under the user's hands. The note
+    says "{peer}: no longer shared by {parent}", dim, and the session goes
+    to the parent once no window, no server menu, no dialog of Stats', of an
+    Admin room's or of Auto DJ's and no field being typed in is up, and no
+    pasted code is being dialled (the MP3 Player tab's hold nothing up: a
+    switch leaves that tab alone); whether the peer was open, on its way or
+    had failed. "Reaching {parent}…" covers the note meanwhile, and it
+    stands again once the parent has answered. Where the session has gone
+    elsewhere by then, or the peer is listed again, nothing moves. A parent
+    that cannot be gone to, its pairing code gone, says so, and one that is
+    not saved any more leaves the note: the session stays. The parent's list
+    is asked as a session starts on the parent, so a peer dropped during a
+    long visit is noticed when the parent is next opened. **Forget** of the
+    browsed peer goes to the parent first, as Hide does (clause 24).
 24. **Hidden.** A user choice that survives every reconcile (a "remove"
     would only last until the parent's list was mirrored again). A hidden
     peer leaves the picker but stays addressable — "Hidden peers keep
@@ -298,20 +302,21 @@ parent changes a peer's label only.
       `GET /api/`, as a move of the session onto the tunnel does: a guest
       may not ask the ping of clause 6. A ticket the peer has refused, or
       one that has run out, is not tried: the parent's proxies carry the
-      session while the parent is asked for the next. The same follows
-      where the peer turns the guest away as the switch asks, and the note
-      says "Renewing access to {peer}…". Where the switch fails otherwise,
-      Try again (clause 13) goes by the tunnel while it is up, and by the
-      parent once it is not. Where the tunnel comes up, or the ticket for
-      one that is, while the switch is still asking through the parent, the
-      session moves onto it as soon as it is open; the first folder is
-      asked before the move and waits for none. A move asked for a session
-      whose place another has taken meanwhile is not made. A parent that is
-      a Quick Connect server keeps its own tunnel for as long as its peer is
-      browsed: a move may fail, a sign-in be typed there first, and Keep a
-      copy, Stats and Admin ask the parent whichever way the session goes.
-      It keeps it for a queued song of its peer's as well, for as long as
-      Keep a copy is offered there (discovery-page.md clause 159).
+      session while the parent is asked for the next. Nor is a tunnel that
+      has lost its way and dials again: they carry it until that is
+      connected. The same follows where the peer turns the guest away as the
+      switch asks, and the note says "Renewing access to {peer}…". Where the
+      switch fails otherwise, Try again (clause 13) goes by the tunnel while
+      it is connected, and by the parent else. Where the tunnel comes up, or
+      the ticket for one that is, while the switch is still asking through
+      the parent, the session moves onto it as soon as it is open; the first
+      folder is asked before the move and waits for none. A move asked for a
+      session whose place another has taken meanwhile is not made. A parent
+      that is a Quick Connect server keeps its own tunnel for as long as its
+      peer is browsed: a move may fail, a sign-in be typed there first, and
+      Keep a copy, Stats and Admin ask the parent whichever way the session
+      goes. It keeps it for a queued song of its peer's as well, for as long
+      as Keep a copy is offered there (discovery-page.md clause 159).
     - **A move that is due is made until it lands.** The session is due one
       onto the tunnel while that is open and the parent carries it, and one
       away from the port of a tunnel that has gone: onto the tunnel dialled
@@ -1107,9 +1112,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
     to come, says "{peer}: {why} — staying on the current path", in
     English in every language, and tells a refusal in the command line's
     words, `mstream-player login` among them;
-  - a peer that refuses every ticket has its parent asked for another once
-    a minute, and at once where its tunnel refuses them, for as long as it
-    is browsed or queued; and a parent whose clock runs behind may be asked
+  - a peer that refuses every ticket has its parent asked for another each
+    time its tunnel is dialled, and else once a minute, for as long as it is
+    browsed or queued; and a parent whose clock runs behind may be asked
     again as soon as it has answered.
 
   And of any switch:
@@ -1188,6 +1193,20 @@ additions to drawn idioms. Revisit if discussion disagrees.
     parent once the user's hands are free, or goes on with the peer where
     that came back under another id. The record moves at once; here what
     comes by itself waits.
+  - **A peer that came back under another id lost what was kept of it.** A
+    song queued from it was skipped, Auto DJ stopped and forgot its seed
+    songs, the parent let go of the plays not reported yet, and the player
+    opened on another server than the default. It all goes by the new id as
+    the list comes (clause 22).
+  - **The player opened on a peer that may not be picked**, hidden or no
+    longer shared, where that was the default or the last one browsed: it
+    opens as clause 10 says now. The default is kept, for when it may be
+    picked again. And a command without `--server` took a peer browsed last
+    for an address, and failed on it: it says what to do instead.
+  - **A second ticket refused at once passed for a good one.** The tunnel's
+    state is looked at every two seconds, and refused before and refused
+    after looked the same: the session stood on a tunnel that dialled no
+    more, and nobody asked for the next ticket.
   - **Forget left the session on the peer forgotten**, and Hide on one that
     was down. Both go to the parent first; what they say was gone as the
     parent answered, and stands now.
@@ -1200,7 +1219,7 @@ additions to drawn idioms. Revisit if discussion disagrees.
 
   **Left as they are:**
   - the parent's list is asked only as a session starts there (clause 23);
-  - queued songs keep the id their peer had: where it comes back under
-    another, a song queued before is asked for by the old one;
+  - a queue row held for a peer's access while its parent's address is
+    edited waits for the old one, and is not played by itself;
   - the facts in an open Keep a copy window that met a 401 stay unknown
     until the window is opened again.
