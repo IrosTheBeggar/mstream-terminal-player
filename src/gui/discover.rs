@@ -165,8 +165,9 @@ pub(crate) struct DiscoverUi {
     /// 140): its keyboard stop, its row's place, the opener's answers.
     pub links: LinksUi,
     /// The album "Open on {server}" opens once that server's session
-    /// answers (clause 103).
-    pub open_on: Option<crate::tui::worker::LibraryNode>,
+    /// answers (clause 103), beside the server's identity. It goes with the
+    /// Albums room.
+    pub open_on: Option<(String, crate::tui::worker::LibraryNode)>,
 }
 
 /// What the pointer rests on, for `c` (clause 102).
@@ -2231,8 +2232,8 @@ fn open_on(gui: &mut Gui, index: usize, (album, credit): (String, Option<String>
     // (keep-a-copy spec §4.1.3, step 1).
     let album_artist = credit.map(crate::api::types::AlbumCredit::Known).unwrap_or_default();
     let compilation = crate::api::types::various_artists(album_artist.known());
-    gui.discover.open_on =
-        Some(crate::tui::worker::LibraryNode::Album { name: album, artist: None, album_artist, year: None, compilation });
+    let node = crate::tui::worker::LibraryNode::Album { name: album, artist: None, album_artist, year: None, compilation };
+    gui.discover.open_on = gui.config.servers.get(index).map(|saved| (saved.url.clone(), node));
     super::servers::switch_to(gui, index);
     if gui.app.connected {
         // The switch went nowhere (already there): nothing waits.

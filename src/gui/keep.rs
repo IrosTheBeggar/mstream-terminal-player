@@ -6388,10 +6388,70 @@ pub(crate) mod tests {
         assert_eq!(gui.app.session.peer, Some((HOST.to_string(), B)), "the session moved to Stage Peer B");
         assert_eq!(gui.active, super::super::ALBUMS_NAV, "the Albums room");
         assert!(
-            matches!(&gui.discover.open_on, Some(crate::tui::worker::LibraryNode::Album { name, artist: None, .. }) if name == "Borrowed Tapes"),
+            matches!(&gui.discover.open_on, Some((_, crate::tui::worker::LibraryNode::Album { name, artist: None, .. })) if name == "Borrowed Tapes"),
             "the album waits for that server's answer: {:?}",
             gui.discover.open_on
         );
+    }
+
+    /// "Open on Stage Peer B", which does not answer: its album waited for
+    /// whoever came up next. Another connected server that did, with the
+    /// Albums room up, opened it under its own name, and Stage Peer B did at a
+    /// later visit, after another room had been chosen meanwhile. It waits for
+    /// that server alone, and for as long as the room is up.
+    #[test]
+    fn open_on_waits_for_its_own_server_and_with_its_room_up() {
+        use crate::config::{self, PeerEntry, ServerEntry};
+        use crate::tui::worker::LibraryNode;
+        let _en = english();
+        // Moving to another server saves the settings.
+        let _config = config::testing::Scratch::new("keep-open-on-waits");
+        const BARN: i64 = 7;
+        let peer = |id: i64, name: &str| ServerEntry {
+            url: config::peer_identity(HOST, id),
+            peer: Some(PeerEntry { parent: HOST.into(), id, name: name.into(), missing: false, hidden: false }),
+            ..Default::default()
+        };
+        let asked = || {
+            let mut gui = canvas_gui(&canvas_jobs());
+            let host = ServerEntry { url: HOST.into(), ..Default::default() };
+            gui.config.servers = vec![host, peer(B, "Stage Peer B"), peer(BARN, "Barn")];
+            config::save(&gui.config).unwrap();
+            draw(&mut gui, 100, 30);
+            gui.act(Act::Disc(DiscAct::TileList(0)));
+            draw(&mut gui, 100, 30);
+            let row = gui.ui.hit(Position { x: 20, y: 17 }).expect("Open on Stage Peer B");
+            gui.act(row);
+            assert_eq!((gui.active, gui.app.connected), (super::super::ALBUMS_NAV, false), "on its way there");
+            gui
+        };
+        // The session of the connected server `id` comes up: how many albums'
+        // pages it asks for.
+        let comes_up = |gui: &mut Gui, id: i64| {
+            let id = config::peer_identity(HOST, id);
+            gui.pending.clear();
+            let up = Event::Connected { server: HOST.into(), id, username: None, token: None, ping: Box::default() };
+            let effects = gui.app.apply_event(up);
+            gui.pend(effects);
+            gui.reopen_room();
+            let album = |e: &&Effect| matches!(e, Effect::Api(ApiCmd::Library { node: LibraryNode::Album { .. }, .. }));
+            gui.pending.iter().filter(album).count()
+        };
+
+        let mut gui = asked();
+        assert_eq!(comes_up(&mut gui, B), 1, "the server it was asked for");
+        assert_eq!(comes_up(&mut gui, B), 0, "once");
+
+        let mut gui = asked();
+        let barn = gui.config.servers.iter().position(|s| s.url == config::peer_identity(HOST, BARN));
+        super::super::servers::switch_to(&mut gui, barn.expect("it is saved"));
+        assert_eq!(comes_up(&mut gui, BARN), 0, "another one");
+
+        let mut gui = asked();
+        gui.act(Act::Nav(super::super::FILES_NAV));
+        assert_eq!(comes_up(&mut gui, B), 0, "with Files up");
+        gui.act(Act::Nav(super::super::ALBUMS_NAV));
+        assert_eq!(comes_up(&mut gui, B), 0, "and as it comes up once more with Albums up");
     }
 
     // ── The Keep a copy window (clauses 106–110; SPEC "calmer") ─────────

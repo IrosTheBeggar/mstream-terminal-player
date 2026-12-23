@@ -880,7 +880,8 @@ three other Boukmanflow albums, the destination `copies` with
      **Open on {server}** (the album as that server holds it: the session
      moves to that connected server — its saved entry, Settings › Servers'
      own switch — the Albums room opens, and the album opens there once
-     that server answers; hidden while the server is not saved or is
+     that server answers, unless another server or another room was chosen
+     meanwhile *(2026-12-22)*; hidden while the server is not saved or is
      parked). ↑ ↓ rows
      (the accent slab), Enter picks, `a` and `c` act from the list too;
      Esc, `m` again or a click elsewhere closes and keeps; hover BRIGHT +
@@ -4849,6 +4850,12 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     the path stood elsewhere, with no press. In cells it still does.
   - **As before, in either face**: a card says a cancelled copy, and on a
     page's line it leaves the word.
+- **2026-12-22 — "Open on" waits for its own server** (clause 103). Where
+  that did not answer, the album waited for whoever came up next: another
+  connected server, picked with the Albums room up, opened it under its own
+  name, and the server itself opened it at a later visit, after another room
+  had been chosen meanwhile. It opens on that server alone, and goes with the
+  room.
 - **2026-12-22 — An album's credit outlasts a renewal** (clause 156;
   multi-server.md clause 27 and its log of the same day). A connected
   server browsed over its own tunnel answers 401 once its guest ticket has

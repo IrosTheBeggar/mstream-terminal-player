@@ -1271,6 +1271,11 @@ impl Gui {
                 if i != DISCOVER_NAV {
                     discover::close_all(self);
                 }
+                // The album that waits for the server of an "Open on" is the
+                // Albums room's (discovery-page clause 103).
+                if i != ALBUMS_NAV {
+                    self.discover.open_on = None;
+                }
                 // Leaving the Peer recs room ends its visit: the bar's modals
                 // close, the clip ends, the poll stops (peer-recs contract
                 // §1.8). Not while its seed pick stands: the pick's Files
@@ -4181,8 +4186,10 @@ impl Gui {
             let effects = self.app.open_library_node(node, true);
             self.pend(effects);
             // The Discover room's "Open on {server}": the album, once that
-            // server's session answers (discovery-page clause 103).
-            if let Some(node) = self.discover.open_on.take().filter(|_| self.app.session.peer.is_some()) {
+            // server's session answers (discovery-page clause 103). As any
+            // other's comes up, it is waited for no longer.
+            let waits = self.discover.open_on.take();
+            if let Some((_, node)) = waits.filter(|(id, _)| config::same_server(id, &self.app.session.server_id)) {
                 self.albums.wall.held = false;
                 self.albums.wall.tracks.scroll = 0;
                 self.albums.wall.tracks.stow();
