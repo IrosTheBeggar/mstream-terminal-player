@@ -807,8 +807,8 @@ comes from the cache, or a download, beside them.
       two: a card shows up once the computer has mounted it, and the
       computer's own disks and fixed disks are never listed. Then the
       serial ports seen and the card readers seen.
-    - Ports or volumes that cannot be listed at all say so in gold, led by
-      "! ".
+    - Ports that cannot be listed at all say so in gold, led by "! ". Of
+      volumes that cannot be, the command line alone tells.
 
 ### The command line
 

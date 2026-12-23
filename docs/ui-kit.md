@@ -555,8 +555,8 @@ Harmonic mixing's line went 2026-11-17, auto-dj clause 45).
   step, a click on a cell sets.
 - **A typed value in a sheet** (Length's two bounds): the name, `-`, the
   text ending at one column with the caret after it, `+`; the field types
-  at its end, so ← → are its steps; a text that does not read shows GOLD
-  and Done leaves the stored value alone.
+  at its end, so ← → are its steps; a text that does not read shows GOLD,
+  with no mark, and Done leaves the stored value alone.
 - **A text line in a sheet** (Skip words) is the Text input card itself,
   holding the keyboard from the start, with a tall `+` frame a cell to
   its right for the pointer: DIM and inert with nothing typed, the accent
@@ -1151,9 +1151,10 @@ under it lights and takes the press.
 
 ### Status, progress, notes
 One status line above the keyboard tips. Busy: fg LightBlue,
-present-progressive with `…`. Errors: fg Yellow, `<what failed>: <the
-server's words>` — never a bare code. All server calls run on the worker
-thread; the busy line must be on screen the frame BEFORE the call.
+present-progressive with `…`. Errors: fg Yellow, `! <what failed>: <the
+server's words>` (Warnings, below) — never a bare code. All server calls
+run on the worker thread; the busy line must be on screen the frame
+BEFORE the call.
 
 **The scan widget is THREE lines**: the step (default fg — `Scanning
 media`, `Generating waveforms`, `Library scan complete.`), the bar (ten
@@ -1170,6 +1171,44 @@ headline — the state word BOLD (`Copying`, `Waiting for a free slot`,
 **default fg**, not DarkGray (the window's one live number); queued, ten
 `▱` and DarkGray `starts on its own`; no counts line (the step already
 counts), and the same never-a-fake-0% rule.
+
+### Warnings
+**A warning leads with `! `**, in every room and in either face (the
+owner's ruling 6 of 2026-12-01; everywhere since 2026-12-22): a sentence
+or a phrase that stands as a line of its own, or opens one, in the GOLD
+because something failed, was refused, is missing or needs care. The mark
+is in the words' colour and their face.
+- **The code puts it on, as it draws.** What is kept (a room's note, a
+  form's error, the App's message) and the words in `locales/` never have
+  it (`no_language_file_holds_a_warnings_mark` reads the files), and
+  where there are no words there is no mark.
+- **One mark a warning, not one a row.** The rows after the first stand
+  in under the words, and the mark's room is part of the line's: words
+  are cut, and measured for a cut, with it on. The MP3 Player cards' value
+  rows alone wrap in cells with no hang.
+- **In cells** `kit::warned` leads one row, `kit::warned_rows` wraps the
+  words whole and leads them, `kit::hung` leads rows wrapped already. They
+  are rows to draw as they are: ratatui's `Wrap` with `trim` eats the
+  blanks they hang by.
+- **In the desktop window** `studio::Para::warned` is a warning's
+  paragraph, `Para::led_by_warning` leads one built another way, and
+  `Para::warned_listed` one in a list whose others have a `+`; a line set
+  as text takes `kit::warned`, and `studio::bang` types the mark alone
+  where it has a column of its own (a form's verdict, an MP3 Player
+  card's line).
+- **A cut warning's tooltip has none**: it says the words alone. A copy's
+  state keeps its mark in the tooltips the cells draw ("! failed"; Tooltip,
+  above).
+- **Gold with no `! `**: what has a mark already, a copy's drawn `!` or a
+  failure's `✗` (on the MP3 Player's cards in the window the kit's LED, as
+  before), and the reason under such a line; a gate's title; the sentences
+  of the four Admin questions that are gold from end to end (Discovery,
+  Federation, Torrents, Backups), until they are drawn anew, and a state
+  behind its lit dot, both the owner's answers of 2026-12-21; a chip, a
+  table's cell, a tab's or a button's label, a word inside a line of
+  another colour, a value as it is typed; a log's rows, coloured by their
+  level; what is only busy; Stats' "no plays yet", where nothing is
+  wrong; and what is gold for its own sake, the stars and the playback.
 
 ### Band
 **A band is one row that stands in for a room's verbs line while

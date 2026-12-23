@@ -4875,3 +4875,11 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   of it stays unsaid: the next read says it. And an album left and opened
   again while its credit was still asked waits for its tracks first; it went
   on loading until it was left.
+- **2026-12-22 — The rest of the gold leads with "! "** (clauses 82, 83, 117,
+  118 and those of Keep a copy). Discover's own two lines, the layout's
+  faults and a refused save, a path too long, the folder lists' failures,
+  Copies' failed asks and its note had none; a job's state and a mark had
+  it. A cut line's tooltip says the words without it. A fault went with it:
+  in Japanese, which has no blanks to break at, the sentence that Discover is
+  switched off lost its end beside the open queue. A refusal written without
+  blanks is broken in Keep a copy's windows too.

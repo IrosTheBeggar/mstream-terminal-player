@@ -149,9 +149,10 @@ The page's two column charts — plays per day (or week, or month) and the
     carried "• This month — 388 plays · 31h 12m · 188 tracks · times in
     your zone" is gone, its facts being the tiles' own, and the Overview's
     tab-row note ("the period's totals") with it. What the line said that
-    nothing else did moved: "no Stats API" and "no plays yet" are one gold
-    sentence at the top of the body; "times in UTC" ends the Recent tab's
-    note on a machine without a zone, and is not said when the zone is
+    nothing else did moved: "! no Stats API" and "no plays yet" are one gold
+    sentence at the top of the body (the first a warning, led as one; in
+    the second nothing is wrong *(2026-12-22)*); "times in UTC" ends the
+    Recent tab's note on a machine without a zone, and is not said when the zone is
     known. The two rows go to the charts (clause 10).
 16. **A change keeps the page.** A new period or origin sends the reads
     and leaves everything drawn as it is — the tiles, the charts, the
@@ -277,3 +278,12 @@ the no-session sentence; `gui.tips.base` names `T` (and `M`, since
   a shade of its own whatever stood over it, and in sight under
   the window's scrim the page would have been darker than
   the window round it: it lays the kit's scrim, and none under that one.
+- **2026-12-22 — A warning leads with "! " (clause 15).** A server with no
+  Stats API had a dot there, and an error on the page's bottom line and
+  the one fact of the forget window had nothing. All three lead with "! "
+  now, in both faces, as every warning does (docs/ui-kit.md, Warnings).
+  "No plays yet" is no warning and is as it was. In the player's own Stats
+  tab the bottom line wrote its busy words over the note, whose longer end
+  stood after them: it says one of the two now. And in the desktop window
+  the question over a play is as tall as what it says: below a song's name
+  of four lines its one fact stood behind the buttons.

@@ -264,7 +264,7 @@ parent changes a peer's label only.
 
     *This surface, in the desktop window:* the App's own error on the note
     line (Wording, `gui.srv.offline`) is set by the bar's egui face in its
-    note slot, in the error's gold, on the screens with a bar
+    note slot, in the error's gold behind "! ", on the screens with a bar
     (transport-bar.md clause 18); the room's offline words stay the
     room's. The header's egui label goes on naming the chosen server, with
     no sign that it does not answer. In Files, the six list rooms, the

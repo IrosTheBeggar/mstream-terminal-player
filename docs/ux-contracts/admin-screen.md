@@ -253,7 +253,7 @@ not.
     the server's log…" (dim) before the first answer; "this server keeps
     no live log — its logBufferSize is 0" (dim) when the ring is off; "the
     server's log has no lines yet" (dim) when the ring holds none; the
-    failure (gold) when the last poll failed.
+    failure (gold, behind "! ") when the last poll failed.
 24. **Following and paused.** The log follows the newest line until it is
     scrolled up — a key or the wheel — which pauses it and holds the view
     still while new lines arrive under it. End, `f`, a click on the paused
@@ -413,10 +413,10 @@ not.
     `~/` for the home folder off Windows. The path comes last in every
     language, and where the note's cells (the window less 70, a
     failure's "! " among them) cannot hold it all, it is clipped at its
-    front to what is left after the words, so the words stay whole and the file's own name stays in
-    sight (ui-kit.md, Table: paths truncate with a leading `…`). A
-    server that writes no log files (an empty zip: mStream's
-    `writeLogs` is off by default) and one with no download route (404,
+    front to what is left after the words, so the words stay whole and
+    the file's own name stays in sight (ui-kit.md, Table: paths truncate
+    with a leading `…`). A server that writes no log files (an empty zip:
+    mStream's `writeLogs` is off by default) and one with no download route (404,
     or an answer that is not a zip) still leave a file: the lines
     shown, written as the copy writes them, saved as `.txt` under the
     same name, with a note that says why; with no lines shown either,
@@ -1025,3 +1025,16 @@ from every locale. The rooms' own strings (`admin.*`, `usr.*`, `bak.*`,
   scrim and its caret, which no one saw. It lays none now, and its field
   rests. Whether the chrome's popups may float over a page at all is still
   the owner's to say.
+- **2026-12-22 — A warning leads with "! " (clauses 23, 35 and 36).** Every
+  line in the gold is to, in either face (docs/ui-kit.md, Warnings). In the
+  rooms most had nothing before them (the bottom line's errors, a form's,
+  the two sentences on an open server) and the rest a dash (that a
+  library's name is for good, what removing one takes with it, a
+  destination's or a client's trouble). All lead with "! " now, on the
+  sign-in page and in the log too. The questions that are gold from end to end (Discovery, Federation, Torrents,
+  Backups) and a state behind its lit dot are as they were, by the owner's
+  answer. Four faults of those lines went with it: the bottom line wrote its
+  busy words over the note, and an error went from it while Libraries asked
+  for a folder's names; the Users room's remove window cut its last
+  sentence in six languages; and a backup still running was told in the
+  gold of one that failed.

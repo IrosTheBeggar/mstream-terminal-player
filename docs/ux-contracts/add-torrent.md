@@ -500,3 +500,8 @@ Mine, where the canvas named none: the letters `e` (Metadata) and `l`
   that no server was saved. Enter on a row of that list took the last one's
   folder over to the next one's Files. The room says what every other does
   now, and what is in hand waits for a session.
+- **2026-12-22 — A refusal leads with "! "**, as every warning does
+  (docs/ui-kit.md, Warnings): the server's under the title, the add's under
+  the form, a link that is none, and a folder that would not list. A long
+  one can take a row more, and the smallest window then lists one sent
+  torrent fewer.
