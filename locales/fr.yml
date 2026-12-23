@@ -15,7 +15,7 @@ busy:
 
 note:
   folder_dup: "ce dossier est déjà dans la liste"
-  committed_rename: "déjà sur le serveur — renommez-le dans le panneau d'administration"
+  committed_rename: "déjà sur le serveur — le nom ne pourra plus être changé"
   committed_remove: "%{name} était déjà sur le serveur — retirez-le dans le panneau d'administration"
   committed_renamed: "%{name} était déjà sur le serveur — le nom ne pourra plus être changé"
   need_folder: "ajoutez d'abord au moins un dossier"

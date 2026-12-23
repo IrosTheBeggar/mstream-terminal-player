@@ -15,7 +15,7 @@ busy:
 
 note:
   folder_dup: "questa cartella è già nell'elenco"
-  committed_rename: "già sul server — rinominala nel pannello di amministrazione"
+  committed_rename: "già sul server — il nome non si potrà più cambiare"
   committed_remove: "%{name} era già sul server — rimuovila dal pannello di amministrazione"
   committed_renamed: "%{name} era già sul server — il nome non si potrà più cambiare"
   need_folder: "aggiungi prima almeno una cartella"

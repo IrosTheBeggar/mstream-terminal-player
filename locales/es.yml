@@ -15,7 +15,7 @@ busy:
 
 note:
   folder_dup: "esa carpeta ya está en la lista"
-  committed_rename: "ya está en el servidor — renómbrala en el panel de administración"
+  committed_rename: "ya está en el servidor — el nombre no se puede cambiar después"
   committed_remove: "%{name} ya estaba en el servidor — elimínala en el panel de administración"
   committed_renamed: "%{name} ya estaba en el servidor — el nombre no se puede cambiar después"
   need_folder: "añade al menos una carpeta primero"

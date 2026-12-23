@@ -903,10 +903,10 @@ impl Wizard {
 
     /// Rows for the folders the server ALREADY has, from the boot-time
     /// ping, or from its answer to Continue. They arrive committed
-    /// (Continue skips them, [X]/rename point at the admin panel) and
-    /// user-named (resyncs never touch a server name), and their names join
-    /// the dedup set so a new folder can never re-derive a vpath the server
-    /// would reject as a duplicate.
+    /// (Continue skips them, [X] points at the admin panel, and a rename is
+    /// told that the name stays) and user-named (resyncs never touch a server
+    /// name), and their names join the dedup set so a new folder can never
+    /// re-derive a vpath the server would reject as a duplicate.
     ///
     /// Either answer can find the list changed since it was asked for. A
     /// row of this list never keeps a server's folder out of it: at the
@@ -3658,6 +3658,24 @@ pub(crate) mod tests {
                 let words = line.replace("%{peer}", "");
                 assert!(crate::kit::width(words.trim()) > 0, "{code}: gui.peer_recs.{state} has no words");
             }
+        }
+    }
+
+    /// A library's name is never changed on the server, so the two lines
+    /// about that send nobody anywhere for it: they named the admin panel,
+    /// which has no way to do it. It can remove a folder, and that line says
+    /// so.
+    #[test]
+    fn no_language_sends_the_user_to_the_admin_panel_for_another_name() {
+        let panel = |text: &str| ["admin", "ammin", "админ", "管理"].iter().any(|word| text.to_lowercase().contains(*word));
+        for (code, body) in LOCALE_FILES {
+            let parsed: serde_yaml::Value = serde_yaml::from_str(body).expect(code);
+            for key in ["note.committed_rename", "note.committed_renamed"] {
+                let text = locale_text(&parsed, code, key);
+                assert!(!panel(&text), "{code}: {key}: {text}");
+            }
+            let remove = locale_text(&parsed, code, "note.committed_remove");
+            assert!(panel(&remove), "{code}: the panel is named, in a word looked for here: {remove}");
         }
     }
 

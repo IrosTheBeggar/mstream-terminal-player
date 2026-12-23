@@ -15,7 +15,7 @@ busy:
 
 note:
   folder_dup: "该文件夹已在列表中"
-  committed_rename: "已在服务器上 — 请在管理面板中重命名"
+  committed_rename: "已在服务器上 — 名称之后无法更改"
   committed_remove: "%{name} 已在服务器上 — 请在管理面板中移除"
   committed_renamed: "%{name} 已在服务器上 — 名称之后无法更改"
   need_folder: "请先添加至少一个文件夹"

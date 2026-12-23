@@ -15,7 +15,7 @@ busy:
 
 note:
   folder_dup: "そのフォルダーは既にリストにあります"
-  committed_rename: "既にサーバーにあります — 管理パネルで名前を変更してください"
+  committed_rename: "既にサーバーにあります — 名前は後から変更できません"
   committed_remove: "%{name} は既にサーバーにありました — 管理パネルから削除してください"
   committed_renamed: "%{name} は既にサーバーにありました — 名前は後から変更できません"
   need_folder: "まずフォルダーを一つ追加してください"

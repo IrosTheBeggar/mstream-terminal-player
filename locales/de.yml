@@ -15,7 +15,7 @@ busy:
 
 note:
   folder_dup: "dieser Ordner ist schon in der Liste"
-  committed_rename: "bereits auf dem Server — im Admin-Panel umbenennen"
+  committed_rename: "bereits auf dem Server — der Name lässt sich später nicht ändern"
   committed_remove: "%{name} war schon auf dem Server — im Admin-Panel entfernen"
   committed_renamed: "%{name} war schon auf dem Server — der Name lässt sich später nicht ändern"
   need_folder: "zuerst mindestens einen Ordner hinzufügen"

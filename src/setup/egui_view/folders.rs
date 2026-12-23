@@ -141,8 +141,8 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, page: &Page) -> Drawn {
 /// as the boards' button cuts it and the kit cuts a name (the cells cut it
 /// plainly, its last letter touching the path: no gap in the cells, the
 /// columns' 16 points here). Its tooltip says what a click does, in the
-/// cells' words: rename it, or for a folder already on the server that it
-/// cannot be renamed here. Whether it was clicked.
+/// cells' words: rename it, or for a folder already on the server that its
+/// name stays. Whether it was clicked.
 fn name(ui: &Ui, row: &RowCtx, i: usize, folder: &Folder, page: &Page) -> bool {
     let pal = &page.pal;
     let cell = row.cell(0);
@@ -332,8 +332,8 @@ mod tests {
         probe.click(&mut wizard, nth("setup-remove", 2));
         assert_eq!(wizard.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["music", "vinyls"]);
         assert!(wizard.editing.is_none() && wizard.folders[1].named_by_user, "blur kept the draft");
-        // A folder already on the server takes no rename: the note says
-        // where to, and its tip.
+        // A folder already on the server takes no rename: the note says so,
+        // and its tip.
         wizard.folders[0].committed = true;
         let _ = probe.settle(&mut wizard);
         probe.click(&mut wizard, nth("setup-name", 0));

@@ -839,7 +839,7 @@ mod tests {
         assert!(has(&words, "opening the folder picker…") && !has(&words, "that folder is already in the list"), "busy wins: {words:?}");
     }
 
-    /// The folders' notes that tell the user what to do have it in their
+    /// The folders' notes have what the user is to know, or to do, in their
     /// second half, so they stand whole on the status line in every
     /// language, on a page of the cells' usual 100 by 30: in the cells' one
     /// row, two cells of margin at each side, and in the window's face.
