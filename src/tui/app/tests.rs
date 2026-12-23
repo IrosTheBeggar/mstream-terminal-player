@@ -5136,8 +5136,8 @@ fn a_copy_starting(app: &mut App) {
 }
 
 /// Keep a copy asks the parent, of whom the peer's 401 to a room says
-/// nothing: a start that was out went back to the choosing. What else asked
-/// the peer ends as it did.
+/// nothing: a start that was out went back to the choosing. Nor is it an
+/// answer to a preview of Auto DJ's, which says itself that it was refused.
 #[test]
 fn a_guests_401_to_a_room_ends_no_wait_of_keep_a_copys() {
     let mut app = reading_nas_directly();
@@ -5147,7 +5147,7 @@ fn a_guests_401_to_a_room_ends_no_wait_of_keep_a_copys() {
     app.apply_event(refused(&app));
     assert_eq!(app.keep.flow.as_ref().unwrap().phase, super::keep::KeepPhase::Starting { ticket: 7 });
     assert!(app.keep.gate.asking);
-    assert!(!app.dj_panel.sample_pending);
+    assert!(app.dj_panel.sample_pending, "its own answer is still to come");
     // Nor does an error, which names no ask.
     app.apply_event(Event::Error("no answer".into()));
     assert!(app.keep.gate.asking);
@@ -9127,8 +9127,16 @@ fn a_wait_nothing_will_answer_is_given_up_on() {
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sample).unwrap();
     assert!(!app.handle_action(Action::Activate).is_empty(), "the sample can be re-asked");
     assert!(app.dj_panel.sample_pending);
+    // The session ends with a 401 to something else, and the preview is on
+    // its way as before. One that is refused itself says so.
     app.apply_event(refused(&app));
-    assert!(!app.dj_panel.sample_pending, "a 401 is no answer of its own, and ends the session it was asked in");
+    assert!(app.dj_panel.sample_pending, "its own answer is still to come");
+    app.apply_event(Event::AutoDjSample {
+        tracks: Vec::new(),
+        pool: None,
+        note: Some(DjNote::PreviewFailed(DjFailure::Auth)),
+    });
+    assert!(!app.dj_panel.sample_pending, "a 401 of its own is an answer too");
 }
 
 #[test]

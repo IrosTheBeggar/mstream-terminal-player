@@ -2964,8 +2964,6 @@ impl App {
                 self.end_wait(asked);
             }
         }
-        // The Auto-DJ sample's too: a 401 to it is not its own answer.
-        self.dj_panel.sample_pending = false;
     }
 
     /// Every wait on the browsed server put out.
@@ -2981,11 +2979,8 @@ impl App {
         }
         // Not the full-screen Discover panel's: its look fails under its
         // own name (`Event::DiscoverFailed`), and another ask's failure
-        // says nothing of an answer still to come.
-        //
-        // The Auto-DJ sample's, though: a 401 to it is not its own answer,
-        // and its row stays off for as long as this is up.
-        self.dj_panel.sample_pending = false;
+        // says nothing of an answer still to come. Nor Auto DJ's preview: it
+        // is always answered, a 401 too (`DjNote::PreviewFailed`).
     }
 
     /// `asked` is waited for no longer, where it was. A wait that nothing

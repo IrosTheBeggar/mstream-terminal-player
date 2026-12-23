@@ -2708,6 +2708,10 @@ where this player differs, the build settled it so:
   unseen, and the music played on. Space alone ticks now, and a pause is
   the music's. Next and previous, which all of these and the skip-word
   field dropped, are the queue's likewise.
+- **2026-12-22 — Preview waits for its own answer alone** (clause 53). A
+  sign-in refused to something else, or the end of the session, took
+  "picking…" away while the picks were still on their way, and a second press
+  asked for them twice.
 - **2026-12-22 — A Genres list is the one asked for last** (clause 48). With
   Generated chosen in the sheet, and Tags before that list had come, a
   failure of the first took the second's list away, and "Could not load
