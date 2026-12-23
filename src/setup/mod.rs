@@ -1475,6 +1475,15 @@ impl Wizard {
             Done::Ping(Ok(list)) => {
                 self.note = None;
                 self.list_unread = list.is_err();
+                // A name typed for a folder that the server has is lost as
+                // its row becomes the server's. That is said in the end, by
+                // the server's name: a Continue that waits has the line.
+                for (name, path) in list.iter().flatten() {
+                    let typed_over = |f: &Folder| !f.committed && f.named_by_user && f.path == *path && f.name != *name;
+                    if self.unsaid.is_none() && self.folders.iter().any(typed_over) {
+                        self.unsaid = Some(t!("note.committed_renamed", name = name).to_string());
+                    }
+                }
                 match list {
                     Ok(existing) => self.seed_folders(existing),
                     Err(_) => {
@@ -4485,7 +4494,9 @@ pub(crate) mod tests {
     /// have it, goes nowhere. Ended by Continue, the line that says so was
     /// under the busy words in the same moment, and gone with the next
     /// answer: it is said by the folder's name as the folders have gone
-    /// through. A name left as it was, or typed as the server has it, is no
+    /// through. So too with a name that was given already as the server's
+    /// first answer came, with Continue waiting for it: that one went without
+    /// a word. A name left as it was, or typed as the server has it, is no
     /// loss.
     #[test]
     fn a_name_typed_for_a_folder_the_server_has_is_said_to_be_lost() {
@@ -4507,17 +4518,28 @@ pub(crate) mod tests {
         wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
         assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, stays("b")));
 
-        // The same with the server's first answer, which has the folder.
-        for (typed, servers, said) in [("-2", "tunes", stays("tunes")), ("", "tunes", None), ("-2", "media-2", None)] {
-            let (mut wizard, tx, rx) = asking();
-            wizard.add_folder("/srv/music".to_string());
-            wizard.act(Act::RenameFolder(0));
-            type_keys(&mut wizard, &tx, typed);
-            wizard.apply(Done::Ping(Ok(Ok(vec![pair(servers, "/srv/music")]))));
-            wizard.act(Act::ContinueFolders);
-            assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()]);
-            wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
-            assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, said), "{typed:?} typed on, {servers} there");
+        // The same with the server's first answer, which has the folder: it
+        // comes over the field, or finds Continue pressed already.
+        let cases = [("-2", "tunes", stays("tunes")), ("", "tunes", None), ("-2", "media-2", None)];
+        for waits in [false, true] {
+            for (typed, servers, said) in cases.clone() {
+                let (mut wizard, tx, rx) = asking();
+                wizard.add_folder("/srv/music".to_string());
+                wizard.act(Act::RenameFolder(0));
+                type_keys(&mut wizard, &tx, typed);
+                let answer = Done::Ping(Ok(Ok(vec![pair(servers, "/srv/music")])));
+                if waits {
+                    wizard.act(Act::ContinueFolders);
+                    wizard.apply(answer);
+                } else {
+                    wizard.apply(answer);
+                    wizard.act(Act::ContinueFolders);
+                }
+                assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()], "nothing new for the server");
+                wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
+                let when = format!("Continue waits: {waits}, {typed:?} typed on, the server's: {servers}");
+                assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, said), "{when}");
+            }
         }
     }
 
