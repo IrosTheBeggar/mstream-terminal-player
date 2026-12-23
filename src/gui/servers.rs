@@ -1141,12 +1141,12 @@ fn connect_renamed(gui: &mut Gui) {
     }
 }
 
-/// The edit just saved is of the session's server, or its peer's parent. One
-/// that is up goes on with it ([`goes_on_as_saved`]). With no session up it is
-/// asked again, with the token and the trust it has now. The session kept the
-/// old ones, and Try again and every song from there went with those. With
-/// another account it is a switch, as it is where it is chosen
-/// (`App::is_chosen_again`).
+/// The edit just saved is of the session's server, or its peer's parent; so is
+/// an Add of the one whose session is up. That goes on with it
+/// ([`goes_on_as_saved`]). With no session up it is asked again, with the token
+/// and the trust it has now. The session kept the old ones, and Try again and
+/// every song from there went with those. With another account it is a switch,
+/// as it is where it is chosen (`App::is_chosen_again`).
 fn ask_as_saved(gui: &mut Gui, url: &str) {
     let session = &gui.app.session;
     let asked = session.peer.as_ref().map_or(session.server_id.as_str(), |(parent, _)| parent.as_str());
@@ -1600,7 +1600,10 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         gui.servers.lit = Some(url.clone());
     }
     let shown = crate::quickconnect::display_server(&url);
-    if switch {
+    // The server whose session is up, added again, is no switch: that would
+    // leave it as it was, with the sign-in it had.
+    let there = gui.app.connected && config::same_server(&gui.app.session.server_id, &url);
+    if switch && !there {
         if let Some(index) = place_of(gui, &url) {
             switch_to(gui, index);
         }
@@ -4776,6 +4779,45 @@ mod tests {
             assert!(gui.app.connected && asked_with(&gui).is_empty() && moves(&mut gui).is_empty(), "{username}");
             assert_eq!((gui.app.session.server.as_str(), gui.app.session.token.clone()), (BRIDGE, token()), "{username}");
         }
+    }
+
+    /// The server one is on, added again with a new password or as somebody
+    /// else: the form went without a word, and the session went on with the
+    /// sign-in it had. As the server was left, the old name was written back
+    /// beside the other account's token. It goes on as after an edit. From a
+    /// peer of it the Add is a switch, as from any other server.
+    #[test]
+    fn the_server_one_is_on_added_again_goes_on_with_the_sign_in_just_typed() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-added-again");
+        let on_attic = || {
+            let mut gui = two_server_gui();
+            gui.config_ok = true;
+            config::save(&gui.config).unwrap();
+            (gui.app.session.username, gui.app.session.token) = (Some("paul".into()), Some("at".into()));
+            gui
+        };
+        let add = |gui: &mut Gui, username: &str, token: &str| {
+            let (url, username, token) = (ATTIC.to_string(), Some(username.to_string()), Some(token.to_string()));
+            apply_outcome(gui, Outcome { url, username, token, self_signed: false, switch: true, editing: None, result: Ok(()) });
+        };
+        let mut gui = on_attic();
+        add(&mut gui, "paul", "at2");
+        let moves = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Retarget { token, .. }) if token.as_deref() == Some("at2"));
+        assert!(gui.app.connected && gui.pending.iter().any(moves), "{:?}", gui.pending);
+        assert!(said(&gui).is_some_and(|line| line.starts_with("saved")), "{:?}", gui.note);
+
+        let mut gui = on_attic();
+        add(&mut gui, "ann", "ann's");
+        assert_eq!(asked_with(&gui), [(ATTIC, Some("ann's"))]);
+        assert!(said(&gui).is_some_and(|line| line.starts_with("reaching")), "{:?}", gui.note);
+        assert_eq!(gui.config.servers[saved_at(&gui, ATTIC)].username.as_deref(), Some("ann"), "written as the old session ended");
+
+        let (mut gui, nas) = reaching_nas();
+        answers(&mut gui, &nas);
+        add(&mut gui, "paul", "at2");
+        assert_eq!(asked_with(&gui), [(ATTIC, Some("at2"))], "a switch");
+        assert_eq!(gui.app.session.server_id, ATTIC);
     }
 
     #[test]

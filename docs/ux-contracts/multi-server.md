@@ -149,7 +149,8 @@ parent changes a peer's label only.
    and no session is up, an edit that changes its address, its sign-in or
    its trust has it asked again as it is saved, with those. A session that
    is up goes on with the new sign-in and the trust where it is, and as
-   another account it is connected anew. And a form put
+   another account it is connected anew; so it does as the server it is on
+   is added again. And a form put
    away before its server has answered, an Add's or an Edit's, saves
    nothing and opens nothing *(2026-12-22)*. What it is to save and cannot
    write, it says, and stays with what was typed, but for the password; a
@@ -1451,7 +1452,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   that is read through that server; one read over its own tunnel has its
   guest's ticket. Signed in as somebody else it is connected anew, in the
   folder it is in, and the name typed is no longer written over as the server
-  is left. **Left as it is:** with its address edited too, or alone, the
+  is left. The server one is on, added again with a new password or as
+  somebody else, was saved as well and gone on with as before, without a word:
+  that is as good as the edit now. **Left as it is:** with its address edited
+  too, or alone, the
   session stays at the old one until it is next connected, and neither the
   new token nor the trust goes there. And the Stats page and an Admin room
   that are open go on with the old token until they are opened again.
