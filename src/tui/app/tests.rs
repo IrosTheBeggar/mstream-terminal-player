@@ -9740,6 +9740,48 @@ fn the_djs_tunnel_server_is_a_target_while_armed_and_its_turn_is_owed_until_it_s
     assert!(!app.lane.owed);
 }
 
+/// The queue ran out while the DJ's server did not answer, and the turn that
+/// failed was owed. Only a tunnel that came up asked for it again: with a
+/// server at an address of its own, connected once more by Try again, nothing
+/// played until the user started a song.
+#[test]
+fn an_owed_turn_is_asked_for_as_the_djs_server_is_connected_again() {
+    let owing = || {
+        let mut app = connected_app();
+        app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), pairing: None, ..faraway() });
+        app.adopt_server(office_session(), None);
+        app.apply_event(did_not_answer(OFFICE));
+        app.queue.push(at(OFFICE, "music/last.mp3"));
+        app.queue.current = Some(0);
+        let epoch = dj_request(&app.arm_dj(OFFICE.into())).expect("asked at its own address").epoch;
+        app.apply_event(Event::AutoDjPick {
+            epoch,
+            songs: vec![],
+            ignore_list: vec![],
+            sonic: false,
+            note: None,
+            failure: Some(crate::tui::worker::DjFailure::Network("down".into())),
+        });
+        assert!(app.lane.owed);
+        app
+    };
+
+    // Try again, and it answers: the session's own client asks, once it is
+    // seated there.
+    let mut app = owing();
+    assert_eq!(connects(&app.reconnect()), [(OFFICE.to_string(), None, Some("ot".to_string()))]);
+    let effects = app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    let seat = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::Seat { .. })));
+    let turn = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::AutoDj(turn)) if turn.reach.is_none()));
+    assert!(seat.is_some() && seat < turn && !app.lane.owed, "{effects:?}");
+
+    // Another one that is connected is no news of it.
+    let mut app = owing();
+    app.adopt_server(attic_session(), None);
+    let effects = app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert!(app.connected && dj_request(&effects).is_none() && app.lane.owed, "{effects:?}");
+}
+
 #[test]
 fn the_dj_tab_only_offers_rows_the_settings_and_the_server_allow() {
     let mut app = connected_app();

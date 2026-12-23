@@ -539,9 +539,10 @@ from ONE server: the DJ's.
     tries again.
 33. **A network failure** is silent (an offline queue end is normal),
     logged once per outage, and the pick is remembered as **owed** and
-    retried when the connection returns; the queue **parks** at its end
-    instead of stopping (the multi-server contract's hold, clause 37
-    there, is the same posture).
+    retried when the connection returns: as the DJ's server is connected
+    again *(2026-12-22)*, or as its tunnel comes up (clause 35). The queue
+    **parks** at its end instead of stopping (the multi-server contract's
+    hold, clause 37 there, is the same posture).
 34. A working pick clears every warning budget and the owed-pick flag.
 35. **The DJ's server behind a tunnel** (a Quick Connect server, a direct
     peer): a tunnel that is dialling or down means the pick is owed from
@@ -2672,6 +2673,12 @@ where this player differs, the build settled it so:
   any other kind. And one from a DJ's server that is not the one browsed no
   longer signs the user out of the one browsed, unless it was asked without
   a token (multi-server.md clause 27), so nothing else would tell of it.
+- **2026-12-22 — An owed pick is asked for as the DJ's server is connected
+  again** (clause 33). The queue had run out while that server did not
+  answer. Only a tunnel that came up asked for the pick again: with a server
+  at an address of its own, connected once more by Try again, nothing played
+  until the user started a song. The pick is asked for now as the server
+  answers. While another server is the one connected, it is owed still.
 - **2026-12-22 — Esc lets the DJ's picks go on every screen, under what
   stands on top** (clauses 4 and 65; sonic-path clause 12). Add song's
   stayed armed on Now Playing, Stats and Admin while Esc left the screen.

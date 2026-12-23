@@ -1294,28 +1294,39 @@ impl App {
         if self.dj_info.is_none() {
             effects.extend(self.probe_dj());
         }
-        if self.lane.owed {
-            self.lane.owed = false;
-            self.lane.logged_deferred = false;
-            effects.extend(self.request_turn());
-        }
+        effects.extend(self.ask_owed_turn());
         effects
     }
 
-    /// The session reconnected to what the DJ is armed on: its capabilities
-    /// are the session's until the probe says more.
+    /// The turn that is owed, where one is: the DJ's server could not be
+    /// asked for it, or did not answer, and can now (clause 33).
+    fn ask_owed_turn(&mut self) -> Vec<Effect> {
+        if !std::mem::take(&mut self.lane.owed) {
+            return Vec::new();
+        }
+        self.lane.logged_deferred = false;
+        self.request_turn()
+    }
+
+    /// The session reconnected. Where that is to what the DJ is armed on, its
+    /// capabilities are the session's until the probe says more, and a turn
+    /// that is owed is asked for, for the server answers again (clause 33).
     pub(super) fn dj_session_connected(&mut self) -> Vec<Effect> {
-        if self.dj_server.is_none() {
+        let Some(identity) = self.dj_server.clone() else {
             // Off, what the room knew was the previous server's: the room
             // probes the new one when it opens (clause 50).
             self.dj_info = None;
             self.dj_panel.rebuild(&self.dj, None, self.dj_is_peer());
             return Vec::new();
-        }
+        };
+        let mut effects = Vec::new();
         if self.dj_info.is_none() {
-            return self.probe_dj();
+            effects.extend(self.probe_dj());
         }
-        Vec::new()
+        if self.session_identity().is_some_and(|s| crate::config::same_server(&s, &identity)) {
+            effects.extend(self.ask_owed_turn());
+        }
+        effects
     }
 
     /// The DJ's server as a tunnel target while armed (clause 19): a Quick
