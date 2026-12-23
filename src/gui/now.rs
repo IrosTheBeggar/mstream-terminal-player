@@ -511,6 +511,38 @@ pub(crate) mod tests {
         assert!(gui.actions.sheet.is_some(), "the cover's right click is its own again");
     }
 
+    /// A Japanese title that reaches under the list's left side has a letter
+    /// on both sides of its edge, and the terminal draws the letter and never
+    /// the cell after it: the side had a hole there.
+    #[test]
+    fn a_pickers_side_stands_whole_beside_a_wide_letter() {
+        let (mut gui, boxed) = a_long_list_up();
+        let mut song = gui.app.now_playing.clone().expect("a song plays");
+        // Rows with a letter up to the side, and with one taken away there.
+        let (mut beside, mut gone) = (0, 0);
+        for title in ["夜明けの歌".repeat(6), format!("a{}", "夜明けの歌".repeat(6))] {
+            song.metadata.title = Some(title.clone());
+            song.metadata.artist = Some(title);
+            gui.app.now_playing = Some(song.clone());
+            let cells = screen_cells(&mut gui);
+            for y in boxed.top()..boxed.bottom() {
+                let row = &cells[usize::from(y)];
+                // As the terminal shows the row: the cell after a wide
+                // letter is not drawn.
+                let mut x = 0;
+                while x < usize::from(boxed.x) {
+                    x += crate::kit::width(&row[x]).max(1);
+                }
+                assert_eq!(x, usize::from(boxed.x), "row {y}: a letter over the box's side\n{}", row.concat());
+                assert!("┌│└".contains(row[x].as_str()), "row {y}: {:?} for the side", row[x]);
+                let wide = |at: usize| usize::from(crate::kit::width(&row[at]) > 1);
+                beside += wide(x - 2);
+                gone += if row[x - 1] == " " { wide(x - 3) } else { 0 };
+            }
+        }
+        assert!(beside > 0 && gone > 0, "both kinds of title were met: {beside}, {gone}");
+    }
+
     #[test]
     fn the_band_stays_dark_under_a_pickers_box() {
         // The band lights under the pointer and marks where a click would

@@ -155,9 +155,6 @@ pub(crate) fn open_window(frame: &mut Frame, gui: &mut Gui, area: Rect, rect: Re
         crate::kit::blank(frame, band);
     }
     let inner = modal_box(frame, rect);
-    // A wide nav label straddling its left edge would hide its border (the
-    // queue panel open: the window centres over the frame).
-    clear_spill(frame, own);
     gui.ui.click(own, Act::Guard);
     (inner, own)
 }
@@ -1456,20 +1453,6 @@ pub(crate) fn modal_box(frame: &mut Frame, rect: Rect) -> Rect {
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     inner
-}
-
-/// A wide glyph of the room's just left of `rect` spans `rect`'s left
-/// border, and a terminal never draws the cell a wide glyph spans: a blank
-/// in its place on each of `rect`'s rows.
-pub(crate) fn clear_spill(frame: &mut Frame, rect: Rect) {
-    let Some(x) = rect.x.checked_sub(1) else { return };
-    let buffer = frame.buffer_mut();
-    for y in rect.top()..rect.bottom() {
-        let cell = &mut buffer[(x, y)];
-        if width(cell.symbol()) > 1 {
-            cell.set_symbol(" ");
-        }
-    }
 }
 
 /// The Keep a copy window, drawn (and registered) over everything — or
@@ -3204,8 +3187,6 @@ fn draw_dest(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     let inner = modal_box(frame, rect);
-    // No band: the room's nav reaches the box's left border.
-    clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     let dest = |act: DestAct| Act::Disc(DiscAct::Keep(KeepAct::Dest(act)));
     // "Esc close" does what Esc does: the open list closes first.
@@ -3961,7 +3942,6 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     let inner = modal_box(frame, rect);
-    clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     let into = |act: IntoAct| Act::Disc(DiscAct::Keep(KeepAct::Into(act)));
     draw_borders(frame, gui, rect, &t!("gui.discover.keep.into_title"), &t!("gui.discover.keep.esc_close"), into(IntoAct::Close));

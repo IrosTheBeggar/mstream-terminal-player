@@ -962,7 +962,11 @@ left, its pane hidden) is let go before the next event is read.
 
 ### Modal
 Centered, `Clear` beneath (no scrim — terminals have no alpha; the
-border carries the weight). Border = intent: LightBlue neutral, Yellow
+border carries the weight). A letter two cells wide that reaches in under
+its left side goes too, for a terminal draws nothing in a wide letter's
+second cell and the side had a hole there (`kit::blank`, which every
+window, list, band and tooltip starts with).
+Border = intent: LightBlue neutral, Yellow
 warning. First line: BOLD title in the intent color. Buttons bottom-right
 (1-row; the safe choice fg LightBlue BOLD). Esc always dismisses.
 **A modal makes the screen beneath INERT**: background clicks hit

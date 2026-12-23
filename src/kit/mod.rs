@@ -1226,12 +1226,25 @@ pub fn modal_frame_anchored(
 }
 
 /// Wipe `rect` back to bare ground: `Clear`, then the fixed scheme's
-/// ground repainted where the window's ground is owned — the first two
-/// steps of [`frame_at`], without the border. A shell hosting another
-/// page's drawing calls it over whatever that page must not have touched,
-/// so a row the page wrote past its area never reaches the screen.
+/// ground repainted where the window's ground is owned — the first steps
+/// of [`frame_at`], without the border. A letter two cells wide that
+/// starts just left of `rect` and reaches into it goes too: a terminal
+/// draws nothing in its second cell, so a border there had a hole. A shell
+/// hosting another page's drawing calls it over whatever that page must
+/// not have touched, so a row the page wrote past its area never reaches
+/// the screen.
 pub fn blank(frame: &mut Frame, rect: Rect) {
     frame.render_widget(Clear, rect);
+    if let Some(x) = rect.x.checked_sub(1) {
+        let buffer = frame.buffer_mut();
+        for y in rect.top()..rect.bottom() {
+            if let Some(cell) = buffer.cell_mut((x, y)).filter(|cell| width(cell.symbol()) > 1) {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+    // Clear resets cells to the terminal default — repaint the ground so
+    // the interior matches the fixed scheme (when it is owned).
     if let Some(ground) = th().ground.filter(|_| theme::ground_owned()) {
         frame.render_widget(
             Block::default().style(Style::default().bg(ground).fg(th().text)),
@@ -1241,18 +1254,10 @@ pub fn blank(frame: &mut Frame, rect: Rect) {
 }
 
 /// A frame where the caller puts it — a dropdown under its control, a
-/// modal at its computed spot: `Clear`, the ground repainted, a Rounded
-/// border in `color`. Returns the inner rect.
+/// modal at its computed spot: wiped ([`blank`]), a Rounded border in
+/// `color`. Returns the inner rect.
 pub fn frame_at(frame: &mut Frame, rect: Rect, color: Color) -> Rect {
-    frame.render_widget(Clear, rect);
-    // Clear resets cells to the terminal default — repaint the ground so
-    // the interior matches the fixed scheme (when it is owned).
-    if let Some(ground) = th().ground.filter(|_| theme::ground_owned()) {
-        frame.render_widget(
-            Block::default().style(Style::default().bg(ground).fg(th().text)),
-            rect,
-        );
-    }
+    blank(frame, rect);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -1705,13 +1710,7 @@ pub fn draw_tooltip(frame: &mut Frame, area: Rect, target: Rect, text: &str) -> 
     let w = lines.iter().map(|l| width(l)).max().unwrap_or(0) as u16 + 4;
     let h = lines.len() as u16 + 2;
     let rect = tooltip_rect(area, target, w, h);
-    frame.render_widget(Clear, rect);
-    if let Some(ground) = th().ground.filter(|_| theme::ground_owned()) {
-        frame.render_widget(
-            Block::default().style(Style::default().bg(ground).fg(th().text)),
-            rect,
-        );
-    }
+    blank(frame, rect);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -2924,6 +2923,57 @@ mod tests {
         let short = Rect { x: 17, y: 1, width: 83, height: 17 };
         let r = modal_rect(short, 84, 22, 22);
         assert_eq!(r, Rect { x: 19, y: 2, width: 79, height: 15 }, "a form taller and wider than the area clamps inside it");
+    }
+
+    /// Over a page of letters two cells wide the left side of a window, a
+    /// tooltip or a band falls on the second cell of some, where a terminal
+    /// draws the letter and never the side: it had a hole there. What the
+    /// terminal gets has the whole side, and the letters clear of it.
+    #[test]
+    fn a_boxs_side_stands_whole_over_a_page_of_wide_letters() {
+        // What a terminal holds once `draw` has gone over the page.
+        let over = |draw: &dyn Fn(&mut Frame) -> Rect| {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+            let mut rect = Rect::default();
+            terminal
+                .draw(|frame| {
+                    let page = vec![Line::from("\u{63a5}\u{7d9a}\u{4e2d}".repeat(10)); 12];
+                    frame.render_widget(Paragraph::new(page), frame.area());
+                    rect = draw(frame);
+                })
+                .unwrap();
+            (rect, terminal.backend().buffer().clone())
+        };
+        let mut met = [0; 2];
+        for x in 10..14 {
+            let window = |frame: &mut Frame| {
+                let rect = Rect { x, y: 3, width: 20, height: 5 };
+                frame_at(frame, rect, Color::Blue);
+                rect
+            };
+            let tooltip = |frame: &mut Frame| {
+                let area = frame.area();
+                draw_tooltip(frame, area, Rect { x: x + 10, y: 3, width: 4, height: 1 }, "a word")
+            };
+            for (what, (rect, got)) in [("a window", over(&window)), ("a tooltip", over(&tooltip))] {
+                let side = |x: u16| (rect.top()..rect.bottom()).map(|y| got[(x, y)].symbol().to_string()).collect::<String>();
+                let sides = format!("\u{256d}{}\u{2570}", "\u{2502}".repeat(usize::from(rect.height) - 2));
+                assert_eq!(side(rect.x), sides, "{what} at {}: its side", rect.x);
+                // The page's letters start on the even columns.
+                let clear = rect.x % 2 == 0;
+                met[usize::from(clear)] += 1;
+                let letter = got[(rect.x - if clear { 2 } else { 1 }, rect.y)].symbol().to_string();
+                assert_eq!(width(&letter) > 1, clear, "{what} at {}: {letter:?} beside it", rect.x);
+            }
+            let band = |frame: &mut Frame| {
+                let rect = Rect { x, y: 3, width: 20, height: 5 };
+                blank(frame, rect);
+                rect
+            };
+            let (rect, got) = over(&band);
+            assert!((rect.top()..rect.bottom()).all(|y| x % 2 == 0 || got[(x - 1, y)].symbol() == " "), "a band at {x}: no letter reaches into it");
+        }
+        assert!(met.iter().all(|n| *n >= 2), "both kinds of column were met: {met:?}");
     }
 
     /// A mark survives nothing: a layer that drops the registries after it

@@ -1811,20 +1811,13 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     // next frame (`Surface::overlay`), the rest stay pixels.
     gui.ui.overlay(rect);
 
-    frame.render_widget(ratatui::widgets::Clear, rect);
-    if let Some(ground) = th().ground.filter(|_| crate::kit::theme::ground_owned()) {
-        frame.render_widget(
-            ratatui::widgets::Block::default().style(Style::default().bg(ground).fg(th().text)),
-            rect,
-        );
-    }
+    crate::kit::blank(frame, rect);
     let block = ratatui::widgets::Block::default()
         .borders(ratatui::widgets::Borders::ALL)
         .border_type(ratatui::widgets::BorderType::Rounded)
         .border_style(dim());
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
-    super::keep::clear_spill(frame, rect);
 
     let marker = super::forward_glyph();
     let star = super::star_glyph();
