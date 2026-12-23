@@ -3937,6 +3937,16 @@ fn an_albums_credit_refused_to_a_guest_is_asked_once_more() {
     let (mut app, again) = renewed();
     names_vela(&mut app, &again);
 
+    // The renewal took longer than the eight seconds an answer is waited for.
+    let (mut app, first) = on_an_album();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    app.tick_at(crate::clock::Instant::now() + secs(9));
+    assert!(app.album_credit_resolving(), "nothing of it is out");
+    app.apply_event(granted("T2"));
+    let again = credit_asks(&app.apply_event(moved("guest-T2")));
+    names_vela(&mut app, &again[0]);
+
     // Refused to the next one too: that is its answer.
     let (mut app, again) = renewed();
     assert!(app.apply_event(credit_refused_to(&again, "guest-T2")).is_empty(), "no third time");

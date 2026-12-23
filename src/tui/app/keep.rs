@@ -1876,7 +1876,7 @@ pub struct KeepShelf {
 
 /// The album page's credit, step 3, while it is out (spec §4.1.3): the
 /// page it was asked for, and since when — 8 s without an answer is no
-/// answer.
+/// answer, unless nothing is out for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreditAsk {
     seq: u64,
@@ -1886,7 +1886,8 @@ pub struct CreditAsk {
     /// The first song's, whose albums are asked for.
     artist: String,
     /// The session's guest token was refused to it: it is asked again once
-    /// access is renewed, and nothing is out until then.
+    /// access is renewed, and nothing is out until then. It waits for as long
+    /// as something may renew it ([`App::end_waits_for_no_renewal`]).
     waits: bool,
     /// It has been asked again, which is done once.
     again: bool,
@@ -3088,7 +3089,7 @@ impl App {
     }
 
     /// Whether the page's credit waits for the session's access to be renewed,
-    /// for the walk: its 8 s end that too, and hide what does not.
+    /// for the walk.
     #[cfg(test)]
     pub(super) fn album_credit_waits(&self) -> bool {
         self.keep_shelf.credit.as_ref().is_some_and(|ask| ask.waits && self.library_stack.wants(&ask.node))
@@ -3190,7 +3191,8 @@ impl App {
     /// first time that landing is chosen; and the album page's credit ask
     /// given up after its wait.
     pub(crate) fn keep_tick(&mut self, now: crate::clock::Instant) -> Vec<Effect> {
-        if self.keep_shelf.credit.as_ref().is_some_and(|ask| now.saturating_duration_since(ask.since) >= CREDIT_WAIT) {
+        let given_up = |ask: &CreditAsk| !ask.waits && now.saturating_duration_since(ask.since) >= CREDIT_WAIT;
+        if self.keep_shelf.credit.as_ref().is_some_and(given_up) {
             self.keep_shelf.credit = None;
         }
         if !self.connected {
