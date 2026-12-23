@@ -1973,7 +1973,7 @@ gui:
       verb_save: "salva"
       verb_default: "usa il predefinito della libreria"
       changed: "Destinazione cambiata · controlla il percorso sopra e aggiungi di nuovo"
-      changed_retry: "destinazione cambiata — riprova da Tieni una copia"
+      changed_retry: "destinazione cambiata: riprova da Tieni una copia"
       nowhere: "Il tuo account non può aggiungere file qui · copie disattivate"
       per_album: "una cartella per album"
       retry_adds_to: "Riprova salva in"

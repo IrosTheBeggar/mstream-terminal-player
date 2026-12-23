@@ -1973,7 +1973,7 @@ gui:
       verb_save: "enregistrer"
       verb_default: "prendre le défaut de la bibliothèque"
       changed: "Destination changée · vérifie le chemin ci-dessus et ajoute à nouveau"
-      changed_retry: "destination changée — relance depuis Garder une copie"
+      changed_retry: "destination changée : refais Garder une copie"
       nowhere: "Ton compte ne peut rien ajouter ici · copies désactivées"
       per_album: "un dossier par album"
       retry_adds_to: "Réessayer range dans"

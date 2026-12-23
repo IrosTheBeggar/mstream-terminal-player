@@ -1973,7 +1973,7 @@ gui:
       verb_save: "guardar"
       verb_default: "usar el predeterminado de la biblioteca"
       changed: "El destino cambió · revisa la ruta de arriba y añade otra vez"
-      changed_retry: "el destino cambió — reinténtalo desde Guardar una copia"
+      changed_retry: "el destino cambió: repítelo en Guardar una copia"
       nowhere: "Tu cuenta no puede añadir archivos aquí · copias desactivadas"
       per_album: "una carpeta por álbum"
       retry_adds_to: "Reintentar guarda en"

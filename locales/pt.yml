@@ -1973,7 +1973,7 @@ gui:
       verb_save: "salvar"
       verb_default: "usar o padrão da biblioteca"
       changed: "O destino mudou · confira o caminho acima e adicione de novo"
-      changed_retry: "o destino mudou — tente de novo em Guardar uma cópia"
+      changed_retry: "o destino mudou: repita em Guardar uma cópia"
       nowhere: "Sua conta não pode adicionar arquivos aqui · cópias desligadas"
       per_album: "uma pasta por álbum"
       retry_adds_to: "Tentar de novo salva em"

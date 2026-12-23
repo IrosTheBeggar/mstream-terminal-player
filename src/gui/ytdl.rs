@@ -4995,6 +4995,10 @@ pub(crate) mod tests {
         serve(&mut gui, &mut new_server(Some(("error", Some("unavailable")))));
         let b = buffer(&mut gui, 100, 30);
         assert_frame(&b, (24, 29), 30, boards::N3, boards::N3_RUNS);
+        // The note itself is cut to leave its "! " two of those cells. Cut to
+        // all 30, it was cut once more by the bar, which reads the same here
+        // but can leave a blank before the `…`.
+        assert_eq!(gui.app.message.as_ref().map(|m| m.text.as_str()), Some("Couldn't add “Around the Wo…"));
     }
 
     // ── The list ───────────────────────────────────────────────────────────

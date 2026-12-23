@@ -1973,7 +1973,7 @@ gui:
       verb_save: "speichern"
       verb_default: "den Bibliotheksstandard nehmen"
       changed: "Ziel geändert · Pfad oben prüfen und erneut hinzufügen"
-      changed_retry: "Ziel geändert — erneut über „Eine Kopie behalten“ starten"
+      changed_retry: "Ziel geändert: erneut über „Eine Kopie behalten“"
       nowhere: "Dein Konto darf hier keine Dateien ablegen · Kopien sind aus"
       per_album: "ein Ordner je Album"
       retry_adds_to: "Erneuter Versuch landet in"

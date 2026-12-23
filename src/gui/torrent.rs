@@ -3786,9 +3786,10 @@ mod tests {
         let rows = draw(&mut gui);
         assert_eq!(rows[2].chars().skip(17).take(47).collect::<String>().trim(), "Add torrent");
         assert!(rows[3].contains("asking whether this server takes torrents…"), "{}", rows[3]);
+        // Not answered: a warning, so its words are led by a "! ".
         gui.torrent.gate = Gate::Failed("timed out".into());
         let rows = draw(&mut gui);
-        assert!(rows[3].contains("couldn't ask the server about torrents: timed"), "{}", rows[3]);
+        assert!(rows[3].contains("! couldn't ask the server about torrents: timed"), "{}", rows[3]);
         assert!(rows[4].contains("out"), "{}", rows[4]);
     }
 

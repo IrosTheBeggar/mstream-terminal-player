@@ -606,9 +606,9 @@ held one the selection slab, hover BRIGHT, the folder the layout starts
 in BOLD — and one DIM note: "Looking up…", "No folders in here",
 "“{folder}” isn't there yet · the first file creates it" (by its name:
 the folder the layout starts in, typed, absent from its parent's
-listing), or GOLD for a listing that failed ("Couldn't list this
+listing), or GOLD for a listing that failed ("! Couldn't list this
 folder: …", the head naming it) and for a folder whose name has a brace
-("“{folder}” has a brace, so a layout can't start in it") — each
+("! “{folder}” has a brace, so a layout can't start in it") — each
 tooltipped only where clipped. ↓ walks into the list and
 ↑ from its top back to the button; Enter, Space or a click on a row goes
 into it and makes it the start of the layout (Custom's leading folders;

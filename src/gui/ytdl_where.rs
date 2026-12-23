@@ -1561,6 +1561,15 @@ mod tests {
         };
         listed(&mut gui, seq, Err(YtdlCallError::Answered { status: 404, words: Some("Folder not found".into()), reason: None, file_name: None }));
         assert_eq!(answer_listing(&mut gui, &["Daft Punk"]), "/Music/");
+        // One gone into that won't list says so where its folders would
+        // stand: a warning, GOLD behind its "! ", and not the DIM words of a
+        // folder with none in it.
+        gui.act(place(PlaceAct::Into(0)));
+        let seq = gui.ytdl.seq;
+        apply_reply(&mut gui, Reply::Listing { seq, result: Err(YtdlCallError::Unreadable { status: 200 }) });
+        let b = buffer(&mut gui, 100, 30);
+        let said = at(&lines(&b), "! Couldn't open this folder.");
+        assert_eq!(b[(said.x, said.y)].fg, th().gold);
     }
 
     /// A failed row's Choose a folder stands over the room; the row adds

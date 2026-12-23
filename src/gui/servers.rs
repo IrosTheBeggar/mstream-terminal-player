@@ -2882,10 +2882,8 @@ fn draw_error(frame: &mut Frame, inner: Rect, y: u16, floor: u16, words: &str) {
         rows.push(super::bar::clip(&last, room).into_owned());
     }
     let y = y.min(floor.saturating_sub(rows.len() as u16));
-    let gold = Style::default().fg(th().gold);
-    put(frame, inner.x + 2, y, "!", gold);
-    for (row, y) in rows.iter().zip(y..) {
-        put(frame, inner.x + 4, y, row, gold);
+    for (row, y) in crate::kit::hung(rows).iter().zip(y..) {
+        put(frame, inner.x + 2, y, row, Style::default().fg(th().gold));
     }
 }
 
