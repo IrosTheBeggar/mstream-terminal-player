@@ -4720,6 +4720,17 @@ mod tests {
             edited(&mut gui, "http://attic.lan:3000", "paul", "new");
             assert!(moves(&mut gui).is_empty(), "{id}, at another address");
         }
+        // A peer that is read over its own tunnel is shown its guest's ticket
+        // alone, whoever signs in at the parent now.
+        for username in ["paul", "ann"] {
+            let (mut gui, id) = reaching_a_peer_directly();
+            let token = || Some("guest-T1".to_string());
+            deliver(&mut gui, Event::Connected { server: BRIDGE.into(), id: id.clone(), username: None, token: token(), ping: Box::default() });
+            gui.pending.clear();
+            edited(&mut gui, ATTIC, username, "new");
+            assert!(gui.app.connected && asked_with(&gui).is_empty() && moves(&mut gui).is_empty(), "{username}");
+            assert_eq!((gui.app.session.server.as_str(), gui.app.session.token.clone()), (BRIDGE, token()), "{username}");
+        }
     }
 
     #[test]
@@ -6040,6 +6051,14 @@ mod tests {
         assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting), "the password is still on its way");
         deliver(&mut gui, failed(ATTIC, "login failed"));
         assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("login failed"));
+        // An attempt without an account carries no token: a refusal of one is
+        // the answer to an ask from before it.
+        let mut gui = asked();
+        send(&mut gui, "");
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: Some("old".into()) });
+        assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting && f.public), "the attempt is still on its way");
+        deliver(&mut gui, asks());
+        assert!(gui.servers.form.as_ref().is_some_and(|f| !f.submitting && !f.public), "and this is what became of it");
 
         for sent in [None, Some("wrong"), Some("")] {
             let mut gui = asked();
@@ -6284,6 +6303,86 @@ mod tests {
             assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no answer")));
             assert!(gui.servers.pending_dial.is_some(), "it can be sent again");
             assert_eq!((gui.app.connecting, gui.app.message.is_some()), (on_its_way, false));
+        }
+        // Its sign-in, once that is out, signs in with the account that the
+        // session at the same server asks with. That is no answer to it either.
+        for event in of_the_same.iter().map(again) {
+            let what = format!("signing in: {event:?}");
+            let (mut gui, id) = dialling();
+            config::save(&gui.config).unwrap();
+            deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+            let form = gui.servers.form.as_mut().expect("its sign-in");
+            (form.username, form.password) = ("ann".into(), "pw".into());
+            gui.act(Act::FormSubmit);
+            (gui.app.session.server_id, gui.app.session.token) = (id.clone(), Some("old".into()));
+            (gui.app.connected, gui.app.connecting) = (false, true);
+            deliver(&mut gui, event);
+            assert!(gui.servers.sending() && gui.servers.pending_dial.as_ref() == Some(&id), "{what}");
+            assert!(gui.servers.form.as_ref().is_some_and(|form| form.error.is_none() && form.signs_in()), "{what}");
+        }
+    }
+
+    /// The session can be on its way to the very server whose code is pasted.
+    /// What the code's own ask is told is no news of that: the window and the
+    /// App wait for it still, whatever the code's form was told, and told again.
+    #[test]
+    fn what_a_dial_is_told_ends_no_wait_of_the_sessions() {
+        let _en = english();
+        let asks = |id: &str| Event::NeedsLogin { server: BRIDGE.into(), id: id.into(), token: None };
+        for answer in [asks, |id: &str| failed(id, "no answer")] {
+            let (mut gui, id) = dialling();
+            deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            gui.app.session.server_id = id.clone();
+            (gui.app.connected, gui.app.connecting) = (false, true);
+            gui.servers.switching = Some(id.clone());
+            for time in ["once", "twice"] {
+                let what = format!("{time}: {:?}", answer(&id));
+                code_hears(&mut gui, answer(&id));
+                assert!(gui.app.connecting, "{what}");
+                assert_eq!(gui.servers.switching.as_ref(), Some(&id), "{what}");
+            }
+        }
+    }
+
+    /// A sign-in goes through its server's tunnel, a connected server's
+    /// through its parent's. Where that goes while the sign-in is out, nothing
+    /// else tells the form so: it would say that it is connecting for good.
+    #[test]
+    fn a_tunnel_that_goes_under_a_sign_in_sets_its_form_free() {
+        let _en = english();
+        let (_, barn) = crate::quickconnect::testing::code_for(1);
+        for peer in [None, Some(7)] {
+            let id = peer.map_or(barn.clone(), |row| config::peer_identity(&barn, row));
+            let mut gui = two_server_gui();
+            gui.config.servers.push(entry(&barn, Some("paul")));
+            gui.app.connected = false;
+            gui.app.session.server_id = id.clone();
+            gui.app.session.peer = peer.map(|row| (barn.clone(), row));
+            deliver(&mut gui, Event::TunnelUp { id: barn.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id, token: None });
+            gui.servers.form.as_mut().expect("its sign-in").password = "pw".into();
+            gui.act(Act::FormSubmit);
+            assert!(gui.servers.sending(), "{peer:?}");
+            deliver(&mut gui, Event::TunnelFailed { id: barn.clone(), rejected: false, why: "no route".into() });
+            let form = gui.servers.form.as_ref().expect("to be sent again");
+            assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no route")), "{peer:?}");
+        }
+    }
+
+    /// The form to sign in with has the name and the trust that are saved of
+    /// its server. Of one that is not saved the session has them, and of any
+    /// other nobody does.
+    #[test]
+    fn a_sign_in_form_opens_with_its_own_servers_name_and_trust() {
+        let barn = "http://barn.local:3000";
+        let mut gui = two_server_gui();
+        gui.config.servers[0].self_signed = true;
+        gui.app.session.server_id = barn.into();
+        (gui.app.session.username, gui.app.session.self_signed) = (Some("ann".into()), true);
+        for (account, username, trusted) in [(ATTIC, "paul", true), ("http://office.local:3000", "", false), (barn, "ann", true), ("http://loft.local", "", false)] {
+            let form = sign_in_form(&gui, account.into());
+            assert_eq!((form.username.as_str(), form.self_signed), (username, trusted), "{account}");
         }
     }
 

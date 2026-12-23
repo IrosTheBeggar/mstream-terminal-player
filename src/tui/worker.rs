@@ -6151,6 +6151,11 @@ mod tests {
     /// request gets `answer(path)` — how long to hold it, the status line
     /// and the body — on its own thread. Returns the base URL.
     fn test_server(answer: impl Fn(&str) -> (Duration, &'static str, &'static str) + Send + Sync + 'static) -> String {
+        request_server(move |request| answer(request.split_whitespace().nth(1).unwrap_or("/")))
+    }
+
+    /// [`test_server`], but answered by all of the request's head.
+    fn request_server(answer: impl Fn(&str) -> (Duration, &'static str, &'static str) + Send + Sync + 'static) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -6168,9 +6173,7 @@ mod tests {
                             Ok(n) => request.extend_from_slice(&buf[..n]),
                         }
                     }
-                    let text = String::from_utf8_lossy(&request).to_string();
-                    let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
-                    let (hold, status, body) = answer(&path);
+                    let (hold, status, body) = answer(&String::from_utf8_lossy(&request));
                     thread::sleep(hold);
                     let reply = format!(
                         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -6792,6 +6795,32 @@ mod tests {
         running.ask(seat_at("http://nobody.local:3000"));
         running.ask(ApiCmd::Browse("music".into()));
         assert!(matches!(running.answer(), Event::Error(_)));
+        running.end();
+    }
+
+    /// A code's sign-in called off, the same code pasted again and somebody
+    /// else signed in with it: both have been let in by the one server, and
+    /// their token is all that tells their connections apart.
+    #[test]
+    fn of_two_let_in_at_one_server_the_one_that_was_taken_is_read() {
+        let barn = request_server(|request| match request.split_whitespace().nth(1) {
+            Some("/api/v1/ping") => (Duration::ZERO, "200 OK", LANE_PING),
+            _ if request.contains("ann's") => (Duration::ZERO, "200 OK", r#"{"path":"/ann/","directories":[],"files":[]}"#),
+            _ => (Duration::ZERO, "200 OK", r#"{"path":"/ben/","directories":[],"files":[]}"#),
+        });
+        let with = |token: &str| match connect_to(&barn) {
+            ApiCmd::Connect { server, identity, .. } => {
+                ApiCmd::Connect { server, identity, token: Some(token.into()), self_signed: false, peer: None, local_token: None }
+            }
+            other => panic!("{other:?}"),
+        };
+        let running = Running::new();
+        for (dial, token) in [(1, "ann's"), (2, "ben's")] {
+            running.ask(ApiCmd::Dial { dial, ask: Box::new(with(token)) });
+            assert!(matches!(running.dialled(), (_, Event::Connected { token: Some(let_in), .. }) if let_in == token));
+        }
+        running.ask(ApiCmd::Seat { server: barn.clone(), identity: barn, token: Some("ben's".into()) });
+        assert_eq!(running.folder(), "ben");
         running.end();
     }
 

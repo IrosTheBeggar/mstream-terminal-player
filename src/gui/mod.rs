@@ -10344,6 +10344,36 @@ mod tests {
         }
     }
 
+    /// A pasted code's answer comes under the number of its dial, by which the
+    /// servers' layer knows it. All after that layer are handed the answer
+    /// alone: under its number it is none to the App, and the form would go
+    /// with no server opened.
+    #[test]
+    fn a_pasted_codes_server_opens_by_way_of_the_loop() {
+        let _en = crate::setup::tests::in_locale("en");
+        let _scratch = config::testing::Scratch::new("gui-code-in-the-loop");
+        const BRIDGE: &str = "http://127.0.0.1:41999";
+        let (code, id) = crate::quickconnect::testing::code_for(9);
+        let mut gui = every_room_gui();
+        gui.act(Act::SrvAdd);
+        gui.act(Act::FormMethod(1));
+        // The page looks for servers on this network: no test does.
+        gui.pending.clear();
+        gui.servers.form.as_mut().unwrap().code = code;
+        gui.act(Act::FormSubmit);
+        let up = Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() };
+        let (_, asked) = pass_with(&mut gui, vec![up]);
+        let dial = asked.iter().find_map(|ask| if let ApiCmd::Dial { dial, .. } = ask { Some(*dial) } else { None });
+        let dial = dial.unwrap_or_else(|| panic!("nobody was asked: {asked:?}"));
+        assert_ne!(gui.app.session.server_id, id);
+
+        let answer = Event::Connected { server: BRIDGE.into(), id: id.clone(), username: None, token: None, ping: Box::default() };
+        let (_, asked) = pass_with(&mut gui, vec![Event::Dialled { dial, answer: Box::new(answer) }]);
+        assert!(gui.app.connected && gui.servers.form.is_none());
+        assert_eq!((gui.app.session.server_id.as_str(), gui.app.session.server.as_str()), (id.as_str(), BRIDGE));
+        assert!(matches!(asked.first(), Some(ApiCmd::Seat { identity, .. }) if *identity == id), "{asked:?}");
+    }
+
     /// On the Library a filter kept on the list and the queue panel, while it
     /// has the keys, have Esc before every pick. The DJ's first song went
     /// from under both, and left them as they were.

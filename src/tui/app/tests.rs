@@ -2940,6 +2940,18 @@ fn a_server_picked_is_waited_for_until_it_answers_itself() {
     }
 }
 
+/// A server can be asked twice, picked again before it has answered. Once it
+/// is up, the failure of the other ask is no news of it.
+#[test]
+fn a_failure_after_the_session_is_up_is_not_told() {
+    let mut app = federated_app();
+    app.adopt_server(office_session(), None);
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    app.message = None;
+    assert!(app.apply_event(did_not_answer(OFFICE)).is_empty());
+    assert!(app.connected && app.message.is_none(), "{:?}", app.message);
+}
+
 /// The sign-in that the window's form had sent was no wait to the App, for
 /// the server's asking for it had ended that of the Connect. A server left
 /// before it answered was seated over the one being signed in to, and so was
