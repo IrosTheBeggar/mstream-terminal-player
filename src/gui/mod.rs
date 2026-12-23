@@ -10043,6 +10043,32 @@ mod tests {
         );
     }
 
+    /// "Use playing song" took whatever played, another server's song too, and
+    /// Build sent its path to the server browsed, which has another song there
+    /// or none. That song is no end here (sonic-path clause 1), and the line at
+    /// the bottom says where to pick one. The server's own is taken.
+    #[test]
+    fn use_playing_song_takes_no_song_of_another_server() {
+        use crate::tui::app::{Origin, Queued, SonicSide};
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = sonic_gui();
+        (gui.app.session.server, gui.app.session.server_id) = (OFFICE.into(), OFFICE.into());
+        let song = track("lib/n.mp3", "Now", 190.0);
+        gui.app.now_playing = Some(song.clone());
+        for (server, peer, taken) in [(ATTIC, None, false), (OFFICE, Some(3), false), (OFFICE, None, true)] {
+            let origin = Origin { server: server.into(), peer };
+            gui.app.queue.replace(vec![Queued { origin, dj: None, track: song.clone() }]);
+            gui.app.queue.current = Some(0);
+            gui.act(Act::SonMenu(SonicSide::Start));
+            gui.act(Act::SonUse(SonicSide::Start));
+            let what = format!("a song of {server}, {peer:?}");
+            assert_eq!(gui.app.sonic.start.is_some(), taken, "{what}");
+            let refused = (!taken).then(|| (format!("Pick a track on {OFFICE}"), true));
+            assert_eq!(gui.note.take(), refused, "{what}");
+            assert!(gui.sonic.menu.is_none(), "{what}: the menu closes either way");
+        }
+    }
+
     #[test]
     fn the_menu_opens_from_a_chip_and_the_keyboard_walks_it() {
         let _en = crate::setup::tests::in_locale("en");

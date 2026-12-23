@@ -309,6 +309,11 @@ Gaps in the shared App that this contract adds (verify at implementation):
   the queue open, and shows whole there. The owner's ruling 10 of
   2026-12-01 (the three verbs on two rows) ends that when this room has its
   egui face.
+- **2026-12-22 — Clause 1's refusal in the room itself.** The entry of
+  2026-09-26 has it in a row that the terminal player's tab had and that no
+  button of the room presses. "Use playing song" on a card took another
+  server's song, and Build sent its path to the server browsed. It says
+  "Pick a track on {server}" there now and takes nothing.
 - **2026-12-22 — Esc is the pick's on every screen, under what stands on
   top** (clause 12), for all five picks. On Now Playing, Stats and Admin
   the banner said "Esc cancels", and Esc went back to the Library, or to
