@@ -376,7 +376,7 @@ fn peers(ui: &mut Ui, room: &Room, pal: &Pal, got: &mut Gathered) {
         let (line, _) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
         let (words, color) = match decode_ticket(typed_words) {
             Some(p) => (preview_words(&p), pal.ok),
-            None => (t!("fed.ticket_invalid").to_string(), pal.gold),
+            None => (kit::warned(&t!("fed.ticket_invalid")), pal.gold),
         };
         text(ui, line.left_center(), &words, body(13.0), color, w, Align2::LEFT_CENTER);
     }
@@ -633,7 +633,7 @@ fn form(ui: &Ui, f: &Form, over: Rect, pal: &Pal, got: &mut Gathered) {
         }
 
         ui.add_space(SECTION);
-        studio::line(ui, 18.0, f.error.as_deref().unwrap_or(""), body(13.0), pal.gold);
+        studio::line(ui, 18.0, &kit::warned(f.error.as_deref().unwrap_or("")), body(13.0), pal.gold);
         ui.add_space(8.0);
         let submit = match f.kind {
             FormKind::Mint => t!("fed.mint_submit"),
@@ -676,7 +676,7 @@ fn minted(ui: &Ui, name: &str, ticket: Option<&str>, libraries: &[String], over:
                 ui.painter().rect_stroke(rect, studio::square(), egui::Stroke::new(1.0, pal.edge_strong), egui::StrokeKind::Inside);
             }
             None => {
-                Para::new(&t!("fed.minted_no_ticket"), body(14.0), pal.gold).show(ui);
+                Para::warned(&t!("fed.minted_no_ticket"), body(14.0), pal.gold).show(ui);
             }
         }
         ui.add_space(SECTION);
@@ -794,12 +794,14 @@ mod tests {
     }
 
     /// What a run told the host, and every text it drew with where, and in
-    /// what colour it began.
+    /// what colour it began; and what it said in the gold, a warning's mark
+    /// before its words.
     struct Seen {
         caret: Option<Pos2>,
         outcome: Option<Outcome>,
         texts: Vec<(String, Rect)>,
         inks: Vec<Color32>,
+        gold: Vec<String>,
     }
 
     impl Seen {
@@ -807,6 +809,11 @@ mod tests {
         fn ink(&self, words: &str) -> Color32 {
             let found = self.texts.iter().position(|(drawn, _)| drawn.contains(words)).map(|i| self.inks[i]);
             found.unwrap_or_else(|| panic!("{words:?} drawn: {:?}", self.drawn()))
+        }
+
+        /// The warnings: what was said in the gold behind a mark.
+        fn warnings(&self) -> Vec<&str> {
+            self.gold.iter().map(String::as_str).filter(|said| said.starts_with('!')).collect()
         }
 
         fn has(&self, words: &str) -> bool {
@@ -857,7 +864,8 @@ mod tests {
                 _ => None,
             })
             .unzip();
-        Seen { caret, outcome, texts, inks }
+        let gold = studio::said::gold(&out);
+        Seen { caret, outcome, texts, inks, gold }
     }
 
     /// Two quiet runs, the second's: egui sizes some things on the first.
@@ -1118,7 +1126,9 @@ mod tests {
         let caret = seen.caret.expect("the paste box has the keyboard");
         let field = rect_of(&ctx, Id::new("fed-ticket"));
         assert!(field.expand(1.0).contains(caret), "the caret's foot in the box: {caret:?} {field:?}");
-        seen.shows(&["mstrfed1:abc", "that doesn't look like a federation ticket"]);
+        // What was typed is no ticket, and the line under the box warns of it.
+        seen.shows(&["mstrfed1:abc"]);
+        assert_eq!(seen.warnings(), ["! that doesn't look like a federation ticket"]);
         let _ = pass(&ctx, &mut room, SMALL, Vec::new(), "かな");
         let composing = pass(&ctx, &mut room, SMALL, Vec::new(), "かな").caret.expect("still");
         assert!(composing.x > caret.x + 8.0, "the caret stands after the composition: {caret:?} {composing:?}");
@@ -1159,7 +1169,7 @@ mod tests {
         let _ = click_on(&ctx, &mut room, LARGE, Id::new("fed-form-buttons").with(0));
         assert_eq!(form_of(&room).error.as_deref(), Some("name it and tick at least one library"));
         assert!(room.queued.is_none());
-        settle(&ctx, &mut room, LARGE).shows(&["name it and tick at least one library"]);
+        assert_eq!(settle(&ctx, &mut room, LARGE).warnings(), ["! name it and tick at least one library"]);
         let _ = click_on(&ctx, &mut room, LARGE, Id::new("fed-form-field").with(0));
         type_text(&mut room, "Bob's NAS");
         let _ = settle(&ctx, &mut room, LARGE);
@@ -1254,7 +1264,9 @@ mod tests {
         let close = |modal: &str| Id::new(modal).with("close");
 
         room.act(Act::Mint);
-        settle(&ctx, &mut room, SMALL).shows(&[
+        let seen = settle(&ctx, &mut room, SMALL);
+        assert!(seen.warnings().is_empty(), "no error yet, and no mark for one: {:?}", seen.gold);
+        seen.shows(&[
             "New federation ticket",
             "WHO IS THIS FOR?",
             "LIBRARIES THIS TICKET CAN READ",
@@ -1312,7 +1324,7 @@ mod tests {
         assert!(matches!(room.modal, Modal::None));
         room.modal = Modal::Minted { name: "x".into(), ticket: None, libraries: vec!["music".into()] };
         let seen = settle(&ctx, &mut room, SMALL);
-        seen.shows(&["the key was minted, but no ticket"]);
+        assert_eq!(seen.warnings(), [kit::warned(&t!("fed.minted_no_ticket"))]);
         assert!(!seen.has("COPY"), "nothing to copy");
         let _ = click_on(&ctx, &mut room, SMALL, Id::new("fed-minted-buttons").with(0));
         assert!(matches!(room.modal, Modal::None), "Done alone");
@@ -1359,6 +1371,7 @@ mod tests {
             assert!(!seen.has("◂"), "{kind}: the arrow is the button's");
             let gold = Pal::now().gold;
             assert_eq!((seen.ink(title), seen.ink(line)), (gold, gold), "{kind}: the gate's title and lines are gold, as the cells'");
+            assert!(seen.warnings().is_empty(), "{kind}: gold from the frame in, no line of it needs the mark: {:?}", seen.gold);
             let _ = click_on(&ctx, &mut room, SMALL, id.with("foot").with(0));
             assert!(matches!(room.modal, Modal::None) && room.queued.is_none(), "{kind}: the lit button keeps");
             room.modal = gate.clone();

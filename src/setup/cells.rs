@@ -1236,7 +1236,7 @@ fn draw_path_entry(frame: &mut Frame, wizard: &mut Wizard, area: Rect, draft: &P
     // would be — kit error style, the server's words.
     if let Some(err) = &draft.error {
         frame.render_widget(
-            Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))),
             Rect { x: inner.x, y: inner.y + 4, width: inner.width, height: 1 },
         );
     }
@@ -1633,5 +1633,18 @@ mod tests {
         wizard.modal = Modal::Browser(browse.clone());
         terminal.draw(|frame| render(frame, &mut wizard)).unwrap();
         assert_eq!(wizard.modal, Modal::Browser(browse));
+    }
+
+    /// A folder that could not be listed is said where its suggestions would
+    /// be, in the gold behind a warning's mark.
+    #[test]
+    fn a_typed_folders_failure_leads_with_its_mark() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        rust_i18n::set_locale("en");
+        let mut wizard = Wizard::new(Client::new("http://127.0.0.1:9").expect("client"));
+        let error = Some("could not list /srv/: EACCES".to_string());
+        wizard.modal = Modal::PathEntry(PathDraft { text: "/srv/".into(), listed_for: "/srv/".into(), error, ..PathDraft::default() });
+        let said = crate::admin::hosting::gold(&draw_100x30(&mut wizard));
+        assert!(said.contains(&"! could not list /srv/: EACCES".to_string()), "{said:?}");
     }
 }

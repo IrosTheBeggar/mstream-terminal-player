@@ -590,7 +590,7 @@ END of the line — anywhere else it is the editor's cursor key. An EMPTY
 input suggests nothing (bare Tab must not fill in home entries). The input tail-scrolls: a value wider
 than the field renders as `…<tail>` so the typed end and caret stay
 visible. A listing failure for the CURRENT dir-part
-renders in the modal in error gold ("could not list <dir>: <the
+renders in the modal in error gold ("! could not list <dir>: <the
 server's words>") — silent emptiness reads as "no autocomplete";
 failures for dirs already typed past stay quiet.
 **A folder on a server** (the Discover room's Where copies land,

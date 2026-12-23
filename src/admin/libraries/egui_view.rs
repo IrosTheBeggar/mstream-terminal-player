@@ -168,7 +168,7 @@ fn path_entry(ui: &Ui, over: Rect, draft: &PathDraft, composition: &str, pal: &P
         let mut picked = None;
         if let Some(err) = &draft.error {
             ui.add_space(12.0);
-            line(ui, FOLDER_ROW_H, err, body(13.0), pal.gold);
+            line(ui, FOLDER_ROW_H, &crate::kit::warned(err), body(13.0), pal.gold);
         } else if draft.suggestion_count() > 0 {
             ui.add_space(12.0);
             let rows = draft.suggestion_count().min(SUGGEST_ROWS);
@@ -232,7 +232,7 @@ fn name(ui: &Ui, over: Rect, draft: &NameDraft, composition: &str, pal: &Pal, ac
         ui.add_space(12.0);
         // The refusal's line is kept empty until there is one, so the
         // window does not grow under the hand that pressed Add.
-        line(ui, 18.0, draft.error.as_deref().unwrap_or(""), body(13.0), pal.gold);
+        line(ui, 18.0, &crate::kit::warned(draft.error.as_deref().unwrap_or("")), body(13.0), pal.gold);
         ui.add_space(12.0);
         let add = t!("admin.name_add");
         let add = foot(ui, id.with("foot"), &[], &[(add.as_ref(), true)], None, pal).is_some();
@@ -543,6 +543,7 @@ mod tests {
         room.open_name("/Volumes/NAS/Field Recordings 2024".into());
         let (out, shown) = settle(&ctx, &mut room);
         let words = drawn(&out);
+        assert!(!has(&words, "! "), "no error yet, and no mark for one: {words:?}");
         for w in ["Name this library", "FOLDER", "NAME", "/Volumes/NAS/Field Recordings 2024", "field-recordings-2024", "a-z, 0-9 and dashes", "ADD FOLDER"] {
             assert!(has(&words, w), "{w} drawn: {words:?}");
         }
@@ -570,7 +571,7 @@ mod tests {
             result: Err(crate::api::ApiError::Server { status: 500, message: "EACCES".into() }),
         });
         let (out, _) = settle(&ctx, &mut room);
-        assert!(drawn(&out).iter().any(|w| w.starts_with("could not add") && w.contains("EACCES")), "{:?}", drawn(&out));
+        assert!(drawn(&out).iter().any(|w| w.starts_with("! could not add") && w.contains("EACCES")), "{:?}", drawn(&out));
 
         // The close takes the keyboard from the field on the pass it acts
         // in: no caret is left noted for the window that is gone.
@@ -611,7 +612,7 @@ mod tests {
         // The current directory refused: its reason, in gold, where the list was.
         room.apply(Done::Completed { dir: "/srv/music/".into(), listing: Err("EACCES".into()) });
         let (out, _) = settle(&ctx, &mut room);
-        assert_eq!(color_of(&out, "could not list /srv/music/: EACCES"), Some(Pal::now().gold), "{:?}", drawn(&out));
+        assert_eq!(color_of(&out, "! could not list /srv/music/: EACCES"), Some(Pal::now().gold), "{:?}", drawn(&out));
 
         click(&ctx, &mut room, Id::new("libraries-path").with("close"));
         assert!(matches!(room.modal, Modal::None));

@@ -11,7 +11,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::super::{Screen, draw_foot, draw_header_as, frame_ground, host_of};
 use super::*;
@@ -914,17 +914,21 @@ fn draw_forget(frame: &mut Frame, page: &mut Page, area: Rect, row: usize) {
         }
         w
     });
-    let inner = kit::modal_frame(frame, area, 70, 10, th().gold);
     let gold = Style::default().fg(th().gold);
-    let lines = vec![
+    // Wrapped here, to the frame's own column, so the frame is as tall as
+    // what it says: at its ten rows a long title took the fact's.
+    let w = kit::modal_rect(area, 70, 10, 10).width.saturating_sub(4) as usize;
+    let mut lines = vec![
         Line::from(Span::styled(t!("sta.forget_title").to_string(), gold.add_modifier(Modifier::BOLD))),
         Line::from(""),
-        Line::from(Span::raw(words.unwrap_or_default())),
-        Line::from(""),
-        Line::from(Span::styled(t!("sta.forget_fact").to_string(), gold)),
     ];
+    lines.extend(kit::wrap_whole(&words.unwrap_or_default(), w).into_iter().map(Line::from));
+    lines.push(Line::from(""));
+    lines.extend(kit::warned_rows(&t!("sta.forget_fact"), w).into_iter().map(|row| Line::from(Span::styled(row, gold))));
+    // Its rows, the blank one and the buttons', and the frame's two.
+    let inner = kit::modal_frame(frame, area, 70, (lines.len() as u16 + 4).max(10), th().gold);
     frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        Paragraph::new(lines),
         Rect { x: inner.x + 1, y: inner.y, width: inner.width.saturating_sub(2), height: inner.height.saturating_sub(2) },
     );
     let y = inner.bottom().saturating_sub(1);
@@ -1754,6 +1758,27 @@ mod tests {
         assert!(p.queued.is_none(), "the log has no more pages");
     }
 
+    /// The forget gate is as tall as its words. At ten rows a title of four
+    /// took all that its one fact had, and in German one of two the end of it.
+    #[test]
+    fn the_forget_gate_says_its_fact_whole_below_a_long_title_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        // The words alone: a wrap ends a row at a blank, and a wide letter
+        // has one behind it.
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        for long in ["Says, in the version that was played at the festival", "長い曲名がつづく"] {
+            let mut p = ready();
+            p.history[1].track = Some(track("Nils Frahm", &format!("{long}, ").repeat(12), "Spaces", 2013));
+            p.modal = Modal::Forget(1);
+            let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+            terminal.draw(|frame| render(frame, &mut p)).unwrap();
+            let gold = hosting::gold(terminal.backend().buffer());
+            let said: String = gold.iter().filter(|run| !run.contains(['│', '─'])).map(|run| bare(run)).collect();
+            assert!(said.contains(&bare(&kit::warned(&t!("sta.forget_fact")))), "{code}: {said}");
+        }
+    }
+
     #[test]
     fn the_forget_gate_keeps_on_enter_and_forgets_on_y_then_reloads() {
         let _en = english();
@@ -1770,6 +1795,7 @@ mod tests {
         assert!(frame.contains("Nils Frahm - Says · today") && frame.contains("skipped at 0:08 of 8:15"), "{frame}");
         assert!(frame.contains("It leaves the log and the counts. Nothing else changes."), "{frame}");
         assert!(frame.contains("◂ Keep") && frame.contains("  Forget  ") && frame.contains("y forget · Esc keep"), "{frame}");
+        assert!(frame.contains(&format!("! {}", t!("sta.forget_fact"))) && !frame.contains(&format!("! {}", t!("sta.forget_title"))), "{frame}");
         press(&mut p, KeyCode::Enter);
         assert_eq!(p.modal, Modal::None, "Enter is the safe choice");
         assert!(p.queued.is_none());

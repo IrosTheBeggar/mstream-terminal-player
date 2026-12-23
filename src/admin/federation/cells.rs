@@ -649,7 +649,7 @@ fn draw_peers(frame: &mut Frame, room: &mut Room, body: Rect) {
     if !typed.is_empty() {
         let (text, style) = match decode_ticket(typed) {
             Some(p) => (preview_words(&p), Style::default().fg(th().ok)),
-            None => (t!("fed.ticket_invalid").to_string(), Style::default().fg(th().gold)),
+            None => (kit::warned(&t!("fed.ticket_invalid")), Style::default().fg(th().gold)),
         };
         frame.render_widget(Paragraph::new(Span::styled(text, style)), line(body.y + 4));
     }
@@ -895,7 +895,7 @@ fn draw_form(frame: &mut Frame, room: &mut Room, area: Rect, f: &Form) {
     }
     if let Some(err) = &f.error {
         frame.render_widget(
-            Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))),
             line(inner.bottom().saturating_sub(2)),
         );
     }
@@ -932,10 +932,10 @@ fn draw_minted(frame: &mut Frame, room: &mut Room, area: Rect, name: &str, ticke
             );
         }
         None => {
-            frame.render_widget(
-                Paragraph::new(Span::styled(t!("fed.minted_no_ticket").to_string(), Style::default().fg(th().gold))).wrap(Wrap { trim: false }),
-                Rect { x: inner.x + 1, y: inner.y + 4, width: inner.width.saturating_sub(2), height: 3 },
-            );
+            let room_w = inner.width.saturating_sub(2);
+            let rows = kit::warned_rows(&t!("fed.minted_no_ticket"), room_w as usize);
+            let lines: Vec<Line> = rows.into_iter().map(|row| Line::from(Span::styled(row, Style::default().fg(th().gold)))).collect();
+            frame.render_widget(Paragraph::new(lines), Rect { x: inner.x + 1, y: inner.y + 4, width: room_w, height: 3 });
         }
     }
     frame.render_widget(
@@ -1454,7 +1454,8 @@ mod tests {
         (buf.area.top()..buf.area.bottom()).map(|y| hosting::row(buf, y)).collect::<Vec<_>>().join("\n")
     }
 
-    /// The room's warnings, each in the gold behind one mark.
+    /// The room's warnings, each in the gold behind one mark, a second row
+    /// in under the words; the gates, gold from the frame in, have none.
     #[test]
     fn every_warning_of_the_room_leads_with_its_mark() {
         let _en = english();
@@ -1464,6 +1465,27 @@ mod tests {
         room.requests = (0..INBOX_FULL as i64).map(|id| request(id, "friend-node", "c4a8f0e19d", "in", "received", 3600)).collect();
         let seen = gold(&mut room);
         assert!(seen.contains(&format!("! {}", t!("fed.inbox_full"))), "{seen:?}");
+        // A paste that is no ticket.
+        let mut room = on();
+        room.act(Act::Tab(Tab::Peers));
+        room.ticket = Input::new("nonsense".into());
+        let seen = gold(&mut room);
+        assert!(seen.contains(&"! that doesn't look like a federation ticket".to_string()), "{seen:?}");
+        // What a form refuses with.
+        room.act(Act::Mint);
+        let Modal::Form(form) = &mut room.modal else { panic!("the mint form") };
+        form.error = Some("name it and tick at least one library".into());
+        let seen = gold(&mut room);
+        assert!(seen.contains(&"! name it and tick at least one library".to_string()), "{seen:?}");
+        // Minted, with no ticket to hand over: more than a row.
+        room.act(Act::Tab(Tab::Tickets));
+        room.modal = Modal::Minted { name: "x".into(), ticket: None, libraries: vec!["music".into()] };
+        let seen = gold(&mut room);
+        assert!(seen.iter().any(|row| row.starts_with("! the key was minted, but no ticket")), "{seen:?}");
+        assert!(seen.iter().any(|row| row.starts_with("  ") && row.ends_with("its ticket")), "{seen:?}");
+        room.modal = Modal::TurnOff;
+        let seen = gold(&mut room);
+        assert!(!seen.iter().any(|row| row.starts_with('!')), "{seen:?}");
     }
 
     #[test]

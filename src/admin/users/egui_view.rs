@@ -211,13 +211,12 @@ fn public(ui: &mut Ui, pal: &Pal) {
     // to the last sentence) tight enough that all of it fits the GUI's
     // default window, as it does in cells.
     let floor = ui.clip_rect().max.y;
-    let said = |ui: &mut Ui, key: &str, color| Para::new(&t!(key), body(14.0), color).floor(floor).show(ui);
-    ui.add_space(2.0);
-    said(ui, "usr.public_1", pal.gold);
-    ui.add_space(2.0);
-    said(ui, "usr.public_2", pal.gold);
+    for key in ["usr.public_1", "usr.public_2"] {
+        ui.add_space(2.0);
+        Para::warned(&t!(key), body(14.0), pal.gold).floor(floor).show(ui);
+    }
     ui.add_space(10.0);
-    said(ui, "usr.public_3_hosted", pal.dim);
+    Para::new(&t!("usr.public_3_hosted"), body(14.0), pal.dim).floor(floor).show(ui);
 }
 
 /// The room's foot: what it is busy with, its note, or — with a row under
@@ -348,7 +347,7 @@ fn add_form(ui: &Ui, f: &AddForm, composition: &str, over: Rect, pal: &Pal, acts
         ui.add_space(FORM_GAP);
         line(ui, 18.0, &t!("usr.form_permanent"), body(13.0), pal.dim);
         ui.add_space(4.0);
-        line(ui, 18.0, f.error.as_deref().unwrap_or(""), body(13.0), pal.gold);
+        line(ui, 18.0, &crate::kit::warned(f.error.as_deref().unwrap_or("")), body(13.0), pal.gold);
         ui.add_space(FORM_GAP);
         let add = t!("usr.form_add");
         if foot(ui, Id::new("users-add-submit"), &[], &[(add.as_ref(), true)], None, pal).is_some() {
@@ -448,9 +447,9 @@ fn password(ui: &Ui, d: &PwDraft, composition: &str, over: Rect, pal: &Pal, acts
 fn remove_gate(ui: &Ui, room: &Room, name: &str, over: Rect, pal: &Pal, acts: &mut Vec<Act>) {
     let user = printable(name, NAME_MAX);
     let title = t!("usr.remove_title", user = user.clone());
-    let mut sentences = vec![Para::new(&t!("usr.remove_1"), body(14.0), pal.gold), Para::new(&t!("usr.remove_2"), body(14.0), pal.ok)];
+    let mut sentences = vec![Para::warned(&t!("usr.remove_1"), body(14.0), pal.gold), Para::new(&t!("usr.remove_2"), body(14.0), pal.ok)];
     if room.last_admin(name) {
-        sentences.push(Para::new(&t!("usr.remove_last_admin", user = user), strong(14.0), pal.gold));
+        sentences.push(Para::warned(&t!("usr.remove_last_admin", user = user), strong(14.0), pal.gold));
     }
     let (keep, go) = (t!("usr.remove_keep"), t!("usr.remove_confirm"));
     match gate(ui, Id::new("users-remove-gate"), over, &title, sentences, [&keep, &go], pal).inner {
@@ -467,6 +466,7 @@ mod tests {
 
     use super::super::tests::{english, libs, loaded, press, room, type_text};
     use super::*;
+    use crate::gui::window::studio::said::gold;
 
     /// The canvas's side margin round the room.
     const PAD_X: f32 = 24.0;
@@ -587,7 +587,10 @@ mod tests {
         let mut r = room();
         r.queued = None;
         r.apply(Done::Loaded(Ok((BTreeMap::new(), libs()))));
-        let words = drawn(&settle(&ctx, &mut r, LARGE).out);
+        let out = settle(&ctx, &mut r, LARGE).out;
+        let warnings: Vec<String> = gold(&out).into_iter().filter(|s| s.starts_with('!')).collect();
+        assert_eq!(warnings, ["usr.public_1", "usr.public_2"].map(|key| crate::kit::warned(&t!(key))), "each its own mark, and the state none");
+        let words = drawn(&out);
         let has = |s: &str| words.iter().any(|w| w == s);
         assert!(has(&format!("public{}", t!("usr.state_public_detail"))), "{words:?}");
         assert!(!has(&t!("usr.polls")), "public mode names no cadence: {words:?}");
@@ -647,6 +650,7 @@ mod tests {
             assert!(words.iter().any(|w| w == s), "{s}: {words:?}");
         }
         assert!(words.iter().any(|w| *w == t!("usr.form_permanent")), "{words:?}");
+        assert!(!words.iter().any(|w| w.starts_with('!')), "no error yet, and no mark for one: {words:?}");
 
         // The room beneath is inert.
         let _ = click(&ctx, &mut r, LARGE, pos2(PAD_X + 20.0, guest.y));
@@ -668,7 +672,7 @@ mod tests {
         let Modal::Add(f) = &r.modal else { panic!("the form stays") };
         assert_eq!(f.error.as_deref(), Some("a username is needed"), "the button is the form's Enter");
         let words = drawn(&pass(&ctx, &mut r, LARGE).out);
-        assert!(words.iter().any(|w| w == "a username is needed"), "the error drawn: {words:?}");
+        assert!(words.iter().any(|w| w == "! a username is needed"), "the error drawn, behind its mark: {words:?}");
         let _ = click_on(&ctx, &mut r, LARGE, Id::new("users-add-form").with("close"));
         assert!(matches!(r.modal, Modal::None), "the close is the form's cancel");
     }
@@ -760,7 +764,11 @@ mod tests {
         let ctx = context();
         let mut r = loaded();
         r.act(Act::Remove("anna".into()));
-        let words = drawn(&settle(&ctx, &mut r, LARGE).out);
+        let out = settle(&ctx, &mut r, LARGE).out;
+        let warnings: Vec<String> = gold(&out).into_iter().filter(|s| s.starts_with('!')).collect();
+        let want = [t!("usr.remove_1"), t!("usr.remove_last_admin", user = "anna")].map(|words| crate::kit::warned(&words));
+        assert_eq!(warnings, want, "each its own mark; the title and what stays have none");
+        let words = drawn(&out);
         for s in ["Remove anna?", "KEEP", "REMOVE"] {
             assert!(words.iter().any(|w| w == s), "{s}: {words:?}");
         }

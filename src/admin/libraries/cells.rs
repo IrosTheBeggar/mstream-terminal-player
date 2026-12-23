@@ -482,7 +482,7 @@ fn draw_path_entry(frame: &mut Frame, room: &mut Room, area: Rect, draft: &PathD
     );
     if let Some(err) = &draft.error {
         frame.render_widget(
-            Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))),
             Rect { x: inner.x, y: inner.y + 4, width: inner.width, height: 1 },
         );
     }
@@ -555,7 +555,7 @@ fn draw_name(frame: &mut Frame, room: &mut Room, area: Rect, draft: &NameDraft) 
         line(inner.y + 10),
     );
     if let Some(err) = &draft.error {
-        frame.render_widget(Paragraph::new(Span::styled(err.clone(), gold)), line(inner.y + 12));
+        frame.render_widget(Paragraph::new(Span::styled(kit::warned(err), gold)), line(inner.y + 12));
     }
 
     let label = t!("admin.name_add").to_string();
@@ -777,7 +777,7 @@ mod tests {
         buf[(rect.x, rect.y)].symbol() == "╭" && buf[(rect.right() - 1, rect.bottom() - 1)].symbol() == "╯"
     }
 
-    use super::super::super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, outside, row as buf_row};
+    use super::super::super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, gold, outside, row as buf_row};
 
     #[test]
     fn hosted_the_room_draws_inside_its_area_with_no_header_and_its_note_last() {
@@ -837,6 +837,55 @@ mod tests {
             let buf = draw_hosted(&mut room, (100, 30), WINDOW);
             assert!(outside(&buf, WINDOW, true).is_empty(), "{:?} spilled:\n{}", room.modal, shown(&buf));
         }
+    }
+
+    /// The room's warnings, each in the gold behind one mark.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let mut room = seeded();
+        let mut said = |modal: Modal| {
+            room.modal = modal;
+            gold(&draw_hosted(&mut room, (176, 46), DOCKED))
+        };
+        let seen = said(Modal::PathEntry(PathDraft { error: Some("could not list /srv/: EACCES".into()), ..Default::default() }));
+        assert!(seen.contains(&"! could not list /srv/: EACCES".to_string()), "{seen:?}");
+        let error = Some("could not add music: EACCES".into());
+        let seen = said(Modal::Name(NameDraft { directory: "/srv/music".into(), name: Input::new("music".into()), error }));
+        assert!(seen.contains(&"! could not add music: EACCES".to_string()), "{seen:?}");
+    }
+
+    /// The remove gate is as tall as its words, and breaks a name longer
+    /// than its rows. At eleven rows a long name pushed the last words out:
+    /// the end of who loses the library, and that its tracks leave the
+    /// database.
+    #[test]
+    fn the_remove_gate_shows_its_last_word_for_a_long_name_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let mut room = seeded();
+        let name = "field-recordings-from-the-northern-rivers-and-lakes-1994-to-2024-first-pressing";
+        room.libs[1].name = name.into();
+        room.modal = Modal::Remove(1);
+        let buf = draw_hosted(&mut room, (100, 24), FLOOR);
+        // The words alone, between the frame's sides: a wrap ends a row at a
+        // blank, and a wide letter has one behind it.
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        let sides = kit::modal_rect(FLOOR, 68, 11, 11);
+        let row = |y: u16| bare(&(sides.x + 1..sides.right() - 1).map(|x| buf[(x, y)].symbol()).collect::<String>());
+        // Every word in its order over the buttons, and they alone in their row.
+        let words = format!(
+            "{}{}{}{}",
+            t!("admin.remove_title", name = name),
+            t!("admin.remove_files_stay"),
+            kit::warned(&t!("admin.remove_users", name = name)),
+            kit::warned(&t!("admin.remove_tracks")),
+        );
+        let foot = room.cells.ui.clicks.iter().find(|(_, act)| *act == Act::RemoveCancel).expect("the safe answer").0.y;
+        let over: String = (FLOOR.y..foot).map(row).collect();
+        assert!(over.ends_with(&bare(&words)), "{code}: {words}\n{}", shown(&buf));
+        let answers = format!("{}{}", t!("admin.remove_keep"), t!("admin.remove_confirm"));
+        assert_eq!(row(foot), bare(&answers), "{code}:\n{}", shown(&buf));
     }
 
     #[test]

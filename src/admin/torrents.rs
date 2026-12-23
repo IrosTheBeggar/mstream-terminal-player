@@ -2132,6 +2132,39 @@ mod tests {
         room
     }
 
+    /// The room with each of its warnings up in turn, and that warning as it
+    /// is drawn: the connect form's three, the list's, the two entry windows'
+    /// and the Client tab's.
+    pub(super) fn warned_rooms() -> Vec<(Room, String)> {
+        let drafted = |change: fn(&mut Connect)| {
+            let mut room = new_room();
+            room.queued = None;
+            room.apply(loaded(params("transmission", false), users(1), false));
+            change(room.connect.as_mut().expect("the connect form"));
+            room
+        };
+        let open = |modal: Modal| {
+            let mut room = connected();
+            room.modal = modal;
+            room
+        };
+        let mut unlisted = connected();
+        unlisted.list_error = Some("connect ECONNREFUSED".into());
+        let mut silent = connected();
+        silent.act(Act::Tab(Tab::Client));
+        silent.status = Some(TorrentStatus { connected: false, reason: Some("connect ECONNREFUSED".into()), ..Default::default() });
+        let vpath = || "vinyl".to_string();
+        vec![
+            (drafted(|c| c.error = Some("a host is needed".into())), "! a host is needed".into()),
+            (drafted(|c| c.probe = Some(Err("timed out".into()))), "! connection failed: timed out".into()),
+            (drafted(|c| c.kind = Kind::Qbittorrent), format!("! {}", t!("tor.csrf_note"))),
+            (unlisted, "! couldn't fetch torrents: connect ECONNREFUSED".into()),
+            (open(Modal::Mapping { vpath: vpath(), path: Input::default(), error: Some("no such path".into()) }), "! no such path".into()),
+            (open(Modal::Template { vpath: vpath(), template: Input::default(), error: Some("unknown variable".into()) }), "! unknown variable".into()),
+            (silent, "! not reachable: connect ECONNREFUSED".into()),
+        ]
+    }
+
     pub(super) fn press(room: &mut Room, code: KeyCode) -> Option<Outcome> {
         handle_key(room, KeyEvent::new(code, KeyModifiers::NONE))
     }

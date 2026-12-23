@@ -1126,7 +1126,7 @@ fn compose(ui: &Ui, over: Rect, c: &Compose, pal: &Pal, composition: &str, pass:
         }
         if let Some(error) = &c.error {
             ui.add_space(8.0);
-            para(ui, w, &[(error.clone(), body(13.5), pal.gold)]);
+            Para::warned(error, body(13.5), pal.gold).show_in(ui, w);
         }
         ui.add_space(18.0);
         let send = t!("p2p.compose_send");
@@ -1291,6 +1291,7 @@ mod tests {
     use super::*;
     use crate::api::types::DiscoveryRecovery;
     use crate::gui::window::studio::begin;
+    use crate::gui::window::studio::said::gold;
     use crate::kit::clipboard::{Copied, catch};
 
     /// The room's region at the window's opening size (100×30 cells of 8×16
@@ -1381,6 +1382,27 @@ mod tests {
 
     fn has(words: &[String], s: &str) -> bool {
         words.iter().any(|w| w.contains(s))
+    }
+
+    /// What the room's forms refuse with, each in the gold behind one mark;
+    /// the gates, gold from the frame in, have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let ctx = context();
+        let mut room = on();
+        let mut warnings = |modal: Modal| {
+            room.modal = modal;
+            gold(&settle(&ctx, &mut room, LARGE).0).into_iter().filter(|s| s.starts_with('!')).collect::<Vec<_>>()
+        };
+        for modal in refused_forms() {
+            let what = format!("{modal:?}");
+            assert_eq!(warnings(modal), ["! the server said no"], "{what}");
+        }
+        for gate in [Modal::Leave, Modal::Block(hex("7e11aa93b0"))] {
+            let what = format!("{gate:?}");
+            assert_eq!(warnings(gate), Vec::<String>::new(), "{what}");
+        }
     }
 
     #[test]

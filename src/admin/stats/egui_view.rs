@@ -25,7 +25,7 @@ use egui::{Align, Align2, Color32, Id, Layout, Rect, ScrollArea, Sense, Stroke, 
 
 use super::*;
 use crate::gui::window::studio::{
-    Col, LED, LED_GAP, Pal, RowCtx, SEG_H, Seg, Table, arrow, begin, body, button, caps, caps_width, cell, chevron, ink,
+    Col, LED, LED_GAP, Pal, Para, RowCtx, SEG_H, Seg, Table, arrow, begin, body, button, caps, caps_width, cell, chevron, ink,
     led_column, led_row, mono, page_scrim, panel, segmented, segmented_width, sentence, square, strong, text, width_of,
 };
 
@@ -744,7 +744,8 @@ fn period_list(ui: &mut Ui, page: &Page, pal: &Pal, full: Rect, anchor: Option<R
 }
 
 /// The forget gate, gold because it is destructive: the play in words,
-/// the one fact, Keep and Forget. A click off the card keeps the play.
+/// the one fact, Keep and Forget. It is as tall as they are. A click off
+/// the card keeps the play.
 fn forget(ui: &mut Ui, page: &Page, pal: &Pal, full: Rect, row: usize, acts: &mut Vec<Act>) {
     let words = page.history.get(row).map(|item| {
         let r = recent_row(page, item, unix_now());
@@ -754,6 +755,13 @@ fn forget(ui: &mut Ui, page: &Page, pal: &Pal, full: Rect, row: usize, acts: &mu
         }
         w
     });
+    let words = words.unwrap_or_default();
+    // The play and the fact from `at`, and how tall they stand.
+    let say = |ui: &Ui, at: egui::Pos2, w: f32| {
+        let played = Para::new(&words, body(14.0), pal.text).paint(ui, at, w);
+        let fact = Para::warned(&t!("sta.forget_fact"), body(13.0), pal.gold).paint(ui, pos2(at.x, played.max.y + 8.0), w);
+        fact.max.y - at.y
+    };
     let ctx = ui.ctx().clone();
     egui::Area::new(Id::new("stats-forget"))
         .order(egui::Order::Foreground)
@@ -763,15 +771,16 @@ fn forget(ui: &mut Ui, page: &Page, pal: &Pal, full: Rect, row: usize, acts: &mu
             let backdrop = ui.allocate_rect(full, Sense::click());
             page_scrim(ui, full);
             let card_w = 480.0_f32.min(full.width() - 40.0);
-            let card_rect = Rect::from_center_size(full.center(), vec2(card_w, 196.0));
+            let mut probe = ui.new_child(UiBuilder::new().max_rect(full));
+            probe.set_invisible();
+            // Its title's 30 and the buttons' 40 with them, 20 clear of its edges.
+            let card_h = (say(&probe, full.min, card_w - 40.0) + 110.0).max(196.0);
+            let card_rect = Rect::from_center_size(full.center(), vec2(card_w, card_h));
             ui.painter().rect_filled(card_rect, square(), pal.panel);
             ui.painter().rect_stroke(card_rect, square(), Stroke::new(1.0, pal.gold), StrokeKind::Inside);
             let inner = card_rect.shrink(20.0);
             caps(ui, inner.min, &t!("sta.forget_title"), 14.0, pal.gold, inner.width(), Align2::LEFT_TOP);
-            let mut child = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(inner.min + vec2(0.0, 30.0), pos2(inner.max.x, inner.max.y - 40.0))));
-            child.label(egui::RichText::new(words.unwrap_or_default()).font(body(14.0)).color(pal.text));
-            child.add_space(8.0);
-            child.label(egui::RichText::new(t!("sta.forget_fact")).font(body(13.0)).color(pal.gold));
+            say(ui, inner.min + vec2(0.0, 30.0), inner.width());
             let go = t!("sta.forget_go").to_string();
             let keep = t!("sta.forget_keep").to_string();
             let go_w = caps_width(ui, &go, 12.5) + 32.0;
@@ -917,6 +926,43 @@ mod tests {
         page.note = Some((words.into(), false));
         let out = pass(&ctx, &mut page, LARGE, Vec::new());
         assert_eq!(color_of(&out, words), Some(pal.dim), "{:?}", drawn(&out));
+    }
+
+    /// The forget gate's one fact is a warning behind its mark; its title,
+    /// as gold, asks and has none.
+    #[test]
+    fn the_forget_gates_fact_leads_with_its_mark_and_its_title_does_not() {
+        let _en = english();
+        let ctx = context();
+        let mut page = ready().hosted();
+        page.modal = Modal::Forget(0);
+        let _ = pass(&ctx, &mut page, LARGE, Vec::new());
+        let out = pass(&ctx, &mut page, LARGE, Vec::new());
+        let warnings: Vec<String> = crate::gui::window::studio::said::gold(&out).into_iter().filter(|s| s.starts_with('!')).collect();
+        assert_eq!(warnings, [crate::kit::warned(&t!("sta.forget_fact"))], "{:?}", drawn(&out));
+    }
+
+    /// The gate was as tall whatever it said: the fact below a title of four
+    /// lines stood behind the buttons.
+    #[test]
+    fn the_forget_gate_is_as_tall_as_what_it_says() {
+        let _en = english();
+        let ctx = context();
+        let mut page = ready().hosted();
+        page.modal = Modal::Forget(0);
+        for title in ["Says".to_string(), "\u{9577}\u{3044}\u{66f2}\u{540d}\u{304c}\u{3064}\u{3065}\u{304f}".repeat(14)] {
+            page.history[0].track = Some(super::super::tests::track("Nils Frahm", &title, "Spaces", 2013));
+            let _ = pass(&ctx, &mut page, SMALL, Vec::new());
+            let out = pass(&ctx, &mut page, SMALL, Vec::new());
+            let fact = t!("sta.forget_fact");
+            let foot = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text() == fact => Some(text.pos.y + text.galley.size().y),
+                _ => None,
+            });
+            let keep = ctx.read_response(Id::new("stats-forget-keep")).expect("Keep").rect;
+            let foot = foot.unwrap_or_else(|| panic!("the fact: {:?}", drawn(&out)));
+            assert!(foot + 8.0 <= keep.min.y && keep.max.y < SMALL.y, "{title}: {foot} over {keep:?}");
+        }
     }
 
     #[test]
