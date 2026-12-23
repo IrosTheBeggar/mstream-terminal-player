@@ -28,7 +28,7 @@ use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::worker::{ApiCmd, Event};
 use crate::tui::app::Effect;
 
-use super::{Act, Gui, SettingsRoom, accent, bright_bold, put, sel};
+use super::{Act, Gui, Screen, SettingsRoom, accent, bright_bold, put, sel};
 // The header's label moved to the strip with the rest of row 0; the
 // shell's tests still reach it here.
 #[cfg(test)]
@@ -608,16 +608,34 @@ fn listed_anew(gui: &Gui, was: &HandOver) -> Option<usize> {
     })
 }
 
+/// Whether the user is in the middle of something that a switch nobody asked
+/// for would take from them: a window, a menu or a box of the GUI's, a dialog
+/// or a field of the Stats page's or an Admin room's, which stand down with
+/// the old server, Now Playing's word field or a picker lent to it; a field of a
+/// Library room; or a pasted code is being dialled. What the MP3 Player tab has
+/// open, a switch leaves alone.
+pub(super) fn hands_full(gui: &Gui) -> bool {
+    let page = match gui.screen {
+        Screen::Library | Screen::Device => false,
+        Screen::NowPlaying => super::now::mode_up(gui),
+        Screen::Stats => super::stats::modal_up(gui),
+        Screen::Admin => super::admin::modal_up(&gui.admin) || super::admin::holds_keys(&gui.admin),
+    };
+    // The last frame tells of a field that has the keyboard, the App of a filter
+    // and of Search's box, which it keeps open behind another screen.
+    let field = gui.ui.caret_at().is_some() || gui.app.filtering || gui.app.editing_query;
+    page || gui.line_dead() || (gui.screen == Screen::Library && field) || gui.servers.pending_dial.is_some()
+}
+
 /// Once a frame: the session leaves a server that is no longer listed as it
 /// was, for the same one under its new number, in the folder it is in, or for
-/// its parent. Not while a window, a menu or a field has the user's hands, nor
-/// while a pasted code is being dialled; and not at all once the user has gone
-/// elsewhere, or it is listed again. True where something changed.
+/// its parent. Not while the user's hands are full ([`hands_full`]); and not at
+/// all once the user has gone elsewhere, or it is listed again. True where
+/// something changed.
 pub(crate) fn hand_over(gui: &mut Gui) -> bool {
     let Some(was) = &gui.servers.handing_over else { return false };
     let over = !config::same_server(&gui.app.session.server_id, &was.id) || listed_as(gui, &was.id);
-    let busy = gui.line_dead() || gui.app.filtering || gui.app.editing_query || gui.servers.pending_dial.is_some();
-    if busy && !over {
+    if hands_full(gui) && !over {
         return false;
     }
     // Once: a parent that cannot be gone to says so itself, and stays said.
@@ -5201,9 +5219,10 @@ mod tests {
         assert!(said(&gui).is_some_and(|words| words.starts_with("Nas: ")), "{:?}", gui.note);
     }
 
-    /// The list comes by itself: a session taken from under an open sheet or
-    /// half a filter would be a move nobody made. It waits, and is let go
-    /// where the user goes elsewhere first, or the server is listed again.
+    /// The list comes by itself: a session taken from under an open sheet,
+    /// half a filter or a word half typed on Now Playing would be a move nobody
+    /// made. It waits, and is let go where the user goes elsewhere first, or the
+    /// server is listed again.
     #[test]
     fn a_session_waits_for_the_users_hands_before_it_leaves_for_the_parent() {
         let _en = english();
@@ -5217,8 +5236,19 @@ mod tests {
                 gui.actions.sheet = None;
             }
         };
-        let hands: [fn(&mut Gui, bool); 3] =
-            [sheet, |gui, up| gui.app.filtering = up, |gui, up| gui.servers.drop_open = up];
+        fn on_now_playing(gui: &mut Gui, up: bool) {
+            gui.act(Act::Screen(if up { Screen::NowPlaying } else { Screen::Library }));
+        }
+        let word = |gui: &mut Gui, up: bool| {
+            on_now_playing(gui, up);
+            gui.app.dj_keyword = up.then(String::new);
+        };
+        let picker = |gui: &mut Gui, up: bool| {
+            on_now_playing(gui, up);
+            gui.app.dj_panel.sources = up.then(Default::default);
+        };
+        let hands: [fn(&mut Gui, bool); 5] =
+            [sheet, |gui, up| gui.app.filtering = up, |gui, up| gui.servers.drop_open = up, word, picker];
         let waiting = |hold: fn(&mut Gui, bool)| {
             let (mut gui, pid) = reaching_nas();
             answers(&mut gui, &pid);
@@ -5235,7 +5265,10 @@ mod tests {
         for hold in hands {
             let mut gui = waiting(hold);
             hold(&mut gui, false);
-            next_frame(&mut gui);
+            // The next frame still has the last one's caret.
+            for _ in 0..2 {
+                next_frame(&mut gui);
+            }
             assert_eq!(gui.app.session.server_id, ATTIC);
         }
 
@@ -5247,11 +5280,60 @@ mod tests {
         assert!(gui.app.session.peer.is_some(), "listed again, it stays");
         assert_eq!(said(&gui), None, "and nothing is said of it");
 
+        // A filter left open behind Now Playing is typed in by nobody: the session
+        // stayed for as long as that was up.
+        let mut gui = waiting(hands[1]);
+        on_now_playing(&mut gui, true);
+        assert!(gui.app.filtering);
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+
+        // Nor did a link half typed in Add torrent keep it, and the rest of the
+        // link were the player's keys.
+        let link = |gui: &mut Gui, up: bool| {
+            use super::super::torrent::{Row, TorAct};
+            use ratatui::crossterm::event::{KeyCode, KeyEvent};
+            if up {
+                gui.act(Act::Nav(super::super::TORRENT_NAV));
+                next_frame(gui);
+                gui.act(Act::Tor(TorAct::Stop(Row::Magnet)));
+                next_frame(gui);
+                assert!(gui.ui.caret_at().is_some(), "the link box has the keys");
+            } else {
+                super::super::handle_key(gui, KeyEvent::from(KeyCode::Esc));
+                next_frame(gui);
+            }
+        };
+        let mut gui = waiting(link);
+        link(&mut gui, false);
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+
         let mut gui = waiting(hands[2]);
         let office = saved_at(&gui, "http://office.local:3000");
         switch_to(&mut gui, office);
         next_frame(&mut gui);
         assert_eq!(gui.app.session.server_id, "http://office.local:3000", "the user had gone elsewhere");
+    }
+
+    /// The Stats page and the Admin rooms stand down with the server they were
+    /// opened on, and what was open there went with a session that left by
+    /// itself. The page's list has the user's hands as a window has; the page at
+    /// rest has not. (A room's dialog and field: src/gui/admin.rs.)
+    #[test]
+    fn what_the_stats_page_has_open_has_the_users_hands() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        // A host no name server knows: the page opened reaches nobody.
+        gui.app.session.server = "http://host.invalid:3000".into();
+        gui.app.session.server_id = "http://host.invalid:3000".into();
+        gui.act(Act::Screen(Screen::Stats));
+        assert!(gui.stats.page.is_some() && !hands_full(&gui));
+        super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Char('p')));
+        assert!(hands_full(&gui), "the period list is up");
+        super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Esc));
+        assert!(gui.screen == Screen::Stats && !hands_full(&gui));
     }
 
     /// attic's Edit form is up when its list comes without Nas, and the
@@ -5273,7 +5355,10 @@ mod tests {
         assert_eq!(gui.app.session.server_id, pid, "the form has the keys");
         gui.servers.form.as_mut().unwrap().server = new.into();
         submit_form(&mut gui);
-        next_frame(&mut gui);
+        // The next frame still has the form's caret.
+        for _ in 0..2 {
+            next_frame(&mut gui);
+        }
         assert_eq!((gui.app.session.server_id.as_str(), &gui.app.session.peer), (new, &None));
         deliver(&mut gui, Event::Connected { server: new.into(), id: new.into(), username: None, token: None, ping: Box::default() });
         assert_eq!(said(&gui), Some(words.as_str()));

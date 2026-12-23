@@ -143,6 +143,12 @@ pub(crate) fn leave(gui: &mut Gui) {
     }
 }
 
+/// Whether one of the App's modes the screen serves is up: the keyword
+/// field, or a picker lent to the Auto-DJ tab. It has every key, Esc too.
+pub(super) fn mode_up(gui: &Gui) -> bool {
+    gui.app.dj_keyword.is_some() || gui.app.dj_panel.sources.is_some() || gui.app.dj_panel.genres.is_some()
+}
+
 /// The screen's keys (contract clause 8): the TUI's full-screen keys,
 /// forwarded to the App with its `fullscreen` flag up, and the GUI's own
 /// transport letters. Returns true to quit.

@@ -405,6 +405,17 @@ fn room_claim(admin: &AdminUi) -> Claim {
     }
 }
 
+/// Whether a modal of the drawn room's is up.
+pub(super) fn modal_up(admin: &AdminUi) -> bool {
+    room_up(admin) && admin.room.as_ref().is_some_and(|room| room.modal_up())
+}
+
+/// Whether the drawn room holds every key, Esc among them: a modal, a text
+/// field, Torrents' Connect page.
+pub(super) fn holds_keys(admin: &AdminUi) -> bool {
+    room_claim(admin) == Claim::All
+}
+
 /// The layout for this window, with what is shown and what has the focus
 /// made to agree with it: a window that grew past the Room placement, or
 /// an `L` that docked the log again, hands the Log room back to the last
@@ -468,7 +479,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     // swallows the clicks there: the GUI's surface lets go of it, so the
     // hallway, the log and the bar neither light nor show the hand under
     // a pointer they cannot have. The top bar's row stays the GUI's.
-    let modal = room_up(&gui.admin) && gui.admin.room.as_ref().is_some_and(|room| room.modal_up());
+    let modal = modal_up(&gui.admin);
     if modal && gui.ui.pointer.is_some_and(|at| at.y > 0) {
         gui.ui.pointer = None;
     }
@@ -1226,7 +1237,7 @@ pub(super) fn copy_chord(gui: &mut Gui) -> bool {
     let held = gui.screen != Screen::Admin
         || admin.log_at.is_none()
         || gui.modal_open()
-        || (room_up(admin) && admin.room.as_ref().is_some_and(|room| room.modal_up()));
+        || modal_up(admin);
     if held || (admin.focus != Focus::Log && admin.log.model.highlight.is_none()) {
         return closed;
     }
@@ -2359,6 +2370,26 @@ mod tests {
                 assert_eq!(buf[(16, y)].symbol(), "│", "{id:?}: nothing on the hallway's rule");
             }
         }
+    }
+
+    /// A session that leaves by itself, its server no longer shared, stands the
+    /// room down: it waits for a room's dialog and its text field, as for a
+    /// window of the GUI's, and not for a room at rest, nor for one left open
+    /// behind another screen.
+    #[test]
+    fn a_rooms_dialog_and_its_field_have_the_users_hands() {
+        let _en = english();
+        let probe = Probe::default();
+        let mut gui = hosting(&probe);
+        let full = |gui: &Gui| super::super::servers::hands_full(gui);
+        assert!(!full(&gui));
+        probe.0.borrow_mut().modal = true;
+        assert!(full(&gui), "a dialog");
+        probe.0.borrow_mut().modal = false;
+        probe.0.borrow_mut().claim = Claim::All;
+        assert!(full(&gui), "a field");
+        gui.screen = Screen::Library;
+        assert!(!full(&gui), "behind the Library");
     }
 
     #[test]
