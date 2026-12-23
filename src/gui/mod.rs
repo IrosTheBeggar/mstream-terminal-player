@@ -859,6 +859,12 @@ impl Gui {
     /// puts the browser up, the sonic tab opens on the browser screen — and
     /// this shell's screen must follow, else the keys drive a pane nobody
     /// can see (now-playing contract, the states).
+    ///
+    /// Auto DJ's first song is asked for from no room of its own, so the room
+    /// that is up stays up, or under the tab in front. Arming puts the App on
+    /// Files, as it does for every pick, and the room's filter, its count and
+    /// its way back are read off the App's pane: so the App comes back to the
+    /// room's.
     fn sync_screen(&mut self) {
         if self.screen == Screen::NowPlaying && !self.app.fullscreen {
             now::leave(self);
@@ -869,6 +875,8 @@ impl Gui {
                 Tab::Search => SEARCH_NAV,
                 _ => self.active,
             };
+        } else if self.app.capture == Some(crate::tui::app::Capture::DjSeed) && self.browse_room_active() {
+            self.app.tab = self.browse_tab();
         }
     }
 
@@ -932,10 +940,9 @@ impl Gui {
     }
 
     /// One Cancel with a pick armed. A filter being typed is the room's that
-    /// is up, whatever pane the App is on: "Let me choose" puts it on Files
-    /// and leaves the room where it was, and Files' filter was emptied for a
-    /// room that stayed narrowed. By `active`, which the room keeps under
-    /// another screen.
+    /// is up, whatever pane the App is on: on another's, the Cancel would
+    /// empty that one's filter and leave the room narrowed. By `active`,
+    /// which the room keeps under another screen.
     fn cancel(&mut self) {
         if self.app.filtering {
             self.app.tab = self.browse_tab();
@@ -4331,19 +4338,24 @@ impl Gui {
 
     /// Whether the active room wears the browse bar at all.
     fn browse_room(&self) -> bool {
-        self.screen == Screen::Library
-            && matches!(
-                self.active,
-                FILES_NAV
-                    | ALBUMS_NAV
-                    | ARTISTS_NAV
-                    | GENRES_NAV
-                    | RECENT_NAV
-                    | RATED_NAV
-                    | PLAYLISTS_NAV
-                    | LAST_PLAYED_NAV
-                    | MOST_PLAYED_NAV
-            )
+        self.screen == Screen::Library && self.browse_room_active()
+    }
+
+    /// Whether the active room is one that wears the browse bar, on screen or
+    /// under another tab.
+    fn browse_room_active(&self) -> bool {
+        matches!(
+            self.active,
+            FILES_NAV
+                | ALBUMS_NAV
+                | ARTISTS_NAV
+                | GENRES_NAV
+                | RECENT_NAV
+                | RATED_NAV
+                | PLAYLISTS_NAV
+                | LAST_PLAYED_NAV
+                | MOST_PLAYED_NAV
+        )
     }
 
     /// The wheel scrolls the view under the pointer, never the selection

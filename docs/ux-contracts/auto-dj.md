@@ -108,8 +108,10 @@ from ONE server: the DJ's.
 4. **Choose** ("Let me choose") hands off to the library under the banner "Pick the
    opening song — choose a track anywhere in the library"; the DJ switches
    on when a row lands, not before; the pick is track one and the sonic
-   seed; the user stays where the pick was made. Asked on Now Playing, it
-   brings Files up *(2026-12-22)*. Esc cancels the pick and
+   seed; the user stays where the pick was made. In the GUI the room that
+   is up stays up under the banner, its filter, its count and its way back
+   its own; asked on Now Playing, the pick brings Files up *(both
+   2026-12-22)*. Esc cancels the pick and
    leaves the DJ off, on every screen, once what stands on top is closed
    *(2026-12-22; sonic-path clause 12)*: the screen stays up, for this pick
    was asked from no room, and the next Esc leaves it. In the desktop
@@ -2681,6 +2683,9 @@ where this player differs, the build settled it so:
   question's Choose took the keys to Files and left the screen where it was:
   Enter started the song Files' cursor was last on, out of sight, `a` queued
   it, and Esc, which was to end the pick alone, left the screen for Files.
+  Asked for in a room, the pick leaves that room up, whose bar and way back
+  went by Files' list all the same (browser-top-bar.md, its log of this
+  day).
 - **2026-12-22 — A pause ticks nothing** (decision 45). A pause from the
   server-audio remote, or a play button still in reach, was taken as Space
   by whatever of Auto DJ's was up: at the opening question it ticked

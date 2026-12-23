@@ -2318,6 +2318,31 @@ mod tests {
         }
     }
 
+    /// With Auto DJ's first song being picked, the way back from an album is
+    /// still the page's: `h`, and Esc after the one that lets the pick go.
+    /// Both went to Files, which climbed a folder out of sight while the page
+    /// stood.
+    #[test]
+    fn the_way_back_from_an_album_is_the_pages_under_the_djs_pick() {
+        use crate::tui::app::Capture;
+        for (keys, pick) in [(&[KeyCode::Char('h')][..], Some(Capture::DjSeed)), (&[KeyCode::Esc, KeyCode::Esc][..], None)] {
+            let mut gui = wall_gui(3);
+            draw(&mut gui);
+            gui.app.files.set(vec![Entry::Dir { label: "Air".into(), path: "music/Air".into() }]);
+            gui.act(Act::PaneRow(List::Files, 0, RowVerb::Open));
+            let folder = gui.files_place();
+            assert_eq!(folder, ("music/Air".to_string(), 1), "Files is a folder deep");
+            gui.act(Act::AlbCell(0));
+            assert!(!wall_up(&gui), "an album's page is up");
+            gui.act(Act::DjPick);
+            for key in keys {
+                press(&mut gui, *key);
+            }
+            assert!(wall_up(&gui), "{keys:?}: back on the wall");
+            assert_eq!((gui.files_place(), gui.app.capture), (folder, pick), "{keys:?}: and Files where it was");
+        }
+    }
+
     /// A card on an artist's wall says the year alone, and an artist only
     /// where the album is another's: by the credit the listing names, which
     /// the page it opens will show, else by the album's artist; and nothing

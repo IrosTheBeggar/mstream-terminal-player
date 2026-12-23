@@ -347,3 +347,12 @@ drawing, the keys, and the three verbs composed from public App pieces
   Recent, of the walls and of an album's page. Line two is your own
   server's on each, and line one is too but for read-only, Keep a copy's
   word and how a copy stands.
+- **2026-12-22, later — The bar stays its room's while Auto DJ's first song
+  is picked** (clauses 1–3, 22 and 23; docs/ux-contracts/auto-dj.md, clause
+  4). "Let me choose" leaves the room that is up where it is, and the bar
+  went by Files' list all the same. A kept filter was gone from line two and
+  "1 of 3" read "3 items", over rows still narrowed; the verbs stood only
+  where Files held songs; and Esc ended the pick before the filter. On an
+  album's page `h`, and Esc once the pick was gone, climbed a folder of
+  Files' out of sight and left the page up. All of it is the room's again, in
+  both faces.
