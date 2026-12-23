@@ -190,6 +190,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             &super::bar::clip(name, list.width.saturating_sub(verbs_w + 1) as usize),
             style,
         );
+        gui.ui.note_narrowed(rect);
         gui.ui.click(rect, Act::PlRow(*index));
         if hover {
             // The record's ⋮ menu, worn as the row's own verbs: rename

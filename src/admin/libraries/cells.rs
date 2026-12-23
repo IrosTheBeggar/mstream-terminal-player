@@ -460,6 +460,7 @@ fn draw_path_entry(frame: &mut Frame, room: &mut Room, area: Rect, draft: &PathD
             Paragraph::new(Span::styled(format!("{} {entry}", g("▸", "►")), style)),
             rect,
         );
+        room.cells.ui.note_narrowed(rect);
         room.cells.ui.click(rect, Act::PathSuggest(i));
     }
     let bar = Rect {
@@ -713,6 +714,11 @@ mod tests {
         }
         let frame = draw(&mut room);
         assert!(frame.contains("▸ d11"), "{frame}");
+        let rows = room.cells.ui.clicks.iter().filter(|(_, act)| matches!(act, Act::PathSuggest(_))).map(|(rect, _)| *rect);
+        let rows = rows.reduce(|all, row| all.union(row));
+        assert!(rows.is_some_and(|rows| rows.height == 6), "{rows:?}");
+        let noted = rows.map(crate::kit::Patch::from);
+        assert_eq!(room.cells.ui.narrowed(), noted, "noted, for letters still being composed in the path");
         let Modal::PathEntry(draft) = &room.modal else { panic!("the path modal") };
         assert_eq!(draft.entries.len(), 40, "the listing is back after the frame");
         assert_eq!((draft.sel, draft.sel_anchor), (Some(11), Some(11)), "the draw kept its anchor");

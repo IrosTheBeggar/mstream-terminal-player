@@ -687,6 +687,9 @@ fn table_rows(
             );
         }
         draw_row(frame, room, i, rect, selected, hovered);
+        if room.filter_focus {
+            room.cells.ui.note_narrowed(rect);
+        }
         room.cells.ui.click(rect, Act::Select(i));
     }
     let bar = Rect { x: at.x + at.width, y: at.y, width: 1, height: visible as u16 };
@@ -1291,6 +1294,23 @@ mod tests {
 
     fn row(frame: &str, start: &str) -> String {
         frame.lines().find(|l| l.trim_start().starts_with(start)).map(str::to_string).unwrap_or_default()
+    }
+
+    /// The rows the filter narrows are noted while it has the keyboard, those
+    /// drawn and no more: the window lets go of letters still being composed as one
+    /// of them is pressed.
+    #[test]
+    fn the_rows_the_filter_narrows_are_noted_while_it_has_the_keyboard() {
+        let _en = english();
+        let mut room = connected();
+        draw(&mut room);
+        assert_eq!(room.cells.ui.narrowed(), None, "no field has the keyboard");
+        press(&mut room, KeyCode::Char('/'));
+        draw(&mut room);
+        let rows = room.cells.ui.clicks.iter().filter(|(_, act)| matches!(act, Act::Select(_))).map(|(rect, _)| *rect);
+        let rows = rows.reduce(|all, row| all.union(row));
+        assert!(rows.is_some_and(|rows| rows.height > 1), "{rows:?}");
+        assert_eq!(room.cells.ui.narrowed(), rows.map(crate::kit::Patch::from));
     }
 
     #[test]

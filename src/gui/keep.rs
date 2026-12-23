@@ -4033,6 +4033,7 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                     (false, false) => dim(),
                 };
                 put(frame, tree_x, y, &super::bar::clip(&words, tree_room), style);
+                gui.ui.note_narrowed(slab);
                 gui.ui.click(slab, into(IntoAct::Row(at)));
                 if *n == 0 && shown.tree.len() > visible {
                     let bar = Rect { x: end, y, width: 1, height: visible as u16 };
@@ -13349,6 +13350,9 @@ pub(crate) mod tests {
         assert_eq!(hit_at(&gui, field.x + 20, field.y), into(super::IntoAct::Field));
         let color = at(&rows, "Color Out");
         assert_eq!(hit_at(&gui, color.x + 30, color.y), into(super::IntoAct::Row(1)));
+        let narrowed = gui.ui.narrowed().expect("the field's folders, for letters still being composed there");
+        let [on_color, on_field, on_music] = [color, field, music].map(|at| narrowed.holds(crate::kit::middle_of(at)));
+        assert!(on_color && !on_field && !on_music, "{narrowed:?}");
         let esc = at(&rows, "Esc close");
         assert_eq!(hit_at(&gui, esc.x, esc.y), into(super::IntoAct::Close));
         super::act(&mut gui, super::KeepAct::Into(super::IntoAct::Row(1)));

@@ -531,7 +531,7 @@ fn torrents(ui: &mut Ui, room: &Room, filtered: &[usize], pal: &Pal, composition
         t!("tor.empty_filter").to_string()
     };
     let table = Table::new(Id::new("tor-torrents"), &cols, len).cursor(room.sel).empty(&empty);
-    let shown = table.show(ui, pal, |ui, i, row| torrent_row(ui, &room.torrents[filtered[i]], i, row, pal));
+    let shown = table.narrowed(focused && !room.modal_open()).show(ui, pal, |ui, i, row| torrent_row(ui, &room.torrents[filtered[i]], i, row, pal));
     if let Some(i) = shown.row {
         out.acts.push(Act::Select(i));
     }
@@ -1764,6 +1764,9 @@ mod tests {
         let caret = settle(&ctx, &mut room).1.caret.expect("the filter has the keyboard");
         let filter = ctx.read_response(Id::new("tor-filter")).expect("the filter was drawn").rect;
         assert!(filter.x_range().contains(caret.x) && caret.y > filter.center().y && caret.y <= filter.max.y, "{caret:?} in {filter:?}");
+        let row = ctx.read_response(Id::new("tor-torrents").with("row").with(0)).expect("a row was drawn").rect;
+        let narrowed = studio::take_narrowed(&ctx).expect("its rows, for letters still being composed there");
+        assert!(narrowed.contains_rect(row) && !narrowed.intersects(filter), "{narrowed:?} {row:?}");
         let _ = pass_with(&ctx, &mut room, Vec::new(), "にほ");
         let (out, shown) = pass_with(&ctx, &mut room, Vec::new(), "にほ");
         assert!(words(&out).iter().any(|w| w == "にほ"), "the composition is drawn in the filter");

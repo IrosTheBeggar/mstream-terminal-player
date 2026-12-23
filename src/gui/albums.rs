@@ -1237,6 +1237,7 @@ pub(crate) fn draw_wall(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                     bstyle,
                 );
             }
+            ui.note_narrowed(cell);
             ui.click(cell, Act::AlbCell(i));
         }
     }
@@ -2244,6 +2245,11 @@ mod tests {
             // On the wall, a page and a letter leave it.
             filter(&mut gui, "");
             draw(&mut gui);
+            let cards = gui.ui.clicks.iter().filter(|(_, act)| matches!(act, Act::AlbCell(_))).map(|(rect, _)| *rect);
+            let cards = cards.reduce(|all, card| all.union(card));
+            assert!(cards.is_some());
+            let noted = cards.map(crate::kit::Patch::from);
+            assert_eq!(gui.ui.narrowed(), noted, "{what}: noted, for letters still being composed there");
             gui.act(Act::AlbPage(1));
             gui.act(Act::AlbJump(3));
             assert!(gui.app.filtering, "{what}: still on the wall, the prompt with it");

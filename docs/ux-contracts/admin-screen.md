@@ -318,7 +318,8 @@ not.
     into it, the input method is on while it has the keyboard and off once
     it lets go, the method's candidate window floats at its caret, and
     what is being composed is drawn in the field before the caret until it
-    is committed. Only while the room is drawn: not under the Log room,
+    is committed, by the method or by a press (ui-kit.md, "A field in the
+    desktop window"). Only while the room is drawn: not under the Log room,
     not with no session. A GUI modal laid over the room (the add-server
     form, which opens on its chooser) takes the keys as keys, never a
     paste or a composition, and a GUI modal's own field composes in

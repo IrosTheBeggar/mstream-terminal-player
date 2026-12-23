@@ -53,6 +53,7 @@ use winit::window::Window;
 use super::covers::Board;
 use super::input::{Button, Raw, Wheel};
 use crate::gui::cover::egui_view::{Sharpener, Want};
+use crate::kit::Patch;
 use crate::viz_window::overlay::{WEIGHT, at_regular, cjk_faces};
 
 /// The font family a panel's figures and headings are set in: the
@@ -118,6 +119,16 @@ fn edge_px(px: f32) -> f32 {
 /// the keyboard (`Face::caret_at`).
 pub(crate) fn caret_cell(foot: egui::Pos2, points: egui::Rect, cells: Rect) -> Position {
     cell_under(foot - egui::vec2(0.0, 0.5), points, cells)
+}
+
+/// What `rect` takes of `cells`, which are the screen of its pass, `points`: to
+/// the point, for its edges may fall inside a cell. In whole cells a list had the
+/// foot of the field over it, at every height of the window but a few.
+pub(crate) fn cells_over(rect: egui::Rect, points: egui::Rect, cells: Rect) -> Patch {
+    let all = Patch::from(cells);
+    let x = |v: f32| egui::remap_clamp(v, points.x_range(), all.left..=all.right);
+    let y = |v: f32| egui::remap_clamp(v, points.y_range(), all.top..=all.bottom);
+    Patch { left: x(rect.min.x), top: y(rect.min.y), right: x(rect.max.x), bottom: y(rect.max.y) }
 }
 
 /// What one pass drew, for the face's frame: whether the pointer is over
@@ -2257,6 +2268,47 @@ mod tests {
         let foot = egui::pos2(136.0 + 8.0 * 10.0 + 3.0, 32.0 + 16.0 * 6.0);
         assert_eq!(caret_cell(foot, points, cells), Position { x: 27, y: 7 }, "the caret's own row, not the one under it");
         assert_eq!(caret_cell(foot + egui::vec2(0.0, 1.0), points, cells), Position { x: 27, y: 8 });
+    }
+
+    /// What a rect takes of the cells is what stands under it, in a part of the
+    /// window as in the whole, and never more than the pass's screen.
+    #[test]
+    fn a_rect_takes_what_it_stands_on_of_the_cells() {
+        let cells = Rect { x: 17, y: 2, width: 100, height: 30 };
+        let points = egui::Rect::from_min_size(egui::pos2(136.0, 32.0), egui::vec2(800.0, 480.0));
+        let whole = Patch::from(Rect { x: 19, y: 4, width: 8, height: 2 });
+        let parts = Patch { left: 18.75, top: 4.25, right: 27.25, bottom: 5.75 };
+        for (what, (x0, y0, x1, y1), want) in [
+            ("whole cells", (152.0, 64.0, 216.0, 96.0), whole),
+            ("parts of them", (150.0, 68.0, 218.0, 92.0), parts),
+            ("all, and past them", (0.0, 0.0, 2000.0, 2000.0), cells.into()),
+        ] {
+            let got = cells_over(egui::Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), points, cells);
+            let off = [got.left - want.left, got.top - want.top, got.right - want.right, got.bottom - want.bottom];
+            assert!(off.iter().all(|by| by.abs() < 0.001), "{what}: {got:?}");
+        }
+    }
+
+    /// Each pixel of the window is on a list, or off it, as egui has it, whatever
+    /// size the window is dragged to: where its cells are a hair taller than the 16
+    /// points they were laid out by, the list begins inside one, under the foot of
+    /// its field. A press there let go of what was still being composed, for the
+    /// whole of that cell was the list's.
+    #[test]
+    fn a_pixel_is_on_a_list_where_egui_has_it_so() {
+        let list = egui::Rect::from_min_max(pos2(140.0, 100.0), pos2(600.0, 220.0));
+        for (width, height, ppp) in [(800, 480, 1.0), (800, 488, 1.0), (1366, 705, 1.0), (1920, 1017, 1.25), (1614, 988, 2.0)] {
+            let points = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32) / ppp);
+            let window = super::super::input::Grid { width, height, cols: 100, rows: 30 };
+            let rows = cells_over(list, points, Rect::new(0, 0, 100, 30));
+            let middle = (300.0 * ppp, 150.0 * ppp);
+            let along = (0..width).map(|px| (px as f32, middle.1)).chain((0..height).map(|px| (middle.0, px as f32)));
+            for (x, y) in along {
+                let at = pos2(x.floor() + 0.5, y.floor() + 0.5) / ppp;
+                let held = rows.holds(window.spot(f64::from(x), f64::from(y)));
+                assert_eq!(held, list.contains(at), "{width}×{height} at {ppp}: {at:?}");
+            }
+        }
     }
 
     #[test]

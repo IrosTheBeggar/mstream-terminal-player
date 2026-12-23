@@ -690,7 +690,7 @@ fn servers(ui: &mut Ui, room: &Room, s: &DiscoveryStatus, look: &Look, pal: &Pal
     let empty = if room.filter_on && !room.catalog.peers.is_empty() { t!("p2p.empty_filter") } else { t!("p2p.empty_servers") };
     let now = unix_now();
     let table = Table::new(Id::new("disc-servers"), &cols.cols, rows.len()).cursor(room.sel).row_height(look.row_h).empty(&empty);
-    let drawn = table.show(ui, pal, |ui, i, row| {
+    let drawn = table.narrowed(room.filter_focus && typing.live).show(ui, pal, |ui, i, row| {
         let peer = &room.catalog.peers[rows[i]];
         server_row(ui, room, peer, &cols, row, now, pal);
         // The server's own words under the pointer, as the cells' tip (a
@@ -1806,10 +1806,14 @@ mod tests {
         assert_eq!(caret(&ctx, &mut room, ""), None);
         handle_key(&mut room, key(KeyCode::Char('/')));
         inside(&ctx, "disc-filter", caret(&ctx, &mut room, ""));
+        let row = spot(&ctx, Id::new("disc-servers").with("row").with(0));
+        let narrowed = studio::take_narrowed(&ctx).expect("its rows, for letters still being composed there");
+        assert!(narrowed.contains_rect(row) && !narrowed.intersects(spot(&ctx, Id::new("disc-filter"))), "{narrowed:?} {row:?}");
         handle_key(&mut room, key(KeyCode::Enter));
         assert_eq!(caret(&ctx, &mut room, ""), None, "the filter let go of the keys");
         handle_key(&mut room, key(KeyCode::Char('j')));
         inside(&ctx, "disc-ticket", caret(&ctx, &mut room, ""));
+        assert_eq!(studio::take_narrowed(&ctx), None, "a friend's ticket narrows no list");
         // The input method's text stands before the caret, in the focused
         // field only.
         let plain = caret(&ctx, &mut room, "").expect("a caret");
@@ -1828,7 +1832,10 @@ mod tests {
         handle_key(&mut room, key(KeyCode::Esc));
         room.act(Act::Federate(hex("7e11aa93b0")));
         room.apply(Done::Libraries(Ok(vec!["music".into(), "vinyl".into()])));
+        room.filter_focus = true;
         inside(&ctx, "disc-compose-message", caret(&ctx, &mut room, ""));
+        assert_eq!(studio::take_narrowed(&ctx), None, "nor does a dialog's field the one under it");
+        room.filter_focus = false;
         handle_key(&mut room, key(KeyCode::Tab));
         assert_eq!(caret(&ctx, &mut room, ""), None, "a library has the keyboard's focus, not a field");
         handle_key(&mut room, key(KeyCode::Esc));

@@ -1212,6 +1212,7 @@ fn draw_path_entry(frame: &mut Frame, wizard: &mut Wizard, area: Rect, draft: &P
             Paragraph::new(Span::styled(format!("{} {entry}", g("▸", "►")), style)),
             rect,
         );
+        wizard.ui.note_narrowed(rect);
         wizard.ui.click(rect, Act::PathSuggest(i));
     }
     let bar = Rect {

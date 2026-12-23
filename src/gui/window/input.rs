@@ -207,6 +207,19 @@ impl Grid {
         (at(x, self.width, self.cols), at(y, self.height, self.rows))
     }
 
+    /// Where in its cell that pixel's centre is, as the column and the row with
+    /// how far into each: what a page draws in points may end inside a cell. The
+    /// cell is the one [`Self::cell`] says, in integers as there.
+    pub(super) fn spot(&self, x: f64, y: f64) -> (f32, f32) {
+        let at = |px: f64, size: u32, count: u16| {
+            let size = u64::from(size.max(1));
+            let pixel = (px.max(0.0).floor() as u64).min(size - 1);
+            let (parts, whole) = ((2 * pixel + 1) * u64::from(count), 2 * size);
+            (parts / whole) as f32 + (parts % whole) as f32 / whole as f32
+        };
+        (at(x, self.width, self.cols), at(y, self.height, self.rows))
+    }
+
     /// The pixel at a cell's centre, as the surface draws it: the script's
     /// way to point at a cell.
     pub(super) fn centre(&self, col: u16, row: u16) -> (f64, f64) {
@@ -1182,6 +1195,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A pixel's spot is in the cell that is drawn there, further into it the
+    /// further its pixel is, at any size and for a pointer outside the window too.
+    #[test]
+    fn a_pixels_spot_is_in_the_cell_under_it() {
+        for (width, height) in [(1600, 960), (1614, 988), (800, 488), (1920, 1017), (1366, 705)] {
+            let grid = Grid { width, height, cols: 100, rows: 30 };
+            let mut last = (-1.0, -1.0);
+            for pixel in 0..width.max(height) {
+                let px = f64::from(pixel);
+                let ((x, y), cell) = (grid.spot(px, px), grid.cell(px, px));
+                assert_eq!((x as u16, y as u16), cell, "{width}×{height}: pixel {pixel}");
+                assert!((x > last.0 || pixel >= width) && (y > last.1 || pixel >= height), "{width}×{height}: pixel {pixel}");
+                last = (x, y);
+            }
+            for outside in [-40.0, f64::NAN, f64::INFINITY] {
+                let ((x, y), cell) = (grid.spot(outside, outside), grid.cell(outside, outside));
+                assert_eq!((x as u16, y as u16), cell, "{outside}");
+            }
+        }
+        let grid = Grid { width: 800, height: 480, cols: 100, rows: 30 };
+        assert_eq!(grid.spot(12.0, 35.9), (1.5625, 2.21875), "the middle of pixel 12 and of pixel 35");
     }
 
     #[test]

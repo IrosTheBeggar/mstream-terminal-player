@@ -270,6 +270,49 @@ struct RegionReg<A> {
     act: Rc<dyn Fn(Grip, Position) -> A>,
 }
 
+/// A part of the screen measured in cells, its edges inside one where a page
+/// that is drawn in points has them: the foot of a field and the first row under
+/// it may share a cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Patch {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl From<Rect> for Patch {
+    fn from(cells: Rect) -> Patch {
+        let [left, top, right, bottom] = [cells.left(), cells.top(), cells.right(), cells.bottom()].map(f32::from);
+        Patch { left, top, right, bottom }
+    }
+}
+
+impl Patch {
+    /// Whether the point at column `x` and row `y` is on it, half a cell past a
+    /// cell's edges being its middle.
+    // Only the window asks: its pointer is on a pixel, a terminal's in a cell.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn holds(&self, (x, y): (f32, f32)) -> bool {
+        (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
+    }
+
+    fn union(self, other: Patch) -> Patch {
+        Patch {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+}
+
+/// The middle of a cell, as [`Patch::holds`] takes it.
+#[cfg(test)]
+pub(crate) fn middle_of(cell: Position) -> (f32, f32) {
+    (f32::from(cell.x) + 0.5, f32::from(cell.y) + 0.5)
+}
+
 /// The per-screen interaction state. Rebuild the registries every frame
 /// ([`Surface::begin_frame`], then widget calls); the input state
 /// (pointer, dwell, capture) lives across frames.
@@ -365,6 +408,9 @@ pub struct Surface<A> {
     /// candidate list here. A field under a modal may still draw its caret
     /// (and keep the blink's clock), but the modal owns the keys.
     caret_at: Option<Position>,
+    /// The rows that field narrows with every letter, noted as they are drawn
+    /// ([`Self::note_narrowed`]) and cleared with `caret_at`.
+    narrowed: Option<Patch>,
     /// How many times `caret_at` was set or cleared (see
     /// [`Self::caret_seq`]), wrapping.
     caret_seq: u32,
@@ -419,6 +465,7 @@ impl<A> Default for Surface<A> {
             caret_drawn: false,
             drawn_at: None,
             caret_at: None,
+            narrowed: None,
             caret_seq: 0,
             composition: String::new(),
             cleared: 0,
@@ -598,6 +645,7 @@ impl<A: Clone> Surface<A> {
         self.contexts.clear();
         self.caret_drawn = false;
         self.caret_at = None;
+        self.narrowed = None;
         self.caret_seq = self.caret_seq.wrapping_add(1);
     }
 
@@ -661,7 +709,20 @@ impl<A: Clone> Surface<A> {
     /// keeps its rhythm.
     pub fn modal_over(&mut self) {
         self.caret_at = None;
+        self.narrowed = None;
         self.caret_seq = self.caret_seq.wrapping_add(1);
+    }
+
+    /// Rows of the list that the field with the keyboard narrows with every
+    /// letter, as this frame draws them: a row, or all of them at once.
+    pub fn note_narrowed(&mut self, rows: impl Into<Patch>) {
+        let rows = rows.into();
+        self.narrowed = Some(self.narrowed.map_or(rows, |noted| noted.union(rows)));
+    }
+
+    /// Those rows, all of them, while a field has the keyboard.
+    pub fn narrowed(&self) -> Option<Patch> {
+        self.caret_at.and(self.narrowed)
     }
 
     /// How many times the caret's cell was set or cleared: by a field's
@@ -2505,6 +2566,34 @@ mod tests {
         s.caret_seq = u32::MAX;
         moved(&mut s, "past its top", &|s| s.note_caret(at));
         assert_eq!(s.caret_seq(), 0, "it wraps");
+    }
+
+    /// The rows a field narrows are told as one patch, however many times they
+    /// were noted, while a field has the keyboard; a modal laid over them and the
+    /// next frame drop them, so a modal's own field narrows none of them. A list
+    /// drawn in points ends inside a cell, and has none of the rest of it.
+    #[test]
+    fn the_rows_a_field_narrows_are_told_while_it_has_the_keyboard() {
+        let mut s: Surface<i32> = Surface::new();
+        let row = |y| Rect { x: 4, y, width: 20, height: 1 };
+        let both = |s: &mut Surface<i32>| {
+            s.note_narrowed(row(6));
+            s.note_narrowed(row(7));
+        };
+        both(&mut s);
+        assert_eq!(s.narrowed(), None, "no field has the keyboard");
+        s.note_caret(Position { x: 7, y: 3 });
+        assert_eq!(s.narrowed(), Some(Patch { left: 4.0, top: 6.0, right: 24.0, bottom: 8.0 }));
+        s.note_narrowed(Patch { left: 5.0, top: 5.75, right: 24.5, bottom: 6.0 });
+        let rows = s.narrowed().expect("all of them");
+        assert!([(4.0, 5.75), (24.4, 7.9)].iter().all(|at| rows.holds(*at)), "{rows:?}");
+        assert!(![(4.0, 5.7), (3.9, 6.5), (24.5, 6.5), (4.0, 8.0)].iter().any(|at| rows.holds(*at)), "{rows:?}");
+        for (over, drop) in [("a modal", Surface::modal_over as fn(&mut Surface<i32>)), ("a frame", Surface::begin_frame)] {
+            drop(&mut s);
+            s.note_caret(Position { x: 9, y: 9 });
+            assert_eq!(s.narrowed(), None, "{over}");
+            both(&mut s);
+        }
     }
 
     /// A hosted page's focused field ([`field_display`]): while nothing is

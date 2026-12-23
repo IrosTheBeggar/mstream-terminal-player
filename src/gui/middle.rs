@@ -38,7 +38,7 @@
 
 use ratatui::layout::{Position, Rect};
 
-use super::window::panel::Cells;
+use super::window::panel::{Cells, cells_over};
 use super::{ALBUMS_NAV, FILES_NAV, Gui, SEARCH_NAV, albums, bar, browse, capture_banner, content_rect, dj, files, keep_doors, library, nav, queue, search};
 use crate::kit::Mark;
 
@@ -362,6 +362,9 @@ pub(super) fn room_slot(gui: &mut Gui) {
         let at = gui.middle.caret.unwrap_or_else(|| slot.cells.under(start));
         gui.ui.note_caret(at);
         slot.caret = Some((at, gui.ui.caret_seq()));
+        if let Some(rows) = narrowed(&slot, face) {
+            gui.ui.note_narrowed(cells_over(rows, cells.points, cells.grid));
+        }
     } else {
         gui.middle.caret = None;
     }
@@ -407,6 +410,19 @@ pub(super) fn caret_after_pass(gui: &mut Gui, cell: Position) {
     if noted.is_some_and(|(_, seq)| seq == gui.ui.caret_seq()) {
         gui.ui.note_caret(cell);
         gui.middle.caret = Some(cell);
+    }
+}
+
+/// The rows on view of a list that the room's filter narrows, their thumb's
+/// column with them, or a wall's cards. None in Search, whose box asks the
+/// server: what it found stands until the answer.
+fn narrowed(slot: &RoomSlot, face: Room) -> Option<egui::Rect> {
+    let band = slot.geom.rows;
+    match (&slot.wall, slot.window) {
+        _ if face == Room::Search => None,
+        (Some(page), _) => albums::egui_view::cards_over(&slot.geom, slot.cells.ppp, page.grid, page.visible.len()),
+        (None, Some((_, visible))) => Some(band.with_max_y(band.min.y + browse::egui_view::ROW_H * visible as f32)),
+        (None, None) => None,
     }
 }
 

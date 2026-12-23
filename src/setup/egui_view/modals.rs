@@ -126,7 +126,8 @@ pub(super) fn path(ui: &mut Ui, over: Rect, wizard: &mut Wizard, page: &Page) ->
                 .row_height(FOLDER_ROW_H)
                 .height(h)
                 .cursor(draft.sel)
-                .content(Id::new(draft.text.value()));
+                .content(Id::new(draft.text.value()))
+                .narrowed(true);
             let shown = list.show(ui, pal, |ui, i, row| {
                 if i < from || i >= from + near.len() {
                     from = i;

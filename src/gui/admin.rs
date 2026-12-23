@@ -35,7 +35,7 @@ use super::server_log::{self, LogAct, LogKey, LogUi, Look};
 use super::stats::{reach_client, session_reach};
 use super::{Act, DJ_NAV, Gui, Screen, accent, bar, bright_bold, forward_glyph, put, sel};
 use crate::admin::{Claim, HostedRoom, Outcome, RoomId, open_room};
-use crate::kit::{Grip, blank, dim, width, wrap_words};
+use crate::kit::{Grip, Patch, blank, dim, width, wrap_words};
 use crate::tui::app::{App, Reach};
 
 /// The hallway's rule, and the first column of the room's area after it.
@@ -514,9 +514,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if let (Hall::Room(_), Some(room)) = (admin.showing, admin.room.as_mut()) {
         if !by_egui.room {
             room.draw_in(frame, lay.room);
-            if let Some(at) = room.caret_at() {
-                gui.ui.note_caret(at);
-            }
+            lift(&mut gui.ui, room.caret_at(), room.narrowed());
         }
         admin.room_at = below_banner(&lay);
         drew_room = true;
@@ -708,21 +706,31 @@ fn egui_frame(gui: &mut Gui, grid: Rect, lay: &Layout, look: Option<&Look>, room
         return ByEgui::default();
     };
     gui.admin.egui_hand = pass.hand && !gui_owns_pointer;
-    if let Some(at) = pass.caret {
-        gui.ui.note_caret(at);
-    }
+    lift(&mut gui.ui, pass.caret, pass.narrowed);
     land(&mut gui.admin, &pass);
     take_log_note(gui);
     ByEgui { room: parts.room.is_some(), log: parts.log.is_some() }
 }
 
+/// The caret of the room's field that has the keyboard, and the rows it narrows,
+/// on the GUI's own surface, where the window reads them.
+fn lift(ui: &mut crate::kit::Surface<Act>, caret: Option<Position>, narrowed: Option<Patch>) {
+    if let Some(at) = caret {
+        ui.note_caret(at);
+    }
+    if let Some(rows) = narrowed {
+        ui.note_narrowed(rows);
+    }
+}
+
 /// What the panel's pass saw: where its region stood in points, the room's
-/// caret foot and a click that ended it, and whether a press landed in the
-/// room's part or the log's.
+/// caret foot, the rows that its field narrows and a click that ended it, and
+/// whether a press landed in the room's part or the log's.
 #[cfg(feature = "window")]
 struct Seen {
     points: egui::Rect,
     caret: Option<egui::Pos2>,
+    narrowed: Option<egui::Rect>,
     outcome: Option<Outcome>,
     room_pressed: bool,
     log_pressed: bool,
@@ -731,7 +739,7 @@ struct Seen {
 #[cfg(feature = "window")]
 impl Default for Seen {
     fn default() -> Self {
-        Seen { points: egui::Rect::NOTHING, caret: None, outcome: None, room_pressed: false, log_pressed: false }
+        Seen { points: egui::Rect::NOTHING, caret: None, narrowed: None, outcome: None, room_pressed: false, log_pressed: false }
     }
 }
 
@@ -739,25 +747,42 @@ impl Default for Seen {
 impl Seen {
     /// Another run of the same frame's pass: egui may run it twice (a
     /// modal taking its body's height), and a click either one reported
-    /// stands; the caret and the region are the last one's.
+    /// stands; the caret, the rows its field narrows and the region are the
+    /// last one's.
     fn and(self, next: Seen) -> Seen {
         Seen {
             points: next.points,
             caret: next.caret,
+            narrowed: next.narrowed,
             outcome: self.outcome.or(next.outcome),
             room_pressed: self.room_pressed || next.room_pressed,
             log_pressed: self.log_pressed || next.log_pressed,
         }
     }
+
+    /// What the host reads of it, the pass's screen being the cells of `region`.
+    fn pass(self, hand: bool, region: Rect) -> Pass {
+        use super::window::panel::{caret_cell, cells_over};
+        Pass {
+            hand,
+            caret: self.caret.map(|foot| caret_cell(foot, self.points, region)),
+            narrowed: self.narrowed.map(|rows| cells_over(rows, self.points, region)),
+            outcome: self.outcome,
+            room_pressed: self.room_pressed,
+            log_pressed: self.log_pressed,
+        }
+    }
 }
 
 /// What one frame's egui pass left its host: the hand, the cell under the
-/// room's focused field's caret, a click that ended the room, and whether
-/// a press landed in the room or in the log.
+/// room's focused field's caret, what the rows it narrows take of the cells, a
+/// click that ended the room, and whether a press landed in the room or in the
+/// log.
 #[cfg(feature = "window")]
 struct Pass {
     hand: bool,
     caret: Option<Position>,
+    narrowed: Option<Patch>,
     outcome: Option<Outcome>,
     room_pressed: bool,
     log_pressed: bool,
@@ -784,8 +809,7 @@ fn egui_pass(
         let run = run_parts(ui, parts, admin.room.as_mut(), log);
         seen = std::mem::take(&mut seen).and(run);
     })?;
-    let caret = seen.caret.map(|foot| super::window::panel::caret_cell(foot, seen.points, parts.region));
-    Some(Pass { hand: shown.hand, caret, outcome: seen.outcome, room_pressed: seen.room_pressed, log_pressed: seen.log_pressed })
+    Some(seen.pass(shown.hand, parts.region))
 }
 
 /// What the log's part of a pass draws from: the log, its look, whether
@@ -826,6 +850,7 @@ fn run_parts(ui: &mut egui::Ui, parts: &Parts, room: Option<&mut Box<dyn HostedR
         seen.room_pressed = pressed;
         let pass = room.draw_egui(&mut part);
         seen.caret = pass.as_ref().and_then(|p| p.caret);
+        seen.narrowed = super::window::studio::take_narrowed(ui.ctx());
         seen.outcome = pass.and_then(|p| p.outcome);
     }
     if let (Some(cells), Some(face)) = (parts.log, log) {
@@ -1435,6 +1460,11 @@ mod tests {
         /// height does.
         #[cfg(feature = "window")]
         discard: bool,
+        /// The rows that field narrows, as its surface has them noted.
+        narrowed: Option<Rect>,
+        /// Draw a list so narrowed in this many more of the egui passes.
+        #[cfg(feature = "window")]
+        lists: usize,
     }
 
     /// A room that only writes down what the host asked of it.
@@ -1492,6 +1522,10 @@ mod tests {
             self.0.borrow().caret
         }
 
+        fn narrowed(&mut self) -> Option<Patch> {
+            self.0.borrow().narrowed.map(Patch::from)
+        }
+
         fn set_composition(&mut self, text: &str) {
             self.0.borrow_mut().compositions.push(text.to_string());
         }
@@ -1507,6 +1541,11 @@ mod tests {
             record.egui_passes += 1;
             if record.discard {
                 ui.ctx().request_discard("the probe's modal took its body's height");
+            }
+            if record.lists > 0 {
+                record.lists -= 1;
+                let list = super::super::window::studio::Table::new(egui::Id::new("probe-list"), &[], 2).headless();
+                let _ = list.narrowed(true).show(ui, &super::super::window::studio::Pal::now(), |_, _, _| {});
             }
             Some(crate::admin::EguiShown { caret: None, outcome: None })
         }
@@ -1716,8 +1755,41 @@ mod tests {
         out.textures_delta.clear();
         let hand = out.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
         let clips = out.shapes.iter().map(|c| c.clip_rect).collect();
-        let pass = Pass { hand, caret: None, outcome: seen.outcome, room_pressed: seen.room_pressed, log_pressed: seen.log_pressed };
-        (pass, clips)
+        (seen.pass(hand, parts.region), clips)
+    }
+
+    /// The rows that the room's field narrows come up with the pass, in cells, in
+    /// the room's own part; and only with one that draws them, which of a pass that
+    /// egui runs twice is the last run.
+    #[cfg(feature = "window")]
+    #[test]
+    fn the_rows_a_rooms_field_narrows_come_up_with_the_pass() {
+        let _en = english();
+        let probe = Probe::default();
+        probe.0.borrow_mut().face = true;
+        let mut gui = hosting(&probe);
+        render_at(&mut gui, 176, 46);
+        let lay = layout(176, 46, gui.footer(), false, gui.admin.showing);
+        let parts = egui_parts(&lay, true, true).expect("both parts");
+        let look = log_look(&lay, false);
+        let ctx = egui::Context::default();
+        super::super::window::panel::fonts(&ctx);
+        let room = parts.room.expect("the room's part");
+        for (lists, runs) in [(0, 1), (1, 1), (0, 1), (1, 2)] {
+            {
+                let mut record = probe.0.borrow_mut();
+                (record.lists, record.discard, record.egui_passes) = (lists, runs == 2, 0);
+            }
+            let (pass, _) = panel_pass(&ctx, &mut gui, &parts, &look, false, Vec::new());
+            assert_eq!(probe.0.borrow().egui_passes, runs);
+            assert_eq!(pass.narrowed.is_some(), lists == runs, "drawn in {lists} of {runs}");
+            let Some(rows) = pass.narrowed else { continue };
+            // Two rows of 40 points, five cells.
+            let foot = f32::from(room.y) + 5.0;
+            let (from, to) = ((f32::from(room.x) + 0.1, f32::from(room.y) + 0.1), (f32::from(room.right()) - 0.1, foot - 0.1));
+            assert!(rows.holds(from) && rows.holds(to), "{rows:?} in {room:?}");
+            assert!(!rows.holds((from.0, foot + 0.5)) && !rows.holds((to.0 + 1.0, from.1)), "and no more: {rows:?} in {room:?}");
+        }
     }
 
     /// `cells` in points, 8×16 a cell.
@@ -3000,11 +3072,14 @@ mod tests {
     fn the_host_lifts_a_rooms_caret_only_while_the_room_is_drawn_and_has_the_keys() {
         let probe = Probe::default();
         let noted = Position { x: 40, y: 9 };
+        let rows = Rect { x: 40, y: 11, width: 50, height: 6 };
         probe.0.borrow_mut().caret = Some(noted);
+        probe.0.borrow_mut().narrowed = Some(rows);
         let mut gui = hosting(&probe);
         gui.ui.set_composition("にほ");
         render_at(&mut gui, 100, 30);
         assert_eq!(gui.ui.caret_at(), Some(noted), "the room's caret, on the GUI's surface");
+        assert_eq!(gui.ui.narrowed(), Some(rows.into()), "and the rows its field narrows");
         assert_eq!(probe.0.borrow().compositions, ["にほ"], "the composition went down before the draw");
 
         show(&mut gui, Hall::Log);
@@ -3017,7 +3092,7 @@ mod tests {
         show(&mut gui, Hall::Room(RoomId::Libraries));
         super::super::servers::open_add(&mut gui);
         render_at(&mut gui, 100, 30);
-        assert_eq!(gui.ui.caret_at(), None, "the GUI's modal laid itself over the note");
+        assert_eq!((gui.ui.caret_at(), gui.ui.narrowed()), (None, None), "the GUI's modal laid itself over the note");
         let handed = probe.0.borrow().compositions.last().cloned();
         assert_eq!(handed.as_deref(), Some(""), "a composition under a GUI modal is its own field's");
 

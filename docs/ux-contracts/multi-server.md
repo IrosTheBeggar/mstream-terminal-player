@@ -1132,7 +1132,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
   for it out of the form, and the trust in its certificate. And what an input
   method composed was printed as it was typed, a password's letters among it;
   it is printed by its length, and a command to the worker by `***` where it
-  carries a password or a code. A line of the credentials file that cannot be
+  carries a password or a code. Letters still being composed for a password
+  stood in clear in the field pressed next, the name's, and were typed into
+  it: a press ends a composition. A line of the credentials file that cannot be
   read was printed whole, a token or a pairing code in it: it is told by its
   number.
   **Left as it is:** `mstream-player login` says that the password goes over
