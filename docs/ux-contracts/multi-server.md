@@ -1418,8 +1418,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
   songs' covers and what the track sheet asks went there too, and to a pasted
   code's server that came up while the session was elsewhere. And what was
   asked for a song of a saved server whose address is no address went to the
-  browsed one. **Left as it is:** Auto DJ, armed on a server that is not
-  connected, still asks through the session's connection.
+  browsed one. So did what Auto DJ asks: armed on a server the session was on
+  its way to, it queued songs of the one left as that one's. And its list of
+  genres was the session's while its own server's tunnel was down, and that
+  of the one left while Auto DJ had no server yet and the one picked was not
+  connected; the list says now that it cannot be loaded, and why.
 - **2026-12-22 — An edit of the server one is on is used at once** (clauses 7
   and 8). A password typed for it in Manage servers was tried and saved, and
   the session went on with the old token until it was next connected; where

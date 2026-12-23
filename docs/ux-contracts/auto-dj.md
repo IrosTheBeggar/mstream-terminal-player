@@ -674,7 +674,11 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     again", and a list that comes after all still fills the sheet. A peer's
     guest ticket that ran out gives the same reason, though it is renewed
     with nobody signing in (multi-server.md clause 27): opened again, the
-    sheet asks anew. Gated `Needs server 6.7.1+`.
+    sheet asks anew. Where the DJ's server cannot be asked yet, the reason
+    is "that server is not reachable yet"; with no server for the DJ yet,
+    and none connected, it is "Auto DJ needs a server — connect to one
+    first." No other server is asked instead *(2026-12-22)*. Gated `Needs
+    server 6.7.1+`.
 49. **Skip words** (the keyword filter, clause 26) — the words, or `Off`.
     Its sheet: the kit's text input — a 3-row card that takes every letter
     typed (hint: e.g. "live" or "remix") — with `+` framed beside it;

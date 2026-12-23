@@ -2355,6 +2355,63 @@ fn a_rating_a_playlist_and_a_cover_go_to_no_server_but_the_songs_own() {
     assert!(asked(&mut app, "nas:3000").is_empty());
 }
 
+/// What Auto DJ asks its server went to the server left as well, while the
+/// session was on its way to the DJ's: the songs picked there were queued as
+/// this one's, and Preview, what the server offers, its genres and Recently
+/// played were the other's. So were the genres while Auto DJ had no server
+/// yet and the one picked was not connected.
+#[test]
+fn auto_dj_asks_no_server_but_its_own() {
+    let _en = english();
+    let asked = |app: &mut App, server: &str| -> Vec<Option<(String, Option<String>)>> {
+        app.lane.pending = false;
+        app.dj_panel.sample_pending = false;
+        let mut effects = app.request_turn();
+        effects.extend(app.sample_dj());
+        effects.extend(app.probe_dj());
+        effects.extend(app.dj_want_recent(server));
+        effects.extend(app.dj_genres_ask(crate::api::types::GenreSource::Tag));
+        effects.extend(app.open_genre_picker());
+        let whom = |effect: Effect| match effect {
+            Effect::Api(cmd) => cmd.reach().map(|reach| (reach.base.clone(), reach.token.clone())),
+            other => panic!("{other:?}"),
+        };
+        effects.into_iter().map(whom).collect()
+    };
+    let by = |base: &str, token: &str| vec![Some((base.to_string(), Some(token.to_string()))); 6];
+    let host = "http://host:3000";
+    let mut app = connected_app();
+    app.arm_dj(host.into());
+    assert_eq!(asked(&mut app, host), vec![None; 6], "its own client, while it is connected");
+    app.adopt_server(office_session(), None);
+    app.arm_dj(OFFICE.into());
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "on its way");
+    app.apply_event(did_not_answer(OFFICE));
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "and offline");
+
+    // A server whose tunnel is down is asked nothing. A turn is owed then,
+    // and the list of the genres, which was the session's, says why it has
+    // none.
+    app.servers.push(faraway());
+    app.arm_dj(FARAWAY.into());
+    assert!(asked(&mut app, FARAWAY).is_empty() && app.lane.owed);
+    let genres = app.dj_panel.genres.as_ref().expect("the list is open");
+    assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some("that server is not reachable yet")));
+
+    // Nor is another asked for the genres while there is no server for it.
+    let mut app = connected_app();
+    app.adopt_server(office_session(), None);
+    app.apply_event(did_not_answer(OFFICE));
+    let sheet: fn(&mut App) -> Vec<Effect> = |app| app.dj_genres_ask(GenreSource::Tag);
+    let picker: fn(&mut App) -> Vec<Effect> = App::open_genre_picker;
+    for open in [sheet, picker] {
+        assert!(open(&mut app).is_empty());
+        let genres = app.dj_panel.genres.as_ref().expect("the list is open");
+        let why = "Auto DJ needs a server — connect to one first.";
+        assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some(why)));
+    }
+}
+
 /// `id` did not answer its Connect, or took no such password.
 fn did_not_answer(id: &str) -> Event {
     Event::ConnectFailed { id: id.into(), why: "no answer".into() }
