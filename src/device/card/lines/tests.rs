@@ -12,9 +12,9 @@ use crate::device::card::sync::tests::{
     Fake, SERIAL, Scratch, Wave, card as set_up_card, envs, logged, peaks_of, rock, server, sync_now,
     with_hidden, with_moods,
 };
-use crate::device::card::volume::{Fs, Table};
+use crate::device::card::volume::{Fs, Serial, Table};
 use crate::device::card::worker::fixtures as f;
-use crate::device::card::worker::tests::{Here, Shelf, home_server, volume_at};
+use crate::device::card::worker::tests::{Here, Shelf, gym_at, home_server, volume_at};
 
 fn now() -> u64 {
     super::now()
@@ -252,6 +252,16 @@ impl Bench {
     ) -> i32 {
         command(self.setup(), &self.home, drive, what, flags, answer, term)
     }
+
+    /// The set-up card as the OS lists it before its serial: its key then.
+    fn before_its_serial(&self) -> String {
+        let mut key = String::new();
+        self.shelf.relist(&self.key, |found| {
+            found.volume.serial = None;
+            key = worker::key_of(found);
+        });
+        key
+    }
 }
 
 /// One command on the shelf, its exit code and its lines; `answer` the
@@ -265,9 +275,21 @@ fn command(
     answer: Option<bool>,
     term: &mut Term,
 ) -> i32 {
-    let mut ask = |_: &str| answer;
+    command_asking(setup, home, drive, what, flags, &mut |_| answer, term)
+}
+
+/// [`command`], its question put to `ask`.
+fn command_asking(
+    setup: Setup,
+    home: &ServerLink,
+    drive: Option<&str>,
+    what: What,
+    flags: &Flags,
+    ask: &mut dyn FnMut(&str) -> Option<bool>,
+    term: &mut Term,
+) -> i32 {
     let ctrl_c = AtomicU8::new(term.ctrl_c.load(Ordering::SeqCst));
-    let mut io = Io { out: &mut term.out, err: &mut term.err, ask: &mut ask, ctrl_c: &ctrl_c };
+    let mut io = Io { out: &mut term.out, err: &mut term.err, ask, ctrl_c: &ctrl_c };
     match drive {
         None => cards(setup, vec![home.clone()], &mut io),
         Some(drive) => card(setup, vec![home.clone()], drive, &what, flags, &mut io),
@@ -654,6 +676,112 @@ fn a_sync_says_the_mood_scores_it_brought() {
     assert_eq!(b.server.lock().unwrap().mood_calls.len(), 1, "one call");
 }
 
+/// A question stays open for as long as the listener likes, and a card the
+/// OS lists before its serial may have it by the answer: the command goes on
+/// with the card under the key it has then. Each line of its run is said as
+/// it comes, a file skipped and the run's own notes: told under the new key,
+/// they were looked for under the old one.
+#[test]
+fn a_sync_whose_cards_serial_comes_at_the_question_says_every_line_of_its_run() {
+    let scratch = Scratch::new("lines-rekey");
+    let b = bench(&scratch);
+    with_moods(&b.server);
+    let broken = "Rock/Artist A/Album B/02.flac";
+    b.server.lock().unwrap().broken.insert(broken.into());
+    let key = b.before_its_serial();
+    let mut ask = |_: &str| {
+        b.shelf.relist(&key, |found| found.volume.serial = Some(Serial::Fat(SERIAL)));
+        b.shelf.looked_at();
+        Some(true)
+    };
+    let (flags, mut term) = (Flags::default(), Term::new());
+    let code = command_asking(b.setup(), &b.home, Some(&key), What::Sync, &flags, &mut ask, &mut term);
+    let said = term.said();
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains(&format!("\n  skipped {broken}: ")), "{said}");
+    assert!(said.contains("\n  mood scores for "), "{said}");
+}
+
+/// And each line of its plays' job: why none went.
+#[test]
+fn plays_of_a_card_whose_serial_comes_at_the_question_say_why_none_went() {
+    let scratch = Scratch::new("lines-rekey-plays");
+    let b = bench(&scratch);
+    let base = b.home.base.clone().expect("the fake server's address");
+    let synced = sync_now(&b.sim, &base, &rock(), &mut envs()).0;
+    assert!(matches!(synced.end, crate::device::card::sync::End::Ran(_)), "{:?}", synced.end);
+    let play = logged(&b.sim, "Album B/01.mp3", 1, 1_791_850_000_000);
+    std::fs::write(scratch.0.join("card/.player/plays.jnl"), play).unwrap();
+    b.server.lock().unwrap().no_stats = true;
+    let key = b.before_its_serial();
+    let mut ask = |_: &str| {
+        b.shelf.relist(&key, |found| found.volume.serial = Some(Serial::Fat(SERIAL)));
+        b.shelf.looked_at();
+        Some(true)
+    };
+    let (flags, mut term) = (Flags::default(), Term::new());
+    let code = command_asking(b.setup(), &b.home, Some(&key), What::Plays, &flags, &mut ask, &mut term);
+    let said = term.said();
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("\n  the server takes no plays (it has no Stats API): they wait\n"), "{said}");
+}
+
+/// The listener's yes is for the card the plan was of. That one taken out
+/// while the question waited, and another put in its reader, both listed
+/// with no serial and so under one key: nothing is sent, the command says
+/// why it stops, and the other card, which the sync would have filled, is
+/// as it was.
+#[test]
+fn a_yes_given_for_a_card_taken_out_meanwhile_reaches_no_other() {
+    let scratch = Scratch::new("lines-swapped");
+    let b = bench(&scratch);
+    let key = b.before_its_serial();
+    let folder = scratch.0.join("gym");
+    gym_at(&folder, SERIAL + 1);
+    let gym = FatSim::new(&folder, SERIAL + 1);
+    let before = gym.image();
+    let mut ask = |_: &str| {
+        b.shelf.take(&key);
+        b.shelf.looked_at();
+        let mut found = volume_at(&scratch.0.join("card"), Fs::Fat32, SERIAL + 1);
+        found.volume.serial = None;
+        b.shelf.put_from(found, SERIAL + 1, folder.clone());
+        b.shelf.looked_at();
+        Some(true)
+    };
+    let (flags, mut term) = (Flags::default(), Term::new());
+    let code = command_asking(b.setup(), &b.home, Some(&key), What::Sync, &flags, &mut ask, &mut term);
+    let said = term.said();
+    assert!(gym.image() == before, "Gym was written: {said}");
+    assert_eq!(code, 3, "run it again later: {said}");
+    assert!(said.contains("the card was taken out"), "{said}");
+}
+
+/// Nor does it reach that card itself put back by the answer, its serial the
+/// same: what its plan said may be old. The listener is told to run it
+/// again, and that syncs it.
+#[test]
+fn a_yes_given_for_a_card_that_left_and_is_back_is_asked_again() {
+    let scratch = Scratch::new("lines-put-back");
+    let b = bench(&scratch);
+    let before = b.sim.image();
+    let mut ask = |_: &str| {
+        b.shelf.take(&b.key);
+        b.shelf.looked_at();
+        b.shelf.put(volume_at(&scratch.0.join("card"), Fs::Fat32, SERIAL), SERIAL);
+        b.shelf.looked_at();
+        Some(true)
+    };
+    let (flags, mut term) = (Flags::default(), Term::new());
+    let code = command_asking(b.setup(), &b.home, Some(&b.key), What::Sync, &flags, &mut ask, &mut term);
+    let said = term.said();
+    assert_eq!(code, 3, "run it again later: {said}");
+    assert!(said.contains(TAKEN_OUT) && b.sim.image() == before, "{said}");
+    let mut term = Term::new();
+    let code = b.run(Some(&b.key), What::Sync, &flags, Some(true), &mut term);
+    assert_eq!(code, 0, "{}", term.said());
+}
+
 #[test]
 fn ctrl_c_stops_the_sync_at_its_next_save_and_says_run_it_again() {
     let scratch = Scratch::new("lines-stop");
@@ -784,7 +912,7 @@ fn a_worker_gone_under_a_sync_ends_the_command_with_a_line() {
     let mut ask = |_: &str| None;
     let ctrl_c = AtomicU8::new(0);
     let mut io = Io { out: &mut term.out, err: &mut term.err, ask: &mut ask, ctrl_c: &ctrl_c };
-    let code = run(&mut session, "E:\\", Allow::default(), &Flags::default(), &mut io);
+    let code = run(&mut session, Allow::default(), &Flags::default(), &mut io);
     assert_eq!(code, 1);
     assert!(term.said().contains("the card transfer stopped unexpectedly"), "{}", term.said());
 }
@@ -799,7 +927,7 @@ fn a_worker_gone_before_the_cards_settle_ends_the_command_with_a_line() {
     drop(tell);
     let mut session = Session::of(link, events);
     let t0 = Instant::now();
-    let settled = session.settle(None);
+    let settled = session.settle();
     assert!(matches!(settled, Err(Unsettled::Gone)) && t0.elapsed() < Duration::from_secs(60));
     let mut term = Term::new();
     let code = with_io(&mut term, |io| unsettled(settled, io));
@@ -874,13 +1002,22 @@ fn a_runs_counts_are_said_to_the_end_and_once() {
     assert_eq!(said.matches("  10 of 10 files · ").count(), 1, "{said}");
 }
 
-/// A session on the test's channels, with eight notes of other cards and
-/// `card` already told: the fold keeps no more notes than that.
-fn busy_session(card: &CardView) -> (Session, std::sync::mpsc::Sender<Event>) {
-    let (link, _inbox) = Link::pair();
+/// A session on the test's channels, `card` the command's and told: the
+/// worker's inbox, and its reports to tell.
+fn session_on(card: &CardView) -> (Session, Receiver<worker::In>, std::sync::mpsc::Sender<Event>) {
+    let (link, inbox) = Link::pair();
     let (tell, events) = std::sync::mpsc::channel();
     let mut session = Session::of(link, events);
+    session.key = card.key.clone();
     tell.send(Event::Card(Box::new(card.clone()))).unwrap();
+    session.pump(Duration::from_millis(50));
+    (session, inbox, tell)
+}
+
+/// [`session_on`], with eight notes of other cards already told: the fold
+/// keeps no more notes than that.
+fn busy_session(card: &CardView) -> (Session, std::sync::mpsc::Sender<Event>) {
+    let (mut session, _inbox, tell) = session_on(card);
     for n in 0..8 {
         tell.send(Event::Note(Note::Ejected { card: format!("Card {n}") })).unwrap();
     }
@@ -892,17 +1029,15 @@ fn busy_session(card: &CardView) -> (Session, std::sync::mpsc::Sender<Event>) {
 #[test]
 fn with_four_cards_a_failed_setup_says_so_and_exits_one() {
     let card = f::ready("E:", now());
-    let key = card.key.clone();
     let (mut session, tell) = busy_session(&card);
     // The job begins and ends before the command looks: all three told in
     // one pump. Its card told busy is seen all the same.
-    let busy = f::with(card.clone(), |c| c.busy = Some(worker::Job::Apply));
-    tell.send(Event::Card(Box::new(busy))).unwrap();
+    tell.send(at(&card, Some(Job::Apply))).unwrap();
     tell.send(Event::Note(Note::Failed { why: "the card is read-only".into() })).unwrap();
-    tell.send(Event::Card(Box::new(card))).unwrap();
+    tell.send(at(&card, None)).unwrap();
     let mut term = Term::new();
     let t0 = Instant::now();
-    let code = with_io(&mut term, |io| wait_job(&mut session, &key, io, "E:'s settings are changed."));
+    let code = with_io(&mut term, |io| wait_job(&mut session, io, "E:'s settings are changed."));
     assert!(t0.elapsed() < Duration::from_secs(60), "never waited out");
     drop(tell);
     let said = term.said();
@@ -913,25 +1048,196 @@ fn with_four_cards_a_failed_setup_says_so_and_exits_one() {
 #[test]
 fn with_four_cards_an_eject_that_answered_is_said() {
     let card = f::ready("E:", now());
-    let key = card.key.clone();
     let (mut session, tell) = busy_session(&card);
     tell.send(Event::Note(Note::Ejected { card: "Car music".into() })).unwrap();
     let mut term = Term::new();
     let t0 = Instant::now();
-    let code = with_io(&mut term, |io| eject(&mut session, &key, io));
+    let code = with_io(&mut term, |io| eject(&mut session, io));
     let said = term.said();
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("(Car music) can be taken out.") && t0.elapsed() < Duration::from_secs(30), "{said}");
+}
+
+/// A command on a session, as `device card` runs it: with no server saved.
+type Command = fn(&mut Session, &Flags, &mut Io) -> i32;
+
+const SET_UP: Command = |session, flags, io| set_up(session, flags, &[], io);
+const PLAYS: Command = |session, flags, io| plays(session, flags, io);
+const SYNC: Command = |session, flags, io| sync(session, flags, &[], io);
+const EJECT: Command = |session, _, io| eject(session, io);
+
+/// `command` on `card`, its question answered yes, the worker the test:
+/// asked for something, it tells `events` in turn, apart, so that the
+/// command sees each by itself (told together, they come to the same). The
+/// exit code and what was said.
+fn answered_with(card: &CardView, command: Command, events: Vec<Event>) -> (i32, String) {
+    let (mut session, inbox, tell) = session_on(card);
+    let worker = std::thread::spawn(move || {
+        inbox.recv_timeout(Duration::from_secs(30)).expect("something asked for");
+        for event in events {
+            tell.send(event).unwrap();
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        (inbox, tell)
+    });
+    let yes = Flags { yes: true, covers: Some(false), ..Flags::default() };
+    let mut term = Term::new();
+    let code = with_io(&mut term, |io| command(&mut session, &yes, io));
+    drop(worker.join().expect("the worker's side"));
+    (code, term.said())
+}
+
+/// `card` told with `job` under way on it.
+fn at(card: &CardView, job: Option<Job>) -> Event {
+    Event::Card(Box::new(f::with(card.clone(), |c| c.busy = job)))
+}
+
+/// A job whose card left its reader before its end was told is not said to
+/// be done, and the command says why it stops: whatever is told of the next
+/// card at its key, or of the card itself put back, whose slot is new.
+#[test]
+fn a_job_whose_card_is_taken_out_is_not_said_to_be_done() {
+    let numbered = f::ready("E:", now());
+    let bare = f::with(numbered.clone(), |c| {
+        c.found.volume.serial = None;
+        c.key = worker::key_of(&c.found);
+    });
+    let left_at = |card: &CardView, job: Job| {
+        let gone = Event::Gone { key: card.key.clone() };
+        vec![at(card, Some(job)), gone, at(card, None), at(card, Some(Job::Look)), at(card, None)]
+    };
+    let jobs = [("the settings", SET_UP, Job::Apply), ("the plays", PLAYS, Job::Plays)];
+    for card in [&numbered, &bare] {
+        for (what, command, job) in jobs {
+            let (code, said) = answered_with(card, command, left_at(card, job));
+            assert_eq!(code, 1, "{what}: {said}");
+            assert!(said.contains(TAKEN_OUT) && !said.contains("settings are changed"), "{what}: {said}");
+        }
+        // All of it told before the command looks.
+        let (mut session, _inbox, tell) = session_on(card);
+        left_at(card, Job::Apply).into_iter().for_each(|event| tell.send(event).unwrap());
+        let mut term = Term::new();
+        let code = with_io(&mut term, |io| wait_job(&mut session, io, "E:'s settings are changed."));
+        assert_eq!((code, term.said().contains(TAKEN_OUT)), (1, true), "{}", term.said());
+    }
+}
+
+/// A job ends before the look at the card after it does: its card taken out
+/// during that look, what was asked for is done, and said to be.
+#[test]
+fn a_job_that_ended_is_done_though_its_card_leaves_in_the_look_after_it() {
+    let card = f::ready("E:", now());
+    let gone = Event::Gone { key: card.key.clone() };
+    let events = vec![at(&card, Some(Job::Apply)), at(&card, Some(Job::Look)), gone];
+    let (code, said) = answered_with(&card, SET_UP, events);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("'s settings are changed.") && !said.contains(TAKEN_OUT), "{said}");
+    let sent = Event::Note(Note::PlaysSent { n: 37, server: "Home".into() });
+    let gone = Event::Gone { key: card.key.clone() };
+    let events = vec![at(&card, Some(Job::Plays)), sent, at(&card, Some(Job::Look)), gone];
+    let (code, said) = answered_with(&card, PLAYS, events);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("37 plays sent to Home.") && !said.contains(TAKEN_OUT), "{said}");
+}
+
+/// An eject is often why its card is gone: its answer is waited for. A card
+/// gone before the worker heard of the eject has none to come, and the
+/// command says so at once, where it waited five minutes.
+#[test]
+fn an_eject_waits_for_its_answer_past_its_cards_leaving_only_when_it_began() {
+    let card = f::ready("E:", now());
+    let gone = || Event::Gone { key: card.key.clone() };
+    let ejected = Event::Note(Note::Ejected { card: "Car music".into() });
+    let (code, said) = answered_with(&card, EJECT, vec![at(&card, Some(Job::Eject)), gone(), ejected]);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("(Car music) can be taken out."), "{said}");
+    let (code, said) = answered_with(&card, EJECT, vec![gone()]);
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains(TAKEN_OUT), "{said}");
+}
+
+/// No question's yes is sent once its card is gone, each command's the
+/// same: a new card's set-up, a card's settings, its new identity, its
+/// plays, its sync. Another card is told at its key by the answer, neither
+/// having a serial.
+#[test]
+fn no_yes_is_sent_once_its_card_is_gone() {
+    let ready = || f::ready("E:", now());
+    let copied = f::with(ready(), |c| f::facts(c).copied = true);
+    let none = Flags::default;
+    let named = Flags { name: Some("Gym".into()), ..none() };
+    let covers = Flags { covers: Some(false), ..none() };
+    let identity = Flags { new_identity: true, ..none() };
+    let commands: [(&str, CardView, Flags, Command, i32); 5] = [
+        ("a set-up", f::new_card("E:"), named, SET_UP, 1),
+        ("the settings", ready(), covers, SET_UP, 1),
+        ("an identity", copied, identity, SET_UP, 1),
+        ("the plays", ready(), none(), PLAYS, 1),
+        ("a sync", ready(), none(), SYNC, 3),
+    ];
+    for (what, card, flags, command, code) in commands {
+        let card = f::with(card, |c| {
+            c.found.volume.serial = None;
+            c.key = worker::key_of(&c.found);
+        });
+        let (mut session, inbox, tell) = session_on(&card);
+        let (mut term, mut asked) = (Term::new(), 0);
+        let mut ask = |_: &str| {
+            asked += 1;
+            tell.send(Event::Gone { key: card.key.clone() }).unwrap();
+            tell.send(Event::Card(Box::new(card.clone()))).unwrap();
+            Some(true)
+        };
+        let ctrl_c = AtomicU8::new(0);
+        let mut io = Io { out: &mut term.out, err: &mut term.err, ask: &mut ask, ctrl_c: &ctrl_c };
+        let ended = command(&mut session, &flags, &mut io);
+        let said = term.said();
+        assert_eq!((asked, ended), (1, code), "{what}: {said}");
+        assert!(said.contains(TAKEN_OUT), "{what}: {said}");
+        let sent = worker::sent(&inbox);
+        assert!(sent.is_empty(), "{what}: {sent:?}");
+    }
+}
+
+/// A gate the run met and a flag answers is put away as the sync starts
+/// again, under the key the card has by then (its serial came): left
+/// standing, it ends the command as a sync refused while the sync runs.
+#[test]
+fn a_gate_its_flag_answers_is_put_away_under_the_cards_new_key() {
+    let gated = f::with(f::ready("E:", now()), |c| c.gate = Some(vec![Gate::Proxy { peer: 4 }]));
+    let card = f::with(f::ready("E:", now()), |c| {
+        c.found.volume.serial = None;
+        c.key = worker::key_of(&c.found);
+    });
+    let (mut session, inbox, tell) = session_on(&card);
+    let (from, to) = (card.key.clone(), gated.key.clone());
+    // The worker's side: the gate met, the sync asked for again, and no more.
+    let worker = std::thread::spawn(move || {
+        let next = || match inbox.recv_timeout(Duration::from_secs(30)) {
+            Ok(worker::In::Cmd(cmd)) => cmd,
+            _ => panic!("no command"),
+        };
+        let first = next();
+        tell.send(Event::Rekeyed { from, to }).unwrap();
+        tell.send(Event::Card(Box::new(gated))).unwrap();
+        [first, next()]
+    });
+    let mut term = Term::new();
+    let flags = Flags { through_parent: true, ..Flags::default() };
+    with_io(&mut term, |io| run(&mut session, Allow::default(), &flags, io));
+    let through = Allow { proxy_copies: vec![4], ..Allow::default() };
+    let sync = |key: &str, allow: Allow| Cmd::Sync { key: key.into(), allow: Box::new(allow) };
+    let asked = [sync(&card.key, Allow::default()), sync(&session.key, through)];
+    assert_eq!(worker.join().expect("the worker's side"), asked);
+    assert_ne!(session.key, card.key, "the key with the serial");
+    assert_eq!(session.card().expect("its card").gate, None, "{}", term.said());
 }
 
 #[test]
 fn a_run_with_more_log_lines_than_the_fold_keeps_says_every_skipped_one() {
     let card = f::ready("E:", now());
     let key = card.key.clone();
-    let (link, _inbox) = Link::pair();
-    let (tell, events) = std::sync::mpsc::channel();
-    let mut session = Session::of(link, events);
-    tell.send(Event::Card(Box::new(f::syncing("E:", now())))).unwrap();
+    let (mut session, _inbox, tell) = session_on(&f::syncing("E:", now()));
     for n in 0..450 {
         let item = LogItem::Skipped { path: format!("Rock/{n:03}.mp3"), why: "gone".into() };
         tell.send(Event::Log { key: key.clone(), item }).unwrap();
@@ -939,7 +1245,7 @@ fn a_run_with_more_log_lines_than_the_fold_keeps_says_every_skipped_one() {
     let ended = f::with(card, |c| c.ended = Some(worker::Ended::Stopped { at: 1_204, of: 4_812 }));
     tell.send(Event::Card(Box::new(ended))).unwrap();
     let mut term = Term::new();
-    with_io(&mut term, |io| run(&mut session, &key, Allow::default(), &Flags::default(), io));
+    with_io(&mut term, |io| run(&mut session, Allow::default(), &Flags::default(), io));
     let said = term.said();
     assert_eq!(said.matches("  skipped Rock/").count(), 450, "{said}");
     assert!(said.contains("skipped Rock/000.mp3: gone") && said.contains("skipped Rock/449.mp3: gone"));

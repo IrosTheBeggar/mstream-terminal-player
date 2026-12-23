@@ -27,8 +27,8 @@ use super::plan::{Hidden, TRACK_CAP};
 use super::state::{Convert, LabelFault};
 use super::volume::{Fs, Refusal, Table};
 use super::worker::{
-    self, Allow, CardView, Cmd, Ended, Event, Fold, Gate, Link, LogItem, Next, Note, Pause, Phase, Planned,
-    Read, Run, Server, ServerLink, Setup, Want,
+    self, Allow, CardView, Cmd, Ended, Event, Fold, Gate, Job, Link, LogItem, Next, Note, Pause, Phase,
+    Planned, Read, Run, Server, ServerLink, Setup, Want,
 };
 use crate::admin::fmt_count;
 use crate::api::urls::{TransferBitrate, TransferCodec};
@@ -184,7 +184,8 @@ impl Io<'_> {
 
 // ── The worker, driven ──────────────────────────────────────────────────────
 
-/// The transfer worker for one command: its link, its reports folded.
+/// The transfer worker for one command: its link, its reports folded, and
+/// the card the command is for.
 struct Session {
     link: Link,
     events: Receiver<Event>,
@@ -193,13 +194,31 @@ struct Session {
     told: Instant,
     /// The worker is gone: nothing more will be told.
     gone: bool,
-    /// Every note and log line told, in order: the command reads its
-    /// results here, never in the fold's, which keeps only the last few.
+    /// The card, once picked, by the key it has now: one listed before its
+    /// serial is given another as that comes ([`Event::Rekeyed`]).
+    key: String,
+    /// The card was taken out. Whatever is told under its key since, itself
+    /// put back or, with no serial, another in its reader, isn't as the
+    /// listener was asked about it.
+    taken_out: bool,
+    /// Every note told, and every log line of the card, in order: the
+    /// command reads its results here, never in the fold's, which keeps
+    /// only the last few.
     notes: Vec<Note>,
-    logs: Vec<(String, LogItem)>,
-    /// The cards told busy since a wait for a job last looked: a job that
-    /// began and ended within one pump is seen to have begun.
-    busied: Vec<String>,
+    logs: Vec<LogItem>,
+    /// What was told of the job last asked for.
+    job: JobStep,
+}
+
+/// How far the job a command asked for has come, as its card was told until
+/// it was taken out: one that began and ended within one pump is seen to
+/// have done both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum JobStep {
+    Asked,
+    Begun,
+    /// Ended, the look at the card after it under way or not.
+    Ended,
 }
 
 /// Why the cards couldn't be read and asked.
@@ -218,9 +237,18 @@ impl Session {
     }
 
     fn of(link: Link, events: Receiver<Event>) -> Session {
-        let (notes, logs, busied) = (Vec::new(), Vec::new(), Vec::new());
-        let (fold, told) = (Fold::default(), Instant::now());
-        Session { link, events, fold, told, gone: false, notes, logs, busied }
+        Session {
+            link,
+            events,
+            fold: Fold::default(),
+            told: Instant::now(),
+            gone: false,
+            key: String::new(),
+            taken_out: false,
+            notes: Vec::new(),
+            logs: Vec::new(),
+            job: JobStep::Asked,
+        }
     }
 
     /// Folds what was told within `wait`.
@@ -242,8 +270,17 @@ impl Session {
             }
             match &event {
                 Event::Note(note) => self.notes.push(note.clone()),
-                Event::Log { key, item } => self.logs.push((key.clone(), item.clone())),
-                Event::Card(view) if view.busy.is_some() => self.busied.push(view.key.clone()),
+                Event::Log { key, item } if self.its(key) => self.logs.push(item.clone()),
+                Event::Card(view) if self.its(&view.key) => {
+                    let at_it = view.busy.is_some_and(|job| job != Job::Look);
+                    self.job = match self.job {
+                        JobStep::Asked if at_it => JobStep::Begun,
+                        JobStep::Begun if !at_it => JobStep::Ended,
+                        step => step,
+                    };
+                }
+                Event::Rekeyed { from, to } if self.its(from) => self.key = to.clone(),
+                Event::Gone { key } if self.its(key) => self.taken_out = true,
                 _ => {}
             }
             self.fold.apply(event);
@@ -251,11 +288,11 @@ impl Session {
         }
     }
 
-    /// Folds until the readers were looked at and the cards (or the one at
-    /// `key`) are read and their servers asked, quiet a moment. Err: the
-    /// volumes can't be listed, or the worker is gone (it tells nothing
-    /// more, and waiting would only spin).
-    fn settle(&mut self, key: Option<&str>) -> Result<(), Unsettled> {
+    /// Folds until the readers were looked at and the cards are read and
+    /// their servers asked, quiet a moment. Err: the volumes can't be
+    /// listed, or the worker is gone (it tells nothing more, and waiting
+    /// would only spin).
+    fn settle(&mut self) -> Result<(), Unsettled> {
         let t0 = Instant::now();
         loop {
             self.pump(Duration::from_millis(50));
@@ -265,18 +302,35 @@ impl Session {
             if let Some(why) = &self.fold.failed {
                 return Err(Unsettled::Volumes(why.clone()));
             }
-            let cards = self.fold.cards.iter().filter(|c| key.is_none_or(|k| c.key == k));
-            let settled = self.fold.watched && cards.into_iter().all(settled);
+            let settled = self.fold.watched && self.fold.cards.iter().all(settled);
             if (settled && self.told.elapsed() >= QUIET) || t0.elapsed() >= SETTLE_WITHIN {
                 return Ok(());
             }
         }
     }
 
-    /// The card known by `key`, under the key it has now.
-    fn card(&self, key: &str) -> Option<&CardView> {
-        let key = self.fold.key_now(key);
-        self.fold.cards.iter().find(|c| c.key == key)
+    /// Whether what is told under `key` is told of the command's card.
+    fn its(&self, key: &str) -> bool {
+        !self.taken_out && self.key == key
+    }
+
+    /// The command's card, until it is taken out.
+    fn card(&self) -> Option<&CardView> {
+        self.fold.cards.iter().find(|c| self.its(&c.key))
+    }
+
+    /// Sends `cmd` for the command's card, by the key it has now: what was
+    /// told while the question waited is read first. False, and nothing
+    /// sent, once the card was taken out: a yes given for it never goes to
+    /// another, put in under its key meanwhile.
+    fn send(&mut self, cmd: impl FnOnce(String) -> Cmd) -> bool {
+        self.pump(Duration::ZERO);
+        if self.taken_out {
+            return false;
+        }
+        self.job = JobStep::Asked;
+        self.link.send(cmd(self.key.clone()));
+        true
     }
 
     /// Lets the worker end: nothing runs by now.
@@ -296,6 +350,10 @@ impl Session {
 /// The worker ended under a command (a fault of its own): the line said.
 const WORKER_GONE: &str = "the card transfer stopped unexpectedly: nothing more will be done";
 
+/// The command's card left its reader before the command was done with it,
+/// as its question waited or after: the line said.
+const TAKEN_OUT: &str = "the card was taken out: put it back and run it again";
+
 /// Settings applied to a card no saved server answers.
 const NOT_SAVED: &str = "settings written, but not its libraries, server or peers: no server saved here is this card's";
 
@@ -312,7 +370,7 @@ pub(crate) fn settled(card: &CardView) -> bool {
 /// the volumes can't be listed.
 pub(crate) fn cards(setup: Setup, servers: Vec<ServerLink>, io: &mut Io) -> i32 {
     let mut session = Session::start(setup, servers);
-    if let Some(code) = unsettled(session.settle(None), io) {
+    if let Some(code) = unsettled(session.settle(), io) {
         return code;
     }
     let lines: Vec<String> = session.fold.cards.iter().filter(|c| !c.out).map(card_line).collect();
@@ -508,10 +566,10 @@ pub(crate) fn card(
     io: &mut Io,
 ) -> i32 {
     let mut session = Session::start(setup, servers.clone());
-    if let Some(code) = unsettled(session.settle(None), io) {
+    if let Some(code) = unsettled(session.settle(), io) {
         return code;
     }
-    let key = match pick(&session.fold.cards, drive) {
+    session.key = match pick(&session.fold.cards, drive) {
         Ok(key) => key,
         Err(why) => {
             io.warn(&why);
@@ -519,11 +577,11 @@ pub(crate) fn card(
         }
     };
     let code = match what {
-        What::Status => status(&session, &key, io),
-        What::Setup => set_up(&mut session, &key, flags, &servers, io),
-        What::Sync => sync(&mut session, &key, flags, &servers, io),
-        What::Plays => plays(&mut session, &key, flags, io),
-        What::Eject => eject(&mut session, &key, io),
+        What::Status => status(&session, io),
+        What::Setup => set_up(&mut session, flags, &servers, io),
+        What::Sync => sync(&mut session, flags, &servers, io),
+        What::Plays => plays(&mut session, flags, io),
+        What::Eject => eject(&mut session, io),
     };
     session.end();
     code
@@ -561,8 +619,8 @@ fn pick(cards: &[CardView], drive: &str) -> Result<String, String> {
 }
 
 /// `status`: the Card view's facts as `key  value` lines; it writes nothing.
-fn status(session: &Session, key: &str, io: &mut Io) -> i32 {
-    let Some(card) = session.card(key) else { return 2 };
+fn status(session: &Session, io: &mut Io) -> i32 {
+    let Some(card) = session.card() else { return 2 };
     for (k, v) in facts_rows(card) {
         io.say(&format!("{k:<KEY_W$}{v}"));
     }
@@ -716,18 +774,19 @@ fn server_named<'a>(servers: &'a [ServerLink], name: &str) -> Result<&'a ServerL
     })
 }
 
-/// Waits for a job on the card to end: true once it has (its card told
-/// with no job, or a note said how it went).
-fn job_done(session: &mut Session, key: &str, began: &mut bool) -> bool {
+/// Waits for the job asked for to end: true once it has and the look after
+/// it is through, or the card was taken out or the worker is gone, and
+/// neither will be told.
+fn job_done(session: &mut Session) -> bool {
     session.pump(Duration::from_millis(50));
-    if session.gone {
-        return true;
-    }
-    let busy = session.card(key).is_some_and(|c| c.busy.is_some());
-    let key = session.fold.key_now(key);
-    let told = std::mem::take(&mut session.busied).iter().any(|k| session.fold.key_now(k) == key);
-    *began |= busy || told;
-    *began && !busy
+    let busy = session.card().is_some_and(|c| c.busy.is_some());
+    (session.job == JobStep::Ended && !busy) || session.taken_out || session.gone
+}
+
+/// [`TAKEN_OUT`], and the exit code `code`.
+fn taken_out(code: i32, io: &mut Io) -> i32 {
+    io.warn(TAKEN_OUT);
+    code
 }
 
 /// What a settle that failed says, and the exit code; None when it didn't.
@@ -753,8 +812,8 @@ fn notes_since(session: &Session, from: usize) -> Vec<Note> {
 /// `setup` (clause 50): a new card set up with the flags' settings, or a
 /// set-up card's settings changed (`state.json` only), or a copied card
 /// given an identity of its own.
-fn set_up(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink], io: &mut Io) -> i32 {
-    let Some(card) = session.card(key).cloned() else { return 2 };
+fn set_up(session: &mut Session, flags: &Flags, servers: &[ServerLink], io: &mut Io) -> i32 {
+    let Some(card) = session.card().cloned() else { return 2 };
     let facts = match &card.read {
         Read::Read(facts) => facts.clone(),
         _ => {
@@ -772,8 +831,10 @@ fn set_up(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink
         if !go_on(flags, io, "give it one") {
             return 1;
         }
-        session.link.send(Cmd::NewIdentity { key: key.to_string() });
-        return wait_job(session, key, io, &format!("{} has an identity of its own.", card.drive()));
+        if !session.send(|key| Cmd::NewIdentity { key }) {
+            return taken_out(1, io);
+        }
+        return wait_job(session, io, &format!("{} has an identity of its own.", card.drive()));
     }
     if !facts.newer.is_empty() {
         io.warn(&format!("{}: written by a newer mStream Player: this one can't change it", card.drive()));
@@ -825,8 +886,10 @@ fn set_up(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink
         if !go_on(flags, io, "change them") {
             return 1;
         }
-        session.link.send(Cmd::Apply { key: key.to_string(), want: Box::new(want) });
-        return wait_job(session, key, io, &format!("{}'s settings are changed.", card.drive()));
+        if !session.send(|key| Cmd::Apply { key, want: Box::new(want) }) {
+            return taken_out(1, io);
+        }
+        return wait_job(session, io, &format!("{}'s settings are changed.", card.drive()));
     }
     if facts.music.unlisted > 0 && !flags.adopt && !flags.keep_mine {
         let n = fmt_count(facts.music.unlisted.into());
@@ -850,8 +913,10 @@ fn set_up(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink
     if !go_on(flags, io, "set it up") {
         return 1;
     }
-    session.link.send(Cmd::SetUp { key: key.to_string(), want: Box::new(want) });
-    wait_job(session, key, io, &format!("{drive} is set up: device card {drive} sync fills it."))
+    if !session.send(|key| Cmd::SetUp { key, want: Box::new(want) }) {
+        return taken_out(1, io);
+    }
+    wait_job(session, io, &format!("{drive} is set up: device card {drive} sync fills it."))
 }
 
 /// The settings a set-up or a change writes.
@@ -881,11 +946,9 @@ fn settings_lines(want: &Want, server: &str, io: &mut Io) {
 }
 
 /// A job's end: `done` said, or the note that it failed.
-fn wait_job(session: &mut Session, key: &str, io: &mut Io, done: &str) -> i32 {
-    let from = session.notes.len();
-    session.busied.clear();
-    let (t0, mut began) = (Instant::now(), false);
-    while !job_done(session, key, &mut began) {
+fn wait_job(session: &mut Session, io: &mut Io, done: &str) -> i32 {
+    let (from, t0) = (session.notes.len(), Instant::now());
+    while !job_done(session) {
         if t0.elapsed() >= JOB_WITHIN {
             io.warn("no answer from the card in time");
             return 1;
@@ -907,6 +970,9 @@ fn wait_job(session: &mut Session, key: &str, io: &mut Io, done: &str) -> i32 {
     if session.gone {
         io.warn(WORKER_GONE);
         return 1;
+    }
+    if session.job != JobStep::Ended {
+        return taken_out(1, io);
     }
     io.say(done);
     0
@@ -1028,8 +1094,8 @@ fn peer_name(card: &CardView, id: u32) -> String {
 
 /// `sync` (clauses 51–58): the plan printed, the gates passed by their
 /// flags, then the run, its steps as lines.
-fn sync(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink], io: &mut Io) -> i32 {
-    let Some(mut card) = session.card(key).cloned() else { return 2 };
+fn sync(session: &mut Session, flags: &Flags, servers: &[ServerLink], io: &mut Io) -> i32 {
+    let Some(mut card) = session.card().cloned() else { return 2 };
     let Some(facts) = card.facts().cloned() else {
         io.warn(&format!("{}: {}", card.drive(), state_words(&card).join(" · ")));
         return 1;
@@ -1061,7 +1127,8 @@ fn sync(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink],
             }
             let mut want = Want::of(&facts, Some(&link));
             want.server = Some(link.id.clone());
-            card.next = asked_of(session, key, &want);
+            let Some(next) = asked_of(session, &want) else { return taken_out(3, io) };
+            card.next = next;
             card.server = Server::Saved(link);
             take_over = Some(want);
         }
@@ -1127,10 +1194,11 @@ fn sync(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink],
     // the sync takes the card over.
     if let Some(want) = take_over {
         let from = session.notes.len();
-        session.link.send(Cmd::Apply { key: key.to_string(), want: Box::new(want) });
-        session.busied.clear();
-        let (t0, mut began) = (Instant::now(), false);
-        while !job_done(session, key, &mut began) {
+        if !session.send(|key| Cmd::Apply { key, want: Box::new(want) }) {
+            return taken_out(3, io);
+        }
+        let t0 = Instant::now();
+        while !job_done(session) {
             if t0.elapsed() >= JOB_WITHIN {
                 io.warn("no answer from the card in time");
                 return 1;
@@ -1142,33 +1210,40 @@ fn sync(session: &mut Session, key: &str, flags: &Flags, servers: &[ServerLink],
                 return 1;
             }
         }
+        if session.job != JobStep::Ended && !session.gone {
+            return taken_out(3, io);
+        }
         allow.take_over = true;
     }
-    run(session, key, allow, flags, io)
+    run(session, allow, flags, io)
 }
 
 /// What a sync of the card with `want`'s settings would do, written nowhere
-/// (the worker's fit: a dry run, as the sheet's fit line asks it).
-fn asked_of(session: &mut Session, key: &str, want: &Want) -> Next {
+/// (the worker's fit: a dry run, as the sheet's fit line asks it). None: the
+/// card was taken out.
+fn asked_of(session: &mut Session, want: &Want) -> Option<Next> {
     // A number no other request of this command has.
     let seq = 1;
-    session.link.send(Cmd::Fit { key: key.to_string(), want: Box::new(want.clone()), seq });
+    session.send(|key| Cmd::Fit { key, want: Box::new(want.clone()), seq });
     let t0 = Instant::now();
-    while t0.elapsed() < SETTLE_WITHIN && !session.gone {
+    while t0.elapsed() < SETTLE_WITHIN && !session.gone && !session.taken_out {
         session.pump(Duration::from_millis(50));
-        let answer = session.card(key).and_then(|c| c.fit.clone());
+        let answer = session.card().and_then(|c| c.fit.clone());
         if let Some((_, next)) = answer.filter(|(n, next)| *n == seq && *next != Next::Asking) {
-            return next;
+            return Some(next);
         }
     }
-    Next::Unreached { asked: now(), why: "no answer in time".into() }
+    let unanswered = Next::Unreached { asked: now(), why: "no answer in time".into() };
+    (!session.taken_out).then_some(unanswered)
 }
 
 /// The run, its steps as lines until it ends.
-fn run(session: &mut Session, key: &str, mut allow: Allow, flags: &Flags, io: &mut Io) -> i32 {
-    session.link.send(Cmd::Sync { key: key.to_string(), allow: Box::new(allow.clone()) });
+fn run(session: &mut Session, mut allow: Allow, flags: &Flags, io: &mut Io) -> i32 {
     let (mut logs, mut steps, mut stopping) = (session.logs.len(), Steps::default(), false);
     let mut started = false;
+    if !session.send(|key| Cmd::Sync { key, allow: Box::new(allow.clone()) }) {
+        return taken_out(3, io);
+    }
     loop {
         session.pump(Duration::from_millis(100));
         if session.gone {
@@ -1177,23 +1252,18 @@ fn run(session: &mut Session, key: &str, mut allow: Allow, flags: &Flags, io: &m
         }
         if io.ctrl_c.load(Ordering::SeqCst) > 0 && !stopping {
             stopping = true;
-            session.link.send(Cmd::Stop { key: key.to_string() });
-            let card = session.card(key);
+            session.send(|key| Cmd::Stop { key });
+            let card = session.card();
             let name = card.map(|c| c.name().unwrap_or_else(|| c.drive())).unwrap_or_default();
             io.warn(&format!(
                 "stopping {name} at the next save… (Ctrl+C again quits at once; the next sync goes on)"
             ));
         }
-        for (k, item) in session.logs.iter().skip(logs) {
-            if k == key && let Some(line) = log_line(item) {
-                let _ = writeln!(io.out, "  {line}");
-            }
+        for line in session.logs.iter().skip(logs).filter_map(log_line) {
+            let _ = writeln!(io.out, "  {line}");
         }
         logs = session.logs.len();
-        let Some(card) = session.card(key).cloned() else {
-            io.warn("the card is gone");
-            return 3;
-        };
+        let Some(card) = session.card().cloned() else { return taken_out(3, io) };
         if let Some(run) = &card.run {
             started = true;
             steps.see(run, &server_name(&card), io);
@@ -1213,9 +1283,11 @@ fn run(session: &mut Session, key: &str, mut allow: Allow, flags: &Flags, io: &m
             let new = proxy.iter().any(|p| !allow.proxy_copies.contains(p));
             if flags.through_parent && new {
                 allow.proxy_copies.extend(proxy);
-                session.link.send(Cmd::Sync { key: key.to_string(), allow: Box::new(allow.clone()) });
+                if !session.send(|key| Cmd::Sync { key, allow: Box::new(allow.clone()) }) {
+                    return taken_out(3, io);
+                }
                 // The worker puts the gate away as it starts again.
-                if let Some(card) = session.fold.cards.iter_mut().find(|c| c.key == key) {
+                if let Some(card) = session.fold.cards.iter_mut().find(|c| c.key == session.key) {
                     card.gate = None;
                     card.ended = None;
                 }
@@ -1453,8 +1525,8 @@ fn gift_words(drive: &str) -> String {
 
 /// `plays` (clause 61): the card's plays sent to its server, no sync. A
 /// card for someone else sends none, and its server is asked nothing.
-fn plays(session: &mut Session, key: &str, flags: &Flags, io: &mut Io) -> i32 {
-    let Some(card) = session.card(key).cloned() else { return 2 };
+fn plays(session: &mut Session, flags: &Flags, io: &mut Io) -> i32 {
+    let Some(card) = session.card().cloned() else { return 2 };
     if !card.facts().is_some_and(|f| f.set_up()) || card.server.link().is_none() {
         io.warn(&format!("{}: {}", card.drive(), state_words(&card).join(" · ")));
         return 1;
@@ -1486,10 +1558,11 @@ fn plays(session: &mut Session, key: &str, flags: &Flags, io: &mut Io) -> i32 {
         return 1;
     }
     let (from, logs) = (session.notes.len(), session.logs.len());
-    session.link.send(Cmd::Plays { key: key.to_string() });
-    session.busied.clear();
-    let (t0, mut began) = (Instant::now(), false);
-    while !job_done(session, key, &mut began) {
+    if !session.send(|key| Cmd::Plays { key }) {
+        return taken_out(1, io);
+    }
+    let t0 = Instant::now();
+    while !job_done(session) {
         if t0.elapsed() >= JOB_WITHIN {
             io.warn("no answer in time");
             return 1;
@@ -1500,10 +1573,8 @@ fn plays(session: &mut Session, key: &str, flags: &Flags, io: &mut Io) -> i32 {
         return 1;
     }
     // Why some went nowhere, in the job's own words.
-    for (k, item) in session.logs.iter().skip(logs) {
-        if k == key && let Some(line) = log_line(item) {
-            let _ = writeln!(io.out, "  {line}");
-        }
+    for line in session.logs.iter().skip(logs).filter_map(log_line) {
+        let _ = writeln!(io.out, "  {line}");
     }
     for note in notes_since(session, from) {
         match note {
@@ -1522,14 +1593,16 @@ fn plays(session: &mut Session, key: &str, flags: &Flags, io: &mut Io) -> i32 {
             _ => {}
         }
     }
-    1
+    if session.job == JobStep::Ended { 1 } else { taken_out(1, io) }
 }
 
 /// `eject` (clause 54): the OS asked to let the card go.
-fn eject(session: &mut Session, key: &str, io: &mut Io) -> i32 {
-    let Some(card) = session.card(key).cloned() else { return 2 };
+fn eject(session: &mut Session, io: &mut Io) -> i32 {
+    let Some(card) = session.card().cloned() else { return 2 };
     let from = session.notes.len();
-    session.link.send(Cmd::Eject { key: key.to_string() });
+    if !session.send(|key| Cmd::Eject { key }) {
+        return taken_out(1, io);
+    }
     let t0 = Instant::now();
     while t0.elapsed() < JOB_WITHIN {
         session.pump(Duration::from_millis(50));
@@ -1549,6 +1622,11 @@ fn eject(session: &mut Session, key: &str, io: &mut Io) -> i32 {
                 }
                 _ => {}
             }
+        }
+        // Gone before the worker heard: no eject began, nor any word of one
+        // to come. One that began may well be why the card is gone.
+        if session.taken_out && session.job == JobStep::Asked {
+            return taken_out(1, io);
         }
     }
     io.warn("no answer in time");
