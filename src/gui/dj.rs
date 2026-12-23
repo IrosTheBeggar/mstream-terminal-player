@@ -1392,6 +1392,9 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             let choice = if row == 0 { EmptyQueueStart::Random } else { EmptyQueueStart::Pick };
             let effects = gui.app.answer_dj_start(choice, remember);
             gui.pend(effects);
+            // Choose puts the App on the browser: asked on Now Playing, the
+            // screen follows it there, as after every action handed on.
+            gui.sync_screen();
             gui.save_soon();
         }
         Act::DjRemember => {

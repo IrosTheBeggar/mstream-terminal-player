@@ -301,7 +301,8 @@ names the tab, `gui.tips.now` the keys on the footer (ten locales).
   with the pick still armed. The footer named the pick's keys in place of
   the screen's, "Enter picks" among them, which Enter does not do here.
   Esc is the pick's now, after the Auto-DJ tab's modes, and the line is
-  the screen's own.
+  the screen's own. A pick asked for here, by Choose at Auto DJ's
+  question, does not stay here: it brings Files up (auto-dj.md clause 4).
 - **2026-12-22, later — The footer counts the tabs** (clause 9). It said
   "1-5 tabs" whatever stood, but Lyrics is there only for a track that
   has them and Similar only where the server offers it. With three tabs

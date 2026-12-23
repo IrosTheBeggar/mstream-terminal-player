@@ -222,7 +222,7 @@ fn doors() -> Vec<Door> {
         ("quick config's Add song".into(), Box::new(arm_seeds)),
         ("Let me choose, from Now Playing".into(), Box::new(|gui| {
             gui.act(Act::Screen(Screen::NowPlaying));
-            gui.act(Act::DjPick);
+            gui.act(Act::DjChoose(1));
             assert_eq!((gui.screen, gui.active), (Screen::Library, FILES_NAV), "the App brought the browser up");
         })),
     ];
