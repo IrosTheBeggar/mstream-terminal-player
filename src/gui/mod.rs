@@ -3638,6 +3638,7 @@ where
         // One added again under another number is followed there by all that
         // is kept of it (multi-server contract, clause 22).
         for (was, now) in &renumbered {
+            servers::light_follows(gui, was, now);
             let effects = gui.app.renumbered(was, now);
             gui.pend(effects);
             gui.save_soon();

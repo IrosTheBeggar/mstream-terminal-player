@@ -92,7 +92,10 @@ parent changes a peer's label only.
    and that can be while a row of the picker or of Manage servers is under
    the pointer, or a question about one stands. What is pressed goes to the
    server whose row or words were pressed, and Yes to the one that was asked
-   about, wherever they stand by then *(2026-12-22)*.
+   about, wherever they stand by then. The light in Manage servers goes with
+   its server too, and the keys with the light. One that was added has it, and
+   where a server is taken off the list, what stands in its place then
+   *(2026-12-22)*.
 5. **Adding — the fields.** Server URL (needed; must parse to an origin;
    stored as scheme + host + port), a **Public access** switch (stands the
    username and password down and persists them empty), an **Accept a
@@ -296,10 +299,10 @@ parent changes a peer's label only.
     (clause 26) at mint and on every refresh, whatever the peer reports.
     *This surface* *(2026-12-22)*: all that is kept of it by its id goes by
     the fresh one with the record: its queued tracks, the default server,
-    Auto DJ's server and its seed songs, the plays not reported yet. A
-    session on it goes on with it there, in the folder it is in, at the
-    moment clause 23 gives; until then the peer is called by its name, and
-    nothing says that it is no longer shared.
+    Auto DJ's server and its seed songs, the plays not reported yet, the
+    light in Manage servers. A session on it goes on with it there, in the
+    folder it is in, at the moment clause 23 gives; until then the peer is
+    called by its name, and nothing says that it is no longer shared.
 23. **Missing.** A peer the parent stops listing is **flagged, not
     deleted** — queued tracks point at it. It leaves the picker, its
     Manage row reads "No longer shared by {parent}", and **Forget** (the
@@ -1338,7 +1341,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   and a row of the picker opened another. Make default starred the right one
   and switched to another, where the list had been written by a second
   player since. They carry the server itself now, as the question before a
-  removal did already.
+  removal did already. The light in Manage servers had the number of its row
+  as well, and the keys went by that: after Enter on a server the light was on
+  another as soon as that one had opened, and "d" made the other the default
+  and switched to it. It goes with its server now.
 - **2026-12-22 — One of the servers' dialogs at a time, and one way out**
   (clause 5). The form, the question before a removal and a pairing code's
   window stood over one another, and the one that had the keys was not

@@ -264,9 +264,12 @@ struct Owed {
 pub(crate) struct ServersUi {
     /// The header dropdown is open.
     pub drop_open: bool,
-    /// Row cursor in the room: an index into the saved list, or the add
-    /// row at `len`.
+    /// Row cursor in the room: a display position, or the add row at `len`.
+    /// The light stays with the server there, wherever that goes in the list
+    /// ([`lit_row`]).
     pub cursor: usize,
+    /// That server, by its identity. None for the add row.
+    lit: Option<String>,
     /// The first display row the room shows. The list scrolls (the
     /// review's finding: past a dozen entries the cursor walked onto rows
     /// never drawn and the add row was gone) — the wheel moves the window,
@@ -321,6 +324,7 @@ impl ServersUi {
         ServersUi {
             drop_open: false,
             cursor: 0,
+            lit: None,
             scroll: 0,
             reveal: false,
             drop_scroll: 0,
@@ -389,7 +393,7 @@ impl ServersUi {
 /// exception is the live session, whose loopback bridge can answer for it.
 pub(crate) fn open_room(gui: &mut Gui) {
     gui.settings_room = Some(SettingsRoom::Servers);
-    gui.servers.cursor = 0;
+    light(gui, 0);
     gui.servers.scroll = 0;
     // The Settings rows' cursor stows: their keys (Space, ← →) would flip
     // a hidden row under this room otherwise.
@@ -685,9 +689,33 @@ fn stored_at(gui: &Gui, pos: usize) -> Option<usize> {
     order(gui).get(pos).copied()
 }
 
+/// The display position in the light: its server's, which a session saved
+/// since may have put elsewhere in the list. Of one that is off the list, the
+/// place that it had.
+fn lit_row(gui: &Gui) -> usize {
+    let order = order(gui);
+    let stored = gui.servers.lit.as_ref().and_then(|id| place_of(gui, id));
+    let row = stored.and_then(|stored| order.iter().position(|&i| i == stored));
+    row.unwrap_or(gui.servers.cursor).min(order.len())
+}
+
+/// The light goes to display position `row`, and from then on with the server
+/// that stands there.
+fn light(gui: &mut Gui, row: usize) {
+    gui.servers.cursor = row;
+    gui.servers.lit = stored_at(gui, row).and_then(|i| gui.config.servers.get(i)).map(|entry| entry.url.clone());
+}
+
+/// The light goes along with its server, which is saved as `new` from now on.
+pub(super) fn light_follows(gui: &mut Gui, old: &str, new: &str) {
+    if let Some(renamed) = gui.servers.lit.as_ref().and_then(|id| config::renamed_identity(id, old, new)) {
+        gui.servers.lit = Some(renamed);
+    }
+}
+
 /// The entry the room's cursor rests on.
 pub(crate) fn cursor_entry(gui: &Gui) -> Option<&config::ServerEntry> {
-    stored_at(gui, gui.servers.cursor).and_then(|i| gui.config.servers.get(i))
+    stored_at(gui, lit_row(gui)).and_then(|i| gui.config.servers.get(i))
 }
 
 /// The parent's display name for a peer's "via" line.
@@ -1073,10 +1101,12 @@ fn at_the_top(gui: &mut Gui) {
 }
 
 /// The saved server `old` is `new` from now on, and what is kept of it under
-/// its old address follows: all that the App holds, and the session that waits
-/// to leave one of its connected servers ([`hand_over`]). True where the
-/// session has to be connected anew (`App::rename_server`).
+/// its old address follows: all that the App holds, the light in the room, and
+/// the session that waits to leave one of its connected servers
+/// ([`hand_over`]). True where the session has to be connected anew
+/// (`App::rename_server`).
 fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
+    light_follows(gui, old, new);
     if let Some(was) = gui.servers.handing_over.as_mut() {
         for id in [&mut was.id, &mut was.parent].into_iter().chain(&mut was.namesakes) {
             if let Some(renamed) = config::renamed_identity(id, old, new) {
@@ -1565,6 +1595,10 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
     super::refresh_book(gui);
 
     gui.servers.form = None;
+    // One that was added is in the light.
+    if editing.is_none() {
+        gui.servers.lit = Some(url.clone());
+    }
     let shown = crate::quickconnect::display_server(&url);
     if switch {
         if let Some(index) = place_of(gui, &url) {
@@ -1752,6 +1786,8 @@ fn answered(gui: &mut Gui, event: &Event, of_the_dial: bool) -> bool {
                 // Listed again where it had been removed: this asks for it.
                 if let Some(dial) = gui.servers.pending_dial.take() {
                     gui.app.unlisted.retain(|gone| !config::same_server(gone, &dial));
+                    // And in the light, once it is in the list.
+                    gui.servers.lit = Some(dial);
                 }
                 gui.app.tunnel_hold = None;
                 // Asked last, whatever was on its way before it.
@@ -1961,7 +1997,7 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         Act::SrvCloseDrop => gui.servers.drop_open = false,
         Act::SrvRetry => retry(gui),
         Act::SrvAdd => open_add(gui),
-        Act::SrvRow(i) => gui.servers.cursor = *i,
+        Act::SrvRow(i) => light(gui, *i),
         Act::SrvSwitch(id) => at_server(gui, id, switch_to),
         Act::SrvHide(id) => at_server(gui, id, |gui, index| set_hidden(gui, index, true)),
         Act::SrvShow(id) => at_server(gui, id, |gui, index| set_hidden(gui, index, false)),
@@ -2188,7 +2224,8 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
         let rows = gui.config.servers.len(); // + the add row at `rows`
         // The cursor walks display order (peers under their parent); the
         // verbs key on the stored entry under it.
-        let stored = stored_at(gui, gui.servers.cursor);
+        let at = lit_row(gui);
+        let stored = stored_at(gui, at);
         let entry = stored.and_then(|i| gui.config.servers.get(i)).cloned();
         let peer = entry.as_ref().and_then(|e| e.peer.clone());
         match key.code {
@@ -2196,11 +2233,11 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
             KeyCode::Esc if gui.app.capture.is_some() => return None,
             KeyCode::Esc => gui.settings_room = None,
             KeyCode::Down => {
-                gui.servers.cursor = (gui.servers.cursor + 1).min(rows);
+                light(gui, (at + 1).min(rows));
                 gui.servers.reveal = true;
             }
             KeyCode::Up => {
-                gui.servers.cursor = gui.servers.cursor.saturating_sub(1);
+                light(gui, at.saturating_sub(1));
                 gui.servers.reveal = true;
             }
             KeyCode::Enter => match stored {
@@ -2481,11 +2518,14 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let branch = if legacy_conhost() { "+" } else { "└" };
     let order = order(gui);
     // The rows that fit under the title, over the gap and the actions line.
-    // The window follows the cursor when a key moved it, else the wheel.
+    // The window follows the cursor when a key moved it, or when it was in
+    // view and its server went elsewhere in the list; else the wheel.
     let total = order.len() + 1; // the add row closes the list
     let fit = (content.height.saturating_sub(5) as usize).max(1);
-    let cursor = gui.servers.cursor.min(total - 1);
-    if std::mem::take(&mut gui.servers.reveal) {
+    let (was, cursor) = (gui.servers.cursor, lit_row(gui));
+    let went = cursor != was && (gui.servers.scroll..gui.servers.scroll + fit).contains(&was);
+    light(gui, cursor);
+    if std::mem::take(&mut gui.servers.reveal) || went {
         gui.servers.scroll = gui.servers.scroll.clamp((cursor + 1).saturating_sub(fit), cursor);
     }
     gui.servers.scroll = gui.servers.scroll.min(total.saturating_sub(fit));
@@ -4809,7 +4849,7 @@ mod tests {
         assert!(all.contains("paul"), "who signs in is a column");
 
         // Remove the tunnel: confirm, and the pairing code goes with it.
-        gui.servers.cursor = 1;
+        gui.act(Act::SrvRow(1));
         gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         assert_eq!(gui.servers.confirm.as_deref(), Some("mstream+iroh://endpointabcdef123456"));
         let all = draw(&mut gui).join("\n");
@@ -4908,6 +4948,126 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The light of Manage servers kept the number of its row, and the keys
+    /// went by that. A server that is switched to goes to the front of the list
+    /// as it opens, and the light was then on the one that had come down into
+    /// its place: "d" made that one the default, and switched to it. The light
+    /// goes with its server, and with its new address too; where the server is
+    /// taken off the list, what stands in its place then has it.
+    #[test]
+    fn the_light_goes_with_its_server_as_the_list_is_reordered() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let _scratch = Scratch::new("gui-light-order");
+        let [barn, moved, office] = ["http://barn.local:3000", "http://barn.lan:3000", "http://office.local:3000"];
+        let key = |gui: &mut Gui, code: char| handle_key(gui, KeyEvent::from(KeyCode::Char(code)));
+        let lit = |gui: &Gui| cursor_entry(gui).map(|entry| entry.url.clone());
+        let switched_to_barn = || {
+            let config = Config { servers: [ATTIC, barn, office].map(|url| entry(url, Some("paul"))).to_vec(), ..Default::default() };
+            config::save(&config).unwrap();
+            // Signed in there: such a session is saved as it opens.
+            let mut credentials = config::load_credentials().unwrap();
+            config::store_token(&mut credentials, barn, Some("jwt".into()));
+            config::save_credentials(&credentials).unwrap();
+            let mut gui = Gui::new(config, true, App::new(Some(ATTIC.into()), None, None));
+            (gui.app.connected, gui.queue_open) = (true, false);
+            (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+            draw(&mut gui);
+            for code in [KeyCode::Down, KeyCode::Enter] {
+                handle_key(&mut gui, KeyEvent::from(code));
+            }
+            deliver(&mut gui, Event::Connected { server: barn.into(), id: barn.into(), username: None, token: None, ping: Box::default() });
+            next_frame(&mut gui);
+            assert_eq!(gui.config.servers[0].url, barn, "it went to the front");
+            assert_eq!(lit(&gui).as_deref(), Some(barn));
+            gui
+        };
+        let mut gui = switched_to_barn();
+        key(&mut gui, 'd');
+        assert_eq!((gui.config.default_server.as_deref(), gui.app.session.server_id.as_str()), (Some(barn), barn));
+
+        // Its address is edited where another player has written the list in
+        // an order of its own.
+        let mut now = gui.config.clone();
+        config::touch_server(&mut now, office, None);
+        config::save(&now).unwrap();
+        // Known already, so that nobody goes to ask it.
+        gui.servers.versions.insert(moved.into(), Probe::Version("5.13.2".into()));
+        key(&mut gui, 'e');
+        gui.servers.form.as_mut().expect("its edit").server = moved.into();
+        submit_form(&mut gui);
+        assert_eq!(gui.config.servers[1].url, moved);
+        assert_eq!(lit(&gui).as_deref(), Some(moved));
+
+        let mut gui = switched_to_barn();
+        key(&mut gui, 'x');
+        key(&mut gui, 'y');
+        assert_eq!(gui.config.servers.len(), 2);
+        assert_eq!(lit(&gui).as_deref(), Some(ATTIC), "the next in the list");
+    }
+
+    /// With more servers than the room has rows for, the one switched to went
+    /// out of view as it went to the front, and the light with it. The rows
+    /// shown follow it there, but not where the wheel had left the light
+    /// behind.
+    #[test]
+    fn the_rows_follow_the_light_as_its_server_goes_to_the_front() {
+        let _en = english();
+        let url = |i: usize| format!("http://srv{i:02}.local:3000");
+        let config = Config { servers: (0..30).map(|i| entry(&url(i), None)).collect(), ..Default::default() };
+        let mut gui = Gui::new(config, false, App::new(None, None, None));
+        gui.queue_open = false;
+        (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+        gui.act(Act::SrvRow(25));
+        gui.servers.reveal = true;
+        draw(&mut gui);
+        assert!(gui.servers.scroll > 0);
+        config::touch_server(&mut gui.config, &url(25), None);
+        draw(&mut gui);
+        assert_eq!((gui.servers.cursor, gui.servers.scroll), (0, 0));
+
+        gui.act(Act::SrvRow(25));
+        draw(&mut gui);
+        config::touch_server(&mut gui.config, &url(28), None);
+        draw(&mut gui);
+        assert_eq!((gui.servers.cursor, gui.servers.scroll), (26, 0), "the light was out of view");
+    }
+
+    /// With a server added from the row at its end the list was a row longer,
+    /// and the light was on the server that had come to stand there.
+    #[test]
+    fn a_server_that_was_added_has_the_light() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-light-added");
+        let barn = "http://barn.local:3000";
+        let (code, shed) = crate::quickconnect::testing::code_for(1);
+        let on_the_add_row = || {
+            let mut gui = two_server_gui();
+            (gui.config_ok, gui.queue_open) = (true, false);
+            config::save(&gui.config).unwrap();
+            (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+            gui.act(Act::SrvRow(2));
+            draw(&mut gui);
+            assert!(cursor_entry(&gui).is_none());
+            gui
+        };
+        let mut gui = on_the_add_row();
+        // Known already, so that nobody goes to ask it.
+        gui.servers.versions.insert(barn.into(), Probe::Version("5.13.2".into()));
+        let (username, token) = (Some("paul".to_string()), Some("bt".to_string()));
+        apply_outcome(&mut gui, Outcome { url: barn.into(), username, token, self_signed: false, switch: true, editing: None, result: Ok(()) });
+        assert_eq!(gui.config.servers.len(), 3);
+        assert_eq!(cursor_entry(&gui).map(|entry| entry.url.as_str()), Some(barn));
+
+        // By a pasted code it is in the list once its session is saved.
+        let mut gui = on_the_add_row();
+        (gui.servers.pending_code, gui.servers.pending_dial) = (Some(code), Some(shed.clone()));
+        code_hears(&mut gui, Event::Connected { server: BRIDGE.into(), id: shed.clone(), username: None, token: None, ping: Box::default() });
+        next_frame(&mut gui);
+        assert_eq!(gui.config.servers.len(), 3);
+        assert_eq!(cursor_entry(&gui).map(|entry| entry.url.as_str()), Some(shed.as_str()));
     }
 
     /// The window's script prints the acts it finds under the pointer. They
@@ -5070,7 +5230,6 @@ mod tests {
         // The footer is a setting on this surface, off by default.
         gui.config.gui.key_hints = true;
         open_room(&mut gui);
-        gui.servers.cursor = 0;
         let text = draw(&mut gui).join("\n");
         assert!(text.contains(&t!("gui.srv.bundled").to_string()), "the mark: {text}");
         assert!(!text.contains(&t!("gui.srv.act_remove").to_string()), "no remove verb: {text}");
@@ -5081,7 +5240,7 @@ mod tests {
         assert_eq!(gui.note.as_ref().map(|n| n.0.as_str()), Some(t!("gui.srv.bundled_note").as_ref()));
 
         // The other server is as removable as ever.
-        gui.servers.cursor = 1;
+        gui.act(Act::SrvRow(1));
         let text = draw(&mut gui).join("\n");
         assert!(text.contains(&t!("gui.srv.act_remove").to_string()), "{text}");
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
@@ -5089,7 +5248,7 @@ mod tests {
         gui.act(Act::SrvConfirm(false));
 
         // Editing the bundled entry: the URL field is locked and skipped.
-        gui.servers.cursor = 0;
+        gui.act(Act::SrvRow(0));
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('e')));
         let form = gui.servers.form.as_ref().expect("the edit form opened");
         assert!(form.locked_url);
@@ -5138,7 +5297,7 @@ mod tests {
             .expect("the parent row");
         assert!(rows[attic + 1].contains("Paul's NAS"), "the peer sits under its parent: {rows:?}");
         assert!(rows[attic + 1].contains("via http://attic.local"), "{}", rows[attic + 1]);
-        gui.servers.cursor = 1; // display position: the peer
+        gui.act(Act::SrvRow(1)); // display position: the peer
         let text = draw(&mut gui).join("\n");
         assert!(text.contains(&t!("gui.srv.act_hide").to_string()), "a listed peer can be parked: {text}");
         assert!(!text.contains(&t!("gui.srv.act_edit").to_string()), "and has nothing to edit");
@@ -5186,7 +5345,8 @@ mod tests {
         // x on a listed peer asks nothing; once missing, x means Forget.
         let at = peer_at(&gui);
         gui.config.servers[at].peer.as_mut().unwrap().hidden = false;
-        gui.servers.cursor = config::grouped_order(&gui.config.servers).iter().position(|&i| i == at).unwrap();
+        let row = order(&gui).iter().position(|&i| i == at).unwrap();
+        gui.act(Act::SrvRow(row));
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
         assert!(gui.servers.confirm.is_none());
         gui.config.servers[at].peer.as_mut().unwrap().missing = true;
@@ -7149,10 +7309,13 @@ mod tests {
         };
         gui.app.queue.items = vec![row(Some(3), "music/a.mp3"), row(None, "music/b.mp3"), row(Some(4), "music/c.mp3")];
         gui.app.dj_server = Some(pid.clone());
+        let nas = order(&gui).iter().position(|&i| gui.config.servers[i].url == pid).unwrap();
+        light(&mut gui, nas);
         gui.servers.drop_open = true;
         gui.prefs_unsaved = None;
         attic_lists(&mut gui, &[(9, "Nas")]);
         let now = config::peer_identity(ATTIC, 9);
+        assert_eq!(gui.servers.lit.as_deref(), Some(&*now), "the light of Manage servers");
         let numbers: Vec<Option<i64>> = gui.app.queue.items.iter().map(|item| item.origin.peer).collect();
         assert_eq!(numbers, [Some(9), None, Some(4)]);
         assert_eq!(gui.app.dj_server.as_deref(), Some(&*now));
@@ -7672,7 +7835,7 @@ mod tests {
         gui.queue_open = false;
         gui.active = super::super::SETTINGS_NAV;
         open_room(&mut gui);
-        gui.servers.cursor = 1;
+        gui.act(Act::SrvRow(1));
         gui.act(super::super::Act::Screen(Screen::NowPlaying));
         super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Enter));
         assert!(gui.servers.switching.is_none(), "Enter on the screen switches nothing");
