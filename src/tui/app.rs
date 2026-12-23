@@ -5376,6 +5376,14 @@ impl App {
         Effect::Api(ApiCmd::Browse { path, generation: self.session_gen })
     }
 
+    /// A folder's listing, as the session's own server answers it now: the
+    /// first one was asked for as the session has it.
+    #[cfg(test)]
+    pub(crate) fn listed(&self, listing: DirListing) -> Event {
+        let asked = if self.opening { self.opening_path() } else { listing.path.clone() };
+        Event::Listing { asked, listing: Box::new(listing), generation: self.session_gen }
+    }
+
     /// A library ask stamped with the session generation.
     pub(crate) fn ask_library(&self, node: LibraryNode, dest: Tab) -> Effect {
         Effect::Api(ApiCmd::Library { node, dest, generation: self.session_gen })
@@ -6061,7 +6069,7 @@ impl App {
                 Vec::new()
             }
             Event::Scrobbled => Vec::new(),
-            Event::Listing { listing, generation } => {
+            Event::Listing { asked, listing, generation } => {
                 // A folder of the server the session has since left, whatever
                 // this one has by that name.
                 if generation != self.session_gen {
@@ -6077,7 +6085,9 @@ impl App {
                         self.files.trail.extend(left);
                     }
                 } else if path != self.path {
-                    if !self.opening {
+                    // The first folder of a session has whatever name it comes
+                    // by. One asked for before that sign-in is not it.
+                    if !self.opening || asked.trim_matches('/') != self.opening_path().trim_matches('/') {
                         // A reply for a folder we have since left. Taking it
                         // would put that folder's rows on screen and drag `path`
                         // back in after them, while the trail beside it still

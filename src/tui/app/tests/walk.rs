@@ -730,10 +730,11 @@ impl World {
         let event = match cmd {
             ApiCmd::Browse { path, .. } if foreign(path) => failed(cmd, "no such folder"),
             ApiCmd::Browse { path, generation } => {
+                let asked = path.clone();
                 let path = if path == crate::api::BEST_START { "music" } else { path };
                 let dirs = [format!("{name}-1"), format!("{name}-2")];
                 let listing = Box::new(listing(path, &[&dirs[0], &dirs[1]], &[&format!("{name}.mp3")]));
-                Event::Listing { listing, generation: *generation }
+                Event::Listing { asked, listing, generation: *generation }
             }
             ApiCmd::Library { node, dest, generation } => {
                 let album = |title: String| Album { name: Some(title), ..Default::default() };
@@ -968,7 +969,7 @@ impl World {
     fn folder_that_comes(&mut self, event: &Event) -> Option<String> {
         let asked = self.newest[0].as_ref().filter(|_| self.pressed)?;
         let folder = match event {
-            Event::Listing { listing, generation } => {
+            Event::Listing { listing, generation, .. } => {
                 let path = listing.path.trim_matches('/').to_string();
                 (*asked == ApiCmd::Browse { path: path.clone(), generation: *generation }).then_some(path)
             }

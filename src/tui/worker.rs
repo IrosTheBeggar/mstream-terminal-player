@@ -885,7 +885,10 @@ pub enum Event {
     /// number ([`ApiCmd::Dial`]): one of the three above, or a Connected.
     Dialled { dial: u64, answer: Box<Event> },
     /// A folder's rows, for the session of `generation` ([`ApiCmd::Browse`]).
-    Listing { listing: Box<DirListing>, generation: u64 },
+    /// `asked` is the path they were asked for by: the server can have another
+    /// for the same folder, and chooses the folder itself for a
+    /// [`crate::api::BEST_START`].
+    Listing { asked: String, listing: Box<DirListing>, generation: u64 },
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
     /// and a drill out of the search results, and carrying the destination
@@ -2440,7 +2443,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
     };
     let answered = match cmd {
         ApiCmd::Browse { path, generation } => {
-            c.file_explorer(&path).map(|l| Event::Listing { listing: Box::new(l), generation })
+            c.file_explorer(&path).map(|l| Event::Listing { asked: path, listing: Box::new(l), generation })
         }
         ApiCmd::Library { node, dest, generation } => crate::api::wait(load_library(c, &node))
             .map(|data| Event::Library { node, dest, data, generation }),

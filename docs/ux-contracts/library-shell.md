@@ -2602,6 +2602,9 @@ the other contracts are the chrome plan's.
   next one's name. They are let go by now. And no answer of the server left
   says any longer that this one's guest ticket works: its parent could be
   asked for more tickets than the two in a row that it is asked for.
+  Nor is a folder asked for before a sign-in that had to be made anew taken
+  for the first one after it: where that came late, Files opened at a folder
+  that had been left again, and let its own go by.
 - **2026-12-22 — A failure ends only the wait it answers** (clause 44;
   library-rooms.md clause 34, search-room.md clause 11, sonic-path.md clause
   41, discovery-page.md clauses 83 and 161). An error said nothing of what had

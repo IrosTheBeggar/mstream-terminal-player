@@ -7325,7 +7325,7 @@ mod tests {
             assert_eq!(gui.app.path, "music/Folder 30");
             let inner = (0..40).map(|i| DirEntry { name: format!("Inner {i:02}") }).collect();
             let listing = DirListing { path: "/music/Folder 30".into(), directories: inner, files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() });
+            let effects = gui.app.apply_event(gui.app.listed(listing));
             gui.pend(effects);
         };
 
@@ -7409,7 +7409,7 @@ mod tests {
             assert_eq!(gui.app.path, "music/Ambient");
             let drift = vec![DirEntry { name: "Drift".into() }];
             let listing = DirListing { path: "/music/Ambient".into(), directories: drift, files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() });
+            let effects = gui.app.apply_event(gui.app.listed(listing));
             gui.pend(effects);
         };
 
@@ -7521,7 +7521,7 @@ mod tests {
         let land = |gui: &mut Gui| {
             let path = format!("/{}", gui.app.path);
             let listing = DirListing { path, directories: vec![DirEntry { name: "Drift".into() }], files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() });
+            let effects = gui.app.apply_event(gui.app.listed(listing));
             gui.pend(effects);
         };
 
@@ -7576,15 +7576,11 @@ mod tests {
         assert_eq!(gui.app.files.filter, "amb");
         // The narrowed list holds the one folder; Enter opens it.
         handle_key(&mut gui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        let effects = gui.app.apply_event(Event::Listing {
-            listing: Box::new(crate::api::types::DirListing {
-                path: "/music/Ambient".into(),
-                directories: vec![],
-                files: vec![],
-                ..Default::default()
-            }),
-            generation: gui.app.session_gen(),
-        });
+        let effects = gui.app.apply_event(gui.app.listed(crate::api::types::DirListing {
+            path: "/music/Ambient".into(),
+            directories: vec![],
+            files: vec![],
+        }));
         gui.pend(effects);
         assert!(
             gui.app.files.filter.is_empty(),
@@ -8250,7 +8246,8 @@ mod tests {
         let generation = gui.app.session_gen();
         let listing = |path: &str, name: &str| {
             let directories = (0..60).map(|i| DirEntry { name: format!("{name} {i:02}") }).collect();
-            Event::Listing { listing: Box::new(DirListing { path: path.into(), directories, files: vec![] }), generation }
+            let listing = Box::new(DirListing { path: path.into(), directories, files: vec![] });
+            Event::Listing { asked: path.into(), listing, generation }
         };
         gui.queue_open = false;
         gui.app.path = "music".into();
@@ -8276,7 +8273,8 @@ mod tests {
         let generation = browsing_gui().app.session_gen();
         let listing = |path: &str| {
             let directories = (0..5).map(|i| DirEntry { name: format!("Folder {i}") }).collect();
-            Event::Listing { listing: Box::new(DirListing { path: path.into(), directories, files: vec![] }), generation }
+            let listing = Box::new(DirListing { path: path.into(), directories, files: vec![] });
+            Event::Listing { asked: path.into(), listing, generation }
         };
         for used in [None, Some(Err(KeyCode::Down)), Some(Ok(Act::BarPlay)), Some(Ok(Act::BarQueueAll))] {
             let mut gui = browsing_gui();

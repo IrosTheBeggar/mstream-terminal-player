@@ -3993,9 +3993,9 @@ fn peers_listing(gui: &mut Gui, path: &str, dirs: &[&str], songs: &[Track]) {
         metadata: Some(FileMetadata { filepath: song.filepath.clone(), metadata: Some(song.metadata.clone()) }),
     };
     let directories = dirs.iter().map(|name| crate::api::types::DirEntry { name: (*name).into() }).collect();
-    let listing = Box::new(DirListing { path: format!("/{path}/"), directories, files: songs.iter().map(file).collect() });
-    let generation = gui.app.session_gen();
-    heard(gui, News::Listing { listing, generation });
+    let listing = DirListing { path: format!("/{path}/"), directories, files: songs.iter().map(file).collect() };
+    let listed = gui.app.listed(listing);
+    heard(gui, listed);
 }
 
 /// A song that plays from another server leads no row of the server browsed
@@ -4600,8 +4600,7 @@ fn homework(gui: &mut Gui) {
     let filepath = "Music/Daft Punk/Homework/Da_Funk.mp3".to_string();
     let song = FileEntry { name: "Da_Funk.mp3".into(), kind: Some("mp3".into()), metadata: Some(FileMetadata { filepath, metadata: Some(metadata) }) };
     let listing = DirListing { path: "/Music/Daft Punk/Homework/".into(), directories: Vec::new(), files: vec![song] };
-    let generation = gui.app.session_gen();
-    let effects = gui.app.apply_event(News::Listing { listing: Box::new(listing), generation });
+    let effects = gui.app.apply_event(gui.app.listed(listing));
     gui.pend(effects);
 }
 

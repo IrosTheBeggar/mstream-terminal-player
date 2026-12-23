@@ -313,7 +313,7 @@ pub(super) fn settled(gui: &mut Gui, job: &str, state: JobState) {
 /// The event loop's hook, before the App takes the event: the re-list's
 /// folder listing on its way in.
 pub(super) fn observe(gui: &mut Gui, event: &Event) {
-    let Event::Listing { listing, generation } = event else { return };
+    let Event::Listing { listing, generation, .. } = event else { return };
     if *generation == gui.app.session_gen()
         && let Some(relist) = gui.ytdl.here.relist.as_mut()
         && listing.path.trim_matches('/') == relist.folder
@@ -925,7 +925,7 @@ pub(crate) mod tests {
     /// The listing on its way in, as the event loop takes it: the hook, the
     /// App, the pumps.
     fn land(gui: &mut Gui, listing: DirListing) {
-        let event = Event::Listing { listing: Box::new(listing), generation: gui.app.session_gen() };
+        let event = gui.app.listed(listing);
         ytdl::observe(gui, &event);
         let effects = gui.app.apply_event(event);
         gui.pend(effects);
@@ -1805,7 +1805,8 @@ pub(crate) mod tests {
         assert!(!gui.app.files.loading, "the rows stay until the new ones come");
         // A server left has a folder of that name as well, and it is late.
         let generation = gui.app.session_gen().wrapping_add(1);
-        ytdl::observe(&mut gui, &Event::Listing { listing: Box::new(listing(&[], &[])), generation });
+        let late = Event::Listing { asked: "Music/Daft Punk".into(), listing: Box::new(listing(&[], &[])), generation };
+        ytdl::observe(&mut gui, &late);
         assert!(gui.ytdl.here.relist.as_ref().is_some_and(|relist| !relist.landed), "it is not the one asked for");
         land(&mut gui, listing(&[], &[("One_More_Time.mp3", 320.0)]));
         let b = buffer(&mut gui, 100, 30);

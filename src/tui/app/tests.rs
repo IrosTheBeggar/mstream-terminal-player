@@ -111,7 +111,7 @@ fn listing(path: &str, dirs: &[&str], files: &[&str]) -> DirListing {
 
 /// A folder's listing, as the session's own server answers it now.
 fn listed(app: &App, listing: DirListing) -> Event {
-    Event::Listing { listing: Box::new(listing), generation: app.session_gen() }
+    app.listed(listing)
 }
 
 /// The ask for a folder, as the App makes it now.
@@ -2589,6 +2589,29 @@ fn a_server_opened_after_one_whose_code_is_gone_carries_nothing_of_it() {
     let answered = Event::Connected { server: OFFICE.into(), id, username: None, token: None, ping };
     assert_eq!(rooms_asked(&app.apply_event(answered)), [folder_ask(&app, crate::api::BEST_START)]);
     assert!(app.session.token.is_none() && app.session.username.is_none());
+}
+
+/// The first folder after a sign-in has whatever name it comes by, so one
+/// asked for before, and only then on its way, was taken for it: Files opened
+/// at a folder that had been left again, and the one it had asked for was let
+/// go by.
+#[test]
+fn a_new_sign_in_opens_files_at_the_folder_it_asks_for() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+    app.files.state.select(Some(0));
+    assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [folder_ask(&app, "music/Air")]);
+    let late = listed(&app, listing("music/Air", &["Moon"], &[]));
+    app.handle_action(Action::Back);
+    app.apply_event(refused(&app));
+    assert!(!app.connected && app.path == "music");
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(ATTIC, &nas(), "anew"))), [folder_ask(&app, "music")]);
+    app.apply_event(late);
+    assert!(app.files.loading && app.path == "music", "{:?}", app.path);
+    app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+    assert_eq!((app.path.as_str(), labels(&app), app.files.loading), ("music", vec!["Air", "Cassini"], false));
 }
 
 /// Back, pressed while a server's first folder was being opened, was undone
