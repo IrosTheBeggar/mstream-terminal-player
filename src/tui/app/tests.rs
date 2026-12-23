@@ -4421,6 +4421,22 @@ fn a_running_peer_tunnel_that_gives_up_on_its_token_has_it_re_minted() {
     let effects = app.apply_event(granted("T2"));
     assert!(effects.contains(&Effect::Api(ApiCmd::TunnelCredential { id: nas(), credential: "mstrfedg1:T2".into() })), "{effects:?}");
 
+    // Refused too, before the tunnel was connected with it: the next is asked
+    // for after the gap, or attic would mint them as fast as Nas says no.
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert_eq!(app.direct.get(&nas()).and_then(|s| s.refused.clone()), Some("mstrfedg1:T2".into()));
+    assert!(direct_asks(&app.tick_at(now + secs(30))).is_empty());
+    assert_eq!(direct_asks(&app.tick_at(now + secs(62))), vec![(3, true)]);
+    // One it was connected with is another matter.
+    app.apply_event(granted("T3"));
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Connected });
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert_eq!(direct_asks(&app.tick_at(now + secs(63))), vec![(3, true)]);
+    // And the one after that is a new one again.
+    app.apply_event(granted("T4"));
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert!(direct_asks(&app.tick_at(now + secs(64))).is_empty(), "never connected with it");
+
     // A Quick Connect tunnel saying the same is a re-pair, not a retry.
     let mut qc = connected_app();
     qc.servers.push(faraway());

@@ -1072,6 +1072,9 @@ pub struct DirectState {
     /// The ticket the peer refused at the handshake, or that its wall
     /// answered 401 to: not dialled again; the next ask is a re-mint.
     pub refused: Option<String>,
+    /// The peer's tunnel was connected since the ticket in hand came: refused
+    /// after that, the next is asked for at once, and else after the gap.
+    pub taken: bool,
 }
 
 /// The rooms whose answers are the browsed server's: what one waits for when

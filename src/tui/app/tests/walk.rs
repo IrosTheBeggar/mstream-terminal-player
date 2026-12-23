@@ -438,7 +438,10 @@ impl World {
                 match self.slots.get_mut(&id).and_then(|slot| slot.tunnel.as_mut()) {
                     Some(tunnel) => {
                         tunnel.credential = credential.reveal().to_string();
+                        // It dials again at once, and what comes of that is
+                        // told, though it be refused again (`worker::news`).
                         if tunnel.status == crate::quickconnect::TunnelStatus::Rejected {
+                            tunnel.status = crate::quickconnect::TunnelStatus::Reconnecting;
                             self.redial(&id);
                         }
                     }
@@ -1126,7 +1129,11 @@ impl World {
     fn up(&mut self, at: usize, up: bool) {
         self.sites[at].up = up;
         let id = self.sites[at].id.clone();
-        self.redial(&id);
+        // One that was refused dials no more before it has another ticket.
+        let refused = crate::quickconnect::TunnelStatus::Rejected;
+        if self.slots.get(&id).and_then(|slot| slot.tunnel.as_ref()).is_none_or(|tunnel| tunnel.status != refused) {
+            self.redial(&id);
+        }
     }
 
     // ── What must hold ──────────────────────────────────────────────────────

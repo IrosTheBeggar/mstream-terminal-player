@@ -1002,6 +1002,9 @@ impl App {
                     },
                 );
                 self.tunnel_retry.remove(&id);
+                if let Some(state) = self.direct.get_mut(&id) {
+                    state.taken = true;
+                }
                 self.path_came_up();
                 let mut effects = Vec::new();
                 if self.pending_tunnel.as_deref() == Some(id.as_str()) {
@@ -1092,15 +1095,23 @@ impl App {
                 }
                 // A running peer tunnel whose supervisor gave up on the guest
                 // token: the parent re-mints it, and the swap re-dials at
-                // once (contract clause 27). A Quick Connect server's
-                // rotated code is a re-pair, not a retry.
-                if status == crate::quickconnect::TunnelStatus::Rejected
-                    && id.starts_with(crate::config::PEER_ID_PREFIX)
+                // once (contract clause 27). One refused before the tunnel
+                // was ever connected with it waits out the gap: a peer that
+                // takes none of them would have its parent mint without end.
+                // A Quick Connect server's rotated code is a re-pair, not a
+                // retry.
+                if id.starts_with(crate::config::PEER_ID_PREFIX)
                     && let Some(state) = self.direct.get_mut(&id)
-                    && state.refused.is_none()
                 {
-                    state.refused = state.ticket.as_ref().map(|t| t.ticket.clone());
-                    state.last_ask = None;
+                    if status == crate::quickconnect::TunnelStatus::Connected {
+                        state.taken = true;
+                    }
+                    if status == crate::quickconnect::TunnelStatus::Rejected && state.refused.is_none() {
+                        state.refused = state.ticket.as_ref().map(|t| t.ticket.clone());
+                        if state.taken {
+                            state.last_ask = None;
+                        }
+                    }
                 }
                 Vec::new()
             }
@@ -1152,6 +1163,7 @@ impl App {
                 state.ticket = Some(ticket.clone());
                 state.fetched_at = Some(now);
                 state.refused = None;
+                state.taken = false;
                 match self.tunnels.get(&pid) {
                     // In place: same port, the queued URLs survive; only what
                     // is asked for from now on carries the new token.
