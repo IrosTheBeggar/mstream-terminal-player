@@ -754,6 +754,28 @@ fn a_servers_form_over_the_room_has_the_keys() {
     assert_eq!(gui.dj.cursor, Some(Item::Toggle), "the room's again");
 }
 
+/// The server menu, let down over the room, stood on under the room's keys: the
+/// arrows walked the rows behind it, and Enter or Space started the DJ there.
+/// Esc closes the menu and no more; any other key closes it and goes on.
+#[test]
+fn the_server_menu_over_the_room_closes_at_any_key() {
+    let _en = english();
+    let (toggle, below) = (Some(Item::Toggle), Some(Item::Row(Row::FirstSong)));
+    for (code, cursor, starts) in [
+        (KeyCode::Down, below, false),
+        (KeyCode::Enter, toggle, true),
+        (KeyCode::Char(' '), toggle, true),
+        (KeyCode::Esc, toggle, false),
+    ] {
+        let mut gui = room_gui();
+        gui.app.queue.items = vec![queued("a.mp3", None)];
+        (gui.dj.cursor, gui.servers.drop_open) = (toggle, true);
+        key(&mut gui, code);
+        assert!(!gui.servers.drop_open, "{code:?} closes the menu");
+        assert_eq!((gui.dj.cursor, gui.app.dj_server.is_some()), (cursor, starts), "{code:?}");
+    }
+}
+
 /// The queue panel had been given the keys, and the room took them: the arrows
 /// walked its rows, and Enter, for the song in hand, started the DJ. Until Esc
 /// gives them back they are the panel's.

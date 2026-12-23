@@ -1218,6 +1218,14 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     if !in_room(gui) || gui.servers.modal_open() {
         return None;
     }
+    // The server menu over it closes at any key: Esc is its own, and another
+    // goes on (multi-server clause 12).
+    if gui.servers.drop_open {
+        if key.code == KeyCode::Esc {
+            return None;
+        }
+        gui.servers.drop_open = false;
+    }
     // The queue panel holds the keys: the room yields them.
     if gui.queue_open && gui.app.focus == crate::tui::app::Focus::Queue {
         return None;

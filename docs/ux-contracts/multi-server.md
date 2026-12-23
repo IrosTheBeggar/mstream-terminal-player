@@ -1355,7 +1355,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
   a dial in passing. And at a sign-in whose server did not answer Esc did
   nothing, though the close mark put the form away. In the Auto DJ room the
   arrows and Enter worked the room under a form, so that Enter could start
-  the DJ or stop it: they are the form's there as everywhere else.
+  the DJ or stop it: they are the form's there as everywhere else. And the
+  server menu stood on there under those keys: each closes it first now, and
+  Esc does no more (clause 12).
 - **2026-12-22 — What answers whom** (clauses 5, 8 and 13). An error did not
   say what had failed, and an answer was not always asked whose it was. With
   one server down and another picked, the first one's failure came in first:
