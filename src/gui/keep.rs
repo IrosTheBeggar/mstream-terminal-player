@@ -50,7 +50,7 @@ use crate::kit::theme::{legacy_conhost, th};
 use crate::kit::{ListView, dim, scroll_list, width};
 use crate::tui::app::keep::{
     ChoiceSize, CopyRow, CopyTitle, Fact, FolderCap, FolderLanding, Folders, IntoPlace, KeepChoice, KeepFocus, KeepNote,
-    KeepPhase, KeepStage, KeepVerb, KeepView, LinksStatus, OffWhy,
+    KeepStage, KeepVerb, KeepView, LinksStatus, OffWhy,
 };
 use crate::tui::app::MessageKind;
 
@@ -495,20 +495,29 @@ pub(crate) fn mark_style(mark: JobMark) -> Style {
     }
 }
 
-/// The tile's state word (clause 114) — the glyph in code, the word the
-/// locale's; "copying…" and "stopping…" carry none.
+/// A mark's words alone, the locale's: what egui says beside a mark it
+/// draws itself, and in a tooltip, which wears no glyph (the owner's ruling
+/// 7 of 2026-12-01).
+pub(crate) fn mark_said(mark: JobMark) -> String {
+    ell(&match mark {
+        JobMark::Waiting => t!("gui.discover.mark.waiting"),
+        JobMark::Copying => t!("gui.discover.mark.copying"),
+        JobMark::Stopping => t!("gui.discover.mark.stopping"),
+        JobMark::Kept => t!("gui.discover.mark.kept"),
+        JobMark::Yours => t!("gui.discover.mark.yours"),
+        JobMark::Failed => t!("gui.discover.mark.failed"),
+        JobMark::Stopped => t!("gui.discover.mark.stopped"),
+        JobMark::Refused => t!("gui.discover.mark.refused"),
+        JobMark::Cancelled => t!("gui.discover.mark.cancelled"),
+    })
+}
+
+/// The tile's state word (clause 114) — the glyph in code, then the word
+/// ([`mark_said`]); "copying…" and "stopping…" carry no glyph.
 pub(crate) fn mark_word(mark: JobMark) -> String {
-    let word = |key: &str| ell(&t!(key));
     match mark {
-        JobMark::Copying => word("gui.discover.mark.copying"),
-        JobMark::Stopping => word("gui.discover.mark.stopping"),
-        JobMark::Waiting => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.waiting")),
-        JobMark::Kept => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.kept")),
-        JobMark::Yours => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.yours")),
-        JobMark::Failed => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.failed")),
-        JobMark::Stopped => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.stopped")),
-        JobMark::Refused => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.refused")),
-        JobMark::Cancelled => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.cancelled")),
+        JobMark::Copying | JobMark::Stopping => mark_said(mark),
+        _ => format!("{} {}", mark_glyph(mark), mark_said(mark)),
     }
 }
 
@@ -2808,8 +2817,12 @@ fn close_dest(gui: &mut Gui) {
 /// place — or the server's words in GOLD, the fields as they were and the
 /// hand back where it was (on Save, where it was nowhere). A refusal whose
 /// picker is gone (Esc while saving) is said on the status line, never
-/// lost; an answer never closes or fills a picker opened since.
+/// lost, though its server is not the one browsed any more; an answer never
+/// closes or fills a picker opened since.
 fn dest_landed(gui: &mut Gui) {
+    if let Some(failure) = gui.app.keep_dest_take_parked_refusal() {
+        say_save_failed(gui, &failure);
+    }
     let Some((seq, answer)) = gui.app.keep_dest_take_saved() else { return };
     let ours = gui.discover.keep.dest.as_ref().is_some_and(|ui| ui.sent == Some(seq));
     match answer {
@@ -2822,12 +2835,14 @@ fn dest_landed(gui: &mut Gui) {
                 ui.hand = ui.before.take().or(Some(DestStop::Save));
             }
         }
-        Err(failure) => {
-            let words = t!("gui.discover.dest.save_failed", words = failure_words(&failure)).to_string();
-            let room = note_room(gui);
-            set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
-        }
+        Err(failure) => say_save_failed(gui, &failure),
     }
+}
+
+fn say_save_failed(gui: &mut Gui, failure: &crate::api::PluginFailure) {
+    let words = t!("gui.discover.dest.save_failed", words = failure_words(failure)).to_string();
+    let room = note_room(gui);
+    set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
 }
 
 /// The picker's Save, while it is on: the library and the layout with no
@@ -4528,8 +4543,13 @@ fn copies_held(gui: &Gui) -> (Vec<CopyRow>, Option<usize>) {
     (rows, held)
 }
 
-/// The Copies modal's acts (clause 117).
+/// The Copies modal's acts (clause 117). What became of the press before is
+/// not said over this one.
 pub(crate) fn copies_act(gui: &mut Gui, act: &DiscAct) {
+    let scrolls = matches!(act, DiscAct::CopiesScroll(_) | DiscAct::CopiesJump(_));
+    if let Some(ui) = gui.discover.copies.as_mut().filter(|_| !scrolls) {
+        ui.note = None;
+    }
     let effects = match act {
         // A row's action: Retry, Copy again and Start again start the same
         // copy again; Play your copy plays it.
@@ -5233,16 +5253,19 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
             set_note(gui, note);
         }
     }
-    let news = gui.app.keep_take_news();
-    if news.is_empty() {
-        return;
+    // A cancel that could not go out or was not answered: the window it was
+    // pressed in goes on as it was, so nothing there says so. Nor does the
+    // Copies list once it is closed, or where it is another server's. One that
+    // came too late is said by what the copy came to (clause 133).
+    let note = if gui.discover.copies.is_none() { gui.app.keep_take_note() } else { None };
+    if let Some(note) = note.or_else(|| gui.app.keep_take_parked_note())
+        && !matches!(note, KeepNote::TooLate { .. })
+    {
+        let (words, _) = copies_note_words(&note);
+        set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
     }
-    let followed = gui.app.keep.flow.as_ref().and_then(|f| match f.phase {
-        KeepPhase::Following(id) => Some(id),
-        _ => None,
-    });
-    for job in news.iter().filter(|j| Some(j.id) != followed) {
-        if let Some(note) = news_note(job, room) {
+    for job in gui.app.keep_take_news() {
+        if let Some(note) = news_note(&job, room) {
             set_note(gui, note);
         }
     }
@@ -8454,6 +8477,48 @@ pub(crate) mod tests {
         );
     }
 
+    /// The window went back to "Copying · x cancel copy", and nothing said
+    /// that the cancel had not been answered: only the Copies list showed it,
+    /// which is not up over the window, and forgot it as it opened. Nor is it
+    /// kept for when that server is next browsed, where another is by now.
+    #[test]
+    fn a_cancel_the_server_did_not_answer_is_said_under_the_window() {
+        use crate::api::types::CancelAnswer;
+        use crate::tui::app::MessageKind;
+        let _en = english();
+        let cancelled = |over_the_list: bool, gone_on: bool, answer: Result<CancelAnswer, crate::api::PluginFailure>| {
+            let mut gui = keep_in("L2");
+            draw(&mut gui, 100, 30);
+            let generation = gui.app.session_gen();
+            gui.pending.clear();
+            key(&mut gui, KeyCode::Char('x'));
+            let id = gui.pending.iter().find_map(|e| match e {
+                Effect::Api(ApiCmd::JobCancel { id, .. }) => Some(*id),
+                _ => None,
+            });
+            if over_the_list {
+                key(&mut gui, KeyCode::Esc);
+                key(&mut gui, KeyCode::Char('C'));
+                assert!(gui.discover.copies.is_some());
+            }
+            if gone_on {
+                key(&mut gui, KeyCode::Esc);
+                let server = "http://other:3000".to_string();
+                gui.app.adopt_server(crate::tui::app::Session { server_id: server.clone(), server, ..Default::default() }, None);
+            }
+            apply(&mut gui, Event::JobCancelled { id: id.expect("a cancel"), generation, answer });
+            let rows = draw(&mut gui, 100, 30).join("\n");
+            assert_eq!(rows.contains("couldn't cancel: your server didn't answer"), over_the_list, "{rows}");
+            gui.app.message.clone().filter(|m| !m.text.starts_with("copying")).map(|m| (m.text, m.kind))
+        };
+        let unanswered = || Err(crate::api::PluginFailure::Unreachable("connection refused".into()));
+        for gone_on in [false, true] {
+            assert_eq!(cancelled(false, gone_on, unanswered()), Some(("couldn't cancel: your server…".into(), MessageKind::Error)));
+            assert_eq!(cancelled(false, gone_on, Ok(CancelAnswer::AlreadyFinished)), None, "what it came to says so");
+        }
+        assert_eq!(cancelled(true, false, unanswered()), None, "the list says it itself");
+    }
+
     #[test]
     fn the_cover_holds_its_pixels_while_the_window_grows_and_its_title_stops_short_of_it() {
         use ratatui_image::picker::ProtocolType;
@@ -10343,6 +10408,26 @@ pub(crate) mod tests {
         key(&mut gui, KeyCode::Esc);
         let rows = draw(&mut gui, 100, 30);
         assert!(rows.iter().any(|r| r.contains("Files go to music › Boukmanflow ›")), "{}", rows.join("\n"));
+        // Its window closed as well, and another of the user's own servers
+        // browsed since: said all the same. It waited for that one to come
+        // back.
+        for refused in [true, false] {
+            let mut gui = dest_gui("");
+            for code in [KeyCode::Left, KeyCode::Enter, KeyCode::Esc, KeyCode::Esc] {
+                key(&mut gui, code);
+            }
+            let (server, id) = ("http://barn.local:3000".to_string(), "http://barn.local:3000".to_string());
+            let ping = Box::new(crate::api::types::Ping { discovery_plugins: true, ..Default::default() });
+            gui.app.adopt_server(crate::tui::app::Session { server: server.clone(), server_id: id.clone(), ..Default::default() }, None);
+            apply(&mut gui, Event::Connected { server, id, username: None, token: None, ping });
+            gui.app.message = None;
+            land_save(&mut gui, if refused { Err(refusal()) } else { Ok(dest_view("", "user")) });
+            draw(&mut gui, 100, 30);
+            let said = gui.app.message.take().map(|m| m.text);
+            assert_eq!(said.is_some_and(|words| words.starts_with("couldn't save: destination")), refused);
+            draw(&mut gui, 100, 30);
+            assert!(gui.app.message.is_none(), "once");
+        }
     }
 
     /// The destination read again (another tab saved one), answered as
@@ -11272,6 +11357,25 @@ pub(crate) mod tests {
         key(&mut gui, KeyCode::Esc);
         assert!(gui.discover.copies.is_none());
         assert!(gui.pending.iter().all(|e| !matches!(e, Effect::Api(ApiCmd::JobCancel { .. }))));
+    }
+
+    /// A clear that failed was still said to have failed under the list that
+    /// the next one had emptied, where a pointer had pressed it.
+    #[test]
+    fn a_copies_press_takes_the_words_of_the_last_one_away() {
+        use crate::api::PluginFailure;
+        let _en = english();
+        let mut gui = copies_gui(&copies_jobs());
+        let failed = PluginFailure::Refused { status: 503, words: "try again later".into() };
+        let said = |gui: &mut Gui| draw(gui, 100, 30).iter().any(|row| row.contains("try again later"));
+        for press in [DiscAct::CopiesClear, DiscAct::CopiesAct(39), DiscAct::CopiesCancel(40), DiscAct::CopiesTryAgain] {
+            gui.app.keep.note = Some(super::KeepNote::ClearFailed(failed.clone()));
+            assert!(said(&mut gui), "{press:?}");
+            gui.act(Act::Disc(DiscAct::CopiesScroll(1)));
+            assert!(said(&mut gui), "to scroll is no press");
+            gui.act(Act::Disc(press.clone()));
+            assert!(!said(&mut gui), "{press:?}");
+        }
     }
 
     /// The modal's rows once `gui` drew at 100 × 30.
@@ -12328,11 +12432,11 @@ pub(crate) mod tests {
         let asked = gui.app.keep_connected();
         gui.pend(asked);
         land_gate(&mut gui, &listed, &view);
-        let session = Session { server: HOST.into(), server_id: peer_id, token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() };
+        let session = Session { server: HOST.into(), server_id: peer_id.clone(), token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() };
         let moved = gui.app.adopt_server(session, None);
         gui.pend(moved);
         let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-        apply(&mut gui, Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) });
+        apply(&mut gui, Event::Connected { server: HOST.into(), id: peer_id, username: None, token: None, ping: Box::new(ping) });
         land_gate(&mut gui, &listed, &view);
         gui.pending.clear();
         assert!(gui.app.keep_gate() && gui.app.session.peer.is_some(), "Stage Peer B, its own server's gate open");

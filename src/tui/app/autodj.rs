@@ -2043,6 +2043,16 @@ impl App {
         self.arm_dj(identity)
     }
 
+    /// A 401 names no ask, so the open Genres list may be what was refused:
+    /// it says so rather than loading for ever. An answer that comes after
+    /// all still fills it.
+    pub(super) fn dj_genres_refused(&mut self) {
+        if let Some(picker) = self.dj_panel.genres.as_mut().filter(|picker| picker.loading) {
+            picker.loading = false;
+            picker.failed = Some(t!("conn.expired").to_string());
+        }
+    }
+
     /// Either picker closed, whichever shell drew it.
     pub(crate) fn close_dj_picker(&mut self) {
         self.dj_panel.genres = None;

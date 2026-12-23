@@ -109,7 +109,11 @@ was, asking the server nothing.
 10. **A failure is the search's own.** The room says it failed (clause 11),
     the note line says why, and no other room's wait ends with it; nor does
     another room's failure end this one's. A search whose thread is lost
-    fails by itself. An expired sign-in ends it too.
+    fails by itself. An expired sign-in ends it too. On a peer browsed over
+    its own tunnel a guest ticket that runs out does not *(2026-12-22)*:
+    the search stays out, as an artist or an album on its way does, and is
+    asked again once access is renewed, or fails with the reason where it
+    cannot be (multi-server.md clause 27).
 
 ### With no row to show
 
@@ -597,7 +601,8 @@ search ("Filenames", "20 matches") are English too, and its own.
       and takes the search that Try again would have kept;
     - on a peer reached directly, its guest token running out ends a search
       that is out, as an expired sign-in does, though the session stays and
-      the token is renewed: the room says it failed, and nothing asks again;
+      the token is renewed: the room says it failed, and nothing asks again
+      *(2026-12-22: no longer; that day's entry)*;
     - an artist or an album on its way whose wait another room's failure
       ended says "(nothing here)" until it comes;
     - of "moon", "light" and "moon" again asked in a row, a failure of the
@@ -606,3 +611,10 @@ search ("Filenames", "20 matches") are English too, and its own.
       server's return, unless the room is left first;
     - an album from a server older than 6.31 comes with no credit, so each
       of its songs names its artist.
+- **2026-12-22 — A search waits through a renewal** (clause 10). On a peer
+  browsed over its own tunnel, which only the GUI does (multi-server.md,
+  that day's entry), a guest ticket that ran out ended the search that met
+  it: the room said "! Could not finish the search", or "(nothing here)"
+  where an artist or an album was on its way, and nothing asked again once
+  access was renewed. Each waits for the renewal now, and is asked again
+  with it (multi-server.md clause 27).

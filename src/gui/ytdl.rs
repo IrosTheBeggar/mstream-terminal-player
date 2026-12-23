@@ -56,8 +56,8 @@ use crate::api::ytdl::{LOOKUP_BOUND, YtdlCallError, YtdlListing, YtdlMetadata};
 use crate::config;
 use crate::kit::theme::{legacy_conhost, th};
 use crate::kit::{ListView, dim, width};
-use crate::tui::app::{Focus, MessageKind, Tab};
-use crate::tui::worker::{ApiCmd, Event};
+use crate::tui::app::{Focus, MessageKind};
+use crate::tui::worker::Event;
 use crate::ytdl::jobs::{
     AddedRow, Answer, Call, CallId, Clock, Job, JobEvent, JobState, Note, Origin, Redo, SlotStore, StartOutcome,
     StartRequest, Store, Tracker, Transport, WallClock, Way,
@@ -3044,13 +3044,8 @@ fn show_in_folder(gui: &mut Gui, i: usize) {
     let Some((folder, name)) = path.trim_matches('/').rsplit_once('/') else { return };
     let (folder, name) = (folder.to_string(), name.to_string());
     gui.act(Act::Nav(super::FILES_NAV));
-    gui.app.tab = Tab::Files;
-    gui.app.path = folder.clone();
-    // A jump, not a step in: the columns walked to before are no way back
-    // from here — Back asks for the parent instead.
-    gui.app.files.trail.clear();
-    gui.app.files.set(Vec::new());
-    gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::Browse(folder.clone()))]);
+    let effects = gui.app.jump_to_folder(folder.clone());
+    gui.pend(effects);
     gui.ytdl.seat = Some((folder, name));
 }
 
@@ -3694,7 +3689,8 @@ pub(crate) mod tests {
     use crate::api::types::TranscodeInfo;
     use crate::api::ytdl::{YtdlEntry, YtdlStarted};
     use crate::config::Config;
-    use crate::tui::app::{App, KnownServer};
+    use crate::tui::app::{App, KnownServer, Tab};
+    use crate::tui::worker::ApiCmd;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::buffer::Buffer;
@@ -5535,7 +5531,8 @@ pub(crate) mod tests {
         let mut gui = room();
         found(&mut gui, one_more_time(), discovery_new());
         let mut ctx = super::super::tests::quiet_ctx(&gui);
-        super::super::servers::observe(&mut gui, &Event::Unauthorized);
+        let token = gui.app.session.token.clone();
+        super::super::servers::observe(&mut gui, &Event::Unauthorized { token });
         assert!(gui.servers.modal_open() && in_room(&gui), "the sign-in form over the room");
         assert!(!wants_paste(&gui), "bracketed paste goes off");
         super::super::input(&mut gui, &mut ctx, TermEvent::Paste("hunter2".into()));

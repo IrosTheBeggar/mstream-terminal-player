@@ -1,13 +1,13 @@
 //! The GUI's own chrome drawn by egui in its window: the top strip (row 0,
 //! its tooltips and the server menu), the transport bar, quick config, the
 //! Library's frame (the nav, an armed pick's banner and the queue panel
-//! round the room, and the room too where it is Files, a list room, a wall
-//! of covers, an album's page or Search on the session's own server;
-//! src/gui/middle.rs), the scrim under a modal that dims the window, and the
-//! modal layer (the track sheet and its layers on every screen,
-//! src/gui/actions/egui_view.rs, and the empty queue's Recently played list,
-//! src/gui/dj/egui_view.rs), on the panel's chrome layer (window/panel.rs),
-//! whose screen is the whole window and whose one pass runs at the very end
+//! round the room, and the room too where it is Files, whoever's server is
+//! browsed, or, on the session's own server, a list room, a wall of covers,
+//! an album's page or Search; src/gui/middle.rs), the scrim under a modal
+//! that dims the window, and the modal layer (the track sheet and its layers
+//! on every screen, src/gui/actions/egui_view.rs, and the empty queue's
+//! Recently played list, src/gui/dj/egui_view.rs), on the panel's chrome
+//! layer (window/panel.rs), whose screen is the whole window and whose one pass runs at the very end
 //! of the frame's draw, once the cells have registered everything that
 //! stands over it.
 //!
@@ -170,8 +170,9 @@ impl ChromeUi {
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
 /// covers its tooltips and the server menu, the Library's frame a room that
-/// has a face of its own (Files, the six list rooms, the walls and the
-/// album's page, and Search, on the session's own server); the scrim lies
+/// has a face of its own (Files, whoever's server is browsed; the six list
+/// rooms, the walls and the album's page, and Search, on the session's own
+/// server); the scrim lies
 /// under a modal that dims the window; the modal layer is the track sheet and
 /// its layers and the empty queue's Recently played list. A test may force any
 /// of them.

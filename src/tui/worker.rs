@@ -150,7 +150,8 @@ pub enum ApiCmd {
     /// clause 27).
     /// `identity` is what the session is filed under — the server's URL, or
     /// a tunnel's `mstream+iroh://` id when `server` is that tunnel's
-    /// loopback address — and comes back on [`Event::Connected`] unchanged.
+    /// loopback address — and comes back on [`Event::Connected`]: as it is,
+    /// or, where it is the parent's and `peer` is set, as that peer's.
     /// `local_token` rides every request to a loopback bridge as `__lt=…`,
     /// the shared tunnel client's gate against other local processes.
     Connect {
@@ -177,7 +178,8 @@ pub enum ApiCmd {
     /// Dial `credential` — a Quick Connect pairing code or a federation
     /// guest ticket — and keep the tunnel under `id` until it is closed,
     /// whichever session is current (contract clause 38). A no-op while
-    /// `id` is up or dialling; answers [`Event::TunnelUp`] or
+    /// `id` is up or dialling, but where the server refused the code it is up
+    /// with: that dials again with this one. Answers [`Event::TunnelUp`] or
     /// [`Event::TunnelFailed`].
     TunnelOpen { id: String, credential: String },
     /// Drop the tunnel under `id`; answers [`Event::TunnelClosed`]. Sent by
@@ -196,9 +198,12 @@ pub enum ApiCmd {
     /// going direct once its own tunnel is up, or back to the parent's
     /// proxy when that tunnel goes — after `server` answers. Nothing about
     /// the session but its transport changes; a connect would re-open the
-    /// browser.
+    /// browser. `session` is the name that session's Connected came under:
+    /// with another connected since, the move is refused, or that one's
+    /// pages would be read from the server left.
     Retarget {
         identity: String,
+        session: String,
         server: String,
         token: Option<String>,
         self_signed: bool,
@@ -630,6 +635,9 @@ pub struct KeepFactsAsk {
     /// A folder on the connected server (its path there, its library
     /// first): its recursive listing, asked once (keep-a-copy spec §6.5.4).
     pub folder: Option<String>,
+    /// The user's own server is out of reach: what its library holds stays
+    /// unknown, and is not asked of the session, which is another's.
+    pub own_away: bool,
 }
 
 /// The Keep modal's sizes; `None` where a read was not asked or did not
@@ -842,8 +850,9 @@ pub enum Event {
     DirectAccess { parent: String, id: i64, answer: crate::api::types::DirectAnswer },
     /// The session's client now speaks to `server` under the same identity.
     Retargeted { identity: String, server: String, token: Option<String> },
-    /// `server` did not answer; the session keeps the transport it had.
-    RetargetFailed { identity: String, why: String },
+    /// `server` did not answer, or answered with a 401 to `refused`, the
+    /// token the move carried; the session keeps the transport it had.
+    RetargetFailed { identity: String, why: String, refused: Option<String> },
     /// One source would not play — wrong format, gone from the server, or
     /// something this decoder doesn't speak. The rest of the queue is fine.
     /// Named for the same reason [`Event::TrackEnded`] is, and more urgently:
@@ -862,9 +871,10 @@ pub enum Event {
     },
     /// Servers that answered an mDNS browse.
     ServersDiscovered(Vec<DiscoveredServer>),
-    /// We reached this server but it wants credentials. Distinct from
+    /// We reached this server but it wants credentials: the Connect for `id`,
+    /// which carried `token`, is answered so. Distinct from
     /// [`Event::Unauthorized`], which means an established session went bad.
-    NeedsLogin { server: String },
+    NeedsLogin { server: String, id: String, token: Option<String> },
     Listing(Box<DirListing>),
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
@@ -1029,8 +1039,10 @@ pub enum Event {
     /// the slow one.
     Waveform { filepath: String, bars: Option<Vec<u8>>, settled: bool },
     /// Credentials are missing or expired — the UI drops back to the
-    /// connect screen.
-    Unauthorized,
+    /// connect screen, where they are the session's own. `token` is the one
+    /// that was refused: a read may ride another server's, or one the
+    /// session has left since.
+    Unauthorized { token: Option<String> },
     /// The peers `parent` lists for browsing, or `None` when the ask
     /// failed — a failed fetch changes nothing (contract clause 20).
     FederationPeers { parent: String, peers: Option<Vec<crate::api::types::PeerListing>> },
@@ -1838,6 +1850,8 @@ pub(crate) fn playlist_verb_event(verb: PlaylistVerb<'_>, result: Result<(), Api
 #[derive(Default)]
 struct SessionSlot {
     client: Option<Arc<Client>>,
+    /// Whose session `client` is: the name its Connected went out under.
+    whose: Option<String>,
     changing: bool,
     held: std::collections::VecDeque<ApiCmd>,
 }
@@ -1860,7 +1874,7 @@ fn lock_lanes(lanes: &Lanes) -> std::sync::MutexGuard<'_, ArtLanes> {
 
 /// The commands that change who the session's client is.
 #[cfg(not(target_arch = "wasm32"))]
-fn is_connection_change(cmd: &ApiCmd) -> bool {
+pub(crate) fn is_connection_change(cmd: &ApiCmd) -> bool {
     matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. } | ApiCmd::Retarget { .. })
 }
 
@@ -1870,7 +1884,7 @@ fn is_connection_change(cmd: &ApiCmd) -> bool {
 /// walk's probe build their own clients, and the tunnel commands touch
 /// none (those four are handled before this is asked).
 #[cfg(not(target_arch = "wasm32"))]
-fn rides_session(cmd: &ApiCmd) -> bool {
+pub(crate) fn rides_session(cmd: &ApiCmd) -> bool {
     is_connection_change(cmd) || (cmd.reach().is_none() && !matches!(cmd, ApiCmd::DirectAccess { .. } | ApiCmd::Probe { .. }))
 }
 
@@ -1913,6 +1927,7 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
             return;
         };
         let mut client = slot.client.clone();
+        let mut whose = slot.whose.clone();
         if !is_connection_change(&cmd) {
             // Handed on before the session is let go, so a withdrawal
             // meanwhile finds the cover in one place or the other.
@@ -1922,7 +1937,17 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
         drop(slot);
         let retarget = matches!(cmd, ApiCmd::Retarget { .. });
         let before = client.clone();
-        let event = run_change(&mut client, cmd);
+        let event = match &cmd {
+            // Asked before the App heard of the server connected since.
+            ApiCmd::Retarget { identity, session, .. } if whose.as_ref() != Some(session) => {
+                let why = "another server was connected first".to_string();
+                Some(Event::RetargetFailed { identity: identity.clone(), why, refused: None })
+            }
+            _ => run_change(&mut client, cmd),
+        };
+        if let Some(Event::Connected { id, .. }) = &event {
+            whose = Some(id.clone());
+        }
         // The change's own event first, before anything is asked of the
         // client it made. A retarget's waiting covers move onto that client
         // just below and are asked there at once, on the lane's threads;
@@ -1937,6 +1962,7 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
             lock_lanes(lanes).session_moved(client.clone(), retarget, events);
         }
         slot.client = client;
+        slot.whose = whose;
         drop(slot);
         if gone {
             return;
@@ -1965,7 +1991,7 @@ fn run_change(client: &mut Option<Arc<Client>>, cmd: ApiCmd) -> Option<Event> {
         ApiCmd::Login { server, identity, username, password, self_signed, local_token, peer } => {
             login(client, &server, &identity, &username, &password, self_signed, local_token, peer)
         }
-        ApiCmd::Retarget { identity, server, token, self_signed, peer, local_token } => {
+        ApiCmd::Retarget { identity, server, token, self_signed, peer, local_token, .. } => {
             Some(retarget(client, &server, &identity, token, self_signed, peer, local_token))
         }
         _ => None,
@@ -2427,14 +2453,15 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
     };
     match answered {
         Ok(event) => event,
-        Err(ApiError::Unauthorized) => Event::Unauthorized,
+        Err(ApiError::Unauthorized) => Event::Unauthorized { token: c.token().map(str::to_string) },
         Err(e) => Event::Error(e.to_string()),
     }
 }
 
 /// Dial `credential` for `id` on its own thread and install the tunnel. A
 /// dial already in flight makes this a no-op; a tunnel already up is simply
-/// reported again. The thread answers `TunnelUp` or `TunnelFailed`. A close that lands while the
+/// reported again, and dials anew where the server refused its code. The
+/// thread answers `TunnelUp` or `TunnelFailed`. A close that lands while the
 /// dial is out wins: the tunnel is shut down as soon as it arrives.
 #[cfg(not(target_arch = "wasm32"))]
 fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, events: Sender<Event>) {
@@ -2442,6 +2469,17 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, event
         let mut table = lock(tunnels);
         let slot = table.slots.entry(id.clone()).or_default();
         if let Some(tunnel) = &slot.tunnel {
+            // Refused, it dials no more: the server's code has changed, and
+            // the one that came now is tried, on the port the tunnel has. One
+            // that runs, or is on its way back, keeps the code it was let in
+            // with.
+            if tunnel.status() == iroh_tunnel::STATUS_REJECTED {
+                let tried = crate::runtime::handle().and_then(|rt| tunnel.set_credential(&credential, rt).map_err(|e| e.to_string()));
+                if let Err(why) = tried {
+                    let _ = events.send(Event::TunnelFailed { id, rejected: false, why });
+                    return;
+                }
+            }
             // Already up: say so again, so an App whose picture of this
             // tunnel lagged never waits on a dial that will not happen.
             let _ = events.send(Event::TunnelUp {
@@ -2594,21 +2632,40 @@ fn establish(
     username: Option<String>,
     token: Option<String>,
 ) -> Result<Event, ApiError> {
-    // A peer answers no ping through the proxy; its layered `/api` does.
-    let ping = if c.peer().is_some() { c.ping_via_info()? } else { c.ping()? };
+    // A peer refuses its guest the ping, through the proxy and over its own
+    // tunnel alike; its layered `/api` answers.
+    let ping = if browses_peer(id, c.peer()) { c.ping_via_info()? } else { c.ping()? };
+    let id = browsed_as(id, c.peer());
     let server = c.server();
     *client = Some(Arc::new(c));
-    Ok(Event::Connected { server, id: id.to_string(), username, token, ping: Box::new(ping) })
+    Ok(Event::Connected { server, id, username, token, ping: Box::new(ping) })
+}
+
+/// Whom a Connect or a sign-in is for. One is made at the parent, under the
+/// parent's own identity, and what it opens may be its peer's.
+#[cfg(not(target_arch = "wasm32"))]
+fn browsed_as(identity: &str, peer: Option<i64>) -> String {
+    match peer {
+        Some(row) if crate::config::peer_identity_parts(identity).is_none() => crate::config::peer_identity(identity, row),
+        _ => identity.to_string(),
+    }
+}
+
+/// Whether a session browses a peer: through the parent's proxies, which
+/// `peer` says — a sign-in's `identity` is then the parent's — or over the
+/// peer's own tunnel, whose Connect carries no `peer` and which its
+/// `identity` alone tells.
+#[cfg(not(target_arch = "wasm32"))]
+fn browses_peer(identity: &str, peer: Option<i64>) -> bool {
+    peer.is_some() || crate::config::peer_identity_parts(identity).is_some()
 }
 
 /// The session's client aimed at what `identity` names: through the
-/// parent's proxies for `peer`, and — for a peer session, the one over the
-/// peer's own tunnel included, whose Connect carries no `peer` — asking the
+/// parent's proxies for `peer`, and, for any peer session, asking the
 /// peer's compressed covers, as [`client_for`] does for a peer's row.
 #[cfg(not(target_arch = "wasm32"))]
 fn aim_session(c: Client, identity: &str, peer: Option<i64>) -> Client {
-    let is_peer = peer.is_some() || crate::config::peer_identity_parts(identity).is_some();
-    c.with_peer(peer).with_compressed_art(is_peer)
+    c.with_peer(peer).with_compressed_art(browses_peer(identity, peer))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2628,11 +2685,11 @@ fn connect(
     // Taken before the client moves; it is the address that was reached,
     // which is not always the string that was asked for.
     let reached = c.server();
-    match establish(client, c, id, None, token) {
+    match establish(client, c, id, None, token.clone()) {
         Ok(event) => Some(event),
         // Reaching the server and being asked to sign in is a normal outcome
         // of picking one, not an authorization failure.
-        Err(ApiError::Unauthorized) => Some(Event::NeedsLogin { server: reached }),
+        Err(ApiError::Unauthorized) => Some(Event::NeedsLogin { server: reached, id: browsed_as(id, peer), token }),
         Err(e) => Some(Event::Error(e.to_string())),
     }
 }
@@ -2683,13 +2740,16 @@ fn retarget(
     peer: Option<i64>,
     local_token: Option<String>,
 ) -> Event {
-    let failed = |why: String| Event::RetargetFailed { identity: identity.to_string(), why };
+    let failed = |e: ApiError| {
+        let refused = if matches!(e, ApiError::Unauthorized) { token.clone() } else { None };
+        Event::RetargetFailed { identity: identity.to_string(), why: e.to_string(), refused }
+    };
     let c = match Client::new_with(server, self_signed) {
         Ok(c) => aim_session(c.with_token(token.clone()), identity, peer).with_local_token(local_token),
-        Err(e) => return failed(e.to_string()),
+        Err(e) => return failed(e),
     };
     if let Err(e) = c.ping_via_info() {
-        return failed(e.to_string());
+        return failed(e);
     }
     let server = c.server();
     *client = Some(Arc::new(c));
@@ -2698,8 +2758,9 @@ fn retarget(
 
 /// Sort the parent's access answer (contract clause 27): a grant with every
 /// field is a ticket, `direct: false` is a refusal that holds for the
-/// session, and anything else — the peer unreachable for the mint (a 502),
-/// a 200 missing fields — is transient.
+/// session, a 401 is the parent's to its own sign-in, and anything else —
+/// the peer unreachable for the mint (a 502), a 200 missing fields — is
+/// transient.
 #[cfg(not(target_arch = "wasm32"))]
 fn direct_answer(
     result: Result<crate::api::types::DirectAccessResponse, ApiError>,
@@ -2707,6 +2768,7 @@ fn direct_answer(
     use crate::api::types::{DirectAnswer, DirectTicket};
     let response = match result {
         Ok(response) => response,
+        Err(ApiError::Unauthorized) => return DirectAnswer::SignedOut,
         Err(e) => return DirectAnswer::Failed(e.to_string()),
     };
     if !response.direct {
@@ -3616,7 +3678,9 @@ pub(crate) async fn keep_facts(peer: Option<&Client>, local: &Client, ask: &Keep
         if let Some(peer) = peer.filter(|_| !ask.listed) {
             facts.peer_albums = peer.artist_album_rows_async(artist).await.ok();
         }
-        facts.local_albums = local.artist_album_rows_async(artist).await.ok();
+        if !ask.own_away {
+            facts.local_albums = local.artist_album_rows_async(artist).await.ok();
+        }
     }
     // A folder's files, once (keep-a-copy spec §6.5.4): never on a page
     // view, only with its window.
@@ -3921,6 +3985,12 @@ mod tests {
             let (own_port, _) = canned_server_bodies(vec![json_reply("200 OK", serde_json::json!({ "albums": [{ "name": "One" }] }))]);
             let facts = crate::api::wait(async { Ok::<_, ApiError>(keep_facts(None, &client(own_port), &ask).await) }).unwrap();
             assert_eq!((facts.album_songs, facts.peer_albums.is_none(), facts.local_albums.map(|a| a.len())), (None, true, Some(1)));
+            // The own server out of reach: the session is a connected one,
+            // whose albums are not the user's.
+            let (peer_port, _) = canned_server_bodies(vec![json_reply("200 OK", serde_json::json!({ "albums": [{ "name": "One" }] }))]);
+            let away = KeepFactsAsk { artist: Some("Peer Kim".into()), listed: true, own_away: true, ..Default::default() };
+            let facts = crate::api::wait(async { Ok::<_, ApiError>(keep_facts(None, &client(peer_port), &away).await) }).unwrap();
+            assert_eq!(facts, KeepFacts::default());
             // A browse song whose album's credit is not known: its album's
             // songs by name and year alone, never narrowed by its artist
             // (keep-a-copy spec §4.1.3, rule 1).
@@ -4957,7 +5027,7 @@ mod tests {
             }
             other => panic!("a 403 is the room's: {other:?}"),
         }
-        assert!(matches!(ask(PeerRecsCmd::Peers { poll: 3 }), Event::Unauthorized), "a 401 is the session's");
+        assert!(matches!(ask(PeerRecsCmd::Peers { poll: 3 }), Event::Unauthorized { .. }), "a 401 is the session's");
     }
 
     /// A search that fails names itself by every way out, the ask with no
@@ -4997,7 +5067,7 @@ mod tests {
         }
         let (mut app, cmd) = asked();
         let answered = answer(Some(&c), cmd);
-        assert!(matches!(answered, Event::Unauthorized), "a 401 is the session's: {answered:?}");
+        assert!(matches!(&answered, Event::Unauthorized { token: Some(token) } if token == "tok"), "a 401 is the session's: {answered:?}");
         app.apply_event(answered);
         assert_eq!(app.search_phase(), SearchPhase::Failed);
         let (mut app, cmd) = asked();
@@ -5007,7 +5077,8 @@ mod tests {
         // ways out, which no native test reaches.
         let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 4);
         assert!(matches!(shaped, Event::SearchFailed { generation: 4, .. }), "{shaped:?}");
-        assert!(matches!(search_event(Event::Unauthorized, "moon".into(), 4), Event::Unauthorized));
+        let refused = search_event(Event::Unauthorized { token: None }, "moon".into(), 4);
+        assert!(matches!(refused, Event::Unauthorized { .. }), "{refused:?}");
     }
 
     /// A search whose thread never runs, or dies on the way, fails like any
@@ -5707,6 +5778,9 @@ mod tests {
         assert!(matches!(direct_answer(Ok(half)), DirectAnswer::Failed(_)));
         let down = ApiError::Server { status: 502, message: "Peer unreachable".into() };
         assert!(matches!(direct_answer(Err(down)), DirectAnswer::Failed(why) if why.contains("502") || why.contains("unreachable")));
+        // Its own sign-in there is what is wrong, and not said in the words
+        // the command line has for it.
+        assert_eq!(direct_answer(Err(ApiError::Unauthorized)), DirectAnswer::SignedOut);
 
         // A token whose payload is not JSON still yields a ticket, with no
         // times to schedule by.
@@ -5972,6 +6046,115 @@ mod tests {
         assert!(order[1].1 >= Duration::from_millis(1400), "the ping really hung: {order:?}");
     }
 
+    /// A connected server over its own tunnel is connected to with the guest
+    /// token in the ordinary slot and no `peer` to rewrite paths by. Its wall
+    /// refuses a guest `/api/v1/ping` (mStream's federation allowlist), and
+    /// asked that, going back to a server whose tunnel was still up was read
+    /// as "offline", for as many presses of Try again as it got. What a guest
+    /// may ask is the layered `GET /api`. A server of one's own is still
+    /// asked for its ping.
+    #[test]
+    fn a_connected_server_over_its_own_tunnel_is_reached_by_what_a_guest_may_ask() {
+        // The bridge's own token rides behind the path.
+        let bridge = test_server(|path| match path.split('?').next().unwrap() {
+            "/api/" => (
+                Duration::ZERO,
+                "200 OK",
+                r#"{"server":"6.28.0","user":{"vpaths":["peerlib"]},"features":{"transcode":false}}"#,
+            ),
+            _ => (Duration::ZERO, "403 Forbidden", r#"{"error":"Route not available over federation"}"#),
+        });
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        let mut client = None;
+        let answer = connect(&mut client, &bridge, &peer, Some("guest".into()), false, None, Some("lt".into()));
+        match answer {
+            Some(Event::Connected { id, token, ping, .. }) => {
+                assert_eq!((id, token.as_deref()), (peer, Some("guest")));
+                assert_eq!(ping.vpaths, ["peerlib"]);
+            }
+            other => panic!("a guest is let in: {other:?}"),
+        }
+        assert!(client.is_some_and(|c| c.peer().is_none()), "its own paths, not the parent's proxies");
+
+        let own = test_server(|path| match path {
+            "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+            _ => (Duration::ZERO, "404 Not Found", "{}"),
+        });
+        let answer = connect(&mut None, &own, &own, None, false, None, None);
+        assert!(matches!(answer, Some(Event::Connected { .. })), "one's own server: {answer:?}");
+    }
+
+    /// A sign-in that goes on browsing a connected server is the parent's,
+    /// and so was the identity it came back under, with the peer's libraries:
+    /// the App could not tell it from the parent's own Connect, answered
+    /// late. What comes back is the server browsed, by a password or without.
+    #[test]
+    fn a_sign_in_for_a_connected_server_comes_back_as_that_server() {
+        let attic = test_server(|path| match path {
+            "/api/v1/auth/login" => (Duration::ZERO, "200 OK", r#"{"token":"new","vpaths":["own"]}"#),
+            "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+            _ => (Duration::ZERO, "200 OK", r#"{"server":"6.28.0","user":{"vpaths":["peerlib"]}}"#),
+        });
+        let came_back = |answer: Option<Event>| match answer {
+            Some(Event::Connected { id, ping, .. }) => (id, ping.vpaths),
+            other => panic!("signed in: {other:?}"),
+        };
+        let peer = (crate::config::peer_identity(&attic, 3), vec!["peerlib".to_string()]);
+        let signed_in = login(&mut None, &attic, &attic, "paul", "pw", false, None, Some(3));
+        assert_eq!(came_back(signed_in), peer);
+        assert_eq!(came_back(connect(&mut None, &attic, &attic, None, false, Some(3), None)), peer, "with no accounts");
+        assert_eq!(came_back(connect(&mut None, &attic, &peer.0, None, false, Some(3), None)), peer, "named already");
+        // One's own is itself.
+        assert_eq!(came_back(login(&mut None, &attic, &attic, "paul", "pw", false, None, None)).0, attic);
+    }
+
+    /// A move the peer answers with a 401 names the token it refused, or a
+    /// ticket no peer takes would be carried to it for the rest of its life.
+    /// One that got no answer refused nothing.
+    #[test]
+    fn a_move_refused_names_the_token_it_carried() {
+        let wall = |status: &'static str| test_server(move |_| (Duration::ZERO, status, r#"{"error":"no"}"#));
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        for (status, expected) in [("401 Unauthorized", Some("guest")), ("502 Bad Gateway", None)] {
+            match retarget(&mut None, &wall(status), &peer, Some("guest".into()), false, None, None) {
+                Event::RetargetFailed { identity, refused, .. } => {
+                    assert_eq!((&identity, refused.as_deref()), (&peer, expected), "{status}");
+                }
+                other => panic!("{status}: {other:?}"),
+            }
+        }
+    }
+
+    /// A 401 names the token it was said to: the read's own server's where
+    /// it goes to another than the session's, or the App would take a dead
+    /// sign-in there for its own. A Connect's names whom it was for, too.
+    #[test]
+    fn a_401_names_the_token_that_was_refused() {
+        let wall = test_server(|_| (Duration::ZERO, "401 Unauthorized", r#"{"error":"Authentication Error"}"#));
+        let session = Client::new(&wall).unwrap().with_token(Some("guest".into()));
+        let parent = crate::tui::app::Reach {
+            base: wall.clone(),
+            token: Some("parents".into()),
+            self_signed: false,
+            peer: None,
+            local_token: None,
+            compressed_art: false,
+        };
+        let asks = [
+            (ApiCmd::Browse("music".into()), "guest"),
+            (ApiCmd::KeepGate { generation: 1, reach: Some(parent) }, "parents"),
+        ];
+        for (cmd, whose) in asks {
+            let answered = answer(Some(&session), cmd);
+            assert!(matches!(&answered, Event::Unauthorized { token: Some(token) } if token == whose), "{whose}: {answered:?}");
+        }
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        match connect(&mut None, &wall, &peer, Some("guest".into()), false, None, None) {
+            Some(Event::NeedsLogin { id, token, .. }) => assert_eq!((id, token.as_deref()), (peer, Some("guest"))),
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn connection_changes_keep_their_order_and_a_read_between_two_rides_the_first() {
         // The property the serial loop gave (worker.rs's api_loop): changes
@@ -6157,6 +6340,58 @@ mod tests {
         worker.join().unwrap();
     }
 
+    /// A move of a session can stand behind the Connect of another server,
+    /// sent before the App knew that the first was left. It took that one's
+    /// client away: under its name stood the library of the server left, and
+    /// nothing said so.
+    #[test]
+    fn a_move_leaves_the_session_of_a_server_connected_since_alone() {
+        let named = |name: &'static str| {
+            test_server(move |path| match path {
+                "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+                "/api/" => (Duration::ZERO, "200 OK", "{}"),
+                _ => (Duration::ZERO, "200 OK", name),
+            })
+        };
+        let listing = |name: &str| format!(r#"{{"path":"/{name}/","directories":[],"files":[]}}"#);
+        let [nas, bridge, office] = ["nas", "bridge", "office"].map(|name| named(listing(name).leak()));
+        let (tx, rx) = mpsc::channel();
+        let (events_tx, events) = mpsc::channel();
+        let worker = thread::spawn(move || api_loop(&rx, &events_tx));
+        let onto_the_bridge = || ApiCmd::Retarget {
+            identity: nas.clone(),
+            session: nas.clone(),
+            server: bridge.clone(),
+            token: None,
+            self_signed: false,
+            peer: None,
+            local_token: None,
+        };
+        let folder = |events: &mpsc::Receiver<Event>| {
+            tx.send(ApiCmd::Browse("music".into())).unwrap();
+            match next_answer(events, Duration::from_secs(5)) {
+                Event::Listing(listing) => listing.path.trim_matches('/').to_string(),
+                other => panic!("no folder: {other:?}"),
+            }
+        };
+        tx.send(connect_to(&nas)).unwrap();
+        tx.send(onto_the_bridge()).unwrap();
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Retargeted { .. }), "its own");
+        assert_eq!(folder(&events), "bridge");
+
+        tx.send(connect_to(&office)).unwrap();
+        tx.send(onto_the_bridge()).unwrap();
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
+        match next_answer(&events, Duration::from_secs(5)) {
+            Event::RetargetFailed { identity, refused: None, .. } => assert_eq!(identity, nas),
+            other => panic!("another server's session was moved: {other:?}"),
+        }
+        assert_eq!(folder(&events), "office");
+        tx.send(ApiCmd::Shutdown).unwrap();
+        worker.join().unwrap();
+    }
+
     #[test]
     fn a_retarget_moves_the_waiting_covers_onto_the_new_path() {
         // The same server by another way: its claims stand in the App, so
@@ -6176,6 +6411,7 @@ mod tests {
 
         tx.send(ApiCmd::Retarget {
             identity: old.clone(),
+            session: old.clone(),
             server: new,
             token: None,
             self_signed: false,

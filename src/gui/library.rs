@@ -299,7 +299,7 @@ fn draw_heading(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             // the words give way first, then the count, so the line never
             // runs under the queue panel (keep-a-copy spec §4.1.4).
             let heading = super::NAV[gui.active].label().to_string();
-            let tail = format!(" · {}", t!("gui.srv.read_only"));
+            let tail = keep_doors::read_only_tail();
             let cells = |text: &str| crate::kit::width(text) as u16;
             let head = keep_doors::Head {
                 // The count ends one cell in (browser-top-bar clause 1).
@@ -532,6 +532,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: None,
+            marks: Vec::new(),
             nothing_matched: nothing_matched(gui),
         }),
         None if gui.app.library.loading => Body::Listing,

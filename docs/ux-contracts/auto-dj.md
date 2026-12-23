@@ -662,7 +662,13 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     most 200; "{count} selected". Per library. Nothing chosen is the
     filter off; the way it cuts and the kind are kept. Its empty states:
     "No genres found on this server." · "No genres match "{query}"." ·
-    "Could not load genres". Gated `Needs server 6.7.1+`.
+    "Could not load genres", the reason dim under it. A 401 that comes
+    while the list loads is taken for its answer *(2026-12-22)*, for it does
+    not say what it refuses: the reason is "session expired — sign in
+    again", and a list that comes after all still fills the sheet. A peer's
+    guest ticket that ran out gives the same reason, though it is renewed
+    with nobody signing in (multi-server.md clause 27): opened again, the
+    sheet asks anew. Gated `Needs server 6.7.1+`.
 49. **Skip words** (the keyword filter, clause 26) — the words, or `Off`.
     Its sheet: the kit's text input — a 3-row card that takes every letter
     typed (hint: e.g. "live" or "remix") — with `+` framed beside it;
@@ -2646,3 +2652,9 @@ where this player differs, the build settled it so:
   `[X]`, and the MP3 Player tab as it opens, end the filter or the search
   being typed and the pick in one, for all five picks and not the seeds'
   alone; and no pick goes home while it still stands.
+- **2026-12-22 — A Genres list that was refused says so** (clause 48), in
+  the GUI's sheet and in the terminal player's picker. A 401 left it on
+  "loading genres…" until it was closed: the failure of 2026-09-21 is of
+  any other kind. And one from a DJ's server that is not the one browsed no
+  longer signs the user out of the one browsed, unless it was asked without
+  a token (multi-server.md clause 27), so nothing else would tell of it.

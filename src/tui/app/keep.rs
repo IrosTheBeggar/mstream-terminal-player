@@ -409,7 +409,7 @@ pub struct JobBook {
     /// The last list ask failed; the poll backs off (clause 112).
     pub failed: Option<PluginFailure>,
     /// The list ask out.
-    asking: Option<u64>,
+    pub(super) asking: Option<u64>,
     failures: u32,
     last_ask: Option<crate::clock::Instant>,
     /// Jobs seen live: one of them seen finished is news (the webapp's
@@ -424,6 +424,29 @@ pub struct JobBook {
     /// (Esc on `[ Adding… ]`): the status line says how each went
     /// (clause 118).
     unseen: BTreeSet<u64>,
+    /// Starts said to be refused by a 401, which may have been another
+    /// ask's: the answer of one that was not is still to come.
+    refused: BTreeSet<u64>,
+    /// A Clear finished out.
+    clearing: bool,
+}
+
+impl JobBook {
+    /// What the book knows, put over a lookup's answer that may be older
+    /// than it: a copy still moving, and the newer word on one the answer
+    /// names. A finished one it does not name was cleared, elsewhere, since
+    /// the list was asked: nothing asks that while no copy runs.
+    fn join(&self, jobs: &mut RowJobs, found: &JobLookup) {
+        for job in self.jobs.values() {
+            let over = match found.jobs.iter().find(|named| named.id == job.id) {
+                Some(named) => job.updated_at >= named.updated_at,
+                None => job.live(),
+            };
+            if over {
+                jobs.merge(job);
+            }
+        }
+    }
 }
 
 /// A folder's folders as the picker asked them (clause 143).
@@ -925,6 +948,8 @@ pub struct KeepFlow {
     /// The place its last start sent ([`ApiCmd::JobStart`]'s): what LANDS
     /// IN reads while the start is out.
     sent: Option<Option<CollectionDestination>>,
+    /// Its start that a 401 was said of ([`JobBook::refused`]).
+    refused: Option<u64>,
     /// "Into a folder…"'s place for a folder copy (spec §6.6): the chooser
     /// sets it, nothing saves it.
     pub into: IntoPlace,
@@ -1557,6 +1582,80 @@ impl KeepState {
         self.seq
     }
 
+    /// Its server takes the sign-in saved for it no longer. What every frame
+    /// asks for while it has no answer has one now: asked again it would be
+    /// refused again, as fast as the refusals come. The page's rows keep
+    /// the marks they have, and the list and a picker's folders say why. So
+    /// does what was pressed, a start, a Cancel, a clear or a save: where it
+    /// is the one refused, no other answer comes.
+    fn refused(&mut self) {
+        let expired = || PluginFailure::Refused { status: 401, words: t!("conn.expired").to_string() };
+        self.marks.lookup = None;
+        for folders in self.dest.folders.values_mut().filter(|folders| **folders == Folders::Asking) {
+            *folders = Folders::Failed(expired());
+        }
+        if let Some(seq) = self.dest.saving {
+            self.dest.saved = Some((seq, Err(expired())));
+        }
+        let book = &mut self.book;
+        if book.asking.is_some() {
+            book.failures = book.failures.saturating_add(1);
+            book.failed = Some(expired());
+        }
+        if !book.starts.is_empty() {
+            self.note = Some(KeepNote::StartFailed(expired()));
+        }
+        if !book.cancelling.is_empty() {
+            self.note = Some(KeepNote::CancelFailed(expired()));
+        }
+        if book.clearing {
+            self.note = Some(KeepNote::ClearFailed(expired()));
+        }
+        self.landed.extend(book.unseen.iter().map(|_| Err(expired())));
+        book.refused.append(&mut book.starts);
+        book.refused.append(&mut book.unseen);
+        let starting = self.flow.as_ref().and_then(|flow| match flow.phase {
+            KeepPhase::Starting { ticket } => Some(ticket),
+            _ => None,
+        });
+        self.end_waits();
+        if let (Some(ticket), Some(flow)) = (starting, self.flow.as_mut()) {
+            self.book.refused.insert(ticket);
+            flow.refused = Some(ticket);
+            flow.phase = KeepPhase::Refused(expired());
+        }
+    }
+
+    /// Nothing asked for it will be answered.
+    fn end_waits(&mut self) {
+        self.gate.asking = false;
+        self.lookup = None;
+        self.book.asking = None;
+        self.book.cancelling.clear();
+        self.book.starts.clear();
+        self.book.unseen.clear();
+        self.book.clearing = false;
+        self.dest.reading = None;
+        self.dest.saving = None;
+        self.dest.listing = None;
+        self.dest.wanted = None;
+        self.dest.folders.retain(|_, folders| *folders != Folders::Asking);
+        // The page's lookup will not answer: its rows are asked again, first.
+        if let Some((_, keys)) = self.marks.lookup.take() {
+            for key in keys.iter().rev() {
+                self.marks.again(key);
+            }
+        }
+        if let Some(flow) = self.flow.as_mut() {
+            flow.facts_asking = false;
+            flow.songs_seq = None;
+            flow.lookup_seq = None;
+            if matches!(flow.phase, KeepPhase::Starting { .. }) {
+                flow.phase = KeepPhase::Choose;
+            }
+        }
+    }
+
     /// A job's state as anything here knows it, newest knowledge first.
     fn job(&self, id: i64) -> Option<&PluginJob> {
         self.book.jobs.get(&id).or_else(|| {
@@ -1603,7 +1702,7 @@ impl KeepState {
         if self.book.seen_live.remove(&job.id) {
             self.book.cancelling.remove(&job.id);
             self.news.push(job.clone());
-            self.marks.ended(job.id);
+            self.marks.ended(|held| held.id == job.id);
             return true;
         }
         false
@@ -1809,7 +1908,7 @@ pub enum MarksPage {
 
 /// One row a page asks its mark of — the rows on screen, or near them; a
 /// row asked once is never asked again on that page until a copy of it
-/// that was live ends.
+/// that was live ends, or one it shows was cleared or left the list.
 #[derive(Debug, Clone, Copy)]
 pub enum MarkAsk<'a> {
     /// A song row, in any room ([`App::keep_song_mark`]).
@@ -1855,8 +1954,9 @@ struct MarkRow {
     /// failed: a failed lookup draws nothing.
     jobs: Option<RowJobs>,
     asked: bool,
-    /// A copy it held while live has ended: it is asked again once the
-    /// page lists it again — on screen, or near.
+    /// A copy it held while live has ended, or one it shows was cleared or
+    /// left the list: it is asked again once the page lists it again — on
+    /// screen, or near.
     stale: bool,
     of: MarkOf,
     mark: Option<JobMark>,
@@ -1878,7 +1978,8 @@ impl MarkRow {
 /// decision on Recent, a genre's page, Search's song hits and Files' file
 /// rows): rows asked as they come on screen (or near), one lookup of at
 /// most [`LOOKUP_BATCH`] at a time, kept for the page; the poll keeps a live
-/// one current, and only a row whose copy was live is asked again.
+/// one current, and only a row whose copy was live, or is no longer there,
+/// is asked again.
 #[derive(Debug, Clone, Default)]
 pub struct BrowseMarks {
     /// The page, and the session generation it was asked under.
@@ -1976,13 +2077,15 @@ impl BrowseMarks {
         }
     }
 
-    /// A copy that was live ended: the rows that held it go stale — asked
-    /// again once the page lists them again (spec §5.0, "re-ask only the
-    /// live recs"), the ones scrolled far off never.
-    fn ended(&mut self, id: i64) {
+    /// Copies that were live ended, or left the server's list: the rows that
+    /// hold one go stale — asked again once the page lists them again (spec
+    /// §5.0, "re-ask only the live recs"), the ones scrolled far off never.
+    /// So does a row that has no answer yet: the one on its way may have
+    /// been read before.
+    fn ended(&mut self, which: impl Fn(&PluginJob) -> bool) {
         let mut stirred = false;
         for row in self.rows.values_mut() {
-            if row.asked && row.jobs.as_ref().is_some_and(|jobs| jobs.held.values().any(|j| j.id == id)) {
+            if row.asked && row.jobs.as_ref().is_none_or(|jobs| jobs.held.values().any(&which)) {
                 row.stale = true;
                 stirred = true;
             }
@@ -2122,11 +2225,19 @@ impl App {
     /// the session is that server. `None` where that server cannot be
     /// reached now: nothing is sent.
     fn keep_cmd(&self) -> Option<(u64, Option<Reach>)> {
+        self.keep_way().ok()
+    }
+
+    /// [`App::keep_cmd`], or what a press says that cannot be sent: that
+    /// server's tunnel is down, or being dialled. Said as of one that did not
+    /// answer (clause 130).
+    fn keep_way(&self) -> Result<(u64, Option<Reach>), PluginFailure> {
         if self.keep_is_session() {
-            return Some((self.keep.epoch, None));
+            return Ok((self.keep.epoch, None));
         }
-        let reach = self.reach(&Origin { server: self.keep.owner.clone(), peer: None }).ok()?;
-        Some((self.keep.epoch, Some(reach)))
+        let owner = Origin { server: self.keep.owner.clone(), peer: None };
+        let reach = self.reach(&owner).map_err(PluginFailure::Unreachable)?;
+        Ok((self.keep.epoch, Some(reach)))
     }
 
     /// A session came up (its `Connected`): an own server's flags are kept
@@ -2161,18 +2272,28 @@ impl App {
     pub(super) fn keep_own_pinged(&mut self, server: String, ping: Option<Box<crate::api::types::Ping>>) -> Vec<Effect> {
         self.keep_shelf.pinging.remove(&server);
         let Some(ping) = ping else { return Vec::new() };
+        // Whether it hands out direct access, too (multi-server contract,
+        // clause 27). Browsed, it says so as it connects; with a peer the
+        // player opened on, this is all that is heard of it.
+        if ping.federation_direct {
+            self.direct_offered.insert(server.clone());
+        } else {
+            self.direct_offered.remove(&server);
+        }
         let caps = Capabilities::from(ping.as_ref());
         self.keep_shelf.caps.retain(|id, _| !crate::config::same_server(id, &server));
         self.keep_shelf.caps.insert(server.clone(), caps);
         if crate::config::same_server(&self.keep.owner, &server) {
             return self.keep_ask_gate();
         }
-        // A parked own server's — a queue item's (W10): asked in its own
-        // state, the session's put back in front.
+        // A parked own server's: asked in its own state, and the one in front
+        // put back. That is a queue item's while its window is open (W10), the
+        // session's else.
         if self.keep_shelf.parked.iter().any(|k| crate::config::same_server(&k.owner, &server)) {
+            let front = self.keep.owner.clone();
             self.keep_focus(&server);
             let effects = self.keep_ask_gate();
-            self.keep_sync();
+            self.keep_focus(&front);
             return effects;
         }
         Vec::new()
@@ -2258,6 +2379,16 @@ impl App {
     /// server is browsed (spec §3.1).
     pub fn keep_gate(&self) -> bool {
         self.keep_gate_in(&self.keep)
+    }
+
+    /// Whether Keep a copy is offered on the songs of `owner`'s connected
+    /// servers, or its window is open on one: `owner` is asked then, however
+    /// the songs themselves are read.
+    pub(super) fn keep_stands_for(&self, owner: &str) -> bool {
+        let stands = |state: &KeepState| state.flow.is_some() || self.keep_gate_in(state);
+        std::iter::once(&self.keep)
+            .chain(&self.keep_shelf.parked)
+            .any(|state| crate::config::same_server(&state.owner, owner) && stands(state))
     }
 
     /// Where copies land, while the server names somewhere.
@@ -2712,8 +2843,9 @@ impl App {
     /// most [`LOOKUP_BATCH`] rows in the order they came (the page's own
     /// ask first, then its rows), never a request per row, one lookup out
     /// at a time — the rest wait for the next call; after that only a row
-    /// whose copy was live and has ended is asked again, once the page
-    /// lists it again. An album page waits while its credit is still asked,
+    /// whose copy was live and has ended, or was cleared or left the list,
+    /// is asked again, once the page lists it again. An album page waits
+    /// while its credit is still asked,
     /// so its rows carry it and its first lookup its own ask. Cheap when
     /// nothing is new: no request, nothing walked. Call it every frame the
     /// page shows.
@@ -2734,7 +2866,8 @@ impl App {
         for ask in rows {
             let Some(key) = self.keep_mark_key_of(ask) else { continue };
             if let Some(row) = self.keep.marks.rows.get_mut(&key) {
-                // A row whose copy ended, on the page again: asked again.
+                // A row whose copy ended or went, on the page again: asked
+                // again.
                 if row.stale {
                     row.stale = false;
                     row.asked = false;
@@ -2789,6 +2922,12 @@ impl App {
     #[cfg(test)]
     pub(crate) fn keep_marks_worked(&self) -> usize {
         self.keep.marks.worked
+    }
+
+    /// Whether a lookup of the page's marks is waited for.
+    #[cfg(test)]
+    pub(crate) fn keep_marks_out(&self) -> bool {
+        self.keep.marks.lookup.is_some()
     }
 
     /// No page asked its marks this frame (another room, another screen):
@@ -2897,8 +3036,9 @@ impl App {
     // ── Lookups and the poll (clauses 111–112) ──────────────────────────────
 
     /// Look the Connected servers rows up (clause 111): after every peers
-    /// answer, when the gate opens over one, after a copy ends and after a
-    /// clear. Each row's raw JSON goes unchanged; the rows a new answer
+    /// answer, when the gate opens over one, after a copy ends or is no
+    /// longer in the list, and after a clear. Each row's raw JSON goes
+    /// unchanged; the rows a new answer
     /// replaced lose their jobs at once.
     pub(crate) fn keep_lookup_rows(&mut self) -> Vec<Effect> {
         let landed = self.keep.peers_landed;
@@ -3040,20 +3180,38 @@ impl App {
     }
 
     /// The jobs seen live and finished since the last call — the status
-    /// line's notes (clause 118), for the GUI to word.
+    /// line's notes (clause 118), for the GUI to word. But for the one the
+    /// open window follows, which says it itself. Another own server's too:
+    /// see [`App::keep_take_landed`].
     pub(crate) fn keep_take_news(&mut self) -> Vec<PluginJob> {
-        std::mem::take(&mut self.keep.news)
+        if let Some(KeepPhase::Following(id)) = self.keep.flow.as_ref().map(|flow| &flow.phase) {
+            let id = *id;
+            self.keep.news.retain(|job| job.id != id);
+        }
+        self.keep_states().flat_map(|state| std::mem::take(&mut state.news)).collect()
     }
 
     /// The starts a closed window sent that answered since — the job, or
-    /// the refusal — for the status line (clause 118), taken once.
+    /// the refusal — for the status line (clause 118), taken once. Another
+    /// own server's too, whose window was a queue item's: kept until that is
+    /// in front again, they were said over whatever was open there.
     pub(crate) fn keep_take_landed(&mut self) -> Vec<Result<PluginJob, PluginFailure>> {
-        std::mem::take(&mut self.keep.landed)
+        self.keep_states().flat_map(|state| std::mem::take(&mut state.landed)).collect()
     }
 
     /// The Copies modal's and the room's one-off note, taken.
     pub(crate) fn keep_take_note(&mut self) -> Option<KeepNote> {
         self.keep.note.take()
+    }
+
+    /// One of a server whose state is not in front, for the status line alone.
+    pub(crate) fn keep_take_parked_note(&mut self) -> Option<KeepNote> {
+        self.keep_shelf.parked.iter_mut().find_map(|state| state.note.take())
+    }
+
+    /// Every own server's state, the one in front first.
+    fn keep_states(&mut self) -> impl Iterator<Item = &mut KeepState> {
+        std::iter::once(&mut self.keep).chain(&mut self.keep_shelf.parked)
     }
 
     // ── The Copies list (clause 117) ────────────────────────────────────────
@@ -3141,7 +3299,13 @@ impl App {
         if !self.keep.job(id).is_some_and(PluginJob::live) {
             return Vec::new();
         }
-        let Some((generation, reach)) = self.keep_cmd() else { return Vec::new() };
+        let (generation, reach) = match self.keep_way() {
+            Ok(way) => way,
+            Err(failure) => {
+                self.keep.note = Some(KeepNote::CancelFailed(failure));
+                return Vec::new();
+            }
+        };
         self.keep.book.cancelling.insert(id);
         vec![Effect::Api(ApiCmd::JobCancel { generation, reach, id })]
     }
@@ -3151,8 +3315,16 @@ impl App {
         if !self.keep_listed() {
             return Vec::new();
         }
-        let Some((generation, reach)) = self.keep_cmd() else { return Vec::new() };
-        vec![Effect::Api(ApiCmd::JobsClear { generation, reach })]
+        match self.keep_way() {
+            Ok((generation, reach)) => {
+                self.keep.book.clearing = true;
+                vec![Effect::Api(ApiCmd::JobsClear { generation, reach })]
+            }
+            Err(failure) => {
+                self.keep.note = Some(KeepNote::ClearFailed(failure));
+                Vec::new()
+            }
+        }
     }
 
     /// A Copies row's action: Retry, Copy again and Start again start the
@@ -3170,6 +3342,10 @@ impl App {
                 let (effects, ticket) = self.keep_restart(&job, place);
                 if let Some(ticket) = ticket {
                     self.keep.book.starts.insert(ticket);
+                } else if effects.is_empty()
+                    && let Err(failure) = self.keep_way()
+                {
+                    self.keep.note = Some(KeepNote::StartFailed(failure));
                 }
                 effects
             }
@@ -3385,6 +3561,7 @@ impl App {
             whole: subject.whole_album(),
             listed: facts.peer_albums.is_some(),
             folder: subject.folder.as_ref().map(|f| f.path.clone()),
+            own_away: self.keep_cmd().is_none(),
         };
         let own = self.keep_cmd().and_then(|(_, reach)| reach);
         effects.push(Effect::Api(ApiCmd::KeepFacts {
@@ -3429,6 +3606,7 @@ impl App {
             jobs,
             phase,
             sent: None,
+            refused: None,
             into,
             folder_tags: None,
             tags_seq: None,
@@ -3481,6 +3659,7 @@ impl App {
             jobs: RowJobs { folders, ..RowJobs::default() },
             phase: KeepPhase::Off(why),
             sent: None,
+            refused: None,
             into: IntoPlace::default(),
             folder_tags: None,
             tags_seq: None,
@@ -3522,6 +3701,7 @@ impl App {
             album_artist: flow.subject.album_artist.clone(),
             year: flow.subject.year,
             whole: flow.subject.whole_album(),
+            own_away: self.keep_cmd().is_none(),
             ..KeepFactsAsk::default()
         };
         let generation = self.keep.epoch;
@@ -3629,12 +3809,21 @@ impl App {
         // 409, and nothing starts (clause 145).
         let shown = Some(view.destination.clone());
         let (effect, ticket) = self.keep_start_job(view.subject.rec_for(view.scope), view.scope, shown.clone(), view.job_landing());
-        let Some(ticket) = ticket else { return Vec::new() };
-        if let Some(flow) = self.keep.flow.as_mut() {
+        self.keep_pressed(ticket, shown);
+        effect.into_iter().collect()
+    }
+
+    /// The open window's start went out under `ticket`, with the place it
+    /// showed; or it could not, and the window says why, as of one refused.
+    fn keep_pressed(&mut self, ticket: Option<u64>, shown: Option<Option<CollectionDestination>>) {
+        let unsent = if ticket.is_none() { self.keep_way().err() } else { None };
+        let Some(flow) = self.keep.flow.as_mut() else { return };
+        if let Some(ticket) = ticket {
             flow.phase = KeepPhase::Starting { ticket };
             flow.sent = shown;
+        } else if let Some(failure) = unsent {
+            flow.phase = KeepPhase::Refused(failure);
         }
-        effect.into_iter().collect()
     }
 
     /// `x` or Cancel copy: cancel the followed copy while it is live.
@@ -3704,9 +3893,8 @@ impl App {
             Some(JobAction::Retry | JobAction::CopyAgain) => {
                 let shown = Some(view.destination.clone());
                 let (effects, ticket) = self.keep_restart(&job, shown.clone());
-                if let (Some(ticket), Some(flow)) = (ticket, self.keep.flow.as_mut()) {
-                    flow.phase = KeepPhase::Starting { ticket };
-                    flow.sent = shown;
+                if ticket.is_some() || effects.is_empty() {
+                    self.keep_pressed(ticket, shown);
                 }
                 effects
             }
@@ -3986,9 +4174,16 @@ impl App {
         if !self.keep_listed() {
             return (Vec::new(), None);
         }
-        let Some((generation, reach)) = self.keep_cmd() else { return (Vec::new(), None) };
+        let way = self.keep_way();
         let seq = self.keep.next_seq();
         let dest = &mut self.keep.dest;
+        let (generation, reach) = match way {
+            Ok(way) => way,
+            Err(failure) => {
+                dest.saved = Some((seq, Err(failure)));
+                return (Vec::new(), Some(seq));
+            }
+        };
         dest.saving = Some(seq);
         dest.saved = None;
         (vec![Effect::Api(ApiCmd::DestinationSave { seq, generation, reach, destination })], Some(seq))
@@ -4003,6 +4198,12 @@ impl App {
     /// replaced the gate's, or the server's words.
     pub(crate) fn keep_dest_take_saved(&mut self) -> Option<(u64, Result<(), PluginFailure>)> {
         self.keep.dest.saved.take()
+    }
+
+    /// The refusal of one whose server's state is not in front any more, for
+    /// the status line alone: no picker that is open sent it.
+    pub(crate) fn keep_dest_take_parked_refusal(&mut self) -> Option<PluginFailure> {
+        self.keep_shelf.parked.iter_mut().find_map(|state| state.dest.saved.take()?.1.err())
     }
 
     /// Ask the folders of `path` (`/{library}/{folder}`) for the picker's
@@ -4114,34 +4315,23 @@ impl App {
 
     /// Drop every wait nothing will answer — an error cleared them all.
     pub(super) fn clear_keep_waits(&mut self) {
-        let keep = &mut self.keep;
-        keep.gate.asking = false;
-        keep.lookup = None;
-        keep.book.asking = None;
-        keep.book.cancelling.clear();
-        keep.book.starts.clear();
-        keep.book.unseen.clear();
-        keep.dest.reading = None;
-        keep.dest.saving = None;
-        keep.dest.listing = None;
-        keep.dest.wanted = None;
-        keep.dest.folders.retain(|_, folders| *folders != Folders::Asking);
-        // The page's lookup will not answer: its rows are asked again, first.
-        if let Some((_, keys)) = keep.marks.lookup.take() {
-            for key in keys.iter().rev() {
-                keep.marks.again(key);
-            }
-        }
-        if let Some(flow) = keep.flow.as_mut() {
-            flow.facts_asking = false;
-            flow.songs_seq = None;
-            flow.lookup_seq = None;
-            if matches!(flow.phase, KeepPhase::Starting { .. }) {
-                flow.phase = KeepPhase::Choose;
-            }
-        }
+        self.keep.end_waits();
         self.keep_shelf.credit = None;
         self.keep_shelf.pinging.clear();
+    }
+
+    /// `token` was refused, and ended no session: an own server it is saved
+    /// for will answer nothing it is asked with it, in front or parked. With
+    /// `None` that is one saved without: it had no accounts, and has now. Any
+    /// other's waits stand: they were asked with a token of its own.
+    pub(super) fn keep_refused(&mut self, token: &Option<String>) {
+        for known in self.servers.iter().filter(|known| known.token == *token) {
+            for state in std::iter::once(&mut self.keep).chain(&mut self.keep_shelf.parked) {
+                if crate::config::same_server(&state.owner, &known.id) {
+                    state.refused();
+                }
+            }
+        }
     }
 
     /// A move away from the server the session was on (`shed_server_state`):
@@ -4207,14 +4397,21 @@ impl App {
             Event::JobCancelled { id, answer, .. } => self.keep_cancelled(id, answer),
             Event::JobsCleared { answer, .. } => match answer {
                 Ok(_) => {
+                    self.keep.book.clearing = false;
                     // What went is gone from the book now; the list and the
-                    // rows are asked again for the rest.
+                    // rows are asked again for the rest. A page's too, each
+                    // that shows a finished copy: the book may never have
+                    // had it, for the list stops at the newest hundred. A list
+                    // on its way was read before, and would bring them back.
                     self.keep.book.jobs.retain(|_, job| !job.state.finished());
+                    self.keep.book.asking = None;
+                    self.keep.marks.ended(|held| held.state.finished());
                     let mut effects = self.copies_try_again();
                     effects.extend(self.keep_lookup_rows());
                     effects
                 }
                 Err(failure) => {
+                    self.keep.book.clearing = false;
                     self.keep.note = Some(KeepNote::ClearFailed(failure));
                     Vec::new()
                 }
@@ -4359,9 +4556,7 @@ impl App {
             if let Some(found) = answer.as_ref().ok().and_then(|list| list.first()) {
                 // A folder's window holds its folder copies alone.
                 let mut jobs = if flow.jobs.folders { RowJobs::from_folder_lookup(found) } else { RowJobs::from_lookup(found) };
-                for job in self.keep.book.jobs.values() {
-                    jobs.merge(job);
-                }
+                self.keep.book.join(&mut jobs, found);
                 if flow.phase == KeepPhase::Choose
                     && let Some(phase) = opening_phase(&jobs, &flow.subject, flow.scope(&self.keep.gate))
                 {
@@ -4381,9 +4576,7 @@ impl App {
                     MarkKey::Folder(_) => RowJobs::from_folder_lookup(found),
                     _ => RowJobs::from_lookup(found),
                 };
-                for job in self.keep.book.jobs.values() {
-                    jobs.merge(job);
-                }
+                self.keep.book.join(&mut jobs, found);
                 self.keep.marks.land(key, jobs);
             }
             return self.keep_seen(&results);
@@ -4403,20 +4596,22 @@ impl App {
         let mut rows = BTreeMap::new();
         for (at, found) in lines.into_iter().zip(results.iter()) {
             let mut jobs = RowJobs::from_lookup(found);
-            for job in self.keep.book.jobs.values() {
-                jobs.merge(job);
-            }
+            self.keep.book.join(&mut jobs, found);
             rows.insert(at, jobs);
         }
         self.keep.rows = rows;
         self.keep_seen(&results)
     }
 
-    /// A lookup's live jobs are seen live: their ending is news.
+    /// A lookup's live jobs are seen live: their ending is news. Not one the
+    /// book knows to have ended, which the answer was read before: that was
+    /// said already.
     fn keep_seen(&mut self, results: &[JobLookup]) -> Vec<Effect> {
+        let book = &mut self.keep.book;
         for job in results.iter().flat_map(|r| &r.jobs) {
-            if job.live() && listed_copy(job) {
-                self.keep.book.seen_live.insert(job.id);
+            let over = book.jobs.get(&job.id).is_some_and(|have| have.state.finished());
+            if job.live() && listed_copy(job) && !over {
+                book.seen_live.insert(job.id);
             }
         }
         Vec::new()
@@ -4441,31 +4636,46 @@ impl App {
         keep.book.failed = None;
         keep.book.listed = true;
         // The list is the server's word on the caller's copies: what it no
-        // longer lists (cleared) leaves the book.
+        // longer lists (cleared, here or elsewhere) leaves the book. The
+        // rows that show one are asked again, never cleared on the list's
+        // word alone: it stops at the newest hundred, and a copy pushed off
+        // its end is still theirs.
         let listed: BTreeSet<i64> = list.jobs.iter().map(|j| j.id).collect();
+        let gone: BTreeSet<i64> = keep.book.jobs.keys().copied().filter(|id| !listed.contains(id)).collect();
         keep.book.jobs.retain(|id, _| listed.contains(id));
-        let mut ended = false;
+        if !gone.is_empty() {
+            keep.marks.ended(|held| gone.contains(&held.id));
+        }
+        let mut ended = !gone.is_empty();
         for job in list.jobs.iter().filter(|j| j.plugin == COPY_PLUGIN) {
             ended |= keep.fold(job);
         }
         keep.book.seen_live.retain(|id| listed.contains(id));
-        // A copy ended: the rows are looked up again, its lookups' slots
-        // being the ones that changed (clause 111).
+        // A copy ended, or left the list: the rows are looked up again, its
+        // lookups' slots being the ones that changed (clause 111).
         if ended { self.keep_lookup_rows() } else { Vec::new() }
     }
 
     fn keep_started(&mut self, ticket: u64, answer: Result<Box<JobStarted>, PluginFailure>) -> Vec<Effect> {
         let from_list = self.keep.book.starts.remove(&ticket);
+        // The 401 it was said to be refused by was another ask's.
+        let after_all = self.keep.book.refused.remove(&ticket);
+        let ours = self.keep.flow.as_ref().is_some_and(|flow| match flow.phase {
+            KeepPhase::Starting { ticket: out } => out == ticket,
+            KeepPhase::Refused(_) => after_all && flow.refused == Some(ticket),
+            _ => false,
+        });
         // Its window closed while it was out: the status line says it.
-        let unseen = self.keep.book.unseen.remove(&ticket);
-        let ours = self
-            .keep
-            .flow
-            .as_ref()
-            .is_some_and(|f| f.phase == KeepPhase::Starting { ticket });
+        let unseen = self.keep.book.unseen.remove(&ticket) || after_all && !ours;
         match answer {
             Ok(started) => {
                 let job = started.job;
+                // A list on its way was read before this copy was there, and
+                // would take it away again: asked anew.
+                let mut effects = Vec::new();
+                if self.keep.book.asking.take().is_some() {
+                    effects = self.copies_try_again();
+                }
                 let ended = self.keep.fold(&job);
                 if unseen {
                     self.keep.landed.push(Ok(job.clone()));
@@ -4492,7 +4702,10 @@ impl App {
                         KeepPhase::Following(job.id)
                     };
                 }
-                if ended { self.keep_lookup_rows() } else { Vec::new() }
+                if ended {
+                    effects.extend(self.keep_lookup_rows());
+                }
+                effects
             }
             Err(failure) => {
                 // The place shown is no longer where files land: LANDS IN
@@ -4574,6 +4787,37 @@ mod tests {
             "result": result, "progress": if state == "running" { serde_json::json!(0.4) } else { serde_json::Value::Null },
         }))
         .unwrap()
+    }
+
+    /// A press refused with a 401 was undone without a word: the window went
+    /// back to the choice, or on as if nothing had been asked.
+    #[test]
+    fn a_press_its_own_server_refuses_with_a_401_is_said() {
+        let expired = |failure: &PluginFailure| matches!(failure, PluginFailure::Refused { status: 401, .. });
+        let mut state = KeepState::default();
+        state.refused();
+        assert!(state.note.is_none() && state.landed.is_empty(), "nothing was pressed");
+        state.book.starts.insert(1);
+        state.refused();
+        assert!(matches!(state.note.take(), Some(KeepNote::StartFailed(failure)) if expired(&failure)), "a retry");
+        state.book.cancelling.insert(7);
+        state.refused();
+        assert!(matches!(state.note.take(), Some(KeepNote::CancelFailed(failure)) if expired(&failure)), "a cancel");
+        state.book.clearing = true;
+        state.refused();
+        assert!(matches!(state.note.take(), Some(KeepNote::ClearFailed(failure)) if expired(&failure)), "a clear");
+        state.book.unseen.insert(2);
+        state.refused();
+        assert!(matches!(&state.landed[..], [Err(failure)] if expired(failure)), "a start whose window was closed");
+        state.dest.saving = Some(3);
+        state.refused();
+        assert!(matches!(state.dest.saved.take(), Some((3, Err(failure))) if expired(&failure)), "a save");
+        assert!(state.book.failed.is_none(), "nor was the list asked for");
+        state.book.asking = Some(4);
+        state.refused();
+        assert!(state.book.failed.as_ref().is_some_and(expired) && state.book.failures == 1, "the list");
+        state.refused();
+        assert!(state.note.is_none() && state.landed.len() == 1 && state.dest.saved.is_none(), "said once");
     }
 
     fn album_done(copied: u64) -> serde_json::Value {
@@ -4888,6 +5132,7 @@ mod tests {
             jobs: RowJobs::default(),
             phase: KeepPhase::Choose,
             sent: None,
+            refused: None,
             into: IntoPlace::default(),
             folder_tags: None,
             tags_seq: None,

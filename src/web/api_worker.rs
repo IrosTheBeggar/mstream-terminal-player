@@ -98,6 +98,7 @@ async fn handle(session: &Rc<RefCell<Option<Session>>>, cmd: ApiCmd) -> Option<E
         ApiCmd::Retarget { identity, .. } => Some(Event::RetargetFailed {
             identity,
             why: "the browser build has one server, the page's own".into(),
+            refused: None,
         }),
 
         ApiCmd::Browse(path) => {
@@ -456,7 +457,9 @@ async fn connect(
         }
         // Reaching the server and being asked to sign in is a normal outcome
         // of picking one, not an authorization failure.
-        Err(ApiError::Unauthorized) => Event::NeedsLogin { server: client.server() },
+        Err(ApiError::Unauthorized) => {
+            Event::NeedsLogin { server: client.server(), id: identity.to_string(), token }
+        }
         Err(e) => Event::Error(e.to_string()),
     }
 }
@@ -513,7 +516,9 @@ where
         Ok(event) => Some(event),
         // Only 401 means the session is no good; 403 is a permission or
         // feature-flag answer that shouldn't bounce the user to a login form.
-        Err(ApiError::Unauthorized) => Some(Event::Unauthorized),
+        Err(ApiError::Unauthorized) => {
+            Some(Event::Unauthorized { token: current.client.token().map(str::to_string) })
+        }
         Err(e) => Some(Event::Error(e.to_string())),
     }
 }
