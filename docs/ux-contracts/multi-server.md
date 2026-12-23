@@ -1136,7 +1136,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   stood in clear in the field pressed next, the name's, and were typed into
   it: a press ends a composition. A line of the credentials file that cannot be
   read was printed whole, a token or a pairing code in it: it is told by its
-  number.
+  number. And the copy that file is written through could be read, on a Mac or
+  Linux, by every user the folder lets in until it was whole, and stayed so
+  where the writing failed: it is its owner's alone from the start, and goes
+  where that fails.
   **Left as it is:** `mstream-player login` says that the password goes over
   plain http, and sends it all the same. Admin's own commands still print
   theirs, where a test of them fails. And the page where Admin and Stats ask
