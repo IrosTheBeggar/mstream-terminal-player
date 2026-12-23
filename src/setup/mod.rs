@@ -1601,7 +1601,7 @@ impl Wizard {
                                 (i, j)
                             };
                             let path = self.folders[gone].path.clone();
-                            let name = self.folders[kept].name.clone();
+                            let (servers, before) = (self.folders[gone].committed, self.note.clone());
                             // A name being typed in the row that goes is
                             // typed on in the one that stays, brought into
                             // view for it: with its field gone the rest of
@@ -1620,6 +1620,15 @@ impl Wizard {
                                 self.sel = Some(kept);
                             }
                             self.remove_at(gone);
+                            // The server's own, two libraries of one folder,
+                            // which has one row here: nothing was removed.
+                            if servers {
+                                self.note = before;
+                                return;
+                            }
+                            // Named as it is now: alone in the list again,
+                            // the folder that stays is `media`.
+                            let name = &self.folders[kept - usize::from(kept > gone)].name;
                             self.note = Some((
                                 t!("note.removed_same", path = path, name = name).to_string(),
                                 false,
@@ -4046,6 +4055,40 @@ pub(crate) mod tests {
         assert!(note.contains("/srv/music/") && note.contains("media"), "{note}");
         wizard.dispatch_queued(&tx);
         assert_eq!(batches(&rx), [Vec::new()], "nothing new for the server");
+    }
+
+    /// "removed ... — the same folder as ..." has the name that the folder
+    /// which stays has from then on: alone in the list again it is `media`,
+    /// and the words said `music`. They are for what was added here: two
+    /// libraries that the server has of one folder have one row, and the
+    /// second was said to be removed, though it stands on the server.
+    #[test]
+    fn removed_names_the_folder_that_stays_as_it_is_now_and_is_not_said_of_a_servers_library() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let checked = |path: &str| Done::Validated {
+            path: path.to_string(),
+            check: FolderCheck::Ok,
+            canonical: Some("/srv/music".to_string()),
+        };
+        let (mut wizard, _tx, _rx) = asking();
+        wizard.add_folder("/srv/music".to_string());
+        wizard.add_folder("/srv/music/".to_string());
+        assert_eq!(rows(&wizard), [("music", "/srv/music", false), ("music-2", "/srv/music/", false)]);
+        wizard.apply(checked("/srv/music"));
+        wizard.apply(checked("/srv/music/"));
+        assert_eq!(rows(&wizard), [("media", "/srv/music", false)]);
+        let removed = t!("note.removed_same", path = "/srv/music/", name = "media").to_string();
+        assert_eq!(wizard.note, Some((removed, false)));
+
+        for note in [None, Some(("what was said before".to_string(), true))] {
+            let (mut wizard, _tx, _rx) = asking();
+            wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music"), pair("tunes", "/mnt/link")]))));
+            wizard.note = note.clone();
+            wizard.apply(checked("/srv/music"));
+            wizard.apply(checked("/mnt/link"));
+            assert_eq!(rows(&wizard), [("media", "/srv/music", true)]);
+            assert_eq!(wizard.note, note, "the server has both, as before");
+        }
     }
 
     /// Of two spellings of one folder, the row that goes can be the one whose
