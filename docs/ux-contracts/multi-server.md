@@ -1489,7 +1489,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
   or forgot it, without a word. Each says now that it could not be saved,
   and why. A sign-in that could not be kept as its server was added or
   edited was said and written over in the same moment, by "saved" or
-  "reaching". It is said after that.
+  "reaching". It is said after that. And a server just added was gone to
+  without it, and asked for the password again before anybody had said why:
+  it is signed in to with the one just typed.
   The footer named the form's keys under every one of these windows; the
   chooser, the Quick Connect page, the question and the pairing code's window
   have their own, and a form on its way names Esc alone. A server whose

@@ -982,12 +982,19 @@ fn remove_server(gui: &mut Gui, index: usize) {
 /// changes. The session's own, chosen while it is down, is Try again: what
 /// was searched there and the folder stay (contract clause 13).
 pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
+    switch_with(gui, index, None);
+}
+
+/// [`switch_to`], with the sign-in just made where the file did not take it:
+/// with what is filed the server would ask for the password again at once.
+fn switch_with(gui: &mut Gui, index: usize, unfiled: Option<String>) {
     gui.servers.drop_open = false;
     let Some(entry) = gui.config.servers.get(index).cloned() else { return };
     if gui.app.connected && config::same_server(&gui.app.session.server_id, &entry.url) {
         return; // already there
     }
-    let Some(chosen) = session_of(gui, &entry) else { return };
+    let Some(mut chosen) = session_of(gui, &entry) else { return };
+    chosen.token = unfiled.or(chosen.token);
     if gui.app.is_chosen_again(&chosen) {
         ask_again(gui, chosen);
     } else {
@@ -1586,6 +1593,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         // plays, the session, the DJ — follows too.
         anew = follow_the_edit(gui, old, &url);
     }
+    let unfiled = token.clone();
     if let Some(mut credentials) = credentials {
         config::store_token(&mut credentials, &url, token);
         unkept = config::save_credentials(&credentials).is_err();
@@ -1605,7 +1613,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
     let there = gui.app.connected && config::same_server(&gui.app.session.server_id, &url);
     if switch && !there {
         if let Some(index) = place_of(gui, &url) {
-            switch_to(gui, index);
+            switch_with(gui, index, unfiled.filter(|_| unkept));
         }
     } else {
         gui.note = Some((t!("gui.srv.saved", server = shown).to_string(), false));
@@ -4331,6 +4339,8 @@ mod tests {
     /// or an Edit had made was not kept, and "saved…" or "reaching…" stood over
     /// the word of it at once: the password was asked for again at the next
     /// start, and nobody had said why. A server without an account has none.
+    /// One that was added was gone to without it, and asked for the password
+    /// at once: it has the one just typed, and says the rest once it is up.
     #[test]
     fn a_sign_in_that_was_not_kept_is_said_where_nothing_stands_over_it() {
         let _en = english();
@@ -4371,6 +4381,7 @@ mod tests {
             let mut gui = gui();
             apply_outcome(&mut gui, answered(barn, token, None));
             assert!(gui.servers.switching.as_deref() == Some(barn) && said(&gui).is_some_and(|line| line.starts_with("reaching")), "{:?}", gui.note);
+            assert_eq!(asked_with(&gui), [(barn, token)]);
             deliver(&mut gui, Event::Connected { server: barn.into(), id: barn.into(), username: None, token: None, ping: Box::default() });
             assert_eq!(gui.note == unkept, says, "{token:?}: {:?}", gui.note);
         }
