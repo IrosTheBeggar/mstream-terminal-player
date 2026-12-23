@@ -351,3 +351,8 @@ Gaps in the shared App that this contract adds (verify at implementation):
   screen does not keep it. The footer's pick line, whose Enter answers on
   the Library alone, shows there alone; Stats and Admin say what Esc does
   in their own lines (stats-screen.md clause 6, admin-screen.md clause 27).
+- **2026-12-22 — The last request wins whatever was changed** (clause 23).
+  An answer named the length it was asked for and not its ends. Another end
+  chosen in the results asks at once (clause 22), and the path to the old
+  one, still on its way, was shown under the new names and ended the wait.
+  An answer names all three now, and one for another path is dropped.

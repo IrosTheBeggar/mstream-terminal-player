@@ -459,8 +459,8 @@ impl App {
         // is the same row by another name) is what asks.
         //
         // But a path already on the wire was plotted for the length that has
-        // just changed, and `consume_journey` drops a reply whose length is
-        // not the current one — so nothing is coming, and a wait kept for it
+        // just changed, and a reply whose length is not the current one is
+        // dropped (`path_is`) — so nothing is coming, and a wait kept for it
         // left the row saying "plotting…" for the rest of the session.
         self.sonic.pending = false;
         self.refresh_sonic_rows();
@@ -557,18 +557,24 @@ impl App {
         vec![Effect::Api(ApiCmd::Journey { start, end, length: self.sonic.length })]
     }
 
-    /// The server's answer. `length` names the request it belongs to: asking
-    /// for a different one while this was in flight makes it an answer
-    /// nobody is waiting for any more.
+    /// Whether a path from `start` to `end`, of that length, is the one the
+    /// room is about: the last asked for. Another asked for while it was in
+    /// flight makes its answer one that nobody waits for any more (contract
+    /// clause 23). An end cleared since is no other end.
+    pub(super) fn path_is(&self, start: &str, end: &str, length: u32) -> bool {
+        let still = |side: &Option<Track>, asked: &str| side.as_ref().is_none_or(|track| track.filepath == asked);
+        self.sonic.length == length && still(&self.sonic.start, start) && still(&self.sonic.end, end)
+    }
+
+    /// The server's answer to the path the room is about ([`Self::path_is`]).
     pub(super) fn consume_journey(
         &mut self,
         stops: Vec<crate::api::types::JourneyStop>,
         note: Option<String>,
-        length: u32,
         issue: crate::tui::worker::JourneyIssue,
     ) -> Vec<Effect> {
         use crate::tui::worker::JourneyIssue;
-        if self.sonic.length != length || self.sonic.view != SonicView::Results {
+        if self.sonic.view != SonicView::Results {
             return Vec::new();
         }
         self.sonic.pending = false;
@@ -593,13 +599,9 @@ impl App {
     }
 
     /// The path from `start` to `end` came to nothing. True where it was the
-    /// one waited for; an end cleared since is no other end.
+    /// one waited for.
     pub(super) fn journey_failed(&mut self, start: &str, end: &str, length: u32) -> bool {
-        let still = |side: &Option<Track>, asked: &str| side.as_ref().is_none_or(|track| track.filepath == asked);
-        let waited = self.sonic.pending
-            && self.sonic.length == length
-            && still(&self.sonic.start, start)
-            && still(&self.sonic.end, end);
+        let waited = self.sonic.pending && self.path_is(start, end, length);
         if waited {
             self.sonic.pending = false;
             self.sonic.fetched = true;

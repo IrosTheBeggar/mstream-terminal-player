@@ -1421,8 +1421,11 @@ impl App {
             }
             // The Sonic Path tab owns this one; it lands here only because
             // the discovery replies come through one door.
-            Event::Journey { stops, note, length, issue } => {
-                self.consume_journey(stops, note, length, issue)
+            Event::Journey { start, end, length, stops, note, issue } => {
+                if !self.path_is(&start, &end, length) {
+                    return Vec::new();
+                }
+                self.consume_journey(stops, note, issue)
             }
             Event::Genres(genres) => {
                 if let Some(picker) = self.dj_panel.genres.as_mut() {

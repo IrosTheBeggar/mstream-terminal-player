@@ -3246,6 +3246,32 @@ fn a_path_waits_for_its_own_answer_and_for_no_other() {
     assert!(!app.sonic.pending, "changed");
 }
 
+/// Another end chosen in the results asks for the path to it at once (the
+/// sonic-path contract's clause 22), and the path to the old one, still on
+/// its way, was shown under the new names as it came. It also ended the wait:
+/// had the new one failed then, nothing would have said so. The last request
+/// wins (clause 23).
+#[test]
+fn a_path_between_the_old_ends_is_not_shown_between_the_new() {
+    let path = |end: &str, length: u32| Event::Journey {
+        start: "a".into(),
+        end: end.into(),
+        length,
+        stops: vec![stop("a", 0.0), stop(end, 1.0)],
+        note: None,
+        issue: crate::tui::worker::JourneyIssue::None,
+    };
+    let mut app = plotting();
+    let length = app.sonic.length;
+    app.capture_sonic_side(SonicSide::End, track("c"));
+    assert!(!app.build_sonic_path().is_empty(), "asked for anew");
+    app.apply_event(path("b", length));
+    assert!(app.sonic.pending && app.sonic.stops.is_empty(), "the old path, and the wait for the new one stands");
+    app.apply_event(path("c", length));
+    let shown: Vec<&str> = app.sonic.stops.iter().map(|stop| stop.filepath.as_str()).collect();
+    assert!(!app.sonic.pending && shown == ["a", "c"], "{shown:?}");
+}
+
 /// Why there is no path is asked of the server, and any error at all took
 /// that for unanswered: the reason was dropped as it came.
 #[test]
@@ -3253,6 +3279,8 @@ fn why_there_is_no_path_is_waited_for_whatever_else_goes_wrong() {
     let asking = || {
         let mut app = plotting();
         app.apply_event(Event::Journey {
+            start: "a".into(),
+            end: "b".into(),
             stops: Vec::new(),
             note: None,
             length: app.sonic.length,
@@ -7610,8 +7638,7 @@ fn a_disabled_journey_probes_before_naming_a_reason() {
     browsing(&mut app, &["to"], 0);
     plot_to_highlighted(&mut app);
 
-    let effects =
-        app.consume_journey(Vec::new(), None, app.sonic.length, JourneyIssue::Disabled);
+    let effects = app.consume_journey(Vec::new(), None, JourneyIssue::Disabled);
     assert!(app.sonic.probe, "the reason is still being asked for");
     assert!(app.sonic.note.is_none(), "nothing is claimed yet");
     assert!(
@@ -7817,6 +7844,8 @@ fn changing_the_length_asks_for_a_different_arc() {
     browsing(&mut app, &["to"], 0);
     plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -7853,6 +7882,8 @@ fn playing_a_sonic_path_replaces_the_queue_and_starts_it() {
     browsing(&mut app, &["to"], 0);
     plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "old".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -7881,6 +7912,8 @@ fn queueing_a_sonic_path_adds_to_what_is_already_there() {
     browsing(&mut app, &["to"], 0);
     plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "old".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -7906,6 +7939,8 @@ fn a_stop_row_is_an_ordinary_track_row() {
     browsing(&mut app, &["to"], 0);
     plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -8017,6 +8052,8 @@ fn saving_a_path_as_a_playlist_asks_for_a_name_first() {
     browsing(&mut app, &["to"], 0);
     plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -8068,6 +8105,8 @@ fn the_path_says_what_it_is_doing_and_why_it_came_back_empty() {
     // The server's own explanation outranks ours: it names the end that is
     // holding things up, which "no path found" would throw away.
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: Vec::new(),
         note: Some("the destination hasn't been analysed yet".into()),
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -8107,6 +8146,8 @@ fn start_over_clears_both_ends_and_the_path() {
     browsing(&mut app, &["to"], 0);
     plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -8495,6 +8536,8 @@ fn a_path_reply_for_a_length_since_changed_keeps_waiting() {
     // The reply to the original length answers a request nobody is
     // tracking any more: the stops stay empty and the tab keeps waiting.
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("stale", 0.0)],
         note: None,
         length: first, issue: crate::tui::worker::JourneyIssue::None
@@ -8503,6 +8546,8 @@ fn a_path_reply_for_a_length_since_changed_keeps_waiting() {
     assert!(app.sonic.pending, "still waiting on the length actually asked for");
 
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("fresh", 0.0)],
         note: None,
         length: first + 1, issue: crate::tui::worker::JourneyIssue::None
@@ -8545,7 +8590,7 @@ fn a_path_reply_that_arrives_after_start_over_is_dropped() {
     plot_to_highlighted(&mut app);
     app.reset_sonic_path();
 
-    app.apply_event(Event::Journey { stops: vec![stop("late", 0.0)], note: None, length: 14, issue: crate::tui::worker::JourneyIssue::None });
+    app.apply_event(Event::Journey { start: "from".into(), end: "to".into(), stops: vec![stop("late", 0.0)], note: None, length: 14, issue: crate::tui::worker::JourneyIssue::None });
     assert!(app.sonic.stops.is_empty(), "a path nobody is waiting for is not drawn");
     assert_eq!(app.queue.items.len(), 1, "and nothing is queued behind the user's back");
 }
@@ -8794,6 +8839,8 @@ fn what_was_chosen_for_a_path_stays_as_the_same_server_comes_back() {
 fn a_path_asked_of_the_server_left_fails_without_a_word() {
     use crate::tui::worker::JourneyIssue;
     let refused = |issue: JourneyIssue, note: Option<&str>| Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: Vec::new(),
         note: note.map(str::to_string),
         length: 14,
@@ -8825,9 +8872,9 @@ fn a_path_asked_of_the_server_left_fails_without_a_word() {
 
 #[test]
 fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
-    // `consume_journey` drops a reply whose length is not the current one,
-    // so once the slider moves, nothing is coming — and a wait kept for it
-    // left the row saying "plotting…" for the rest of the session.
+    // A reply whose length is not the current one is dropped, so once the
+    // slider moves, nothing is coming — and a wait kept for it left the row
+    // saying "plotting…" for the rest of the session.
     let mut app = connected_app();
     let sonic = sonic_tab(&app);
     app.select_tab(sonic);
@@ -8860,7 +8907,14 @@ fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
 
     // And the reply plotted for the old length is still ignored when it
     // lands — clearing the wait must not have opened a door for it.
-    app.consume_journey(Vec::new(), None, was, crate::tui::worker::JourneyIssue::None);
+    app.apply_event(Event::Journey {
+        start: "a".into(),
+        end: "b".into(),
+        length: was,
+        stops: Vec::new(),
+        note: None,
+        issue: crate::tui::worker::JourneyIssue::None,
+    });
     assert!(!app.sonic.fetched, "a path of the wrong length is not this panel's answer");
 }
 
@@ -11517,7 +11571,11 @@ fn every_play_that_replaces_the_queue_is_a_new_queue_for_the_seeds() {
         browsing(app, &["to"], 0);
         plot_to_highlighted(app);
         let length = app.sonic.length;
+        // From the song that plays, in the plays of this test one or another.
+        let start = app.sonic.start.as_ref().expect("a start").filepath.clone();
         app.apply_event(Event::Journey {
+            start,
+            end: "to".into(),
             stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
             note: None,
             length,

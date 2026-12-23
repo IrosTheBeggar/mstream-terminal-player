@@ -932,9 +932,10 @@ pub enum Event {
     GenresFailed(String),
     /// A journey's stops, in order. `note` explains a short or empty arc —
     /// both are answers the server gives deliberately rather than failures.
-    /// `length` names the request this answers, since asking for a longer
-    /// arc while one is still in flight is a race the UI can lose.
-    Journey { stops: Vec<JourneyStop>, note: Option<String>, length: u32, issue: JourneyIssue },
+    /// `start`, `end` and `length` name the request this answers, since
+    /// asking for another path while one is still in flight is a race the UI
+    /// can lose.
+    Journey { start: String, end: String, length: u32, stops: Vec<JourneyStop>, note: Option<String>, issue: JourneyIssue },
     /// The random pick for one Sonic Path end — `None` when the library
     /// answered empty.
     SonicRandom { side: crate::tui::app::SonicSide, track: Option<Box<Track>> },
@@ -3917,17 +3918,13 @@ pub(crate) async fn journey(
     end: &str,
     length: u32,
 ) -> Result<Event, ApiError> {
+    let answer = |stops, note, issue| Event::Journey { start: start.into(), end: end.into(), length, stops, note, issue };
     let Some(response) = client.journey_async(start, end, length).await? else {
         // Gated on `discoveryPath`, so this only happens if the server was
         // reconfigured since the ping. The 403 deliberately reads the same
         // for "switched off" and "nothing scanned yet"; the app follows up
         // with [`ApiCmd::DiscoveryProbe`] before naming a reason.
-        return Ok(Event::Journey {
-            stops: Vec::new(),
-            note: None,
-            length,
-            issue: JourneyIssue::Disabled,
-        });
+        return Ok(answer(Vec::new(), None, JourneyIssue::Disabled));
     };
 
     let note = journey_note(&response, length);
@@ -3939,7 +3936,7 @@ pub(crate) async fn journey(
         JourneyIssue::None
     };
     let stops = if response.not_analyzed.any() { Vec::new() } else { response.results };
-    Ok(Event::Journey { stops, note, length, issue })
+    Ok(answer(stops, note, issue))
 }
 
 /// What, if anything, needs saying about a journey the server returned.
