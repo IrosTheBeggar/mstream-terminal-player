@@ -1001,7 +1001,7 @@ mod tests {
     /// A plan whose fit leaves the card 2.6 GB to spare: under a twentieth
     /// of its 63.8, so tight.
     fn tight() -> Next {
-        let fit = Fit { needed: 20_000_000_000, room: 22_600_000_000, tracks: 4_822 };
+        let fit = Fit { needed: 20_000_000_000, room: 22_600_000_000, tracks: 4_822, cap: TRACK_CAP };
         Next::Plan(Box::new(Planned { fit: Some(fit), ..Planned::default() }))
     }
 
