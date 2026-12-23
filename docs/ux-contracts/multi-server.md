@@ -1250,7 +1250,8 @@ additions to drawn idioms. Revisit if discussion disagrees.
   opened in either: they go as it is saved with another name, by an edit or
   added again. With its address edited alone it opens in the folder it was
   in. Left as it is: a sign-in as somebody else in the session's own form
-  keeps what was open, but for the lists of artists and genres.
+  keeps what was open, but for the lists of artists and genres and what was
+  chosen for a sonic path.
 - **2026-12-22 — The trust in a certificate and the account's name go with
   the server** (clause 8). A server that came up in the place of another (a
   pasted code's, or one left before it had answered) was given a session of

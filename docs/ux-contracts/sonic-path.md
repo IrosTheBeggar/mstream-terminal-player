@@ -42,7 +42,10 @@ that still shows the same server binding. State: `server`, `start`, `end`,
 
 - Entering from navigation binds the current server; **switching servers
   invalidates both endpoints** and resets length (other servers can't seed
-  this one's index).
+  this one's index), and lets an armed pick go, as soon as the other one is
+  chosen. So does another account. Where the same server comes back, after a
+  sign-in that had run out or by Try again, all of it stands, unless that
+  server plots no paths any more *(2026-12-22)*.
 - **Start over** clears both endpoints, resets length to 14, returns to a
   pristine setup on the same server, and orphans any in-flight build.
 
@@ -320,6 +323,13 @@ Gaps in the shared App that this contract adds (verify at implementation):
   chosen, and another server's song where one of those played. The terminal
   player's tab did so each time it was opened. Both ends begin unset, as the
   States have it, and each is set as it is chosen.
+- **2026-12-22 — What was chosen outlasts a sign-in that ran out** (States &
+  flows). Build met one; the user signed in again, to the same server and as
+  themselves, and both ends were gone, the length was back at 14, and an armed
+  pick was let go without a word: every session that came up began the room
+  anew. Another server or another account does so now, and at once: until the
+  next server had answered, the path asked of the last one was waited for, and
+  what that refused was taken for the next one's answer.
 - **2026-12-22 — Esc is the pick's on every screen, under what stands on
   top** (clause 12), for all five picks. On Now Playing, Stats and Admin
   the banner said "Esc cancels", and Esc went back to the Library, or to

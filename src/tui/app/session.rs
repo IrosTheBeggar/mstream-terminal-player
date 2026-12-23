@@ -784,6 +784,10 @@ impl App {
         self.reset_taste();
         // So were the Peer recs room's visit and its preview answers.
         self.reset_peer_recs();
+        // And what was chosen for a sonic path: the songs are places in the
+        // old one's index, and what it has yet to say of a path is no answer
+        // of the next one's.
+        self.reset_sonic_path();
         // Keep a copy's window and page marks were too; its state follows
         // the session's own server (keep-a-copy spec §3.2).
         self.keep_session_moved();
@@ -812,6 +816,7 @@ impl App {
                 // its tunnel, and its 401 would ask for a password.
                 let last = self.last_server();
                 let fresh = !last.is_empty() && !crate::config::same_server(&id, last);
+                let plotted = self.capabilities.discovery_path;
                 if fresh {
                     self.session.peer =
                         crate::config::peer_identity_parts(&id).map(|(row, parent)| (parent.to_string(), row));
@@ -860,6 +865,8 @@ impl App {
                     // stands, it would wait on an ask nothing sent.
                     self.artists = None;
                     self.genre_list = None;
+                    // So was what they had chosen for a sonic path.
+                    self.reset_sonic_path();
                 }
                 if username.is_some() {
                     self.session.username = username;
@@ -873,8 +880,12 @@ impl App {
                 }
                 // The Auto-DJ rows and the Sonic Path tab both turn on what
                 // the ping just said; a reconnect can be a different server.
+                // What was chosen for a path outlasts one to the same server,
+                // but for one that plots none any more.
                 self.dj_panel.rebuild(&self.dj, self.dj_info.as_ref(), self.dj_is_peer());
-                self.reset_sonic_path();
+                if plotted && !self.capabilities.discovery_path {
+                    self.reset_sonic_path();
+                }
                 // A tab this server cannot serve is off the strip, so being
                 // left standing on one is being on a tab with no number.
                 if !self.tab.available(self.capabilities) {

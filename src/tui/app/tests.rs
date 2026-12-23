@@ -8120,6 +8120,82 @@ fn the_ends_of_a_path_begin_unset_whatever_plays() {
     assert_eq!(ends(&app), [None, None], "started over");
 }
 
+/// What was chosen for a path, and an armed pick, stay as the same server
+/// comes back. Build had met a sign-in that had run out, and as soon as the
+/// user was signed in again both ends were gone, the length was back at 14,
+/// and a pick was let go without a word. They go with the server and with the
+/// account, and where the server that comes back plots no paths any more.
+#[test]
+fn what_was_chosen_for_a_path_stays_as_the_same_server_comes_back() {
+    const HERE: &str = "http://host:3000";
+    let up = |host: &str, who: Option<&str>, discovery_path: bool| Event::Connected {
+        server: host.into(),
+        id: host.into(),
+        username: who.map(str::to_string),
+        token: who.map(|_| "new".to_string()),
+        ping: Box::new(crate::api::types::Ping { discovery: true, discovery_path, ..Default::default() }),
+    };
+    for (what, back, stays) in [
+        ("signed in again", up(HERE, Some("alice"), true), true),
+        ("tried again", up(HERE, None, true), true),
+        ("signed in as somebody else", up(HERE, Some("bob"), true), false),
+        ("back without paths", up(HERE, None, false), false),
+        ("another server", up(OFFICE, None, true), false),
+    ] {
+        let mut app = connected_app();
+        app.session.username = Some("alice".into());
+        app.sonic.set_side(SonicSide::Start, Some(track("a")));
+        app.sonic.set_side(SonicSide::End, Some(track("b")));
+        app.sonic.length = 20;
+        app.capture = Some(Capture::DjSeed);
+        let token = app.session.token.clone();
+        app.apply_event(Event::Unauthorized { token });
+        assert!(!app.connected, "{what}: the sign-in has run out");
+        app.apply_event(back);
+        assert!(app.connected, "{what}");
+        let ends = [SonicSide::Start, SonicSide::End].map(|side| app.sonic.side(side).is_some());
+        let want = if stays { ([true; 2], 20, Some(Capture::DjSeed)) } else { ([false; 2], 14, None) };
+        assert_eq!((ends, app.sonic.length, app.capture), want, "{what}");
+    }
+}
+
+/// A path asked of the server that was left fails without a word under the
+/// next one. It was waited for until the next one had answered, so what the
+/// last one refused was taken for the next one's answer: that one was asked
+/// why it plots none, or a song was said to have no analysis there.
+#[test]
+fn a_path_asked_of_the_server_left_fails_without_a_word() {
+    use crate::tui::worker::JourneyIssue;
+    let refused = |issue: JourneyIssue, note: Option<&str>| Event::Journey {
+        stops: Vec::new(),
+        note: note.map(str::to_string),
+        length: 14,
+        issue,
+    };
+    let off = || refused(JourneyIssue::Disabled, None);
+    for (what, heard, late) in [
+        ("it plots none", None, off()),
+        ("a song has no analysis", None, refused(JourneyIssue::NotAnalyzed, Some("no analysis yet"))),
+        ("why it plots none", Some(off()), Event::DiscoveryProbe { available: false, taste: false }),
+    ] {
+        let mut app = connected_app();
+        app.sonic.set_side(SonicSide::Start, Some(track("from")));
+        app.sonic.set_side(SonicSide::End, Some(track("to")));
+        assert!(!app.build_sonic_path().is_empty(), "{what}: the path is asked for");
+        if let Some(event) = heard {
+            app.apply_event(event);
+        }
+        assert!(app.sonic.pending || app.sonic.probe, "{what}: and waited for");
+
+        app.adopt_server(office_session(), None);
+        let said = |app: &App| app.message.as_ref().map(|message| message.text.clone());
+        let before = said(&app);
+        let effects = app.apply_event(late);
+        assert!(effects.is_empty(), "{what}: the next one is asked nothing for it: {effects:?}");
+        assert_eq!((app.sonic.note.as_deref(), app.sonic.probe, said(&app)), (None, false, before), "{what}");
+    }
+}
+
 #[test]
 fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
     // `consume_journey` drops a reply whose length is not the current one,

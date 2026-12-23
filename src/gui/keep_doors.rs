@@ -2855,8 +2855,8 @@ pub(crate) mod tests {
     /// Search's box holds the line of its own room alone. The Seeds sheet's
     /// Add song and "Let me choose" on Now Playing bring Files up by no nav
     /// row, so the box is open until the next key is sent on. The pick has
-    /// the line while it stands, and the server coming back after a dropped
-    /// connection lets it go: Files' line left its keep keys out from there.
+    /// the line while it stands, and a sign-in as somebody else lets it go:
+    /// Files' line left its keep keys out from there.
     #[test]
     fn a_search_box_left_open_takes_nothing_from_another_rooms_line() {
         let _guard = english();
@@ -2872,8 +2872,8 @@ pub(crate) mod tests {
             by(&mut gui);
             assert!(gui.app.capture.is_some());
             let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-            let id = crate::config::peer_identity(HOST, B);
-            apply(&mut gui, Event::Connected { server: HOST.into(), id, username: None, token: None, ping: Box::new(ping) });
+            let (id, username) = (crate::config::peer_identity(HOST, B), Some("somebody else".to_string()));
+            apply(&mut gui, Event::Connected { server: HOST.into(), id, username, token: None, ping: Box::new(ping) });
             gui.reopen_room();
             assert_eq!((gui.active, gui.app.capture), (FILES_NAV, None));
             answer_gate(&mut gui, &[]);

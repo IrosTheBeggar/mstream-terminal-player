@@ -33,6 +33,9 @@ to every room and the list about to play stay where they are.
   keys, they go back to the room.
 - **A pick armed**: the banner stands over the room, whichever room is
   chosen, and the room is a row shorter. The nav and the queue do not move.
+  It stays as the same server comes back, and goes with the server or the
+  account, as what is chosen for a sonic path does (sonic-path.md, States &
+  flows) *(2026-12-22)*.
 - **Key hints on**: the tips line takes the window's last row. The bar,
   Settings' line and the foot of the queue stand a row higher.
 - **A short window**: the nav's rooms rise, so that Settings stays alone on
