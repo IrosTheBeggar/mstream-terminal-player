@@ -754,6 +754,28 @@ fn a_servers_form_over_the_room_has_the_keys() {
     assert_eq!(gui.dj.cursor, Some(Item::Toggle), "the room's again");
 }
 
+/// The queue panel had been given the keys, and the room took them: the arrows
+/// walked its rows, and Enter, for the song in hand, started the DJ. Until Esc
+/// gives them back they are the panel's.
+#[test]
+fn the_room_leaves_the_queue_its_keys() {
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.queue.items = vec![queued("a.mp3", None), queued("b.mp3", None), queued("c.mp3", None)];
+    gui.dj.cursor = Some(Item::Toggle);
+    draw(&mut gui);
+    gui.act(Act::QueueRow(0));
+    key(&mut gui, KeyCode::Down);
+    key(&mut gui, KeyCode::Char('d'));
+    assert_eq!(gui.app.queue.items.len(), 2, "the song is out");
+    key(&mut gui, KeyCode::Enter);
+    assert!(gui.app.dj_server.is_none(), "the DJ is as it was");
+    key(&mut gui, KeyCode::Esc);
+    assert_eq!(gui.dj.cursor, Some(Item::Toggle), "and so is the room");
+    key(&mut gui, KeyCode::Up);
+    assert_eq!(gui.dj.cursor, Some(Item::Preview), "which has its keys again");
+}
+
 #[test]
 fn the_nav_row_opens_the_room_and_the_keyboard_walks_its_rows() {
     let _en = english();

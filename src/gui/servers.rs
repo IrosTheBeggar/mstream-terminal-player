@@ -2220,6 +2220,11 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
         return None;
     }
 
+    // The queue panel holds the keys: the room yields them.
+    if gui.queue_open && gui.app.focus == crate::tui::app::Focus::Queue {
+        return None;
+    }
+
     if gui.in_settings_room(SettingsRoom::Servers) {
         let rows = gui.config.servers.len(); // + the add row at `rows`
         // The cursor walks display order (peers under their parent); the
@@ -7842,5 +7847,33 @@ mod tests {
         super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Esc));
         assert_eq!(gui.screen, Screen::Library, "Esc leaves the screen, not the hidden room");
         assert!(gui.in_settings_room(SettingsRoom::Servers), "which stands where it was");
+    }
+
+    /// The queue panel had been given the keys, and the room took them: "d",
+    /// for the song in hand, made a server the default and switched to it.
+    /// Until Esc gives them back they are the panel's.
+    #[test]
+    fn the_manage_room_leaves_the_queue_its_keys() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let _scratch = Scratch::new("gui-manage-queue");
+        let mut gui = two_server_gui();
+        gui.config_ok = true;
+        config::save(&gui.config).unwrap();
+        (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+        for name in ["a", "b", "c"] {
+            gui.app.push_queue(crate::api::types::Track { filepath: format!("music/{name}.mp3"), metadata: Default::default() });
+        }
+        draw(&mut gui);
+        let press = |gui: &mut Gui, code: KeyCode| super::super::handle_key(gui, KeyEvent::from(code));
+        gui.act(Act::QueueRow(0));
+        press(&mut gui, KeyCode::Down);
+        press(&mut gui, KeyCode::Char('d'));
+        assert_eq!(gui.app.queue.items.len(), 2, "the song is out");
+        assert_eq!((gui.config.default_server.as_deref(), gui.app.session.server_id.as_str()), (None, ATTIC));
+        press(&mut gui, KeyCode::Esc);
+        assert!(gui.in_settings_room(SettingsRoom::Servers) && gui.servers.cursor == 0, "the room is as it was");
+        press(&mut gui, KeyCode::Down);
+        assert_eq!(gui.servers.cursor, 1, "and has its keys again");
     }
 }

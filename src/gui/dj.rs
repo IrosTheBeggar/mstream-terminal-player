@@ -1218,6 +1218,10 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     if !in_room(gui) || gui.servers.modal_open() {
         return None;
     }
+    // The queue panel holds the keys: the room yields them.
+    if gui.queue_open && gui.app.focus == crate::tui::app::Focus::Queue {
+        return None;
+    }
     // Under an armed pick Esc is the shell's, which lets the pick go: a row
     // the hand rests on keeps none (sonic-path clause 12).
     if key.code == KeyCode::Esc && gui.app.capture.is_some() {
