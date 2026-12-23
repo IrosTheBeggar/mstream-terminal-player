@@ -578,9 +578,10 @@ pub(crate) struct Wizard {
     /// the committed rows, since a row can be taken off the list here and
     /// two libraries can be of one folder, which has one row.
     on_server: Vec<(String, String)>,
-    /// The server's own list was not read, whether it answered without it or
-    /// not at all: `on_server` can lack names it has. Continue asks for it
-    /// once more before it sends.
+    /// The server's own list was not read: it answered without it, or not at
+    /// all. Or a folder sent since got no good answer, and may be in it all
+    /// the same. `on_server` can lack names the server has then, and Continue
+    /// asks for the list once more before it sends.
     list_unread: bool,
     /// A Continue waits behind that ask ([`Wizard::send_folders`]).
     send_behind: bool,
@@ -1622,6 +1623,11 @@ impl Wizard {
                 match error {
                     Some((name, e)) => {
                         self.unsaid = stands;
+                        // The server can have this one all the same, its
+                        // answer lost on the way: sent again it is refused
+                        // for its name, and nothing behind it goes. The
+                        // server's list says, so that is asked for first.
+                        self.list_unread = true;
                         self.fail(&t!("note.could_not_add", name = name), e);
                     }
                     None => {
@@ -4294,6 +4300,32 @@ pub(crate) mod tests {
         }
     }
 
+    /// A folder whose answer is lost can be on the server all the same. After
+    /// a failure Continue reads the server's list before it sends: the folder
+    /// is the server's row then, and the ones behind it go. Sent again, it
+    /// was refused for its name at every press, and they never went.
+    #[test]
+    fn a_folder_whose_answer_was_lost_does_not_hold_back_those_behind_it() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
+        wizard.add_folder("/srv/music".to_string());
+        wizard.add_folder("/srv/x".to_string());
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("music", "/srv/music"), pair("x", "/srv/x")]]);
+        let error = Some(("music".to_string(), ApiError::Network("timed out".into())));
+        wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error });
+        assert!(wizard.screen == Screen::Folders && wizard.note.as_ref().is_some_and(|(_, gold)| *gold), "a failure");
+        wizard.act(Act::ContinueFolders);
+        assert!(sent(&mut wizard, &tx, &rx).is_empty(), "the server's list first");
+        assert_eq!(wizard.sent, Some(Op::Ping));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("music", "/srv/music")]))));
+        assert_eq!(rows(&wizard), [("music", "/srv/music", true), ("x", "/srv/x", false)]);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("x", "/srv/x")]], "the one behind it, alone");
+        wizard.apply(Done::FoldersCommitted { committed: vec![pair("x", "/srv/x")], error: None });
+        assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, None));
+    }
+
     /// A folder renamed, or taken off the list, while it was on its way is
     /// on the server as it was sent, and that is said, by name, for the
     /// screen goes on without its row: the wizard put back what it had been
@@ -4341,7 +4373,10 @@ pub(crate) mod tests {
                 assert!(wizard.note.as_ref().is_some_and(|(_, gold)| *gold), "the failure first");
             }
             wizard.act(Act::ContinueFolders);
-            if !fails {
+            if fails {
+                assert!(sent(&mut wizard, &tx, &rx).is_empty() && wizard.sent == Some(Op::Ping), "the server's list first");
+                wizard.apply(Done::Ping(Ok(Ok(vec![pair("a", "/srv/a")]))));
+            } else {
                 wizard.apply(both());
                 assert!(wizard.screen == Screen::Folders && wizard.busy.is_some(), "the second Continue has the line");
             }
