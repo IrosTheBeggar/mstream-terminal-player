@@ -36,7 +36,9 @@ files and `magnet:` links is what makes the receiving half exist.
    BOLD at the room's first cell and the gate's standing at the right, no
    `◂`; ↓ picks up the cursor, Esc stows it, and Esc once more leaves
    nothing — never to Settings. Each opening stows the cursor and asks
-   the gate where this server has not answered it. (Since 2026-11-09; the
+   the gate where this server has not answered it. A server that the
+   session goes to is asked too, once it is up with the room open, or as
+   the Library comes back to the room (2026-12-22). (Since 2026-11-09; the
    Settings room's `Add a torrent ▸` doorway, the Manage-servers shape,
    before.)*
 2. **Opened WITH a torrent** — the OS delivers a `.torrent` (file manager,
@@ -473,3 +475,10 @@ Mine, where the canvas named none: the letters `e` (Metadata) and `l`
   server offers the Peer recs room it stands under Discover on row 18,
   Add torrent on 19 and Add YouTube on 20; with all six tools at 100 × 24
   with the footer on the block takes a fourth step into row 1.
+- **2026-12-22 — The server that the session goes to is asked** (entry
+  point 1). The room asked as the new session was heard of, which is before
+  the player is on it, so nobody was asked, and nothing asked after that:
+  no word stood under the title, and Add was off, "Torrents are unavailable
+  on this server.", until the nav row was pressed. Behind a pasted code it
+  was the last server that was asked. The room asks now once it is up on a
+  session whose server has not been asked, after a new sign-in too.

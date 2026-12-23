@@ -704,7 +704,7 @@ fn open_room_with(gui: &mut Gui, incoming: Incoming) {
 
 /// Ask `/torrent/preflight` (and the path templates, best-effort) for the
 /// live session. Not connected: nothing to ask — the room says so, and
-/// [`observe`] asks the moment a Connected lands.
+/// [`poll`] asks as soon as it is up on a session.
 fn request_gate(gui: &mut Gui) {
     let server = gui.app.session.server.clone();
     if gui.torrent.gate_for == server && !matches!(gui.torrent.gate, Gate::NotAsked | Gate::Failed(_)) {
@@ -738,8 +738,9 @@ fn request_gate(gui: &mut Gui) {
     });
 }
 
-/// The event loop's hook: a fresh connection stales the gate and, with
-/// the room open, asks again for the new server.
+/// The event loop's hook: a fresh connection lets go of what was the last
+/// server's. The App has not taken the new one up yet, so nobody is asked
+/// here: [`poll`] asks, once the room is up on it.
 pub(crate) fn observe(gui: &mut Gui, event: &Event) {
     if let Event::Connected { .. } = event {
         gui.torrent.gate = Gate::NotAsked;
@@ -756,10 +757,6 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // What was sent is the server's and the account's: another's now.
         gui.torrent.receipts.clear();
         gui.torrent.receipts_for = None;
-        if gui.active == super::TORRENT_NAV {
-            request_gate(gui);
-            load_receipts(gui);
-        }
     }
 }
 
@@ -1285,13 +1282,20 @@ fn picker_load(gui: &mut Gui, path: String) {
 
 // ── Background replies ──────────────────────────────────────────────────────
 
-/// Drain what the threads sent since the last pass; true when anything
-/// came — a frame to draw.
+/// Drain what the threads sent since the last pass, and ask the gate where
+/// the room is up on a session whose server has not been asked: one that came
+/// with the room up, or under another screen. True when anything came, or
+/// was asked — a frame to draw.
 pub(crate) fn poll(gui: &mut Gui) -> bool {
     let mut folded = false;
     while let Ok(reply) = gui.torrent.rx.try_recv() {
         apply_reply(gui, reply);
         folded = true;
+    }
+    if in_room(gui) && gui.app.connected && gui.torrent.gate == Gate::NotAsked {
+        request_gate(gui);
+        // A connected server is asked nothing: no frame for it, every pass.
+        folded |= gui.torrent.gate == Gate::Pending;
     }
     folded
 }
@@ -4179,19 +4183,38 @@ mod tests {
         assert_eq!(gui.torrent.receipts.len(), RECEIPTS_KEPT);
         assert_eq!(gui.torrent.receipts.last().map(|r| r.name.as_str()), Some("A48"));
 
-        // Another server's session: its own list, not this one's.
-        gui.app.session.server = "http://other:3000".into();
+        // Another server's session: its own list, not this one's. It is heard
+        // with the last server's still up, and that one is not asked for it:
+        // its answer would be let go by, and the gate wait for good.
+        let (last, next) = ("http://127.0.0.1:1", "http://127.0.0.1:9");
+        gui.app.session.server = last.into();
         observe(
             &mut gui,
             &Event::Connected {
-                server: "http://other:3000".into(),
-                id: "http://other:3000".into(),
+                server: next.into(),
+                id: next.into(),
                 username: None,
                 token: None,
                 ping: Box::default(),
             },
         );
-        assert!(gui.torrent.receipts.is_empty() && gui.torrent.gate == Gate::Pending, "asked afresh, its own list");
+        assert!(gui.torrent.receipts.is_empty(), "its own list");
+        assert_eq!(gui.torrent.gate, Gate::NotAsked, "nobody is asked yet");
+        gui.app.session.server = next.into();
+        assert!(poll(&mut gui), "a frame, for it says that it asks");
+        assert_eq!((&gui.torrent.gate, gui.torrent.gate_for.as_str()), (&Gate::Pending, next), "asked afresh");
+    }
+
+    /// A connected server takes no torrents and is asked nothing, and its room
+    /// wants no frame for that: it would be drawn at every pass.
+    #[test]
+    fn a_connected_servers_room_asks_nobody_and_rests() {
+        let _en = english();
+        let mut gui = ready_gui(&["Music"]);
+        gui.app.session.peer = Some(("http://host:3000".into(), 3));
+        gui.torrent.gate = Gate::NotAsked;
+        assert!(!poll(&mut gui), "nothing came and nothing was asked");
+        assert_eq!(gui.torrent.gate, Gate::NotAsked);
     }
 
     // ── Carried over ───────────────────────────────────────────────────────

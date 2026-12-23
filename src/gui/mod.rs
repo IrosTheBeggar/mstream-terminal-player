@@ -8916,6 +8916,45 @@ mod tests {
         }
     }
 
+    /// Add torrent asks the server the session goes to, as the other rooms do:
+    /// with the room up as it lands; as the Library comes back, where it landed
+    /// under another screen; and the same server once more where its sign-in
+    /// had run out. It asked as the session was heard of, before the App was on
+    /// it, which asks nobody, and nothing asked after that: Add stayed off, and
+    /// said that torrents are unavailable on this server.
+    #[test]
+    fn add_torrent_asks_the_server_the_session_goes_to() {
+        use torrent::Gate;
+        let _en = crate::setup::tests::in_locale("en");
+        // The room asks from a thread of its own: this computer's own ports,
+        // where nothing listens.
+        const HERE: &str = "http://127.0.0.1:9";
+        const THERE: &str = "http://127.0.0.1:1";
+        let asked = |gui: &Gui| (gui.torrent.gate.clone(), gui.torrent.gate_for.clone());
+        let mut gui = test_gui();
+        let up = switched(&mut gui, HERE, None);
+        pass_with(&mut gui, vec![up]);
+        gui.act(Act::Nav(TORRENT_NAV));
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "opened by its row");
+
+        let up = switched(&mut gui, THERE, None);
+        pass_with(&mut gui, vec![up]);
+        assert_eq!(asked(&gui), (Gate::Pending, THERE.into()), "the next server, the room up");
+
+        gui.act(Act::Screen(Screen::Stats));
+        let up = switched(&mut gui, HERE, None);
+        pass_with(&mut gui, vec![up]);
+        assert_eq!(asked(&gui), (Gate::NotAsked, String::new()), "no room is up");
+        gui.act(Act::Screen(Screen::Library));
+        pass_with(&mut gui, Vec::new());
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "as the Library comes back");
+
+        pass_with(&mut gui, vec![Event::Unauthorized { token: None }]);
+        assert!(!gui.app.connected, "the sign-in had run out");
+        pass_with(&mut gui, vec![up_on(HERE, HERE.into())]);
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "the same server, signed in to again");
+    }
+
     /// A room the new session has not yields to Files as the Library comes
     /// back, and with it up as the session lands: a peer has no playlists, no
     /// play lists, no ratings, no sonic path and neither taste room. Files
