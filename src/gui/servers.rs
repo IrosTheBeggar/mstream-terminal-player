@@ -915,8 +915,9 @@ fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
 /// The edit just saved renamed the session's server, and it has to be
 /// connected anew (`App::rename_server`): it is asked as it is saved now, at
 /// its new address, with the token and the trust the edit left it, and opens
-/// in the folder it is in. That is a switch, and no Try again: what answers at
-/// another address may be another server.
+/// in the folder it is in where the session goes by the name that is saved.
+/// That is a switch, and no Try again: what answers at another address may be
+/// another server.
 fn connect_renamed(gui: &mut Gui) {
     keep_place(gui);
     gui.app.connected = false;
@@ -925,8 +926,12 @@ fn connect_renamed(gui: &mut Gui) {
     if let Some(entry) = saved
         && let Some(chosen) = session_of(gui, &entry)
     {
+        // With another account now, it may not be that one's folder.
+        let same_account = gui.app.session.username == chosen.username;
         adopt(gui, &entry, chosen);
-        gui.app.path = folder;
+        if same_account {
+            gui.app.path = folder;
+        }
     }
 }
 
@@ -1160,13 +1165,13 @@ pub(crate) fn submit_form(gui: &mut Gui) {
                 config.servers.iter_mut().find(|s| config::same_server(&s.url, &old))
             {
                 entry.url = new_url.clone();
-                if username.is_some() {
-                    entry.username = username.clone();
-                }
                 entry.self_signed = self_signed;
             }
             if moved {
                 config::follow_rename(config, &old, &new_url);
+            }
+            if username.is_some() {
+                config::set_username(config, &new_url, username.clone());
             }
         });
         if saved {
@@ -1303,7 +1308,6 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
                     config.servers.iter_mut().find(|s| config::same_server(&s.url, old))
                 {
                     entry.url = url.clone();
-                    entry.username = username.clone();
                     entry.self_signed = self_signed;
                 }
                 // The URL is the identity (contract clause 1): the default,
@@ -1311,17 +1315,17 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
                 if moved {
                     config::follow_rename(config, old, &url);
                 }
+                config::set_username(config, &url, username.clone());
             }
             None => {
+                // One listed already, before it goes to the front with it. In
+                // public mode there are no accounts, so no name to sign in as.
+                config::set_username(config, &url, username.clone());
                 config::touch_server(config, &url, username.clone());
                 if let Some(entry) =
                     config.servers.iter_mut().find(|s| config::same_server(&s.url, &url))
                 {
                     entry.self_signed = self_signed;
-                    if username.is_none() {
-                        // Public mode: no accounts, so no name to sign in as.
-                        entry.username = None;
-                    }
                 }
             }
         }
@@ -5776,6 +5780,59 @@ mod tests {
             assert_eq!((gui.app.searched(), gui.app.path.as_str()), (None, ""), "{id}, the name");
             assert_eq!(asked_with(&gui), [(ATTIC, Some("at"))], "{id}, the name");
             assert_eq!(gui.app.session.username.as_deref(), Some("ann"), "{id}, the name");
+        }
+    }
+
+    /// The folder a server was left in is the account's that was there. Saved
+    /// with another one, by an edit with its password or of the name alone, of
+    /// its address too, or as it is added again, it opened in the last one's,
+    /// and so did a server connected to it. An address edited alone keeps the
+    /// folder that is open.
+    #[test]
+    fn a_server_saved_with_another_account_opens_in_none_of_the_last_ones_folders() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-another-accounts-folder");
+        let moved = "http://attic.lan:3000";
+        let signed_in = |gui: &mut Gui, editing: Option<&str>| {
+            let outcome = Outcome {
+                url: ATTIC.into(),
+                username: Some("ann".into()),
+                token: Some("ann's".into()),
+                self_signed: false,
+                switch: editing.is_none(),
+                editing: editing.map(str::to_string),
+                result: Ok(()),
+            };
+            apply_outcome(gui, outcome);
+        };
+        let edited = |gui: &mut Gui, server: &str, username: &str| {
+            let at = saved_at(gui, ATTIC);
+            open_edit(gui, at);
+            let form = gui.servers.form.as_mut().unwrap();
+            (form.server, form.username) = (server.into(), username.into());
+            submit_form(gui);
+        };
+        type Saves<'a> = &'a dyn Fn(&mut Gui);
+        let ways: [(&str, Saves, &str); 5] = [
+            ("with the password", &|gui| signed_in(gui, Some(ATTIC)), ""),
+            ("the name alone", &|gui| edited(gui, ATTIC, "ann"), ""),
+            ("the name and the address", &|gui| edited(gui, moved, "ann"), ""),
+            ("added again", &|gui| signed_in(gui, None), ""),
+            ("the address alone", &|gui| edited(gui, moved, "paul"), "music/Air"),
+        ];
+        for id in [ATTIC.to_string(), config::peer_identity(ATTIC, 3)] {
+            for (way, saves, opens_in) in ways {
+                let mut gui = down_after_a_search(&id, false);
+                let left_in = |gui: &Gui| gui.config.servers.iter().filter(|s| s.last_path.is_some()).count();
+                config::set_last_path(&mut gui.config, ATTIC, "music/Moon");
+                config::set_last_path(&mut gui.config, &config::peer_identity(ATTIC, 3), "music/Sun");
+                config::save(&gui.config).unwrap();
+                assert_eq!(left_in(&gui), 2);
+                saves(&mut gui);
+                assert_eq!(asked_with(&gui).len(), 1, "{id}, {way}: {:?}", gui.pending);
+                assert_eq!(gui.app.path, opens_in, "{id}, {way}");
+                assert_eq!(left_in(&gui), if opens_in.is_empty() { 0 } else { 2 }, "{id}, {way}: saved of both");
+            }
         }
     }
 

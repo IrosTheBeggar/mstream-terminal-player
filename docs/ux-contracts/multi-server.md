@@ -206,7 +206,9 @@ parent changes a peer's label only.
     folder and the search stay. One that is on its way already is waited
     for, and not asked twice. The same server with another account, or at
     another address, is a switch, chosen or edited: what was open may be
-    another person's.
+    another person's. As a server is saved with another account, the folder
+    it was left in is let go of, and so are those of the servers connected
+    to it. An edit of the address alone opens in the folder it was in.
 
     *This surface, in the desktop window:* the App's own error on the note
     line (Wording, `gui.srv.offline`) is set by the bar's egui face in its
@@ -1243,9 +1245,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
   picker or in Manage servers: the folder one was in went, and what had been
   searched, though Try again beside it keeps both. Chosen twice before it had
   answered, it was asked twice. And one whose edit signs in as somebody else
-  kept both, which were the last account's: that is a switch now. Left as it
-  is: a sign-in as somebody else in the session's own form keeps what was
-  open, but for the lists of artists and genres.
+  kept both, which were the last account's: that is a switch now. The folder
+  that was saved of it, and those of the servers connected to it, are not
+  opened in either: they go as it is saved with another name, by an edit or
+  added again. With its address edited alone it opens in the folder it was
+  in. Left as it is: a sign-in as somebody else in the session's own form
+  keeps what was open, but for the lists of artists and genres.
 - **2026-12-22 — The trust in a certificate and the account's name go with
   the server** (clause 8). A server that came up in the place of another (a
   pasted code's, or one left before it had answered) was given a session of
