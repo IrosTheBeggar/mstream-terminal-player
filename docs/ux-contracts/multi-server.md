@@ -498,10 +498,13 @@ parent changes a peer's label only.
     peer's tracks simply fail at play time and walk clause 37.
 37. **The failure walk** (a track that will not load): a local copy is
     tried first (n/a here); a tunnel that is not up is brought up and the
-    spot re-seeded **without skipping**; a transient network error probes
-    connectivity — offline → pause and hold, resuming when the network
-    returns; online → retry the same track a bounded number of times,
-    then skip. Each skip says "Skipping a track that won’t play."
+    spot re-seeded **without skipping** *(also the picked server's, where
+    that came up only at a later dial: its songs play from then on, while
+    its rooms stay offline until the user tries again; 2026-12-22)*; a
+    transient network error probes connectivity — offline → pause and
+    hold, resuming when the network returns; online → retry the same track
+    a bounded number of times, then skip. Each skip says "Skipping a track
+    that won’t play."
     (debounced). Once every track has failed: offline → "Lost the
     connection — paused. Resumes when you’re back online." and pause;
     online → "Can't play these tracks — check the files or server." and
@@ -1411,6 +1414,16 @@ additions to drawn idioms. Revisit if discussion disagrees.
   its key hints off has no line at all, nor has the mini player: nothing is
   said there of a sign-in that waits. Nor is it on the MP3 Player tab during a
   write, whose line warns of that.
+- **2026-12-22 — The picked server's songs play once its tunnel is up**
+  (clauses 37 and 38). A server behind a pairing code was picked, the first
+  dial of its tunnel was not answered, and a later one was. The session had
+  no address until the user tried again: the song that waited for the tunnel
+  was skipped as that came up, and so was every other of the server's behind
+  it. A rating, a playlist add, a cover and a turn that Auto DJ owed were
+  refused as if the server were offline. The session has its tunnel's
+  address now as soon as that is up. Its rooms are as they were: they say
+  that the server is offline until the user tries again (the entry of
+  2026-09-19).
 - **2026-12-22 — A rating goes to its song's own server** (clauses 30 and
   31). With another server picked that was offline, asked for a sign-in or
   had no tunnel up yet, a song of its rated in the queue was rated at the

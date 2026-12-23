@@ -1184,6 +1184,15 @@ impl App {
                 if self.pending_tunnel.as_deref() == Some(id.as_str()) {
                     self.pending_tunnel = None;
                     effects.extend(self.connect_over_tunnel(&id));
+                } else if self.session.server.is_empty()
+                    && crate::config::same_server(&id, self.session_transport())
+                    && let Some((at, _)) = self.sign_in_address(&id)
+                {
+                    // Up at a later dial than the one its Connect waited for.
+                    // The browser stays offline until the user tries again,
+                    // but this is where the server's songs are, and where all
+                    // that is asked for one of them goes.
+                    self.session.server = at;
                 }
                 // The row parked on it starts — at its restored spot when it
                 // holds one (contract clause 37).

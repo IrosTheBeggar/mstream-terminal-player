@@ -5314,6 +5314,45 @@ fn a_row_on_a_tunnel_not_yet_up_is_held_and_starts_when_it_comes_up() {
     assert!(app.tunnel_wait.is_none());
 }
 
+/// The tunnel of the server picked did not come up at its first dial, and did
+/// at a later one. Until the user tried again its session had no address: the
+/// row held for the tunnel was skipped as that came up, with every other of
+/// the server's behind it, and what was asked for one of them was refused as
+/// if the server were offline.
+#[test]
+fn the_picked_servers_songs_play_when_its_tunnel_comes_up_at_a_later_dial() {
+    let bridge = "http://127.0.0.1:4242";
+    let mut app = App::new(Some(FARAWAY.into()), Some("t".into()), None).with_tunnel(Some("mstr1:far".into()));
+    app.servers.push(faraway());
+    app.queue.push(at(FARAWAY, "music/far.mp3"));
+    assert!(matches!(app.start().as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]));
+    assert_eq!(app.play_index(0), vec![Effect::Audio(AudioCmd::Stop)]);
+    app.arm_dj(FARAWAY.into());
+    assert!(app.tunnel_wait.is_some() && app.lane.owed, "its song and a turn of Auto DJ's wait for it");
+    app.apply_event(Event::TunnelFailed { id: FARAWAY.into(), rejected: false, why: "no answer".into() });
+    let failed = app.tunnel_retry.get(FARAWAY).expect("on the ladder").failed_at;
+    assert!(matches!(app.tick_at(failed + secs(5)).as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]));
+
+    // Another server's tunnel comes up first: that is no way to this one.
+    let barn = "mstream+iroh://barn".to_string();
+    app.apply_event(Event::TunnelUp { id: barn, local_url: "http://127.0.0.1:4343".into(), local_token: "bt".into() });
+    assert!(app.session.server.is_empty() && app.tunnel_wait.is_some(), "at {:?}", app.session.server);
+
+    let effects =
+        app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: bridge.into(), local_token: "lt".into() });
+    assert_eq!(played_url(&effects), format!("{bridge}/media/music/far.mp3?token=t&__lt=lt"));
+    let there = |reach: Option<&Reach>| reach.map(|r| (r.base.clone(), r.token.clone(), r.local_token.clone()));
+    let over_it = Some((bridge.to_string(), Some("t".to_string()), Some("lt".to_string())));
+    assert_eq!(there(dj_request(&effects).expect("the turn owed").reach.as_ref()), over_it);
+    // The browser stays offline: that waits for the user.
+    assert!(connects(&effects).is_empty() && !app.connected && !app.connecting, "{effects:?}");
+
+    let song = at(FARAWAY, "music/far.mp3").origin;
+    let rated = app.rate_track(&song, "music/far.mp3", Some(8));
+    let [Effect::Api(rating)] = rated.as_slice() else { panic!("one write: {rated:?}") };
+    assert_eq!(there(rating.reach()), over_it);
+}
+
 #[test]
 fn a_held_row_keeps_its_restored_spot_for_when_the_tunnel_comes_up() {
     let mut app = connected_app();
