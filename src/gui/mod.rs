@@ -1398,12 +1398,14 @@ impl Gui {
                 }
                 // Playlists: a fresh visit fetches the list; a return finds
                 // it (or a drilled playlist) standing — the albums pattern.
+                // One that did not come is asked for again: an empty one
+                // brings its `..` all the same.
                 if i == PLAYLISTS_NAV && self.app.connected {
                     let holding = matches!(
                         self.app.library_node(),
                         crate::tui::worker::LibraryNode::Playlists
                             | crate::tui::worker::LibraryNode::Playlist(_)
-                    );
+                    ) && (self.app.library.loading || !self.app.library.entries.is_empty());
                     if holding {
                         self.app.tab = Tab::Library;
                     } else {

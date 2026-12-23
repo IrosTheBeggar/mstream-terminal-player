@@ -660,6 +660,39 @@ mod tests {
         assert!(text.contains("+ New playlist"), "creating the first one is the point:\n{text}");
     }
 
+    /// The room's row asks again for a list that did not come. The room
+    /// counted as holding its list from the moment it had been asked for, so
+    /// the row only brought it back, and "No playlists yet" stood there until
+    /// another room's list had been opened in between.
+    #[test]
+    fn the_rooms_row_asks_again_for_a_list_that_did_not_come() {
+        let mut gui = Gui::new(Config::default(), false, App::new(None, None, None));
+        gui.app.connected = true;
+        let asked = |gui: &mut Gui| {
+            gui.act(Act::Nav(super::super::PLAYLISTS_NAV));
+            let list = |effect: &&Effect| {
+                matches!(effect, Effect::Api(ApiCmd::Library { node: LibraryNode::Playlists, .. }))
+            };
+            std::mem::take(&mut gui.pending).iter().filter(list).count()
+        };
+        assert_eq!(asked(&mut gui), 1, "a first visit");
+        assert_eq!(asked(&mut gui), 0, "the list is on its way");
+        // It failed: nothing waits any longer, and nothing came.
+        gui.app.library.loading = false;
+        assert_eq!(asked(&mut gui), 1, "a list that did not come");
+
+        // A server without a playlist brings a list as well.
+        let effects = gui.app.apply_event(Event::Library {
+            generation: gui.app.session_gen(),
+            node: LibraryNode::Playlists,
+            dest: Tab::Library,
+            data: LibraryData::Playlists(Vec::new()),
+        });
+        gui.pend(effects);
+        gui.pending.clear();
+        assert_eq!(asked(&mut gui), 0, "an empty one stands");
+    }
+
     #[test]
     fn the_dialog_creates_and_respects_the_no_ops() {
         let _en = english();
