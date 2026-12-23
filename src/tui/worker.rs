@@ -441,8 +441,9 @@ pub enum ApiCmd {
     AddToPlaylist { playlist: String, song: String, reach: Option<crate::tui::app::Reach> },
     /// A track's full block, for the sheet and Song info (clause 8).
     TrackInfo { filepath: String, reach: Option<crate::tui::app::Reach> },
-    /// A server's playlist names, for the picker (clause 12).
-    PlaylistNames { reach: Option<crate::tui::app::Reach> },
+    /// A server's playlist names, for the picker (clause 12). `seq` comes back
+    /// so the App can tell them from those of a picker opened since.
+    PlaylistNames { reach: Option<crate::tui::app::Reach>, seq: u64 },
     /// The Peer recs room's own asks (peer-recs contract §1.4), all of the
     /// session's own server: the room is hidden in a peer session.
     /// `generation` is the session's, and the answer carries it back on
@@ -467,7 +468,7 @@ impl ApiCmd {
             | ApiCmd::Genres { reach }
             | ApiCmd::DjGenres { reach, .. }
             | ApiCmd::DjRecent { reach, .. }
-            | ApiCmd::PlaylistNames { reach }
+            | ApiCmd::PlaylistNames { reach, .. }
             // A connected server's album asks THAT server, through the proxy.
             | ApiCmd::TasteAlbum { reach, .. } => reach.as_ref(),
             // The plug-in routes are the user's own server's (clause 100):
@@ -1032,7 +1033,7 @@ pub enum Event {
     /// A track's full block; `None` when the server would not say.
     TrackInfo { filepath: String, track: Option<Box<Track>> },
     /// A server's playlist names for the picker; `None` when the ask failed.
-    PlaylistNames { names: Option<Vec<String>> },
+    PlaylistNames { seq: u64, names: Option<Vec<String>> },
     /// `query` is the search these results answer — replies can pass each
     /// other now, and the box's contents name the one still wanted.
     SearchResults { query: String, results: Box<SearchResults>, generation: u64 },
@@ -1819,8 +1820,11 @@ pub(crate) fn named(answered: Event, ask: ApiCmd) -> Event {
     }
 }
 
-pub(crate) fn playlist_names_event(result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>) -> Event {
-    Event::PlaylistNames { names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
+pub(crate) fn playlist_names_event(
+    seq: u64,
+    result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>,
+) -> Event {
+    Event::PlaylistNames { seq, names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
 }
 
 /// A dead session is the session's business; anything else is the
@@ -2380,7 +2384,7 @@ pub(crate) fn unasked(cmd: ApiCmd) -> Event {
         ApiCmd::RateSong { filepath, rating, seq, .. } => rated_event(filepath, rating, seq, Err(ApiError::Config(why))),
         ApiCmd::AddToPlaylist { playlist, .. } => added_to_playlist_event(playlist, Err(ApiError::Config(why))),
         ApiCmd::TrackInfo { filepath, .. } => track_info_event(filepath, Err(ApiError::Config(why))),
-        ApiCmd::PlaylistNames { .. } => playlist_names_event(Err(ApiError::Config(why))),
+        ApiCmd::PlaylistNames { seq, .. } => playlist_names_event(seq, Err(ApiError::Config(why))),
         ApiCmd::DjRecent { identity, .. } => dj_recent_event(identity, Err(ApiError::Config(why))),
         ApiCmd::Genres { .. } | ApiCmd::DjGenres { .. } => Event::GenresFailed(why),
         ApiCmd::DjProbe { identity, .. } => Event::DjProbed { identity, info: None },
@@ -2482,7 +2486,7 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
             let result = c.metadata(&filepath);
             Ok(track_info_event(filepath, result))
         }
-        ApiCmd::PlaylistNames { .. } => Ok(playlist_names_event(c.playlists())),
+        ApiCmd::PlaylistNames { seq, .. } => Ok(playlist_names_event(seq, c.playlists())),
         ApiCmd::Genres { .. } => genres_event(c.genres()),
         ApiCmd::DjGenres { source, .. } => dj_genres_event(source, crate::api::wait(c.genre_list_async(source))),
         ApiCmd::DjRecent { identity, .. } => {
@@ -5351,7 +5355,9 @@ mod tests {
             (ApiCmd::TrackInfo { filepath: song(), reach: None }, |answer| {
                 matches!(answer, Event::TrackInfo { filepath, track: None } if filepath == "lib/a.mp3")
             }),
-            (ApiCmd::PlaylistNames { reach: None }, |answer| matches!(answer, Event::PlaylistNames { names: None })),
+            (ApiCmd::PlaylistNames { reach: None, seq: 5 }, |answer| {
+                matches!(answer, Event::PlaylistNames { seq: 5, names: None })
+            }),
             (ApiCmd::DjRecent { identity: HOST.into(), reach: None }, |answer| {
                 matches!(answer, Event::DjRecent { identity, tracks } if identity == HOST && tracks.is_empty())
             }),

@@ -284,6 +284,7 @@ impl App {
     /// cannot be asked no answer will come: they could not be listed.
     pub(crate) fn fetch_playlist_names(&mut self, origin: &Origin) -> Vec<Effect> {
         self.playlist_names = PlaylistNames::Unasked;
+        self.playlist_names_seq += 1;
         let reach = match self.row_reach_checked(origin) {
             Ok(reach) => reach,
             Err(why) => {
@@ -292,6 +293,12 @@ impl App {
                 return Vec::new();
             }
         };
-        vec![Effect::Api(ApiCmd::PlaylistNames { reach })]
+        vec![Effect::Api(ApiCmd::PlaylistNames { reach, seq: self.playlist_names_seq })]
+    }
+
+    /// What the names asked for last come to, as their server says it.
+    #[cfg(test)]
+    pub(crate) fn names_answer(&self, names: Option<Vec<String>>) -> Event {
+        Event::PlaylistNames { seq: self.playlist_names_seq, names }
     }
 }

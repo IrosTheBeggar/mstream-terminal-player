@@ -2160,6 +2160,9 @@ pub struct App {
     /// A server's playlist names for the add-to-playlist picker
     /// (track-actions contract, clause 12).
     pub playlist_names: PlaylistNames,
+    /// The number of the newest ask for them: an older one is of another
+    /// song's picker, whose server may be another.
+    playlist_names_seq: u64,
     /// The rating writes out, for the latest-wins revert (clause 11).
     pub(crate) rating_writes: Vec<RatingWrite>,
     rating_seq: u64,
@@ -2518,6 +2521,7 @@ impl App {
             genre_list: None,
             track_info: None,
             playlist_names: PlaylistNames::Unasked,
+            playlist_names_seq: 0,
             rating_writes: Vec::new(),
             rating_seq: 0,
             rated_at: HashMap::new(),
@@ -6458,7 +6462,9 @@ impl App {
                 self.consume_track_info(filepath, track.map(|t| *t));
                 keep
             }
-            Event::PlaylistNames { names } => {
+            // Another song's: the picker has asked for its own since.
+            Event::PlaylistNames { seq, .. } if seq != self.playlist_names_seq => Vec::new(),
+            Event::PlaylistNames { names, .. } => {
                 self.playlist_names = names.map_or(PlaylistNames::Failed, PlaylistNames::Listed);
                 Vec::new()
             }

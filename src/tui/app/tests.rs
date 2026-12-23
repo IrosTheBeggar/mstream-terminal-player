@@ -1144,7 +1144,7 @@ fn a_server_given_another_address_keeps_its_shapes() {
         assert_eq!(app.playing_shape(), landed.then_some(shape.as_slice()));
         let kept: &[SeedKey] = &[SeedKey::new(&at(MOVED, "a").origin, "a")];
         assert_eq!(app.waveform_order, if landed { kept } else { &[] });
-        let asked = waveforms_asked(&app.apply_event(Event::PlaylistNames { names: None }));
+        let asked = waveforms_asked(&app.apply_event(Event::PlaylistNames { seq: 0, names: None }));
         assert_eq!(asked, if landed { vec!["b"] } else { vec!["a", "b"] });
         let anew = Event::Waveform { filepath: "a".into(), origin: at(MOVED, "a").origin, bars: Some(vec![1; 800]), settled: true };
         app.apply_event(anew);
@@ -1291,14 +1291,14 @@ fn a_look_that_failed_is_asked_again_when_the_tab_is_opened_again_and_not_before
     assert_eq!((shown.pending, shown.failed, shown.note.as_deref()), (false, true, Some(LOOK_LOST)));
     assert!(app.message.as_ref().is_some_and(|m| m.text == "could not reach server"), "{:?}", app.message);
     for _ in 0..3 {
-        assert!(looks_asked(&app.apply_event(Event::PlaylistNames { names: None })).is_empty());
+        assert!(looks_asked(&app.apply_event(Event::PlaylistNames { seq: 0, names: None })).is_empty());
         assert!(looks_asked(&app.handle_action(Action::Down)).is_empty());
     }
 
     app.handle_action(Action::SelectNowTab(0));
     assert_eq!(open_similar(&mut app), ["first"], "opened again");
     assert!(app.now_discover.as_ref().unwrap().pending);
-    assert!(looks_asked(&app.apply_event(Event::PlaylistNames { names: None })).is_empty(), "once");
+    assert!(looks_asked(&app.apply_event(Event::PlaylistNames { seq: 0, names: None })).is_empty(), "once");
 
     // The server's own "nothing close" is an answer, and is kept.
     app.apply_event(Event::Discover {
@@ -2382,6 +2382,32 @@ fn a_rating_a_playlist_and_a_cover_go_to_no_server_but_the_songs_own() {
     let mut app = connected_app();
     app.servers.push(KnownServer { id: "nas:3000".into(), ..faraway() });
     assert!(asked(&mut app, "nas:3000").is_empty());
+}
+
+/// The picker opened on a song, and on one of another server's before the
+/// names had come: the first one's, coming late, took the place of the
+/// second's, and a song was added to a playlist of a name its server may not
+/// have. Where they did not come, the second picker said that its own could
+/// not be listed.
+#[test]
+fn a_picker_lists_the_names_it_asked_for_itself() {
+    let names = |name: &str| Some(vec![name.to_string()]);
+    for late in [None, names("Road")] {
+        let mut app = connected_app();
+        app.servers.push(known_server(OFFICE));
+        let ask = |app: &mut App, server: &str| {
+            let effects = app.fetch_playlist_names(&at(server, "music/a.mp3").origin);
+            let [Effect::Api(ApiCmd::PlaylistNames { seq, .. })] = effects[..] else { panic!("{server}: {effects:?}") };
+            seq
+        };
+        let first = ask(&mut app, "http://host:3000");
+        let second = ask(&mut app, OFFICE);
+        app.apply_event(Event::PlaylistNames { seq: first, names: late.clone() });
+        assert_eq!(app.playlist_names, PlaylistNames::Unasked, "its own are on their way");
+        app.apply_event(Event::PlaylistNames { seq: second, names: names("Mix") });
+        app.apply_event(Event::PlaylistNames { seq: first, names: late });
+        assert_eq!(app.playlist_names, PlaylistNames::Listed(vec!["Mix".into()]));
+    }
 }
 
 /// What Auto DJ asks its server went to the server left as well, while the
@@ -13696,11 +13722,11 @@ fn the_next_tracks_shape_whose_ask_failed_is_not_asked_after_every_event() {
 
     let effects = app.apply_event(shape_of("b", None, false));
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
-    let effects = app.apply_event(Event::PlaylistNames { names: None });
+    let effects = app.apply_event(Event::PlaylistNames { seq: 0, names: None });
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
 
     age_rung(&mut app.waveform_retry, &here("b"), 5);
-    let effects = app.apply_event(Event::PlaylistNames { names: None });
+    let effects = app.apply_event(Event::PlaylistNames { seq: 0, names: None });
     assert_eq!(waveforms_asked(&effects), vec!["b".to_string()]);
 }
 

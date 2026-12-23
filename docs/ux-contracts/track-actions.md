@@ -158,7 +158,9 @@ drags it; `clear` empties the queue and ends playback.
 
 12. **The picker** is a kit modal listing the track's server's playlists
     (`getall`), **New playlist** leading it; empty reads "No playlists yet
-    — New playlist creates one". Choosing one adds the track, says
+    — New playlist creates one". They are those of the song it is open on:
+    a list that was asked for on another song, and comes late, is not shown
+    *(2026-12-22)*. Choosing one adds the track, says
     "Added to {name}" and closes the sheet. **New playlist** turns the
     picker into a name field with Create beside it, and a hint under them
     of what Enter adds; Enter or Create adds the track to the name typed —
@@ -611,6 +613,11 @@ while the queue has focus and stop when a browse click takes it back;
   library-shell.md clauses 33 and 41, search-room.md clause 35): Recent's,
   a genre's, an album's and Search's, with the verbs, the sheet and the
   mark the entry above gives Files'.
+- **2026-12-22 — The picker lists the names it asked for** (clause 12). The
+  answer named no song. Opened on one, and on another server's before the
+  names had come, the picker showed the first one's over its own, and a song
+  could be added to a playlist of a name that its server has not. Where they
+  did not come, it said that its own could not be listed.
 - **2026-12-22 — A write with no session to go through fails as itself**
   (clauses 11–13). Before a session was up, stars given to a song of its
   server stood on the row though nothing had taken them, and the bar said
