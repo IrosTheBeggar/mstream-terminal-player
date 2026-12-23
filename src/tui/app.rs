@@ -1782,13 +1782,6 @@ pub struct SonicPath {
     /// the panel rather than flashed in the footer: it is the state of what
     /// is on screen, not news.
     pub note: Option<String>,
-    /// Whether either end has ever been set or cleared here.
-    ///
-    /// Not `start.is_none() && end.is_none()`: that is also the state you
-    /// get by clearing the only end you had chosen, so seeding on it filled
-    /// the panel straight back in — the one thing the seeding promises not
-    /// to do. Cleared by "Start over", which is a pristine panel again.
-    pub touched: bool,
     /// A build answered 403 and the ping is being re-read to find out why —
     /// the route deliberately says "switched off" and "nothing scanned yet"
     /// the same way, so no reason is named until the probe comes back. The
@@ -1828,7 +1821,6 @@ impl Default for SonicPath {
             pending: false,
             fetched: false,
             note: None,
-            touched: false,
             probe: false,
             empty: SonicEmpty::Plain,
         }
@@ -1844,7 +1836,6 @@ impl SonicPath {
     }
 
     pub(crate) fn set_side(&mut self, side: SonicSide, track: Option<Track>) {
-        self.touched = true;
         match side {
             SonicSide::Start => self.start = track,
             SonicSide::End => self.end = track,
@@ -3345,19 +3336,6 @@ impl App {
             Tab::SonicPath => {
                 if self.sonic_stack.unopened() {
                     self.sonic_stack.enter(SonicNode::Root);
-                }
-                // Landing on a pristine tab with something playing: seed the
-                // start, the way "Use playing song" would. Only on a panel
-                // nobody has touched — clearing an end and stepping away
-                // must not have it quietly filled back in, which is what
-                // reading "pristine" off the two ends being empty did.
-                if self.sonic.view == SonicView::Setup
-                    && !self.sonic.touched
-                    && self.sonic.start.is_none()
-                    && self.sonic.end.is_none()
-                    && let Some(track) = self.now_playing.clone()
-                {
-                    self.sonic.start = Some(track);
                 }
                 self.refresh_sonic_rows();
                 Vec::new()

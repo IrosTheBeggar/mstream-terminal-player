@@ -314,6 +314,12 @@ Gaps in the shared App that this contract adds (verify at implementation):
   button of the room presses. "Use playing song" on a card took another
   server's song, and Build sent its path to the server browsed. It says
   "Pick a track on {server}" there now and takes nothing.
+- **2026-12-22 — The ends are the user's to choose** (States & flows; clause
+  12). Until one of them had been set, the song that played was put in as the
+  Start as the room came up behind a pick that was let go: a Start nobody had
+  chosen, and another server's song where one of those played. The terminal
+  player's tab did so each time it was opened. Both ends begin unset, as the
+  States have it, and each is set as it is chosen.
 - **2026-12-22 — Esc is the pick's on every screen, under what stands on
   top** (clause 12), for all five picks. On Now Playing, Stats and Admin
   the banner said "Esc cancels", and Esc went back to the Library, or to

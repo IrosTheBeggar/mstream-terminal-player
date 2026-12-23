@@ -7362,9 +7362,6 @@ fn use_playing_song_takes_what_is_on_the_speakers() {
     app.replace_queue(vec![track("sounding")]);
     app.play_index(0);
     app.select_tab(sonic_tab(&app));
-    // Landing on the tab with something playing already suggests it as the
-    // start, so this test drives the End field.
-    assert_eq!(app.sonic.start.as_ref().unwrap().filepath, "sounding");
 
     on_sonic_row(&mut app, SonicRow::End(SonicSide::End));
     app.handle_action(Action::Activate);
@@ -7377,10 +7374,8 @@ fn use_playing_song_takes_what_is_on_the_speakers() {
 #[test]
 fn clearing_an_end_puts_the_row_back_to_not_set() {
     let mut app = connected_app();
-    app.replace_queue(vec![track("sounding")]);
-    app.play_index(0);
     app.select_tab(sonic_tab(&app));
-    assert!(app.sonic.start.is_some());
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
 
     on_sonic_row(&mut app, SonicRow::End(SonicSide::Start));
     app.handle_action(Action::Activate);
@@ -8087,37 +8082,42 @@ fn sampling_asks_for_picks_without_queueing_any() {
     assert!(app.queue.items.is_empty(), "a sample is not a queue");
 }
 
+/// Both ends of a path begin unset, whatever plays, and one is set only as it
+/// is chosen. While neither had been, the song that played was put in as the
+/// Start each time the tab came up: behind a pick that was let go there was a
+/// Start that nobody had chosen, and it could be another server's song.
 #[test]
-fn a_cleared_end_stays_cleared_when_you_come_back() {
-    // The seeding is for a panel nobody has touched. Reading that off "both
-    // ends are empty" made clearing the only end you had chosen look
-    // identical to never having chosen one — so stepping away and back
-    // filled it straight back in, which is the one thing it must not do.
+fn the_ends_of_a_path_begin_unset_whatever_plays() {
     let mut app = connected_app();
     app.replace_queue(vec![track("playing")]);
     app.play_index(0);
+    let sides = [SonicSide::Start, SonicSide::End];
+    let ends = |app: &App| sides.map(|side| app.sonic.side(side).map(|t| t.filepath.clone()));
 
     let sonic = sonic_tab(&app);
     app.select_tab(sonic);
-    assert_eq!(
-        app.sonic.start.as_ref().map(|t| t.filepath.as_str()),
-        Some("playing"),
-        "a pristine panel does take what is playing"
-    );
+    assert_eq!(ends(&app), [None, None], "as the tab comes up");
+    for side in sides {
+        app.arm_capture(Capture::Sonic(side));
+        app.handle_action(Action::Cancel);
+        assert_eq!((app.tab, app.capture), (Tab::SonicPath, None));
+        assert_eq!(ends(&app), [None, None], "behind a pick for the {side:?} that was let go");
+    }
 
-    // Clear it, which is the state that used to read as pristine.
-    app.sonic.set_side(SonicSide::Start, None);
-    assert!(app.sonic.start.is_none() && app.sonic.end.is_none());
-
+    // What is chosen stands as the tab is left and come back to, and what is
+    // cleared stays so.
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
     app.select_tab(0);
     app.select_tab(sonic);
-    assert!(app.sonic.start.is_none(), "cleared is a choice, and it is kept");
-
-    // Start over is a pristine panel again, so the seeding comes back.
+    assert_eq!(ends(&app), [None, Some("b".to_string())]);
+    app.sonic.set_side(SonicSide::End, None);
+    app.select_tab(0);
+    app.select_tab(sonic);
+    assert_eq!(ends(&app), [None, None]);
     app.reset_sonic_path();
     app.select_tab(0);
     app.select_tab(sonic);
-    assert_eq!(app.sonic.start.as_ref().map(|t| t.filepath.as_str()), Some("playing"));
+    assert_eq!(ends(&app), [None, None], "started over");
 }
 
 #[test]
