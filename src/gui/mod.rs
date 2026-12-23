@@ -1663,14 +1663,13 @@ impl Gui {
     /// Once a frame: which of the two notes is the newer. The shell's where
     /// both came since the last one, for what brings both is an answer that
     /// the shell says something of itself. And why the session is to leave its
-    /// server covers what that server refuses until it has.
+    /// server stays over what that server answers until it has.
     fn hear(&mut self) {
         let message = self.app.message.as_ref();
         if self.note != self.heard.note {
             self.heard.apps = false;
         } else if message.map(|m| (m.text.as_str(), m.kind)) != self.heard.message.as_ref().map(|(text, kind)| (text.as_str(), *kind)) {
-            let refused = message.is_some_and(|m| m.kind == MessageKind::Error);
-            self.heard.apps = !(refused && servers::says_why_it_leaves(self));
+            self.heard.apps = !message.is_some_and(|m| servers::why_stays_over(self, &m.text));
         } else {
             return;
         }
@@ -3554,7 +3553,7 @@ where
         // A folder that another ask's failure had put back, there after all:
         // it opens at its top, as by a press.
         let place = matches!(ev, Event::Listing { .. }).then(|| gui.files_place());
-        let effects = gui.app.apply_event(ev);
+        let effects = servers::app_hears(gui, ev);
         if place.is_some_and(|was| was != gui.files_place()) {
             gui.files_view.reveal = true;
         }

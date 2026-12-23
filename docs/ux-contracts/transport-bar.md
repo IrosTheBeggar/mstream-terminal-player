@@ -90,8 +90,8 @@ opens the queue.
    100): one line, cut with the kit's mark. The newest of the shell's own
    note and the App's news shows, the shell's where one answer brought both,
    and the other again once it is gone; why the session is to leave its
-   server outranks the App's errors (multi-server.md clause 23); the next
-   key or button is done with a note of the shell's under the App's
+   server outranks what that server answers (multi-server.md clause 23); the
+   next key or button is done with a note of the shell's under the App's
    *(2026-12-22)*; the shell's is dim, its error gold; the App's Info dim,
    Busy in the accent, a landing's Success in the ok green, Plain in the
    text colour (discovery-page clause 118). Now Playing, which has no bar,
