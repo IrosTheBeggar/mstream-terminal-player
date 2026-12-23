@@ -40,7 +40,8 @@ to every room and the list about to play stay where they are.
 - **Another server**: the room that is up opens afresh on it. A room left
   under Stats, Now Playing, Admin or the MP3 Player does so as the Library
   comes back, by whatever door, and once; the Library never comes over
-  another screen for it. Where the same server came back nothing is asked
+  another screen for it. Where the same server came back, a room left so is
+  opened only if its list was still on its way; any other is not opened
   again. A room the new session has not gives way to Files *(2026-12-22)*.
 - **A peer's session**: the nav leaves out the rooms a peer has not
   (library-rooms.md clause 37). What the others say there besides, their
@@ -2549,7 +2550,9 @@ the other contracts are the chrome plan's.
   recs had a cure of its own, which drew the room empty first, and Search
   one for its box; the first is gone, the second stands. A room the new
   server has not gives way to Files by the nav's own rule, so Sonic path
-  does too, which stayed up with no row of its own.
+  does too, which stayed up with no row of its own. As the same server comes
+  back a room left so stands as it was, but for one whose list was still on
+  its way when the sign-in ran out: it counted as asked, and stood empty.
 - **2026-12-22 — The playing song knows its server** (clause 15;
   discovery-page.md clause 55). The triangle, the green and the semibold
   went by the song's path alone, in Files, the lists, the albums' pages and

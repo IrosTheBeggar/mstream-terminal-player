@@ -3444,6 +3444,8 @@ where
         let sonic_random = matches!(ev, Event::SonicRandom { .. });
         let connected = matches!(ev, Event::Connected { .. });
         let was_results = gui.app.sonic.view == crate::tui::app::SonicView::Results;
+        // A room's list still on its way as the session ends comes to nothing.
+        let waited = gui.app.connected && gui.app.library.loading;
         // A status that says what the last one said changes nothing on
         // screen: paused or stopped, the audio thread repeats itself every
         // tick. Nor does a Peer recs clip's report that leaves the room
@@ -3463,6 +3465,11 @@ where
         gui.pend(effects);
         if sonic_random {
             sonic::random_landed(gui, was_results);
+        }
+        // The room has not been asked then: it asks as a session is up again,
+        // the same server's too, whose number is the one it was asked under.
+        if waited && !gui.app.connected {
+            gui.room_gen = None;
         }
         // A room open through a switch or a late connect asked the old
         // server, or none: it asks this one now.
@@ -4194,8 +4201,9 @@ impl Gui {
     /// came back: where the session is not the one the room was asked under,
     /// it is opened anew. `Connected` finds no room under Stats or Now
     /// Playing, and what brings the Library back opens none. A session that
-    /// came back to the same server asks nothing twice, for its number
-    /// stands. True when the room was opened.
+    /// came back to the same server opens none twice, for its number stands,
+    /// but for a room whose list was still on its way as the last one ended:
+    /// that has no number. True when the room was opened.
     fn settle_room(&mut self) -> bool {
         let stands = self.screen != Screen::Library || !self.app.connected;
         if stands || self.room_gen == Some(self.app.session_gen()) {
@@ -8913,6 +8921,51 @@ mod tests {
             gui.act(library);
             let (_, sent) = pass_with(&mut gui, Vec::new());
             assert_eq!(asks_of(room, &sent), 0, "{what}: the same server came back: {sent:?}");
+        }
+    }
+
+    /// A room whose list was still on its way as the sign-in ran out asks for
+    /// it anew as the Library comes back, though the same server does. The
+    /// number it had been asked under stood, so it counted as asked, and it
+    /// said "Nothing here yet" until another room had been opened. One whose
+    /// list had landed asks nothing.
+    #[test]
+    fn a_room_whose_list_the_lost_sign_in_took_asks_for_it_again() {
+        use crate::tui::worker::LibraryData;
+        let _en = crate::setup::tests::in_locale("en");
+        let lists = |room: usize| match room {
+            ARTISTS_NAV => LibraryData::Artists(vec!["Vela".into()]),
+            ALBUMS_NAV => LibraryData::Albums(Vec::new()),
+            _ => LibraryData::Playlists(Vec::new()),
+        };
+        for room in [ARTISTS_NAV, ALBUMS_NAV, PLAYLISTS_NAV] {
+            for landed in [false, true] {
+                let what = format!("{:?}, landed: {landed}", NAV[room]);
+                let mut gui = test_gui();
+                let up = switched(&mut gui, ATTIC, None);
+                pass_with(&mut gui, vec![up]);
+                gui.act(Act::Nav(room));
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 1, "{what}: opened by its row: {sent:?}");
+                let answer = sent.into_iter().find_map(|cmd| match cmd {
+                    ApiCmd::Library { node, dest, generation } => {
+                        Some(Event::Library { node, dest, data: lists(room), generation })
+                    }
+                    _ => None,
+                });
+                gui.act(Act::Screen(Screen::Stats));
+                pass_with(&mut gui, answer.into_iter().filter(|_| landed).collect());
+                assert_eq!(gui.app.library.loading, !landed, "{what}");
+
+                pass_with(&mut gui, vec![Event::Unauthorized { token: None }]);
+                let (_, sent) = pass_with(&mut gui, vec![up_on(ATTIC, ATTIC.into())]);
+                assert_eq!(asks_of(room, &sent), 0, "{what}: no room is up: {sent:?}");
+                gui.act(Act::Screen(Screen::Library));
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), usize::from(!landed), "{what}: the same server came back: {sent:?}");
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 0, "{what}: once: {sent:?}");
+            }
         }
     }
 
