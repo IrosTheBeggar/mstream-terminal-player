@@ -121,7 +121,8 @@ parent changes a peer's label only.
    code whose server asks for a sign-in goes on in the sign-in's form, and
    is kept. Once a form was sent only Cancel does anything until the answer
    comes: the button beside its own says so then, in the place of Back, and
-   the close mark and Esc do the same, at a sign-in too *(2026-12-22)*. A
+   the close mark and Esc do the same, at a sign-in too. No field of it is
+   held then, and nothing else lights under the pointer *(2026-12-22)*. A
    pasted code that is called off opens nothing, however far it had got: the
    server that was browsed is browsed still, and nothing is saved
    *(2026-12-22)*.
@@ -1352,8 +1353,10 @@ additions to drawn idioms. Revisit if discussion disagrees.
   always the one that was drawn: a "y" typed in a form could be the Yes to
   a question under it. A form that waited for its answer took presses still:
   its boxes and fields changed what it said it had sent, and Back let go of
-  a dial in passing. And at a sign-in whose server did not answer Esc did
-  nothing, though the close mark put the form away. In the Auto DJ room the
+  a dial in passing. They lit under the pointer, too, and the field with the
+  cursor stayed held, an input method with it. And at a sign-in whose server
+  did not answer Esc did nothing, though the close mark put the form away. In
+  the Auto DJ room the
   arrows and Enter worked the room under a form, so that Enter could start
   the DJ or stop it: they are the form's there as everywhere else. And the
   server menu stood on there under those keys: each closes it first now, and

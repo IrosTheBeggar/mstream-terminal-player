@@ -2907,8 +2907,8 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     for (i, server) in found.iter().enumerate().skip(scroll).take(FOUND_ROWS) {
         let y = list_y + (i - scroll) as u16;
         let rect = Rect { x: inner.x + 1, y, width: inner.width.saturating_sub(2), height: 1 };
-        let selected = row == i;
-        let hover = gui.ui.hovers(rect);
+        let selected = row == i && !submitting;
+        let hover = !submitting && gui.ui.hovers(rect);
         if selected {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
@@ -2925,16 +2925,19 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             let vstyle = if selected { sel() } else { dim() };
             put(frame, rect.right().saturating_sub(1 + crate::kit::width(&shown) as u16), y, &shown, vstyle);
         }
-        gui.ui.click(rect, Act::FormPick(i));
+        if !submitting {
+            gui.ui.click(rect, Act::FormPick(i));
+        }
     }
 
     // The paste card: focused whenever the cursor sits on the paste row,
-    // which is where typing anywhere puts it.
+    // which is where typing anywhere puts it. While the code is on its way no
+    // row and no field of the page is held or lights: none takes a press.
     let card_y = list_y + 5;
     let on_paste = row >= found.len();
     let rect = Rect { x: inner.x + 1, y: card_y, width: inner.width.saturating_sub(2), height: 3 };
-    let hover = gui.ui.hovers(rect);
-    let border = if on_paste {
+    let hover = !submitting && gui.ui.hovers(rect);
+    let border = if on_paste && !submitting {
         Style::default().fg(th().accent)
     } else if hover {
         Style::default().fg(th().bright)
@@ -2961,7 +2964,9 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             gui.ui.note_caret(Position { x: body.x + 1 + crate::kit::width(&shown) as u16, y: body.y });
         }
     }
-    gui.ui.click(rect, Act::FormFocus(found.len()));
+    if !submitting {
+        gui.ui.click(rect, Act::FormFocus(found.len()));
+    }
 
     let status_y = card_y + 4;
     let buttons_y = inner.bottom().saturating_sub(3);
@@ -3045,6 +3050,9 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                     mask: bool,
                     act: Act| {
         let rect = Rect { x: inner.x + 1, y, width: field_w, height: 3 };
+        // On its way the form takes no letter and no press: no field of it is
+        // held, for the input method either, and none lights.
+        let enabled = enabled && !view.submitting;
         let hover = enabled && gui.ui.hovers(rect);
         let border = if focused && enabled {
             Style::default().fg(th().accent)
@@ -3131,8 +3139,8 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         let y = inner.y + 10 + slot as u16;
         let text = format!("{} {}", if on { check_on } else { check_off }, label);
         let rect = Rect { x: inner.x + 2, y, width: crate::kit::width(&text) as u16, height: 1 };
-        let focused = view.focus == slot + 3;
-        let hover = gui.ui.hovers(rect);
+        let focused = view.focus == slot + 3 && !view.submitting;
+        let hover = !view.submitting && gui.ui.hovers(rect);
         let style = if focused {
             sel().add_modifier(Modifier::BOLD)
         } else if hover {
@@ -3143,7 +3151,9 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             dim()
         };
         put(frame, rect.x, y, &text, style);
-        gui.ui.click(rect, Act::FormToggle(slot + 3));
+        if !view.submitting {
+            gui.ui.click(rect, Act::FormToggle(slot + 3));
+        }
     }
 
     let status_y = inner.y + 13;
@@ -5712,7 +5722,9 @@ mod tests {
     /// Back was live while an answer was waited for, and so were the boxes,
     /// the fields and the found servers, under the pointer: a press changed
     /// what the form said it had sent, or let go of a dial in passing. And
-    /// Esc did nothing at a sign-in whose server never answered.
+    /// Esc did nothing at a sign-in whose server never answered. Of what works
+    /// no longer all lit up still, and the field that had the cursor kept its
+    /// look and its caret, by which an input method stayed on.
     #[test]
     fn while_a_form_is_sent_only_cancel_works() {
         use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -5746,6 +5758,11 @@ mod tests {
             });
             at.and_then(|at| gui.ui.hit(at))
         };
+        let drawn = |gui: &mut Gui| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| super::super::render(frame, gui)).unwrap();
+            terminal.backend().buffer().clone()
+        };
         for (what, form) in forms {
             let mut gui = form();
             let found = crate::discovery::DiscoveredServer { name: "Loft".into(), base_url: "http://loft.local".into(), version: None, quick_connect: false };
@@ -5766,6 +5783,27 @@ mod tests {
                 assert_eq!(looks(&gui), sent, "{what}, {code:?}");
             }
             assert!(gui.pending.is_empty(), "{what}: {:?}", gui.pending);
+            // The first cell of all that can be pressed in it before it is sent.
+            gui.servers.form.as_mut().unwrap().submitting = false;
+            drawn(&mut gui);
+            let its = gui.ui.clicks.iter().skip_while(|(_, act)| *act != Act::Guard);
+            let places: Vec<(Act, Position)> = its.map(|(at, act)| (act.clone(), Position { x: at.x, y: at.y })).collect();
+            assert!(places.len() > 4, "{what}: {places:?}");
+            gui.servers.form.as_mut().unwrap().submitting = true;
+            let still = drawn(&mut gui);
+            assert!(gui.ui.caret_at().is_none(), "{what}: a field has the caret");
+            for (act, at) in places {
+                gui.ui.pointer = Some(at);
+                let (lit, hit) = (drawn(&mut gui) != still, gui.ui.hit(at));
+                let right = matches!((lit, &hit), (true, Some(Act::FormCancel)) | (false, Some(Act::Guard)));
+                assert!(right, "{what}, where {act:?} was: lit {lit}, {hit:?}");
+            }
+            gui.ui.pointer = None;
+            for (focus, row) in [(0, 0), (2, 1), (4, 1)] {
+                let form = gui.servers.form.as_mut().unwrap();
+                (form.focus, form.row) = (focus, row);
+                assert!(drawn(&mut gui) == still, "{what}: the cursor shows, on {focus} or in row {row}");
+            }
             assert_eq!((on(&mut gui, "Cancel"), on(&mut gui, "Back")), (Some(Act::FormCancel), None), "{what}");
             handle_key(&mut gui, KeyEvent::from(KeyCode::Esc));
             assert!(gui.servers.form.is_none() && let_go(&gui, &crate::quickconnect::testing::sample_id()), "{what}: Esc");
