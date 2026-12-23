@@ -2,7 +2,8 @@
 //! on the other a small model of all it talks to: the worker, answering in
 //! the order the real one does, five or six servers, their tunnels, their
 //! tickets, and a user who goes on whatever is still out. After every step,
-//! and once all of it has gone quiet, what must always hold is asserted.
+//! and once all of it has gone quiet, what must always hold is asserted; and
+//! of every failure, that it ends the wait it answers and no other.
 //!
 //! A run is a list of [`Step`]s dealt from a seed, and nothing else in it is
 //! chance: one that fails is cut down to the steps it needs and printed.
@@ -13,8 +14,6 @@
 //! Some faults are older than what this was written to prove, and are kept
 //! out of its way until they are mended (`MSTREAM_WALK_STRICT=1` lets them
 //! in):
-//! - A `Listing` says nothing of whose it is, so one asked of the last server
-//!   lands in the next ([`World::leave`]).
 //! - A tunnel closed says nothing of which dial it closed: the word of the
 //!   last one ends the wait for the next ([`World::land`]).
 //! - A peer whose handshake refuses every ticket has its parent asked for
@@ -32,8 +31,9 @@
 //!   left and picked again ([`World::stranded`]).
 
 use super::*;
-use crate::api::types::{Album, DirectAnswer, MoodFilter, Ping, SearchGroup};
+use crate::api::types::{Album, DirectAnswer, MOOD_TAGS, MoodFilter, Ping, SearchGroup};
 use crate::clock::Instant;
+use crate::tui::worker::{PlaylistVerb, named, playlist_verb_event, unasked};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// One of the servers there are. A connected one has its parent, and the row
@@ -72,8 +72,13 @@ enum Step {
     // The user.
     Switch(usize),
     Folder(usize),
+    /// A folder shown from another room.
+    Jump(usize),
     Back,
     Albums,
+    /// The Albums opened from the session's own copy of them.
+    Wall,
+    Moods(usize),
     Album,
     Search(usize),
     Found,
@@ -82,6 +87,8 @@ enum Step {
     Queue,
     Unqueue,
     Copies,
+    /// A playlist given a name that is taken.
+    Rename,
     Paste,
     PutAway,
     // The worker and the wire.
@@ -90,6 +97,10 @@ enum Step {
     Dial(usize, bool),
     Serve(usize),
     Answer(usize),
+    /// One read fails, whatever its server does.
+    Fails(usize),
+    /// The player refuses a seek: a failure that is no ask's.
+    Seek,
     // What goes on out there.
     Up(usize, bool),
     SignedOut(usize),
@@ -107,7 +118,23 @@ impl Step {
         use Step::*;
         matches!(
             self,
-            Switch(_) | Folder(_) | Back | Albums | Album | Search(_) | Found | Again | SignIn | Queue | Unqueue | Copies | Paste
+            Switch(_)
+                | Folder(_)
+                | Jump(_)
+                | Back
+                | Albums
+                | Wall
+                | Moods(_)
+                | Album
+                | Search(_)
+                | Found
+                | Again
+                | SignIn
+                | Queue
+                | Unqueue
+                | Copies
+                | Rename
+                | Paste
         )
     }
 }
@@ -159,6 +186,26 @@ struct Form {
     submitting: bool,
 }
 
+/// A room's columns, the rows on screen last, and its cursor.
+type Room = (Vec<Vec<String>>, Option<usize>);
+
+/// What a failure is to leave as it is, but for the wait it answers.
+#[derive(Debug, PartialEq)]
+struct Standing {
+    waits: [(&'static str, bool); 11],
+    /// By [`ASKING_ROOMS`]' order.
+    rooms: [Room; 3],
+    path: String,
+    /// The views the two stacks are at, and the ones behind those.
+    library: (LibraryNode, Option<LibraryNode>),
+    search: (SearchNode, Option<SearchNode>),
+    said: Option<(MessageKind, String)>,
+    /// Where Files is again if the folder on its way does not come, and which
+    /// list the Library has again if the mood's does not.
+    folder_left: Option<(String, Room)>,
+    list_left: Option<LibraryNode>,
+}
+
 #[derive(Default)]
 struct Slot {
     tunnel: Option<Tunnel>,
@@ -202,6 +249,11 @@ struct World {
     /// last ask went with, where it is the one the App had.
     asks: [u32; 3],
     asked_with: [Option<Option<String>>; 3],
+    /// What each room of the session asked last, which is what it waits for
+    /// where it waits. And whether Files is to show the folder it asked for,
+    /// once that comes: until they go on, or the ask is refused or fails.
+    newest: [Option<ApiCmd>; 3],
+    pressed: bool,
     /// The asks of the parents, the moves and the lookups of a page's marks,
     /// since the quiet began.
     renewals: u32,
@@ -294,6 +346,8 @@ impl World {
             pastes: 0,
             asks: [0; 3],
             asked_with: [None, None, None],
+            newest: [None, None, None],
+            pressed: false,
             renewals: 0,
             moves: 0,
             lookups: 0,
@@ -646,40 +700,16 @@ impl World {
             ApiCmd::DirectAccess { reach, .. } => Some(Caller::of(reach)),
             cmd => cmd.reach().map(Caller::of).or_else(|| caller.cloned()),
         };
-        let failed = |why: &str| match cmd {
-            ApiCmd::Search { query, seq, generation } => {
-                Event::SearchFailed { query: query.clone(), seq: *seq, generation: *generation, why: why.into() }
-            }
-            ApiCmd::FederationPeers { parent } => Event::FederationPeers { parent: parent.clone(), peers: None },
-            ApiCmd::KeepGate { generation, .. } => Event::KeepGate {
-                generation: *generation,
-                plugins: Err(crate::api::PluginFailure::Unreachable(why.into())),
-                destination: None,
-            },
-            ApiCmd::Jobs { seq, generation, .. } => Event::Jobs {
-                seq: *seq,
-                generation: *generation,
-                answer: Err(crate::api::PluginFailure::Unreachable(why.into())),
-            },
-            ApiCmd::JobsLookup { seq, generation, .. } => Event::JobsLookup {
-                seq: *seq,
-                generation: *generation,
-                answer: Err(crate::api::PluginFailure::Unreachable(why.into())),
-            },
-            ApiCmd::OwnPing { server, .. } => Event::OwnPing { server: server.clone(), ping: None },
-            ApiCmd::AlbumCredit { seq, generation, .. } => {
-                Event::AlbumCredit { seq: *seq, generation: *generation, rows: None, refused: None }
-            }
-            _ => crate::tui::worker::named(Event::Error(why.into()), cmd.clone()),
+        let Some(caller) = caller else {
+            return Said { event: named(unasked(cmd.clone()), cmd.clone()), refused: None };
         };
-        let Some(caller) = caller else { return Said { event: failed("not connected to a server"), refused: None } };
         if let ApiCmd::DirectAccess { parent, id, refresh, .. } = cmd {
             let answer = self.access(parent, *id, *refresh, &caller);
             return Said { event: Event::DirectAccess { parent: parent.clone(), id: *id, answer }, refused: None };
         }
         let site = match self.ask(&caller) {
             Ok(site) => site,
-            Err(No::Down) => return Said { event: failed("could not reach server"), refused: None },
+            Err(No::Down) => return Said { event: failed(cmd, "could not reach server"), refused: None },
             Err(No::Refused(at)) => {
                 // An album's credit says itself which token was refused; two
                 // never say that they were.
@@ -688,7 +718,7 @@ impl World {
                     ApiCmd::AlbumCredit { seq, generation, .. } => {
                         Event::AlbumCredit { seq: *seq, generation: *generation, rows: None, refused: caller.token.clone() }
                     }
-                    _ if quiet => failed("401"),
+                    _ if quiet => failed(cmd, "401"),
                     _ => Event::Unauthorized { token: caller.token.clone() },
                 };
                 let refused = (!quiet).then_some((at, caller.token));
@@ -698,7 +728,7 @@ impl World {
         let name = self.sites[site].name;
         let foreign = |text: &str| NAMES.iter().any(|other| *other != name && text.contains(other));
         let event = match cmd {
-            ApiCmd::Browse { path, .. } if foreign(path) => failed("no such folder"),
+            ApiCmd::Browse { path, .. } if foreign(path) => failed(cmd, "no such folder"),
             ApiCmd::Browse { path, generation } => {
                 let path = if path == crate::api::BEST_START { "music" } else { path };
                 let dirs = [format!("{name}-1"), format!("{name}-2")];
@@ -709,7 +739,7 @@ impl World {
                 let album = |title: String| Album { name: Some(title), ..Default::default() };
                 let data = match node {
                     LibraryNode::Album { name: title, .. } if foreign(title) => {
-                        return Said { event: failed("no such album"), refused: None };
+                        return Said { event: failed(cmd, "no such album"), refused: None };
                     }
                     LibraryNode::Album { name: title, .. } => {
                         // No song names a credit: the App asks for it.
@@ -748,7 +778,11 @@ impl World {
                 let rows = Some(vec![row("one"), row("two")]);
                 Event::AlbumCredit { seq: *seq, generation: *generation, rows, refused: None }
             }
-            _ => failed("nothing of the kind"),
+            ApiCmd::RenamePlaylist { from, .. } => {
+                let taken = crate::api::ApiError::Server { status: 409, message: "that name is taken".into() };
+                named(playlist_verb_event(PlaylistVerb::Rename(from), Err(taken)).expect("no 401"), cmd.clone())
+            }
+            _ => failed(cmd, "nothing of the kind"),
         };
         Said { event, refused: None }
     }
@@ -791,6 +825,8 @@ impl World {
                     }
                 }
                 self.asked_with[room] = Some(self.app.session.token.clone());
+                self.newest[room] = Some(cmd.clone());
+                self.pressed |= anew && room == 0;
             }
             match &cmd {
                 ApiCmd::JobsLookup { .. } => self.lookups += 1,
@@ -854,9 +890,17 @@ impl World {
         let anew = matches!(event, Event::Connected { .. }) && !kept;
         let moved = matches!(&event, Event::Retargeted { identity, .. }
             if self.app.connected && self.app.moves_void == 0 && *identity == self.app.session.server_id);
-        if anew || matches!(event, Event::Listing { .. } | Event::Library { .. } | Event::SearchResults { .. }) {
+        let answers = match &event {
+            Event::Listing { generation, .. } | Event::Library { generation, .. } | Event::SearchResults { generation, .. } => {
+                *generation == self.app.session_gen()
+            }
+            _ => false,
+        };
+        if anew || answers {
             self.asks = [0; 3];
         }
+        let shows = self.folder_that_comes(&event);
+        let failing = failing(&event).map(|(ask, why)| (ask, why, self.standing()));
         let was = (self.app.connected, self.app.session.token.clone(), self.app.session.server_id.clone());
         let doubted: Vec<Option<String>> =
             self.sites.iter().map(|s| self.app.direct.get(&s.id).and_then(|d| d.refused.clone())).collect();
@@ -868,6 +912,16 @@ impl World {
             self.observe(&event);
             self.app.apply_event(event)
         };
+        if let Some((ask, why, before)) = failing {
+            self.only_its_own(ask.as_ref(), why, before);
+        }
+        if let Some(folder) = shows
+            && (self.app.path != folder || self.app.files.entries.is_empty())
+        {
+            let what = format!("{folder:?}, and Files is at {:?}", self.app.path);
+            self.fail("the folder pressed last came, and is not on screen", what);
+        }
+        self.pressed &= !anew;
         if let Some(cmd) = connect {
             self.tell(|| format!("    the window asks {cmd:?}"));
             self.take(cmd);
@@ -906,6 +960,90 @@ impl World {
         }
         self.send(effects, anew);
         self.frame();
+    }
+
+    /// The folder that `event` brings, where that is the one pressed last: it
+    /// is to be on screen once the App has it. A failure of its own, and a 401
+    /// that may be its, let it go.
+    fn folder_that_comes(&mut self, event: &Event) -> Option<String> {
+        let asked = self.newest[0].as_ref().filter(|_| self.pressed)?;
+        let folder = match event {
+            Event::Listing { listing, generation } => {
+                let path = listing.path.trim_matches('/').to_string();
+                (*asked == ApiCmd::Browse { path: path.clone(), generation: *generation }).then_some(path)
+            }
+            _ => None,
+        };
+        let lost = match event {
+            Event::Failed { ask, .. } => **ask == *asked,
+            Event::Unauthorized { .. } => true,
+            _ => false,
+        };
+        self.pressed = folder.is_none() && !lost;
+        folder
+    }
+
+    fn standing(&self) -> Standing {
+        let app = &self.app;
+        let rows = |entries: &[Entry]| entries.iter().map(|entry| entry.label().to_string()).collect::<Vec<_>>();
+        let room = |behind: &[Trail], up: &[Entry], cursor: Option<usize>| -> Room {
+            (behind.iter().map(|step| rows(&step.entries)).chain([rows(up)]).collect(), cursor)
+        };
+        let files = &app.files;
+        // The rows kept with the way back, or the last column's; or, with
+        // neither, those that are up.
+        let folder_left = app.browse_undo.as_ref().map(|(path, held)| {
+            let left = match (held, files.trail.split_last()) {
+                (Some(step), _) => room(&files.trail, &step.entries, Some(step.chosen)),
+                (None, Some((step, behind))) => room(behind, &step.entries, Some(step.chosen)),
+                (None, None) => room(&[], &files.entries, files.state.selected()),
+            };
+            (path.clone(), left)
+        });
+        let mooded = app.mood_undo.as_ref().filter(|(_, asked)| asked == app.library_node());
+        Standing {
+            waits: self.waits(),
+            rooms: ASKING_ROOMS.map(|tab| {
+                let pane = app.pane_for(tab);
+                room(&pane.trail, &pane.entries, pane.state.selected())
+            }),
+            path: app.path.clone(),
+            library: (app.library_node().clone(), app.library_stack.parent().cloned()),
+            search: (app.search_node().clone(), app.search_stack.parent().cloned()),
+            said: app.message.as_ref().map(|message| (message.kind, message.text.clone())),
+            folder_left,
+            list_left: mooded.map(|(answered, _)| answered.clone()),
+        }
+    }
+
+    /// `ask` has failed, or something that is no ask, and all was as `before`.
+    /// It has ended the wait for it, with the way in undone that led there,
+    /// and has said why; or it was an ask that nobody waited for any more, and
+    /// nothing has come of it. Nothing else is another than it was.
+    fn only_its_own(&mut self, ask: Option<&ApiCmd>, why: String, before: Standing) {
+        let after = self.standing();
+        let room = ask.and_then(room_asking);
+        let awaited = room.filter(|&room| before.waits[room].1 && self.newest[room].as_ref() == ask);
+        let mut due = before;
+        if room.is_none() || awaited.is_some() {
+            due.said = Some((MessageKind::Error, why));
+        }
+        if let Some(room) = awaited {
+            due.waits[room].1 = false;
+        }
+        if awaited == Some(0)
+            && let Some(left) = due.folder_left.take()
+        {
+            (due.path, due.rooms[0]) = left;
+        }
+        if awaited == Some(1)
+            && let Some(answered) = due.list_left.take()
+        {
+            due.library.0 = answered;
+        }
+        if due != after {
+            self.fail("a failure did more or less than end its own wait", format!("{ask:?}, {due:?} against {after:?}"));
+        }
     }
 
     /// A frame of Files, drawn after whatever may have changed it: what it
@@ -1041,14 +1179,11 @@ impl World {
         }
     }
 
-    /// The session is another server's, and none of what the module's older
-    /// faults keep of the last one's is left.
+    /// The session is another server's: nobody waits for what the last one was
+    /// asked, though it is still to come.
     fn leave(&mut self) {
-        if !self.strict {
-            self.held.retain(|cmd| !matches!(cmd, ApiCmd::Browse { .. }));
-            self.reads.retain(|read| !matches!(read.cmd, ApiCmd::Browse { .. }));
-            self.out.retain(|said| !matches!(said.event, Event::Listing { .. }));
-        }
+        self.newest = [None, None, None];
+        self.pressed = false;
     }
 
     fn open(&mut self, tab: Tab, n: usize) {
@@ -1087,11 +1222,21 @@ impl World {
             Step::PutAway => self.put_away(),
             Step::Switch(to) => self.switch(to % self.sites.len()),
             Step::Folder(n) => self.open(Tab::Files, n),
+            Step::Jump(n) => {
+                self.app.end_query_edit();
+                if self.app.connected
+                    && let Some(at) = self.site(&self.app.session.server_id)
+                {
+                    let effects = self.app.jump_to_folder(format!("music/{}-{}", self.sites[at].name, 1 + n % 2));
+                    self.send(effects, true);
+                }
+            }
             Step::Album => self.open(Tab::Library, 0),
             Step::Found => self.open(Tab::Search, 0),
             Step::Back => {
                 self.app.end_query_edit();
                 if self.app.connected {
+                    self.pressed &= self.app.tab != Tab::Files;
                     let effects = self.app.handle_action(Action::Back);
                     self.send(effects, true);
                 }
@@ -1100,6 +1245,20 @@ impl World {
                 self.app.end_query_edit();
                 if self.app.connected {
                     let effects = self.app.open_library_node(LibraryNode::Albums(MoodFilter::NONE), true);
+                    self.send(effects, true);
+                }
+            }
+            Step::Wall => {
+                self.app.end_query_edit();
+                if self.app.connected {
+                    self.app.seat_albums_from_cache();
+                }
+            }
+            Step::Moods(n) => {
+                self.app.end_query_edit();
+                if self.app.connected {
+                    let moods = MOOD_TAGS.get(n % 4).map_or(MoodFilter::NONE, |tag| MoodFilter::NONE.toggle_tag(tag));
+                    let effects = self.app.switch_moods(moods);
                     self.send(effects, true);
                 }
             }
@@ -1132,6 +1291,13 @@ impl World {
                 effects.extend(self.app.copies_try_again());
                 self.send(effects, true);
             }
+            Step::Rename => {
+                // A connected server has no playlists of theirs.
+                if self.app.connected && self.app.session.peer.is_none() {
+                    let rename = ApiCmd::RenamePlaylist { from: "evening".into(), to: "morning".into() };
+                    self.send(vec![Effect::Api(rename)], true);
+                }
+            }
             Step::Land => self.land(),
             Step::Change => self.change(),
             Step::Dial(n, reuse) => self.dial(n, reuse),
@@ -1147,7 +1313,12 @@ impl World {
                 let said = said.unwrap_or_else(|| self.answer(caller.as_ref(), &cmd));
                 self.out.push_back(said);
             }
-            Step::Serve(_) | Step::Answer(_) => {}
+            Step::Fails(n) if !self.reads.is_empty() => {
+                let Asked { cmd, .. } = self.reads.remove(n % self.reads.len());
+                self.say(failed(&cmd, "it was lost on the way"));
+            }
+            Step::Serve(_) | Step::Answer(_) | Step::Fails(_) => {}
+            Step::Seek => self.say(Event::Error("this song cannot be sought in".into())),
             Step::Up(n, up) => self.up(n % self.sites.len(), up),
             Step::SignedOut(n) => {
                 let own = self.own(n % self.sites.len());
@@ -1306,6 +1477,26 @@ impl World {
         self.fail("it never goes quiet", "five hundred steps on");
     }
 
+    /// All that is waited for in this walk, and whether it is: the three rooms
+    /// first, by [`ASKING_ROOMS`]' order. Nobody asks here for a path, for what
+    /// Discover and Peer recs show, or for Auto DJ's preview.
+    fn waits(&self) -> [(&'static str, bool); 11] {
+        let app = &self.app;
+        [
+            ("the folder", app.files.loading),
+            ("the list", app.library.loading),
+            ("the search", app.search.loading || app.search_phase() == SearchPhase::Out),
+            ("the gate", app.keep.gate.asking),
+            ("the copies", app.keep.book.asking.is_some()),
+            ("the marks", app.keep_marks_out()),
+            ("the connect", app.connecting),
+            ("the sign-in", app.signing_in),
+            ("the pasted code", self.pasted),
+            ("the move", app.moves_out > 0),
+            ("the ticket", app.direct.values().any(|state| state.asking)),
+        ]
+    }
+
     /// Nobody presses anything and nothing changes out there, for four
     /// minutes: every wait ends, and nobody is asked without end.
     fn quiet(&mut self) {
@@ -1327,20 +1518,14 @@ impl World {
             self.fail("asked without end", format!("{renewals} asks of the parents, {moves} moves, {lookups} lookups"));
         }
         let app = &self.app;
-        let waits = [
-            ("the folder", app.files.loading && app.connected),
-            ("the list", app.library.loading),
-            ("the search", app.search.loading || app.search_phase() == SearchPhase::Out),
-            ("the gate", app.keep.gate.asking),
-            ("the copies", app.keep.book.asking.is_some()),
-            ("the marks", app.keep_marks_out()),
-            ("the connect", app.connecting),
-            ("the sign-in", app.signing_in),
-            ("the pasted code", self.pasted),
-            ("the move", app.moves_out > 0),
-            ("the ticket", app.direct.values().any(|state| state.asking)),
-        ];
+        let mut waits = self.waits();
+        // The first folder of a server that asks for a sign-in comes after it.
+        waits[0].1 &= app.connected || self.form.is_none();
         let still = waits.into_iter().find(|(_, waits)| *waits).map(|(what, _)| what);
+        let loading = app
+            .message
+            .as_ref()
+            .is_some_and(|message| message.kind == MessageKind::Info && message.text.starts_with("loading "));
         let told = app.connected
             || app.session.server_id.is_empty()
             || self.form.is_some()
@@ -1348,6 +1533,8 @@ impl World {
         let message = format!("{:?}", app.message);
         if let Some(what) = still {
             self.fail("a wait without end", format!("{what}, {message}"));
+        } else if loading {
+            self.fail("a list is said to be loading that nobody waits for", message);
         } else if !told {
             self.fail("not connected, and nobody told", message);
         } else if self.passed_by() {
@@ -1471,6 +1658,48 @@ fn connect_failed(identity: String, peer: Option<i64>) -> Event {
     Event::ConnectFailed { id: browsed_as(identity, peer), why: "could not reach server".into() }
 }
 
+/// What `cmd` comes to where it fails: by its own answer, where that can say
+/// so, else under the name that the worker gives it.
+fn failed(cmd: &ApiCmd, why: &str) -> Event {
+    let unreachable = || crate::api::PluginFailure::Unreachable(why.into());
+    match cmd {
+        ApiCmd::FederationPeers { parent } => Event::FederationPeers { parent: parent.clone(), peers: None },
+        ApiCmd::DirectAccess { parent, id, .. } => {
+            Event::DirectAccess { parent: parent.clone(), id: *id, answer: DirectAnswer::Failed(why.into()) }
+        }
+        ApiCmd::KeepGate { generation, .. } => {
+            Event::KeepGate { generation: *generation, plugins: Err(unreachable()), destination: None }
+        }
+        ApiCmd::Jobs { seq, generation, .. } => {
+            Event::Jobs { seq: *seq, generation: *generation, answer: Err(unreachable()) }
+        }
+        ApiCmd::JobsLookup { seq, generation, .. } => {
+            Event::JobsLookup { seq: *seq, generation: *generation, answer: Err(unreachable()) }
+        }
+        ApiCmd::OwnPing { server, .. } => Event::OwnPing { server: server.clone(), ping: None },
+        ApiCmd::AlbumCredit { seq, generation, .. } => {
+            Event::AlbumCredit { seq: *seq, generation: *generation, rows: None, refused: None }
+        }
+        _ => match unasked(cmd.clone()) {
+            Event::Error(_) => named(Event::Error(why.into()), cmd.clone()),
+            itself => itself,
+        },
+    }
+}
+
+/// What has failed where `event` says that something has: the ask, but for
+/// what is none, and why.
+fn failing(event: &Event) -> Option<(Option<ApiCmd>, String)> {
+    match event {
+        Event::Error(why) => Some((None, why.clone())),
+        Event::Failed { ask, why } => Some((Some((**ask).clone()), why.clone())),
+        Event::SearchFailed { query, seq, generation, why } => {
+            Some((Some(ApiCmd::Search { query: query.clone(), seq: *seq, generation: *generation }), why.clone()))
+        }
+        _ => None,
+    }
+}
+
 /// Which of the rooms `cmd` is an ask of, by [`ASKING_ROOMS`]' order.
 fn room_asking(cmd: &ApiCmd) -> Option<usize> {
     match cmd {
@@ -1529,7 +1758,7 @@ fn deal(seed: u64) -> Vec<Step> {
         let any = next(6) as usize;
         let near = if next(3) == 0 { any } else { home };
         let flip = next(2) == 0;
-        steps.push(match next(100) {
+        steps.push(match next(112) {
             0..28 => Step::Land,
             28 => Step::PutAway,
             29 => Step::Paste,
@@ -1555,7 +1784,13 @@ fn deal(seed: u64) -> Vec<Step> {
             94..97 => Step::Refuses(near),
             97 => Step::Closed(near, flip),
             98 => Step::Granting(near, [Grants::Anew, Grants::Same, Grants::Denied, Grants::Failed][any % 4]),
-            _ => Step::Brief(near),
+            99 => Step::Brief(near),
+            100..104 => Step::Fails(any),
+            104 => Step::Seek,
+            105 => Step::Rename,
+            106..109 => Step::Moods(any),
+            109..111 => Step::Jump(any),
+            _ => Step::Wall,
         });
     }
     steps
