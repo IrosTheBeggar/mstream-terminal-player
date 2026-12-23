@@ -292,8 +292,8 @@ pub enum ApiCmd {
     Journey { start: String, end: String, length: u32 },
     /// One random library track for a Sonic Path end. The side travels with
     /// the command and comes back on the event, the `Library { dest }`
-    /// pattern.
-    SonicRandom { side: crate::tui::app::SonicSide },
+    /// pattern, and so does the session's `generation`.
+    SonicRandom { side: crate::tui::app::SonicSide, generation: u64 },
     /// Re-read the ping after a discovery route answered 403: the flag says
     /// whether the feature is switched off or merely not yet scanned — the
     /// route itself deliberately answers both the same way.
@@ -938,7 +938,7 @@ pub enum Event {
     Journey { start: String, end: String, length: u32, stops: Vec<JourneyStop>, note: Option<String>, issue: JourneyIssue },
     /// The random pick for one Sonic Path end — `None` when the library
     /// answered empty.
-    SonicRandom { side: crate::tui::app::SonicSide, track: Option<Box<Track>> },
+    SonicRandom { side: crate::tui::app::SonicSide, generation: u64, track: Option<Box<Track>> },
     /// The ping's discovery flags, fetched to explain a 403: `available`
     /// is the sonic path's (`discoveryPath`), `taste` the Discover room's
     /// gate (`discovery && discoveryTaste >= 1`, discovery-page clause 82).
@@ -2491,9 +2491,9 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
         ApiCmd::Journey { start, end, length } => {
             crate::api::wait(journey(c, &start, &end, length))
         }
-        ApiCmd::SonicRandom { side } => c
+        ApiCmd::SonicRandom { side, generation } => c
             .random_song(&crate::api::types::RandomSongRequest::default())
-            .map(|r| Event::SonicRandom { side, track: r.songs.into_iter().next().map(Box::new) }),
+            .map(|r| Event::SonicRandom { side, generation, track: r.songs.into_iter().next().map(Box::new) }),
         ApiCmd::DiscoveryProbe => c.ping().map(|ping| probe_event(&ping)),
         ApiCmd::Taste { seq, generation, part, body } => {
             crate::api::wait(taste(c, seq, generation, part, &body))

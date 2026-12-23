@@ -699,7 +699,8 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             gui.sonic.menu = None;
             // The pick lands as an event; rebuild-on-edit (clause 22) rides
             // the event loop's capture watch, same as a browse pick.
-            gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::SonicRandom { side })]);
+            let generation = gui.app.session_gen();
+            gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::SonicRandom { side, generation })]);
         }
         Act::SonBrowse(side) => {
             gui.sonic.menu = None;

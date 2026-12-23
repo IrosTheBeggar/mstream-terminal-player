@@ -6238,8 +6238,10 @@ impl App {
             | Event::AutoDjPick { .. }
             | Event::DjProbed { .. }) => self.consume_dj(event),
             // A random pick lands on the sonic end that asked for it, the
-            // same road a browsed or playing track takes.
-            Event::SonicRandom { side, track } => match track {
+            // same road a browsed or playing track takes. One of the server
+            // left is no song of this one's.
+            Event::SonicRandom { generation, .. } if generation != self.session_gen => Vec::new(),
+            Event::SonicRandom { side, track, .. } => match track {
                 Some(track) => self.capture_sonic_side(side, *track),
                 None => {
                     self.error("couldn't fetch a song from the server");

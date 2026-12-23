@@ -7813,8 +7813,10 @@ fn the_artists_and_genres_lists_are_kept_for_the_session_and_seat_a_return() {
 #[test]
 fn a_random_pick_lands_on_the_side_that_asked() {
     let mut app = connected_app();
+    let generation = app.session_gen();
     app.apply_event(Event::SonicRandom {
         side: SonicSide::End,
+        generation,
         track: Some(Box::new(track("lib/lucky.mp3"))),
     });
     assert_eq!(
@@ -7824,13 +7826,55 @@ fn a_random_pick_lands_on_the_side_that_asked() {
     );
 
     // An empty library answers with words, not silence.
-    app.apply_event(Event::SonicRandom { side: SonicSide::Start, track: None });
+    app.apply_event(Event::SonicRandom { side: SonicSide::Start, generation, track: None });
     assert!(app.sonic.start.is_none());
     assert!(
         app.message.as_ref().is_some_and(|m| m.text.contains("couldn't fetch")),
         "got: {:?}",
         app.message
     );
+}
+
+/// A random song was asked of the server that was left. It filled an end of
+/// the next one's path as it came, threw away the path that was up there and
+/// let go of a pick that was armed. Where it failed, that was said over the
+/// next one. One of its own lands.
+#[test]
+fn a_random_song_of_the_server_left_changes_no_path_of_the_next_ones() {
+    let mut app = connected_app();
+    let left = app.session_gen();
+    app.adopt_server(office_session(), None);
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
+    app.build_sonic_path();
+    app.apply_event(Event::Journey {
+        start: "a".into(),
+        end: "b".into(),
+        length: app.sonic.length,
+        stops: vec![stop("a", 0.0), stop("b", 1.0)],
+        note: None,
+        issue: crate::tui::worker::JourneyIssue::None,
+    });
+    app.arm_capture(Capture::Sonic(SonicSide::Start));
+    app.message = None;
+    let lucky = |generation: u64| Event::SonicRandom {
+        side: SonicSide::End,
+        generation,
+        track: Some(Box::new(track("lib/lucky.mp3"))),
+    };
+    let none = Event::SonicRandom { side: SonicSide::End, generation: left, track: None };
+    let failed = came_to_nothing(ApiCmd::SonicRandom { side: SonicSide::End, generation: left });
+    for late in [lucky(left), none, failed] {
+        let what = format!("{late:?}");
+        app.apply_event(late);
+        assert_eq!(app.sonic.end.as_ref().map(|t| t.filepath.as_str()), Some("b"), "{what}");
+        assert_eq!((app.sonic.view, app.sonic.stops.len()), (SonicView::Results, 2), "{what}");
+        assert_eq!(app.capture, Some(Capture::Sonic(SonicSide::Start)), "{what}");
+        assert!(app.message.is_none(), "{what}: {:?}", app.message);
+    }
+    app.apply_event(lucky(app.session_gen()));
+    assert_eq!(app.sonic.end.as_ref().map(|t| t.filepath.as_str()), Some("lib/lucky.mp3"));
 }
 
 #[test]

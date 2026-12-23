@@ -485,6 +485,7 @@ impl App {
             }
             ApiCmd::Journey { start, end, length } => self.journey_failed(&start, &end, length),
             ApiCmd::DiscoveryProbe => self.discovery_probe_failed(),
+            ApiCmd::SonicRandom { generation, .. } => generation == self.session_gen,
             _ => true,
         };
         if waited {
