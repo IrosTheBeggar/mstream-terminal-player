@@ -125,7 +125,8 @@ impl App {
     /// Whether it serves the session just now, too. A tunnel that has lost its
     /// way and dials again has each read wait for seconds, and a move made
     /// onto it all that is pressed meanwhile, where the parent's proxies
-    /// answer at once.
+    /// answer at once. So no session is opened there, and none moved, before it
+    /// is connected.
     fn own_way_serves(&self) -> bool {
         let connected = crate::quickconnect::TunnelStatus::Connected;
         let tunnel = self.tunnels.get(&self.session.server_id);
@@ -193,11 +194,11 @@ impl App {
     }
 
     /// The Connect for a peer session over the peer's own tunnel; `None`
-    /// when it rides the parent instead ([`App::own_way_open`]). The session
+    /// when it rides the parent instead ([`App::own_way_serves`]). The session
     /// keeps its parent's address until the tunnel has answered: a Connect
     /// that fails leaves Try again one that outlives the tunnel.
     fn connect_direct(&mut self) -> Option<Vec<Effect>> {
-        if !self.own_way_open() {
+        if !self.own_way_serves() {
             return None;
         }
         let pid = self.session.server_id.clone();
@@ -1159,8 +1160,11 @@ impl App {
                             id: pid.clone(),
                             credential: ticket.ticket.as_str().into(),
                         }));
+                        // Read by the parent meanwhile, the session goes over
+                        // once the tunnel is connected (`move_when_due`).
                         if browsed
                             && self.connected
+                            && (self.session_is_direct() || self.own_way_serves())
                             && let Some(effect) = self.retarget_to_direct(&pid)
                         {
                             effects.push(effect);

@@ -2896,6 +2896,27 @@ fn a_tunnel_that_dials_again_is_moved_onto_once_it_is_connected() {
     assert!(moves(&app.apply_event(connected_to(ATTIC, &nas(), "at"))).is_empty());
     says(&mut app, TunnelStatus::Connected);
     assert_eq!(moves(&ticks(&mut app)), to_nas);
+
+    // A new ticket comes meanwhile: it is for the tunnel, and no reason to go
+    // there sooner.
+    let mut app = by_attic_after_a_move_that_failed(None);
+    says(&mut app, TunnelStatus::Reconnecting);
+    let effects = app.apply_event(granted("T2"));
+    assert!(effects.contains(&Effect::Api(ApiCmd::TunnelCredential { id: nas(), credential: "mstrfedg1:T2".into() })), "{effects:?}");
+    assert!(moves(&effects).is_empty());
+    says(&mut app, TunnelStatus::Connected);
+    let later = app.move_retry.as_ref().unwrap().failed_at + secs(3600);
+    assert_eq!(moves(&app.tick_at(later)), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))]);
+
+    // Nor is one picked while its tunnel dials again asked there.
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    says(&mut app, TunnelStatus::Reconnecting);
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic());
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    says(&mut app, TunnelStatus::Connected);
+    assert_eq!(moves(&ticks(&mut app)), to_nas);
 }
 
 /// A peer's own tunnel came up, and ten seconds on its parent's was let go.
