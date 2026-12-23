@@ -495,7 +495,8 @@ parent changes a peer's label only.
     nor does a sign-in there *(2026-12-22)*: only adding it does. It is asked
     first, and the safe answer is the one that is lit: Keep stands first and
     Enter gives it, as Esc does; `y` or a press on the other removes the
-    server *(2026-12-22)*. Its token and its pairing code go with it. Where
+    server. The second half of the double click that asked does not
+    *(2026-12-22)*. Its token and its pairing code go with it. Where
     their file cannot be read or written it is left as it is, for the other
     servers' are in it: the server is removed all the same, and the line at
     the bottom says that its sign-in is not *(2026-12-22)*.
@@ -1481,7 +1482,11 @@ additions to drawn idioms. Revisit if discussion disagrees.
   The question before a server goes (clauses 25, 35) lit Remove and put it
   first, in a red frame with a cross, and Enter did nothing there. It is a
   gate like the others now, with Keep first and lit. Of a peer it asks "Forget",
-  the word that its row has.
+  the word that its row has. In a window of some 120 columns, with some ten
+  servers in the list, the other answer came up where the row's `remove` was,
+  and a double click there asked and removed in one go. With Keep first it
+  comes up there at the size the window opens in. It takes no press for the
+  half second after the question was asked for, and `y` answers at once.
   Of the servers found on the network a fifth was never drawn, though the
   cursor went to it and Enter took it. The list follows the cursor and the
   wheel.

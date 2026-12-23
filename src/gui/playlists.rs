@@ -57,8 +57,10 @@ impl PlaylistsUi {
 
 /// How far apart the two halves of a double click may be. With the queue open
 /// in a window of some 120 columns a row's [X] lies where the question's
-/// Delete comes up, so that a double click on it asked and deleted.
-const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+/// Delete comes up, so that a double click on it asked and deleted. A server's
+/// `remove` lies where its own question's Remove does, at the size the window
+/// opens in with some ten servers in the list (servers.rs).
+pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 /// The playlist a drilled view is inside of, if any.
 fn drilled(gui: &Gui) -> Option<String> {

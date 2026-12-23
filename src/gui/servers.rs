@@ -29,6 +29,7 @@ use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::worker::{ApiCmd, Event};
 use crate::tui::app::Effect;
 
+use super::playlists::DOUBLE_CLICK;
 use super::{Act, Gui, Screen, SettingsRoom, accent, bright_bold, put, sel};
 // The header's label moved to the strip with the rest of row 0; the
 // shell's tests still reach it here.
@@ -282,6 +283,9 @@ pub(crate) struct ServersUi {
     /// Remove confirmation, by the server's identity: a session saved while
     /// the question stands puts its server first in the list.
     pub confirm: Option<String>,
+    /// When it was asked for: a press on its Remove within [`DOUBLE_CLICK`]
+    /// of that is no answer.
+    pub asked: Option<Instant>,
     pub qr: Option<Qr>,
     /// A switch in flight: the identity being adopted, for routing
     /// NeedsLogin into the form.
@@ -330,6 +334,7 @@ impl ServersUi {
             drop_scroll: 0,
             form: None,
             confirm: None,
+            asked: None,
             qr: None,
             switching: None,
             pending_code: None,
@@ -448,7 +453,7 @@ fn show(gui: &mut Gui, dialog: Dialog) {
     }
     match dialog {
         Dialog::Form(form) => gui.servers.form = Some(*form),
-        Dialog::Confirm(url) => gui.servers.confirm = Some(url),
+        Dialog::Confirm(url) => (gui.servers.confirm, gui.servers.asked) = (Some(url), Some(Instant::now())),
         Dialog::Qr(qr) => gui.servers.qr = Some(qr),
     }
 }
@@ -2017,6 +2022,10 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         Act::SrvQr(id) => at_server(gui, id, open_qr),
         Act::SrvRemove(id) => at_server(gui, id, ask_to_remove),
         Act::SrvConfirm(yes) => {
+            // The second half of the double click that asked is no yes.
+            if *yes && gui.servers.asked.is_some_and(|asked| asked.elapsed() < DOUBLE_CLICK) {
+                return true;
+            }
             if let Some(url) = gui.servers.confirm.take()
                 && *yes
             {
@@ -2116,7 +2125,9 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
 
     if gui.servers.confirm.is_some() {
         match key.code {
+            // The key is nobody's second click, however soon.
             KeyCode::Char('y') => {
+                gui.servers.asked = None;
                 gui.act(Act::SrvConfirm(true));
             }
             // Enter answers with the button that is lit, the safe one.
@@ -3396,6 +3407,13 @@ mod tests {
             .collect()
     }
 
+    /// Yes to the question before a removal, by its key: that counts at once,
+    /// where a press so soon would be the second half of a double click.
+    fn answer_yes(gui: &mut Gui) {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        handle_key(gui, KeyEvent::from(KeyCode::Char('y')));
+    }
+
     #[test]
     fn the_header_grows_a_dropdown_once_a_second_server_is_saved() {
         let _en = english();
@@ -4336,6 +4354,8 @@ mod tests {
             for presses in acts {
                 gui.note = None;
                 for act in presses.clone() {
+                    // As if the question had stood for a while.
+                    gui.servers.asked = None;
                     gui.act(act);
                 }
                 assert_eq!(gui.note, Some((words.clone(), true)), "{presses:?}");
@@ -4925,7 +4945,7 @@ mod tests {
         let all = draw(&mut gui).join("\n");
         // Wrapped across the modal's width, so ask for a stable fragment.
         assert!(all.contains("pairing code"), "removal says what a tunnel loses");
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         assert_eq!(gui.config.servers.len(), 1);
         let credentials = config::load_credentials().unwrap();
         assert_eq!(
@@ -4953,7 +4973,7 @@ mod tests {
         config::touch_server(&mut gui.config, office, None);
         config::save(&gui.config).unwrap();
         assert!(asks(&mut gui, barn));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         let left: Vec<&str> = gui.config.servers.iter().map(|s| s.url.as_str()).collect();
         assert_eq!(left, [office, attic]);
         // Gone by itself, it is asked about no longer.
@@ -5222,6 +5242,60 @@ mod tests {
         }
     }
 
+    /// At the size the window opens in, with some ten servers in the list, the
+    /// question's Remove comes up under the pointer that asked. The second half
+    /// of a double click took the server off the list, its sign-in and its
+    /// pairing code with it, before the question was read.
+    #[test]
+    fn a_double_click_on_a_servers_remove_asks_and_removes_nothing() {
+        use ratatui::crossterm::event::{Event as TermEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let _en = english();
+        let scratch = Scratch::new("gui-remove-twice");
+        let _ = &scratch;
+        let url = |n: usize| if n == 0 { ATTIC.to_string() } else { format!("http://office{n}.local:3000") };
+        let mut config = Config { servers: (0..10).map(|n| entry(&url(n), None)).collect(), ..Default::default() };
+        config::set_default_server(&mut config, Some(ATTIC));
+        config::save(&config).unwrap();
+        let mut gui = Gui::new(config, true, App::new(Some(ATTIC.into()), None, None));
+        (gui.app.connected, gui.queue_open) = (true, false);
+        (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+
+        // The cell that is both: on the question's Remove, and on the word of
+        // the row that is under it.
+        gui.act(Act::SrvRemove(ATTIC.into()));
+        draw(&mut gui);
+        let screen = Rect { x: 0, y: 0, width: 100, height: 30 };
+        let yes: Vec<Position> = screen.positions().filter(|at| gui.ui.hit(*at) == Some(Act::SrvConfirm(true))).collect();
+        gui.act(Act::SrvConfirm(false));
+        draw(&mut gui);
+        let both = yes.into_iter().find(|at| gui.ui.hit(*at) == Some(Act::SrvRemove(ATTIC.into())));
+        let at = both.expect("the two lie in one place at this size");
+        let press = |gui: &mut Gui| {
+            let mut ctx = super::super::tests::quiet_ctx(gui);
+            for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+                let event = MouseEvent { kind, column: at.x, row: at.y, modifiers: KeyModifiers::NONE };
+                super::super::input(gui, &mut ctx, TermEvent::Mouse(event));
+            }
+        };
+
+        press(&mut gui);
+        assert_eq!(gui.servers.confirm.as_deref(), Some(ATTIC), "the first press asks");
+        draw(&mut gui);
+        // The second is as soon after it, however long the draw took here.
+        gui.servers.asked = gui.servers.asked.map(|_| Instant::now());
+        press(&mut gui);
+        assert_eq!(gui.servers.confirm.as_deref(), Some(ATTIC), "it asks still");
+        assert_eq!(gui.config.servers.len(), 10);
+        // A press that comes later is meant for the question.
+        gui.servers.asked = Some(Instant::now() - DOUBLE_CLICK);
+        press(&mut gui);
+        assert!(gui.servers.confirm.is_none() && place_of(&gui, ATTIC).is_none());
+        // The key is nobody's second click, however soon.
+        gui.act(Act::SrvRemove(url(1)));
+        answer_yes(&mut gui);
+        assert_eq!(gui.config.servers.len(), 8);
+    }
+
     /// Removed while it was browsed, a server was in the list again with the
     /// next switch, or as the player closed.
     #[test]
@@ -5240,7 +5314,7 @@ mod tests {
         switch_to(&mut gui, 0);
         answered(&mut gui, attic);
         gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         assert!(gui.app.connected && gui.app.session.server_id == attic, "it plays on");
         switch_to(&mut gui, 0);
         answered(&mut gui, office);
@@ -5278,7 +5352,7 @@ mod tests {
         // Removed while it is being reached, it opens, and that is all.
         switch_to(&mut gui, 0);
         gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         assert_eq!(answered(&mut gui), (0, None));
         assert!(gui.app.connected);
         gui.servers.pending_dial = Some(barn.clone());
@@ -5424,7 +5498,7 @@ mod tests {
         assert!(text.contains("no longer shared by"), "{text}");
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
         assert_eq!(gui.servers.confirm.as_ref(), Some(&gui.config.servers[at].url));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         assert_eq!(gui.config.servers.len(), 2, "forgotten");
     }
 
@@ -5960,7 +6034,7 @@ mod tests {
             }),
             ("removed", |gui| {
                 gui.act(Act::SrvRemove(ATTIC.into()));
-                gui.act(Act::SrvConfirm(true));
+                answer_yes(gui);
             }),
         ];
         for (what, way) in ways {
@@ -6076,7 +6150,7 @@ mod tests {
             gui.config_ok = true;
             if removed {
                 gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
-                gui.act(Act::SrvConfirm(true));
+                answer_yes(&mut gui);
                 assert_eq!(gui.config.servers.len(), 1);
             } else {
                 deliver(&mut gui, asks());
@@ -6187,7 +6261,7 @@ mod tests {
         gui.app.connected = false;
         gui.servers.switching = Some(ATTIC.into());
         gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         assert!(gui.config.servers.len() == 1 && gui.servers.switching.is_none());
         deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
         assert!(gui.servers.form.is_none());
@@ -6216,7 +6290,7 @@ mod tests {
             track: crate::api::types::Track { filepath: "a.mp3".into(), metadata: Default::default() },
         }];
         gui.act(Act::SrvRemove(ATTIC.into()));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         let note = gui.note.clone().expect("it is said");
         assert_eq!(note, ("its sign-in is still saved".to_string(), true));
         assert_eq!(std::fs::read_to_string(config::credentials_path().unwrap()).unwrap(), broken);
