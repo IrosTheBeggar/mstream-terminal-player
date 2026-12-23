@@ -611,6 +611,13 @@ impl Client {
                  cannot dial — pass --server <url>, or use the player"
                     .to_string(),
             )),
+            // Its identity is no address either: it is reached through its
+            // parent, with the parent's sign-in.
+            Some(entry) if entry.peer.is_some() => Err(ApiError::Config(
+                "the last server was a connected one, reached through the server that shares it, \
+                 which these commands cannot do — pass --server <url>, or use the player"
+                    .to_string(),
+            )),
             Some(entry) => Ok(entry.url.clone()),
             None => Err(ApiError::Config(
                 "no server given and none remembered — run \
@@ -3328,6 +3335,25 @@ pub(crate) mod tests {
             panic!("a config this broken cannot name a server");
         };
         assert!(err.to_string().contains("is not valid"), "got: {err}");
+    }
+
+    /// Its identity was asked as an address once a connected server had been
+    /// browsed last, and every command without `--server` failed on it.
+    #[test]
+    fn a_command_says_why_it_cannot_ask_a_connected_server() {
+        let _scratch = crate::config::testing::Scratch::new("resolve-peer");
+        let attic = "http://attic:3000";
+        let peer = crate::config::PeerEntry { parent: attic.into(), id: 3, name: "Nas".into(), missing: false, hidden: false };
+        let nas = crate::config::ServerEntry { url: crate::config::peer_identity(attic, 3), peer: Some(peer), ..Default::default() };
+        let mut config = crate::config::Config { servers: vec![nas], ..Default::default() };
+        crate::config::save(&config).unwrap();
+        let Err(err) = Client::resolve(None, None) else { panic!("no address to ask") };
+        assert!(err.to_string().contains("--server") && !err.to_string().contains("mstream+peer"), "{err}");
+        // Its parent is asked where the user hides it: that is a server.
+        config.servers.push(crate::config::ServerEntry { url: attic.into(), ..Default::default() });
+        config.servers[0].peer.as_mut().unwrap().hidden = true;
+        crate::config::save(&config).unwrap();
+        assert_eq!(Client::resolve(None, None).map(|client| client.server()).ok().as_deref(), Some(attic));
     }
 
     #[test]

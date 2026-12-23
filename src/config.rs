@@ -1575,15 +1575,20 @@ pub fn same_server(a: &str, b: &str) -> bool {
 }
 
 /// The server to reconnect to, if any: the chosen default when one is set
-/// and still saved, otherwise the most recently used.
+/// and still saved, otherwise the most recently used. Never a connected server
+/// that is hidden or no longer shared ([`selectable`]) while another is saved:
+/// the picker does not offer it either.
 ///
 /// A `default_server` naming no saved entry falls through to the MRU order
-/// rather than failing — the pointer may outlive the entry it named.
+/// rather than failing — the pointer may outlive the entry it named. One that
+/// may not be opened just now does too, and stays the default for when it may.
 pub fn preferred_server(config: &Config) -> Option<&ServerEntry> {
     config
         .default_server
         .as_deref()
         .and_then(|wanted| config.servers.iter().find(|s| same_server(&s.url, wanted)))
+        .filter(|entry| selectable(entry))
+        .or_else(|| config.servers.iter().find(|entry| selectable(entry)))
         .or_else(|| config.servers.first())
 }
 
@@ -2548,6 +2553,37 @@ mod tests {
         // A default pointing at nothing saved falls back rather than failing.
         set_default_server(&mut config, Some("http://gone:3000"));
         assert_eq!(preferred_server(&config).unwrap().url, "http://two:3000");
+    }
+
+    /// The player opened on a connected server that its parent shares no more,
+    /// or that the user had hidden, where that was the default or the last one
+    /// browsed: every press was an error, and the picker did not list it. It
+    /// stays the default, and is opened again once it may be.
+    #[test]
+    fn the_player_opens_on_no_server_that_may_not_be_picked() {
+        let attic = "http://attic:3000";
+        let nas = peer_identity(attic, 3);
+        let mut config = Config::default();
+        touch_server(&mut config, "http://office:3000", None);
+        touch_server(&mut config, attic, None);
+        config.servers.insert(0, peer_of(attic, 3, "Nas"));
+        let opens = |config: &Config| preferred_server(config).unwrap().url.clone();
+        assert_eq!(opens(&config), nas, "the last one browsed");
+        for default in [None, Some(&*nas)] {
+            set_default_server(&mut config, default);
+            let away: [fn(&mut PeerEntry, bool); 2] = [|peer, yes| peer.missing = yes, |peer, yes| peer.hidden = yes];
+            for flag in away {
+                flag(config.servers[0].peer.as_mut().unwrap(), true);
+                assert_eq!(opens(&config), attic);
+                assert_eq!(config.default_server.as_deref(), default, "nothing is unset");
+                flag(config.servers[0].peer.as_mut().unwrap(), false);
+                assert_eq!(opens(&config), nas);
+            }
+        }
+        // Nothing else is saved: it says itself why it does not answer.
+        config.servers.truncate(1);
+        config.servers[0].peer.as_mut().unwrap().missing = true;
+        assert_eq!(opens(&config), nas);
     }
 
     #[test]
