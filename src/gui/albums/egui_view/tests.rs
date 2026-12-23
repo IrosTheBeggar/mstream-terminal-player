@@ -1068,18 +1068,15 @@ fn a_peers_songs_lead_with_their_copies_marks_and_say_them_in_words() {
 /// That how a page's own copy stands moves nothing on its line one, in the
 /// language up: with each state in the word's place the rest of the line, as
 /// `draw` lays it out for a spot, is what it was with the word, each piece
-/// where it was, and the state starts where the word did; the room a column
-/// narrower at a time, from one that holds the whole line to one that holds
-/// little of it. A state wider than the word, as one with its check may be in
-/// Japanese or Chinese, has its own width and is left out. What stood on the
-/// way: the spot or not, and how many pieces beside it.
+/// where it was, and the state starts where the word did, though it be the
+/// wider; the room a column narrower at a time, from one that holds the whole
+/// line to one that holds little of it. What stood on the way: the spot or
+/// not, and how many pieces beside it.
 fn holds_still<F: Face>(rig: &mut Rig, what: &str, draw: &dyn Fn(HeadSpot) -> F) -> BTreeSet<(bool, usize)> {
     let word = keeps(None);
-    let word_w = rig.word_width(&word.words);
     let tick = |spot: &SpotWords| if spot.ticked { 16.0 } else { 0.0 };
     let marks = copies::MARKS.into_iter().map(|(mark, _)| mark).filter(|mark| *mark != JobMark::Cancelled);
-    let states: Vec<SpotWords> = marks.map(|mark| keeps(Some(mark))).filter(|spot| rig.word_width(&spot.words) + tick(spot) <= word_w).collect();
-    assert!(states.len() >= 4, "{what}: mostly the narrower: {states:?}");
+    let states: Vec<SpotWords> = marks.map(|mark| keeps(Some(mark))).collect();
     let mut stood = BTreeSet::new();
     for width in (30..=90).rev() {
         rig.part.width = width;

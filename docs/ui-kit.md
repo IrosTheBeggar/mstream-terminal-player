@@ -295,8 +295,8 @@ drawer of Add from YouTube's door under a name of each page's own
 another's. Its words are in their token at rest, and in TEXT and the
 semibold under the pointer, with the hand and no tooltip. It has the room
 of the wider of the two faces, so nothing on the line moves as it lights,
-and a state is given the word's room at the least, so nothing else moves as
-it takes the word's place and changes with no press. What leads its words,
+and on a peer the room of the widest it may say, so nothing else moves as a
+state takes the word's place and changes with no press. What leads its words,
 its place, and what gives way for it, in points, are
 docs/ux-contracts/library-shell.md clauses 13, 38 and 40's.
 

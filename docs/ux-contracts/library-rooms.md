@@ -620,8 +620,8 @@ stand, in the same order, and so say the same word or state on a page and
 the same marks on its songs and cards; read-only on exactly Artists, Genres
 and Recent, besides Files; each state on a card in the year's place, in its
 own ink, a press on it opening the album; line one standing where it stood
-with the word in every state that is no wider, in ten languages; the same
-dead word under every dialog and popup; and none of it on your own server.
+with the word in every state, in ten languages; the same dead word under
+every dialog and popup; and none of it on your own server.
 In both faces, a kind of genre chosen on a connected server that is not in
 the settings, nor up on your own server or on another, and is up again there.
 

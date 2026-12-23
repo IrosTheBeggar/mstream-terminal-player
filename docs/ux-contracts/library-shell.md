@@ -404,13 +404,12 @@ to every room and the list about to play stay where they are.
       are dim; `failed`, `stopped` and `refused` are in the gold behind
       "! ". In all else it is the door's spot: its room, the text colour,
       the semibold and the hand under the pointer, no tooltip, and at rest
-      with no press under a modal, a popup or the quit's gate. A state
-      stands in the word's room: the line is planned with the wider of the
-      two, so nothing else on it moves as a copy starts, runs and is kept,
-      with no press between. Only `kept` and `yours` behind their check, in
-      Japanese and in Chinese, can be the wider, by a few points. A hidden
-      word (discovery-page.md clause 153) leaves its room blank, so nothing on
-      the line moves as a row is picked up.
+      with no press under a modal, a popup or the quit's gate. The line is
+      planned with the widest of all that may stand there, the word and each
+      state, so nothing else on it moves as a copy starts, runs and is kept,
+      with no press between. A hidden word (discovery-page.md clause 153)
+      leaves its room blank, so nothing on the line moves as a row is picked
+      up.
     - **Short of room there** read-only goes first, where less than 8
       points would stand between the spot and the count; then the count,
       the crumb and the spot, as with the door. On a line with no spot

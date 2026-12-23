@@ -1475,15 +1475,17 @@ pub(crate) struct HeadSpot {
     /// Its control's name, a page's own: a press aimed at one page's spot is
     /// never another's, nor the door's.
     pub id: Id,
-    /// The word a copy's state stands in the place of; none for the door.
-    pub word: Option<String>,
+    /// All that may stand in its place, which its line keeps room for: on a
+    /// peer the word and a copy's states (`keep_doors::spot_says`); none for
+    /// the door.
+    pub says: Vec<SpotWords>,
 }
 
 impl HeadSpot {
     /// Add from YouTube's door (`ytdl_here::door_spot`), drawn wherever it
     /// stands.
     pub(crate) fn door(words: SpotWords) -> HeadSpot {
-        HeadSpot { words, shown: true, id: Id::new("library-files-door"), word: None }
+        HeadSpot { words, shown: true, id: Id::new("library-files-door"), says: Vec::new() }
     }
 
     /// Keep a copy's word, or the state of the page's own copy, and whether it
@@ -1491,17 +1493,16 @@ impl HeadSpot {
     /// The page is in its name: Backspace alone brings the folder above to
     /// where a folder's word was pressed.
     pub(crate) fn keep(page: Option<u64>, (words, shown): (SpotWords, bool)) -> HeadSpot {
-        HeadSpot { words, shown, id: Id::new("library-keep").with(page), word: Some(keep_doors::keep_word()) }
+        HeadSpot { words, shown, id: Id::new("library-keep").with(page), says: keep_doors::spot_says() }
     }
 
-    /// The room its line is planned with, drawn or not: what it says, and on a
-    /// peer the word at the least. A state is mostly the narrower; planned by
-    /// its own width what had given way to the word would come back as a copy
-    /// starts, and go again as it is let go, with no press. The state stands
-    /// at the left of that room, its box its own.
+    /// The room its line is planned with, drawn or not: what it says, or on a
+    /// peer the widest of all it may say. Planned by the width of a state what
+    /// had given way to the word would come back as a copy starts, and go
+    /// again as it is let go, with no press. What it says stands at the left
+    /// of that room, its box its own.
     pub(crate) fn room(&self, ui: &Ui) -> f32 {
-        let own = spot_width(ui, &self.words);
-        self.word.as_deref().map_or(own, |word| own.max(name_width(ui, word)))
+        self.says.iter().map(|words| spot_width(ui, words)).fold(spot_width(ui, &self.words), f32::max)
     }
 }
 

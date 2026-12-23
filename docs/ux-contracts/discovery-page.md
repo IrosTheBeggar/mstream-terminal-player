@@ -2282,10 +2282,9 @@ screen names a choice, a place, a state or an action needed right there**
      word goes (library-shell.md clauses 13, 30, 38 and 40); Files' path is
      cut by letters there, and on a line of Files' with no spot the count
      stays and the path gives way to it. And there the line is planned with
-     the wider of the word and the state, so nothing else on it moves as a
-     copy starts, runs and is kept, but for a few points in Japanese and
-     Chinese as it is; in cells it is planned with the one
-     that stands, and what had given way for the word can come back under a
+     the widest of the word and the states, so nothing else on it moves as a
+     copy starts, runs and is kept; in cells it is planned with the one that
+     stands, and what had given way for the word can come back under a
      shorter state.
 156. **The album page names its credit** (the user's 2026-10-27 call)
      **and its year** (the owner's, 2026-12-15): "{album} — {credit} ·

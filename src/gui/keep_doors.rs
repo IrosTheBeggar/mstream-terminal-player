@@ -420,9 +420,23 @@ pub(crate) fn mark_words(mark: JobMark) -> SpotWords {
 #[cfg(feature = "window")]
 pub(crate) fn spot_words(spot: &PageSpot) -> Option<(SpotWords, bool)> {
     let Spot { mark, live } = spot.planned?;
-    let word = || SpotWords { words: keep_word(), tone: SpotTone::Accent, ticked: false, act: None };
-    let words = mark.map_or_else(word, mark_words);
+    let words = mark.map_or_else(word_spot, mark_words);
     Some((SpotWords { act: live.then_some(Act::KeepWord), ..words }, spot.shown))
+}
+
+/// The word as a spot says it.
+#[cfg(feature = "window")]
+fn word_spot() -> SpotWords {
+    SpotWords { words: keep_word(), tone: SpotTone::Accent, ticked: false, act: None }
+}
+
+/// All that a page's spot may say on a peer: the word, and every state its
+/// copy may stand in there. One that was cancelled leaves the word.
+#[cfg(feature = "window")]
+pub(crate) fn spot_says() -> Vec<SpotWords> {
+    use JobMark::{Copying, Failed, Kept, Refused, Stopped, Stopping, Waiting, Yours};
+    let states = [Waiting, Copying, Stopping, Kept, Yours, Failed, Stopped, Refused];
+    std::iter::once(word_spot()).chain(states.map(mark_words)).collect()
 }
 
 // ── The header line's give-way (spec §4.1.4) ────────────────────────────────

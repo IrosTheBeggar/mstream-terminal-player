@@ -207,8 +207,8 @@ fn head(pen: &mut Pen, head: &Head) {
 /// How line one stands with a crumb `whole` points wide from `x0`, a
 /// peer's read-only `tail` wide, a count `count` wide, and the page's spot,
 /// drawn or not. The spot's room is the most its words take, so a hover
-/// never puts the count out, and on a peer as much as the word takes, so
-/// neither a copy that starts nor one that is kept moves the line
+/// never puts the count out, and on a peer the most that any it may say
+/// take, so neither a copy that starts nor one that is kept moves the line
 /// ([`HeadSpot::room`]).
 fn lay_one(pen: &Pen, spot: Option<&HeadSpot>, x0: f32, whole: f32, tail: Option<f32>, count: Option<f32>) -> One {
     let right = pen.at.right - IN;

@@ -829,20 +829,16 @@ fn at_the_opening_size_a_drill_moves_neither_the_word_nor_read_only() {
 /// How the folder's copy stands takes the word's place and moves nothing: as a
 /// copy waits, comes over and is kept, and as it stops or fails, the crumb,
 /// read-only and the count are what they were with the word, each where it
-/// was, and the state starts where the word did, in every language, the room a
-/// column narrower at a time down to one that cuts the crumb. A state that is
-/// wider than the word, as one with its check may be in Japanese or Chinese,
-/// has its own width and is left out. Guards read-only and the count coming back as a copy
-/// starts, and going again as its state is let go, with no press.
+/// was, and the state starts where the word did, in every language, though it
+/// be the wider, the room a column narrower at a time down to one that cuts
+/// the crumb. Guards read-only and the count coming back as a copy starts, and
+/// going again as its state is let go, with no press.
 #[test]
 fn a_copy_that_starts_and_is_kept_leaves_a_peers_line_one_where_the_word_had_it() {
     let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
     let mut rig = Rig::sized(160, 30, true);
     let (word, _) = keeps(None, true, true);
-    let word_w = rig.word_width(&word.words);
-    let fits = |rig: &Rig, spot: &SpotWords| rig.word_width(&spot.words) + if spot.ticked { 16.0 } else { 0.0 } <= word_w;
-    let states: Vec<SpotWords> = KEEPS[1..].iter().map(|mark| keeps(*mark, true, true).0).filter(|spot| fits(&rig, spot)).collect();
-    assert!(states.len() >= if locale == "en" { 8 } else { 4 }, "{locale}: mostly the narrower: {states:?}");
+    let states = KEEPS[1..].iter().map(|mark| keeps(*mark, true, true).0).collect::<Vec<_>>();
     let mut stood = std::collections::BTreeSet::new();
     for width in (30..=90).rev() {
         rig.part.width = width;
@@ -871,20 +867,19 @@ fn a_copy_that_starts_and_is_kept_leaves_a_peers_line_one_where_the_word_had_it(
 /// In every language, in the system's face and in Noto Sans, at every scale
 /// and in windows dragged to an odd size, a peer's line one gives way in
 /// points, piece by piece, as its widths say: all of it while it fits, the
-/// spot 24 after the crumb and 8 before the count, how a copy stands with the
-/// word's room at the least; then without read-only;
-/// then without the count, the spot 8 in from the room's right at the latest;
-/// then with the crumb cut from its left, to 96 points; then the plain line,
-/// without the spot: all of it, the count 16 after; without read-only; and at
-/// last its crumb cut. With no count, or no spot, the pieces it has go in the
-/// same order, read-only where a count of two figures would put it out. Once
-/// read-only is gone the line stands, piece for piece, as your own server's
-/// would with a spot of that room. No piece lies over another, and every line's
-/// letters keep inside it. The room is the narrowest that holds each
-/// step, and a column less. No window is so narrow that the spot goes: the
-/// part of the frame alone is taken to that. Guards a piece out of turn, a
-/// spot that lost its word's room to a hair, and the cells' whole folders cut
-/// where the window cuts letters.
+/// spot 24 after the crumb and 8 before the count, in the room of the widest
+/// it may say; then without read-only; then without the count, the spot 8 in
+/// from the room's right at the latest; then with the crumb cut from its left,
+/// to 96 points; then the plain line, without the spot: all of it, the count 16
+/// after; without read-only; and at last its crumb cut. With no count, or no
+/// spot, the pieces it has go in the same order, read-only where a count of two
+/// figures would put it out. Once read-only is gone the line stands, piece for
+/// piece, as your own server's would with a spot of that room. No piece lies
+/// over another, and every line's letters keep inside it. The room is the
+/// narrowest that holds each step, and a column less. No window is so narrow
+/// that the spot goes: the part of the frame alone is taken to that. Guards a
+/// piece out of turn, a spot that lost its room to a hair, and the cells' whole
+/// folders cut where the window cuts letters.
 #[test]
 fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_spot() {
     let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
@@ -914,7 +909,9 @@ fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_s
             // the other windows.
             let (paths, spots) = if k == 0 { (vec!["", "peerlib", "peerlib/Boukmanflow", deep], &every[..]) } else { (vec![deep], &every[1..2]) };
             let (tail_w, count_w) = (rig.width(&tail, body(13.0)), rig.count_width(&items));
-            let word_w = rig.width(&t!("gui.discover.keep.keep_word"), strong(13.0));
+            // The widest it may say, its check with it.
+            let wide = |spot: &SpotWords| rig.width(&spot.words, strong(13.0)) + if spot.ticked { 16.0 } else { 0.0 };
+            let widest = KEEPS.iter().map(|mark| wide(&keeps(*mark, true, true).0)).fold(0.0, f32::max);
             // The count to come, which read-only leaves room for already.
             let to_come = rig.count_width(&crate::gui::discover::plural("gui.files.items", 10));
             for (path, spot) in paths.iter().flat_map(|path| spots.iter().map(move |spot| (*path, spot))) {
@@ -924,7 +921,7 @@ fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_s
                 let crumb = if back { rig.crumb_width(path) } else { rig.width(&files, body(13.0)) };
                 let indent = spot.as_ref().map_or(0.0, |(spot, _)| if spot.ticked { 16.0 } else { 0.0 });
                 let own_w = spot.as_ref().map(|(spot, _)| indent + rig.width(&spot.words, strong(13.0)));
-                let spot_w = own_w.map(|own| own.max(word_w));
+                let spot_w = own_w.map(|_| widest);
                 for count in [Some(count_w), None] {
                     let lines = Lines { back, count: count.map(|_| items.clone()), ..Lines::peers(path, spot.clone()) };
                     // The steps, each with the least room from the crumb's
