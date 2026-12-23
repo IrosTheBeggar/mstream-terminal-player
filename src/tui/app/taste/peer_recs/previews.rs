@@ -415,7 +415,7 @@ impl PreviewState {
         self.session.is_some()
     }
 
-    /// The room's waits are put out (`clear_peer_recs_waits`): the resolve in
+    /// The preview's wait is put out (`end_peer_recs_wait`): the resolve in
     /// flight no longer holds the next one back. Its answer
     /// still lands when its ticket is the session's.
     pub(crate) fn clear_waits(&mut self) {

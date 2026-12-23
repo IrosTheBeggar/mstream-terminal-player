@@ -563,27 +563,32 @@ impl App {
         }
     }
 
-    /// Every wait is put out (`clear_session_waits`), for a 401 or a server
-    /// that did not come, never for another ask's failure, a playlist
-    /// rename's say: only the asking flags go — the taste
-    /// ask's, the poll in flight (its cadence resumes), the sheet's job
-    /// read and start, and the previews' resolve flight — so the next ask
-    /// can go. No fence moves, no clip ends and no answer is dropped: a
+    /// `asked`'s wait is put out (`end_wait`), for a 401 to the token it was
+    /// asked with or a server that did not come, never for another ask's
+    /// failure, a playlist rename's say: only its asking flag goes — the
+    /// taste ask's, the poll's in flight (its cadence resumes), the sheet's
+    /// job read's or start's, or the previews' resolve flight — so the next
+    /// ask can go. No fence moves, no clip ends and no answer is dropped: a
     /// late answer whose seq, poll number or ticket is still the current
     /// one lands.
-    pub(crate) fn clear_peer_recs_waits(&mut self) {
+    pub(crate) fn end_peer_recs_wait(&mut self, asked: Asked) {
         let r = &mut self.peer_recs;
-        r.loading = false;
-        r.taste.main_pending = false;
-        r.poll.asking = None;
-        if r.open && !r.poll.stopped && r.poll.next.is_none() {
-            r.poll.next = Some(Due::In(PEER_POLL));
+        match (asked, r.sheet.as_mut()) {
+            (Asked::Recs, _) => {
+                r.loading = false;
+                r.taste.main_pending = false;
+            }
+            (Asked::RecsPoll, _) => {
+                r.poll.asking = None;
+                if r.open && !r.poll.stopped && r.poll.next.is_none() {
+                    r.poll.next = Some(Due::In(PEER_POLL));
+                }
+            }
+            (Asked::RecsJob, Some(sheet)) => sheet.read_out = false,
+            (Asked::RecsStart, Some(sheet)) => sheet.start_out = false,
+            (Asked::RecsPreview, _) => r.preview.clear_waits(),
+            _ => {}
         }
-        if let Some(sheet) = r.sheet.as_mut() {
-            sheet.read_out = false;
-            sheet.start_out = false;
-        }
-        r.preview.clear_waits();
     }
 
     // ── Asking (R1–R3, R8) ──────────────────────────────────────────────────
@@ -2397,6 +2402,73 @@ mod tests {
         land(&mut app, PeerRecsEvent::Started { seq: start, answer: Ok(Box::new(started)) });
         let mark = app.peer_recs_get_it_rows()[0].mark.clone();
         assert!(matches!(mark, Some(JobOutcome::Running { .. })), "{mark:?}");
+    }
+
+    /// A 401 of another server's let go of every wait of the room's as well:
+    /// two polls were out at once, and Get it pressed again started a second
+    /// job. One to the token that they were asked with ends them.
+    #[test]
+    fn a_sign_in_refused_elsewhere_ends_no_wait_of_the_rooms() {
+        let refused = |token: &str| Event::Unauthorized { token: Some(token.into()) };
+        let t0 = Instant::now();
+        let at = |seconds: u64| t0 + Duration::from_secs(seconds);
+        let mut app = ready();
+        let tab = app.peer_recs_select(Some(KITCHEN.to_string()));
+        app.note_pending(&tab);
+        app.tick_at(t0);
+        let poll = app.tick_at(at(15));
+        assert_eq!(polls(&poll), [2]);
+        app.note_pending(&poll);
+        app.peer_recs_sheet_open(0);
+        let start = app.peer_recs_get_it(0);
+        assert_eq!(cmds(&start).len(), 1);
+        app.note_pending(&start);
+
+        app.apply_event(refused("another server's"));
+        assert!(app.peer_recs_asking(), "the tab's answer is on its way");
+        assert!(app.peer_recs_get_it(0).is_empty(), "one start at a time");
+        app.tick_at(at(16));
+        assert!(polls(&app.tick_at(at(40))).is_empty(), "one poll at a time");
+        app.session.token = Some("newer".into());
+        app.apply_event(refused("tok"));
+        assert!(!app.peer_recs_asking());
+        app.tick_at(at(41));
+        assert_eq!(polls(&app.tick_at(at(60))), [3]);
+        let start = cmds(&app.peer_recs_get_it(0));
+        let [PeerRecsCmd::Start { seq, .. }] = start[..] else { panic!("{start:?}") };
+
+        // The job's reads, once it runs.
+        let started = JobStarted { job: job(9, "running"), created: true };
+        land(&mut app, PeerRecsEvent::Started { seq, answer: Ok(Box::new(started)) });
+        app.tick_at(at(61));
+        let read = app.tick_at(at(63));
+        assert_eq!(job_reads(&read).len(), 1);
+        app.note_pending(&read);
+        app.apply_event(refused("another server's"));
+        app.tick_at(at(64));
+        assert!(job_reads(&app.tick_at(at(66))).is_empty(), "one read at a time");
+        app.session.token = Some("newest".into());
+        app.apply_event(refused("newer"));
+        app.tick_at(at(67));
+        assert_eq!(job_reads(&app.tick_at(at(69))).len(), 1);
+
+        // The clip of a lead, and the next one's, which waits behind it.
+        let clips = |effects: &[Effect]| {
+            cmds(effects).iter().filter(|cmd| matches!(cmd, PeerRecsCmd::Preview { .. })).count()
+        };
+        let mut app = ready();
+        app.audio_available = true;
+        let press = app.peer_recs_press(1, t0);
+        assert_eq!(clips(&press), 1);
+        app.note_pending(&press);
+        app.peer_recs_press(2, t0);
+        app.apply_event(refused("another server's"));
+        app.tick_at(at(1));
+        assert_eq!(clips(&app.tick_at(at(2))), 0, "one clip at a time");
+        app.session.token = Some("newer".into());
+        app.apply_event(refused("tok"));
+        app.tick_at(at(3));
+        assert_eq!(clips(&app.tick_at(at(4))), 1);
     }
 
     // ── The sheet ───────────────────────────────────────────────────────

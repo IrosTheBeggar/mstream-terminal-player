@@ -3298,6 +3298,61 @@ fn why_there_is_no_path_is_waited_for_whatever_else_goes_wrong() {
     assert!(!app.sonic.probe, "its own failure ends it");
 }
 
+/// A 401 says which token it refuses, and not what was asked with it. One
+/// from another server, which Auto DJ plays from or a queued song is on,
+/// ended the path on its way, the asking why there is none, and both of
+/// Discover's halves. Each of them goes by the token it went out with.
+#[test]
+fn a_sign_in_refused_ends_what_was_asked_with_it_and_nothing_else() {
+    let plot = |app: &mut App| {
+        let asked = app.build_sonic_path();
+        app.note_pending(&asked);
+    };
+    let mut app = taste_app();
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
+    plot(&mut app);
+    let asked = app.taste_open();
+    app.note_pending(&asked);
+    app.apply_event(refused_to("another server's"));
+    assert!(app.sonic.pending, "the path is on its way");
+    assert!(app.taste.library.pending && app.taste.peers.pending, "and both halves are");
+
+    // Signed in anew since, and the path asked for once more.
+    app.session.token = Some("newer".into());
+    plot(&mut app);
+    app.apply_event(refused_to("tok"));
+    assert!(app.sonic.pending, "asked with the token there is");
+    assert!(!app.taste.asking(), "asked with the one refused");
+    assert!(app.taste.library.failed.is_some() && app.taste.peers.failed.is_some(), "Try again is offered");
+    app.session.token = Some("newest".into());
+    app.apply_event(refused_to("newer"));
+    assert!(!app.sonic.pending);
+
+    // Why there is no path.
+    let mut app = plotting();
+    app.apply_event(Event::Journey {
+        start: "a".into(),
+        end: "b".into(),
+        stops: Vec::new(),
+        note: None,
+        length: app.sonic.length,
+        issue: crate::tui::worker::JourneyIssue::Disabled,
+    });
+    app.apply_event(refused_to("another server's"));
+    assert!(app.sonic.probe, "the reason is on its way");
+    app.session.token = Some("newer".into());
+    app.apply_event(refused_to("tok"));
+    assert!(!app.sonic.probe);
+
+    // The session is over, and the worker still asks with its token.
+    let mut app = plotting();
+    app.apply_event(refused(&app));
+    plot(&mut app);
+    app.apply_event(refused_to("tok"));
+    assert!(!app.sonic.pending, "nothing else would end it");
+}
+
 /// Any error ended the wait for the server picked, a cover's that would not
 /// load too, and the peer left before it had answered was seated by its late
 /// answer. Office is what was picked: it is waited for until it answers

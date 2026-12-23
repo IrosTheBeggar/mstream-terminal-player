@@ -22,6 +22,7 @@ use super::worker::{
     DjServerInfo, Event,
     LibraryData,
     LibraryNode,
+    TastePart,
 };
 
 /// Rows a page key moves.
@@ -1102,8 +1103,61 @@ const ASKING_ROOMS: [Tab; 3] = [Tab::Files, Tab::Library, Tab::Search];
 /// and refuses it for the read would have its parent mint for ever.
 const RENEWALS_IN_A_ROW: u8 = 2;
 
-/// What is known of the rooms' asks when a 401 comes, which names the token
-/// refused and no ask. By [`ASKING_ROOMS`]' order.
+/// What waits for an answer of its own, beside the rooms that ask for their
+/// lists: the path and why there is none, Discover's halves, and what Peer
+/// recs asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Asked {
+    Path,
+    /// Why there is no path, or nothing to discover: one question.
+    Reason,
+    Taste,
+    TastePeers,
+    Recs,
+    RecsPoll,
+    /// A sheet's job, read again.
+    RecsJob,
+    /// A sheet's Get it.
+    RecsStart,
+    RecsPreview,
+}
+
+impl Asked {
+    const ALL: [Asked; 9] = [
+        Asked::Path,
+        Asked::Reason,
+        Asked::Taste,
+        Asked::TastePeers,
+        Asked::Recs,
+        Asked::RecsPoll,
+        Asked::RecsJob,
+        Asked::RecsStart,
+        Asked::RecsPreview,
+    ];
+
+    /// Which of them waits for what `cmd` asks.
+    fn of(cmd: &ApiCmd) -> Option<Asked> {
+        use crate::api::peer_recs_door::PeerRecsCmd;
+        Some(match cmd {
+            ApiCmd::Journey { .. } => Asked::Path,
+            ApiCmd::DiscoveryProbe => Asked::Reason,
+            ApiCmd::Taste { part: TastePart::Main, .. } => Asked::Taste,
+            ApiCmd::Taste { part: TastePart::Peers, .. } => Asked::TastePeers,
+            ApiCmd::PeerRecs { cmd, .. } => match cmd {
+                PeerRecsCmd::Taste { .. } => Asked::Recs,
+                PeerRecsCmd::Peers { .. } => Asked::RecsPoll,
+                PeerRecsCmd::Job { .. } => Asked::RecsJob,
+                PeerRecsCmd::Start { .. } => Asked::RecsStart,
+                PeerRecsCmd::Preview { .. } => Asked::RecsPreview,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+}
+
+/// What is known of the asks when a 401 comes, which names the token refused
+/// and no ask. The rooms' by [`ASKING_ROOMS`]' order.
 #[derive(Debug, Clone, Default)]
 struct RoomAsks {
     /// The token the session had as each room last asked: with another since,
@@ -1114,6 +1168,9 @@ struct RoomAsks {
     lapsed: [bool; 3],
     /// Renewals the rooms were asked again after, with no answer since.
     renewals: u8,
+    /// The token the session had as each of the others last asked. They are
+    /// not asked again: a 401 ends what went out with the token it refuses.
+    others: HashMap<Asked, Option<String>>,
 }
 
 /// Whether a ticket is past the point of asking for the next one: expired,
@@ -2770,6 +2827,14 @@ impl App {
                 Effect::Api(ApiCmd::Browse { .. }) => Tab::Files,
                 Effect::Api(ApiCmd::Library { dest, .. }) => *dest,
                 Effect::Api(ApiCmd::Search { .. }) => Tab::Search,
+                // The others say themselves that they wait: noted of them is
+                // the token alone.
+                Effect::Api(cmd) => {
+                    if let Some(asked) = Asked::of(cmd) {
+                        self.room_asks.others.insert(asked, self.session.token.clone());
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             self.pane_for_mut(tab).loading = true;
@@ -2877,16 +2942,22 @@ impl App {
         self.clear_keep_waits();
     }
 
-    /// The same for a 401 that does not end the session: the rooms wait on.
-    /// So does Keep a copy, which asks the parent with the token saved for
-    /// it, unless that is the one refused.
-    fn clear_pending_but_rooms(&mut self, refused: &Option<String>) {
+    /// The same for a 401 that does not end the session, and only for what was
+    /// asked with the token it refuses: one the session has left, or a guest's.
+    /// Another server's says nothing of what waits here. The rooms wait on
+    /// either way. So does Keep a copy, which asks the parent with the token
+    /// saved for it, unless that is the one refused.
+    fn clear_refused(&mut self, refused: &Option<String>) {
         self.keep_refused(refused);
-        let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
-        self.clear_session_waits();
-        for (tab, waits) in ASKING_ROOMS.into_iter().zip(waits) {
-            self.pane_for_mut(tab).loading = waits;
+        for asked in Asked::ALL {
+            // With no session up the worker still asks by the last one, whose
+            // token is forgotten here.
+            if !self.connected || self.room_asks.others.get(&asked) == Some(refused) {
+                self.end_wait(asked);
+            }
         }
+        // The Auto-DJ sample's too: a 401 to it is not its own answer.
+        self.dj_panel.sample_pending = false;
     }
 
     /// Every wait on the browsed server put out.
@@ -2897,25 +2968,9 @@ impl App {
         // Not a search's: its failure comes under its own words, so the one
         // still out is still waited for.
         self.search.loading = self.search_phase() == SearchPhase::Out;
-        // The Sonic Path tab keeps its own wait, since what it is waiting for
-        // is a path rather than a listing — and a wait nothing will answer
-        // leaves the tab saying "plotting…" for the rest of the session.
-        if self.sonic.pending {
-            self.sonic.pending = false;
-            self.sonic.fetched = true;
-            self.refresh_sonic_rows();
+        for asked in Asked::ALL {
+            self.end_wait(asked);
         }
-        // And its probe of why the path is off, or "asking the server why…"
-        // stands for as long.
-        if self.sonic.probe {
-            self.sonic.probe = false;
-            self.refresh_sonic_rows();
-        }
-        // The Discover room's probe and its parts, for the same reason —
-        // and its plug-ins' asks.
-        self.clear_taste_waits();
-        // The Peer recs room's asking flags only.
-        self.clear_peer_recs_waits();
         // Not the full-screen Discover panel's: its look fails under its
         // own name (`Event::DiscoverFailed`), and another ask's failure
         // says nothing of an answer still to come.
@@ -2923,6 +2978,28 @@ impl App {
         // The Auto-DJ sample's, though: a 401 to it is not its own answer,
         // and its row stays off for as long as this is up.
         self.dj_panel.sample_pending = false;
+    }
+
+    /// `asked` is waited for no longer, where it was. A wait that nothing
+    /// will answer leaves its room saying "plotting…" or "asking…" for the
+    /// rest of the session.
+    fn end_wait(&mut self, asked: Asked) {
+        match asked {
+            // The Sonic Path tab keeps its own, since what it waits for is a
+            // path rather than a listing.
+            Asked::Path if self.sonic.pending => {
+                self.sonic.pending = false;
+                self.sonic.fetched = true;
+                self.refresh_sonic_rows();
+            }
+            Asked::Path => {}
+            Asked::Reason => {
+                self.discovery_probe_failed();
+            }
+            Asked::Taste => self.end_taste_wait(TastePart::Main),
+            Asked::TastePeers => self.end_taste_wait(TastePart::Peers),
+            _ => self.end_peer_recs_wait(asked),
+        }
     }
 
     /// Where the Search tab is: the class menu, one class, or something
@@ -5816,14 +5893,14 @@ impl App {
                 self.look_failed();
                 self.clear_pending();
             }
-            // A guest's is renewed, and what waits is asked again; any other
-            // says nothing of what the rooms wait for.
+            // A guest's is renewed, and what the rooms wait for is asked again;
+            // any other says nothing of that. What else went out with it ends.
             Event::Unauthorized { token } => {
                 self.dj_genres_refused();
                 if self.now_discover.as_ref().is_some_and(|shown| shown.token == *token) {
                     self.look_failed();
                 }
-                self.clear_pending_but_rooms(token);
+                self.clear_refused(token);
             }
             // An answer of the server left says nothing of this one's ticket.
             Event::Listing { generation, .. } | Event::Library { generation, .. } | Event::SearchResults { generation, .. }

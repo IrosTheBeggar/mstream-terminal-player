@@ -1202,7 +1202,10 @@ to every room and the list about to play stay where they are.
     - **Every wait at once** ends only with the session: its sign-in is no
       longer taken, or its server, or the tunnel to it, does not answer. A
       connected server's guest ticket that ran out ends none of the rooms'
-      (multi-server.md clause 27).
+      (multi-server.md clause 27). A sign-in that another server refuses
+      ends none here, but for Auto DJ's list of genres as it loads
+      (auto-dj.md clause 48), and one that this session had before ends what
+      else was asked with it.
 
 ## Wording
 
@@ -2620,6 +2623,11 @@ the other contracts are the chrome plan's.
   code is gone, and a path whose end was changed as it was plotted. And the
   line "loading …" goes as a list that is in hand is opened over the one it
   was of.
+  A sign-in that is refused says whose it is, and not what was asked with it.
+  One of another server's, which Auto DJ plays from or a queued song is on,
+  ended the path on its way, Discover's halves and what Peer recs waited for:
+  Get it, pressed again there, started a second job. Each of them goes by the
+  sign-in that it was asked with now.
   Left as it is: a folder, or a mood, asked for twice before anything came.
   The first of the two to fail ends the wait, though the other may still
   answer; the folder is shown then, where nothing was pressed meanwhile.
