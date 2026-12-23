@@ -664,9 +664,9 @@ pub(crate) struct Wizard {
     browsing: bool,
     /// What came of a folder and could not be read, since a Continue had the
     /// line, or another folder's failure: a change made on its way does not
-    /// hold ([`Wizard::overtaken`]), nor does a name typed for one that the
-    /// server has ([`Wizard::finish_rename`]). Said as the folders have gone
-    /// through.
+    /// hold ([`Wizard::overtaken`]), a name typed for one that the server has
+    /// is lost, a second spelling is off the list. Said as the folders have
+    /// gone through.
     unsaid: Option<String>,
     /// What the folder browser is to show next: the first listing waits here
     /// for a name being typed, for another window and for a button that is
@@ -1638,10 +1638,12 @@ impl Wizard {
                             // Named as it is now: alone in the list again,
                             // the folder that stays is `media`.
                             let name = &self.folders[kept - usize::from(kept > gone)].name;
-                            self.note = Some((
-                                t!("note.removed_same", path = path, name = name).to_string(),
-                                false,
-                            ));
+                            let words = t!("note.removed_same", path = path, name = name).to_string();
+                            // Under a Continue that waits nobody reads it.
+                            if self.send_behind || self.queued == Some(Op::CommitFolders) {
+                                self.unsaid.get_or_insert_with(|| words.clone());
+                            }
+                            self.note = Some((words, false));
                             return;
                         }
                     }
@@ -4097,6 +4099,43 @@ pub(crate) mod tests {
             wizard.apply(checked("/mnt/link"));
             assert_eq!(rows(&wizard), [("media", "/srv/music", true)]);
             assert_eq!(wizard.note, note, "the server has both, as before");
+        }
+    }
+
+    /// A second spelling found while Continue waits, for the folders' checks
+    /// alone or for a second ask for the server's list, went off the list
+    /// under the busy words, and the next answer took away what was said of
+    /// it. It is said on the next page.
+    #[test]
+    fn a_second_spelling_found_while_continue_waits_is_said_on_the_next_page() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let checked = |path: &str| Done::Validated {
+            path: path.to_string(),
+            check: FolderCheck::Ok,
+            canonical: Some("/srv/music".to_string()),
+        };
+        let removed = t!("note.removed_same", path = "/srv/music/", name = "media").to_string();
+        for unread in [false, true] {
+            let (mut wizard, tx, rx) = asking();
+            if unread {
+                wizard.apply(Done::Ping(Ok(Err(ApiError::Config("no".into())))));
+            }
+            wizard.add_folder("/srv/music".to_string());
+            wizard.add_folder("/srv/music/".to_string());
+            wizard.act(Act::ContinueFolders);
+            wizard.dispatch_queued(&tx);
+            // The answers come in the order of the asks: the first call's
+            // before the checks, a second one's after them.
+            let mut answers = vec![checked("/srv/music"), checked("/srv/music/")];
+            answers.insert(if unread { 2 } else { 0 }, Done::Ping(Ok(Ok(Vec::new()))));
+            for answer in answers {
+                wizard.apply(answer);
+                wizard.dispatch_queued(&tx);
+            }
+            assert_eq!(batches(&rx), [[pair("media", "/srv/music")]]);
+            wizard.apply(Done::FoldersCommitted { committed: vec![pair("media", "/srv/music")], error: None });
+            let said = Some((removed.clone(), false));
+            assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, said), "the list unread: {unread}");
         }
     }
 
