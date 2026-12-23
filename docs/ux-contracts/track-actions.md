@@ -82,12 +82,13 @@ drags it; `clear` empties the queue and ends playback.
    this surface has no tap behaviour, so the sheet's verb is the row's
    verb. Logged below.
 
-   *This surface, in the desktop window:* the rows of Files, of the list
-   rooms, of an album's page and of Search on the session's own server —
-   Recent, Rated, Last played, Most played, a genre's songs, an album's
-   opened from a wall (library-shell.md clauses 15, 33 and 41), and a
-   search's titles, files and lyrics hits and the songs of an album opened
-   from one (search-room.md clauses 24 and 35) — show a track's
+   *This surface, in the desktop window:* the rows of Files, whoever's
+   server is browsed *(2026-12-22)*, and on the session's own server those
+   of the list rooms, of an album's page and of Search — Recent, Rated,
+   Last played, Most played, a genre's songs, an album's opened from a wall
+   (library-shell.md clauses 15, 33 and 41), and a search's titles, files
+   and lyrics hits and the songs of an album opened from one
+   (search-room.md clauses 24 and 35) — show a track's
    four verbs of entry point 1 as 20-point icons in the length's place,
    under the pointer, each with its tooltip in words, and a right press
    anywhere on a track's row, its verbs included, opens the sheet. A
@@ -581,3 +582,11 @@ while the queue has focus and stop when a browse click takes it back;
   both faces a right press on one, or a press on a verb of it, ends what is
   being typed in the box; and a rating set anywhere stands on the song in
   every class of the search it was found in.
+- **2026-12-22 — The rows of a connected server's Files drawn by egui in
+  the window** (entry point 1, clauses 5–6; library-shell.md clause 15):
+  the verbs and their tooltips are those of your own server's Files. A
+  right press opens the sheet of a connected server's song: no rating, no
+  lyrics badge and no playlist, and Keep a copy… where it is offered
+  (clauses 3 and 7; discovery-page.md clause 159). The mark of a song's
+  copy in its row's lead is no verb: a press on it, left or right, is the
+  row's.

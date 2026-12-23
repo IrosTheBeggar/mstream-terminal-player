@@ -4,9 +4,9 @@
 //! line two the controls every browse room shares, then the rows. Its
 //! cells face is here ([`draw`]), moved whole from the shell; the pieces
 //! the other browse rooms share with it (the controls line, the marked
-//! rows, the count, back) stay there. In the GUI's own window Files on the
-//! session's own server has an egui face inside the Library's frame
-//! (`egui_view`), which draws from the same model (`view`).
+//! rows, the count, back) stay there. In the GUI's own window Files, on the
+//! session's own server and on a peer's, has an egui face inside the
+//! Library's frame (`egui_view`), which draws from the same model (`view`).
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -111,8 +111,10 @@ fn nothing_matched(gui: &Gui) -> bool {
 
 /// The Files room's marks on a connected server, asked of the App's holder
 /// (keep-a-copy spec §5.0): the open folder's own copy first — below a
-/// library's top — then the folder and file rows on screen.
-fn marks(gui: &mut Gui, (first, visible): (usize, usize)) {
+/// library's top — then the folder and file rows on screen. Asked every frame
+/// the room is up, by the cells' draw or by the slot egui's face has in its
+/// place (`middle::room_slot`).
+pub(super) fn marks(gui: &mut Gui, (first, visible): (usize, usize)) {
     if gui.app.session.peer.is_none() {
         return;
     }
@@ -157,15 +159,30 @@ pub(super) fn count(gui: &Gui) -> Option<String> {
 /// drew, with the window the room's slot laid out (`middle::room_slot`):
 /// what the cells' Files reads, in the same order. With no session, "Files"
 /// alone and what a room says then; while a folder lists, that; with nothing
-/// on view, the empty words; else the rows on view.
+/// on view, the empty words; else the rows on view. On a peer line one ends
+/// its crumb in read-only and has the spot the slot settled where the door
+/// would be, and the rows on view wear their copies' marks; the holder those
+/// are read from is the App's, which this only reads.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::FilesView<'a> {
     use super::browse::egui_view::{Body, Places, Rows};
-    use egui_view::{FilesView, Head};
+    use egui_view::{FilesView, Head, HeadSpot};
     if !gui.app.connected {
         return FilesView { head: None, controls: None, body: Body::Disconnected(servers::disconnected_view(gui)) };
     }
-    let head = Head { back: has_back(gui), path: &gui.app.path, count: count(gui), door: ytdl_here::door_spot(gui) };
+    // The door is on one's own server alone, and the copies on a peer: a page
+    // has one spot at the most.
+    let spot = match &slot.spot {
+        Some(page) => keep_doors::spot_words(page).map(HeadSpot::keep),
+        None => ytdl_here::door_spot(gui).map(HeadSpot::door),
+    };
+    let head = Head {
+        back: has_back(gui),
+        path: &gui.app.path,
+        tail: gui.app.session.peer.is_some(),
+        count: count(gui),
+        spot,
+    };
     let controls = super::browse::controls(gui, gui.app.pane().has_tracks(), None);
     let files = &gui.app.files;
     let body = match slot.window {
@@ -181,6 +198,12 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: None,
+            marks: if gui.app.session.peer.is_some() {
+                let shown: Vec<_> = files.entries.iter().enumerate().skip(first).take(visible).collect();
+                keep_doors::row_marks(&gui.app, &shown, true)
+            } else {
+                Vec::new()
+            },
             nothing_matched: nothing_matched(gui),
         }),
     };
@@ -242,7 +265,7 @@ fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: Optio
     let path = gui.app.path.clone();
     let files = t!("gui.nav.files").to_string();
     let prefix = format!("{files} {} ", forward_glyph());
-    let tail = format!(" · {}", t!("gui.srv.read_only"));
+    let tail = keep_doors::read_only_tail();
     let back = has_back(gui);
     let spot = keep_doors::page_spot(gui);
     // The count ends one cell in (browser-top-bar clause 1).
@@ -266,7 +289,7 @@ fn draw_peer_crumb(frame: &mut Frame, gui: &mut Gui, content: Rect, count: Optio
     if let Some(count) = count.filter(|_| plan.count) {
         put(frame, right_at(content, count), y, count, dim());
     }
-    if let Some(shown) = spot.shown.filter(|_| plan.spot) {
-        keep_doors::draw_spot(frame, gui, x + keep_doors::SPOT_GAP, y, &shown);
+    if let Some(shown) = spot.drawn().filter(|_| plan.spot) {
+        keep_doors::draw_spot(frame, gui, x + keep_doors::SPOT_GAP, y, shown);
     }
 }

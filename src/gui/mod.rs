@@ -591,10 +591,11 @@ pub(crate) struct Faces {
     pub quick: bool,
     pub middle: bool,
     /// The room up has an egui face of its own inside the frame where it is
-    /// one that has (on the session's own server: Files, src/gui/files.rs,
-    /// the six list rooms, src/gui/library.rs, the walls and the album's
-    /// page, src/gui/albums.rs, and Search, src/gui/search.rs): the cells mark
-    /// its slot and draw nothing there. Never without `middle`.
+    /// one that has (Files, src/gui/files.rs, whoever's server is browsed; on
+    /// the session's own server also the six list rooms, src/gui/library.rs,
+    /// the walls and the album's page, src/gui/albums.rs, and Search,
+    /// src/gui/search.rs): the cells mark its slot and draw nothing there.
+    /// Never without `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
     /// The scrim over the whole window, strip and bar included, while a
@@ -1073,6 +1074,7 @@ impl Gui {
 
     /// Everything a click or key resolved to. Returns true to quit.
     pub(super) fn act(&mut self, act: Act) -> bool {
+        self.app.rows_in_use();
         // The MP3 Player tab's write cannot be left (mp3-player-screen
         // contract, clause 9): whatever asks — a key, a click, a room's own
         // way to another room — the screen stays while the page writes.
@@ -2897,6 +2899,7 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         return true;
     }
+    gui.app.rows_in_use();
     // The quit's gate during a sync holds every key but Ctrl+C (clause 57).
     if device::quit_gate_open(gui) {
         device::quit_gate_key(gui, key);
@@ -3396,7 +3399,13 @@ where
         // tick, and its bar moves a cell in a tenth of the clip.
         let repeat = matches!(&ev, Event::Status(status) if *status == gui.app.status);
         let clip = matches!(ev, Event::Aside(_)).then(|| peer_recs::clip_face(gui));
+        // A folder that another request's error had put back, there after all:
+        // it opens at its top, as by a press.
+        let place = matches!(ev, Event::Listing(_)).then(|| gui.files_place());
         let effects = gui.app.apply_event(ev);
+        if place.is_some_and(|was| was != gui.files_place()) {
+            gui.files_view.reveal = true;
+        }
         let repeat = repeat || clip.is_some_and(|was| was == peer_recs::clip_face(gui));
         ctx.dirty |= !repeat || !effects.is_empty();
         gui.pend(effects);
@@ -4114,6 +4123,14 @@ impl Gui {
     /// torrent surfaces — or the quit's gate is up.
     fn modal_open(&self) -> bool {
         self.modal_but_the_gate() || device::quit_gate_open(self)
+    }
+
+    /// Whether something stands over the room's header line and takes the
+    /// press from the words on it: a modal, the quit's gate among them, or
+    /// the server menu. Such a word (Keep a copy's, the YouTube door's)
+    /// stays drawn, at rest, so the line does not jump as these come and go.
+    fn line_dead(&self) -> bool {
+        self.modal_open() || self.servers.drop_open
     }
 
     /// Whether any modal but the quit's gate is up. The gate lays no guard:
@@ -7710,6 +7727,67 @@ mod tests {
         (0..30).map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect()
     }
 
+    /// Another request's error puts the rows of before back, and the folder
+    /// opened from them is there a moment after: no press had it scrolled to
+    /// its top, and its first rows and the cursor were out of view.
+    #[test]
+    fn a_folder_that_comes_late_opens_at_its_top() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let listing = |path: &str, name: &str| {
+            let directories = (0..60).map(|i| DirEntry { name: format!("{name} {i:02}") }).collect();
+            Event::Listing(Box::new(DirListing { path: path.into(), directories, files: vec![] }))
+        };
+        let mut gui = browsing_gui();
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        frame_with(&mut gui, vec![listing("music", "Folder")]);
+        gui.app.files.state.select(gui.app.files.entries.iter().position(|e| e.label() == "Folder 50"));
+        gui.files_view.pick_up();
+        frame_with(&mut gui, Vec::new());
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(gui.app.path, "music/Folder 50");
+        let rows = frame_with(&mut gui, vec![Event::Error("no such playlist".into())]);
+        assert!(gui.app.path == "music" && rows.iter().any(|row| row.contains("Folder 50")), "{rows:#?}");
+        let rows = frame_with(&mut gui, vec![listing("music/Folder 50", "Inner")]);
+        assert!(rows.iter().any(|row| row.contains("Inner 00")), "{rows:#?}");
+    }
+
+    /// The rows put back were in use, their cursor lit by a key or their
+    /// songs played, and the folder left took their place all the same.
+    #[test]
+    fn a_folder_that_comes_late_takes_no_place_of_rows_in_use() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let listing = |path: &str| {
+            let directories = (0..5).map(|i| DirEntry { name: format!("Folder {i}") }).collect();
+            Event::Listing(Box::new(DirListing { path: path.into(), directories, files: vec![] }))
+        };
+        for used in [None, Some(Err(KeyCode::Down)), Some(Ok(Act::BarPlay)), Some(Ok(Act::BarQueueAll))] {
+            let mut gui = browsing_gui();
+            gui.app.path = "music".into();
+            frame_with(&mut gui, vec![listing("music")]);
+            let row = gui.app.files.entries.iter().position(|e| e.label() == "Folder 3").unwrap();
+            gui.act(Act::PaneRow(List::Files, row, RowVerb::Open));
+            assert_eq!(gui.app.path, "music/Folder 3");
+            frame_with(&mut gui, vec![Event::Error("no such playlist".into())]);
+            assert_eq!(gui.app.path, "music");
+            let what = format!("{used:?}");
+            let stays = used.is_some();
+            match used {
+                Some(Err(key)) => {
+                    handle_key(&mut gui, KeyEvent::new(key, KeyModifiers::NONE));
+                }
+                Some(Ok(act)) => {
+                    gui.act(act);
+                }
+                None => {}
+            }
+            frame_with(&mut gui, vec![listing("music/Folder 3")]);
+            assert_eq!(gui.app.path, if stays { "music" } else { "music/Folder 3" }, "{what}");
+        }
+    }
+
     fn nav_lists(rows: &[String], label: &str) -> bool {
         rows.iter().any(|r| r.chars().take(15).collect::<String>().replace('▸', "").trim() == label)
     }
@@ -8069,7 +8147,7 @@ mod tests {
                 seat(gui, Screen::Admin, FILES_NAV);
                 gui.act(Act::SrvAdd);
             }, true),
-            ("a server's remove confirm", |gui| gui.servers.confirm = Some(0), true),
+            ("a server's remove confirm", |gui| gui.servers.confirm = Some("http://host:3000".into()), true),
             ("a server's QR", |gui| {
                 gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
             }, true),

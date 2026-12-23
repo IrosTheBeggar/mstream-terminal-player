@@ -952,6 +952,7 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: Some(RowWords::Songs(song_words(gui))),
+            marks: Vec::new(),
             nothing_matched: super::library::nothing_matched(gui),
         }),
         None if pane.loading => Body::Listing,
@@ -1029,8 +1030,8 @@ fn draw_wall_heading(
         put(frame, x + 2, content.y, count, dim());
         x += 2 + cells(count);
     }
-    if let Some(shown) = spot.shown.filter(|_| plan.spot) {
-        keep_doors::draw_spot(frame, gui, x + SPOT_GAP, content.y, &shown);
+    if let Some(shown) = spot.drawn().filter(|_| plan.spot) {
+        keep_doors::draw_spot(frame, gui, x + SPOT_GAP, content.y, shown);
     }
 }
 
@@ -1317,8 +1318,8 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     if plan.count {
         put(frame, super::right_at(content, &count), content.y, &count, dim());
     }
-    if let Some(shown) = spot.shown.filter(|_| plan.spot) {
-        keep_doors::draw_spot(frame, gui, x + SPOT_GAP, content.y, &shown);
+    if let Some(shown) = spot.drawn().filter(|_| plan.spot) {
+        keep_doors::draw_spot(frame, gui, x + SPOT_GAP, content.y, shown);
     }
     super::draw_bar_controls(frame, gui, content, content.y + 1);
 

@@ -383,6 +383,18 @@ pub struct Trail {
     pub chosen: usize,
 }
 
+/// A folder asked for that did not come, and the one Files is in again since
+/// (see [`App::undo_browse`]).
+#[derive(Debug)]
+struct Undone {
+    asked: String,
+    at: String,
+    /// It has not come from there twice in a row.
+    twice: bool,
+    /// The rows that were put back have been used.
+    used: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Pane {
     pub entries: Vec<Entry>,
@@ -423,6 +435,30 @@ impl Pane {
         // Every reply lands here, so this is the one place that has to
         // remember to stop the spinner.
         self.loading = false;
+    }
+
+    /// Whether it has a row at all, shown or not by the filter.
+    fn has_rows(&self) -> bool {
+        !self.all().is_empty()
+    }
+
+    /// The listing, taken off the pane as a column keeps it: whole, not the
+    /// narrowed view of it. A filter is a way of finding one row, and once it
+    /// has been found the rest of the folder is the context worth having —
+    /// which also means coming back out is a list with nothing hidden and no
+    /// filter left over to explain. `None` where there is no row at all.
+    fn lift(&mut self) -> Option<Trail> {
+        let chosen = self.state.selected().unwrap_or(0);
+        let shown = std::mem::take(&mut self.entries);
+        let (entries, chosen) = match self.unfiltered.take() {
+            Some(all) => {
+                let row = shown.get(chosen).and_then(|picked| all.iter().position(|entry| entry == picked));
+                (all, row.unwrap_or(0))
+            }
+            None => (shown, chosen),
+        };
+        self.filter.clear();
+        (!entries.is_empty()).then_some(Trail { entries, chosen })
     }
 
     /// Put the cursor on the first row worth being on: not "..", so entering
@@ -1036,6 +1072,29 @@ pub struct DirectState {
     /// The ticket the peer refused at the handshake, or that its wall
     /// answered 401 to: not dialled again; the next ask is a re-mint.
     pub refused: Option<String>,
+}
+
+/// The rooms whose answers are the browsed server's: what one waits for when
+/// a guest ticket lapses is asked again (contract clause 27).
+const ASKING_ROOMS: [Tab; 3] = [Tab::Files, Tab::Library, Tab::Search];
+
+/// How often in a row the rooms are asked again after a renewal, with nothing
+/// answered between: a peer that takes each new ticket for the session's move
+/// and refuses it for the read would have its parent mint for ever.
+const RENEWALS_IN_A_ROW: u8 = 2;
+
+/// What is known of the rooms' asks when a 401 comes, which names the token
+/// refused and no ask. By [`ASKING_ROOMS`]' order.
+#[derive(Debug, Clone, Default)]
+struct RoomAsks {
+    /// The token the session had as each room last asked: with another since,
+    /// a 401 to one it has left may be that ask's.
+    tokens: [Option<String>; 3],
+    /// The rooms that wait through a renewal, to be asked again once the
+    /// session has moved. One counts only while its room still waits.
+    lapsed: [bool; 3],
+    /// Renewals the rooms were asked again after, with no answer since.
+    renewals: u8,
 }
 
 /// Whether a ticket is past the point of asking for the next one: expired,
@@ -1877,6 +1936,32 @@ pub struct App {
     pub direct: std::collections::BTreeMap<String, DirectState>,
     /// The parents whose capability payload said `federationDirect`.
     pub direct_offered: std::collections::BTreeSet<String>,
+    /// The address each peer's own tunnel last came up at, by the peer's
+    /// identity. It outlasts `tunnels`: a session at a tunnel let go
+    /// meanwhile is no less at the peer's ([`App::session_on_peer_bridge`]).
+    peer_bridges: std::collections::BTreeMap<String, String>,
+    /// The guest token of the session's own Connect, the last one out, where
+    /// it goes over a peer's own tunnel.
+    connecting_direct: Option<String>,
+    /// The rooms' asks, for a guest ticket that lapses under them.
+    room_asks: RoomAsks,
+    /// Moves of a session's transport still out: the worker answers each with
+    /// a `Retargeted` or a `RetargetFailed`.
+    moves_out: u32,
+    /// The name the session's Connected came under. The worker knows the
+    /// session by it, whatever its server was renamed to since.
+    seated_as: String,
+    /// The server whose pairing code was found gone ([`App::begin`]). The
+    /// session names none from then on, and what it still holds is that one's.
+    unpaired: String,
+    /// The servers taken off the saved list in this run. The session stays on
+    /// one that it was on, or was on its way to; nothing it saves lists that
+    /// again. A code pasted for it does.
+    pub(crate) unlisted: std::collections::BTreeSet<String>,
+    /// The folder the next session seated opens at, where the shell knows
+    /// one: it reads the saved places, and says so just before the App hears
+    /// of a server it did not pick.
+    pub(crate) opens_at: Option<String>,
     /// Booted with `--bundled-server`: the installer's own server, which the
     /// servers room never offers to remove (contract clauses 50–58).
     pub bundled_server: Option<String>,
@@ -2136,14 +2221,19 @@ pub struct App {
     /// and the row starts the moment it answers.
     pub stall: Option<Stall>,
     /// How to walk the file browser back if the Browse in flight fails: the
-    /// path the click replaced, and whether it pushed a trail column on the
-    /// way in. A tunnel that flakes mid-browse otherwise left the navigation
-    /// standing — path one level deep, a phantom column beside a listing
-    /// that never changed — and every retry of the click stacked another
-    /// copy. Cleared by the listing that answers; consumed by the error
-    /// that doesn't. A late success for an undone path is dropped by the
-    /// listing handler's own path guard.
-    browse_undo: Option<(String, bool)>,
+    /// path it replaced, and that folder's rows where they are not the last
+    /// of the trail's columns, as the way in leaves them. A tunnel that
+    /// flakes mid-browse otherwise left the navigation standing — path one
+    /// level deep, a phantom column beside a listing that never changed —
+    /// and every retry of the click stacked another copy. Cleared by the
+    /// listing that answers; consumed by the error that doesn't. Back arms it
+    /// where no column is behind it, and keeps the rows it leaves here.
+    browse_undo: Option<(String, Option<Trail>)>,
+    /// The folder last walked back from. An error names no ask, so it may
+    /// have been another's: the folder comes then, and is taken unless an
+    /// action used the rows that were put back. Where it was Back that asked,
+    /// the next one starts from it ([`App::folder_above`]).
+    browse_undone: Option<Undone>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
     /// position heard is stale while a seek is in flight: status refreshes a
@@ -2281,6 +2371,14 @@ impl App {
             tunnel_wait: None,
             direct: Default::default(),
             direct_offered: Default::default(),
+            peer_bridges: Default::default(),
+            connecting_direct: None,
+            room_asks: RoomAsks::default(),
+            moves_out: 0,
+            seated_as: String::new(),
+            unpaired: String::new(),
+            unlisted: Default::default(),
+            opens_at: None,
             bundled_server: None,
             resume_queue: true,
             resume_spot: None,
@@ -2359,6 +2457,7 @@ impl App {
             probing: None,
             stall: None,
             browse_undo: None,
+            browse_undone: None,
             seek_goal: None,
             volume: 1.0,
             crossfade: 0.0,
@@ -2617,6 +2716,11 @@ impl App {
                 _ => continue,
             };
             self.pane_for_mut(tab).loading = true;
+            // What the room waited for before is behind it.
+            if let Some(room) = ASKING_ROOMS.iter().position(|asking| *asking == tab) {
+                self.room_asks.lapsed[room] = false;
+                self.room_asks.tokens[room] = self.session.token.clone();
+            }
         }
     }
 
@@ -2669,19 +2773,66 @@ impl App {
         self.path.trim_matches('/') == self.browser_root()
     }
 
+    /// Whether anything is further out than the folder Files is in. With none
+    /// named, Files is at the list of the libraries, or the server's first
+    /// folder is still to come; where neither came, the top is further out.
+    fn files_further_out(&self) -> bool {
+        let named = !self.path.trim_matches('/').is_empty();
+        let none_came = || self.connected && !self.files.loading && !self.files.has_rows();
+        !self.at_browser_root() && (named || none_came())
+    }
+
+    /// The folder that Back asks for: the one above the folder Files is in.
+    /// Where Back asked from there in vain it is that one once more, for the
+    /// line may have failed and not the folder; and the one above it after
+    /// that, for it can be gone for good: asked for at every press, it let
+    /// nobody out. Pressed twice before anything answered, it asked for the
+    /// second one last, and that one is asked for again.
+    fn folder_above(&self) -> String {
+        let last = self.browse_undone.as_ref().filter(|last| last.at == self.path && !last.asked.starts_with(&last.at));
+        let from = match last {
+            Some(last) if !last.twice => return last.asked.clone(),
+            Some(last) => &last.asked,
+            None => &self.path,
+        };
+        let above = from.trim_matches('/').rsplit_once('/').map(|(above, _)| above);
+        // The column behind a library is the list of them, whose name is none
+        // of theirs: a row of it can be opened after a sign-in that sees one
+        // library alone, which is the top from then on.
+        let top = if self.files.trail.is_empty() { self.browser_root() } else { "" };
+        above.unwrap_or(top).to_string()
+    }
+
     /// Whether Files' back has somewhere to go: a folder below the browse
     /// root — a one-library server's top is its library, where back did
     /// nothing — or a trail column, which back drains even at the root
     /// ([`App::go_back`]). The browse bar draws back only then.
     pub(crate) fn files_has_back(&self) -> bool {
-        let path = self.path.trim_matches('/');
-        (!path.is_empty() && path != self.browser_root()) || !self.files.trail.is_empty()
+        self.files_further_out() || !self.files.trail.is_empty()
     }
 
     /// A request that failed answers nothing, so nothing calls `Pane::set` and
     /// nothing would otherwise stop the spinner. A stuck spinner is a worse
     /// lie than an empty list.
     fn clear_pending(&mut self) {
+        self.clear_session_waits();
+        self.clear_keep_waits();
+    }
+
+    /// The same for a 401 that does not end the session: the rooms wait on.
+    /// So does Keep a copy, which asks the parent with the token saved for
+    /// it, unless that is the one refused.
+    fn clear_pending_but_rooms(&mut self, refused: &Option<String>) {
+        self.keep_refused(refused);
+        let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
+        self.clear_session_waits();
+        for (tab, waits) in ASKING_ROOMS.into_iter().zip(waits) {
+            self.pane_for_mut(tab).loading = waits;
+        }
+    }
+
+    /// Every wait on the browsed server put out.
+    fn clear_session_waits(&mut self) {
         for tab in Tab::ALL {
             self.pane_for_mut(tab).loading = false;
         }
@@ -2705,7 +2856,6 @@ impl App {
         // The Discover room's probe and its parts, for the same reason —
         // and its plug-ins' asks.
         self.clear_taste_waits();
-        self.clear_keep_waits();
         // The Peer recs room's asking flags only: a door ask with no
         // session answers here, never on its own event.
         self.clear_peer_recs_waits();
@@ -2778,8 +2928,17 @@ impl App {
 
     pub fn handle_action(&mut self, action: Action) -> Vec<Effect> {
         self.own_advance.clear();
+        self.rows_in_use();
         let effects = self.act(action);
         self.settle(effects)
+    }
+
+    /// A key or a press came: a folder that comes late does not take the
+    /// place of the rows on screen.
+    pub(crate) fn rows_in_use(&mut self) {
+        if let Some(last) = &mut self.browse_undone {
+            last.used = true;
+        }
     }
 
     /// What every action's and every event's batch is followed by: the
@@ -3271,9 +3430,12 @@ impl App {
         match entry {
             Entry::Parent => self.go_back(),
             Entry::Dir { path, .. } => {
-                let pushed = self.push_trail();
-                let prev = std::mem::replace(&mut self.path, path.clone());
-                self.browse_undo = Some((prev, pushed));
+                self.push_trail();
+                let left = std::mem::replace(&mut self.path, path.clone());
+                self.browse_undo = Some((left, None));
+                // The server's first folder is not taken after this: asked
+                // for again by a sign-in, it can be on its way still.
+                self.opening = false;
                 // Empty it, so what shows while the reply is out is this
                 // folder's spinner and not the last folder's contents. The
                 // trail column beside it has already moved, so leaving the
@@ -3339,28 +3501,10 @@ impl App {
     /// the column rather than being copied for a pane about to drop them — a
     /// deep copy of every row on every drill, 2-5 ms at 20,000 (performance
     /// audit #112). The pane stands empty, unfiltered, until that `set`.
-    fn push_trail(&mut self) -> bool {
+    fn push_trail(&mut self) {
         let pane = self.pane_mut();
-        if pane.entries.is_empty() {
-            return false;
-        }
-        let chosen = pane.state.selected().unwrap_or(0);
-        let shown = std::mem::take(&mut pane.entries);
-        // The column behind keeps the whole listing, not the narrowed view of
-        // it. A filter is a way of finding one row, and once it has been found
-        // the rest of the folder is the context worth having — which also
-        // means coming back out is a list with nothing hidden and no filter
-        // left over to explain.
-        let (entries, chosen) = match pane.unfiltered.take() {
-            Some(all) => {
-                let row = shown.get(chosen).and_then(|picked| all.iter().position(|entry| entry == picked));
-                (all, row.unwrap_or(0))
-            }
-            None => (shown, chosen),
-        };
-        pane.filter.clear();
-        pane.trail.push(Trail { entries, chosen });
-        true
+        let left = pane.lift();
+        pane.trail.extend(left);
     }
 
     fn go_back(&mut self) -> Vec<Effect> {
@@ -3378,6 +3522,14 @@ impl App {
             // for, and refusing to pop left it on screen for the rest of
             // the session. Drain it instead.
             if let Some(step) = self.pane_mut().trail.pop() {
+                // A server's one library, opened from the list of them and
+                // still on its way: that list does not go by its name.
+                if self.tab == Tab::Files
+                    && let Some((left, _)) = self.browse_undo.take()
+                {
+                    self.path = left;
+                    self.opening = false;
+                }
                 let pane = self.pane_mut();
                 pane.filter.clear();
                 pane.unfiltered = None;
@@ -3406,25 +3558,51 @@ impl App {
         Vec::new()
     }
 
+    /// Files on `folder` from elsewhere: a jump, not a step in. The columns
+    /// walked to before are no way back from there: Back asks for the folder
+    /// above instead.
+    pub(crate) fn jump_to_folder(&mut self, folder: String) -> Vec<Effect> {
+        self.tab = Tab::Files;
+        self.path = folder.clone();
+        self.files.trail.clear();
+        self.files.set(Vec::new());
+        self.opening = false;
+        self.browse_undo = None;
+        self.browse_undone = None;
+        vec![Effect::Api(ApiCmd::Browse(folder))]
+    }
+
     /// Move the position one level out, returning what the old way of getting
     /// there would have cost. `None` means there was nowhere to go, which is
     /// what stops [`App::go_back`] restoring a column it never left.
     fn step_out(&mut self) -> Option<Vec<Effect>> {
         Some(match self.tab {
             Tab::Files => {
-                if self.at_browser_root() {
+                if !self.files_further_out() {
                     return None;
                 }
-                let parent = match self.path.rsplit_once('/') {
-                    Some((head, _)) => head.to_string(),
-                    None => String::new(),
-                };
-                self.path = parent.clone();
+                let parent = self.folder_above();
+                // The server's first folder may still be on its way: taken
+                // after this, it undid the press.
+                self.opening = false;
+                let left = std::mem::replace(&mut self.path, parent.clone());
                 // Going out is answered from the trail; if this refresh
                 // fails, path and pane still agree on the parent. Nothing
                 // to walk back — and an undo left armed here would fire on
-                // some later unrelated error and yank the path deeper.
-                self.browse_undo = None;
+                // some later unrelated error and yank the path deeper. With
+                // no column behind, the server is asked, and the rows left
+                // are kept by for where it has no such folder. Pressed again
+                // before it answers, those are the first one's. A folder that
+                // never came has none, and is not gone back to, or Back would
+                // lead to it again for as long as the one above is gone with
+                // it; but to the top there is no other way than from there.
+                let undo = self.browse_undo.take();
+                if self.files.trail.is_empty() {
+                    let rows = self.files.lift();
+                    let back = rows.is_some() || self.at_browser_root();
+                    self.browse_undo = undo.or_else(|| back.then_some((left, rows)));
+                    self.files.set(Vec::new());
+                }
                 vec![Effect::Api(ApiCmd::Browse(parent))]
             }
             Tab::Search => {
@@ -3894,10 +4072,23 @@ impl App {
         })
     }
 
+    /// Whether the session's own reads go to a peer's own tunnel: a direct
+    /// session ([`App::session_is_direct`]), and one whose tunnel was let go
+    /// while its move to the parent's proxies is still out. A 401 from there
+    /// is a guest token's, which the parent renews: no sign-in belongs at
+    /// it, where a password would go to another operator's server (contract
+    /// clause 27).
+    pub(crate) fn session_on_peer_bridge(&self) -> bool {
+        self.peer_bridges.values().any(|url| crate::config::same_server(url, &self.session.server))
+    }
+
     /// The loopback token the session's own requests carry, when its
-    /// address is a tunnel's bridge.
+    /// address is its tunnel's bridge. A port let go may be another tunnel's
+    /// before the session has moved off it: with that one's token, a guest's
+    /// was sent on to a server it is not for.
     pub(crate) fn session_local_token(&self) -> Option<String> {
-        self.tunnel_at(&self.session.server).map(|(_, token)| token.to_string())
+        let (id, token) = self.tunnel_at(&self.session.server)?;
+        crate::config::same_server(id, self.session_transport()).then(|| token.to_string())
     }
 
     /// What to call a server identity: the book's name, else the identity
@@ -4430,6 +4621,9 @@ impl App {
     pub fn tick_at(&mut self, now: crate::clock::Instant) -> Vec<Effect> {
         let mut effects = self.reconcile_direct(now);
         effects.extend(self.reconcile_tunnels(now));
+        // Behind the two that ask for a renewal: what neither did is not
+        // coming.
+        self.end_waits_for_no_renewal();
         effects.extend(self.probe_stall(now));
         effects.extend(self.stats_flush_due(now));
         // The Discover room's copies, polled while one is live and shown
@@ -4560,7 +4754,10 @@ impl App {
     /// of its own when its parent offers direct access and a ticket is in
     /// hand; and its parent's tunnel, when the parent is one, until the
     /// peer is direct — and whenever the ticket is due, since the access
-    /// call rides the parent.
+    /// call rides the parent. The browsed peer's parent is needed for as
+    /// long as it is browsed: a move onto the peer's tunnel may fail, and
+    /// Keep a copy, Stats and Admin ask the parent whichever way it goes.
+    /// A queued peer's is for as long as Keep a copy stands for its songs.
     fn want_for_peer(&self, wanted: &mut std::collections::BTreeSet<String>, parent: &str, id: i64) {
         let pid = crate::config::peer_identity(parent, id);
         if self.direct_ready(&pid, parent) {
@@ -4568,7 +4765,8 @@ impl App {
         }
         if crate::quickconnect::is_tunnel_id(parent) {
             let peer_up = matches!(self.tunnels.get(&pid), Some(TunnelState::Up { .. }));
-            if !peer_up || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
+            let browsed = self.session.peer.is_some() && crate::config::same_server(&pid, &self.session.server_id);
+            if !peer_up || browsed || self.keep_stands_for(parent) || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
                 wanted.insert(parent.to_string());
             }
         }
@@ -5433,14 +5631,47 @@ impl App {
 
     // ── Worker events ───────────────────────────────────────────────────────
 
-    pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
-        // A 401 names no ask, so a search out may be the one it answers: it
-        // is over, or it would be waited for with nothing to come.
-        if matches!(event, Event::Unauthorized) {
-            self.search_out = false;
+    /// A browse that failed will never repaint the pane, so its navigation
+    /// must not stand: the path goes back and takes the phantom column with
+    /// it (see `browse_undo`).
+    ///
+    /// The rows come back too, off that same column — the way in emptied
+    /// the pane so the wait could show a spinner, and without this a failed
+    /// browse would leave the user staring at "(empty directory)" for a
+    /// folder that is not empty and is not even the one they are standing
+    /// in. A filter typed meanwhile was typed against nothing, and goes. The
+    /// spinner is already out: whoever ends a wait does that first.
+    fn undo_browse(&mut self) {
+        let Some((path, held)) = self.browse_undo.take() else { return };
+        let asked = std::mem::replace(&mut self.path, path.clone());
+        let twice = self.browse_undone.as_ref().is_some_and(|last| last.asked == asked && last.at == path);
+        self.browse_undone = Some(Undone { asked, at: path, twice, used: false });
+        if let Some(step) = held.or_else(|| self.files.trail.pop()) {
+            self.files.filter.clear();
+            self.files.unfiltered = None;
+            self.files.entries = step.entries;
+            self.files.state.select(Some(step.chosen));
         }
-        if matches!(event, Event::Error(_) | Event::Unauthorized) {
-            self.clear_pending();
+    }
+
+    pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
+        match &event {
+            // A 401 names no ask, so a search out may be the one it answers:
+            // it is over, or it would be waited for with nothing to come.
+            Event::Unauthorized { token } if self.signed_out_by(token) => {
+                self.search_out = false;
+                self.dj_genres_refused();
+                self.clear_pending();
+            }
+            // A guest's is renewed, and what waits is asked again; any other
+            // says nothing of what the rooms wait for.
+            Event::Unauthorized { token } => {
+                self.dj_genres_refused();
+                self.clear_pending_but_rooms(token);
+            }
+            Event::Error(_) => self.clear_pending(),
+            Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. } => self.room_asks.renewals = 0,
+            _ => {}
         }
         // The queue moving on by itself: what it plays or stops is the App's
         // own advance, which leaves a preview press alone (`note_pending`):
@@ -5652,12 +5883,13 @@ impl App {
             event @ (Event::Connected { .. }
             | Event::ServersDiscovered(_)
             | Event::NeedsLogin { .. }
-            | Event::Unauthorized) => {
+            | Event::Unauthorized { .. }) => {
                 // A connect is when owed plays can go out again
                 // (play-reporting contract, clause 8).
                 let connected = matches!(event, Event::Connected { .. });
                 let mut effects = self.consume_session(event);
-                if connected {
+                // Not for one overtaken, which seated nothing.
+                if connected && self.connected {
                     self.stats.retry_at = None;
                     self.stats.flush_wanted = true;
                     self.taste_reconnected();
@@ -5678,18 +5910,39 @@ impl App {
             Event::Scrobbled => Vec::new(),
             Event::Listing(listing) => {
                 let path = listing.path.trim_matches('/');
-                // A reply for a folder we have since left. Taking it would put
-                // that folder's rows on screen and drag `path` back in after
-                // them, while the trail beside it still describes the way to
-                // where the user actually is — and nothing afterwards repairs
-                // that, because going back is answered from the trail rather
-                // than by asking again.
-                if !self.opening && path != self.path {
-                    return Vec::new();
+                // One walked back from by an error that was not its own.
+                let late = self.browse_undone.take_if(|last| !last.used && last.asked == path && last.at == self.path);
+                if let Some(last) = late {
+                    // Further in, the folder it was opened from is a column.
+                    if path.starts_with(&last.at) {
+                        let left = self.files.lift();
+                        self.files.trail.extend(left);
+                    }
+                } else if path != self.path {
+                    if !self.opening {
+                        // A reply for a folder we have since left. Taking it
+                        // would put that folder's rows on screen and drag `path`
+                        // back in after them, while the trail beside it still
+                        // describes the way to where the user actually is — and
+                        // nothing afterwards repairs that, because going back is
+                        // answered from the trail rather than by asking again. It
+                        // is there all the same, and Back does not go past it.
+                        self.browse_undone.take_if(|last| last.asked == path);
+                        return Vec::new();
+                    }
+                    // The first folder after a sign-in, and not the one Files is
+                    // in: the columns are the way to that one.
+                    self.files.trail.clear();
                 }
                 self.opening = false;
                 self.browse_undo = None;
+                self.browse_undone = None;
                 self.path = path.to_string();
+                // Nothing is further out than the top: the list of a server's
+                // one library is no column of it.
+                if self.at_browser_root() {
+                    self.files.trail.clear();
+                }
                 let root = self.browser_root().to_string();
                 self.files.set(entries_from_listing(&listing, &root));
                 Vec::new()
@@ -5998,18 +6251,35 @@ impl App {
             Event::Reachable { server, reachable } => self.probe_answered(&server, reachable),
             Event::DirectAccess { parent, id, answer } => self.consume_direct(&parent, id, answer),
             Event::Retargeted { identity, server, token } => {
-                if crate::config::same_server(&identity, &self.session.server_id) {
+                self.moves_out = self.moves_out.saturating_sub(1);
+                self.path_came_up();
+                // Not while a Connect is out: the move was asked before the
+                // session was left and taken up again, and the Connect says
+                // where it goes now.
+                if self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
+                    return self.access_renewed();
                 }
-                self.path_came_up();
                 Vec::new()
             }
-            Event::RetargetFailed { identity, why } => {
+            Event::RetargetFailed { identity, why, refused } => {
+                self.moves_out = self.moves_out.saturating_sub(1);
+                let what = self.server_name_of(&identity);
+                // A 401's own words are the command line's.
+                let says = match &refused {
+                    Some(_) => t!("conn.not_renewed", server = what).to_string(),
+                    None => format!("{what}: {why}"),
+                };
+                if let Some(guest) = refused {
+                    self.refuse_ticket(&identity, &guest, false);
+                }
                 // The session keeps the transport it had; say why the move
-                // did not happen.
-                if crate::config::same_server(&identity, &self.session.server_id) {
-                    let what = self.server_name_of(&identity);
+                // did not happen. A room that waited for it is told the
+                // reason alone: where it stays is what refused it.
+                if crate::config::same_server(&identity, &self.session.server_id)
+                    && (self.renewal_coming() || !self.end_lapsed_waits(&says))
+                {
                     self.info(format!("{what}: {why} — staying on the current path"));
                 }
                 Vec::new()
@@ -6028,24 +6298,7 @@ impl App {
             },
             Event::Error(e) => {
                 self.connecting = false;
-                // The browse this error answers will never repaint the pane,
-                // so its navigation must not stand: put the path back and
-                // take the phantom column with it (see `browse_undo`).
-                //
-                // The rows come back too, off that same column — the way in
-                // emptied the pane so the wait could show a spinner, and
-                // without this a failed browse would leave the user staring
-                // at "(empty directory)" for a folder that is not empty and
-                // is not even the one they are standing in.
-                if let Some((path, pushed)) = self.browse_undo.take() {
-                    self.path = path;
-                    // The spinner is already out: `clear_pending` runs ahead
-                    // of every error, for exactly this reason.
-                    if pushed && let Some(step) = self.files.trail.pop() {
-                        self.files.entries = step.entries;
-                        self.files.state.select(Some(step.chosen));
-                    }
-                }
+                self.undo_browse();
                 // A mood re-ask this error answers will never land: the
                 // node goes back to the rows' own filter, so the strip names
                 // what they carry and Done asks again.

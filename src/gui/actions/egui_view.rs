@@ -37,7 +37,7 @@ use egui::{Align, Align2, Color32, FontId, Id, Order, PointerButton, Pos2, Range
 use rust_i18n::t;
 
 use super::{Badge, Badges, Clip, Fact, Head, InfoView, Layer, Names, PickerView, RowTone, SheetSlot, SheetView};
-use crate::api::types::JobMark;
+use crate::gui::browse::egui_view::job_ink;
 use crate::gui::discover::DiscAct;
 use crate::gui::keep::LinksView;
 use crate::gui::window::panel::{Cells, Part};
@@ -860,17 +860,6 @@ fn clip_mark(ui: &Ui, at: Pos2, clip: Clip, pal: &Pal) {
         Clip::Idle | Clip::Paused => studio::mark_sized(ui, at, Mark::Play, MARK, pal.accent),
         Clip::Muted => studio::mark_sized(ui, at, Mark::Play, MARK, pal.dim),
         Clip::Busy => studio::busy_ring(ui, at, MARK, pal.gold),
-    }
-}
-
-/// A job word's ink by its mark, the cells' tokens (keep.rs's `mark_style`):
-/// a live copy in the accent, kept ok, the troubled gold, the rest dim.
-fn job_ink(mark: JobMark, pal: &Pal) -> Color32 {
-    match mark {
-        JobMark::Copying => pal.accent,
-        JobMark::Kept => pal.ok,
-        JobMark::Failed | JobMark::Stopped | JobMark::Refused => pal.gold,
-        JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled => pal.dim,
     }
 }
 

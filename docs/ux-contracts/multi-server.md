@@ -6,7 +6,7 @@
 | **Server API** | `GET /api/` (capabilities — `federationBrowse`, `federationDirect`, transcode, discovery) with `GET /api/v1/ping` as the older fallback; `POST /api/v1/auth/login`; `GET /api/v1/federation/peers` (a parent's peer list, caller-scoped); the parent's proxies for a peer — `/api/v1/federation/peers/:id/api/*` (browse), `/api/v1/federation/peers/:id/stream/*path` (bytes, Range forwarded, no transcode), `/api/v1/federation/peers/:id/art/*path`; `GET /api/v1/federation/peers/:id/access` (a direct guest ticket, mStream #943); `GET /api/v1/iroh/code` (LAN Quick Connect). Checked against mStream 6.28.0 (`c791799a`). |
 | **Already in this repo** | Config: `ServerEntry` (url, username, last_path, per-entry `self_signed`), `default_server` outranking most-recently-used, `Credentials` (tokens + Quick Connect pairing codes), `preferred_server` / `set_default_server` / `remove_server` (the ONE flow that drops a pairing code) / `touch_server`. Session: `Session { server, server_id, tunnel_code, token, self_signed }`, `App::adopt_server` (a switch keeps what is streaming and keeps the queue, whose rows carry their servers — see clause 11). The GUI's servers room (`src/gui/servers.rs`): the header dropdown, the add chooser (Standard connect · Quick Connect with mDNS rows), Manage Servers with switch · edit · make default · pair phone · remove, a one-shot validation client, sign-in-needed answers opening the form. Engine: per-host TLS trust. The queue: `Queue` of `Track { filepath, metadata }` — **no origin** — with `Queue` / `QueueAll` / `RemoveFromQueue` / `ClearQueue` / `ToggleRepeat` / `ToggleShuffle`, `play_listing` / `queue_listing`. **Missing**: federated peers as browsable entries, queue items that carry their server, cross-server playback and per-server tunnels, the failure walk, queue persistence across launches, and the bundled-server mode. |
 | **Target surface** | the GUI player — the servers room and the queue panel — with the origin-carrying queue landing in the shared App so the TUI follows |
-| **Status** | contract extracted 2026-09-17; **one addition beyond the record** (§ The bundled server, clauses 50–58) requested for the installers. **Implemented 2026-09-18** in the shared App and the GUI (six commits on the PR branch), open questions 1–5 settled on their leans; **clause 38 and clause 27's direct sentence implemented 2026-09-19** on the shared `mstream-iroh-tunnel` crate (tunnels kept by identity, the grace, the ladder, the hold; guest tickets, a peer over a tunnel of its own), **verified live 2026-09-20** on a two-server rig — see the deviations log |
+| **Status** | contract extracted 2026-09-17; **one addition beyond the record** (§ The bundled server, clauses 50–58) requested for the installers. **Implemented 2026-09-18** in the shared App and the GUI (six commits on the PR branch), open questions 1–5 settled on their leans; **clause 38 and clause 27's direct sentence implemented 2026-09-19** on the shared `mstream-iroh-tunnel` crate (tunnels kept by identity, the grace, the ladder, the hold; guest tickets, a peer over a tunnel of its own), **verified live 2026-09-20** on a two-server rig — see the deviations log. **2026-12-22**: a peer's session over its own tunnel waits through a ticket that ran out, and asks for no sign-in there (clause 27) |
 
 ## Intent
 
@@ -109,10 +109,20 @@ parent changes a peer's label only.
    opens pre-filled (a server with no credentials opens in public mode);
    a login that yields a token replaces the stored one, a public save
    leaves it alone. A peer has no edit form: its row opens Info instead.
+   *This surface:* where the server picked is that one, or a peer of it,
+   and no session is up, an edit that changes its address, its sign-in or
+   its trust has it asked again as it is saved, with those; and a form put
+   away before its server has answered, an Add's or an Edit's, saves
+   nothing and opens nothing *(2026-12-22)*.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
-   deviations log.*
+   deviations log — but never at a peer's own tunnel (clause 27), nor over
+   what is open: a form being filled in, the question before a server is
+   removed, a pairing code's window. The room says then that the server is
+   offline, and Try again asks for the sign-in. So it does once the form
+   was put away: it stays away, whatever is refused after that, until Try
+   again or a pick asks (2026-12-22).*
 9. **Each entry shows its server's version** when known ("Server
    v{version}", else "Server version unknown"), and a Quick Connect entry
    that is current shows its path — Direct or Relay — while connected.
@@ -168,21 +178,24 @@ parent changes a peer's label only.
     exists keep the cells' picker.
 13. **A switch that cannot reach the server** says "Failed To Connect To
     Server" and leaves the selection standing — the choice was made, the
-    server is the thing that failed.
+    server is the thing that failed. *This surface:* a server left for
+    another before it answered opens no session, and asks for no sign-in,
+    when it answers at last *(2026-12-22; the log has the few cases where
+    one still opens)*.
 
     *This surface, in the desktop window:* the App's own error on the note
     line (Wording, `gui.srv.offline`) is set by the bar's egui face in its
     note slot, in the error's gold, on the screens with a bar
     (transport-bar.md clause 18); the room's offline words stay the
     room's. The header's egui label goes on naming the chosen server, with
-    no sign that it does not answer. In Files, the six list rooms, the
-    Albums room and Search on the session's own server the room's offline
-    words are drawn by egui (library-shell.md clauses 16, 34 and 42,
-    search-room.md clause 36): the gold line
-    led by `! `, as every gold line is (the owner's ruling 6 of
-    2026-12-01), the hint dim under it, and Try again, the tall primary,
-    under the room's name. The `! ` leads the line in cells too, in every
-    room that says it (the log, 2026-12-08).
+    no sign that it does not answer. In Files, whoever's server is browsed
+    *(2026-12-22)*, and in the six list rooms, the Albums room and Search
+    on the session's own server the room's offline words are drawn by egui
+    (library-shell.md clauses 16, 34 and 42, search-room.md clause 36):
+    the gold line led by `! `, as every gold line is (the owner's ruling 6
+    of 2026-12-01), the hint dim under it, and Try again, the tall
+    primary, under the room's name. The `! ` leads the line in cells too,
+    in every room that says it (the log, 2026-12-08).
 14. **Adding a server.** The record switches to a newly added Quick
     Connect server and leaves a standard add browsing where it was, unless
     it was the first server. *Settled here as "a new server becomes the
@@ -246,6 +259,59 @@ parent changes a peer's label only.
     peer's covers are asked as its `l` (256 px) rendition on either path
     — `?compress=l` on the art proxy and on the peer's own `/album-art`
     (discovery-page contract, 2026-10-17 entry).
+
+    *This surface, for a peer browsed over its own tunnel*
+    *(2026-12-22)*:
+    - **Going there.** A switch to it asks the peer for its capabilities,
+      `GET /api/`, as a move of the session onto the tunnel does: a guest
+      may not ask the ping of clause 6. A ticket the peer has refused, or
+      one that has run out, is not tried: the parent's proxies carry the
+      session while the parent is asked for the next. The same follows
+      where the peer turns the guest away as the switch asks, and the note
+      says "Renewing access to {peer}…". Where the switch fails otherwise,
+      Try again (clause 13) goes by the tunnel while it is up, and by the
+      parent once it is not. Where the tunnel comes up, or the ticket for
+      one that is, while the switch is still asking through the parent, the
+      session moves onto it as soon as it is open; the first folder is
+      asked before the move and waits for none. A move asked for a session
+      whose place another has taken meanwhile is not made. A parent that is
+      a Quick Connect server keeps its own tunnel for as long as its peer is
+      browsed: a move may fail, a sign-in be typed there first, and Keep a
+      copy, Stats and Admin ask the parent whichever way the session goes.
+      It keeps it for a queued song of its peer's as well, for as long as
+      Keep a copy is offered there (discovery-page.md clause 159).
+    - **No sign-in form opens there**: a password would go to another
+      operator's server. A sign-in for a peer is made at its parent, the
+      account and the token are saved under the parent as at any sign-in,
+      and what else is asked of the parent goes with the new token at
+      once.
+    - **A 401 to the guest token** ends no session. The note says
+      "Renewing access to {peer}…", and Files, a library list, an album or
+      a search goes on waiting for what it asked. The parent is asked for a
+      new ticket. The session moves onto it, or onto the parent's proxies
+      where the parent answers `direct: false` or the tunnel has gone, and
+      each room that still waits is asked once more for what it waits for.
+      At most twice in a row, with no answer between: a peer that took each
+      new ticket for the move and refused it for the read would have its
+      parent mint them for ever.
+    - **Where no renewal will come** the wait ends as a failed ask does,
+      Files back in the folder it was opened from, and the note says why:
+      "Couldn't renew access to {peer}." where the parent refuses its own
+      sign-in or has no new ticket to give, or the peer refuses each one;
+      "{peer}: {why}" where the ask or the move failed otherwise; and
+      "{parent}: {why}" where the parent's own tunnel is down. The next
+      press asks afresh, and is renewed like the first, but where the log
+      of 2026-12-22 says that no press helps. With no room waiting the line
+      that said "Renewing" goes, unless a queue row is held for it (clause
+      37).
+    - **A 401 counts against the token that was sent, and no other**, on
+      whichever server the session is. The session ends, and a sign-in is
+      asked for, only where that token is its own, or the request went
+      without one, and never at a peer's own tunnel. A late one, to a token
+      the session has left, refuses no newer ticket and signs nobody out of
+      the parent; a room that waits on that ask is asked again with the
+      token in hand. One from the parent ends what was asked of the parent
+      (discovery-page.md clauses 143 and 161), and not the session.
 28. **Removing a parent removes its peers** in the same sweep, queued
     tracks included (clause 35). Editing a parent's URL needs no
     propagation — a peer resolves its parent live.
@@ -296,7 +362,10 @@ parent changes a peer's label only.
     first survivor after it, else the last survivor; playing state,
     position (when the current track survived), shuffle and repeat are
     preserved. A queue that belonged entirely to the removed server ends
-    as a Clear would. A DJ pointed at that server is disarmed.
+    as a Clear would. A DJ pointed at that server is disarmed. *This
+    surface:* one removed while it is browsed is browsed on until another is
+    picked. Neither that nor its answer lists it again, nor its peers, and
+    nor does a sign-in there *(2026-12-22)*: only adding it does.
 36. **A missing or hidden peer keeps its tracks in the queue**; a missing
     peer's tracks simply fail at play time and walk clause 37.
 37. **The failure walk** (a track that will not load): a local copy is
@@ -441,6 +510,7 @@ New, written here (ten locales at implementation):
 | the pairing code for the last server is gone — paste it again to reconnect | conn.code_gone |
 | enter a password, or clear the username for a public server | conn.need_password |
 | session expired — sign in again | conn.expired |
+| Couldn't renew access to {peer}. *(no new ticket from the parent, or none the peer takes; clause 27, 2026-12-22)* | conn.not_renewed |
 | back online — resuming | conn.back_online |
 
 ## Out of scope here
@@ -589,10 +659,12 @@ additions to drawn idioms. Revisit if discussion disagrees.
   again with the new token, or through the proxy when the parent declines;
   `direct: false` holds for the session. A Quick Connect parent's tunnel is
   kept while the peer is not direct and whenever the ticket is due, and let
-  go once the peer is. Not ported: the record's `federationMissing` gate on
-  wanting direct (a missing peer's access call fails at the parent and
-  waits for the gap, which comes to the same), and the endpoint-id dedupe
-  of one peer under two parents (the id is kept on the ticket for it).
+  go once the peer is *(since 2026-12-22 not while that is browsed, nor
+  while Keep a copy is offered on its songs)*. Not ported: the record's
+  `federationMissing` gate on wanting direct (a missing peer's access call
+  fails at the parent and waits for the gap, which comes to the same), and
+  the endpoint-id dedupe of one peer under two parents (the id is kept on
+  the ticket for it).
 - **2026-09-18 — Tunnels do not yet follow the queue** (clause 38): the
   api worker holds one Quick Connect bridge, so a queued row on another
   tunnel is skipped with a word until that server is dialled again. A
@@ -693,9 +765,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
   proxied peer signs in at the parent — the peer has no accounts — and
   the session that follows goes on browsing the peer through the parent's
   proxies (clause 26); the account and the token are filed under the
-  parent. The Manage-servers list and the header dropdown scroll: a
-  window of rows follows the cursor under the keys and the wheel
-  otherwise.
+  parent *(only since 2026-12-22: that day's entry)*. The Manage-servers
+  list and the header dropdown scroll: a window of rows follows the cursor
+  under the keys and the wheel otherwise.
 - **2026-09-28 — The queue file's cost** (performance audit #106, clauses
   39 and 40). The ten-second checkpoint rewrote every row, flushed to the
   drive, to move one number: it now writes `queue-place.json` (the row and
@@ -817,3 +889,219 @@ additions to drawn idioms. Revisit if discussion disagrees.
   search (clause 11): its count had stayed on the new server's page, and a
   box left open took the keys of whatever came up. A session that comes up
   with Search on screen and nothing searched opens the box.
+- **2026-12-22 — A peer's session holds** (clauses 7, 8, 11, 13 and 27), in
+  the App both shells share. Most of it shows in the GUI alone: the terminal
+  player has no switch and no edit form. In the desktop window a peer's
+  Files is egui's since that day (library-shell.md), its offline words too.
+  These faults, all of them older and most of them a peer's session's, are
+  mended:
+  - **Going back to a peer whose tunnel was up said it was offline**, and
+    Try again said so again: the switch asked the ping, which mStream
+    refuses a guest. A move onto the tunnel had always asked `GET /api/`,
+    and a switch does now. Once the tunnel had gone Try again asked at its
+    dead address; it goes by the parent then.
+  - **A sign-in form opened at the peer's tunnel**, another operator's
+    server, where the peer refused the ticket at a switch. Any ticket in
+    hand was tried, one refused before or run out too, so a switch away
+    and back was enough.
+  - **A ticket that ran out lost what was being waited for.** A folder, a
+    list, an album or a search that met the 401 showed nothing, or said
+    that it could not finish, and nothing asked again.
+  - **A 401 did not say whose it was.** A late one refused the ticket that
+    was good, or signed the user out of the parent the session had moved
+    to; the parent's own was taken for the peer's; and one from another
+    server, asked for Auto DJ's genres, signed the user out of the one
+    browsed.
+  - **A server left before it answered** opened its sign-in form, or was
+    seated, while the next was on its way.
+  - **A peer's session stayed on the longer way, or lost both.** The peer's
+    tunnel came up, or the ticket for it, before the session was open
+    through the parent, and nothing moved it until the next ticket, most of
+    a day on. A Quick Connect parent's tunnel was let go ten seconds after
+    the peer's came up, the session on it or not: there, and where the move
+    had failed or a sign-in was being typed at the parent, every press
+    failed until the peer was left and picked again. With the session on
+    the peer's tunnel, Keep a copy, Stats and Admin had nobody to ask. And a
+    peer the player opened on never left the longer way at all: its parent,
+    not browsed first, was not known to hand out direct access. The session
+    moves once it is open, the parent's tunnel is kept for as long as the
+    peer is browsed, and for a queued song that Keep a copy is offered on
+    (clause 27), and the ping the parent is sent for Keep a copy says what
+    it hands out.
+  - **What stood behind a server left went on to the next** (clause 11).
+    With a folder open, the next server stood at its top with the way back
+    lit, and Back put the last one's folders under its name. A folder being
+    opened as the server was left put its path back where the next one
+    failed, and Try again opened the next one there. A server opened by a
+    pasted code was asked for the folder the last one was in, which it does
+    not have. In the GUI it opens where it was left, and the folder of the
+    server it takes the place of is kept, as a switch keeps it; the terminal
+    player opens it at its top. The one the session is on, its code pasted
+    anew, stays where it is in either. How far down Files was scrolled, the
+    page of the Albums wall and a filter being typed went on to the next
+    server as well. In the terminal player the last one's sign-in did too: a
+    server opened there by a pasted code was sent its token, and saved with
+    its account. So was one opened, in either, after the last one's pairing
+    code was found gone.
+  - **Back from the folder a server is opened in** has no column to show.
+    Pressed while that folder was being opened it was undone as that
+    answered. Pressed later, its rows were kept under the name of the folder
+    above: until that came, with Play taking them unseen, and for good where
+    it did not. They are let go of as Back goes now, and where the one above
+    does not come Back is undone, as any folder that will not open is. The
+    next press asks for that one again, for the line may have failed and not
+    the folder; where it has not come twice, for it can be gone for good, the
+    press after goes on past it. After two presses at once it is the second
+    one's folder that is asked for again. Where the folder left had never
+    come either there is nothing to go back to: Back stands, and the next
+    press goes on from there. At the top it asks for the top again.
+  - **The list of the libraries stood under the name of one.** A server with
+    one library has no way back to that list: it opened there at a saved
+    `/`, and Back out of the library, on its way still or listed, put the
+    list under the library's name. So did Back, from any folder, where the
+    account that signed in next saw one library alone. The list has no name
+    but its own. And where a sign-in sees other libraries than the last one
+    did, none of the folders walked through before is kept as the way back:
+    each is asked for anew.
+  - **A folder that came late was thrown away.** An error does not say what
+    failed. Any other request's put the way into a folder back, and that
+    folder's rows, there a moment after, were let go by: they are shown now,
+    a Back's too, unless a key or a row was pressed since. And a row of the
+    folder one was in, opened just after a new sign-in there, was left again
+    as that folder's own rows came anew.
+  - **A pairing code was lost** (clause 2), the one way to its server and an
+    admin's to hand out. A Quick Connect server that opened by its answer
+    alone (left for another before it had answered, or its code taken back)
+    was saved with the code of the one before it, or with none. The next
+    launch then said that its code was gone, or opened the other server
+    under its name, which was sent its sign-in. A code is saved for the
+    server that it names, none is taken away but by Remove, and one already
+    filed under another's name is not used: the server says that its code is
+    gone. And a parent's code, pasted with its peer as the session, was not
+    saved where the parent asked for a sign-in. Nor was any, in the GUI,
+    where the first password typed for it was wrong, or another request
+    failed while the form was up: with the right password the server opened
+    for that run, or, its tunnel let go as well, not at all. The code is the
+    form's now until that is closed, by Back too.
+  - **The sign-in form** did not open in the GUI for the server that it
+    starts on (clause 51), nor after the failure of some other server's
+    tunnel: the server was called offline, and Try again opened it. On the
+    way to a peer it had neither the account nor the trust its parent is
+    saved with. For a pasted code's server it turned off the trust of the
+    one browsed. And any server's answer closed it, as it did Add a server,
+    with all that had been typed. The other way about it took the place of
+    Add a server, half filled in, and it opened over the question before a
+    server is removed, which went on taking the keys: a "y" in the name was
+    its Yes. It opens over neither now (clause 8), nor by itself for a server
+    just removed or a peer of its, or once it was put away: more than one
+    ask can be out then, and each is refused. Such a refusal also came in
+    the place of the form whose password was on its way, and nothing was
+    said of that. Nor was a password refused after another request had
+    failed: the status line went on saying "this server needs a sign-in",
+    as it did over all that came next once the form was put away. Nor was an
+    attempt without an account, refused after such a failure. And the
+    form's address, drawn as fixed, took what was typed; it takes nothing.
+  - **An Add or an Edit that was called off went on** (clause 7). Its answer
+    was the next form's: the error stood there, and where it went well what
+    had been typed was gone, and the server was added and opened. It is let
+    go by now, with a form up or none.
+  - **A new code was not tried** where the server's tunnel was still there,
+    refused with the old one: the form failed after ten seconds at every
+    press, until the server and its peers had been left for ten seconds. In
+    the GUI a tunnel that was refused is dialled anew with the code pasted;
+    the terminal player goes on with it as it is.
+  - **A tunnel dialled for a server left** came up all the same, and the
+    server picked since was connected through it, its own token handed to
+    the one left; a dial that failed ended the wait for the server picked,
+    in words about the last. The session waits for neither now. And the
+    local port that a tunnel lets go may be the next one's: a peer's access
+    ticket, still on its way there, went on to another server. It is not
+    passed on now.
+  - **A sign-in made for a peer was the session's alone.** The 2026-09-26
+    entry says it is filed under the parent, and nothing saved it: what
+    else was asked of the parent went on with the dead token, and the next
+    launch asked for a password again. It is saved now, and puts the parent
+    first in the list, as any sign-in does its server.
+  - **A renewal the parent refuses says so in the locale.** It said what the
+    command line says of a 401, in English. The line "Renewing access to
+    {peer}…" stood on once the renewal was over, whether it had come or
+    not.
+  - **An address edited while its switch was out** left the session under
+    the old address, which no server in the list had any longer. The switch
+    is made again, at the new one. So is the session of a peer browsed over
+    its own tunnel as its parent's address is edited: that tunnel goes by
+    the old one, and was let go under it. And the queue's rows of a server
+    whose address or password was edited were asked for without its token,
+    or with the old one, and skipped, until a server was next connected.
+  - **An edit made because the server would not open was not used** (clause
+    7). With the server offline, its address put right was saved, and Try
+    again asked at the old one. A password typed for one that had signed the
+    user out was asked for again by Try again; and a certificate trusted
+    there was not used by it either. It is asked again as the edit is saved.
+  - **A server removed while it was browsed came back** into the list, first
+    and with no sign-in, as another was picked or the player closed (clause
+    35). One removed before it had answered, or signed in to once more after,
+    came back with its sign-in, its pairing code and its peers. And the
+    question before a server is removed kept the number of a row, which a
+    switch that landed meanwhile gave to another: Yes removed that one, its
+    token and its pairing code with it.
+
+  **Left as they are.** Two leave a peer's session where no press helps,
+  until it is left and picked again, or its parent hands out another
+  ticket:
+  - a peer's tunnel that goes moves the session onto the parent's proxies
+    once; where that move fails, or the parent's own tunnel is not up for
+    it, nothing makes it again, and after `direct: false` no ticket
+    follows either;
+  - a parent that no longer takes its sign-in renews no ticket, and while
+    its peer is browsed over the tunnel nobody is offered the parent's
+    sign-in. Leaving the peer and picking it again offers it.
+
+  And these, of a peer's session:
+  - a move onto its tunnel that fails is made again with the next ticket
+    and no sooner; the parent carries the session until then;
+  - a move that fails with no room waiting, or with another renewal still
+    to come, says "{peer}: {why} — staying on the current path", in
+    English in every language, and tells a refusal in the command line's
+    words, `mstream-player login` among them;
+  - a peer that refuses every ticket has its parent asked for another once
+    a minute, and at once where its tunnel refuses them, for as long as it
+    is browsed or queued; and a parent whose clock runs behind may be asked
+    again as soon as it has answered.
+
+  And of any switch:
+  - a code pasted while its server's tunnel runs is not tried, and is saved
+    all the same: an old one is what the next launch dials;
+  - a code pasted for a server of the list asks for its password again;
+  - in the GUI a server whose code is taken back while it is being
+    connected opens for that run, and is not listed;
+  - the peers of a server opened with `--server`, one without accounts that
+    is on no list, are listed before it is: picked, they say that the server
+    they are reached through is gone, until another one is picked or the
+    player is closed;
+  - a server that opens at its top (left there, or one of several libraries
+    never opened before) shows an empty Files with no Back where that first
+    listing fails, until it is left and picked again; so does Show in folder
+    for a song at the top of one with a single library;
+  - a folder on its way as its server asks for a new sign-in, and put back
+    by another request's error after that, takes the place of the rows put
+    back though they were used;
+  - where a new sign-in sees one library alone and Files is at the top of
+    it, the `..` row does nothing until that library has been listed again;
+  - a read of the last server that fails while the switch is out ends the
+    wait for it: the room says that the server picked is offline until it
+    answers, and a server left may open meanwhile;
+  - a server picked, left for another and picked again before it has
+    answered opens twice, with the other in between;
+  - a Quick Connect server left while it was being dialled, and picked again
+    before that dial has given up: as it does, up to half a minute later, it
+    takes the tunnel of the second one down. Everything asked of the server
+    fails then, until it and its peers have been left for ten seconds;
+  - a listing asked of the last server can land in the next one's room;
+  - a Quick Connect server picked again just as its tunnel is let go is
+    called offline, and Try again opens it;
+  - an edit of a server whose session is up is saved and not used until it
+    is next connected, its new address among it, and as it is left the
+    account's name goes back to the one the session had; and a song held
+    for a server that is away (clause 37) does not go on by itself once
+    that server's address has been put right.

@@ -266,6 +266,16 @@ pub(crate) mod testing {
     pub(crate) fn sample_id() -> String {
         super::parse_code(&sample_code()).expect("sample code parses").server_id()
     }
+
+    /// The valid code of a server of its own for each number, and the
+    /// identity that it parses to.
+    pub(crate) fn code_for(server: u8) -> (String, String) {
+        let key = iroh::SecretKey::from_bytes(&[server; 32]).public();
+        let ticket = iroh_tickets::endpoint::EndpointTicket::from(iroh::EndpointAddr::from(key)).to_string();
+        let code = encode(Some(1), &ticket, &[server; 32]);
+        let id = super::parse_code(&code).expect("it parses").server_id();
+        (code, id)
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +287,7 @@ mod tests {
     use iroh::endpoint::presets;
     use iroh_tickets::endpoint::EndpointTicket;
     use iroh_tunnel::TUNNEL_ALPN;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn parses_a_v1_code() {
@@ -370,13 +381,32 @@ mod tests {
         assert!(parse_code(&code).is_ok());
     }
 
+    /// An endpoint of [`fake_mstream_endpoint`]'s: the ticket that reaches
+    /// it, and what makes its pairing code anew.
+    struct FakeEndpoint {
+        ticket: String,
+        secret: Arc<Mutex<[u8; 32]>>,
+        open: Arc<Mutex<Vec<iroh::endpoint::Connection>>>,
+    }
+
+    impl FakeEndpoint {
+        /// The code made anew: the last one's secret opens nothing any more,
+        /// and what it had opened is closed.
+        fn pair_anew(&self, secret: [u8; 32]) {
+            *self.secret.lock().unwrap() = secret;
+            for connection in self.open.lock().unwrap().drain(..) {
+                connection.close(0u32.into(), b"restarting");
+            }
+        }
+    }
+
     /// Stand up an endpoint speaking the server half of the tunnel protocol,
     /// as mStream implements it — the first bi-stream carries the secret and
     /// is answered OK, every later one is one TCP connection's worth of bytes
-    /// to a local HTTP port that always answers `http_response` — and hand
-    /// back its ticket. Relay-free, dialled by direct addresses: tests need
-    /// no network beyond this machine.
-    fn fake_mstream_endpoint(secret: [u8; 32], http_response: &'static [u8]) -> String {
+    /// to a local HTTP port that always answers `http_response`. Relay-free,
+    /// dialled by direct addresses: tests need no network beyond this
+    /// machine.
+    fn fake_mstream_endpoint(secret: [u8; 32], http_response: &'static [u8]) -> FakeEndpoint {
         let http = std::net::TcpListener::bind("127.0.0.1:0").expect("bind http");
         let http_port = http.local_addr().expect("http addr").port();
         std::thread::spawn(move || {
@@ -394,6 +424,9 @@ mod tests {
             }
         });
 
+        let secret = Arc::new(Mutex::new(secret));
+        let open: Arc<Mutex<Vec<iroh::endpoint::Connection>>> = Arc::default();
+        let (lets_in, up) = (Arc::clone(&secret), Arc::clone(&open));
         let addr = crate::runtime::block_on(async move {
             let endpoint = Endpoint::builder(presets::Minimal)
                 .alpns(vec![TUNNEL_ALPN.to_vec()])
@@ -404,15 +437,19 @@ mod tests {
             tokio::spawn(async move {
                 while let Some(incoming) = endpoint.accept().await {
                     let Ok(connection) = incoming.await else { continue };
+                    let (lets_in, up) = (Arc::clone(&lets_in), Arc::clone(&up));
                     tokio::spawn(async move {
                         let Ok((mut send, mut recv)) = connection.accept_bi().await else {
                             return;
                         };
                         let got = recv.read_to_end(256).await.unwrap_or_default();
-                        if got != secret {
+                        if got != *lets_in.lock().unwrap() {
                             let _ = send.write_all(b"NO").await;
+                            let _ = send.finish();
+                            let _ = send.stopped().await;
                             return;
                         }
+                        up.lock().unwrap().push(connection.clone());
                         let _ = send.write_all(b"OK").await;
                         let _ = send.finish();
                         while let Ok((mut send, mut recv)) = connection.accept_bi().await {
@@ -440,7 +477,7 @@ mod tests {
         })
         .expect("runtime");
 
-        EndpointTicket::from(addr).to_string()
+        FakeEndpoint { ticket: EndpointTicket::from(addr).to_string(), secret, open }
     }
 
     /// The whole client path against a live endpoint speaking the server's
@@ -451,7 +488,7 @@ mod tests {
     #[test]
     fn dials_handshakes_and_bridges_http_end_to_end() {
         const SECRET: [u8; 32] = [42u8; 32];
-        let ticket = fake_mstream_endpoint(
+        let FakeEndpoint { ticket, .. } = fake_mstream_endpoint(
             SECRET,
             b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi",
         );
@@ -497,13 +534,54 @@ mod tests {
     #[test]
     fn the_probe_passes_against_a_live_endpoint() {
         const SECRET: [u8; 32] = [7u8; 32];
-        let ticket = fake_mstream_endpoint(
-            SECRET,
-            b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
-              content-length: 13\r\nconnection: close\r\n\r\n{\"vpaths\":[]}",
-        );
+        let FakeEndpoint { ticket, .. } = fake_mstream_endpoint(SECRET, A_PING);
         let code = encode(Some(1), &ticket, &SECRET);
         assert_eq!(probe(&code), 0);
+    }
+
+    const A_PING: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+        content-length: 13\r\nconnection: close\r\n\r\n{\"vpaths\":[]}";
+
+    /// A server's code was made anew while its tunnel was kept: refused with
+    /// the old one, that dials no more. The new code, pasted, was let go by,
+    /// for there was a tunnel; and every try failed on it after ten seconds,
+    /// until nothing had wanted the tunnel for a while.
+    #[test]
+    fn a_new_code_is_dialled_where_the_last_one_was_refused() {
+        use crate::tui::worker::{ApiCmd, Event, spawn_api};
+        use std::time::{Duration, Instant};
+        let server = fake_mstream_endpoint([1u8; 32], A_PING);
+        let code = |secret: [u8; 32]| encode(Some(1), &server.ticket, &secret);
+        let id = parse_code(&code([1u8; 32])).unwrap().server_id();
+        let (events_tx, events) = std::sync::mpsc::channel();
+        let api = spawn_api(events_tx);
+        let open = |credential: String| api.send(ApiCmd::TunnelOpen { id: id.clone(), credential }).unwrap();
+        let next = |what: &str, wanted: &dyn Fn(&Event) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                let event = events.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| panic!("no {what}"));
+                if wanted(&event) {
+                    return event;
+                }
+            }
+        };
+        let up = |event: Event| match event {
+            Event::TunnelUp { local_url, local_token, .. } => (local_url, local_token),
+            other => panic!("{other:?}"),
+        };
+        open(code([1u8; 32]));
+        let bridge = up(next("tunnel", &|event| matches!(event, Event::TunnelUp { .. } | Event::TunnelFailed { .. })));
+
+        server.pair_anew([2u8; 32]);
+        next("refusal", &|event| matches!(event, Event::TunnelStatus { status: TunnelStatus::Rejected, .. }));
+        open(code([2u8; 32]));
+        assert_eq!(up(next("tunnel", &|event| matches!(event, Event::TunnelUp { .. } | Event::TunnelFailed { .. }))), bridge, "where it was");
+        let (server, local_token) = bridge;
+        api.send(ApiCmd::Connect { server, identity: id.clone(), token: None, self_signed: false, peer: None, local_token: Some(local_token) }).unwrap();
+        match next("answer", &|event| matches!(event, Event::Connected { .. } | Event::Error(_) | Event::NeedsLogin { .. })) {
+            Event::Connected { id: seated, .. } => assert_eq!(seated, id),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

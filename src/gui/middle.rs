@@ -1,21 +1,23 @@
 //! The Library's frame drawn by egui in the GUI's window: the nav column, an
 //! armed pick's banner on the row under the strip, and the queue panel, round
 //! the room. A room with a face of its own is a part of the frame too, drawn
-//! by egui on the session's own server: Files (src/gui/files/egui_view.rs);
-//! the six list rooms, Artists to Most played, at their lists and inside a
-//! genre (src/gui/library/egui_view.rs); the walls of covers, the Albums
+//! by egui: Files (src/gui/files/egui_view.rs), whoever's server is browsed;
+//! and on the session's own server the six list rooms, Artists to Most
+//! played, at their lists and inside a genre
+//! (src/gui/library/egui_view.rs); the walls of covers, the Albums
 //! room's and an artist's inside a list room, with the album's page opened
 //! from either (src/gui/albums/egui_view.rs); and Search, wherever its own
-//! drill stands (src/gui/search/egui_view.rs). A peer's rooms and every other
-//! room the cells draw as they always have. It is a part of the chrome's pass
-//! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
-//! the cells' own draw.
+//! drill stands (src/gui/search/egui_view.rs). A peer's other rooms and every
+//! other room the cells draw as they always have. It is a part of the
+//! chrome's pass (src/gui/chrome.rs), and its face is `egui_view`; what is
+//! here happens in the cells' own draw.
 //!
 //! Where egui draws the frame, the Library marks its slot in the cells' draw
 //! order ([`mark`]) instead of drawing the nav and the banner. Where the room
 //! is egui's, its slot stands where the cells would draw it ([`room_slot`]):
 //! it windows the room's list and notes the caret of its open field, a
-//! filter's or Search's box's, as their draw would, and draws and registers
+//! filter's or Search's box's, as their draw would, asks a peer's page for
+//! its copies' marks and settles its spot, and draws and registers
 //! nothing. At the queue's place
 //! in that order, after the room's, the panel still takes its step for this
 //! frame and marks a slot of its own ([`queue_slot`]), and is not drawn.
@@ -37,7 +39,7 @@
 use ratatui::layout::{Position, Rect};
 
 use super::window::panel::Cells;
-use super::{ALBUMS_NAV, FILES_NAV, Gui, SEARCH_NAV, albums, bar, browse, capture_banner, content_rect, dj, files, library, nav, queue, search};
+use super::{ALBUMS_NAV, FILES_NAV, Gui, SEARCH_NAV, albums, bar, browse, capture_banner, content_rect, dj, files, keep_doors, library, nav, queue, search};
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
@@ -182,21 +184,29 @@ pub(crate) struct RoomSlot {
     /// the pass may refine the cell only where nothing has touched the caret
     /// since.
     pub caret: Option<(Position, u32)>,
+    /// A peer's page's spot after its crumb, Keep a copy's word or how the
+    /// page's own copy stands, as `keep_doors::page_spot` settled it: in
+    /// Files while a session is up. None on one's own server, which keeps no
+    /// copies of its own songs.
+    pub spot: Option<keep_doors::PageSpot>,
 }
 
-/// The face that draws the room up, where it has one (`Faces.room`) and the
-/// session is on its own server: Files'; Search's, wherever its drill stands;
-/// the list rooms' at a list; a wall's or an album's page's, in the Albums
-/// room or on a list room's drill. With no session a room says what every room
-/// says then, wherever its drill was left, a list room by the list rooms' face
-/// and the Albums room by the wall's. A peer's rooms and every other room are
-/// the cells'.
+/// The face that draws the room up, where it has one (`Faces.room`): Files',
+/// whoever's the server. On the session's own server also Search's, wherever
+/// its drill stands; the list rooms' at a list; a wall's or an album's page's,
+/// in the Albums room or on a list room's drill. With no session a room says
+/// what every room says then, wherever its drill was left, a list room by the
+/// list rooms' face and the Albums room by the wall's. A peer's other rooms
+/// and every other room are the cells'.
 fn face_of(gui: &Gui) -> Option<Room> {
-    if !gui.faces.room || gui.app.session.peer.is_some() {
+    if !gui.faces.room {
         return None;
     }
     if gui.active == FILES_NAV {
         return Some(Room::Files);
+    }
+    if gui.app.session.peer.is_some() {
+        return None;
     }
     if gui.active == SEARCH_NAV {
         return Some(Room::Search);
@@ -301,6 +311,10 @@ pub(super) fn room_is_egui(gui: &Gui) -> bool {
 /// draw does besides paint (`albums::wall_slot`); the cells' own cover slots
 /// are let go, for egui draws in none of them.
 ///
+/// A peer's page asks its copies' marks and then settles its spot, which
+/// reads them ([`peer_duties`]), every frame it is up: while its folder
+/// lists, and under a modal, a popup and the quit's gate too.
+///
 /// While the filter takes the keys, or Search's box does, the slot also notes
 /// its caret, here in the cells' order, where their field would: in the cell
 /// the last pass drew it in, or before any pass where the field's words start.
@@ -335,7 +349,8 @@ pub(super) fn room_slot(gui: &mut Gui) {
     } else {
         None
     };
-    let mut slot = RoomSlot { cells, geom, strips, window, wall, caret: None };
+    let spot = if face == Room::Files { peer_duties(gui, window) } else { None };
+    let mut slot = RoomSlot { cells, geom, strips, window, wall, caret: None, spot };
     // The room's field, where it takes the keys: where its words start.
     let field = if face == Room::Search {
         search::box_open(gui).then(|| search::egui_view::box_start(&slot.geom))
@@ -363,6 +378,22 @@ fn files_window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
         return None;
     }
     Some(gui.files_view.window(pane.entries.len(), pane.state.selected(), fit))
+}
+
+/// What Files' cells do on a peer besides paint, in their order, over the
+/// slot's `window` on its rows: the marks of its copies asked, the open
+/// folder's own first (`files::marks`), then its spot settled, which reads
+/// them. Asked the other way round, the first frame of a folder would say how
+/// the last one's copy stands. A frame without them, and the App lets go of
+/// the marks, their poll and the word's visit (`keep_doors::watch`): so with
+/// nothing on view as well, while the folder lists. None, and nothing asked,
+/// on one's own server and with no session.
+fn peer_duties(gui: &mut Gui, window: Option<(usize, usize)>) -> Option<keep_doors::PageSpot> {
+    if !gui.app.connected || gui.app.session.peer.is_none() {
+        return None;
+    }
+    files::marks(gui, window.unwrap_or_default());
+    Some(keep_doors::page_spot(gui))
 }
 
 /// The pass drew the caret of the room's open field with its foot in `cell`:
