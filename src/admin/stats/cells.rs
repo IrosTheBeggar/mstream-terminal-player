@@ -206,7 +206,7 @@ fn draw_body(frame: &mut Frame, page: &mut Page, column: Rect) {
         return;
     }
     if page.no_api {
-        gold_line(frame, Rect { height: 1, ..body }, &t!("sta.noapi_state"), &t!("sta.noapi_detail"));
+        gold_line(frame, Rect { height: 1, ..body }, &kit::warned(&t!("sta.noapi_state")), &t!("sta.noapi_detail"));
         return;
     }
     match page.tab {
@@ -254,8 +254,9 @@ fn draw_tab_note(frame: &mut Frame, page: &mut Page, at: Rect) {
     }
 }
 
-/// One gold sentence — `• head` bold, the tail after it — for a state the
-/// page has nothing else to show: no Stats API, no plays yet.
+/// One gold sentence — its head bold, the tail after it — for a state the
+/// page has nothing else to show: `! no Stats API`, which is a warning, and
+/// `• no plays yet`, which is none.
 fn gold_line(frame: &mut Frame, at: Rect, head: &str, tail: &str) {
     let gold = Style::default().fg(th().gold);
     let spans = vec![Span::styled(head.to_string(), gold.add_modifier(Modifier::BOLD)), Span::styled(tail.to_string(), gold)];
@@ -1873,7 +1874,7 @@ mod tests {
         p.apply(Done::Loaded { seq: live, result: Err(ApiError::NotFound("api/v1/stats/summary".into())) });
         assert!(p.no_api);
         let frame = draw(&mut p);
-        assert!(frame.contains("• no Stats API — this server does not have it yet; it arrived in mStream 6.27"), "{frame}");
+        assert!(frame.contains("! no Stats API — this server does not have it yet; it arrived in mStream 6.27"), "{frame}");
         assert!(frame.contains("←→ tab · q quit"), "{frame}");
 
         let mut p = page();

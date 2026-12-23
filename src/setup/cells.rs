@@ -1044,20 +1044,30 @@ fn done_list(frame: &mut Frame, wizard: &mut Wizard, x: u16, y: u16, width: u16)
 }
 
 fn draw_skip_warning(frame: &mut Frame, wizard: &mut Wizard, area: Rect) {
-    let inner = kit::modal_frame_on(frame, &mut wizard.ui, area, 62, 15, th().gold);
+    // Wrapped here, to the frame's own column, so the frame is as tall as
+    // what it says: at its fifteen rows it cut the last sentence in three
+    // languages at full width and in most of them at 58 columns.
+    let w = kit::modal_rect(area, 62, 15, 15).width.saturating_sub(2) as usize;
+    let (gold, ok) = (Style::default().fg(th().gold), Style::default().fg(th().ok));
+    let said = |rows: Vec<String>, style: Style| rows.into_iter().map(move |row| Line::from(Span::styled(row, style)));
+    let mut lines: Vec<Line> = said(kit::wrap_whole(&t!("skip_modal.title"), w), gold.add_modifier(Modifier::BOLD)).collect();
+    lines.push(Line::from(""));
+    lines.extend(said(kit::wrap_whole(&t!("skip_modal.body"), w), Style::default()));
+    lines.push(Line::from(""));
+    lines.extend(said(kit::wrap_whole(&t!("skip_modal.plus_access"), w), ok));
+    lines.extend(said(kit::wrap_whole(&t!("skip_modal.plus_tv"), w), ok));
+    lines.extend(said(kit::warned_rows(&t!("skip_modal.minus_control"), w), gold));
+    lines.extend(said(kit::warned_rows(&t!("skip_modal.minus_qc"), w), gold));
+    let later = kit::wrap_whole(&t!("skip_modal.later"), w);
+    // The frame has two rows less than the screen, and its border and the
+    // two above its foot are not the words': where they are a row more than
+    // that leaves (Spanish at 58×20), the last blank gives way, not a word.
+    if lines.len() + 1 + later.len() + 6 <= area.height as usize {
+        lines.push(Line::from(""));
+    }
+    lines.extend(said(later, dim()));
+    let inner = kit::modal_frame_on(frame, &mut wizard.ui, area, 62, (lines.len() as u16 + 4).max(15), th().gold);
     kit::modal_close(frame, &mut wizard.ui, inner, Act::SkipCancel);
-    let lines = vec![
-        Line::from(Span::styled(t!("skip_modal.title").to_string(), Style::default().fg(th().gold).add_modifier(Modifier::BOLD))),
-        Line::from(""),
-        Line::from(t!("skip_modal.body").to_string()),
-        Line::from(""),
-        Line::from(Span::styled(t!("skip_modal.plus_access").to_string(), Style::default().fg(th().ok))),
-        Line::from(Span::styled(t!("skip_modal.plus_tv").to_string(), Style::default().fg(th().ok))),
-        Line::from(Span::styled(t!("skip_modal.minus_control").to_string(), Style::default().fg(th().gold))),
-        Line::from(Span::styled(t!("skip_modal.minus_qc").to_string(), Style::default().fg(th().gold))),
-        Line::from(""),
-        Line::from(Span::styled(t!("skip_modal.later").to_string(), dim())),
-    ];
     // The body clips ABOVE the button row: wrapped lines must never
     // share cells with the buttons (a longer translation once pushed
     // "…later from the admin panel." under them, and the 2-cell button
@@ -1070,7 +1080,7 @@ fn draw_skip_warning(frame: &mut Frame, wizard: &mut Wizard, area: Rect) {
         width: inner.width,
         height: inner.height.saturating_sub(2),
     };
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+    frame.render_widget(Paragraph::new(lines), body);
     skip_buttons(frame, &mut wizard.ui, inner, &t!("skip_modal.back"), &t!("skip_modal.confirm"));
 }
 
@@ -1246,7 +1256,7 @@ fn draw_path_entry(frame: &mut Frame, wizard: &mut Wizard, area: Rect, draft: &P
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{LOCALE_LOCK, cells_text, click_rect, draw_100x30, row_text};
+    use super::super::tests::{LOCALE_LOCK, cells_text, click_rect, draw_100x30, in_own_process, row_text};
     use super::*;
 
     #[test]
@@ -1565,6 +1575,39 @@ mod tests {
                 let beside = (confirm.x, confirm.y) == (back.right() + 2, back.y);
                 let above = (confirm.x, confirm.y) == (inner.x, back.y - 1);
                 assert!(beside || above, "{at}: beside the way back or above it: {back:?} {confirm:?}");
+            }
+        }
+    }
+
+    /// The skip warning says every word of its sentences in every language,
+    /// at its full width and at the wizard's floor, and its two downsides
+    /// are warnings behind their mark. At fifteen rows whatever it said, it
+    /// lost the end of its last sentence, that a login can be made later.
+    #[test]
+    fn the_skip_modal_shows_its_last_word_in_every_language() {
+        let codes = LANGS.map(|(code, _)| code);
+        let Some(code) = in_own_process(&codes) else { return };
+        // The words alone: a row ends at a blank, or in the middle of a
+        // word where a language has none.
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        for (width, height) in [(100, 30), (58, 20)] {
+            let mut wizard = Wizard::new(Client::new("http://127.0.0.1:9").expect("client"));
+            wizard.screen = Screen::Login;
+            wizard.modal = Modal::SkipWarning;
+            let buf = draw_at(&mut wizard, width, height);
+            // Between the frame's sides, down the whole screen.
+            let frame = kit::modal_rect(buf.area, 62, 15, 15);
+            let said: String = (0..height).map(|y| bare(&cells_text(&buf, y, frame.x + 1, frame.right() - 1))).collect();
+            let sentences = [
+                t!("skip_modal.body").to_string(),
+                t!("skip_modal.plus_access").to_string(),
+                t!("skip_modal.plus_tv").to_string(),
+                kit::warned(&t!("skip_modal.minus_control")),
+                kit::warned(&t!("skip_modal.minus_qc")),
+                t!("skip_modal.later").to_string(),
+            ];
+            for words in sentences {
+                assert!(said.contains(&bare(&words)), "{code} at {width}x{height}: {words} in {said}");
             }
         }
     }

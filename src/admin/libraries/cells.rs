@@ -10,7 +10,7 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
 use super::super::{Screen, body_column, draw_foot, draw_header, frame_ground, host_of};
 use super::*;
@@ -547,7 +547,7 @@ fn draw_name(frame: &mut Frame, room: &mut Room, area: Rect, draft: &NameDraft) 
 
     let gold = Style::default().fg(th().gold);
     frame.render_widget(
-        Paragraph::new(Span::styled(t!("admin.name_permanent_1").to_string(), gold)),
+        Paragraph::new(Span::styled(kit::warned(&t!("admin.name_permanent_1")), gold)),
         line(inner.y + 9),
     );
     frame.render_widget(
@@ -574,21 +574,18 @@ fn draw_name(frame: &mut Frame, room: &mut Room, area: Rect, draft: &NameDraft) 
 /// choice as the primary, no [X] — a gate forces an explicit choice.
 fn draw_remove(frame: &mut Frame, room: &mut Room, area: Rect, i: usize) {
     let name = room.libs.get(i).map(|l| l.name.clone()).unwrap_or_default();
-    let inner = kit::modal_frame(frame, area, 68, 11, th().gold);
     let gold = Style::default().fg(th().gold);
-    let lines = vec![
-        Line::from(Span::styled(
-            t!("admin.remove_title", name = name).to_string(),
-            gold.add_modifier(Modifier::BOLD),
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            t!("admin.remove_files_stay").to_string(),
-            Style::default().fg(th().ok),
-        )),
-        Line::from(Span::styled(t!("admin.remove_users", name = name).to_string(), gold)),
-        Line::from(Span::styled(t!("admin.remove_tracks").to_string(), gold)),
-    ];
+    // Wrapped here, to the frame's own column, for a warning's rows to hang
+    // under its words; a name too long for the eleven rows grows the frame.
+    let w = kit::modal_rect(area, 68, 11, 11).width.saturating_sub(4) as usize;
+    let said = |rows: Vec<String>, style: Style| rows.into_iter().map(move |row| Line::from(Span::styled(row, style)));
+    let mut lines: Vec<Line> = said(kit::wrap_whole(&t!("admin.remove_title", name = name), w), gold.add_modifier(Modifier::BOLD)).collect();
+    lines.push(Line::from(""));
+    lines.extend(said(kit::wrap_whole(&t!("admin.remove_files_stay"), w), Style::default().fg(th().ok)));
+    lines.extend(said(kit::warned_rows(&t!("admin.remove_users", name = name), w), gold));
+    lines.extend(said(kit::warned_rows(&t!("admin.remove_tracks"), w), gold));
+    // Its rows, the blank one and the buttons', and the frame's two.
+    let inner = kit::modal_frame(frame, area, 68, (lines.len() as u16 + 4).max(11), th().gold);
     // The body clips ABOVE the button row.
     let body = Rect {
         x: inner.x + 1,
@@ -596,7 +593,7 @@ fn draw_remove(frame: &mut Frame, room: &mut Room, area: Rect, i: usize) {
         width: inner.width.saturating_sub(2),
         height: inner.height.saturating_sub(2),
     };
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+    frame.render_widget(Paragraph::new(lines), body);
 
     let y = inner.bottom().saturating_sub(1);
     let keep = t!("admin.remove_keep").to_string();
@@ -839,7 +836,9 @@ mod tests {
         }
     }
 
-    /// The room's warnings, each in the gold behind one mark.
+    /// The room's warnings, each in the gold behind one mark, the name's
+    /// second line in under the first one's words; the gate's title asks,
+    /// and has none.
     #[test]
     fn every_warning_of_the_room_leads_with_its_mark() {
         let _en = english();
@@ -853,6 +852,14 @@ mod tests {
         let error = Some("could not add music: EACCES".into());
         let seen = said(Modal::Name(NameDraft { directory: "/srv/music".into(), name: Input::new("music".into()), error }));
         assert!(seen.contains(&"! could not add music: EACCES".to_string()), "{seen:?}");
+        for line in ["! The name can't be changed later: it is this library's address", "  in every link, playlist and user grant."] {
+            assert!(seen.contains(&line.to_string()), "{line}: {seen:?}");
+        }
+        let seen = said(Modal::Remove(1));
+        for line in ["! Users who hold vinyl lose it; playlists into it break.", "! Its tracks leave the database on the next scan."] {
+            assert!(seen.contains(&line.to_string()), "{line}: {seen:?}");
+        }
+        assert_eq!(seen.iter().filter(|s| s.starts_with('!')).count(), 2, "{seen:?}");
     }
 
     /// The remove gate is as tall as its words, and breaks a name longer

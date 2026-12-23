@@ -3440,6 +3440,34 @@ pub(crate) mod tests {
         node.as_str().unwrap_or_else(|| panic!("{code}: {key} is not a string")).to_string()
     }
 
+    /// A warning's mark is put on where it is drawn (`kit::warned`), so no
+    /// language's words may bring one: it would be drawn twice. Six of them
+    /// brought another, a dash or a bullet, and they are warnings.
+    #[test]
+    fn no_language_file_holds_a_warnings_mark() {
+        for (code, body) in LOCALE_FILES {
+            let parsed: serde_yaml::Value = serde_yaml::from_str(body).expect(code);
+            let mut nodes = vec![&parsed];
+            while let Some(node) = nodes.pop() {
+                match node {
+                    serde_yaml::Value::Mapping(keys) => nodes.extend(keys.values()),
+                    other => {
+                        let text = other.as_str().expect("string leaves");
+                        assert!(!text.starts_with(['!', '！']), "{code}: {text}");
+                    }
+                }
+            }
+            let dashed = ["skip_modal.minus_control", "skip_modal.minus_qc", "admin.name_permanent_1", "admin.remove_users", "admin.remove_tracks"];
+            for key in dashed {
+                let text = locale_text(&parsed, code, key);
+                assert!(!text.starts_with('−'), "{code}: {key}: {text}");
+            }
+            // The other words that start with a bullet are states.
+            let text = locale_text(&parsed, code, "sta.noapi_state");
+            assert!(!text.starts_with('•'), "{code}: {text}");
+        }
+    }
+
     #[test]
     fn the_admin_footer_lines_fit_ninety_nine_cells_in_every_locale() {
         // The footer is drawn from x 1 and PLAN.md promises hints under a

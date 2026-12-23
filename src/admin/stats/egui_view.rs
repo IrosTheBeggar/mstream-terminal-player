@@ -50,7 +50,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page) {
     let period_at = header(&mut ui_body, page, &pal, &mut acts);
     ui_body.add_space(12.0);
     if page.no_api {
-        sentence(&mut ui_body, &t!("sta.noapi_state"), &t!("sta.noapi_detail"), &pal);
+        sentence(&mut ui_body, &crate::kit::warned(&t!("sta.noapi_state")), &t!("sta.noapi_detail"), &pal);
     } else {
         match page.tab {
             Tab::Overview => overview(&mut ui_body, page, &pal),
@@ -802,7 +802,7 @@ fn forget(ui: &mut Ui, page: &Page, pal: &Pal, full: Rect, row: usize, acts: &mu
 mod tests {
     use egui::Pos2;
 
-    use super::super::tests::{english, ready};
+    use super::super::tests::{english, loaded, ready};
     use super::*;
 
     /// The panel's region in the default 100×30 window, in points.
@@ -926,6 +926,23 @@ mod tests {
         page.note = Some((words.into(), false));
         let out = pass(&ctx, &mut page, LARGE, Vec::new());
         assert_eq!(color_of(&out, words), Some(pal.dim), "{:?}", drawn(&out));
+    }
+
+    /// A server with no Stats API is a warning behind its mark; a log with
+    /// no plays yet is none, and keeps the bullet of a state.
+    #[test]
+    fn a_server_with_no_stats_api_is_a_warning_and_no_plays_yet_is_not() {
+        let _en = english();
+        let ctx = context();
+        let gold = Pal::now().gold;
+        let mut page = ready().hosted();
+        page.no_api = true;
+        let out = pass(&ctx, &mut page, LARGE, Vec::new());
+        assert_eq!(color_of(&out, "! no Stats API"), Some(gold), "{:?}", drawn(&out));
+        page.no_api = false;
+        page.data = Some(*loaded(StatsSummary::default(), Some(StatsPeriods::default())));
+        let out = pass(&ctx, &mut page, LARGE, Vec::new());
+        assert_eq!(color_of(&out, "• no plays yet"), Some(gold), "{:?}", drawn(&out));
     }
 
     /// The forget gate's one fact is a warning behind its mark; its title,

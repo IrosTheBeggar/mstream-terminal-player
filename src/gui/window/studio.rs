@@ -623,6 +623,9 @@ enum Leading {
     Mark(String),
     /// A warning's "!", in this face, the words where [`WARN`] in it ends.
     Warning(FontId),
+    /// A warning's "!" in a list of [`LIST_MARK`]s, in this face: in the
+    /// middle of their column, the words where theirs start.
+    Listed(FontId),
 }
 
 /// The canvas's prose leading: its body's line-height.
@@ -724,7 +727,7 @@ impl Para {
     /// run's. None for no runs at all.
     fn lead_font(&self) -> Option<&FontId> {
         match &self.lead {
-            Some(Leading::Warning(font)) => Some(font),
+            Some(Leading::Warning(font) | Leading::Listed(font)) => Some(font),
             _ => self.parts.first().map(|(_, font, _)| font),
         }
     }
@@ -758,19 +761,23 @@ impl Para {
             Some(lead) => {
                 let (mark, face) = match lead {
                     Leading::Mark(mark) => (mark.as_str(), &font),
-                    Leading::Warning(face) => (WARN.trim_end(), face),
+                    Leading::Warning(face) | Leading::Listed(face) => (WARN.trim_end(), face),
                 };
                 let format = TextFormat { font_id: face.clone(), color, line_height: Some(lead_h), ..Default::default() };
                 let mut job = LayoutJob::single_section(mark.to_string(), format);
                 // A whole line tall, so the mark stands on the words' baseline.
                 job.first_row_min_height = line_h;
                 let galley = ui.painter().layout_job(job);
-                let indent = match lead {
-                    Leading::Mark(_) => galley.size().x + 8.0,
-                    Leading::Warning(face) => width_of(ui, WARN, face.clone()),
+                let (x, indent) = match lead {
+                    Leading::Mark(_) => (0.0, galley.size().x + 8.0),
+                    Leading::Warning(face) => (0.0, width_of(ui, WARN, face.clone())),
+                    Leading::Listed(face) => {
+                        let column = width_of(ui, LIST_MARK, face.clone());
+                        ((column - galley.size().x) / 2.0, column + 8.0)
+                    }
                 };
                 if at.y + galley.size().y <= self.floor {
-                    ui.painter().galley(at, galley, color);
+                    ui.painter().galley(at + vec2(x, 0.0), galley, color);
                 }
                 indent
             }
@@ -3968,20 +3975,29 @@ pub(crate) fn select_chip_look(ui: &Ui, rect: Rect, words: &str, hot: bool, lit:
     }
 }
 
-/// The marks a sentence of a list is led by in the cells: an upside's "+"
-/// and a downside's "−".
-const LIST_MARKS: [&str; 2] = ["+", "−"];
+/// The mark a sentence of a list is led by in the languages' own words: an
+/// upside's. A downside is a warning, and its mark is put on as it is drawn
+/// ([`Para::warned_listed`]).
+const LIST_MARK: &str = "+";
 
 impl Para {
     /// A sentence of a gate's or a form's in `font` and `color`: one the
-    /// cells lead with a "+" or a "−" and a space hangs its lines beside
-    /// the mark, as a list item does ([`Para::lead`]), the mark in the
-    /// line's colour; any other is set as it is.
+    /// cells lead with a "+" and a space hangs its lines beside the mark,
+    /// as a list item does ([`Para::lead`]), the mark in the line's colour;
+    /// any other is set as it is.
     pub(crate) fn listed(s: &str, font: FontId, color: Color32) -> Para {
         match s.split_once(' ') {
-            Some((mark, rest)) if LIST_MARKS.contains(&mark) => Para::new(rest.trim_start(), font, color).lead(mark),
+            Some((LIST_MARK, rest)) => Para::new(rest.trim_start(), font, color).lead(LIST_MARK),
             _ => Para::new(s, font, color),
         }
+    }
+
+    /// A warning among such sentences: its "!", narrower than their "+",
+    /// stands in the middle of their marks' column, and its words start
+    /// where theirs do, so the list has one edge ([`Para::warned`] is a
+    /// warning's anywhere else).
+    pub(crate) fn warned_listed(s: &str, font: FontId, color: Color32) -> Para {
+        Para { lead: Some(Leading::Listed(font.clone())), ..Para::new(s, font, color) }
     }
 }
 
@@ -8598,6 +8614,9 @@ mod tests {
         assert!(clicked.get());
     }
 
+    /// A list's sentences start on one edge whatever leads them: a warning
+    /// among the upsides has its "!" in the middle of their "+" column. A
+    /// dash is no mark any more: it is set as the words are.
     #[test]
     fn a_listed_sentence_hangs_beside_its_mark_and_any_other_is_set_as_it_is() {
         let ctx = context();
@@ -8606,11 +8625,23 @@ mod tests {
             let _ = Para::listed("+ Anyone can reach it", body(14.0), c).paint(ui, pos2(10.0, 10.0), 400.0);
             let _ = Para::listed("− Nobody signs in", body(14.0), c).paint(ui, pos2(10.0, 60.0), 400.0);
             let _ = Para::listed("+3 is no mark", body(14.0), c).paint(ui, pos2(10.0, 110.0), 400.0);
+            let _ = Para::warned_listed("Everyone has full control", body(14.0), c).paint(ui, pos2(10.0, 160.0), 400.0);
         });
         let drawn: Vec<String> = texts(&out).into_iter().map(|(t, _)| t).collect();
-        for w in ["+", "Anyone can reach it", "−", "Nobody signs in", "+3 is no mark"] {
+        for w in ["+", "Anyone can reach it", "− Nobody signs in", "+3 is no mark", "!", "Everyone has full control"] {
             assert!(drawn.iter().any(|t| t == w), "{w} drawn: {drawn:?}");
         }
+        let set = |w: &str| {
+            let text = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if t.galley.text() == w => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                _ => None,
+            });
+            text.unwrap_or_else(|| panic!("{w} not drawn: {drawn:?}"))
+        };
+        let (up, down) = (set("Anyone can reach it").min.x, set("Everyone has full control").min.x);
+        assert!((up - down).abs() < 0.6, "one edge: {up} and {down}");
+        let (plus, bang) = (set("+").center().x, set("!").center().x);
+        assert!((plus - bang).abs() < 0.6, "one column: {plus} and {bang}");
     }
 
     /// A picture is never sampled at under half its pixels (the window's
