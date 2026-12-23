@@ -518,7 +518,7 @@ mod tests {
         let modes: [(&str, Does); 4] = [
             ("the tab's genre list", |g| {
                 open(g, DjRow::Genres);
-                let effects = g.app.apply_event(Event::Genres(genres()));
+                let effects = g.app.apply_event(Event::Genres { seq: g.app.dj_panel.genres_seq, genres: genres() });
                 g.pend(effects);
             }),
             ("the tab's sources list", |g| open(g, DjRow::Sources)),
@@ -526,8 +526,8 @@ mod tests {
                 g.act(Act::Nav(DJ_NAV));
                 g.act(Act::DjRowKey(Row::Genres));
                 let list = g.app.dj_panel.genres.as_ref().expect("the sheet has its list");
-                let source = list.shown.expect("asked for one kind");
-                let effects = g.app.apply_event(Event::DjGenres { source, genres: genres(), sources: None });
+                let (seq, source) = (g.app.dj_panel.genres_seq, list.shown.expect("asked for one kind"));
+                let effects = g.app.apply_event(Event::DjGenres { seq, source, genres: genres(), sources: None });
                 g.pend(effects);
             }),
             ("the opening question", |g| {

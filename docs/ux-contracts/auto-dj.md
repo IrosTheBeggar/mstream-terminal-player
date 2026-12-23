@@ -667,7 +667,9 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     has both kinds; a search line that takes every letter typed; the list
     — the ones already chosen first — checkboxes toggling the draft, at
     most 200; "{count} selected". Per library. Nothing chosen is the
-    filter off; the way it cuts and the kind are kept. Its empty states:
+    filter off; the way it cuts and the kind are kept. The list is the one
+    asked for last: what comes late for another kind, or from another
+    server, changes nothing *(2026-12-22)*. Its empty states:
     "No genres found on this server." · "No genres match "{query}"." ·
     "Could not load genres", the reason dim under it. A 401 that comes
     while the list loads is taken for its answer *(2026-12-22)*, for it does
@@ -2706,6 +2708,12 @@ where this player differs, the build settled it so:
   unseen, and the music played on. Space alone ticks now, and a pause is
   the music's. Next and previous, which all of these and the skip-word
   field dropped, are the queue's likewise.
+- **2026-12-22 — A Genres list is the one asked for last** (clause 48). With
+  Generated chosen in the sheet, and Tags before that list had come, a
+  failure of the first took the second's list away, and "Could not load
+  genres" stood in its place. And with the DJ moved to another server
+  meanwhile, the genres of the one left could stand there as this one's, in
+  the terminal player's picker too.
 - **2026-12-22 — A preview or a turn with no session says so itself**
   (clauses 33 and 53). Asked before a session was up, either came back as an
   error that belonged to nobody. A preview now ends as any that fails, in its

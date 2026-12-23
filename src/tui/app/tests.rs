@@ -5319,9 +5319,55 @@ fn a_401_ends_the_genres_pickers_loading() {
         assert!(app.connected, "attic refused nobody");
         let genres = app.dj_panel.genres.as_ref().expect("it stands open");
         assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some("session expired — sign in again")));
-        app.apply_event(Event::Genres(Vec::new()));
+        app.apply_event(Event::Genres { seq: app.dj_panel.genres_seq, genres: Vec::new() });
         let genres = app.dj_panel.genres.as_ref().expect("it stands open");
         assert_eq!((genres.loading, genres.failed.as_deref()), (false, None));
+    }
+}
+
+/// The genres of the other kind asked for, or those of the server that the DJ
+/// has been moved to, while a list was on its way: the first ask's failure,
+/// coming late, took the list away that had landed since, and "Could not load
+/// genres" stood in its place. Where it was a list that came late, of a server
+/// the DJ had left, that one's genres stood there.
+#[test]
+fn a_late_answer_changes_no_genre_list_asked_for_since() {
+    type Open = fn(&mut App) -> Vec<Effect>;
+    let models: Open = |app| app.dj_genres_ask(GenreSource::Model);
+    let tags: Open = |app| app.dj_genres_ask(GenreSource::Tag);
+    let picker: Open = App::open_genre_picker;
+    // What an ask comes to: a list of one, or no answer.
+    let answer = |ask: &Effect, name: Option<&str>| {
+        let list = name.map(|name| vec![Genre { name: name.into(), track_count: None }]);
+        match (ask, list) {
+            (Effect::Api(ApiCmd::Genres { seq, .. }), Some(genres)) => Event::Genres { seq: *seq, genres },
+            (Effect::Api(ApiCmd::DjGenres { seq, source, .. }), Some(genres)) => {
+                Event::DjGenres { seq: *seq, source: *source, genres, sources: None }
+            }
+            (Effect::Api(ApiCmd::Genres { seq, .. } | ApiCmd::DjGenres { seq, .. }), None) => {
+                Event::GenresFailed { seq: *seq, why: "no answer".into() }
+            }
+            _ => panic!("no ask for the genres: {ask:?}"),
+        }
+    };
+    for (first, since, moved) in [(models, tags, false), (tags, tags, true), (picker, picker, true)] {
+        for late in [None, Some("Polka")] {
+            let mut app = connected_app();
+            app.servers.push(known_server(OFFICE));
+            let old = first(&mut app).remove(0);
+            if moved {
+                app.close_dj_picker();
+                app.dj_server = Some(OFFICE.into());
+            }
+            let new = since(&mut app).remove(0);
+            app.apply_event(answer(&old, late));
+            assert!(app.dj_panel.genres.as_ref().is_some_and(|list| list.loading), "its own are on their way");
+            app.apply_event(answer(&new, Some("Dub")));
+            app.apply_event(answer(&old, late));
+            let list = app.dj_panel.genres.as_ref().expect("it stands open");
+            assert_eq!(list.all, ["Dub"]);
+            assert_eq!(list.failed, None);
+        }
     }
 }
 
@@ -8831,10 +8877,11 @@ fn choosing_a_genre_switches_the_filter_on() {
     assert!(matches!(effects.as_slice(), [Effect::Api(ApiCmd::Genres { .. })]), "{effects:?}");
     assert!(app.dj_panel.genres.as_ref().unwrap().loading);
 
-    app.apply_event(Event::Genres(vec![
+    let genres = vec![
         Genre { name: "Ambient".into(), track_count: Some(4) },
         Genre { name: "Techno".into(), track_count: Some(9) },
-    ]));
+    ];
+    app.apply_event(Event::Genres { seq: app.dj_panel.genres_seq, genres });
     let picker = app.dj_panel.genres.as_ref().unwrap();
     assert_eq!(picker.all, vec!["Ambient", "Techno"]);
     assert!(!picker.loading);
@@ -10491,7 +10538,7 @@ fn a_failed_genres_load_ends_the_pickers_loading_with_the_reason() {
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Genres).unwrap();
     app.handle_action(Action::Activate);
     assert!(app.dj_panel.genres.as_ref().is_some_and(|p| p.loading), "Enter opens the picker, loading");
-    app.apply_event(Event::GenresFailed("boom".into()));
+    app.apply_event(Event::GenresFailed { seq: app.dj_panel.genres_seq, why: "boom".into() });
     let picker = app.dj_panel.genres.as_ref().unwrap();
     assert!(!picker.loading, "no longer loading");
     assert_eq!(picker.failed.as_deref(), Some("boom"));

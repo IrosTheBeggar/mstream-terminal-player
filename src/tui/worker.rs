@@ -279,11 +279,13 @@ pub enum ApiCmd {
     /// `reach` as for [`ApiCmd::AlbumArt`]; `None` asks the session's server.
     DjProbe { identity: String, reach: Option<crate::tui::app::Reach> },
     /// Every genre in the library the DJ's rule is for — the DJ's server
-    /// while armed, reached its own way — for the genre picker.
-    Genres { reach: Option<crate::tui::app::Reach> },
+    /// while armed, reached its own way — for the genre picker. `seq` comes
+    /// back so the App can tell the list from one asked for since.
+    Genres { reach: Option<crate::tui::app::Reach>, seq: u64 },
     /// The same library's genres of one kind (the files' tags, the model's,
     /// or both), with how many of each it has — the Genres sheet's list.
-    DjGenres { reach: Option<crate::tui::app::Reach>, source: GenreSource },
+    /// `seq` as for [`ApiCmd::Genres`].
+    DjGenres { reach: Option<crate::tui::app::Reach>, source: GenreSource, seq: u64 },
     /// The songs the account last played on a server, newest first — what
     /// the opening question and the empty queue offer under Recently
     /// played. `identity` names the server on the answer.
@@ -465,7 +467,7 @@ impl ApiCmd {
             | ApiCmd::RateSong { reach, .. }
             | ApiCmd::AddToPlaylist { reach, .. }
             | ApiCmd::TrackInfo { reach, .. }
-            | ApiCmd::Genres { reach }
+            | ApiCmd::Genres { reach, .. }
             | ApiCmd::DjGenres { reach, .. }
             | ApiCmd::DjRecent { reach, .. }
             | ApiCmd::PlaylistNames { reach, .. }
@@ -922,15 +924,15 @@ pub enum Event {
         note: Option<DjNote>,
     },
     /// Every genre in the library.
-    Genres(Vec<Genre>),
+    Genres { seq: u64, genres: Vec<Genre> },
     /// The Genres sheet's list: the genres of the kind asked for, and how
     /// many of each kind the server has (`None` from one that predates the
     /// filter, which answered every genre whatever was asked).
-    DjGenres { source: GenreSource, genres: Vec<Genre>, sources: Option<crate::api::types::GenreSources> },
+    DjGenres { seq: u64, source: GenreSource, genres: Vec<Genre>, sources: Option<crate::api::types::GenreSources> },
     /// The songs last played on `identity`, newest first, each once.
     DjRecent { identity: String, tracks: Vec<Track> },
     /// The genres could not be fetched — the picker's empty state.
-    GenresFailed(String),
+    GenresFailed { seq: u64, why: String },
     /// A journey's stops, in order. `note` explains a short or empty arc —
     /// both are answers the server gives deliberately rather than failures.
     /// `start`, `end` and `length` name the request this answers, since
@@ -1829,23 +1831,27 @@ pub(crate) fn playlist_names_event(
 
 /// A dead session is the session's business; anything else is the
 /// picker's to say (auto-dj contract, clause 48).
-pub(crate) fn genres_event(result: Result<Vec<crate::api::types::Genre>, ApiError>) -> Result<Event, ApiError> {
+pub(crate) fn genres_event(
+    seq: u64,
+    result: Result<Vec<crate::api::types::Genre>, ApiError>,
+) -> Result<Event, ApiError> {
     match result {
-        Ok(genres) => Ok(Event::Genres(genres)),
+        Ok(genres) => Ok(Event::Genres { seq, genres }),
         Err(ApiError::Unauthorized) => Err(ApiError::Unauthorized),
-        Err(e) => Ok(Event::GenresFailed(e.to_string())),
+        Err(e) => Ok(Event::GenresFailed { seq, why: e.to_string() }),
     }
 }
 
 /// The Genres sheet's answer, shaped like [`genres_event`].
 pub(crate) fn dj_genres_event(
+    seq: u64,
     source: GenreSource,
     result: Result<crate::api::types::GenresResponse, ApiError>,
 ) -> Result<Event, ApiError> {
     match result {
-        Ok(answer) => Ok(Event::DjGenres { source, genres: answer.genres, sources: answer.sources }),
+        Ok(answer) => Ok(Event::DjGenres { seq, source, genres: answer.genres, sources: answer.sources }),
         Err(ApiError::Unauthorized) => Err(ApiError::Unauthorized),
-        Err(e) => Ok(Event::GenresFailed(e.to_string())),
+        Err(e) => Ok(Event::GenresFailed { seq, why: e.to_string() }),
     }
 }
 
@@ -2386,7 +2392,7 @@ pub(crate) fn unasked(cmd: ApiCmd) -> Event {
         ApiCmd::TrackInfo { filepath, .. } => track_info_event(filepath, Err(ApiError::Config(why))),
         ApiCmd::PlaylistNames { seq, .. } => playlist_names_event(seq, Err(ApiError::Config(why))),
         ApiCmd::DjRecent { identity, .. } => dj_recent_event(identity, Err(ApiError::Config(why))),
-        ApiCmd::Genres { .. } | ApiCmd::DjGenres { .. } => Event::GenresFailed(why),
+        ApiCmd::Genres { seq, .. } | ApiCmd::DjGenres { seq, .. } => Event::GenresFailed { seq, why },
         ApiCmd::DjProbe { identity, .. } => Event::DjProbed { identity, info: None },
         // The cursor goes back as it came: no pick has moved it.
         ApiCmd::AutoDj(request) => {
@@ -2487,8 +2493,10 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
             Ok(track_info_event(filepath, result))
         }
         ApiCmd::PlaylistNames { seq, .. } => Ok(playlist_names_event(seq, c.playlists())),
-        ApiCmd::Genres { .. } => genres_event(c.genres()),
-        ApiCmd::DjGenres { source, .. } => dj_genres_event(source, crate::api::wait(c.genre_list_async(source))),
+        ApiCmd::Genres { seq, .. } => genres_event(seq, c.genres()),
+        ApiCmd::DjGenres { source, seq, .. } => {
+            dj_genres_event(seq, source, crate::api::wait(c.genre_list_async(source)))
+        }
         ApiCmd::DjRecent { identity, .. } => {
             Ok(dj_recent_event(identity, crate::api::wait(c.recently_played_async(DJ_RECENT_ASK))))
         }
@@ -5361,9 +5369,11 @@ mod tests {
             (ApiCmd::DjRecent { identity: HOST.into(), reach: None }, |answer| {
                 matches!(answer, Event::DjRecent { identity, tracks } if identity == HOST && tracks.is_empty())
             }),
-            (ApiCmd::Genres { reach: None }, |answer| matches!(answer, Event::GenresFailed(why) if why == WHY)),
-            (ApiCmd::DjGenres { reach: None, source: GenreSource::Tag }, |answer| {
-                matches!(answer, Event::GenresFailed(why) if why == WHY)
+            (ApiCmd::Genres { reach: None, seq: 6 }, |answer| {
+                matches!(answer, Event::GenresFailed { seq: 6, why } if why == WHY)
+            }),
+            (ApiCmd::DjGenres { reach: None, source: GenreSource::Tag, seq: 7 }, |answer| {
+                matches!(answer, Event::GenresFailed { seq: 7, why } if why == WHY)
             }),
             (ApiCmd::DjProbe { identity: HOST.into(), reach: None }, |answer| {
                 matches!(answer, Event::DjProbed { identity, info: None } if identity == HOST)
@@ -5623,15 +5633,15 @@ mod tests {
             genres: vec![Genre { name: "Dub".into(), track_count: Some(3) }],
             sources: Some(crate::api::types::GenreSources { tag: 2, model: 5 }),
         };
-        let event = dj_genres_event(GenreSource::Model, Ok(answer)).expect("an answer");
-        let Event::DjGenres { source, genres, sources } = event else { panic!("its own event") };
-        assert_eq!(source, GenreSource::Model);
+        let event = dj_genres_event(4, GenreSource::Model, Ok(answer)).expect("an answer");
+        let Event::DjGenres { seq, source, genres, sources } = event else { panic!("its own event") };
+        assert_eq!((seq, source), (4, GenreSource::Model));
         assert_eq!(genres.len(), 1);
         assert!(sources.is_some_and(|s| s.offers_choice()));
         // A dead session is the session's; anything else is the sheet's to say.
-        assert!(dj_genres_event(GenreSource::Tag, Err(ApiError::Unauthorized)).is_err());
-        let failed = dj_genres_event(GenreSource::Tag, Err(ApiError::Network("down".into()))).expect("said in the sheet");
-        assert!(matches!(failed, Event::GenresFailed(_)));
+        assert!(dj_genres_event(4, GenreSource::Tag, Err(ApiError::Unauthorized)).is_err());
+        let failed = dj_genres_event(4, GenreSource::Tag, Err(ApiError::Network("down".into())));
+        assert!(matches!(failed.expect("said in the sheet"), Event::GenresFailed { seq: 4, .. }));
     }
 
     #[test]

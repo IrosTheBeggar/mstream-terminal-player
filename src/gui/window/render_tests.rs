@@ -1767,7 +1767,8 @@ fn the_now_playing_cover_is_not_painted_over_its_pickers() {
                 open(gui, row);
                 if row == DjRow::Genres {
                     let genre = |name: &str| Genre { name: name.into(), track_count: Some(1) };
-                    let effects = gui.app.apply_event(Event::Genres(Vec::from(names.map(genre))));
+                    let (seq, genres) = (gui.app.dj_panel.genres_seq, Vec::from(names.map(genre)));
+                    let effects = gui.app.apply_event(Event::Genres { seq, genres });
                     gui.pend(effects);
                 }
             }

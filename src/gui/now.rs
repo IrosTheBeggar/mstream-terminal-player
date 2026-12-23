@@ -565,10 +565,11 @@ pub(crate) mod tests {
         assert!(gui.app.dj_panel.genres.is_some());
         let text = screen_text(&mut gui);
         assert!(text.contains("Genres ·") && text.contains("loading genres"), "drawn while it loads:\n{text}");
-        let effects = gui.app.apply_event(Event::Genres(vec![
+        let genres = vec![
             Genre { name: "Ambient".into(), track_count: Some(4) },
             Genre { name: "Techno".into(), track_count: Some(9) },
-        ]));
+        ];
+        let effects = gui.app.apply_event(Event::Genres { seq: gui.app.dj_panel.genres_seq, genres });
         gui.pend(effects);
         assert!(screen_text(&mut gui).contains("Techno"));
         key(&mut gui, KeyCode::Down);
@@ -603,7 +604,8 @@ pub(crate) mod tests {
         gui.app.status.position = 50.0;
         open(&mut gui, DjRow::Genres);
         let genre = |i: u32| Genre { name: format!("Genre {i:02}"), track_count: Some(1) };
-        let effects = gui.app.apply_event(Event::Genres((0..24).map(genre).collect()));
+        let genres = (0..24).map(genre).collect();
+        let effects = gui.app.apply_event(Event::Genres { seq: gui.app.dj_panel.genres_seq, genres });
         gui.pend(effects);
         let cells = screen_cells(&mut gui);
         let Some(boxed) = drawn_box(&cells, " Genres · ") else {

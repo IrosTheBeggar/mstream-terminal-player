@@ -246,6 +246,7 @@ fn dump_dj() {
         gui.act(Act::DjRowKey(row));
         if row == Row::Genres {
             let effects = gui.app.apply_event(Event::DjGenres {
+                seq: gui.app.dj_panel.genres_seq,
                 source: GenreSource::Both,
                 genres: ["Ambient", "Boom Bap", "Dub", "Techno"].iter().map(|g| Genre { name: g.to_string(), track_count: None }).collect(),
                 sources: Some(GenreSources { tag: 3, model: 2 }),
@@ -1510,6 +1511,7 @@ fn skip_words_are_typed_in_and_let_go_by_their_x() {
 /// The Genres sheet's list lands.
 fn genres_land(gui: &mut Gui, source: GenreSource, names: &[&str], sources: Option<GenreSources>) {
     let effects = gui.app.apply_event(Event::DjGenres {
+        seq: gui.app.dj_panel.genres_seq,
         source,
         genres: names.iter().map(|name| Genre { name: name.to_string(), track_count: None }).collect(),
         sources,
@@ -1603,7 +1605,8 @@ fn a_failed_genres_load_says_so_in_the_sheet() {
     let _en = english();
     let mut gui = room_gui();
     gui.act(Act::DjRowKey(Row::Genres));
-    let effects = gui.app.apply_event(Event::GenresFailed("the server said no".into()));
+    let seq = gui.app.dj_panel.genres_seq;
+    let effects = gui.app.apply_event(Event::GenresFailed { seq, why: "the server said no".into() });
     gui.pend(effects);
     let all = sheet_text(&mut gui);
     assert!(all.contains("Could not load genres") && all.contains("the server said no"), "{all}");

@@ -1643,6 +1643,9 @@ pub struct DjPanel {
     /// The genre chooser, when open over the tab: a list you toggle
     /// through needs the keyboard to itself.
     pub genres: Option<GenrePicker>,
+    /// The number of the newest ask for its list: an older one is of the
+    /// other kind, or of a server that the DJ has left.
+    pub genres_seq: u64,
     /// The sources chooser (clause 42), when open — the same shape.
     pub sources: Option<GenrePicker>,
     /// Preview's picks, and what the pool looked like.
@@ -1657,6 +1660,7 @@ impl Default for DjPanel {
             rows: DjPanel::rows_for(&dj::Settings::default(), None, false),
             row: 0,
             genres: None,
+            genres_seq: 0,
             sources: None,
             sample: Vec::new(),
             sample_pending: false,
@@ -6312,8 +6316,8 @@ impl App {
             // bookkeeping happens in one place (audit #57).
             event @ (Event::AutoDjSample { .. }
             | Event::Journey { .. }
-            | Event::Genres(_)
-            | Event::GenresFailed(_)
+            | Event::Genres { .. }
+            | Event::GenresFailed { .. }
             | Event::DjGenres { .. }
             | Event::DjRecent { .. }
             | Event::AutoDjPick { .. }

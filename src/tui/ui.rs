@@ -2646,10 +2646,11 @@ mod tests {
         app.dj_panel.row =
             app.dj_panel.rows.iter().position(|r| *r == DjRow::Genres).unwrap();
         app.handle_action(Action::Activate);
-        app.apply_event(crate::tui::worker::Event::Genres(vec![
+        let genres = vec![
             crate::api::types::Genre { name: "Ambient".into(), track_count: None },
             crate::api::types::Genre { name: "Techno".into(), track_count: None },
-        ]));
+        ];
+        app.apply_event(crate::tui::worker::Event::Genres { seq: app.dj_panel.genres_seq, genres });
 
         let text = draw_sized(&mut app, 100, 34);
         assert!(text.contains("[ ] Ambient"), "got:\n{text}");
