@@ -782,8 +782,10 @@ fn retry(gui: &mut Gui) {
 // ── The form's submit ───────────────────────────────────────────────────────
 
 /// How long the plain-http warning stands before a press is its answer: past
-/// the first repeat of a key that is held, at its slowest setting, and past a
-/// double click's second half. Nobody has read it sooner.
+/// the first repeat of a held key at Windows' slowest setting, and past a
+/// double click's second half. Nobody has read it sooner. The window hands on
+/// no repeat of Enter; in a terminal they look like presses, and the first of
+/// them is an answer where the system waits longer than this before it.
 const READ_FIRST: Duration = Duration::from_millis(1200);
 
 /// Plain http past the local network puts the password on the wire in the

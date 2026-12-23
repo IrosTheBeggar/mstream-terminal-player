@@ -98,8 +98,10 @@ parent changes a peer's label only.
    *This surface:* a password that would cross the internet over plain http
    is held back once for each address, with that said, a sign-in's as an
    Add's; the same press again sends it, once the words have stood for 1.2 s,
-   counted anew from each press that comes sooner: not a key that is held
-   still, nor a double click. Back is no yes to them.
+   counted anew from each press that comes sooner: not a double click, nor
+   Enter held still, which is one press in the window. A terminal cannot tell
+   a repeat from a press, so there a held Enter does send it where the system
+   waits longer than that before it repeats a key. Back is no yes to the words.
    Home is not the internet: `.local`, `.lan`, `.home.arpa` and `.internal`,
    a name without a dot, and the private addresses, a tailnet's among them.
    A password goes with the page it was typed on: Back, or a server picked
@@ -1123,7 +1125,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
   long sent the password with the words unread, as a double click did; and
   it came at home as well, for a `.lan` name or a tailnet's address, which
   are asked over plain http now where they are typed without a scheme, as a
-  `.local` name is. A password typed for one address stood in the field under
+  `.local` name is. In the window a held Enter is one press now, wherever it
+  is pressed: the clock alone lets a repeat through where the system waits long
+  before it. A password typed for one address stood in the field under
   the next. A server tried as a public one that was not took the name typed
   for it out of the form, and the trust in its certificate. And what an input
   method composed was printed as it was typed, a password's letters among it;

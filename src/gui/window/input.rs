@@ -290,11 +290,13 @@ impl Translator {
     /// events.
     pub(super) fn translate(&mut self, raw: Raw, grid: Grid) -> Vec<TermEvent> {
         match raw {
-            Raw::Key { named, text, bare, physical, mods, pressed, repeat: _ } => {
+            Raw::Key { named, text, bare, physical, mods, pressed, repeat } => {
                 // A held key's repeats are presses, as a terminal sends
                 // them; a release is nothing, as a terminal without the
-                // kitty protocol never reports one.
-                if !pressed {
+                // kitty protocol never reports one. Enter alone is one
+                // press however long it is held: a repeat of it would say
+                // yes to the question that the press has just raised.
+                if !pressed || (repeat && named == Some(Named::Enter)) {
                     return Vec::new();
                 }
                 key(named, text.as_deref(), bare, physical, mods)
@@ -1052,6 +1054,27 @@ mod tests {
             repeat: true,
         };
         assert_eq!(codes(&t.translate(repeat, GRID)), [(KeyCode::Char('j'), NONE)]);
+    }
+
+    /// Enter held down answered what its own press had raised: a password
+    /// went over plain http, its warning unread, where the system waits long
+    /// before it repeats a key.
+    #[test]
+    fn a_held_enter_is_one_press() {
+        let held = |named: Named, text: Option<&str>, mods: Mods| {
+            let mut raw = press(Some(named), text, mods);
+            let Raw::Key { repeat, .. } = &mut raw else { panic!("not a key") };
+            *repeat = true;
+            one(raw)
+        };
+        let shift = Mods { shift: true, ..Mods::default() };
+        assert_eq!(one(press(Some(Named::Enter), Some("\r"), Mods::default())), [(KeyCode::Enter, NONE)]);
+        for mods in [Mods::default(), shift] {
+            assert!(held(Named::Enter, Some("\r"), mods).is_empty(), "{mods:?}");
+        }
+        // The keys that walk and rub out go on.
+        assert_eq!(held(Named::Down, None, Mods::default()), [(KeyCode::Down, NONE)]);
+        assert_eq!(held(Named::Backspace, Some("\u{8}"), Mods::default()), [(KeyCode::Backspace, NONE)]);
     }
 
     #[test]
