@@ -657,10 +657,11 @@ pub(crate) struct Wizard {
     /// the next folder in it. Not once it was closed or left for a path
     /// typed, whatever is still to come ([`Wizard::stop_browsing`]).
     browsing: bool,
-    /// What was found to stand of a folder changed on its way
-    /// ([`Wizard::overtaken`]), and could not be read: a Continue pressed
-    /// after the change had the line, or another folder's failure. Said as
-    /// the folders have gone through.
+    /// What came of a folder and could not be read, since a Continue had the
+    /// line, or another folder's failure: a change made on its way does not
+    /// hold ([`Wizard::overtaken`]), nor does a name typed for one that the
+    /// server has ([`Wizard::finish_rename`]). Said as the folders have gone
+    /// through.
     unsaid: Option<String>,
     /// What the folder browser is to show next: the first listing waits here
     /// for a name being typed, for another window and for a button that is
@@ -1313,15 +1314,21 @@ impl Wizard {
 
     /// Ends a rename, the name kept. A row can become the server's while
     /// its name is being typed: the field stays, or the rest of the word
-    /// would be the screen's keys, and what is in it goes nowhere. A name
-    /// left as it was is not the user's: taken for that, `media` stood
-    /// though the server had one, whose answer came later.
+    /// would be the screen's keys, and what is in it goes nowhere, which is
+    /// said. A name left as it was is not the user's: taken for that, `media`
+    /// stood though the server had one, whose answer came later.
     fn finish_rename(&mut self) {
         if let Some((row, draft)) = self.editing.take() {
             if let Some(folder) = self.folders.get_mut(row) {
                 let clean = sanitize_name(draft.value());
                 if folder.committed {
                     self.note = Some((t!("note.committed_rename").to_string(), false));
+                    // Where Continue ends it that line is under the busy
+                    // words at once, and the next answer clears it. A name
+                    // that is the server's too is not lost.
+                    if !clean.is_empty() && clean != self.renamed_from && clean != folder.name {
+                        self.unsaid = Some(t!("note.committed_renamed", name = folder.name).to_string());
+                    }
                 } else if !clean.is_empty() && clean != self.renamed_from {
                     folder.name = clean;
                     folder.named_by_user = true;
@@ -4415,6 +4422,46 @@ pub(crate) mod tests {
         assert_eq!(wizard.folders[0].name, "a", "not alone any more");
         wizard.apply(Done::FoldersCommitted { committed: vec![pair("media", "/srv/a")], error: None });
         assert_eq!(wizard.note, None);
+    }
+
+    /// A name being typed as the server takes its folder, or turns out to
+    /// have it, goes nowhere. Ended by Continue, the line that says so was
+    /// under the busy words in the same moment, and gone with the next
+    /// answer: it is said by the folder's name as the folders have gone
+    /// through. A name left as it was, or typed as the server has it, is no
+    /// loss.
+    #[test]
+    fn a_name_typed_for_a_folder_the_server_has_is_said_to_be_lost() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let stays = |name: &str| Some((t!("note.committed_renamed", name = name).to_string(), false));
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
+        wizard.add_folder("/srv/a".to_string());
+        wizard.add_folder("/srv/b".to_string());
+        wizard.act(Act::ContinueFolders);
+        let went = vec![pair("a", "/srv/a"), pair("b", "/srv/b")];
+        assert_eq!(sent(&mut wizard, &tx, &rx), std::slice::from_ref(&went));
+        wizard.act(Act::RenameFolder(1));
+        type_keys(&mut wizard, &tx, "x");
+        wizard.apply(Done::FoldersCommitted { committed: went, error: None });
+        assert!(wizard.screen == Screen::Folders && wizard.editing.is_some(), "the name is still being typed");
+        wizard.act(Act::ContinueFolders);
+        assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()], "nothing new for the server");
+        wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
+        assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, stays("b")));
+
+        // The same with the server's first answer, which has the folder.
+        for (typed, servers, said) in [("-2", "tunes", stays("tunes")), ("", "tunes", None), ("-2", "media-2", None)] {
+            let (mut wizard, tx, rx) = asking();
+            wizard.add_folder("/srv/music".to_string());
+            wizard.act(Act::RenameFolder(0));
+            type_keys(&mut wizard, &tx, typed);
+            wizard.apply(Done::Ping(Ok(Ok(vec![pair(servers, "/srv/music")]))));
+            wizard.act(Act::ContinueFolders);
+            assert_eq!(sent(&mut wizard, &tx, &rx), [Vec::new()]);
+            wizard.apply(Done::FoldersCommitted { committed: Vec::new(), error: None });
+            assert_eq!((wizard.screen, wizard.note.clone()), (Screen::Extras, said), "{typed:?} typed on, {servers} there");
+        }
     }
 
     /// Whether the cells draw the first page's Continue as a button to press.
