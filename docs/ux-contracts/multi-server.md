@@ -1074,11 +1074,7 @@ additions to drawn idioms. Revisit if discussion disagrees.
     all the same: an old one is what the next launch dials;
   - a code pasted for a server of the list asks for its password again;
   - in the GUI a server whose code is taken back while it is being
-    connected opens for that run, and is not listed. In the terminal player
-    Esc takes no code back: the server opens, and is saved with it;
-  - any address typed into the terminal player's connect form is trusted as
-    the server that the player started on is: where that one's certificate
-    is accepted unchecked, so is the other's;
+    connected opens for that run, and is not listed;
   - the peers of a server opened with `--server`, one without accounts that
     is on no list, are listed before it is: picked, they say that the server
     they are reached through is gone, until another one is picked or the
@@ -1104,9 +1100,6 @@ additions to drawn idioms. Revisit if discussion disagrees.
   - a listing asked of the last server can land in the next one's room;
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
-  - in the terminal player the server it opened on can answer over an
-    address sent from the connect form, and opens first, or instead where
-    that one fails or asks for a sign-in;
   - an edit of a server whose session is up is saved and not used until it
     is next connected, its new address among it, and as it is left the
     account's name goes back to the one the session had; and a song held

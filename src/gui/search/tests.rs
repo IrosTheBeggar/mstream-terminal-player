@@ -366,7 +366,6 @@ fn went_home(gui: &Gui, pick: &Pick, room: usize, what: &str) {
 
 fn no_prompt(gui: &Gui, what: &str) {
     assert!(!gui.app.editing_query && !gui.app.filtering, "{what}: no prompt left under it");
-    assert!(!gui.app.show_help, "{what}: no Cancel too many, which is the App's help screen");
 }
 
 /// The banner's `[X]` lets each of the five picks go in one press, whatever
@@ -397,15 +396,14 @@ fn the_banners_x_lets_every_pick_go_over_every_prompt() {
         gui.app.dj_keyword = Some("li".into());
         gui.act(Act::CaptureCancel);
         assert_eq!((gui.app.capture, gui.app.dj_keyword.clone()), (None, None), "{what}");
-        assert!(!gui.app.show_help, "{what}");
         if let Some(home) = pick.home {
             assert_eq!((gui.screen, gui.active), (Screen::Library, home), "{what}: home");
         }
     }
-    // With no pick there is nothing to let go, and no Cancel is sent.
+    // With no pick there is nothing to let go.
     let mut gui = stage();
     gui.act(Act::CaptureCancel);
-    assert!(!gui.app.show_help);
+    assert_eq!(gui.app.capture, None);
 }
 
 /// Esc takes one layer at a time: the prompt first, the pick standing and no

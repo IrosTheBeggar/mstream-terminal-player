@@ -151,6 +151,13 @@ struct Tunnel {
     status: crate::quickconnect::TunnelStatus,
 }
 
+/// The window's sign-in form, as `gui::servers` keeps it for a session: where
+/// it stands, and whether what was typed there is out.
+struct Form {
+    server: String,
+    submitting: bool,
+}
+
 #[derive(Default)]
 struct Slot {
     tunnel: Option<Tunnel>,
@@ -159,6 +166,7 @@ struct Slot {
 
 struct World {
     app: App,
+    form: Option<Form>,
     began: Instant,
     now: Instant,
     sites: Vec<Site>,
@@ -257,6 +265,7 @@ impl World {
             .collect();
         World {
             app,
+            form: None,
             began: now,
             now,
             sites,
@@ -438,7 +447,7 @@ impl World {
                     None => self.say(Event::TunnelFailed { id, rejected: false, why: "no open tunnel to update".into() }),
                 }
             }
-            ApiCmd::ArtWithdraw { .. } | ApiCmd::Shutdown => {}
+            ApiCmd::ArtWithdraw { .. } => {}
             cmd if crate::tui::worker::rides_session(&cmd) && self.changing.is_some() => self.held.push_back(cmd),
             cmd if crate::tui::worker::is_connection_change(&cmd) => self.changing = Some(cmd),
             cmd => {
@@ -738,6 +747,24 @@ impl World {
         }
     }
 
+    /// The window's shell sees each answer before the App has it, and opens
+    /// its form by what the App says of it (`gui::servers::observe`).
+    fn observe(&mut self, event: &Event) {
+        let sent = self.form.as_ref().is_some_and(|form| form.submitting);
+        let opened = match event {
+            Event::Connected { id, .. } if !self.app.overtaken(id) => None,
+            Event::NeedsLogin { token, .. } if self.app.guest_turned_away(token) => return,
+            Event::NeedsLogin { server, id, token } if sent || self.app.wants_sign_in(id, token) => Some(server.clone()),
+            Event::Unauthorized { token } if self.app.signed_out_by(token) => Some(self.app.session.server.clone()),
+            Event::Error(_) => {
+                self.form.iter_mut().for_each(|form| form.submitting = false);
+                return;
+            }
+            _ => return,
+        };
+        self.form = opened.map(|server| Form { server, submitting: false });
+    }
+
     fn land(&mut self) {
         let Some(Said { event, refused }) = self.out.pop_front() else { return };
         if let Event::TunnelClosed { id } = &event
@@ -765,15 +792,15 @@ impl World {
         let was = (self.app.connected, self.app.session.token.clone(), self.app.session.server_id.clone());
         let doubted: Vec<Option<String>> =
             self.sites.iter().map(|s| self.app.direct.get(&s.id).and_then(|d| d.refused.clone())).collect();
-        // The window's shell asks this of the App before the App hears it.
-        let form = matches!(&event, Event::Unauthorized { token } if self.app.signed_out_by(token));
         let dialled = matches!(event, Event::TunnelFailed { .. } | Event::TunnelStatus { .. }) && !self.strict;
         let still_out = matches!(event, Event::Error(_)) && !self.strict && self.connects_out() > 0;
-        let waits = (self.app.connecting, self.app.connect.submitting);
+        let waits = (self.app.connecting, self.form.as_ref().is_some_and(|form| form.submitting));
         let connect = if self.pasted { self.of_the_paste(&event) } else { None };
+        self.observe(&event);
         let effects = self.app.apply_event(event);
         if still_out {
-            (self.app.connecting, self.app.connect.submitting) = waits;
+            self.app.connecting = waits.0;
+            self.form.iter_mut().for_each(|form| form.submitting = waits.1);
         }
         if let Some(cmd) = connect {
             self.tell(|| format!("    the window asks {cmd:?}"));
@@ -793,8 +820,8 @@ impl World {
             if was.0 && its_own && !signed_out {
                 self.fail("the session's own 401 went unheard", self.sites[at].name);
             }
-            if form != signed_out {
-                self.fail("the window's form and the App's differ", self.sites[at].name);
+            if signed_out && self.form.is_none() {
+                self.fail("signed out, and no form to sign in with", self.sites[at].name);
             }
         }
         for (at, before) in doubted.into_iter().enumerate() {
@@ -864,6 +891,7 @@ impl World {
         }
         self.keep_place();
         self.picked = to;
+        self.form = None;
         self.leave();
         let own = self.own(to);
         let known = self.app.servers[own].clone();
@@ -967,15 +995,10 @@ impl World {
     }
 
     fn sign_in(&mut self) {
-        if self.app.connected || self.app.connect.stage != ConnectStage::Direct || self.app.connect.submitting {
-            return;
-        }
-        (self.app.connect.username, self.app.connect.password) = ("paul".into(), "pw".into());
-        let mut effects = self.app.handle_action(Action::Submit);
-        if effects.is_empty() {
-            effects = self.app.handle_action(Action::Submit);
-        }
-        self.send(effects, true);
+        let Some(form) = self.form.as_mut().filter(|form| !form.submitting) else { return };
+        form.submitting = true;
+        let effect = Effect::Api(signing_in(&self.app, &form.server));
+        self.send(vec![effect], true);
     }
 
     fn step(&mut self, step: Step) {
@@ -1011,6 +1034,8 @@ impl World {
                 }
             }
             Step::Again => {
+                // It lies under the form, which is closed first.
+                self.form = None;
                 let effects = self.app.reconnect();
                 self.send(effects, true);
             }
@@ -1109,8 +1134,7 @@ impl World {
         if session.tunnel_code.is_some() && session.tunnel_code != self.app.servers[own].pairing {
             return self.fail("another server's pairing code", self.sites[me].name);
         }
-        let form = &self.app.connect;
-        if form.stage == ConnectStage::Direct && !form.server.is_empty() {
+        if let Some(form) = &self.form {
             let at = self.owner(&form.server);
             if at.is_none_or(|at| self.sites[at].parent.is_some()) || (!self.app.connected && at != Some(own)) {
                 let what = format!("{} for {}", form.server, self.sites[me].name);
@@ -1236,7 +1260,7 @@ impl World {
         let still = waits.into_iter().find(|(_, waits)| *waits).map(|(what, _)| what);
         let told = app.connected
             || app.session.server_id.is_empty()
-            || app.connect.stage == ConnectStage::Direct
+            || self.form.is_some()
             || app.message.as_ref().is_some_and(|message| message.kind == MessageKind::Error);
         let message = format!("{:?}", app.message);
         if let Some(what) = still {
@@ -1318,7 +1342,7 @@ impl World {
                 }
                 in_vain = true;
                 continue;
-            } else if self.app.connect.stage == ConnectStage::Direct {
+            } else if self.form.is_some() {
                 self.sign_in();
                 self.step(Step::Settle);
                 in_vain = !self.app.connected;

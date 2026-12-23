@@ -46,8 +46,7 @@ enum Probe {
     Unreachable,
 }
 
-/// Which page of the add flow is showing — the TUI connect screen's own
-/// stages, worn modal.
+/// Which page of the add flow is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FormStage {
     /// Pick how to reach the server: standard, or Quick Connect.
@@ -92,8 +91,8 @@ pub(crate) struct Form {
     /// edits save and stay.
     pub switch: bool,
     pub session_login: bool,
-    /// The URL whose plain-http warning has been acknowledged (the TUI
-    /// connect form's own rule: warn once, let the answer be yes).
+    /// The URL whose plain-http warning has been acknowledged: warn once,
+    /// let the answer be yes.
     pub insecure_ack: Option<String>,
     /// The URL field reads but never takes a key: the bundled server's,
     /// whose address is the launcher's (contract clause 53), and a sign-in
@@ -878,7 +877,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
 
     // The session-login flavour goes through the funnel: the api worker
     // installs the client, Connected repoints the session, SaveSession
-    // persists — exactly the TUI connect screen's road.
+    // persists.
     if session_login {
         if !public && password.is_empty() {
             if let Some(form) = gui.servers.form.as_mut() {
@@ -1160,9 +1159,8 @@ fn signs_in_at(gui: &Gui, server: &str) -> bool {
     gui.servers.form.as_ref().is_some_and(|f| f.session_login && config::same_server(&f.server, server))
 }
 
-/// Watch the worker's session events go by, BEFORE the App applies them —
-/// the GUI has no TUI connect screen, so the answers that would land there
-/// open the form instead.
+/// Watch the worker's session events go by, BEFORE the App applies them:
+/// a server that asks for a sign-in opens the form.
 pub(crate) fn observe(gui: &mut Gui, event: &Event) {
     match event {
         Event::Connected { server, id, .. } => {
@@ -2162,8 +2160,8 @@ fn draw_form(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     }
 }
 
-/// The chooser: the two ways in, the TUI connect screen's own menu worn
-/// modal. The focused way is the primary button; ↑↓ or Tab flips.
+/// The chooser: the two ways in. The focused way is the primary button; ↑↓
+/// or Tab flips.
 fn draw_choose(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.click(area, Act::Guard);
     let inner = modal_frame_on(frame, &mut gui.ui, area, 60, 12, th().accent);
