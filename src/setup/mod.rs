@@ -578,8 +578,9 @@ pub(crate) struct Wizard {
     /// the committed rows, since a row can be taken off the list here and
     /// two libraries can be of one folder, which has one row.
     on_server: Vec<(String, String)>,
-    /// The server answered, but its own list was not read: `on_server` can
-    /// lack names it has. Continue asks for it once more before it sends.
+    /// The server's own list was not read, whether it answered without it or
+    /// not at all: `on_server` can lack names it has. Continue asks for it
+    /// once more before it sends.
     list_unread: bool,
     /// A Continue waits behind that ask ([`Wizard::send_folders`]).
     send_behind: bool,
@@ -1477,6 +1478,11 @@ impl Wizard {
                 }
             }
             Done::Ping(Err(e)) => {
+                // What the server has is as unknown as where its list alone
+                // failed: taken for nothing, a new folder goes up as `media`,
+                // which it may have, and is refused at every press. One that
+                // is set up already has nothing more to say here.
+                self.list_unread = !matches!(e, ApiError::Unauthorized);
                 // What was asked for meanwhile can't go on past this, and
                 // its own failure would be written over what is said here.
                 self.withdraw(Op::is_of_the_folders);
@@ -4215,6 +4221,29 @@ pub(crate) mod tests {
         wizard.apply(Done::Ping(Err(ApiError::Network("refused".into()))));
         assert!(sent(&mut wizard, &tx, &rx).is_empty() && wizard.busy.is_none());
         assert!(wizard.said().is_some_and(|(note, _)| note.starts_with("could not reach the server")));
+    }
+
+    /// A first call that does not get through leaves the server's list
+    /// unread as well: Continue is live with no folder added, and asks for
+    /// the list before a folder goes. Taken for a server with no folders, it
+    /// was sent the new one as `media`, a name it had, and refused it at
+    /// every press. One that is set up already is asked for nothing more.
+    #[test]
+    fn a_first_call_that_does_not_get_through_leaves_the_servers_list_unread() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let (mut wizard, tx, rx) = asking();
+        wizard.apply(Done::Ping(Err(ApiError::Network("refused".into()))));
+        assert!(wizard.can_continue() && cells_continue(&mut wizard), "no folder added, and there is the list to ask for");
+        wizard.add_folder("/srv/new".to_string());
+        wizard.act(Act::ContinueFolders);
+        assert!(sent(&mut wizard, &tx, &rx).is_empty(), "the list first");
+        assert_eq!(wizard.sent, Some(Op::Ping));
+        wizard.apply(Done::Ping(Ok(Ok(vec![pair("media", "/srv/music")]))));
+        assert_eq!(sent(&mut wizard, &tx, &rx), [[pair("new", "/srv/new")]], "under a name the server has not");
+
+        let (mut wizard, ..) = asking();
+        wizard.apply(Done::Ping(Err(ApiError::Unauthorized)));
+        assert!(!wizard.can_continue() && !cells_continue(&mut wizard), "set up already: nothing to ask for");
     }
 
     /// The list touched while the folders are on their way: the answer is
