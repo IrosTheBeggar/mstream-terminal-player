@@ -489,7 +489,7 @@ comes from the cache, or a download, beside them.
       flash, from `L` asked when Details opens, or from a read), On the
       board (the firmware, its flash mode where its ELF tells it, and its
       ELF; clause 41), This player (the version it carries and where it came
-      from, or why it could not be had), Card (the kind, the exact bytes,
+      from, or "! " and why it could not be had), Card (the kind, the exact bytes,
       where its free space came from), Written (after a write this visit,
       clause 41) — then the board's
       log in the page's grammar (mm:ss dim; a phase in the accent, a fact in
@@ -636,9 +636,9 @@ comes from the cache, or a download, beside them.
     started unasked, never during a write. While it runs the row is the
     kit's scan widget with its percentage ("counting free space…"); when it
     is done the bar and the numbers take its place. The firmware refuses
-    while music plays, and the row then says "Pause the music on the player
-    first, then count." in gold; a count the library update or the card
-    refused says so in the row.
+    while music plays, and the row then says "! Pause the music on the
+    player first, then count." in gold; a count the library update or the
+    card refused says so in the row.
 22. **Read the board** is the one reset outside a write. It is offered
     only to a board that does not answer, the cost said on the card before
     it ("Reading it restarts the board for a few seconds."), and it has no
@@ -655,10 +655,11 @@ comes from the cache, or a download, beside them.
     (the width the area allows on the standalone page), centred in the
     page's area, with no `[X]` and no scrim: a gold bold title, then what
     goes on and how long it takes, what you will see, what stays (one green
-    line) or, with the erase box, what goes, and the one danger; its
-    buttons at the bottom right, **the safe choice first and wearing the
-    modal primary**, named for what stays — *◂ Keep v0.7.0*, *◂ Keep it as
-    it is* (an install), *◂ Keep them as they are* (Update all) — then the
+    line) or, with the erase box, what goes, and the one danger (a sentence
+    in gold is a warning, led by "! " with its other rows in under its
+    words; the title asks, and is not); its buttons at the bottom right,
+    **the safe choice first and wearing the modal primary**, named for what
+    stays — *◂ Keep v0.7.0*, *◂ Keep it as it is* (an install), *◂ Keep them as they are* (Update all) — then the
     write in the dim secondary. Its titles: *Update from v0.7.0 to v0.8.0?*
     · *Replace v0.6.0-37-g221d99d with v0.8.0?* · *Install mStream firmware
     v0.8.0?* · *Write v0.8.0 again?* · *Go back from v0.9.0 to v0.8.0?* ·
@@ -714,7 +715,7 @@ comes from the cache, or a download, beside them.
     - The right edge says, in order of precedence: the write's words
       ("writing COM3…") and Update all's ("Update all · 2 of 3"); "syncing
       Car music…" while a sync runs; "reading E:…" while a card is read;
-      the needs-an-update count, "1 of 2 needs an update" (gold) where one
+      the needs-an-update count, "! 1 of 2 needs an update" (gold) where one
       does and **Update all (2)** (a dim text button, `a`) where two or
       more do; else the count of players and cards ("2 players plugged
       in", "1 player · 1 card", "2 cards"), or the mix ("2 players · 1
@@ -806,7 +807,8 @@ comes from the cache, or a download, beside them.
       two: a card shows up once the computer has mounted it, and the
       computer's own disks and fixed disks are never listed. Then the
       serial ports seen and the card readers seen.
-    - Ports or volumes that cannot be listed at all say so in gold.
+    - Ports or volumes that cannot be listed at all say so in gold, led by
+      "! ".
 
 ### The command line
 
@@ -968,7 +970,7 @@ comes from the cache, or a download, beside them.
     **Reset** (`x`) at the value column's right edge, on the first of its
     lines with room for it (else on a row of its own); while the image is
     fetched, a dim line under it with its percent ("getting it… 42%"); one
-    that cannot be had, why, in gold, under it. Applying starts the image's
+    that cannot be had, "! " and why, in gold, under it. Applying starts the image's
     download (or reads the build again) at once, so the gate's yes rarely
     waits. The write's own words name the version it puts on and, where
     the gate names one, the mode ("writing v0.8.0 in DIO… 41%"). The chip, the port
@@ -1057,7 +1059,7 @@ comes from the cache, or a download, beside them.
     left out: its next write is v0.7.0. Write it from its tab."), and the
     count, *Update all (2)*, counts only the boards it will write. Where
     fewer than two would be written the row's right edge says how many
-    need an update ("2 of 4 need an update").
+    need an update ("! 2 of 4 need an update").
 43. **The command line keeps parity.** `--release` and `--firmware` are
     every board's next write, never what it is measured against: the card
     is judged against the pin, its Next write line says where the choice
@@ -1545,10 +1547,10 @@ comes from the cache, or a download, beside them.
 
       Their words are new with part B6 (`fmt_refused_*`, the second
       answer's among them, and `fmt_failed_*`): the set drew none. Each
-      fits the hosted busy line, 96 cells, beside the longest port name
-      the page shows (16 cells, a Mac's `cu.usbmodem14101`). Leaving the
-      tab doesn't stop a format: the player formats on its own, and coming
-      back asks the board again (clause 5).
+      fits the hosted busy line, 96 cells, behind its "! " and beside the
+      longest port name the page shows (16 cells, a Mac's
+      `cu.usbmodem14101`). Leaving the tab doesn't stop a format: the player
+      formats on its own, and coming back asks the board again (clause 5).
     - **On the player** (part B5, as built at d8855d7): step 1, the
       firmware's question, its words by the card, with *Cancel* and
       *Format…*; step 2, "Erase the whole card?", **the hold** (the user's
@@ -1856,8 +1858,10 @@ comes from the cache, or a download, beside them.
     16-point semibold and the port, the serial or the card's drive and
     size dim in the monospace on the name's baseline, gone whole within 16
     points of it; the labels in tracked small capitals in their 140-point
-    column; the cells' verdict glyphs (✓ ! ✗ ?) as the kit's LED in their
-    colour; their bar as the kit's LED meter, lit as the cells fill it (one
+    column; the "!" the cells lead a warning with typed as they type it, in
+    its words' face and on their baseline, and their other verdict glyphs
+    (✓ ✗ ?) as the kit's LED in their colour, both in the one 16-point
+    column before the words; their bar as the kit's LED meter, lit as the cells fill it (one
     segment for a sliver, the last only when whole); their scan as the
     kit's ten segments, its share on its words' baseline; the figures —
     sizes, versions, counts, times, serials, ports, a card's drive letter —
@@ -1873,8 +1877,8 @@ comes from the cache, or a download, beside them.
     Check) — so a card with Details open still says what it is at the
     default window; the value rows that say what the primary will do — the
     block a board's primary acts on (Firmware, or the SD card for Format),
-    Next sync and Next write, a failure's or a warning's words behind a
-    gold LED, and a block that holds a control (the SD card's Count free
+    Next sync and Next write, a failure's words behind a gold LED or a
+    warning's behind their "!", and a block that holds a control (the SD card's Count free
     space or Format link, Next write's Reset), so no control goes while the
     room holds it — and work under way (a write, a format, a sync); while
     Details is open, its rule and its links (Write again, Format as FAT32…,
@@ -3740,3 +3744,17 @@ setting no locale, prints in English.
   a modal that dims the window, and a path being typed shows no
   caret of its own there. Whether the chrome's popups may
   float over the page is still the owner's to say.
+- **2026-12-22 — A warning leads with "! " (clauses 18, 21, 23, 25, 30, 38,
+  42, 59 and 70).** Every line in the gold is to, in either face
+  (docs/ui-kit.md, Warnings), and here some did and some did not. The count
+  at the subjects row's right edge, a count refused while music plays, a
+  next write's image and the player's own that could not be had, a port
+  list that failed, and the gates' gold sentences have the mark now; the
+  busy line's errors had it by the shared line. A gate's title asks, and
+  has none. In the window a line the cells led with "!" had a gold LED, as
+  a failure's ✗ has, so the two looked alike: the "!" is typed there too. A
+  failure's line keeps the LED it had. The tabs' marks, "· ! 2 skipped" in
+  its line and the log's failed lines are as they were. With the mark, a
+  few of the format's ends ran a cell or two over the busy line beside a
+  Mac's port in eight languages, and were shortened; the floor test
+  measures them with it.

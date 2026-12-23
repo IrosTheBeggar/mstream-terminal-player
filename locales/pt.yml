@@ -3274,7 +3274,7 @@ dev:
     fmt_refused_card: "Não perguntado: nenhum cartão responde em %{port}."
     fmt_refused_other: "Não perguntado: %{port} respondeu %{why}."
     fmt_refused_second_card: "Não formatado: %{port} tem outro cartão desde que arrancou, ou nenhum responde."
-    fmt_refused_second_size: "Não formatado: o FAT32 não aceita o cartão de %{port} (menos de 42 MB ou 2 TB ou mais)."
+    fmt_refused_second_size: "Não formatado: o FAT32 não aceita o cartão de %{port} (menos de 42 MB, 2 TB ou mais)."
     fmt_refused_second_busy: "Não formatado: %{port} já estava a reiniciar; tente de novo quando voltar."
     fmt_refused_second_other: "Não formatado: %{port} respondeu %{why}; nada foi apagado."
     fmt_failed_card: "Não formatado: após reiniciar respondeu outro cartão, ou nenhum, em %{port}."
