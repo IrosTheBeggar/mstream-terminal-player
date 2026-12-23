@@ -2254,7 +2254,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             }
             SEARCH_NAV if gui.search_view.held => t!("gui.tips.search"),
             SEARCH_NAV => t!("gui.tips.search_stowed"),
-            SONIC_NAV => std::borrow::Cow::from(sonic::tips(gui)),
+            SONIC_NAV if gui.app.connected => std::borrow::Cow::from(sonic::tips(gui)),
             DISCOVER_NAV if gui.app.connected => std::borrow::Cow::from(discover::tips(gui)),
             PEER_RECS_NAV if gui.app.connected => std::borrow::Cow::from(peer_recs::tips(gui)),
             PLAYLISTS_NAV if gui.app.connected => {
@@ -9679,6 +9679,65 @@ mod tests {
             assert!(text.contains(needed), "missing {needed:?}:\n{text}");
         }
         assert!(text.contains("Vela - Cassini IV"), "got:\n{text}");
+    }
+
+    /// With no session the room shows the offline page, and nobody sees the path
+    /// under it, plotted before a sign-in ran out: no key works it, the cursor
+    /// held or stowed, and the tips name none. Enter put its songs in the queue.
+    /// A window left open over the room keeps its own keys.
+    #[test]
+    fn with_no_session_no_key_works_a_path_nobody_sees() {
+        use crate::tui::app::{SonicSide, SonicView};
+        let _en = crate::setup::tests::in_locale("en");
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        for (view, held) in [
+            (SonicView::Results, true),
+            (SonicView::Results, false),
+            (SonicView::Setup, true),
+            (SonicView::Setup, false),
+        ] {
+            let at = format!("{view:?}, held {held}");
+            let mut gui = sonic_gui();
+            gui.app.sonic.start = Some(track("lib/a.mp3", "A", 200.0));
+            gui.app.sonic.end = Some(track("lib/b.mp3", "B", 210.0));
+            gui.app.sonic.view = view;
+            gui.app.sonic.fetched = true;
+            gui.app.sonic.stops = vec![
+                stop("lib/a.mp3", "Vela", "Cassini IV", 0.0, 1.0),
+                stop("lib/b.mp3", "Boukman", "6AM", 1.0, 1.0),
+            ];
+            if held {
+                press(&mut gui, KeyCode::Down);
+                press(&mut gui, KeyCode::Down);
+            }
+            gui.app.connected = false;
+            gui.config.gui.key_hints = true;
+            gui.ui.key_hints = true;
+            let stands = |gui: &Gui| {
+                let path = &gui.app.sonic;
+                let ends = (path.start.is_some(), path.end.is_some());
+                let cursors = (gui.sonic.cursor, gui.sonic.rcursor);
+                (path.view, ends, path.length, path.stops.len(), cursors, gui.app.queue.items.len())
+            };
+            let before = stands(&gui);
+            let chars = ['a', 'x', 'b', 'e', 'E', 'r', 's', 'o'].map(KeyCode::Char);
+            let walks = [KeyCode::Enter, KeyCode::Down, KeyCode::Up, KeyCode::Left, KeyCode::Right, KeyCode::Esc];
+            for code in walks.into_iter().chain(chars) {
+                assert!(!press(&mut gui, code));
+                assert_eq!(stands(&gui), before, "{at}: {code:?}");
+                assert!(gui.pending.is_empty() && !gui.modal_open(), "{at}: {code:?} asks and opens nothing");
+            }
+            let tips = draw(&mut gui).last().expect("the tips line").trim().to_string();
+            assert_eq!(tips, t!("gui.tips.base"), "{at}");
+
+            gui.sonic.menu = Some(SonicSide::Start);
+            press(&mut gui, KeyCode::Down);
+            press(&mut gui, KeyCode::Esc);
+            assert_eq!((gui.sonic.menu, gui.sonic.menu_row), (None, 1), "{at}: the menu's own keys");
+            gui.app.sonic_playlist_name = Some("Night".into());
+            press(&mut gui, KeyCode::Char('s'));
+            assert_eq!(gui.app.sonic_playlist_name.as_deref(), Some("Nights"), "{at}: the name's own keys");
+        }
     }
 
     #[test]

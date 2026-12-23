@@ -45,7 +45,10 @@ that still shows the same server binding. State: `server`, `start`, `end`,
   this one's index), and lets an armed pick go, as soon as the other one is
   chosen. So does another account. Where the same server comes back, after a
   sign-in that had run out or by Try again, all of it stands, unless that
-  server plots no paths any more *(2026-12-22)*.
+  server plots no paths any more *(2026-12-22)*. With no session the room
+  says what every room says then (multi-server.md clause 13), and its keys
+  rest *(2026-12-22)*. The pick methods' menu and the playlist's name, left
+  open over it, keep their own keys.
 - **Start over** clears both endpoints, resets length to 14, returns to a
   pristine setup on the same server, and orphans any in-flight build.
 
@@ -330,6 +333,11 @@ Gaps in the shared App that this contract adds (verify at implementation):
   anew. Another server or another account does so now, and at once: until the
   next server had answered, the path asked of the last one was waited for, and
   what that refused was taken for the next one's answer.
+- **2026-12-22 — With no session the room's keys rest** (States & flows), as
+  every other room's do. A sign-in ran out: the room showed the offline page,
+  and its keys still worked the path under it, which nobody saw. Enter put
+  that path's songs in the queue, `a` one of them, and `r` asked for the path
+  again. The tips line is the one every room has then.
 - **2026-12-22 — Esc is the pick's on every screen, under what stands on
   top** (clause 12), for all five picks. On Now Playing, Stats and Admin
   the banner said "Esc cancels", and Esc went back to the Library, or to

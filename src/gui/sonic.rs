@@ -828,7 +828,9 @@ pub(crate) fn handle_key(
         }
         return Some(false);
     }
-    if gui.active != super::SONIC_NAV {
+    // With no session the room shows the offline page, and nobody sees the path
+    // under it: its keys rest, as the other rooms' do.
+    if gui.active != super::SONIC_NAV || !gui.app.connected {
         return None;
     }
 
