@@ -468,8 +468,9 @@ codegen-units = 1
 # away the slowness itself). Named crate by crate rather than "*": a
 # blanket override would optimise naga, wgpu, iroh and the TLS stack too,
 # minutes on every cold build of every worktree, for code no frame waits
-# on — these cost seconds. Our own crate stays at 0, for fast rebuilds and
-# a debugger that can see everything (performance audit #133).
+# on — these cost seconds, all but the window's words at the end of the
+# list. Our own crate stays at 0, for fast rebuilds and a debugger that can
+# see everything (performance audit #133).
 #
 # The covers: jpeg and png decode, the thumbnail and resize, the three
 # protocol encoders — ratatui-image's own loops (kitty's chunking, the
@@ -522,6 +523,31 @@ opt-level = 3
 # takes for it, and a debug build is what runs the real-card checks.
 # Optimised, next to nothing.
 [profile.dev.package.md-5]
+opt-level = 3
+# The window's words: egui, which lays its pages out, and the text engine
+# under it, from the font's bytes (read-fonts, skrifa) through the shaping
+# (harfrust, epaint) to a glyph's pixels (vello_common, vello_cpu); and
+# ratatui-core, which holds the cells. The desktop flavour's tests lay every
+# page out in ten languages and many windows, and most of their processor
+# time went here: 3,286 s of it on an eight-core PC at opt-level 0, 1,327
+# optimised, and the suite done in 274 s instead of 511. CI's Mac has three
+# cores, and those tests were 45 of the 56 minutes a pull request waited for
+# it. The price is a minute and a half on a cold build, once a target folder.
+[profile.dev.package.egui]
+opt-level = 3
+[profile.dev.package.epaint]
+opt-level = 3
+[profile.dev.package.harfrust]
+opt-level = 3
+[profile.dev.package.skrifa]
+opt-level = 3
+[profile.dev.package.read-fonts]
+opt-level = 3
+[profile.dev.package.vello_cpu]
+opt-level = 3
+[profile.dev.package.vello_common]
+opt-level = 3
+[profile.dev.package.ratatui-core]
 opt-level = 3
 
 # cargo-deb wraps the already-cross-built binaries in the release workflow
