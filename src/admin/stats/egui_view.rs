@@ -519,7 +519,9 @@ fn top(ui: &mut Ui, page: &Page, pal: &Pal, acts: &mut Vec<Act>) {
     cols.push(if tracks { Col::left(t!("sta.col_last"), 110.0) } else { Col::left(t!("sta.col_tracks"), 90.0) });
     cols.push(Col::left(t!("sta.col_share"), 120.0));
     cols.push(Col::right(t!("sta.col_plays"), 64.0));
-    cols.push(Col::right(t!("sta.col_time"), 80.0));
+    // Twelve hours and a half take 90 points in Chinese.
+    let times = page.top.iter().map(|item| width_of(ui, &fmt_duration(item.listened_ms), mono(12.5)));
+    cols.push(Col::right(t!("sta.col_time"), times.fold(80.0, f32::max).ceil()));
     if page.top.is_empty() {
         let (rect, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
         text(ui, rect.left_center() + vec2(10.0, 0.0), &t!("sta.nothing_here"), body(14.0), pal.dim, w, Align2::LEFT_CENTER);
@@ -650,7 +652,7 @@ fn note_line(ui: &mut Ui, rect: Rect, page: &Page, pal: &Pal, acts: &mut Vec<Act
     } else if let Some((note, is_err)) = &page.note {
         text(ui, pos2(rect.min.x, mid), note, mono(12.5), if *is_err { pal.gold } else { pal.dim }, room, Align2::LEFT_CENTER);
     } else if let (Some(i), Modal::None) = (page.sel, &page.modal)
-        && let Some(words) = row_words(page, i)
+        && let Some(words) = row_words(page, i, |words| width_of(ui, words, mono(12.5)) <= room)
     {
         text(ui, pos2(rect.min.x, mid), &words, mono(12.5), pal.dim, room, Align2::LEFT_CENTER);
     }
@@ -855,6 +857,36 @@ mod tests {
                 let out = pass(&ctx, &mut page, size, Vec::new());
                 assert!(!out.shapes.is_empty(), "{tab:?} at {size:?} drew nothing");
             }
+        }
+    }
+
+    /// Ten hours and more took 90 points in Chinese, 87 in Japanese, of a
+    /// column of 80.
+    #[test]
+    fn the_hours_stand_whole_in_every_language() {
+        let codes = ["en", "de", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        if crate::setup::tests::in_own_process(&codes).is_none() {
+            return;
+        }
+        let ctx = context();
+        let mut page = ready().hosted();
+        page.act(Act::Tab(Tab::Top));
+        let hours = [(9 * 60 + 24) * 60_000, (12 * 60 + 34) * 60_000, (104 * 60 + 5) * 60_000];
+        for (item, ms) in page.top.iter_mut().zip(hours) {
+            item.listened_ms = ms;
+        }
+        let _ = pass(&ctx, &mut page, SMALL, Vec::new());
+        let out = pass(&ctx, &mut page, SMALL, Vec::new());
+        let whole: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if !text.galley.elided => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        for ms in hours {
+            assert!(whole.contains(&fmt_duration(ms)), "{} in {whole:?}", fmt_duration(ms));
         }
     }
 

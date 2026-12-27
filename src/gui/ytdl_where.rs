@@ -694,8 +694,6 @@ fn open_place(frame: &mut Frame, gui: &mut Gui, area: Rect, rows: u16, title: &s
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     keep::modal_box(frame, rect);
-    // No band: the room's nav reaches the box's left border.
-    keep::clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     keep::draw_borders(frame, gui, rect, title, &t!("gui.discover.keep.esc_close"), place(PlaceAct::Close));
     rect

@@ -74,7 +74,6 @@ pub(super) fn open_sheet_anchored(frame: &mut Frame, gui: &mut Gui, area: Rect, 
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     keep::modal_box(frame, rect);
-    keep::clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     rect
 }

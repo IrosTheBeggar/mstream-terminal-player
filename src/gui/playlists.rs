@@ -110,7 +110,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let inner = block.inner(card);
     frame.render_widget(block, card);
     let label = format!("+ {}", t!("gui.pl.new"));
-    let x = inner.x + (inner.width.saturating_sub(label.chars().count() as u16)) / 2;
+    let x = inner.x + (inner.width.saturating_sub(crate::kit::width(&label) as u16)) / 2;
     put(frame, x, inner.y, &label, Style::default().fg(color).add_modifier(Modifier::BOLD));
     gui.ui.click(card, Act::PlNew);
 
@@ -156,6 +156,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let shown = gui.playlists.list.shown(selected);
 
     let rename_label = t!("gui.pl.rename_verb").to_string();
+    let rename_w = crate::kit::width(&rename_label) as u16;
     for (row, index) in names.iter().skip(first).take(visible).enumerate() {
         let Entry::Node { label: name, .. } = &gui.app.library.entries[*index] else { continue };
         let y = list.y + row as u16;
@@ -170,7 +171,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             (false, true) => bright_bold(),
             (false, false) => Style::default(),
         };
-        let verbs_w = rename_label.chars().count() as u16 + 6;
+        let verbs_w = rename_w + 6;
         put(
             frame,
             list.x,
@@ -184,8 +185,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             // dim-to-bright, the [X] wearing the destructive color only
             // under the pointer (clause 3; the kit's per-row remove).
             let rx = rect.right().saturating_sub(verbs_w);
-            let rename_rect =
-                Rect { x: rx, y, width: rename_label.chars().count() as u16, height: 1 };
+            let rename_rect = Rect { x: rx, y, width: rename_w, height: 1 };
             let rhover = gui.ui.hovers(rename_rect);
             put(frame, rx, y, &rename_label, if rhover { bright_bold() } else { dim() });
             gui.ui.click(rename_rect, Act::PlRename(*index));
@@ -296,10 +296,11 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         crate::kit::modal_close(frame, &mut gui.ui, inner, Act::PlCancel);
         super::text_field(frame, &mut gui.ui, inner.x + 1, inner.y + 2, &name, name.chars().count(), inner.width.saturating_sub(2), Style::default());
         put(frame, inner.x + 1, inner.y + 4, &t!("gui.pl.dialog_hint"), dim());
+        let action_w = crate::kit::width(&action) as u16;
         let rect = Rect {
-            x: inner.right().saturating_sub(action.chars().count() as u16 + 1),
+            x: inner.right().saturating_sub(action_w + 1),
             y: inner.bottom().saturating_sub(1),
-            width: action.chars().count() as u16,
+            width: action_w,
             height: 1,
         };
         let hover = gui.ui.hovers(rect);
@@ -334,11 +335,11 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         );
         let del = t!("gui.pl.delete").to_string();
         let cancel = t!("gui.pl.cancel").to_string();
-        let del_x = inner.right().saturating_sub(del.chars().count() as u16 + 1);
-        let cancel_x = del_x.saturating_sub(cancel.chars().count() as u16 + 3);
+        let (del_w, cancel_w) = (crate::kit::width(&del) as u16, crate::kit::width(&cancel) as u16);
+        let del_x = inner.right().saturating_sub(del_w + 1);
+        let cancel_x = del_x.saturating_sub(cancel_w + 3);
         let y = inner.bottom().saturating_sub(1);
-        let cancel_rect =
-            Rect { x: cancel_x, y, width: cancel.chars().count() as u16, height: 1 };
+        let cancel_rect = Rect { x: cancel_x, y, width: cancel_w, height: 1 };
         let chover = gui.ui.hovers(cancel_rect);
         put(
             frame,
@@ -348,7 +349,7 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             if chover { bright_bold() } else { accent().add_modifier(Modifier::BOLD) },
         );
         gui.ui.click(cancel_rect, Act::PlCancel);
-        let del_rect = Rect { x: del_x, y, width: del.chars().count() as u16, height: 1 };
+        let del_rect = Rect { x: del_x, y, width: del_w, height: 1 };
         let dhover = gui.ui.hovers(del_rect);
         let dstyle = if dhover {
             Style::default().fg(th().danger).add_modifier(Modifier::BOLD)

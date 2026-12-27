@@ -11,7 +11,7 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Borders, Clear, List, ListItem, ListState, Padding, Paragraph,
+    Block, Borders, List, ListItem, ListState, Padding, Paragraph,
 };
 
 use crate::api::types::fmt_duration;
@@ -1549,7 +1549,7 @@ pub(crate) fn render_dj_picker(frame: &mut Frame, area: Rect, app: &App) -> Opti
 
     let height = (lines.len() as u16 + 2).min(area.height);
     let box_area = centered_rect(50, height, area);
-    frame.render_widget(Clear, box_area);
+    crate::kit::blank(frame, box_area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::new().fg(accent()))
@@ -1581,6 +1581,7 @@ mod tests {
     use crate::tui::app::Action;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::widgets::Clear;
 
     /// English words under assertion: the locale lock, and English pinned —
     /// the locale is process-wide, and the tests that switch it hold the

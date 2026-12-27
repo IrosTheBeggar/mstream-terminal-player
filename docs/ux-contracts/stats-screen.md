@@ -151,6 +151,23 @@ The page's two column charts — plays per day (or week, or month) and the
     the one chosen. The row cursor lets go and the log's paging stops at
     what is loaded, since those rows are about to change.
 
+### The tables
+
+17. **A column is as wide as its words** in the player's language, in
+    cells, and the song's name gives what that takes. The ranking's rows
+    are all there, so each of its columns has its widest one. The log comes
+    a page at a time: a day has the widest its language knows, and what
+    became of a play, how long it was heard and by which player have theirs
+    as far as the song's name keeps 20 cells. A time of ten minutes and
+    more can still lose its end in the log. In the window the column of the
+    hours grows with its rows.
+18. **A friend's server is named after the song that was heard from it**,
+    dim. It has what the song's name leaves, or two fifths of the column
+    where both are long; in a terminal it is left out where that is fewer
+    than ten cells, as in the log at 80 columns. The line at the foot names
+    it in full, and a song's name too long for both is cut there *(added
+    2026-12-23: a long name pushed the server off the line)*.
+
 ## Wording
 
 The page's own strings (`sta.*`). New: the tab is the page's title
@@ -223,3 +240,11 @@ the no-session sentence; `gui.tips.base` names `T` (and `M`, since
   pick stayed armed. The banner's row is the GUI's now while it stands,
   as the Admin tab's room leaves its first row to it (admin-screen clause
   18).
+- **2026-12-22 — The tables' columns (clauses 17 and 18).** They were as
+  wide as English words are. A play of last December read `2025年12月3…`
+  in Japanese and in Chinese, for the 3rd, the 30th and the 31st alike, and
+  an evening's listening lost its minutes there, in Russian, and past ten
+  hours in the window too; in German a skipped play lost its time. And the
+  name of a friend's server had all the cells it wanted: at 80 columns none
+  was left for the song, and what became of the play was written over the
+  end of the name.

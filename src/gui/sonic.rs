@@ -177,10 +177,9 @@ fn draw_card(frame: &mut Frame, gui: &mut Gui, at: Rect, side: SonicSide) {
                 (t!("gui.sonic.browse").to_string(), Act::SonBrowse(side)),
             ];
             let dot = " · ";
-            let need: usize = labels.iter().map(|(l, _)| l.chars().count()).sum::<usize>()
-                + 2 * dot.chars().count()
-                + 2;
-            if need > inner.width as usize {
+            let cells = |text: &str| crate::kit::width(text) as u16;
+            let need = labels.iter().map(|(l, _)| cells(l)).sum::<u16>() + 2 * cells(dot) + 2;
+            if need > inner.width {
                 put(frame, inner.x + 1, inner.y + 1, &t!("gui.sonic.choose"), dim());
                 gui.ui.click(at, Act::SonMenu(side));
                 return;
@@ -189,10 +188,9 @@ fn draw_card(frame: &mut Frame, gui: &mut Gui, at: Rect, side: SonicSide) {
             for (label, act) in labels {
                 if x > inner.x + 1 {
                     put(frame, x, inner.y + 1, dot, dim());
-                    x += dot.chars().count() as u16;
+                    x += cells(dot);
                 }
-                let rect =
-                    Rect { x, y: inner.y + 1, width: label.chars().count() as u16, height: 1 };
+                let rect = Rect { x, y: inner.y + 1, width: cells(&label), height: 1 };
                 let hover = gui.ui.hovers(rect);
                 put(frame, x, inner.y + 1, &label, if hover { bright_bold() } else { dim() });
                 gui.ui.click(rect, act);
@@ -216,7 +214,7 @@ fn draw_length(frame: &mut Frame, gui: &mut Gui, at: Rect, in_results: bool) {
     let label = t!("gui.sonic.length").to_uppercase();
     let has_cursor = !in_results && gui.sonic.cursor == Some(ROW_LENGTH);
     put(frame, at.x, at.y, &label, if has_cursor { accent() } else { dim() });
-    let bar_x = at.x + label.chars().count() as u16 + 2;
+    let bar_x = at.x + crate::kit::width(&label) as u16 + 2;
     let filled = filled_cells(length);
     let (on, off) = if legacy_conhost() { ('=', '-') } else { ('━', '─') };
     for i in 0..LENGTH_CELLS {
@@ -244,7 +242,7 @@ fn draw_length(frame: &mut Frame, gui: &mut Gui, at: Rect, in_results: bool) {
     } else {
         t!("gui.sonic.adjust").to_string()
     };
-    let tail_w = tail.chars().count() as u16;
+    let tail_w = crate::kit::width(&tail) as u16;
     let room = at.right().saturating_sub(count_x + tail_w + 3) as usize;
     put(frame, count_x, at.y, &super::bar::clip(&count, room), Style::default());
     let x = at.right().saturating_sub(tail_w + 1);
@@ -344,7 +342,7 @@ fn draw_chip(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, side: SonicSide, 
         .map(|track| track.display_name())
         .unwrap_or_else(|| t!("gui.sonic.not_set").to_string());
     let text = super::bar::clip(&name, max);
-    let rect = Rect { x, y, width: text.chars().count() as u16, height: 1 };
+    let rect = Rect { x, y, width: crate::kit::width(&text) as u16, height: 1 };
     let hover = gui.ui.hovers(rect);
     let style = if hover {
         bright_bold()
@@ -359,9 +357,9 @@ fn draw_chip(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, side: SonicSide, 
 fn draw_results(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     // Start over, a text button on the title row.
     let over = t!("gui.sonic.start_over").to_string();
-    let over_x = content.right().saturating_sub(over.chars().count() as u16);
-    let over_rect =
-        Rect { x: over_x, y: content.y, width: over.chars().count() as u16, height: 1 };
+    let over_w = crate::kit::width(&over) as u16;
+    let over_x = content.right().saturating_sub(over_w);
+    let over_rect = Rect { x: over_x, y: content.y, width: over_w, height: 1 };
     let hover = gui.ui.hovers(over_rect);
     put(frame, over_x, content.y, &over, if hover { bright_bold() } else { dim() });
     gui.ui.click(over_rect, Act::SonStartOver);
@@ -427,7 +425,7 @@ fn draw_results(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             let rect = Rect {
                 x: body.x,
                 y: body.y + 3,
-                width: retry.chars().count() as u16,
+                width: crate::kit::width(&retry) as u16,
                 height: 1,
             };
             let hover = gui.ui.hovers(rect);
@@ -459,7 +457,7 @@ fn draw_results(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     put(frame, body.x, body.y, &t!("gui.sonic.track_col").to_uppercase(), dim());
     put(
         frame,
-        list.right().saturating_sub(match_col.chars().count() as u16 + 1),
+        list.right().saturating_sub(crate::kit::width(&match_col) as u16 + 1),
         body.y,
         &match_col,
         dim(),
@@ -485,14 +483,22 @@ fn draw_results(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             (false, _, true) => bright_bold(),
             (false, false, false) => Style::default(),
         };
-        let name_width = list.width.saturating_sub(12) as usize;
+        // The two ends wear their tag in place of a match, and the [+] stands
+        // clear of it: in Japanese the tag is a cell longer than the English.
+        let tag = match index {
+            0 => Some(t!("gui.sonic.start_tag").to_string()),
+            _ if index == last => Some(t!("gui.sonic.end_tag").to_string()),
+            _ => None,
+        };
+        let plus_at = tag.as_ref().map_or(11, |tag| (crate::kit::width(tag) as u16 + 4).max(11));
+        let name_width = list.width.saturating_sub(plus_at + 1) as usize;
         put(frame, list.x, y, &super::bar::clip(&stop.metadata_display(), name_width), style);
 
         // The trailing column: seeds wear their tag, waypoints the meter
         // (clause 31), all flush to the MATCH header's right edge; the
         // hovered row reveals the [+] queue-add beside it.
         if hover && !is_sel {
-            let plus = Rect { x: rect.right().saturating_sub(11), y, width: 3, height: 1 };
+            let plus = Rect { x: rect.right().saturating_sub(plus_at), y, width: 3, height: 1 };
             put(frame, plus.x, y, "[+]", dim());
             gui.ui.click(rect, Act::SonRow(index));
             gui.ui.click(plus, Act::SonQueueStop(index));
@@ -500,14 +506,9 @@ fn draw_results(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         } else {
             gui.ui.click(rect, Act::SonRow(index));
         }
-        if seed {
-            let tag = if index == 0 {
-                t!("gui.sonic.start_tag").to_string()
-            } else {
-                t!("gui.sonic.end_tag").to_string()
-            };
+        if let Some(tag) = tag {
             let tag_style = if is_sel { sel() } else { dim() };
-            put(frame, rect.right().saturating_sub(tag.chars().count() as u16 + 1), y, &tag, tag_style);
+            put(frame, rect.right().saturating_sub(crate::kit::width(&tag) as u16 + 1), y, &tag, tag_style);
         } else {
             let pct = format!("{:>3}", (stop.similarity * 100.0).round() as u32);
             let pct_x = rect.right().saturating_sub(4);
@@ -616,7 +617,7 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             };
             put(frame, inner.x + 1, y, &label, style);
             if let Some(detail) = detail {
-                let x = inner.x + 2 + label.chars().count() as u16;
+                let x = inner.x + 2 + crate::kit::width(&label) as u16;
                 let width = inner.width.saturating_sub(x - inner.x + 1) as usize;
                 put(
                     frame,
@@ -646,10 +647,11 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         super::text_field(frame, &mut gui.ui, inner.x + 1, inner.y + 2, &name, name.chars().count(), inner.width.saturating_sub(2), Style::default());
         put(frame, inner.x + 1, inner.y + 4, &t!("gui.sonic.save_hint"), dim());
         let ok = t!("gui.sonic.save_ok").to_string();
+        let ok_w = crate::kit::width(&ok) as u16;
         let rect = Rect {
-            x: inner.right().saturating_sub(ok.chars().count() as u16 + 1),
+            x: inner.right().saturating_sub(ok_w + 1),
             y: inner.bottom().saturating_sub(1),
-            width: ok.chars().count() as u16,
+            width: ok_w,
             height: 1,
         };
         let hover = gui.ui.hovers(rect);

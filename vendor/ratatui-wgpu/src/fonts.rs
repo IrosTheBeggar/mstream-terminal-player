@@ -68,6 +68,22 @@ impl<'a> Font<'a> {
             }
         })
     }
+
+    /// This face at `weight` on its weight axis (`wght`). A variable face
+    /// opens at its default instance, which need not be the regular one
+    /// (VENDORED.md, change 25); one with no such axis stays as it is. Asked
+    /// before the face is handed to a [`Fonts`]: glyphs are cached by the
+    /// face's id, which this keeps.
+    pub fn at_weight(
+        mut self,
+        weight: f32,
+    ) -> Self {
+        let tag = rustybuzz::ttf_parser::Tag::from_bytes(b"wght");
+        self.font.set_variations(&[rustybuzz::Variation { tag, value: weight }]);
+        let m = self.font.glyph_index('m').unwrap_or_default();
+        self.advance = self.font.glyph_hor_advance(m).unwrap_or_default() as f32;
+        self
+    }
 }
 
 impl Font<'_> {
