@@ -41,8 +41,11 @@ fn the_debug_profile_optimises_crates_the_tree_has() {
         assert!(locked.contains(name), "{name} is optimised but not in the tree");
         assert_eq!(settings["opt-level"].as_integer(), Some(3), "{name}");
     }
-    // The cover path end to end, and the audio decoders' core.
-    for name in ["zune-jpeg", "image", "ratatui-image", "icy_sixel", "quantette", "symphonia-core"] {
+    // The cover path end to end, the audio decoders' core, and the window's
+    // words from the font to the pixel.
+    let covers = ["zune-jpeg", "image", "ratatui-image", "icy_sixel", "quantette"];
+    let words = ["egui", "epaint", "harfrust", "skrifa", "read-fonts", "vello_cpu", "vello_common"];
+    for name in covers.into_iter().chain(["symphonia-core"]).chain(words) {
         assert!(overrides.contains_key(name), "{name} lost its override");
     }
 }
