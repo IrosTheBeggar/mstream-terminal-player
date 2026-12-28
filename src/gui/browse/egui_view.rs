@@ -81,7 +81,7 @@ const TWO_H: f32 = 24.0;
 /// (ruling 1).
 const ROWS_DOWN: f32 = 48.0;
 const STRIP_H: f32 = 20.0;
-const ROW_H: f32 = 20.0;
+pub(crate) const ROW_H: f32 = 20.0;
 
 /// Every word of the room, and the figures of its count (Main.dc.html:70,
 /// 74, 77).

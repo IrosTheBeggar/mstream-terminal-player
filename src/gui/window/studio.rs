@@ -230,6 +230,23 @@ pub(crate) fn style_once(ctx: &egui::Context, pal: &Pal) {
     ctx.data_mut(|d| d.insert_temp(id, true));
 }
 
+/// Rows of the list that the field with the keyboard narrows with every letter,
+/// as this pass draws them ([`Table::narrowed`]), for the host to note beside its
+/// caret (`Surface::note_narrowed`).
+fn note_narrowed(ctx: &egui::Context, rows: Rect) {
+    let id = Id::new("narrowed-rows");
+    ctx.data_mut(|d| {
+        let noted: &mut Option<Rect> = d.get_temp_mut_or_default(id);
+        *noted = Some(noted.map_or(rows, |noted| noted.union(rows)));
+    });
+}
+
+/// Those rows, all of them, taken by the host once a pass, or each of its runs,
+/// has drawn.
+pub(crate) fn take_narrowed(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Rect>>(Id::new("narrowed-rows"))).flatten()
+}
+
 /// The pointing hand over a control a click acts on: the GUI shows it
 /// for the panel as it does for its own cells.
 pub(crate) fn hand(response: Response) -> Response {
@@ -2546,6 +2563,7 @@ pub(crate) struct Table<'a> {
     headless: bool,
     height: Option<f32>,
     content: Option<Id>,
+    narrowed: bool,
 }
 
 /// What a table's pass saw.
@@ -2577,6 +2595,7 @@ impl<'a> Table<'a> {
             headless: false,
             height: None,
             content: None,
+            narrowed: false,
         }
     }
 
@@ -2650,6 +2669,14 @@ impl<'a> Table<'a> {
         Table { content: Some(key), ..self }
     }
 
+    /// `by_field`: every letter of the field that has the keyboard narrows the
+    /// list. Its rows are noted for the host then, the thumb's column with them,
+    /// for a list that fits has none and its rows stand there, and as far round
+    /// them as egui has a press be a row's ([`take_narrowed`]).
+    pub(crate) fn narrowed(self, by_field: bool) -> Self {
+        Table { narrowed: by_field, ..self }
+    }
+
     /// Lay the table out in what is left of `ui`, `draw_row` painting each
     /// row on screen: its view as many whole rows tall as fit, so it never
     /// ends on a sliver of one, and while the rows overflow it, they and
@@ -2657,7 +2684,7 @@ impl<'a> Table<'a> {
     /// thumb stands clear of the cursor's ring. A wheel's notch moves the
     /// view a row.
     pub(crate) fn show(self, ui: &mut Ui, pal: &Pal, mut draw_row: impl FnMut(&Ui, usize, &RowCtx)) -> TableShown {
-        let Table { id, cols, len, cursor, unmarked, look, row_h, trail, clickable, reveal, empty, headless, height, content } = self;
+        let Table { id, cols, len, cursor, unmarked, look, row_h, trail, clickable, reveal, empty, headless, height, content, narrowed } = self;
         let w = ui.available_width();
         let head_h = match (headless, look) {
             (true, _) => 0.0,
@@ -2734,12 +2761,20 @@ impl<'a> Table<'a> {
         }
         let mut shown = TableShown::default();
         let sense = if clickable { Sense::click() } else { Sense::hover() };
+        // How far beside a row egui still has a press be the row's: in a
+        // [`Dialog`] nowhere, for its own ground under the rows takes that press.
+        let in_a_window = ui.ctx().data(|d| d.get_temp::<Laying>(laying_key())).is_some();
+        let reach = if in_a_window { 0.0 } else { ui.style().interaction.interact_radius };
         let output = scroll.show_rows(ui, row_h, len, |ui, range| {
             shown.last_on_screen = range.end.saturating_sub(1);
             for i in range {
                 let (full, _) = ui.allocate_exact_size(vec2(ui.available_width() - bar, row_h), Sense::hover());
                 let rect = Rect::from_min_max(full.min, pos2((full.max.x - trail).max(full.min.x), full.max.y));
                 let trail_rect = Rect::from_min_max(pos2(rect.max.x, full.min.y), full.max);
+                if narrowed {
+                    let on_view = full.with_max_x(full.max.x + bar).intersect(ui.clip_rect());
+                    note_narrowed(ui.ctx(), on_view.expand(reach));
+                }
                 let response = ui.interact(rect, id.with("row").with(i), sense);
                 // The Stats page's controls show no hand yet, its rows
                 // among them; the rooms' do.
@@ -7613,6 +7648,71 @@ mod tests {
             assert_eq!(one_line(tag), line, "{tag:?}");
         }
         assert!(matches!(one_line("Intro"), Cow::Borrowed(_)), "copied only where something is dropped");
+    }
+
+    /// The rows of a list that a field narrows are told to the host, those on
+    /// view and the thumb's column with them, for once the list is narrowed and
+    /// the thumb gone, rows stand there; and the 5 points round them where egui has
+    /// a press be a row's, which in a window it is not: the window's own ground is
+    /// right under the pointer there. No other list tells any, and once taken they
+    /// are gone.
+    #[test]
+    fn a_narrowed_tables_rows_are_told_to_the_host_once() {
+        let ctx = context();
+        const TOP: f32 = 20.0;
+        let size = vec2(600.0, TOP + 250.0);
+        let told_in = |in_a_window: bool, len: usize, narrowed: bool, press: Option<Pos2>| {
+            let (mut told, mut opened) = (None, None);
+            // (egui brings a bar in over a few passes.)
+            for turn in 0..11 {
+                let button = |pos: Pos2, pressed: bool| {
+                    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() }
+                };
+                let events = match (turn, press) {
+                    (8, Some(at)) => vec![egui::Event::PointerMoved(at)],
+                    (9, Some(at)) => vec![button(at, true)],
+                    (10, Some(at)) => vec![button(at, false)],
+                    _ => Vec::new(),
+                };
+                let size = if in_a_window { vec2(600.0, 600.0) } else { size };
+                pass(&ctx, size, events, &mut |ui| {
+                    let mut list = |ui: &mut Ui| {
+                        ui.add_space(TOP);
+                        let table = Table::new(Id::new("probe-narrowed").with((len, narrowed)), &[], len).headless();
+                        let shown = table.narrowed(narrowed).show(ui, &Pal::now(), |_, _, _| {});
+                        opened = opened.or(shown.row);
+                    };
+                    if in_a_window {
+                        let over = Rect::from_min_size(Pos2::ZERO, size);
+                        let _ = Dialog::new(Id::new("probe-window"), over, 400.0, "Path").show(ui, &Pal::now(), &mut list);
+                    } else {
+                        list(ui);
+                    }
+                    told = take_narrowed(ui.ctx());
+                    assert_eq!(take_narrowed(ui.ctx()), None, "taken once");
+                });
+            }
+            (told, opened)
+        };
+        let told = |len: usize, narrowed: bool, press: Option<Pos2>| told_in(false, len, narrowed, press);
+        for (len, foot, what) in [(3, 120.0, "three rows of 40"), (20, 240.0, "six whole rows of twenty, and the thumb")] {
+            let rows = told(len, true, None).0.expect(what).shrink(5.0);
+            let (from, to) = (pos2(0.0, TOP), pos2(size.x, TOP + foot));
+            assert!(rows.min.distance(from) < 0.5 && rows.max.distance(to) < 0.5, "{what}: {rows:?}");
+        }
+        for (up, row) in [(4.0, Some(0)), (6.0, None)] {
+            let at = pos2(300.0, TOP - up);
+            let (rows, opened) = told(3, true, Some(at));
+            assert_eq!((opened, rows.is_some_and(|rows| rows.contains(at))), (row, row.is_some()), "a press {up} points over the first row");
+        }
+        let in_a_window = told_in(true, 3, true, None).0.expect("the window's rows");
+        for (up, row) in [(-1.0, Some(0)), (1.0, None), (4.0, None)] {
+            let at = pos2(in_a_window.center().x, in_a_window.min.y - up);
+            let (rows, opened) = told_in(true, 3, true, Some(at));
+            assert_eq!((opened, rows.is_some_and(|rows| rows.contains(at))), (row, row.is_some()), "in a window, a press {up} points over them");
+        }
+        assert_eq!(told(3, false, None), (None, None), "a list no field narrows");
+        assert_eq!(told(0, true, None), (None, None), "an empty one");
     }
 
     #[test]

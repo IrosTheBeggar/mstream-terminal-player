@@ -182,7 +182,8 @@ fn path_entry(ui: &Ui, over: Rect, draft: &PathDraft, composition: &str, pal: &P
                 .row_height(FOLDER_ROW_H)
                 .height(h)
                 .cursor(draft.sel)
-                .content(Id::new(draft.text.value()));
+                .content(Id::new(draft.text.value()))
+                .narrowed(true);
             let shown = list.show(ui, pal, |ui, i, row| {
                 if i < from || i >= from + window.len() {
                     from = i;
@@ -598,6 +599,9 @@ mod tests {
         assert!(shown.caret.is_some(), "the typed path has the keyboard");
 
         let list = Id::new("libraries-path").with("list");
+        let narrowed = studio::take_narrowed(&ctx).expect("its folders, for letters still being composed there");
+        let row = |k: usize| ctx.read_response(nth(list.with("row"), k)).expect("a folder's row").rect;
+        assert!((0..2).all(|k| narrowed.contains_rect(row(k))) && narrowed.height() < 3.0 * row(0).height(), "{narrowed:?}");
         click(&ctx, &mut room, nth(list.with("row"), 1));
         let Modal::PathEntry(draft) = &room.modal else { panic!("the path window") };
         assert_eq!(draft.text.value(), "/srv/music/", "the suggestion taken, completion going on inside it");

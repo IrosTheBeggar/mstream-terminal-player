@@ -2488,7 +2488,7 @@ gui:
     pl_list: "↑ ↓ Zeilen · Enter öffnen · n neu · e umbenennen · x löschen · Tab Warteschlange · q beenden"
     pl_tracks: "↑ ↓ Zeilen · Enter abspielen · h zurück · a einreihen · Tab Warteschlange · q beenden"
     pl_dialog: "Namen tippen · Enter bestätigt · Esc bricht ab"
-    pl_confirm: "x löscht · Enter oder Esc behält sie"
+    pl_confirm: "y löscht · Enter oder Esc behält sie"
     filter: "tippen zum Eingrenzen · Enter behält · Esc leert · ↑ ↓ bewegen weiter"
     tor_room: "↓ Zeile wählen · b Datei wählen · t Pfad eingeben"
     tor_ready: "Enter Torrent hinzufügen · e Metadaten · l Ziel · x verwerfen · ↑ ↓ Zeilen"

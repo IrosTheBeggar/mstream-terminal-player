@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -91,9 +92,9 @@ pub(crate) struct Form {
     /// edits save and stay.
     pub switch: bool,
     pub session_login: bool,
-    /// The URL whose plain-http warning has been acknowledged: warn once,
-    /// let the answer be yes.
-    pub insecure_ack: Option<String>,
+    /// The URL whose plain-http warning has been said, and when it last held
+    /// a press back: warn once, let the answer be yes.
+    pub insecure_ack: Option<(String, Instant)>,
     /// The URL field reads but never takes a key: the bundled server's,
     /// whose address is the launcher's (contract clause 53), and a sign-in
     /// form's, whose server has asked.
@@ -402,6 +403,7 @@ fn pick_discovered(gui: &mut Gui, index: usize) {
     let Some(form) = gui.servers.form.as_mut() else { return };
     let Some(server) = form.found.get(index) else { return };
     form.server = server.base_url.clone();
+    form.password.clear();
     form.stage = FormStage::Direct;
     form.focus = 0;
     form.error = None;
@@ -409,8 +411,9 @@ fn pick_discovered(gui: &mut Gui, index: usize) {
     drop_dial(gui);
 }
 
-/// One page back: the add flow returns to the chooser; anything that
-/// arrived on the Direct page directly (an edit, a sign-in) just closes.
+/// One page back: the add flow returns to the chooser, and a password typed
+/// there is typed again, and warned of again; anything that arrived on the
+/// Direct page directly (an edit, a sign-in) just closes.
 fn form_back(gui: &mut Gui) {
     let Some(form) = gui.servers.form.as_mut() else { return };
     if form.session_login || form.editing.is_some() || form.stage == FormStage::Choosing {
@@ -420,6 +423,8 @@ fn form_back(gui: &mut Gui) {
     form.stage = FormStage::Choosing;
     form.submitting = false;
     form.sent = 0;
+    form.password.clear();
+    form.insecure_ack = None;
     form.error = None;
     form.focus = 0;
     drop_dial(gui);
@@ -776,6 +781,32 @@ fn retry(gui: &mut Gui) {
 
 // ── The form's submit ───────────────────────────────────────────────────────
 
+/// How long the plain-http warning stands before a press is its answer: past
+/// the first repeat of a held key at Windows' slowest setting, and past a
+/// double click's second half. Nobody has read it sooner. The window hands on
+/// no repeat of Enter; in a terminal they look like presses, and the first of
+/// them is an answer where the system waits longer than this before it.
+const READ_FIRST: Duration = Duration::from_millis(1200);
+
+/// Plain http past the local network puts the password on the wire in the
+/// clear. Said once an address, and the answer may be yes, but not from the
+/// press that raised it, which goes on arriving while it is held. Of a long
+/// address the start is said, for the words after it are how to go on; the
+/// field above has the whole.
+fn warns_of_plain_http(gui: &mut Gui, server: &str) -> bool {
+    if !crate::api::server_url::crosses_the_internet_unencrypted(server) {
+        return false;
+    }
+    let Some(form) = gui.servers.form.as_mut() else { return false };
+    let said = form.insecure_ack.as_ref().filter(|(address, _)| address == server);
+    if said.is_some_and(|(_, last)| last.elapsed() >= READ_FIRST) {
+        return false;
+    }
+    form.insecure_ack = Some((server.to_string(), Instant::now()));
+    form.error = Some(t!("gui.srv.plain_http", server = super::bar::clip(server, 38)).to_string());
+    true
+}
+
 pub(crate) fn submit_form(gui: &mut Gui) {
     // The pages before the Direct form settle without a snapshot.
     match gui.servers.form.as_ref().map(|f| (f.stage, f.submitting)) {
@@ -829,7 +860,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             // Held up until its Connected seats the session: a sign-in typed
             // on it can take longer than the idle release grace.
             gui.app.tunnel_hold = Some(id.clone());
-            gui.pend(vec![Effect::Api(ApiCmd::TunnelOpen { id, credential: code })]);
+            gui.pend(vec![Effect::Api(ApiCmd::TunnelOpen { id, credential: code.into() })]);
             return;
         }
         Some((FormStage::Direct, false)) => {}
@@ -885,6 +916,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             }
             return;
         }
+        if !public && warns_of_plain_http(gui, &server) {
+            return;
+        }
         // At a pasted code's server the session is still another's, which
         // keeps the trust it has.
         if gui.servers.pending_dial.is_none() {
@@ -901,7 +935,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         let effect = if public {
             Effect::Api(ApiCmd::Connect { server, identity, token: None, self_signed, peer, local_token })
         } else {
-            Effect::Api(ApiCmd::Login { server, identity, username, password, self_signed, local_token, peer })
+            Effect::Api(ApiCmd::Login { server, identity, username, password: password.into(), self_signed, local_token, peer })
         };
         if let Some(form) = gui.servers.form.as_mut() {
             form.submitting = true;
@@ -969,23 +1003,8 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         return;
     }
 
-    // Plain http past the local network puts the password on the wire in
-    // the clear. Say so once, and let the answer be yes.
-    if !public && crate::api::server_url::crosses_the_internet_unencrypted(&server) {
-        let warned = {
-            let Some(form) = gui.servers.form.as_mut() else { return };
-            if form.insecure_ack.as_deref() != Some(server.as_str()) {
-                form.insecure_ack = Some(server.clone());
-                form.error =
-                    Some(t!("gui.srv.plain_http", server = server.clone()).to_string());
-                true
-            } else {
-                false
-            }
-        };
-        if warned {
-            return;
-        }
+    if !public && warns_of_plain_http(gui, &server) {
+        return;
     }
 
     gui.servers.asks += 1;
@@ -1304,7 +1323,13 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             // another server's.
             let entry = gui.config.servers.iter().find(|s| config::same_server(&s.url, &asks));
             let (username, self_signed) = (entry.and_then(|e| e.username.clone()), entry.is_some_and(|e| e.self_signed));
-            gui.servers.form = Some(Form::sign_in(server.clone(), username, self_signed));
+            let mut form = Form::sign_in(server.clone(), username, self_signed);
+            // Its own ask, sent without a password: what was typed stays, and
+            // what was said of the address is not said again.
+            if let Some(sent) = gui.servers.form.take().filter(|_| of_the_form) {
+                (form.username, form.self_signed, form.insecure_ack) = (sent.username, sent.self_signed, sent.insecure_ack);
+            }
+            gui.servers.form = Some(form);
             let note = if of_the_dial { t!("gui.srv.tunnel_signin") } else { t!("gui.srv.sign_in") };
             gui.note = Some((note.to_string(), false));
         }
@@ -2153,6 +2178,24 @@ fn draw_form(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     }
 }
 
+/// What stands in the way, on the rows above the form's buttons at `floor`:
+/// the gold's "! " before it, in three rows at most.
+fn draw_error(frame: &mut Frame, inner: Rect, y: u16, floor: u16, words: &str) {
+    const ROWS: usize = 3;
+    let room = (inner.width as usize).saturating_sub(6);
+    let mut rows = super::keep::wrap_keeping(words, room, &[]);
+    if rows.len() > ROWS {
+        let last = rows.split_off(ROWS - 1).join(" ");
+        rows.push(super::bar::clip(&last, room).into_owned());
+    }
+    let y = y.min(floor.saturating_sub(rows.len() as u16));
+    let gold = Style::default().fg(th().gold);
+    put(frame, inner.x + 2, y, "!", gold);
+    for (row, y) in rows.iter().zip(y..) {
+        put(frame, inner.x + 4, y, row, gold);
+    }
+}
+
 /// The chooser: the two ways in. The focused way is the primary button; ↑↓
 /// or Tab flips.
 fn draw_choose(frame: &mut Frame, gui: &mut Gui, area: Rect) {
@@ -2266,6 +2309,7 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.click(rect, Act::FormFocus(found.len()));
 
     let status_y = card_y + 4;
+    let buttons_y = inner.bottom().saturating_sub(3);
     if submitting {
         put(
             frame,
@@ -2275,16 +2319,9 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             accent(),
         );
     } else if let Some(error) = &error {
-        put(
-            frame,
-            inner.x + 2,
-            status_y,
-            &super::bar::clip(error, inner.width as usize - 4),
-            Style::default().fg(th().gold),
-        );
+        draw_error(frame, inner, status_y, buttons_y, error);
     }
 
-    let buttons_y = inner.bottom().saturating_sub(3);
     let at = Rect { x: inner.x + 1, y: buttons_y, width: inner.width - 1, height: 3 };
     let connect =
         tall_button(frame, &mut gui.ui, at, &t!("gui.srv.connect"), !submitting, Act::FormSubmit);
@@ -2442,6 +2479,7 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     }
 
     let status_y = inner.y + 13;
+    let buttons_y = inner.y + 15;
     if view.submitting {
         put(
             frame,
@@ -2454,13 +2492,7 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             accent(),
         );
     } else if let Some(error) = &view.error {
-        put(
-            frame,
-            inner.x + 2,
-            status_y,
-            &super::bar::clip(error, field_w as usize - 2),
-            Style::default().fg(th().gold),
-        );
+        draw_error(frame, inner, status_y, buttons_y, error);
     }
 
     let submit_label = if view.session_login || !view.editing {
@@ -2468,7 +2500,6 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     } else {
         t!("gui.srv.save").to_string()
     };
-    let buttons_y = inner.y + 15;
     let at = Rect { x: inner.x + 1, y: buttons_y, width: inner.width - 1, height: 3 };
     let submit_rect =
         tall_button(frame, &mut gui.ui, at, &submit_label, !view.submitting, Act::FormSubmit);
@@ -3125,7 +3156,7 @@ mod tests {
         assert!(
             gui.pending.iter().any(|e| matches!(
                 e,
-                Effect::Api(ApiCmd::TunnelOpen { id: opened, credential }) if *opened == id && *credential == code
+                Effect::Api(ApiCmd::TunnelOpen { id: opened, credential }) if *opened == id && credential.reveal() == code
             )),
             "the dial rode the funnel: {:?}",
             gui.pending
@@ -3254,6 +3285,126 @@ mod tests {
             form.error.as_deref().unwrap().contains(&t!("gui.srv.need_password").to_string()),
             "a username without a password is caught here"
         );
+    }
+
+    /// A sign-in sent its password over plain http past the local network
+    /// without a word, where an Add asked first. And the warning ran off the
+    /// form's edge before it said how to send it anyway.
+    #[test]
+    fn a_password_crosses_the_internet_in_the_clear_only_once_it_is_said() {
+        let _en = english();
+        let far = "http://music.example.com";
+        let sent = |gui: &Gui| gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Login { password, .. }) if password.reveal() == "pw"));
+        let mut gui = two_server_gui();
+        gui.app.connected = false;
+        gui.app.session.server = far.into();
+        gui.app.session.server_id = far.into();
+        deliver(&mut gui, Event::NeedsLogin { server: far.into(), id: far.into(), token: None });
+        let form = gui.servers.form.as_mut().expect("its sign-in");
+        assert!(form.session_login);
+        (form.username, form.password) = ("alice".into(), "pw".into());
+        gui.act(Act::FormSubmit);
+        assert!(!sent(&gui) && gui.servers.form.as_ref().is_some_and(|f| !f.submitting && f.password == "pw"));
+        let rows = draw(&mut gui);
+        let at = rows.iter().position(|row| row.contains("! http://music.example.com is plain http — your")).unwrap_or_else(|| panic!("{}", rows.join("\n")));
+        assert!(rows[at + 1].contains("  password would cross the internet unencrypted. Enter"), "{}", rows.join("\n"));
+        assert!(rows[at + 2].contains("  again to send it anyway."), "{}", rows.join("\n"));
+        // The key is held still, or the click was a double one. Each such
+        // press starts the wait anew: held past the end of it, the key would
+        // be the yes.
+        let later = Instant::now() + READ_FIRST;
+        gui.servers.form.as_mut().unwrap().insecure_ack = Some((far.into(), later));
+        gui.act(Act::FormSubmit);
+        let form = gui.servers.form.as_mut().unwrap();
+        assert!(form.password == "pw" && form.error.is_some());
+        assert!(form.insecure_ack.as_ref().is_some_and(|(_, last)| *last < later), "it waits from this press on");
+        form.insecure_ack = Some((far.into(), Instant::now() - READ_FIRST));
+        assert!(!sent(&gui), "{:?}", gui.pending);
+        gui.act(Act::FormSubmit);
+        assert!(sent(&gui), "{:?}", gui.pending);
+
+        // Tried as a public server first, which it is not: what was typed is
+        // there still, the box ticked that is not saved so, and the warning is
+        // not said twice.
+        let mut gui = two_server_gui();
+        gui.config.servers.push(config::ServerEntry { url: far.into(), ..Default::default() });
+        gui.app.connected = false;
+        gui.app.session.server = far.into();
+        gui.app.session.server_id = far.into();
+        let asks = || Event::NeedsLogin { server: far.into(), id: far.into(), token: None };
+        deliver(&mut gui, asks());
+        let form = gui.servers.form.as_mut().unwrap();
+        (form.username, form.self_signed, form.public) = ("alice".into(), true, true);
+        form.insecure_ack = Some((far.into(), Instant::now() - READ_FIRST));
+        gui.act(Act::FormSubmit);
+        deliver(&mut gui, asks());
+        let form = gui.servers.form.as_mut().unwrap();
+        assert!(form.username == "alice" && form.self_signed && !form.public && !form.submitting);
+        form.password = "pw".into();
+        gui.act(Act::FormSubmit);
+        assert!(sent(&gui), "{:?}", gui.pending);
+
+        // One at home is asked nothing, nor one that sends no password.
+        for (server, public) in [("http://attic.local:3000", false), (far, true)] {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui.app.session.server = server.into();
+            gui.app.session.server_id = server.into();
+            deliver(&mut gui, Event::NeedsLogin { server: server.into(), id: server.into(), token: None });
+            let form = gui.servers.form.as_mut().expect("its sign-in");
+            (form.username, form.password, form.public) = ("alice".into(), "pw".into(), public);
+            gui.act(Act::FormSubmit);
+            assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting && f.error.is_none()), "{server}, public: {public}");
+        }
+    }
+
+    /// A longer address took the room of the words behind it, which say how
+    /// to send the password anyway.
+    #[test]
+    fn the_plain_http_warning_is_whole_whatever_the_address() {
+        let Some(code) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+        let far = "http://music.the-henderson-home.ap-southeast-2.example.com:3000";
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(0));
+        let form = gui.servers.form.as_mut().unwrap();
+        (form.server, form.username, form.password) = (far.into(), "alice".into(), "pw".into());
+        gui.act(Act::FormSubmit);
+        let said = gui.servers.form.as_ref().unwrap().error.clone().expect("the warning");
+        let last = said.split_whitespace().last().unwrap().to_string();
+        let end = last.chars().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+        // A wide letter's second cell is a blank of its own.
+        let bare = |text: &str| text.replace(' ', "");
+        let rows = draw(&mut gui);
+        assert!(rows.iter().any(|row| bare(row).contains(&bare(&end))), "{code}: {said}\n{}", rows.join("\n"));
+    }
+
+    /// A password typed for one address was in the field still, a page on:
+    /// under a found server's, or under the next one typed.
+    #[test]
+    fn a_password_goes_with_the_page_it_was_typed_on() {
+        let _en = english();
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(0));
+        let form = gui.servers.form.as_mut().unwrap();
+        (form.server, form.username, form.password) = ("http://host:3000".into(), "alice".into(), "pw".into());
+        form.insecure_ack = Some(("http://host:3000".into(), Instant::now()));
+        gui.act(Act::FormBack);
+        gui.act(Act::FormMethod(0));
+        let form = gui.servers.form.as_mut().unwrap();
+        assert!(form.password.is_empty() && form.server == "http://host:3000" && form.username == "alice", "all but it stays");
+        assert!(form.insecure_ack.is_none(), "Back is no yes to what was said of it");
+        form.password = "pw".into();
+        form.found = vec![crate::discovery::DiscoveredServer {
+            name: "Barn".into(),
+            base_url: "http://barn.local:3000".into(),
+            version: None,
+            quick_connect: false,
+        }];
+        gui.act(Act::FormPick(0));
+        let form = gui.servers.form.as_ref().unwrap();
+        assert!(form.password.is_empty() && form.server == "http://barn.local:3000");
     }
 
     #[test]

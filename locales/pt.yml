@@ -2488,7 +2488,7 @@ gui:
     pl_list: "↑ ↓ linhas · Enter abrir · n nova · e renomear · x excluir · Tab fila · q sair"
     pl_tracks: "↑ ↓ linhas · Enter tocar · h voltar · a enfileirar · Tab fila · q sair"
     pl_dialog: "digite um nome · Enter confirma · Esc cancela"
-    pl_confirm: "x exclui · Enter ou Esc mantém"
+    pl_confirm: "y exclui · Enter ou Esc mantém"
     filter: "digite para filtrar · Enter mantém · Esc limpa · ↑ ↓ continuam movendo"
     tor_room: "↓ escolher linha · b escolher ficheiro · t escrever caminho"
     tor_ready: "Enter adicionar o torrent · e metadados · l destino · x largar · ↑ ↓ linhas"

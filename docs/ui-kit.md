@@ -469,21 +469,30 @@ wizard, the admin rooms and the web shell still draw the steady `▏`;
 they can adopt the clock the same way.
 **A field in the desktop window** is the Studio kit's `field_look`
 (`window/studio.rs`, 2026-12-08): one look at any height and size, the
-ground in a hairline, the accent's while it holds the keys and a
-brighter one under the pointer, a magnifier and a clear inside it where
-it has them, the input method's words underlined before a steady caret
-in the accent, the line windowed to the caret. `field_box` is that look
-at the pages' size with a press of its own (the admin rooms, the MP3
-tab, the setup window); the filter of Files and of the list rooms, one
-field in both (`gui::browse::egui_view`, 2026-12-15), draws the look alone
-and is sensed through the Library frame's gate
-(docs/ux-contracts/library-shell.md, clauses 14 and 31). So does the
-track sheet picker's New playlist field (2026-12-09, clause 24 there): the
-look at 14 points, its words by their capitals level with its Create
-button's beside it, taking no press of its own. And so does Search's box
-(2026-12-17, docs/ux-contracts/search-room.md clause 32): the admin rooms'
-search field, 34 points tall with a 14-point magnifier, its words at 14
-points by their capitals, sensed whole through the same gate, with no clear.
+ground in a hairline, the accent's while it holds the keys and a brighter
+one under the pointer, a magnifier and a clear inside it where it has them,
+the input method's words underlined before a steady caret in the accent, the
+line windowed to the caret. What is being composed belongs to the field it
+is typed in: a press types it there as it stands before it acts
+(2026-12-22). A press on the rows that those letters narrow lets them go
+instead: typed first, they would put another row under it (2026-12-23). So
+does any press while the header's server menu is open, which the first letter
+typed would close. A list tells the window its rows beside its field's caret
+(`Surface::note_narrowed`, on the pages `studio::Table::narrowed`), on a
+page to the point, for a cell may hold the foot of the field and the first
+row's top, and with the 5 points round them where egui takes a press for a
+row's; in a `Dialog` without those, for its own ground takes a press there.
+`field_box` is that look at the pages' size with a press of its own
+(the admin rooms, the MP3 tab, the setup window); the filter of Files and of
+the list rooms, one field in both (`gui::browse::egui_view`, 2026-12-15),
+draws the look alone and is sensed through the Library frame's gate
+(docs/ux-contracts/library-shell.md, clauses 14 and 31). So does the track
+sheet picker's New playlist field (2026-12-09, clause 24 there): the look at
+14 points, its words by their capitals level with its Create button's beside
+it, taking no press of its own. And so does Search's box (2026-12-17,
+docs/ux-contracts/search-room.md clause 32): the admin rooms' search field,
+34 points tall with a 14-point magnifier, its words at 14 points by their
+capitals, sensed whole through the same gate, with no clear.
 
 **A settings room's rows: one row per setting, one sheet behind each**
 (the Auto DJ room, from the canvas "Auto DJ Panel · GUI", 2026-11-10, and
@@ -1018,8 +1027,13 @@ remove. Its tooltip names the keyboard path ("Close — Esc"); the GUI's
 names it only while key hints are on (`tip_keyed`), as every GUI
 tooltip's key tail. Warning
 gates (the public-mode modal) get NO `[X]` — they force an explicit
-choice. A gate may name its safe choice for what it keeps rather than
-"Cancel" (the MP3 Player page's "◂ Keep v0.8.0"); it is still first and
+choice. The key that asks never says yes: it goes on arriving while it is
+held, so that the yes of a removal is `y`, and a warning that the same press
+answers (a password over plain http) takes none until it has stood for 1.2 s, counted anew from each
+that comes sooner. The desktop window hands on a held Enter once (2026-12-22); to a terminal a repeat
+is a press, so there one still answers where the system waits longer than that before it. A gate may
+name its safe
+choice for what it keeps rather than "Cancel" (the MP3 Player page's "◂ Keep v0.8.0"); it is still first and
 still the modal primary.
 A modal may instead carry **its title on its top border** (TEXT BOLD,
 `╭─ Keep a copy ───╮`, no title row) and **its way out on its bottom

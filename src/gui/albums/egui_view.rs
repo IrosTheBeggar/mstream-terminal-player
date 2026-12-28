@@ -100,6 +100,11 @@ fn card(at: &Geom, ppp: f32, grid: Grid, k: usize) -> egui::Rect {
     egui::Rect::from_min_size(min, vec2(CARD_W, CARD_H))
 }
 
+/// Where the first `n` cards of a page stand, all of them, if there is one.
+pub(crate) fn cards_over(at: &Geom, ppp: f32, grid: Grid, n: usize) -> Option<egui::Rect> {
+    (0..n).map(|k| card(at, ppp, grid, k)).reduce(|all, one| all.union(one))
+}
+
 // ── An album's page ────────────────────────────────────────────────────────
 
 /// What the egui ids of the page's own controls are made from.

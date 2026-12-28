@@ -4836,7 +4836,7 @@ impl App {
             }
             let Some(credential) = self.credential_for(id) else { continue };
             self.tunnels.insert(id.clone(), TunnelState::Dialling);
-            effects.push(Effect::Api(ApiCmd::TunnelOpen { id: id.clone(), credential }));
+            effects.push(Effect::Api(ApiCmd::TunnelOpen { id: id.clone(), credential: credential.into() }));
         }
         let idle: Vec<String> = self.tunnels.keys().filter(|id| !wanted.contains(*id)).cloned().collect();
         for id in idle {

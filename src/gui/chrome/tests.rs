@@ -1073,6 +1073,58 @@ fn the_live_filters_caret_is_noted_where_the_cells_note_it_and_refined_after_the
     assert_eq!(gui.ui.caret_at(), Some(window), "the window's field keeps its caret");
 }
 
+/// The rows an open filter narrows are noted beside its caret, those on view and
+/// no more: a press on one lets go of the letters still being composed there,
+/// and a press on anything else types them first (`Face::lets_go`). So in Files,
+/// in a list room, its thumb's column with the rows, on both walls and on an
+/// album's page; not in Search, whose box asks the server. Typed before a press
+/// on them, the letters would open another row than the one pressed. They begin
+/// to the point where the first row does, which under a line of letters is
+/// inside a cell: what is above it there is the letters'.
+#[test]
+fn the_rows_an_open_filter_narrows_are_noted_beside_its_caret() {
+    let _en = crate::setup::tests::in_locale("en");
+    let stage = Stage::new();
+    let mut inside_a_cell = 0;
+    type Room = (&'static str, fn() -> Gui, bool);
+    let rooms: [Room; 5] = [
+        ("Files", || frame_gui(3), false),
+        ("a list room", || list_gui(ARTISTS_NAV, artists(40)), true),
+        ("the Albums room's wall", || walls_gui(3, None), false),
+        ("an artist's wall", || walls_gui(3, Some("Vela")), false),
+        ("an album's page", || album_gui(3, None), false),
+    ];
+    for (what, up, overflows) in rooms {
+        let mut gui = up();
+        stage.turn(&mut gui, Vec::new());
+        assert_eq!(gui.ui.narrowed(), None, "{what}: the filter shut");
+        gui.app.filtering = true;
+        stage.turn(&mut gui, Vec::new());
+        let rows = gui.ui.narrowed().unwrap_or_else(|| panic!("{what}: no rows noted"));
+        let noted = |at: egui::Pos2| rows.holds((at.x / 8.0, at.y / 16.0));
+        let n = on_view(&gui);
+        assert!(n > 1 && (0..n).all(|k| noted(on_room_row(&gui, k))), "{what}: all {n} on view: {rows:?}");
+        let caret = crate::kit::middle_of(gui.ui.caret_at().expect("the filter's caret"));
+        assert!(!rows.holds(caret), "{what}: not the field");
+        let (part, at, _) = laid_out(&gui);
+        let part = crate::kit::Patch::from(part);
+        assert!(rows.left > part.left - 0.01 && rows.right < part.right + 0.01, "{what}: in the room: {rows:?} {part:?}");
+        let top = |up: f32| noted(egui::pos2(at.left + 100.0, at.rows.min.y - up));
+        assert!(top(-1.0) && !top(1.0), "{what}: from the first row's top: {rows:?}");
+        inside_a_cell += usize::from(at.rows.min.y % 16.0 > 0.0);
+        if overflows {
+            assert!(noted(on_room_thumb(&gui)), "{what}: its thumb");
+        } else {
+            assert!(!noted(egui::pos2(at.left + 100.0, at.rows.max.y - 5.0)), "{what}: not the ground under them: {rows:?}");
+        }
+    }
+    assert!(inside_a_cell > 0, "one of them has its letters over the rows");
+    let mut gui = search_gui([2, 3, 30, 2, 2]);
+    searches::type_search(&mut gui, "light");
+    stage.turn(&mut gui, Vec::new());
+    assert_eq!((gui.ui.caret_at().is_some(), gui.ui.narrowed()), (true, None), "Search's box");
+}
+
 /// The input method's composition in Files' open filter shows on the
 /// window loop's next pass, underlined after what was typed with the caret
 /// after it, and the cell the window floats the input method's candidates

@@ -2661,6 +2661,10 @@ fn draw_worded_rows(
         let y = list.y + row as u16;
         let rect = Rect { x: list.x, y, width: list.width, height: 1 };
         let hover = ui.hovers(rect);
+        // Search's box asks the server: what it found stands until the answer.
+        if pane != List::Search {
+            ui.note_narrowed(rect);
+        }
         let is_sel = *index == selected.unwrap_or(usize::MAX);
         if is_sel {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
@@ -4590,6 +4594,14 @@ impl window::face::Face for GuiFace {
         ytdl::wants_paste(&self.gui) || torrent::wants_paste(&self.gui)
     }
 
+    /// Under the open server menu too, which closes at the first key: typed, the
+    /// letters would take it from under the press. (Auto DJ's genres take a press
+    /// by their names, and note no rows.)
+    fn lets_go(&self, at: (f32, f32)) -> bool {
+        let gui = &self.gui;
+        gui.servers.drop_open || gui.ui.narrowed().is_some_and(|rows| rows.holds(at))
+    }
+
     /// A composition that changes is news for the next pass, as an input
     /// is. The window feeds no input for it (`App::feed_now` stops there),
     /// and a field whose caret is steady, egui's, leaves no frame stale: the
@@ -5454,6 +5466,59 @@ mod tests {
         assert!(!drew(&mut face), "the same composition: no news");
         face.set_composition("");
         assert!(drew(&mut face), "the composition gone: the next pass draws");
+    }
+
+    /// Letters still being composed were typed before every press, and in a
+    /// filter they moved the rows from under it: in Korean, whose last syllable is
+    /// composed until the next one is begun, a press on the playlist found opened
+    /// the one that came to stand there. A press on a row that they narrow lets
+    /// them go, its verbs among it; any other press types them first. So in every
+    /// room with a filter, drawn in cells.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_press_on_a_row_they_narrow_lets_go_of_letters_still_composed() {
+        use crate::gui::window::face::Face;
+        use crate::kit::middle_of;
+        let _en = crate::setup::tests::in_locale("en");
+        let playlists = || {
+            let mut gui = test_gui();
+            gui.app.connected = true;
+            gui.act(Act::Nav(PLAYLISTS_NAV));
+            let name = |name: &str| Entry::Node { label: name.into(), node: crate::tui::worker::LibraryNode::Playlist(name.into()) };
+            gui.app.library.set(vec![Entry::Parent, name("Road trip"), name("Sunday morning")]);
+            gui
+        };
+        for (what, gui, row) in [
+            ("Files", browsing_gui(), Act::PaneRow(List::Files, 2, RowVerb::Open)),
+            ("the playlists", playlists(), Act::PlRow(2)),
+        ] {
+            let ctx = quiet_ctx(&gui);
+            let mut face = GuiFace { gui, ctx };
+            draw(&mut face.gui);
+            let of = |gui: &Gui, act: &Act| {
+                let rect = gui.ui.clicks.iter().find(|(_, had)| had == act).map(|(rect, _)| *rect);
+                rect.unwrap_or_else(|| panic!("{what}: {act:?} is drawn"))
+            };
+            let (at, nav) = (of(&face.gui, &row), of(&face.gui, &Act::Nav(SEARCH_NAV)));
+            assert!(!face.lets_go(middle_of(at.as_position())), "{what}: no field narrows them");
+            handle_key(&mut face.gui, KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
+            draw(&mut face.gui);
+            let at = of(&face.gui, &row);
+            let ends = [at.as_position(), Position { x: at.right() - 1, y: at.y }];
+            assert!(ends.iter().all(|at| face.lets_go(middle_of(*at))), "{what}: a row, and where its verbs stand");
+            let caret = face.caret_at().expect("the filter's caret");
+            for (elsewhere, at) in [("the field", caret), ("the nav", nav.as_position()), ("under the rows", Position { x: at.x, y: 24 })] {
+                assert!(!face.lets_go(middle_of(at)), "{what}: {elsewhere}");
+            }
+            // The menu closes at the first letter typed.
+            face.gui.servers.drop_open = true;
+            assert!(face.lets_go(middle_of(nav.as_position())), "{what}: with the server menu open");
+        }
+        // Search's box asks the server: what it found stands until the answer.
+        let mut gui = searched_gui();
+        gui.app.editing_query = true;
+        draw(&mut gui);
+        assert_eq!((gui.ui.caret_at().is_some(), gui.ui.narrowed()), (true, None));
     }
 
     /// The GUI as the window's face answers the host's reads from the Gui

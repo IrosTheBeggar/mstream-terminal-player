@@ -2606,6 +2606,7 @@ fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
         put(frame, rect.x, rect.y, &clip(&text, usize::from(row_width)), style);
+        ui.note_narrowed(rect);
         ui.click(rect, tor(TorAct::PickerSuggest(i)));
     }
     scroll_list(
@@ -4366,6 +4367,10 @@ mod tests {
         assert!(text.contains("Choose a .torrent file"), "got:\n{text}");
         assert!(text.contains("vela.torrent") && text.contains("Velvet.TORRENT"), "got:\n{text}");
         assert!(!text.contains("Albums/"), "the partial narrows the suggestions:\n{text}");
+        let rows = gui.ui.clicks.iter().filter(|(_, act)| matches!(act, Act::Tor(TorAct::PickerSuggest(_)))).map(|(rect, _)| *rect);
+        let rows = rows.reduce(|all, row| all.union(row));
+        assert!(rows.is_some_and(|rows| rows.height == 2), "{rows:?}");
+        assert_eq!(gui.ui.narrowed(), rows.map(crate::kit::Patch::from), "noted, for letters still being composed there");
 
         key(&mut gui, KeyCode::Tab);
         assert_eq!(gui.torrent.picker.as_ref().unwrap().text.value(), format!("{base}vel"), "Tab extends to the common prefix");

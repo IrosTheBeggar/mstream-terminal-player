@@ -1304,8 +1304,7 @@ fn write_atomic_as(path: &Path, contents: &str, owner_only: bool, durable: bool)
     fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
 
     let temp = temp_path(path);
-    let write = |temp: &Path| -> std::io::Result<()> {
-        let mut file = fs::File::create(temp)?;
+    write_scratch(&temp, owner_only, |file| {
         file.write_all(contents.as_bytes())?;
         // The rename orders itself against the file's *metadata*, not its
         // contents: without this, a power loss just after the rename can
@@ -1313,19 +1312,50 @@ fn write_atomic_as(path: &Path, contents: &str, owner_only: bool, durable: bool)
         // an empty config where the crash-safety was supposed to leave the
         // old one.
         if durable { file.sync_all() } else { Ok(()) }
-    };
-    write(&temp).map_err(|e| format!("could not write {}: {e}", temp.display()))?;
-    if owner_only {
-        // Tighten before the rename so the file is never briefly readable by
-        // others under its real name.
-        restrict_permissions(&temp);
-    }
+    })?;
     fs::rename(&temp, path).map_err(|e| {
         let _ = fs::remove_file(&temp);
         format!("could not replace {}: {e}", path.display())
     })?;
     sweep_abandoned_temps(dir);
     Ok(())
+}
+
+/// The scratch file at `temp`, made and filled by `fill`. One that could not
+/// be filled is taken away: half a file is of no use, and in half of the
+/// credentials there are tokens and pairing codes all the same.
+fn write_scratch(
+    temp: &Path,
+    owner_only: bool,
+    fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let filled = open_scratch(temp, owner_only).and_then(|mut file| {
+        if owner_only {
+            // One left behind under this name has the mode it was made with.
+            restrict_permissions(temp);
+        }
+        fill(&mut file)
+    });
+    // The file is closed here: Windows takes away none that is open.
+    filled.map_err(|e| {
+        let _ = fs::remove_file(temp);
+        format!("could not write {}: {e}", temp.display())
+    })
+}
+
+/// A scratch file, opened empty. One that its owner alone may read is made so,
+/// where the system has modes: made by the umask it would be everybody's to
+/// read until it was tightened, and theirs to go on reading after.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn open_scratch(temp: &Path, owner_only: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if owner_only {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(temp)
 }
 
 /// A scratch name beside `path` that no other writer will choose.
@@ -1376,9 +1406,13 @@ fn sweep_abandoned_temps(dir: &Path) {
     }
 }
 
+/// `secret`: what stands in the file is nobody's to read in a terminal, or
+/// in the report it is pasted into, so a fault is told by its line's number
+/// and never by the line, as the parser would.
 fn read_versioned<T: for<'de> Deserialize<'de>>(
     path: &Path,
     what: &str,
+    secret: bool,
 ) -> Result<Option<T>, String> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -1403,13 +1437,22 @@ fn read_versioned<T: for<'de> Deserialize<'de>>(
         }
     }
 
-    toml::from_str(&raw)
-        .map(Some)
-        .map_err(|e| format!("{what} at {} is not valid: {e}", path.display()))
+    toml::from_str(&raw).map(Some).map_err(|e: toml::de::Error| {
+        let fault = match e.span() {
+            Some(span) if secret => {
+                let before = &raw.as_bytes()[..span.start.min(raw.len())];
+                let line = before.iter().filter(|&&byte| byte == b'\n').count() + 1;
+                format!("line {line} cannot be read")
+            }
+            None if secret => "it cannot be read".to_string(),
+            _ => e.to_string(),
+        };
+        format!("{what} at {} is not valid: {fault}", path.display())
+    })
 }
 
 pub fn load() -> Result<Config, String> {
-    let config: Option<Config> = read_versioned(&config_path()?, "config")?;
+    let config: Option<Config> = read_versioned(&config_path()?, "config", false)?;
     match config {
         Some(config) => Ok(config),
         // Nothing yet: fold in whatever the old session file had, so an
@@ -1472,7 +1515,7 @@ pub fn save(config: &Config) -> Result<(), String> {
 }
 
 pub fn load_credentials() -> Result<Credentials, String> {
-    Ok(read_versioned(&credentials_path()?, "credentials")?.unwrap_or_default())
+    Ok(read_versioned(&credentials_path()?, "credentials", true)?.unwrap_or_default())
 }
 
 pub fn save_credentials(credentials: &Credentials) -> Result<(), String> {
@@ -1897,6 +1940,22 @@ mod tests {
         save(&bare).unwrap();
         let raw = fs::read_to_string(scratch.dir.join(CONFIG_FILE)).unwrap();
         assert!(!raw.contains("like_pins"), "{raw}");
+    }
+
+    /// A sign-in's line that lost its closing quote was printed whole, token
+    /// or pairing code and all, by every command that reads the file.
+    #[test]
+    fn a_broken_line_of_the_credentials_is_told_by_its_number() {
+        let scratch = Scratch::new("credentials-broken-line");
+        let _ = &scratch;
+        // Two that are no lines of such a file, and one that is, of the wrong kind.
+        for (line, numbered) in [("token = \"s3cret-token", true), ("token = 5 s3cret-token", true), ("token = [\"s3cret-token\"]", false)] {
+            let body = format!("[[token]]\nserver = \"http://attic.local:3000\"\n{line}\n");
+            fs::write(credentials_path().unwrap(), body).unwrap();
+            let said = load_credentials().map(|_| ()).expect_err(line);
+            assert!(said.contains("cannot be read") && !said.contains("s3cret"), "{said}");
+            assert!(!numbered || said.contains("line 3 "), "{said}");
+        }
     }
 
     /// What Stay close keeps (auto-dj clause 66, decision 36): a row the
@@ -2340,6 +2399,42 @@ mod tests {
             .filter(|name| name.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "found {leftovers:?}");
+    }
+
+    /// A write that failed (a full disk) left what it had got down under the
+    /// scratch name, tokens and pairing codes among it, until a write a day
+    /// later swept it up.
+    #[test]
+    fn a_write_that_fails_leaves_no_scratch_file() {
+        use std::io::Write;
+        let scratch = Scratch::new("failed-write");
+        let temp = temp_path(&scratch.dir.join(CREDENTIALS_FILE));
+        let failed = write_scratch(&temp, true, |file| {
+            file.write_all(b"[[token]]\n")?;
+            Err(std::io::Error::other("the disk is full"))
+        });
+        assert_eq!(failed, Err(format!("could not write {}: the disk is full", temp.display())));
+        assert!(!temp.exists(), "{} is left", temp.display());
+    }
+
+    /// The copy the credentials are written through was made by the umask, as
+    /// a rule for every user the folder lets in to read, and became its
+    /// owner's alone once the tokens stood in it.
+    #[cfg(unix)]
+    #[test]
+    fn the_credentials_scratch_file_is_its_owners_alone_before_a_byte_is_in_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("scratch-mode");
+        let temp = temp_path(&scratch.dir.join(CREDENTIALS_FILE));
+        let mode = |file: &fs::File| file.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&open_scratch(&temp, true).unwrap()), 0o600, "as it is made");
+        // One left behind under the same name is tightened, not trusted.
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o644)).unwrap();
+        let written = write_scratch(&temp, true, |file| {
+            assert_eq!(mode(file), 0o600, "one left behind, as it is written to");
+            Ok(())
+        });
+        assert_eq!(written, Ok(()));
     }
 
     #[test]

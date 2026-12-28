@@ -42,7 +42,7 @@ use crate::api::{ApiError, Client};
 use crate::kit::pace::{Expecting, REDRAW_ANYWAY};
 use crate::kit::theme::th;
 use crate::kit::{
-    GroundGuard, POINTER_RESET, Surface, accent, bold, dim, set_pointer_shape, theme, width,
+    GroundGuard, POINTER_RESET, Patch, Surface, accent, bold, dim, set_pointer_shape, theme, width,
 };
 
 /// How long to wait for input before the next pass anyway: the resolution
@@ -594,6 +594,9 @@ pub(crate) trait HostedRoom {
     /// through [`Screen::ui`].
     fn caret_at(&mut self) -> Option<Position>;
 
+    /// The rows that field narrows with every letter ([`Surface::narrowed`]).
+    fn narrowed(&mut self) -> Option<Patch>;
+
     /// The host's input method's uncommitted text (empty for none), for
     /// the room's focused field to draw in place: handed down before every
     /// [`HostedRoom::draw_in`], so the room's copy follows the host's from
@@ -666,6 +669,10 @@ impl<S: Screen + 'static> HostedRoom for S {
 
     fn caret_at(&mut self) -> Option<Position> {
         self.ui().caret_at()
+    }
+
+    fn narrowed(&mut self) -> Option<Patch> {
+        self.ui().narrowed()
     }
 
     fn set_composition(&mut self, text: &str) {

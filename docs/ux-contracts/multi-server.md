@@ -95,6 +95,17 @@ parent changes a peer's label only.
    test runs), Username, Password, **Test Connection**, Save. Two tabs:
    Server URL and Quick Connect (a pairing code, pasted or scanned, or an
    mDNS row that carries its address).
+   *This surface:* a password that would cross the internet over plain http
+   is held back once for each address, with that said, a sign-in's as an
+   Add's; the same press again sends it, once the words have stood for 1.2 s,
+   counted anew from each press that comes sooner: not a double click, nor
+   Enter held still, which is one press in the window. A terminal cannot tell
+   a repeat from a press, so there a held Enter does send it where the system
+   waits longer than that before it repeats a key. Back is no yes to the words.
+   Home is not the internet: `.local`, `.lan`, `.home.arpa` and `.internal`,
+   a name without a dot, and the private addresses, a tailnet's among them.
+   A password goes with the page it was typed on: Back, or a server picked
+   from those found, empties it *(2026-12-22)*.
 6. **Adding — the connect check, in order.** Ping the origin (5 s). A 200
    saves the entry with no token. Otherwise, public access on → "Could not
    reach server. If it requires login, turn off "Public access" and add
@@ -1105,3 +1116,32 @@ additions to drawn idioms. Revisit if discussion disagrees.
     account's name goes back to the one the session had; and a song held
     for a server that is away (clause 37) does not go on by itself once
     that server's address has been put right.
+- **2026-12-22 — Passwords and codes stay where they belong** (clauses 5
+  and 8). A sign-in sent its password over plain http past the local network
+  without a word, where an Add asked first. That warning ran off the form's
+  edge before it said how to go on; what stands in a form's way is led by
+  "! " now and has three rows, and of a long address its start is said. The
+  warning's yes was the key that raised it, so that one held a moment too
+  long sent the password with the words unread, as a double click did; and
+  it came at home as well, for a `.lan` name or a tailnet's address, which
+  are asked over plain http now where they are typed without a scheme, as a
+  `.local` name is. In the window a held Enter is one press now, wherever it
+  is pressed: the clock alone lets a repeat through where the system waits long
+  before it. A password typed for one address stood in the field under
+  the next. A server tried as a public one that was not took the name typed
+  for it out of the form, and the trust in its certificate. And what an input
+  method composed was printed as it was typed, a password's letters among it;
+  it is printed by its length, and a command to the worker by `***` where it
+  carries a password or a code. Letters still being composed for a password
+  stood in clear in the field pressed next, the name's, and were typed into
+  it: a press ends a composition. A line of the credentials file that cannot be
+  read was printed whole, a token or a pairing code in it: it is told by its
+  number. And the copy that file is written through could be read, on a Mac or
+  Linux, by every user the folder lets in until it was whole, and stayed so
+  where the writing failed: it is its owner's alone from the start, and goes
+  where that fails.
+  **Left as it is:** `mstream-player login` says that the password goes over
+  plain http, and sends it all the same. Admin's own commands still print
+  theirs, where a test of them fails. And the page where Admin and Stats ask
+  for a sign-in, Admin's Users and Torrents rooms, and the
+  setup wizard, send a password over plain http without a word.
