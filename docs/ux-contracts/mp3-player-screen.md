@@ -35,8 +35,9 @@ terminal gets it too.
 2. **`K`** from the Library, Now Playing, Stats and the Admin hallway;
    **`K`** on the tab back to the Library.
 3. From the tab, `T` for Stats, `M` for Admin, a nav digit or `D` for that
-   room of the Library, `0` for Now Playing, `V` for the visualizer — but
-   never while the page writes (clause 9).
+   room of the Library, where the nav has it (library-shell.md clause 3),
+   `0` for Now Playing, `V` for the visualizer — but never while
+   the page writes (clause 9).
 4. **`mstream-player device flash`**, on its own (clause 31), and its line
    mode `--yes` (clause 32); **`device list`**, **`device format`** and
    **`device time`** (clauses 32, 66, 66a).

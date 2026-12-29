@@ -960,7 +960,7 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
             first,
             visible,
             cursor: wall_ref(gui).tracks.shown(pane.state.selected()),
-            playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+            playing: gui.app.playing_here(),
             verbs: gui.app.capture.is_none(),
             words: Some(RowWords::Songs(song_words(gui))),
             marks: if gui.app.session.peer.is_some() {
@@ -1379,7 +1379,7 @@ pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let rows: Vec<(usize, &crate::tui::app::Entry)> =
         entries.iter().enumerate().skip(first).take(visible).collect();
     let len = entries.len();
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
+    let playing = gui.app.playing_here();
     // The songs' copies in their lead (keep-a-copy spec §5.3).
     let marks = keep_doors::row_marks(&gui.app, &rows, false);
     let words = song_words(gui);

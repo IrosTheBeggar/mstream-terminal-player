@@ -43,8 +43,8 @@ impl App {
         }
     }
 
-    /// Everything about the path forgotten — what a fresh connection gets,
-    /// and what "Start over" does.
+    /// Everything about the path forgotten, and any armed pick with it: what
+    /// another server or another account gets, and what "Start over" does.
     pub(crate) fn reset_sonic_path(&mut self) {
         self.sonic = SonicPath::default();
         self.capture = None;

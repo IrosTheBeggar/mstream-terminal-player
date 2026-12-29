@@ -36,7 +36,9 @@ files and `magnet:` links is what makes the receiving half exist.
    BOLD at the room's first cell and the gate's standing at the right, no
    `◂`; ↓ picks up the cursor, Esc stows it, and Esc once more leaves
    nothing — never to Settings. Each opening stows the cursor and asks
-   the gate where this server has not answered it. (Since 2026-11-09; the
+   the gate where this server has not answered it. A server that the
+   session goes to is asked too, once it is up with the room open, or as
+   the Library comes back to the room (2026-12-22). (Since 2026-11-09; the
    Settings room's `Add a torrent ▸` doorway, the Manage-servers shape,
    before.)*
 2. **Opened WITH a torrent** — the OS delivers a `.torrent` (file manager,
@@ -75,9 +77,8 @@ cells at most (47 at 100 columns with the queue open). Top to bottom:
   (`Transmission · ready`, DIM) or, where the room is too short for the
   tall primary, the primary as a slab.
 - **The gate's words**, when it has any, under the title in place of the
-  blank row: that the server is being asked (ACCENT), why it can't take
-  one — its own reason, whole, GOLD — or that there is no server. Four rows
-  at most.
+  blank row: that the server is being asked (ACCENT), or why it can't take
+  one — its own reason, whole, GOLD. Four rows at most.
 - **No source yet: the two boxes.** A tall frame the block's width,
   `Choose a .torrent file…` (the native dialog); `type a path ▸` at the
   right under it; the record's `or` between two rules; then the link's
@@ -107,6 +108,15 @@ Short of rows the blanks give way — the one under the title, then the
 form's from the bottom up, then the one over the list — until the list
 has three rows.
 
+**With no session up** the room is its title and, under it, what every room
+says then (multi-server.md clause 13): that the server is being reached;
+that it did not answer, with `Try again`; or that none is saved, with `Add a
+server`. Nothing of the form is drawn, nor of what was sent, and nothing
+works it unseen, no key, no paste and no turn of the wheel; a sheet or a
+window that stood over it is gone, and the hints name the player's own keys.
+The file or the link in hand, what was typed and the hand are there again as
+a session is up *(2026-12-22)*.
+
 ## Behavior contract
 
 ### The source
@@ -133,7 +143,8 @@ has three rows.
    terminal arrives as one, and loaded — a folder opens the typed picker
    on itself, and what is no torrent says so under the two boxes. Over a
    sheet a paste is its box's own, typed. While a check or an add is out
-   a paste waits with the rest of the form.
+   a paste waits with the rest of the form, and with no session up it goes
+   nowhere.
 
 ### Metadata and the destination
 
@@ -446,7 +457,8 @@ Mine, where the canvas named none: the letters `e` (Metadata) and `l`
   key picks it up, on the primary: the sheet opens as its board drew it,
   and Enter adds. Space ticks the don't-ask box wherever the hand is.
 - **2026-11-10 — No server at all** says so under the title, DIM, on its
-  two rows; beside the title the sentence was cut.
+  two rows; beside the title the sentence was cut. *(As every room says it
+  since 2026-12-22, below.)*
 - **2026-11-10 — Where a paste arrives as keys.** A Windows console
   delivers a paste as typed keys, never whole (Add from YouTube's
   `whole_pastes`). There the room opens with the hand on the link's box
@@ -473,3 +485,17 @@ Mine, where the canvas named none: the letters `e` (Metadata) and `l`
   server offers the Peer recs room it stands under Discover on row 18,
   Add torrent on 19 and Add YouTube on 20; with all six tools at 100 × 24
   with the footer on the block takes a fourth step into row 1.
+- **2026-12-22 — The server that the session goes to is asked** (entry
+  point 1). The room asked as the new session was heard of, which is before
+  the player is on it, so nobody was asked, and nothing asked after that:
+  no word stood under the title, and Add was off, "Torrents are unavailable
+  on this server.", until the nav row was pressed. Behind a pasted code it
+  was the last server that was asked. The room asks now once it is up on a
+  session whose server has not been asked, after a new sign-in too.
+- **2026-12-22 — With no session up the form is out of sight** (States &
+  flows; clause 6). While another server was on its way, or did not answer,
+  the last one's form stood under its name: its "ready", its libraries, the
+  list of what was sent to it, and an Add that lit, sent nothing and said
+  that no server was saved. Enter on a row of that list took the last one's
+  folder over to the next one's Files. The room says what every other does
+  now, and what is in hand waits for a session.

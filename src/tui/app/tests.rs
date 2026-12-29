@@ -3336,12 +3336,16 @@ fn reading_nas_directly() -> App {
     app
 }
 
-/// What the rooms ask among `effects`.
+/// What the rooms ask among `effects`: a search with no number, for it has
+/// another each time that it is asked.
 fn rooms_asked(effects: &[Effect]) -> Vec<ApiCmd> {
     effects
         .iter()
         .filter_map(|e| match e {
-            Effect::Api(cmd @ (ApiCmd::Browse(_) | ApiCmd::Library { .. } | ApiCmd::Search { .. })) => Some(cmd.clone()),
+            Effect::Api(ApiCmd::Search { query, generation, .. }) => {
+                Some(ApiCmd::Search { query: query.clone(), seq: 0, generation: *generation })
+            }
+            Effect::Api(cmd @ (ApiCmd::Browse(_) | ApiCmd::Library { .. })) => Some(cmd.clone()),
             _ => None,
         })
         .collect()
@@ -3440,7 +3444,7 @@ const WAITS: [Wait; 5] = [
     Wait {
         what: "a search",
         press: search_moon,
-        fails: |app| Event::SearchFailed { query: "moon".into(), generation: app.session_gen(), why: "no answer".into() },
+        fails: |app| search_failed(app, "moon", app.search_seq),
     },
     Wait { what: "a found artist", press: open_a_found_artist, fails: any_error },
 ];
@@ -3515,6 +3519,25 @@ fn a_room_asked_again_that_fails_ends_as_its_first_ask_would() {
         app.apply_event(end);
         assert_eq!(rooms(&app), rooms(&plain), "{what}");
     }
+}
+
+/// The ask that met the lapse may fail yet, by the tunnel it went through:
+/// that is not the failure of the one made with the new ticket. Under one
+/// number the room said that the search had failed, with its answer on its way.
+#[test]
+fn a_search_asked_again_outlasts_the_failure_of_its_first_ask() {
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    let first = app.search_seq;
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert_eq!(app.apply_event(moved("guest-T2")), search_ask(&app, "moon"));
+    app.apply_event(search_failed(&app, "moon", first));
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    assert!(app.message.is_none(), "{:?}", app.message);
+    fail_search(&mut app, "moon");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false), "its own");
 }
 
 /// The folder the browser opens at, whose answer says where it is: asked
@@ -5873,7 +5896,7 @@ fn searching_from_the_query_box_emits_one_search() {
         app.handle_action(Action::Input(c));
     }
     let effects = app.handle_action(Action::Submit);
-    assert_eq!(effects, vec![Effect::Api(ApiCmd::Search { query: "moon".into(), generation: app.session_gen() })]);
+    assert_eq!(effects, vec![Effect::Api(ApiCmd::Search { query: "moon".into(), seq: 1, generation: app.session_gen() })]);
     assert!(!app.editing_query);
 }
 
@@ -7339,9 +7362,6 @@ fn use_playing_song_takes_what_is_on_the_speakers() {
     app.replace_queue(vec![track("sounding")]);
     app.play_index(0);
     app.select_tab(sonic_tab(&app));
-    // Landing on the tab with something playing already suggests it as the
-    // start, so this test drives the End field.
-    assert_eq!(app.sonic.start.as_ref().unwrap().filepath, "sounding");
 
     on_sonic_row(&mut app, SonicRow::End(SonicSide::End));
     app.handle_action(Action::Activate);
@@ -7354,10 +7374,8 @@ fn use_playing_song_takes_what_is_on_the_speakers() {
 #[test]
 fn clearing_an_end_puts_the_row_back_to_not_set() {
     let mut app = connected_app();
-    app.replace_queue(vec![track("sounding")]);
-    app.play_index(0);
     app.select_tab(sonic_tab(&app));
-    assert!(app.sonic.start.is_some());
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
 
     on_sonic_row(&mut app, SonicRow::End(SonicSide::Start));
     app.handle_action(Action::Activate);
@@ -7549,9 +7567,14 @@ fn land_search(app: &mut App, words: &str, titles: &[&str]) {
     app.apply_event(Event::SearchResults { generation: app.session_gen(), query: words.into(), results: Box::new(results) });
 }
 
-/// `words`' search comes to nothing.
+/// The failure of ask `seq`, which was for `words`.
+fn search_failed(app: &App, words: &str, seq: u64) -> Event {
+    Event::SearchFailed { query: words.into(), seq, generation: app.session_gen(), why: "could not reach server".into() }
+}
+
+/// `words`' search comes to nothing, by the newest ask's number.
 fn fail_search(app: &mut App, words: &str) {
-    app.apply_event(Event::SearchFailed { query: words.into(), generation: app.session_gen(), why: "could not reach server".into() });
+    app.apply_event(search_failed(app, words, app.search_seq));
 }
 
 /// The open class: the second row of the menu `land_search` makes.
@@ -7561,9 +7584,9 @@ fn open_titles(app: &mut App) {
     assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles));
 }
 
-/// The ask a search makes.
+/// The ask a search has just made.
 fn search_ask(app: &App, words: &str) -> Vec<Effect> {
-    vec![Effect::Api(ApiCmd::Search { query: words.into(), generation: app.session_gen() })]
+    vec![Effect::Api(ApiCmd::Search { query: words.into(), seq: app.search_seq, generation: app.session_gen() })]
 }
 
 /// A search took the place of the last one in the box at once, and in the
@@ -7647,10 +7670,10 @@ fn a_search_that_fails_says_why_keeps_its_words_and_gives_way_to_the_next() {
 fn a_failure_of_a_search_no_longer_wanted_is_dropped() {
     let mut app = connected_app();
     searched(&mut app, "moon");
-    let left = app.session_gen();
+    let (left, first) = (app.session_gen(), app.search_seq);
     searched(&mut app, "light");
     let note = app.message.as_ref().map(|m| m.text.clone());
-    fail_search(&mut app, "moon");
+    app.apply_event(search_failed(&app, "moon", first));
     assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "light is still out");
     assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is still light's");
     land_search(&mut app, "light", &["Light Years"]);
@@ -7659,22 +7682,33 @@ fn a_failure_of_a_search_no_longer_wanted_is_dropped() {
 
     app.shed_server_state();
     searched(&mut app, "light");
-    app.apply_event(Event::SearchFailed { query: "light".into(), generation: left, why: "gone".into() });
+    app.apply_event(Event::SearchFailed { query: "light".into(), seq: app.search_seq, generation: left, why: "gone".into() });
     assert_eq!(app.search_phase(), SearchPhase::Out, "the old server's failure is not the new one's");
 }
 
-/// What is left of B1 (moon, light, moon, and the first moon fails): it says
-/// Failed until the one still out lands, and then the rows are there.
+/// Moon, light, moon, and the first moon fails: told by its words alone it was
+/// taken for the third's, and the room said that the search had failed with
+/// its answer on its way. A failure is the newest ask's or nobody's. An answer
+/// is good whichever ask it is of, also after the newest was called failed.
 #[test]
-fn a_search_called_failed_by_an_older_ask_of_the_same_words_still_lands() {
-    let mut app = connected_app();
-    searched(&mut app, "moon");
-    searched(&mut app, "light");
-    searched(&mut app, "moon");
-    fail_search(&mut app, "moon");
-    assert_eq!(app.search_phase(), SearchPhase::Failed);
-    land_search(&mut app, "moon", &["Moonstruck"]);
-    assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+fn a_failure_of_an_older_ask_of_the_same_words_leaves_the_newest_out() {
+    for newest_fails in [false, true] {
+        let mut app = connected_app();
+        searched(&mut app, "moon");
+        let first = app.search_seq;
+        searched(&mut app, "light");
+        searched(&mut app, "moon");
+        let note = app.message.as_ref().map(|m| m.text.clone());
+        app.apply_event(search_failed(&app, "moon", first));
+        assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "the third is still out");
+        assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is its own");
+        if newest_fails {
+            fail_search(&mut app, "moon");
+            assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+        }
+        land_search(&mut app, "moon", &["Moonstruck"]);
+        assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+    }
 }
 
 /// Any pane's error puts out every pane's wait. With the list emptied as a
@@ -8048,37 +8082,118 @@ fn sampling_asks_for_picks_without_queueing_any() {
     assert!(app.queue.items.is_empty(), "a sample is not a queue");
 }
 
+/// Both ends of a path begin unset, whatever plays, and one is set only as it
+/// is chosen. While neither had been, the song that played was put in as the
+/// Start each time the tab came up: behind a pick that was let go there was a
+/// Start that nobody had chosen, and it could be another server's song.
 #[test]
-fn a_cleared_end_stays_cleared_when_you_come_back() {
-    // The seeding is for a panel nobody has touched. Reading that off "both
-    // ends are empty" made clearing the only end you had chosen look
-    // identical to never having chosen one — so stepping away and back
-    // filled it straight back in, which is the one thing it must not do.
+fn the_ends_of_a_path_begin_unset_whatever_plays() {
     let mut app = connected_app();
     app.replace_queue(vec![track("playing")]);
     app.play_index(0);
+    let sides = [SonicSide::Start, SonicSide::End];
+    let ends = |app: &App| sides.map(|side| app.sonic.side(side).map(|t| t.filepath.clone()));
 
     let sonic = sonic_tab(&app);
     app.select_tab(sonic);
-    assert_eq!(
-        app.sonic.start.as_ref().map(|t| t.filepath.as_str()),
-        Some("playing"),
-        "a pristine panel does take what is playing"
-    );
+    assert_eq!(ends(&app), [None, None], "as the tab comes up");
+    for side in sides {
+        app.arm_capture(Capture::Sonic(side));
+        app.handle_action(Action::Cancel);
+        assert_eq!((app.tab, app.capture), (Tab::SonicPath, None));
+        assert_eq!(ends(&app), [None, None], "behind a pick for the {side:?} that was let go");
+    }
 
-    // Clear it, which is the state that used to read as pristine.
-    app.sonic.set_side(SonicSide::Start, None);
-    assert!(app.sonic.start.is_none() && app.sonic.end.is_none());
-
+    // What is chosen stands as the tab is left and come back to, and what is
+    // cleared stays so.
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
     app.select_tab(0);
     app.select_tab(sonic);
-    assert!(app.sonic.start.is_none(), "cleared is a choice, and it is kept");
-
-    // Start over is a pristine panel again, so the seeding comes back.
+    assert_eq!(ends(&app), [None, Some("b".to_string())]);
+    app.sonic.set_side(SonicSide::End, None);
+    app.select_tab(0);
+    app.select_tab(sonic);
+    assert_eq!(ends(&app), [None, None]);
     app.reset_sonic_path();
     app.select_tab(0);
     app.select_tab(sonic);
-    assert_eq!(app.sonic.start.as_ref().map(|t| t.filepath.as_str()), Some("playing"));
+    assert_eq!(ends(&app), [None, None], "started over");
+}
+
+/// What was chosen for a path, and an armed pick, stay as the same server
+/// comes back. Build had met a sign-in that had run out, and as soon as the
+/// user was signed in again both ends were gone, the length was back at 14,
+/// and a pick was let go without a word. They go with the server and with the
+/// account, and where the server that comes back plots no paths any more.
+#[test]
+fn what_was_chosen_for_a_path_stays_as_the_same_server_comes_back() {
+    const HERE: &str = "http://host:3000";
+    let up = |host: &str, who: Option<&str>, discovery_path: bool| Event::Connected {
+        server: host.into(),
+        id: host.into(),
+        username: who.map(str::to_string),
+        token: who.map(|_| "new".to_string()),
+        ping: Box::new(crate::api::types::Ping { discovery: true, discovery_path, ..Default::default() }),
+    };
+    for (what, back, stays) in [
+        ("signed in again", up(HERE, Some("alice"), true), true),
+        ("tried again", up(HERE, None, true), true),
+        ("signed in as somebody else", up(HERE, Some("bob"), true), false),
+        ("back without paths", up(HERE, None, false), false),
+        ("another server", up(OFFICE, None, true), false),
+    ] {
+        let mut app = connected_app();
+        app.session.username = Some("alice".into());
+        app.sonic.set_side(SonicSide::Start, Some(track("a")));
+        app.sonic.set_side(SonicSide::End, Some(track("b")));
+        app.sonic.length = 20;
+        app.capture = Some(Capture::DjSeed);
+        let token = app.session.token.clone();
+        app.apply_event(Event::Unauthorized { token });
+        assert!(!app.connected, "{what}: the sign-in has run out");
+        app.apply_event(back);
+        assert!(app.connected, "{what}");
+        let ends = [SonicSide::Start, SonicSide::End].map(|side| app.sonic.side(side).is_some());
+        let want = if stays { ([true; 2], 20, Some(Capture::DjSeed)) } else { ([false; 2], 14, None) };
+        assert_eq!((ends, app.sonic.length, app.capture), want, "{what}");
+    }
+}
+
+/// A path asked of the server that was left fails without a word under the
+/// next one. It was waited for until the next one had answered, so what the
+/// last one refused was taken for the next one's answer: that one was asked
+/// why it plots none, or a song was said to have no analysis there.
+#[test]
+fn a_path_asked_of_the_server_left_fails_without_a_word() {
+    use crate::tui::worker::JourneyIssue;
+    let refused = |issue: JourneyIssue, note: Option<&str>| Event::Journey {
+        stops: Vec::new(),
+        note: note.map(str::to_string),
+        length: 14,
+        issue,
+    };
+    let off = || refused(JourneyIssue::Disabled, None);
+    for (what, heard, late) in [
+        ("it plots none", None, off()),
+        ("a song has no analysis", None, refused(JourneyIssue::NotAnalyzed, Some("no analysis yet"))),
+        ("why it plots none", Some(off()), Event::DiscoveryProbe { available: false, taste: false }),
+    ] {
+        let mut app = connected_app();
+        app.sonic.set_side(SonicSide::Start, Some(track("from")));
+        app.sonic.set_side(SonicSide::End, Some(track("to")));
+        assert!(!app.build_sonic_path().is_empty(), "{what}: the path is asked for");
+        if let Some(event) = heard {
+            app.apply_event(event);
+        }
+        assert!(app.sonic.pending || app.sonic.probe, "{what}: and waited for");
+
+        app.adopt_server(office_session(), None);
+        let said = |app: &App| app.message.as_ref().map(|message| message.text.clone());
+        let before = said(&app);
+        let effects = app.apply_event(late);
+        assert!(effects.is_empty(), "{what}: the next one is asked nothing for it: {effects:?}");
+        assert_eq!((app.sonic.note.as_deref(), app.sonic.probe, said(&app)), (None, false, before), "{what}");
+    }
 }
 
 #[test]
@@ -12319,6 +12434,44 @@ fn a_connected_for_another_identity_starts_a_fresh_session_without_the_old_token
         ping: Box::default(),
     });
     assert_eq!(app.session.token.as_deref(), Some("tok-b"));
+}
+
+/// A server that comes up in the place of another, by its answer alone, had
+/// the other's word on certificates: one that nobody vouches for was taken from
+/// it, or its own, which the user had said yes to, was refused. It has what is
+/// saved of it, a connected server what is saved of its parent, whatever its own
+/// entry says, and a tunnel none. One that is not saved keeps what it was asked
+/// with. So is the account's name saved, which nobody's took the place of: what
+/// is played there is reported under it, and the server chosen again known by it.
+#[test]
+fn a_server_that_comes_up_in_the_place_of_another_has_its_own_trust_and_account() {
+    let [shed, new, barn] = ["https://shed:3000", "https://new:3000", "mstream+iroh://endpointb"];
+    let of_shed = crate::config::peer_identity(shed, 7);
+    let nas = nas();
+    let cases = [
+        // The server, where it answers, the last one's flag, and its own.
+        (OFFICE, OFFICE, true, false),
+        (shed, shed, false, true),
+        (of_shed.as_str(), shed, false, true),
+        (of_shed.as_str(), NAS_BRIDGE, false, true),
+        (nas.as_str(), ATTIC, true, false),
+        (barn, NAS_BRIDGE, true, false),
+        (new, new, true, true),
+        (new, new, false, false),
+    ];
+    for (id, server, last, own) in cases {
+        let mut app = federated_app();
+        app.servers.push(known_server(OFFICE));
+        app.servers.push(KnownServer { self_signed: true, username: Some("ann".into()), ..known_server(shed) });
+        app.servers.push(KnownServer { peer: Some((shed.into(), 7)), ..known_server(&of_shed) });
+        app.session.self_signed = last;
+        app.session.username = Some("bo".into());
+        app.apply_event(connected_to(server, id, "t"));
+        assert_eq!(app.session.server_id, id);
+        assert_eq!(app.session.self_signed, own, "{id} at {server}, after one with {last}");
+        let who = (crate::config::account_of(id) == shed).then_some("ann");
+        assert_eq!(app.session.username.as_deref(), who, "{id}");
+    }
 }
 
 #[test]

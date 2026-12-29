@@ -22,7 +22,8 @@ not.
 2. **`M`** from the Library, Stats and Now Playing; **`M`** or **Esc** from
    the hallway back to the Library.
 3. From the hallway, a nav digit or `D` leaves for that room of the
-   Library, `T` for Stats, `0` for Now Playing, `V` for the visualizer.
+   Library, where the nav has it (library-shell.md clause 3), `T` for
+   Stats, `0` for Now Playing, `V` for the visualizer.
 
 ## States & flows
 

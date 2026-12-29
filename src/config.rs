@@ -663,6 +663,12 @@ pub fn peer_identity_parts(identity: &str) -> Option<(i64, &str)> {
     Some((id.parse().ok()?, parent))
 }
 
+/// Whose account, token and trust serve `identity`: a peer's parent's, for a
+/// peer has none of its own (contract clause 26), and any other's its own.
+pub fn account_of(identity: &str) -> &str {
+    peer_identity_parts(identity).map_or(identity, |(_, parent)| parent)
+}
+
 /// What `identity` becomes when the saved server `old` is re-addressed as
 /// `new` (contract clause 1: the URL is the identity, so everything that
 /// named it follows): the server itself, or a peer minted under it.
@@ -1650,6 +1656,24 @@ pub fn touch_server(config: &mut Config, url: &str, username: Option<String>) {
 pub fn set_last_path(config: &mut Config, url: &str, path: &str) {
     if let Some(entry) = config.servers.iter_mut().find(|s| same_server(&s.url, url)) {
         entry.last_path = Some(path.to_string());
+    }
+}
+
+/// Say whose account a saved server is used with. The folder it was left in is
+/// that account's: where the name is another than before it goes, and so does
+/// that of each connected server read through it, with the same account.
+pub fn set_username(config: &mut Config, url: &str, username: Option<String>) {
+    let another = |s: &ServerEntry| same_server(&s.url, url) && s.username != username;
+    if !config.servers.iter().any(another) {
+        return;
+    }
+    for entry in &mut config.servers {
+        if same_server(&entry.url, url) {
+            entry.username = username.clone();
+            entry.last_path = None;
+        } else if entry.peer.as_ref().is_some_and(|peer| same_server(&peer.parent, url)) {
+            entry.last_path = None;
+        }
     }
 }
 
@@ -2757,6 +2781,34 @@ mod tests {
         touch_server(&mut config, "http://one:3000", None);
         assert_eq!(config.servers[0].username.as_deref(), Some("alice"));
         assert_eq!(config.servers[0].last_path.as_deref(), Some("music"));
+    }
+
+    /// The folder a server was left in is its account's, and so are those of
+    /// the servers read through it: they go where the name is another, and stay
+    /// where it is the same. Another server's stays either way.
+    #[test]
+    fn another_account_lets_go_of_the_folders_the_last_one_was_in() {
+        let left_in = |config: &Config| config.servers.iter().map(|s| s.last_path.clone()).collect::<Vec<_>>();
+        let folder = || Some("music/Moon".to_string());
+        let mut config = Config::default();
+        config.servers.push(peer_of("http://office:3000", 3, "Desk"));
+        config.servers.push(peer_of("http://attic:3000", 3, "Nas"));
+        touch_server(&mut config, "http://attic:3000", Some("alice".into()));
+        for server in &mut config.servers {
+            server.last_path = folder();
+        }
+        // With a slash at its end it is the same address.
+        set_username(&mut config, "http://attic:3000/", Some("alice".into()));
+        assert_eq!(left_in(&config), [folder(), folder(), folder()], "the same account");
+        set_username(&mut config, "http://attic:3000/", Some("bob".into()));
+        assert_eq!(config.servers[0].username.as_deref(), Some("bob"));
+        assert_eq!(left_in(&config), [None, folder(), None], "another one");
+        // No account is another one too, and a server that is not saved none.
+        config.servers[0].last_path = folder();
+        set_username(&mut config, "http://attic:3000", None);
+        set_username(&mut config, "http://shed:3000", Some("bob".into()));
+        assert_eq!((config.servers[0].username.as_ref(), config.servers[0].last_path.as_ref()), (None, None));
+        assert_eq!(config.servers.len(), 3);
     }
 
     #[test]

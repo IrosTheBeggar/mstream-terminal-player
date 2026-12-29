@@ -33,10 +33,19 @@ to every room and the list about to play stay where they are.
   keys, they go back to the room.
 - **A pick armed**: the banner stands over the room, whichever room is
   chosen, and the room is a row shorter. The nav and the queue do not move.
+  It stays as the same server comes back, and goes with the server or the
+  account, as what is chosen for a sonic path does (sonic-path.md, States &
+  flows) *(2026-12-22)*.
 - **Key hints on**: the tips line takes the window's last row. The bar,
   Settings' line and the foot of the queue stand a row higher.
 - **A short window**: the nav's rooms rise, so that Settings stays alone on
   its row (clause 3), and the queue shows fewer rows (clause 4).
+- **Another server**: the room that is up opens afresh on it. A room left
+  under Stats, Now Playing, Admin or the MP3 Player does so as the Library
+  comes back, by whatever door, and once; the Library never comes over
+  another screen for it. Where the same server came back, a room left so is
+  opened only if its list was still on its way; any other is not opened
+  again. A room the new session has not gives way to Files *(2026-12-22)*.
 - **A peer's session**: the nav leaves out the rooms a peer has not
   (library-rooms.md clause 37). What the others say there besides, their
   read-only, Keep a copy's word and the copies' marks and states, is in
@@ -95,7 +104,8 @@ to every room and the list about to play stay where they are.
      room. The rest of the row takes nothing.
 
    No tooltip, no key named, and nothing greyed: a room the session cannot
-   use is absent.
+   use is absent. Its key is as dead as its row, on every screen: on Stats
+   or Admin it leaves the tab as it stands *(2026-12-22)*.
 
 ### The queue panel
 
@@ -451,7 +461,9 @@ to every room and the list about to play stay where they are.
       come within 16 points of the filter, shuffle goes, then queue all;
       play stays.
 15. **The rows.** 20 points tall from the room's left. A lead slot of 20
-    points: the playing track's triangle in the ok green; else, on a
+    points: the playing track's triangle in the ok green, where it plays
+    from the server browsed *(2026-12-22)*: another server's song of the
+    same path is another recording, and marks no row here; else, on a
     connected server, the mark of the row's copy where it has one
     *(2026-12-22)*; else a folder's outline, dim; else nothing. The name
     24 points in, 13 points: `..` dim at rest, the others in the text
@@ -2257,7 +2269,7 @@ the other contracts are the chrome plan's.
     - a server switched while another screen is up leaves the room with no
       drill: back on the Library it reads as an empty room, "Nothing here
       yet", and asks the new server nothing until its nav row is pressed,
-      in both faces;
+      in both faces *(no longer: 2026-12-22)*;
     - the album's page and Playlists still count `0 items` while they
       load, until their own changes *(the album's page no longer does: the
       next entry)*.
@@ -2449,7 +2461,8 @@ the other contracts are the chrome plan's.
     - the playing triangle is told by the path alone, in both faces and in
       every room but Discover, which asks for the server too: a connected
       server's song with the path of the one that plays from another server
-      leads with the triangle, in place of its copy's mark.
+      leads with the triangle, in place of its copy's mark *(until later
+      the same day: this log's entry on the playing song)*.
   - **What a guest's lapsed ticket does to a folder that lists**, in both
     faces, is multi-server.md clause 27's, and its log's of the same day.
 - **2026-12-22 — A title in any script, on every page and in the cells'
@@ -2526,3 +2539,30 @@ the other contracts are the chrome plan's.
   in both faces, and under it nothing of the window's frame lights
   (mp3-player-screen.md clause 57). Beside the box the frame answers as
   before.
+- **2026-12-22 — A dead key is dead on every screen** (clause 3). With a
+  peer's session up, `6` for Playlists, pressed on Stats, Admin or the MP3
+  Player, put that tab away and showed the Library, with nothing opened. It
+  asks now whether the nav has the room, as its row does, before anything
+  moves.
+- **2026-12-22 — A room asks the server it comes back to** (States & flows,
+  "Another server"; library-rooms.md, peer-recommendations.md §1.1.8). A
+  session that landed while Stats or Now Playing was up opened no room, and
+  what brought the Library back opened none either: Artists read "Nothing
+  here yet" until its nav row was pressed, and Playlists stayed up on a
+  peer, which has none. The room is opened now, before it is drawn. Peer
+  recs had a cure of its own, which drew the room empty first, and Search
+  one for its box; the first is gone, the second stands. A room the new
+  server has not gives way to Files by the nav's own rule, so Sonic path
+  does too, which stayed up with no row of its own. As the same server comes
+  back a room left so stands as it was, but for one whose list was still on
+  its way when the sign-in ran out: it counted as asked, and stood empty.
+- **2026-12-22 — The playing song knows its server** (clause 15;
+  discovery-page.md clause 55). The triangle, the green and the semibold
+  went by the song's path alone, in Files, the lists, the albums' pages and
+  Search, in both faces, and in the playlists, which are the cells'. With
+  two servers that have a song under one path, a row was marked for a song
+  that nobody heard, and on a connected server its copy's mark gave way for
+  it. The queue's row that plays says which server the song is from. Where
+  the queue has no such row, the path alone still tells. Discover told a
+  connected server's songs from your own already, and now another saved
+  server's too.

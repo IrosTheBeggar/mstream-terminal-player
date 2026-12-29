@@ -689,6 +689,12 @@ fn in_room(gui: &Gui) -> bool {
     gui.screen == Screen::Library && gui.active == super::TORRENT_NAV
 }
 
+/// Whether the form is on screen: the room is up, and a session with it. With
+/// none [`draw_room`] draws nothing of it, and nothing works it unseen.
+fn form_up(gui: &Gui) -> bool {
+    in_room(gui) && gui.app.connected
+}
+
 /// Open the room WITH a torrent already in hand (entry point 2): the nav
 /// room, by the nav's own way in, from whatever was up.
 fn open_room_with(gui: &mut Gui, incoming: Incoming) {
@@ -704,7 +710,7 @@ fn open_room_with(gui: &mut Gui, incoming: Incoming) {
 
 /// Ask `/torrent/preflight` (and the path templates, best-effort) for the
 /// live session. Not connected: nothing to ask — the room says so, and
-/// [`observe`] asks the moment a Connected lands.
+/// [`poll`] asks as soon as it is up on a session.
 fn request_gate(gui: &mut Gui) {
     let server = gui.app.session.server.clone();
     if gui.torrent.gate_for == server && !matches!(gui.torrent.gate, Gate::NotAsked | Gate::Failed(_)) {
@@ -738,8 +744,9 @@ fn request_gate(gui: &mut Gui) {
     });
 }
 
-/// The event loop's hook: a fresh connection stales the gate and, with
-/// the room open, asks again for the new server.
+/// The event loop's hook: a fresh connection lets go of what was the last
+/// server's. The App has not taken the new one up yet, so nobody is asked
+/// here: [`poll`] asks, once the room is up on it.
 pub(crate) fn observe(gui: &mut Gui, event: &Event) {
     if let Event::Connected { .. } = event {
         gui.torrent.gate = Gate::NotAsked;
@@ -756,10 +763,6 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // What was sent is the server's and the account's: another's now.
         gui.torrent.receipts.clear();
         gui.torrent.receipts_for = None;
-        if gui.active == super::TORRENT_NAV {
-            request_gate(gui);
-            load_receipts(gui);
-        }
     }
 }
 
@@ -1285,13 +1288,28 @@ fn picker_load(gui: &mut Gui, path: String) {
 
 // ── Background replies ──────────────────────────────────────────────────────
 
-/// Drain what the threads sent since the last pass; true when anything
-/// came — a frame to draw.
+/// Drain what the threads sent since the last pass, and ask the gate where
+/// the room is up on a session whose server has not been asked: one that came
+/// with the room up, or under another screen. True when anything came, or
+/// was asked — a frame to draw.
 pub(crate) fn poll(gui: &mut Gui) -> bool {
     let mut folded = false;
     while let Ok(reply) = gui.torrent.rx.try_recv() {
         apply_reply(gui, reply);
         folded = true;
+    }
+    // With no session the form is off screen, and what stands over it goes
+    // too, a late answer's as well. Torrent received stays: it is no part of
+    // the form, and may be up over any room.
+    if !gui.app.connected {
+        gui.torrent.sheet = None;
+        gui.torrent.matches = None;
+        gui.torrent.picker = None;
+    }
+    if form_up(gui) && gui.torrent.gate == Gate::NotAsked {
+        request_gate(gui);
+        // A connected server is asked nothing: no frame for it, every pass.
+        folded |= gui.torrent.gate == Gate::Pending;
     }
     folded
 }
@@ -1510,7 +1528,8 @@ fn open_receipt(gui: &mut Gui, i: usize) {
 // ── Paste ───────────────────────────────────────────────────────────────────
 
 /// The room takes a paste whole: it is up, and nothing stands over it (a
-/// sheet's box takes its own, typed).
+/// sheet's box takes its own, typed). With no session it does too, though
+/// [`paste`] lets it go then: typed, its letters would be the player's keys.
 pub(crate) fn wants_paste(gui: &Gui) -> bool {
     in_room(gui) && !gui.modal_open() && !gui.servers.drop_open
 }
@@ -1519,7 +1538,7 @@ pub(crate) fn wants_paste(gui: &Gui) -> bool {
 /// and lets a loaded file go; anything else is read as a path — a file
 /// dropped on a terminal arrives as one — and loaded.
 pub(crate) fn paste(gui: &mut Gui, text: &str) {
-    if !wants_paste(gui) || matches!(gui.torrent.busy, Some(Busy::Checking | Busy::Adding)) {
+    if !wants_paste(gui) || !form_up(gui) || matches!(gui.torrent.busy, Some(Busy::Checking | Busy::Adding)) {
         return;
     }
     let line = super::ytdl::clean_paste(text);
@@ -1839,11 +1858,18 @@ fn pieces(gui: &Gui, w: usize) -> Vec<Piece> {
 /// it; a refusal under it; then what was sent, down to the room's last
 /// row. Short of rows the blanks give way — the one under the title, then
 /// the form's from the bottom up, then the one over the list — until the
-/// list has its three.
+/// list has its three. With no session, the title and what every room says
+/// then: the last server's form is not the next one's.
 pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     gui.torrent.drawn.clear();
     load_receipts(gui);
     let block = super::ytdl::room_block(content);
+    if !gui.app.connected {
+        let title = clip(&t!("gui.tor.title"), usize::from(block.width));
+        put(frame, block.x, block.y, &title, Style::default().add_modifier(Modifier::BOLD));
+        super::servers::draw_disconnected(frame, gui, block, 2);
+        return;
+    }
     let (x, w) = (block.x, usize::from(block.width));
     let bottom = content.bottom();
     gui.torrent.quiet = matches!(gui.torrent.busy, Some(Busy::Checking | Busy::Adding));
@@ -2789,7 +2815,7 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
 pub(crate) fn wheel(gui: &mut Gui, delta: i32) {
     if gui.torrent.picker.is_some() {
         gui.act(tor(TorAct::PickerScrollBy(delta)));
-    } else if !gui.torrent.modal_open() {
+    } else if form_up(gui) && !gui.torrent.modal_open() {
         gui.act(tor(TorAct::ScrollBy(delta)));
     }
 }
@@ -2942,8 +2968,9 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         }
         None => {}
     }
-    // The queue panel holding the keys, the room yields them.
-    if !in_room(gui) || queue_has_keys(gui) {
+    // The queue panel holding the keys, the room yields them; so it does
+    // with no session up.
+    if !form_up(gui) || queue_has_keys(gui) {
         return None;
     }
     // A check or an add is out: the form's keys wait for the server — a
@@ -3690,6 +3717,8 @@ mod tests {
     fn the_nav_row_opens_the_room_and_esc_has_nothing_to_leave() {
         let _en = english();
         let mut gui = gui();
+        // A session with a server of no address: nobody is asked.
+        gui.app.connected = true;
         // Settings keeps TORRENTS to the ask-me switch alone: the room is
         // the nav's, the row under TOOLS after Discover — here, with no
         // sonic path and no Discover, packed under Auto DJ on r16.
@@ -3747,12 +3776,81 @@ mod tests {
         let rows = draw(&mut gui);
         assert!(rows[3].contains("couldn't ask the server about torrents: timed"), "{}", rows[3]);
         assert!(rows[4].contains("out"), "{}", rows[4]);
-        // No server at all: what to do about it, whole, on its two rows.
-        gui.torrent.gate = Gate::NotAsked;
+    }
+
+    /// With no session the room is its title and what every room says then.
+    /// While another server was on its way, or did not answer, the last one's
+    /// form stood there under the next one's name: its "ready", what was sent
+    /// to it, and an Add that lit and then said that no server was saved.
+    #[test]
+    fn with_no_session_the_room_is_its_title_and_what_every_room_says_then() {
+        let _en = english();
+        let mut gui = canvas();
+        field_notes(&mut gui);
+        let said = |gui: &mut Gui| -> Vec<String> {
+            let room = |row: &String| row.chars().skip(17).take(47).collect::<String>().trim().to_string();
+            draw(gui)[2..25].iter().map(room).filter(|row| !row.is_empty()).collect()
+        };
+        assert!(said(&mut gui).iter().any(|row| row.starts_with("FROM TORRENTS")), "with one, the form and the list");
+
+        let next = "http://127.0.0.1:9";
+        let session = crate::tui::app::Session { server: next.into(), server_id: next.into(), ..Default::default() };
+        let _ = gui.app.adopt_server(session, None);
+        assert_eq!(said(&mut gui), ["Add torrent", "reaching the server…"], "another server, on its way");
+        gui.app.connecting = false;
+        let rows = said(&mut gui);
+        assert_eq!(rows[0], "Add torrent");
+        assert!(rows[1].starts_with("! http://127.0.0.1:9 is offline"), "it did not answer: {rows:?}");
+        assert_eq!(rows[2], "Try again, or pick another server.");
+        assert!(rows.len() == 6 && rows[4].contains("Try again"), "its button, three rows, and nothing else: {rows:?}");
+    }
+
+    /// With no session nothing works the form unseen, not a key, a paste or
+    /// the wheel, and what stood over it goes, a sheet as well as a window
+    /// that a late answer opens; the hints name none of its keys. The file in
+    /// hand, what was typed and the hand itself are there again as a session
+    /// is up.
+    #[test]
+    fn with_no_session_nothing_works_the_form_and_what_is_in_hand_waits() {
+        let _en = english();
+        let mut gui = canvas();
+        gui.config.gui.key_hints = true;
+        field_notes(&mut gui);
+        gui.torrent.album = Input::new("Live".into());
+        gui.torrent.cursor = Some(Row::Metadata);
+        gui.torrent.sheet = Some(Sheet::Metadata(MetaStop::Album));
+        gui.torrent.picker = Some(Picker::default());
+        // The files are being looked for as the session ends.
+        gui.torrent.busy = Some(Busy::Checking);
+        let (outcome, matches) = ("partial_match".to_string(), two_matches());
+        gui.torrent.tx.send(Reply::Checked(Ok(SeedCheck { ok: true, outcome, matches, ..Default::default() }))).unwrap();
         gui.app.connected = false;
-        let rows = draw(&mut gui);
-        let said: String = rows[3..5].iter().map(|r| r.chars().skip(17).take(47).collect::<String>().trim().to_string()).collect::<Vec<_>>().join(" ");
-        assert_eq!(said, t!("gui.no_server").to_string());
+        assert!(poll(&mut gui), "the answer came");
+        assert!(!gui.torrent.modal_open(), "nothing stands over the room");
+        assert_eq!(draw(&mut gui)[29].trim(), t!("gui.tips.base"), "the hints");
+
+        let held = |gui: &Gui| {
+            let tor = &gui.torrent;
+            let (link, album) = (tor.magnet.value().to_string(), tor.album.value().to_string());
+            (tor.cursor, tor.file.is_some(), link, album, tor.list.scroll)
+        };
+        let before = held(&gui);
+        for code in [KeyCode::Down, KeyCode::Up, KeyCode::Enter, KeyCode::Esc, KeyCode::Char('e'), KeyCode::Char('x')] {
+            key(&mut gui, code);
+            assert_eq!(held(&gui), before, "{code:?}");
+            assert!(!gui.torrent.modal_open(), "{code:?} opens nothing");
+        }
+        gui.wheel(Position { x: 30, y: 10 }, 1);
+        assert_eq!(held(&gui), before, "the wheel");
+        assert!(wants_paste(&gui), "a paste still comes whole: typed, its letters would be the player's keys");
+        paste(&mut gui, MAGNET);
+        assert_eq!(held(&gui), before, "and goes nowhere");
+
+        gui.app.connected = true;
+        let text = draw(&mut gui).join("\n");
+        assert!(text.contains("Northlight · Live · 2019"), "as it was left:\n{text}");
+        key(&mut gui, KeyCode::Down);
+        assert_eq!(gui.torrent.cursor, Some(Row::Destination), "and its keys work it again");
     }
 
     #[test]
@@ -4179,19 +4277,38 @@ mod tests {
         assert_eq!(gui.torrent.receipts.len(), RECEIPTS_KEPT);
         assert_eq!(gui.torrent.receipts.last().map(|r| r.name.as_str()), Some("A48"));
 
-        // Another server's session: its own list, not this one's.
-        gui.app.session.server = "http://other:3000".into();
+        // Another server's session: its own list, not this one's. It is heard
+        // with the last server's still up, and that one is not asked for it:
+        // its answer would be let go by, and the gate wait for good.
+        let (last, next) = ("http://127.0.0.1:1", "http://127.0.0.1:9");
+        gui.app.session.server = last.into();
         observe(
             &mut gui,
             &Event::Connected {
-                server: "http://other:3000".into(),
-                id: "http://other:3000".into(),
+                server: next.into(),
+                id: next.into(),
                 username: None,
                 token: None,
                 ping: Box::default(),
             },
         );
-        assert!(gui.torrent.receipts.is_empty() && gui.torrent.gate == Gate::Pending, "asked afresh, its own list");
+        assert!(gui.torrent.receipts.is_empty(), "its own list");
+        assert_eq!(gui.torrent.gate, Gate::NotAsked, "nobody is asked yet");
+        gui.app.session.server = next.into();
+        assert!(poll(&mut gui), "a frame, for it says that it asks");
+        assert_eq!((&gui.torrent.gate, gui.torrent.gate_for.as_str()), (&Gate::Pending, next), "asked afresh");
+    }
+
+    /// A connected server takes no torrents and is asked nothing, and its room
+    /// wants no frame for that: it would be drawn at every pass.
+    #[test]
+    fn a_connected_servers_room_asks_nobody_and_rests() {
+        let _en = english();
+        let mut gui = ready_gui(&["Music"]);
+        gui.app.session.peer = Some(("http://host:3000".into(), 3));
+        gui.torrent.gate = Gate::NotAsked;
+        assert!(!poll(&mut gui), "nothing came and nothing was asked");
+        assert_eq!(gui.torrent.gate, Gate::NotAsked);
     }
 
     // ── Carried over ───────────────────────────────────────────────────────

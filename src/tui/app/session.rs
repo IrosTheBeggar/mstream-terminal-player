@@ -109,6 +109,40 @@ impl App {
         self.begin()
     }
 
+    /// Whether `chosen`, a saved server's session, is the one there is over
+    /// again: the same server, by the same account, at the same address. What
+    /// is held of it stands then (multi-server contract, clause 13); with
+    /// anything else it may be another person's. The address is the one thing
+    /// a server re-addressed in Settings keeps of its old self. At a tunnel it
+    /// tells nothing: the port there is this run's alone, and what is saved of
+    /// a Quick Connect server has no address.
+    pub(crate) fn is_chosen_again(&self, chosen: &Session) -> bool {
+        let session = &self.session;
+        let row = |session: &Session| session.peer.as_ref().map(|(_, row)| *row);
+        let at_a_tunnel =
+            chosen.server.is_empty() || self.session_on_peer_bridge() || self.tunnel_at(&session.server).is_some();
+        crate::config::same_server(self.last_server(), &chosen.server_id)
+            && session.username == chosen.username
+            && row(session) == row(chosen)
+            && (at_a_tunnel || crate::config::same_server(&session.server, &chosen.server))
+    }
+
+    /// The session goes on with what is saved of its server now
+    /// ([`App::is_chosen_again`]), for [`App::reconnect`] to ask with, and
+    /// sheds nothing. A Connect that is out was asked with all of it, or is
+    /// nobody's from here on.
+    pub(crate) fn take_as_saved(&mut self, saved: Session) {
+        let session = &self.session;
+        let as_asked = session.token == saved.token
+            && session.self_signed == saved.self_signed
+            && session.tunnel_code == saved.tunnel_code;
+        if self.connecting && as_asked {
+            return;
+        }
+        self.connecting = false;
+        self.session = saved;
+    }
+
     /// Whether the peer the session is for can be read over its own tunnel:
     /// that is up, and the guest ticket good for all that is known of it.
     /// One refused or run out would only be answered with a 401, and the
@@ -367,18 +401,22 @@ impl App {
     /// once: where it is now, which is where the first ask was for.
     fn ask_lapsed_rooms(&mut self) -> Vec<Effect> {
         let lapsed = std::mem::take(&mut self.room_asks.lapsed);
-        ASKING_ROOMS
+        let waiting: Vec<Tab> = ASKING_ROOMS
             .into_iter()
             .zip(lapsed)
             .filter(|(tab, lapsed)| *lapsed && self.room_waits(*tab))
-            .filter_map(|(tab, _)| match tab {
+            .map(|(tab, _)| tab)
+            .collect();
+        waiting
+            .into_iter()
+            .filter_map(|tab| match tab {
                 Tab::Files => {
                     let path = if self.opening { self.opening_path() } else { self.path.clone() };
                     Some(Effect::Api(ApiCmd::Browse(path)))
                 }
                 Tab::Search if self.search_out => {
                     let query = self.searched()?.to_string();
-                    Some(Effect::Api(ApiCmd::Search { query, generation: self.session_gen }))
+                    Some(self.ask_search(query))
                 }
                 Tab::Search => match self.search_node() {
                     SearchNode::Library(node) => Some(self.ask_library(node.clone(), Tab::Search)),
@@ -746,6 +784,10 @@ impl App {
         self.reset_taste();
         // So were the Peer recs room's visit and its preview answers.
         self.reset_peer_recs();
+        // And what was chosen for a sonic path: the songs are places in the
+        // old one's index, and what it has yet to say of a path is no answer
+        // of the next one's.
+        self.reset_sonic_path();
         // Keep a copy's window and page marks were too; its state follows
         // the session's own server (keep-a-copy spec §3.2).
         self.keep_session_moved();
@@ -774,19 +816,30 @@ impl App {
                 // its tunnel, and its 401 would ask for a password.
                 let last = self.last_server();
                 let fresh = !last.is_empty() && !crate::config::same_server(&id, last);
+                let plotted = self.capabilities.discovery_path;
                 if fresh {
                     self.session.peer =
                         crate::config::peer_identity_parts(&id).map(|(row, parent)| (parent.to_string(), row));
                     self.session.server_id = id.clone();
                     self.session.token = None;
-                    self.session.username = None;
+                    // It does not say who it was asked as: that is who is saved
+                    // of it.
+                    let owner = crate::config::account_of(&id);
+                    let saved = self.servers.iter().find(|s| crate::config::same_server(&s.id, owner));
+                    self.session.username = saved.and_then(|s| s.username.clone());
                     // A code leads to the server it names. The last one's was
                     // saved as this one's, whose own it took the place of, and
                     // whose sign-in then went where that code leads.
-                    let owner = self.session.peer.as_ref().map_or(id.as_str(), |(parent, _)| parent.as_str());
                     self.session.tunnel_code = self.session.tunnel_code.take().filter(|code| {
                         crate::quickconnect::parse_code(code).is_ok_and(|code| crate::config::same_server(&code.server_id(), owner))
                     });
+                    // Whether a certificate no one vouches for is taken goes
+                    // by who answered, too: the last one's yes was this one's,
+                    // or its no. A tunnel has no certificate. One that is not
+                    // saved was asked with what the session has, where the
+                    // sign-in's form has put its box.
+                    self.session.self_signed = !crate::quickconnect::is_tunnel_id(owner)
+                        && saved.map_or(self.session.self_signed, |s| s.self_signed);
                     self.shed_server_state();
                 }
                 if let Some(path) = opens_at {
@@ -812,6 +865,8 @@ impl App {
                     // stands, it would wait on an ask nothing sent.
                     self.artists = None;
                     self.genre_list = None;
+                    // So was what they had chosen for a sonic path.
+                    self.reset_sonic_path();
                 }
                 if username.is_some() {
                     self.session.username = username;
@@ -825,8 +880,12 @@ impl App {
                 }
                 // The Auto-DJ rows and the Sonic Path tab both turn on what
                 // the ping just said; a reconnect can be a different server.
+                // What was chosen for a path outlasts one to the same server,
+                // but for one that plots none any more.
                 self.dj_panel.rebuild(&self.dj, self.dj_info.as_ref(), self.dj_is_peer());
-                self.reset_sonic_path();
+                if plotted && !self.capabilities.discovery_path {
+                    self.reset_sonic_path();
+                }
                 // A tab this server cannot serve is off the strip, so being
                 // left standing on one is being on a tab with no number.
                 if !self.tab.available(self.capabilities) {

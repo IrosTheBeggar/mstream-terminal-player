@@ -625,6 +625,11 @@ pub(crate) struct Gui {
     ui: Surface<Act>,
     /// Index into [`NAV`].
     active: usize,
+    /// The session (`App::session_gen`) the Library's room was last asked
+    /// under; `None` for one opened with no session up. Of whichever room is
+    /// up, not of one by name: a pick shows Files over the room that asked
+    /// for it, and coming home from it is no arrival ([`Gui::settle_room`]).
+    room_gen: Option<u64>,
     /// The Settings keyboard cursor: None is stowed (the kit's resting
     /// state — ↓ picks it up, Esc stows it).
     cursor: Option<usize>,
@@ -775,6 +780,7 @@ impl Gui {
             config_ok,
             ui,
             active: FILES_NAV,
+            room_gen: None,
             cursor: None,
             queue_open: true,
             note: None,
@@ -1196,12 +1202,19 @@ impl Gui {
                 // session changed under another screen, or a search that
                 // failed there, opened no box behind it.
                 if screen == Screen::Library && was != Screen::Library && self.active == SEARCH_NAV && self.app.connected {
+                    self.room_gen = Some(self.app.session_gen());
                     search::arrive(self);
                 }
             }
             Act::VizWindow => vizwin::toggle(self),
             Act::QuitSync(yes) => device::quit_answer(self, yes),
             Act::Nav(i) => {
+                // A room the session has not: its row is not drawn, and its
+                // key is as dead, whatever screen it was pressed on
+                // (library-shell clause 3).
+                if !nav::shown(self, i) {
+                    return false;
+                }
                 // The room already up, chosen again: the Library rooms ask
                 // the server afresh (below).
                 let again = i == self.active && self.screen == Screen::Library;
@@ -1217,36 +1230,6 @@ impl Gui {
                 stats::close(self);
                 admin::close(self);
                 device::close(self);
-                // The gated room: with the flag gone the row isn't drawn,
-                // and its digit must be as dead as the row (contract §1).
-                if i == SONIC_NAV && !self.app.capabilities.discovery_path {
-                    return false;
-                }
-                // The Discover room rides its own gate, and hides for a peer
-                // as the play lists do: a guest has no history there
-                // (discovery-page clause 1). `G` is as dead as the row.
-                if i == DISCOVER_NAV && !discover::gate(&self.app) {
-                    return false;
-                }
-                // The Peer recs room likewise (peer-recs contract §1.1): `R`
-                // is as dead as its row.
-                if i == PEER_RECS_NAV && !peer_recs::gate(&self.app) {
-                    return false;
-                }
-                // Add from YouTube rides its room's gates (add-from-youtube
-                // clause 1): no row, and no way in while it is absent.
-                if i == YOUTUBE_NAV && !ytdl::available(self) {
-                    return false;
-                }
-                // A peer has no playlists to offer (contract clause 26), no
-                // play counts of its guest's either (library-rooms clause
-                // 23), and no ratings (clause 37): the rows are not drawn,
-                // and their digits are as dead.
-                if matches!(i, PLAYLISTS_NAV | LAST_PLAYED_NAV | MOST_PLAYED_NAV | RATED_NAV)
-                    && self.app.session.peer.is_some()
-                {
-                    return false;
-                }
                 // A filter describes the list it was typed against —
                 // leaving the room closes the prompt and lets the value
                 // go (browser-top-bar clause 24, the nav half). A search
@@ -1266,6 +1249,9 @@ impl Gui {
                     self.albums.wall.stow();
                 }
                 self.active = i;
+                // Every room below asks as it opens, where a session is up to
+                // ask; with none, the one that comes asks for it.
+                self.room_gen = self.app.connected.then(|| self.app.session_gen());
                 // The mood Filters' modal goes with any move to a room, its
                 // draft unapplied (library-rooms clause 32).
                 self.moods.draft = None;
@@ -1284,6 +1270,11 @@ impl Gui {
                 // A copy keeps running on the server.
                 if i != DISCOVER_NAV {
                     discover::close_all(self);
+                }
+                // The album that waits for the server of an "Open on" is the
+                // Albums room's (discovery-page clause 103).
+                if i != ALBUMS_NAV {
+                    self.discover.open_on = None;
                 }
                 // Leaving the Peer recs room ends its visit: the bar's modals
                 // close, the clip ends, the poll stops (peer-recs contract
@@ -1407,12 +1398,14 @@ impl Gui {
                 }
                 // Playlists: a fresh visit fetches the list; a return finds
                 // it (or a drilled playlist) standing — the albums pattern.
+                // One that did not come is asked for again: an empty one
+                // brings its `..` all the same.
                 if i == PLAYLISTS_NAV && self.app.connected {
                     let holding = matches!(
                         self.app.library_node(),
                         crate::tui::worker::LibraryNode::Playlists
                             | crate::tui::worker::LibraryNode::Playlist(_)
-                    );
+                    ) && (self.app.library.loading || !self.app.library.entries.is_empty());
                     if holding {
                         self.app.tab = Tab::Library;
                     } else {
@@ -2192,7 +2185,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
             PLAYLISTS_NAV if gui.app.connected => {
                 std::borrow::Cow::from(playlists::tips(gui))
             }
-            TORRENT_NAV => std::borrow::Cow::from(torrent::tips(gui)),
+            TORRENT_NAV if gui.app.connected => std::borrow::Cow::from(torrent::tips(gui)),
             YOUTUBE_NAV => std::borrow::Cow::from(ytdl::tips(gui)),
             _ => t!("gui.tips.base"),
         };
@@ -3458,6 +3451,8 @@ where
         let sonic_random = matches!(ev, Event::SonicRandom { .. });
         let connected = matches!(ev, Event::Connected { .. });
         let was_results = gui.app.sonic.view == crate::tui::app::SonicView::Results;
+        // A room's list still on its way as the session ends comes to nothing.
+        let waited = gui.app.connected && gui.app.library.loading;
         // A status that says what the last one said changes nothing on
         // screen: paused or stopped, the audio thread repeats itself every
         // tick. Nor does a Peer recs clip's report that leaves the room
@@ -3478,6 +3473,11 @@ where
         if sonic_random {
             sonic::random_landed(gui, was_results);
         }
+        // The room has not been asked then: it asks as a session is up again,
+        // the same server's too, whose number is the one it was asked under.
+        if waited && !gui.app.connected {
+            gui.room_gen = None;
+        }
         // A room open through a switch or a late connect asked the old
         // server, or none: it asks this one now.
         if connected {
@@ -3487,6 +3487,10 @@ where
             dj::reopen(gui);
         }
     }
+    // A session that came under another screen, or none before it: the room
+    // asks as the Library is up again, whatever brought it back, before its
+    // old rows are drawn.
+    ctx.dirty |= gui.settle_room();
     // The Peer recs room settles what the fold changed under it, before
     // anything is drawn: a gate gone mid-visit yields to Files in this
     // frame, and a room pick's refusal is worded once (peer-recs build plan
@@ -4143,21 +4147,17 @@ impl Gui {
     }
 
     /// A session (re)connected: the active room opens on the new server —
-    /// its opener ran against the old one, or before any — and a peer's
-    /// hidden rooms yield to Files (library-rooms clause 23, playlists
-    /// clause 26).
+    /// its opener ran against the old one, or before any — and one the
+    /// session has not yields to Files (library-shell clause 3). Under
+    /// another screen it waits for the Library ([`Gui::settle_room`]).
     fn reopen_room(&mut self) {
         if self.screen != Screen::Library || !self.app.connected {
             return;
         }
+        // Asked now, by whichever way out below.
+        self.room_gen = Some(self.app.session_gen());
         // The mood Filters' draft was the old session's room's.
         self.moods.draft = None;
-        if self.app.session.peer.is_some()
-            && matches!(self.active, PLAYLISTS_NAV | LAST_PLAYED_NAV | MOST_PLAYED_NAV | RATED_NAV)
-        {
-            self.act(Act::Nav(FILES_NAV));
-            return;
-        }
         // The Discover room asks the new server — or yields to Files when
         // the row went with the ping or the session is a peer's
         // (discovery-page clause 1).
@@ -4171,6 +4171,15 @@ impl Gui {
             peer_recs::reopen(self);
             return;
         }
+        // Any other room whose row went with the session yields to Files as
+        // well: a peer's four (library-rooms clauses 23 and 37), and the
+        // sonic room, whose menu would stand over Files. Add YouTube yields
+        // by itself, once what hangs over it is let go (`ytdl::poll`).
+        if self.active != YOUTUBE_NAV && !nav::shown(self, self.active) {
+            self.sonic.menu = None;
+            self.act(Act::Nav(FILES_NAV));
+            return;
+        }
         if let Some(root) = library::root_of(self.active) {
             library::open(self, root);
         } else if self.active == ALBUMS_NAV {
@@ -4179,8 +4188,10 @@ impl Gui {
             let effects = self.app.open_library_node(node, true);
             self.pend(effects);
             // The Discover room's "Open on {server}": the album, once that
-            // server's session answers (discovery-page clause 103).
-            if let Some(node) = self.discover.open_on.take().filter(|_| self.app.session.peer.is_some()) {
+            // server's session answers (discovery-page clause 103). As any
+            // other's comes up, it is waited for no longer.
+            let waits = self.discover.open_on.take();
+            if let Some((_, node)) = waits.filter(|(id, _)| config::same_server(id, &self.app.session.server_id)) {
                 self.albums.wall.held = false;
                 self.albums.wall.tracks.scroll = 0;
                 self.albums.wall.tracks.stow();
@@ -4193,6 +4204,22 @@ impl Gui {
         } else if self.active == SEARCH_NAV {
             search::arrive(self);
         }
+    }
+
+    /// The room asks the server it stands on, by whatever door the Library
+    /// came back: where the session is not the one the room was asked under,
+    /// it is opened anew. `Connected` finds no room under Stats or Now
+    /// Playing, and what brings the Library back opens none. A session that
+    /// came back to the same server opens none twice, for its number stands,
+    /// but for a room whose list was still on its way as the last one ended:
+    /// that has no number. True when the room was opened.
+    fn settle_room(&mut self) -> bool {
+        let stands = self.screen != Screen::Library || !self.app.connected;
+        if stands || self.room_gen == Some(self.app.session_gen()) {
+            return false;
+        }
+        self.reopen_room();
+        true
     }
 
     /// Whether the screen keeps its tips line under the bar — the bar and
@@ -4835,6 +4862,7 @@ impl window::face::Face for GuiFace {
 mod tests {
     use super::*;
     use crate::api::types::{Track, TrackMetadata};
+    use crate::tui::worker::ApiCmd;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -7981,9 +8009,15 @@ mod tests {
     /// One pass of the loop's frame half with `events` in from the workers,
     /// as their answers come: the frame it drew.
     fn frame_with(gui: &mut Gui, events: Vec<Event>) -> Vec<String> {
+        pass_with(gui, events).0
+    }
+
+    /// [`frame_with`], and what the pass sent the API worker: what the
+    /// presses before it left to send, and what it asked itself.
+    fn pass_with(gui: &mut Gui, events: Vec<Event>) -> (Vec<String>, Vec<ApiCmd>) {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let (audio_tx, _audio_rx) = std::sync::mpsc::channel();
-        let (api_tx, _api_rx) = std::sync::mpsc::channel();
+        let (api_tx, api_rx) = std::sync::mpsc::channel();
         for event in events {
             event_tx.send(event).unwrap();
         }
@@ -7991,7 +8025,8 @@ mod tests {
         let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
         frame(&mut terminal, gui, &mut ctx, &mut NoHost).unwrap();
         let buffer = terminal.backend().0.buffer();
-        (0..30).map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect()
+        let rows = (0..30).map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
+        (rows, api_rx.try_iter().collect())
     }
 
     /// Another request's error puts the rows of before back, and the folder
@@ -8763,8 +8798,8 @@ mod tests {
 
     /// A server switch whose `Connected` lands while another screen is up
     /// closes the visit and reopens nothing there: back on the Library the
-    /// drawn room opens a fresh visit on the new server, and its controls
-    /// work (peer-recs contract §1.1.8).
+    /// room opens a fresh visit on the new server before it is drawn, and its
+    /// controls work (peer-recs contract §1.1.8).
     #[test]
     fn a_switch_landed_off_the_library_reopens_the_room_on_return() {
         use crate::api::peer_recs_door::PeerRecsCmd;
@@ -8777,6 +8812,7 @@ mod tests {
         gui.reopen_room();
         gui.pending.clear();
         gui.act(Act::Screen(Screen::Library));
+        assert!(gui.settle_room(), "the room is the last server's");
         draw(&mut gui);
         let asks = door(&gui.pending);
         assert!(asks.iter().any(|c| matches!(c, PeerRecsCmd::Taste { .. })), "a taste ask: {asks:?}");
@@ -8795,8 +8831,259 @@ mod tests {
         gui.act(Act::Screen(Screen::NowPlaying));
         draw(&mut gui);
         gui.act(Act::Screen(Screen::Library));
+        assert!(!gui.settle_room(), "the same session");
         draw(&mut gui);
         assert_eq!(gui.app.peer_recs_visit(), visit, "the visit is kept");
+    }
+
+    /// Two servers nobody answers for: what a test asks of one goes nowhere.
+    const ATTIC: &str = "http://attic.invalid:3000";
+    const OFFICE: &str = "http://office.invalid:3000";
+
+    /// The session goes to the server `host`, or to the peer `peer` of it, as
+    /// a switch takes it there, and what it hears as it is up: a server with
+    /// every room but Add YouTube's. It lists peers, so that the pass which
+    /// hears it asks for them and writes no settings.
+    fn switched(gui: &mut Gui, host: &str, peer: Option<i64>) -> Event {
+        let id = peer.map_or(host.to_string(), |row| config::peer_identity(host, row));
+        let session = crate::tui::app::Session {
+            server: host.into(),
+            server_id: id.clone(),
+            peer: peer.map(|row| (host.to_string(), row)),
+            ..Default::default()
+        };
+        let _ = gui.app.adopt_server(session, None);
+        up_on(host, id)
+    }
+
+    /// The server `host` answers for the session filed under `id`.
+    fn up_on(host: &str, id: String) -> Event {
+        let ping = crate::api::types::Ping {
+            discovery: true,
+            discovery_path: true,
+            discovery_p2p: true,
+            discovery_taste: 3,
+            discovery_p2p_peers: 1,
+            federation_browse: true,
+            ..Default::default()
+        };
+        Event::Connected { server: host.into(), id, username: None, token: None, ping: Box::new(ping) }
+    }
+
+    /// How many times `room` asks for its own list in what a pass sent.
+    fn asks_of(room: usize, sent: &[ApiCmd]) -> usize {
+        use crate::api::peer_recs_door::PeerRecsCmd;
+        use crate::tui::worker::TastePart;
+        let asks = |cmd: &&ApiCmd| match cmd {
+            ApiCmd::Taste { part, .. } => room == DISCOVER_NAV && *part == TastePart::Main,
+            ApiCmd::PeerRecs { cmd, .. } => room == PEER_RECS_NAV && matches!(cmd, PeerRecsCmd::Taste { .. }),
+            ApiCmd::Library { .. } => !matches!(room, DISCOVER_NAV | PEER_RECS_NAV),
+            _ => false,
+        };
+        sent.iter().filter(asks).count()
+    }
+
+    /// A room left under Stats or Now Playing asks the server the session
+    /// went to meanwhile as the Library comes back, by its tab or by the
+    /// room's own key, exactly once, with a pick armed there or none; and
+    /// asks nothing where the same server came back.
+    /// It stood empty, "Nothing here yet", until its nav row was pressed, for
+    /// a session that lands while no room is up opens none.
+    #[test]
+    fn a_room_asks_the_server_it_comes_back_to_and_asks_it_once() {
+        let _en = crate::setup::tests::in_locale("en");
+        let rooms = [
+            ALBUMS_NAV, ARTISTS_NAV, GENRES_NAV, RECENT_NAV, RATED_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV,
+            PLAYLISTS_NAV, DISCOVER_NAV, PEER_RECS_NAV,
+        ];
+        for (room, away) in rooms.into_iter().zip([Screen::Stats, Screen::NowPlaying].into_iter().cycle()) {
+            let what = format!("{:?} from under {away:?}", NAV[room]);
+            let mut gui = test_gui();
+            let up = switched(&mut gui, ATTIC, None);
+            pass_with(&mut gui, vec![up]);
+            gui.act(Act::Nav(room));
+            let (_, sent) = pass_with(&mut gui, Vec::new());
+            assert_eq!(asks_of(room, &sent), 1, "{what}: opened by its row: {sent:?}");
+
+            let library = Act::Screen(Screen::Library);
+            for (host, pick, back) in [
+                (OFFICE, None, library.clone()),
+                (ATTIC, None, Act::Nav(room)),
+                (OFFICE, Some(crate::tui::app::Capture::DjSeed), library.clone()),
+            ] {
+                gui.act(Act::Screen(away));
+                let up = switched(&mut gui, host, None);
+                let (_, sent) = pass_with(&mut gui, vec![up]);
+                assert_eq!(asks_of(room, &sent), 0, "{what}: no room is up: {sent:?}");
+                gui.app.capture = pick;
+                gui.act(back);
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 1, "{what}, {pick:?}: back on {host}: {sent:?}");
+                assert_eq!((gui.active, gui.app.capture), (room, pick), "{what}: the room and the pick stand");
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 0, "{what}, {pick:?}: once: {sent:?}");
+            }
+
+            gui.act(Act::Screen(away));
+            let (_, sent) = pass_with(&mut gui, vec![up_on(OFFICE, OFFICE.into())]);
+            assert_eq!(asks_of(room, &sent), 0, "{what}: no room is up: {sent:?}");
+            gui.act(library);
+            let (_, sent) = pass_with(&mut gui, Vec::new());
+            assert_eq!(asks_of(room, &sent), 0, "{what}: the same server came back: {sent:?}");
+        }
+    }
+
+    /// A room whose list was still on its way as the sign-in ran out asks for
+    /// it anew as the Library comes back, though the same server does. The
+    /// number it had been asked under stood, so it counted as asked, and it
+    /// said "Nothing here yet" until another room had been opened. One whose
+    /// list had landed asks nothing.
+    #[test]
+    fn a_room_whose_list_the_lost_sign_in_took_asks_for_it_again() {
+        use crate::tui::worker::LibraryData;
+        let _en = crate::setup::tests::in_locale("en");
+        let lists = |room: usize| match room {
+            ARTISTS_NAV => LibraryData::Artists(vec!["Vela".into()]),
+            ALBUMS_NAV => LibraryData::Albums(Vec::new()),
+            _ => LibraryData::Playlists(Vec::new()),
+        };
+        for room in [ARTISTS_NAV, ALBUMS_NAV, PLAYLISTS_NAV] {
+            for landed in [false, true] {
+                let what = format!("{:?}, landed: {landed}", NAV[room]);
+                let mut gui = test_gui();
+                let up = switched(&mut gui, ATTIC, None);
+                pass_with(&mut gui, vec![up]);
+                gui.act(Act::Nav(room));
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 1, "{what}: opened by its row: {sent:?}");
+                let answer = sent.into_iter().find_map(|cmd| match cmd {
+                    ApiCmd::Library { node, dest, generation } => {
+                        Some(Event::Library { node, dest, data: lists(room), generation })
+                    }
+                    _ => None,
+                });
+                gui.act(Act::Screen(Screen::Stats));
+                pass_with(&mut gui, answer.into_iter().filter(|_| landed).collect());
+                assert_eq!(gui.app.library.loading, !landed, "{what}");
+
+                pass_with(&mut gui, vec![Event::Unauthorized { token: None }]);
+                let (_, sent) = pass_with(&mut gui, vec![up_on(ATTIC, ATTIC.into())]);
+                assert_eq!(asks_of(room, &sent), 0, "{what}: no room is up: {sent:?}");
+                gui.act(Act::Screen(Screen::Library));
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), usize::from(!landed), "{what}: the same server came back: {sent:?}");
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 0, "{what}: once: {sent:?}");
+            }
+        }
+    }
+
+    /// Add torrent asks the server the session goes to, as the other rooms do:
+    /// with the room up as it lands; as the Library comes back, where it landed
+    /// under another screen; and the same server once more where its sign-in
+    /// had run out. It asked as the session was heard of, before the App was on
+    /// it, which asks nobody, and nothing asked after that: Add stayed off, and
+    /// said that torrents are unavailable on this server.
+    #[test]
+    fn add_torrent_asks_the_server_the_session_goes_to() {
+        use torrent::Gate;
+        let _en = crate::setup::tests::in_locale("en");
+        // The room asks from a thread of its own: this computer's own ports,
+        // where nothing listens.
+        const HERE: &str = "http://127.0.0.1:9";
+        const THERE: &str = "http://127.0.0.1:1";
+        let asked = |gui: &Gui| (gui.torrent.gate.clone(), gui.torrent.gate_for.clone());
+        let mut gui = test_gui();
+        let up = switched(&mut gui, HERE, None);
+        pass_with(&mut gui, vec![up]);
+        gui.act(Act::Nav(TORRENT_NAV));
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "opened by its row");
+
+        let up = switched(&mut gui, THERE, None);
+        pass_with(&mut gui, vec![up]);
+        assert_eq!(asked(&gui), (Gate::Pending, THERE.into()), "the next server, the room up");
+
+        gui.act(Act::Screen(Screen::Stats));
+        let up = switched(&mut gui, HERE, None);
+        pass_with(&mut gui, vec![up]);
+        assert_eq!(asked(&gui), (Gate::NotAsked, String::new()), "no room is up");
+        gui.act(Act::Screen(Screen::Library));
+        pass_with(&mut gui, Vec::new());
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "as the Library comes back");
+
+        pass_with(&mut gui, vec![Event::Unauthorized { token: None }]);
+        assert!(!gui.app.connected, "the sign-in had run out");
+        pass_with(&mut gui, vec![up_on(HERE, HERE.into())]);
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "the same server, signed in to again");
+    }
+
+    /// A room the new session has not yields to Files as the Library comes
+    /// back, and with it up as the session lands: a peer has no playlists, no
+    /// play lists, no ratings, no sonic path and neither taste room. Files
+    /// asks nothing for it: its folder came with the session. The room stood
+    /// there with no row of its own; the sonic room did so with the Library
+    /// up too, and its menu would have stood over Files.
+    #[test]
+    fn a_room_the_session_has_not_yields_to_files_whichever_screen_was_up() {
+        let _en = crate::setup::tests::in_locale("en");
+        let rooms = [
+            PLAYLISTS_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV, RATED_NAV, SONIC_NAV, DISCOVER_NAV, PEER_RECS_NAV,
+        ];
+        for room in rooms {
+            for away in [Screen::Library, Screen::NowPlaying] {
+                let what = format!("{:?} from under {away:?}", NAV[room]);
+                let mut gui = test_gui();
+                let up = switched(&mut gui, ATTIC, None);
+                pass_with(&mut gui, vec![up]);
+                gui.act(Act::Nav(room));
+                pass_with(&mut gui, Vec::new());
+                assert_eq!(gui.active, room, "{what}: the server has the room");
+                if room == SONIC_NAV {
+                    gui.act(Act::SonMenu(crate::tui::app::SonicSide::Start));
+                }
+                if away != Screen::Library {
+                    gui.act(Act::Screen(away));
+                }
+                let up = switched(&mut gui, ATTIC, Some(3));
+                pass_with(&mut gui, vec![up]);
+                if away != Screen::Library {
+                    assert_eq!((gui.screen, gui.active), (away, room), "{what}: the screen up stays up");
+                    gui.act(Act::Screen(Screen::Library));
+                    let (_, sent) = pass_with(&mut gui, Vec::new());
+                    let asked = asks_of(room, &sent) > 0 || sent.iter().any(|cmd| matches!(cmd, ApiCmd::Browse(_)));
+                    assert!(!asked, "{what}: nothing is asked: {sent:?}");
+                }
+                assert_eq!((gui.screen, gui.active), (Screen::Library, FILES_NAV), "{what}: Files");
+                assert!(!gui.modal_open(), "{what}: nothing of the room's stands over Files");
+            }
+        }
+    }
+
+    /// Discover's pick shows Files over the room, and coming home from it is
+    /// no arrival: the room asks nothing, though the session it was asked
+    /// under is not the one the player started on. Told by the room's name,
+    /// the way home would have asked again and let the visit go.
+    #[test]
+    fn a_pick_from_discover_comes_home_to_the_room_as_it_was() {
+        use discover::taste_bar::BarRoom;
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = test_gui();
+        let up = switched(&mut gui, ATTIC, None);
+        pass_with(&mut gui, vec![up]);
+        gui.act(Act::Nav(DISCOVER_NAV));
+        pass_with(&mut gui, Vec::new()); // the first server's ask, sent
+        let up = switched(&mut gui, OFFICE, None);
+        let (_, sent) = pass_with(&mut gui, vec![up]);
+        assert_eq!(asks_of(DISCOVER_NAV, &sent), 1, "the room up asks the new server: {sent:?}");
+
+        <discover::Room as BarRoom>::choose_song(&mut gui);
+        assert_eq!(gui.active, FILES_NAV);
+        let (_, sent) = pass_with(&mut gui, Vec::new());
+        assert_eq!(asks_of(DISCOVER_NAV, &sent), 0, "Files stands over it: {sent:?}");
+        esc(&mut gui);
+        assert_eq!((gui.active, gui.app.capture), (DISCOVER_NAV, None), "home");
+        let (_, sent) = pass_with(&mut gui, Vec::new());
+        assert_eq!(asks_of(DISCOVER_NAV, &sent), 0, "not asked again: {sent:?}");
     }
 
     /// Esc with the room's window list or seeds modal up over a standing
@@ -9379,6 +9666,35 @@ mod tests {
         gui.act(Act::Screen(screen));
     }
 
+    /// A key for a room the session has not does nothing, on whatever screen
+    /// it is pressed. With a peer's session up, Playlists' digit on the Stats
+    /// tab put the page away and showed the Library with nothing opened; on
+    /// the Admin tab the room and its log went the same way. A room that is
+    /// there still comes from both.
+    #[test]
+    fn a_key_for_a_room_that_is_not_there_leaves_the_screen_as_it_is() {
+        let _en = crate::setup::tests::in_locale("en");
+        let digit = |room: usize| KeyEvent::new(KeyCode::Char(char::from(b'1' + room as u8)), KeyModifiers::NONE);
+        for screen in [Screen::Stats, Screen::Admin] {
+            let mut gui = browsing_gui();
+            go(&mut gui, screen);
+            // A peer has no playlists, and this one plots no paths.
+            gui.app.session.peer = Some(("http://host.invalid:3000".into(), 3));
+            draw(&mut gui);
+            for room in [PLAYLISTS_NAV, SONIC_NAV] {
+                handle_key(&mut gui, digit(room));
+                assert_eq!((gui.screen, gui.active), (screen, FILES_NAV), "{screen:?}, room {room}: nothing moves");
+                let stands = match screen {
+                    Screen::Stats => gui.stats.page.is_some(),
+                    _ => gui.admin.room.is_some() && gui.admin.log.running(),
+                };
+                assert!(stands, "{screen:?}, room {room}: what the tab shows stands");
+            }
+            handle_key(&mut gui, digit(ALBUMS_NAV));
+            assert_eq!((gui.screen, gui.active), (Screen::Library, ALBUMS_NAV), "{screen:?}: a room that is there");
+        }
+    }
+
     /// The windows that hear the keys on whichever screen they stand.
     fn windows_of_every_screen() -> [(&'static str, Opens); 12] {
         [
@@ -9787,6 +10103,32 @@ mod tests {
             )),
             "the rebuild was asked for"
         );
+    }
+
+    /// "Use playing song" took whatever played, another server's song too, and
+    /// Build sent its path to the server browsed, which has another song there
+    /// or none. That song is no end here (sonic-path clause 1), and the line at
+    /// the bottom says where to pick one. The server's own is taken.
+    #[test]
+    fn use_playing_song_takes_no_song_of_another_server() {
+        use crate::tui::app::{Origin, Queued, SonicSide};
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = sonic_gui();
+        (gui.app.session.server, gui.app.session.server_id) = (OFFICE.into(), OFFICE.into());
+        let song = track("lib/n.mp3", "Now", 190.0);
+        gui.app.now_playing = Some(song.clone());
+        for (server, peer, taken) in [(ATTIC, None, false), (OFFICE, Some(3), false), (OFFICE, None, true)] {
+            let origin = Origin { server: server.into(), peer };
+            gui.app.queue.replace(vec![Queued { origin, dj: None, track: song.clone() }]);
+            gui.app.queue.current = Some(0);
+            gui.act(Act::SonMenu(SonicSide::Start));
+            gui.act(Act::SonUse(SonicSide::Start));
+            let what = format!("a song of {server}, {peer:?}");
+            assert_eq!(gui.app.sonic.start.is_some(), taken, "{what}");
+            let refused = (!taken).then(|| (format!("Pick a track on {OFFICE}"), true));
+            assert_eq!(gui.note.take(), refused, "{what}");
+            assert!(gui.sonic.menu.is_none(), "{what}: the menu closes either way");
+        }
     }
 
     #[test]

@@ -133,7 +133,12 @@ parent changes a peer's label only.
    removed, a pairing code's window. The room says then that the server is
    offline, and Try again asks for the sign-in. So it does once the form
    was put away: it stays away, whatever is refused after that, until Try
-   again or a pick asks (2026-12-22).*
+   again or a pick asks (2026-12-22).* The trust in a self-signed
+   certificate belongs to the entry as well: *on this surface a server that
+   comes up in the place of another, by its answer alone, has the trust its
+   own entry has, a connected one its parent's, and one reached through a
+   tunnel none. One that is not saved keeps what its sign-in was sent with
+   (2026-12-22).*
 9. **Each entry shows its server's version** when known ("Server
    v{version}", else "Server version unknown"), and a Quick Connect entry
    that is current shows its path — Direct or Relay — while connected.
@@ -193,6 +198,17 @@ parent changes a peer's label only.
     another before it answered opens no session, and asks for no sign-in,
     when it answers at last *(2026-12-22; the log has the few cases where
     one still opens)*.
+
+    *This surface:* the server the session is on, chosen again while it is
+    down, is tried again and not switched to *(2026-12-22)*: in the picker,
+    in Manage servers, by Make default, or added once more. It is asked with
+    the sign-in, the trust and the pairing code it is saved with, and the
+    folder and the search stay. One that is on its way already is waited
+    for, and not asked twice. The same server with another account, or at
+    another address, is a switch, chosen or edited: what was open may be
+    another person's. As a server is saved with another account, the folder
+    it was left in is let go of, and so are those of the servers connected
+    to it. An edit of the address alone opens in the folder it was in.
 
     *This surface, in the desktop window:* the App's own error on the note
     line (Wording, `gui.srv.offline`) is set by the bar's egui face in its
@@ -1223,3 +1239,23 @@ additions to drawn idioms. Revisit if discussion disagrees.
     edited waits for the old one, and is not played by itself;
   - the facts in an open Keep a copy window that met a 401 stay unknown
     until the window is opened again.
+- **2026-12-22 — The server chosen again is tried again** (clause 13;
+  search-room.md clause 12). With its session down, or never up, the server
+  one was on was switched to like any other where it was chosen in the
+  picker or in Manage servers: the folder one was in went, and what had been
+  searched, though Try again beside it keeps both. Chosen twice before it had
+  answered, it was asked twice. And one whose edit signs in as somebody else
+  kept both, which were the last account's: that is a switch now. The folder
+  that was saved of it, and those of the servers connected to it, are not
+  opened in either: they go as it is saved with another name, by an edit or
+  added again. With its address edited alone it opens in the folder it was
+  in. Left as it is: a sign-in as somebody else in the session's own form
+  keeps what was open, but for the lists of artists and genres and what was
+  chosen for a sonic path.
+- **2026-12-22 — The trust in a certificate and the account's name go with
+  the server** (clause 8). A server that came up in the place of another (a
+  pasted code's, or one left before it had answered) was given a session of
+  its own but for these. It went on with the last one's trust: a certificate
+  nobody vouches for was taken from it unasked, or its own, which the user
+  had said yes to, was refused. And it had nobody's name, so what was played
+  there was reported under none.

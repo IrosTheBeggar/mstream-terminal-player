@@ -212,9 +212,10 @@ stay. The lead sheet, the window list and the seeds modal are not
 a cover: the poll runs under them.
 
 1.1.8 **Server switch:** a fresh visit on the new server when the gate
-holds there, else Files. A live clip ends, and main is restored
-(D10; S30). **Quit:** the clip dies with the engine's shutdown;
-nothing else is owed.
+holds there, else Files; with another screen up, as the Library comes
+back, before the room is drawn *(2026-12-22)*. A live clip ends, and
+main is restored (D10; S30). **Quit:** the clip dies with the engine's
+shutdown; nothing else is owed.
 
 1.1.9 **The seed pick** (the seeds modal's "Pin a song…") arms the
 capture from this room. While Files is up for it the room is

@@ -1782,13 +1782,6 @@ pub struct SonicPath {
     /// the panel rather than flashed in the footer: it is the state of what
     /// is on screen, not news.
     pub note: Option<String>,
-    /// Whether either end has ever been set or cleared here.
-    ///
-    /// Not `start.is_none() && end.is_none()`: that is also the state you
-    /// get by clearing the only end you had chosen, so seeding on it filled
-    /// the panel straight back in — the one thing the seeding promises not
-    /// to do. Cleared by "Start over", which is a pristine panel again.
-    pub touched: bool,
     /// A build answered 403 and the ping is being re-read to find out why —
     /// the route deliberately says "switched off" and "nothing scanned yet"
     /// the same way, so no reason is named until the probe comes back. The
@@ -1828,7 +1821,6 @@ impl Default for SonicPath {
             pending: false,
             fetched: false,
             note: None,
-            touched: false,
             probe: false,
             empty: SonicEmpty::Plain,
         }
@@ -1844,7 +1836,6 @@ impl SonicPath {
     }
 
     pub(crate) fn set_side(&mut self, side: SonicSide, track: Option<Track>) {
-        self.touched = true;
         match side {
             SonicSide::Start => self.start = track,
             SonicSide::End => self.end = track,
@@ -2135,6 +2126,9 @@ pub struct App {
     /// `loading`: a drill into an artist lights that too, and a failure of
     /// any pane's puts it out ([`App::search_phase`]).
     search_out: bool,
+    /// The number of the newest search asked. The same words may be out
+    /// twice, and only the newest ask's failure ends the wait.
+    pub(crate) search_seq: u64,
     /// The session generation: bumped whenever the browse state is shed
     /// for another server, stamped on the library and search asks and
     /// checked on their replies — a slow answer from the server the
@@ -2469,6 +2463,7 @@ impl App {
             search_summary: None,
             search_submitted: None,
             search_out: false,
+            search_seq: 0,
             session_gen: 0,
             queue: Queue::default(),
             capabilities: Default::default(),
@@ -3280,10 +3275,17 @@ impl App {
                 self.search.trail.clear();
                 self.search_submitted = Some(query.clone());
                 self.search_out = true;
-                Some(vec![Effect::Api(ApiCmd::Search { query, generation: self.session_gen })])
+                Some(vec![self.ask_search(query)])
             }
             _ => None,
         }
+    }
+
+    /// The ask for `query`, under a number of its own: from here on no
+    /// earlier ask's failure is the search's, one of these very words either.
+    fn ask_search(&mut self, query: String) -> Effect {
+        self.search_seq += 1;
+        Effect::Api(ApiCmd::Search { query, seq: self.search_seq, generation: self.session_gen })
     }
 
     /// Where the search last submitted stands, for a shell to word the list
@@ -3334,19 +3336,6 @@ impl App {
             Tab::SonicPath => {
                 if self.sonic_stack.unopened() {
                     self.sonic_stack.enter(SonicNode::Root);
-                }
-                // Landing on a pristine tab with something playing: seed the
-                // start, the way "Use playing song" would. Only on a panel
-                // nobody has touched — clearing an end and stepping away
-                // must not have it quietly filled back in, which is what
-                // reading "pristine" off the two ends being empty did.
-                if self.sonic.view == SonicView::Setup
-                    && !self.sonic.touched
-                    && self.sonic.start.is_none()
-                    && self.sonic.end.is_none()
-                    && let Some(track) = self.now_playing.clone()
-                {
-                    self.sonic.start = Some(track);
                 }
                 self.refresh_sonic_rows();
                 Vec::new()
@@ -3762,6 +3751,15 @@ impl App {
             .current
             .and_then(|index| self.queue.items.get(index))
             .is_some_and(|item| !self.is_session_origin(&item.origin))
+    }
+
+    /// The path of what is playing, where the rows of the server browsed may
+    /// wear it. None while the playing row is another server's: a song of
+    /// that path here is another recording. With no row current the queue
+    /// cannot say whose it is, and the path alone tells.
+    pub(crate) fn playing_here(&self) -> Option<&str> {
+        let track = self.now_playing.as_ref()?;
+        (!self.playing_elsewhere()).then_some(track.filepath.as_str())
     }
 
     /// The neighbour under the cursor, when that panel is what is up.
@@ -6336,8 +6334,9 @@ impl App {
                 // the one anybody is waiting for — and only its first
                 // answer: the same words asked twice answer twice, and the
                 // second would put the user back at the menu out of the
-                // class he had opened. Not asked whether the search is out:
-                // one an older ask of its words called failed still lands.
+                // class just opened. Not asked which ask it is of, nor
+                // whether the search is out: an older ask's is as good, and
+                // one that comes after its words were called failed lands.
                 if self.searched() != Some(query.as_str()) || self.search_hits.is_some() {
                     return Vec::new();
                 }
@@ -6358,11 +6357,13 @@ impl App {
                 self.message = None;
                 Vec::new()
             }
-            // A failure of a search nobody waits for says nothing. The one
-            // waited for ends its own wait and says why, and leaves every
+            // A failure of a search nobody waits for says nothing, nor does
+            // an older ask's of the same words: the newest is on its way. The
+            // one waited for ends its own wait and says why, and leaves every
             // other ask still out as it was.
-            Event::SearchFailed { query, generation, why } => {
-                if generation == self.session_gen && self.search_out && self.searched() == Some(query.as_str()) {
+            Event::SearchFailed { query, seq, generation, why } => {
+                let newest = generation == self.session_gen && seq == self.search_seq;
+                if newest && self.search_out && self.searched() == Some(query.as_str()) {
                     self.search_out = false;
                     self.search.loading = false;
                     self.error(why);

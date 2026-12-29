@@ -20,8 +20,10 @@ result *is* the queue.
 
 1. **Main navigation** — shown only when the server's ping advertises
    `discoveryPathAvailable`; the entry disappears again when a later ping
-   drops the flag. Opens on the setup stage, keeping any endpoints already
-   picked this session (re-entry continuity).
+   drops the flag. Where the session goes to a server without it, the
+   room, if it is up, gives way to Files *(2026-12-22; library-shell.md)*.
+   Opens on the setup stage, keeping any endpoints already picked this
+   session (re-entry continuity).
 2. **Discover's "Play a path to…"** — start is the Discover seed, the user
    picks only the destination; the screen opens directly on results and
    builds immediately (`autoBuild`).
@@ -40,7 +42,10 @@ that still shows the same server binding. State: `server`, `start`, `end`,
 
 - Entering from navigation binds the current server; **switching servers
   invalidates both endpoints** and resets length (other servers can't seed
-  this one's index).
+  this one's index), and lets an armed pick go, as soon as the other one is
+  chosen. So does another account. Where the same server comes back, after a
+  sign-in that had run out or by Try again, all of it stands, unless that
+  server plots no paths any more *(2026-12-22)*.
 - **Start over** clears both endpoints, resets length to 14, returns to a
   pristine setup on the same server, and orphans any in-flight build.
 
@@ -307,6 +312,24 @@ Gaps in the shared App that this contract adds (verify at implementation):
   the queue open, and shows whole there. The owner's ruling 10 of
   2026-12-01 (the three verbs on two rows) ends that when this room has its
   egui face.
+- **2026-12-22 — Clause 1's refusal in the room itself.** The entry of
+  2026-09-26 has it in a row that the terminal player's tab had and that no
+  button of the room presses. "Use playing song" on a card took another
+  server's song, and Build sent its path to the server browsed. It says
+  "Pick a track on {server}" there now and takes nothing.
+- **2026-12-22 — The ends are the user's to choose** (States & flows; clause
+  12). Until one of them had been set, the song that played was put in as the
+  Start as the room came up behind a pick that was let go: a Start nobody had
+  chosen, and another server's song where one of those played. The terminal
+  player's tab did so each time it was opened. Both ends begin unset, as the
+  States have it, and each is set as it is chosen.
+- **2026-12-22 — What was chosen outlasts a sign-in that ran out** (States &
+  flows). Build met one; the user signed in again, to the same server and as
+  themselves, and both ends were gone, the length was back at 14, and an armed
+  pick was let go without a word: every session that came up began the room
+  anew. Another server or another account does so now, and at once: until the
+  next server had answered, the path asked of the last one was waited for, and
+  what that refused was taken for the next one's answer.
 - **2026-12-22 — Esc is the pick's on every screen, under what stands on
   top** (clause 12), for all five picks. On Now Playing, Stats and Admin
   the banner said "Esc cancels", and Esc went back to the Library, or to

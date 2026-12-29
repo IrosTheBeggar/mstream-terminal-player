@@ -872,8 +872,8 @@ fn a_room_with_no_row_says_which_empty_it_is_where_the_first_would_stand() {
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
     says(&mut gui, "out", &[(0, "searching\u{2026}", pal.accent)]);
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
     says(&mut gui, "failed", &[(0, "! Could not finish the search", pal.gold)]);
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
@@ -1156,8 +1156,8 @@ fn out() -> Gui {
 /// The same, failed.
 fn failed() -> Gui {
     let mut gui = out();
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "light".into(), seq, generation, why: "could not reach server".into() });
     gui
 }
 

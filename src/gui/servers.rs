@@ -748,10 +748,7 @@ fn remove_server(gui: &mut Gui, index: usize) {
     if saved {
         gui.app.unlisted.insert(url.clone());
         // Nobody waits for it any longer, nor for a peer of its.
-        let gone = |id: &String| {
-            let parent = config::peer_identity_parts(id).map_or(id.as_str(), |(_, parent)| parent);
-            config::same_server(parent, &url)
-        };
+        let gone = |id: &String| config::same_server(config::account_of(id), &url);
         if gui.servers.switching.as_ref().is_some_and(gone) {
             gui.servers.switching = None;
         }
@@ -780,17 +777,29 @@ fn remove_server(gui: &mut Gui, index: usize) {
 
 // ── Switching ───────────────────────────────────────────────────────────────
 
-/// Adopt saved entry `index` as the session. Playback and the queue are
-/// untouched — every row carries its own server (contract clause 11); the
-/// browser is what changes.
+/// Saved entry `index` is chosen. Playback and the queue are untouched —
+/// every row carries its own server (contract clause 11); the browser is what
+/// changes. The session's own, chosen while it is down, is Try again: what
+/// was searched there and the folder stay (contract clause 13).
 pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
     gui.servers.drop_open = false;
     let Some(entry) = gui.config.servers.get(index).cloned() else { return };
     if gui.app.connected && config::same_server(&gui.app.session.server_id, &entry.url) {
         return; // already there
     }
-    if !config::selectable(&entry) {
-        return; // a parked or missing peer is not offered
+    let Some(chosen) = session_of(gui, &entry) else { return };
+    if gui.app.is_chosen_again(&chosen) {
+        ask_again(gui, chosen);
+    } else {
+        adopt(gui, &entry, chosen);
+    }
+}
+
+/// The session that the saved `entry` makes. None where it cannot be gone to:
+/// it is not offered, or the line at the bottom has said why.
+fn session_of(gui: &mut Gui, entry: &config::ServerEntry) -> Option<crate::tui::app::Session> {
+    if !config::selectable(entry) {
+        return None; // a parked or missing peer is not offered
     }
     // A peer is reached through its parent: the parent's address, token
     // and trust, the peer's own identity and place (contract clause 27).
@@ -804,7 +813,7 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
                 .cloned();
             let Some(parent) = parent else {
                 gui.note = Some((t!("gui.srv.no_parent").to_string(), true));
-                return;
+                return None;
             };
             (parent, Some((peer.parent.clone(), peer.id)))
         }
@@ -815,27 +824,40 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
     let (server, tunnel_code) = if crate::quickconnect::is_tunnel_id(&reach.url) {
         let Some(code) = config::pairing_for(&credentials, &reach.url) else {
             gui.note = Some((t!("gui.srv.no_code").to_string(), true));
-            return;
+            return None;
         };
         (String::new(), Some(code))
     } else {
         (reach.url.clone(), None)
     };
+    Some(crate::tui::app::Session {
+        server,
+        server_id: entry.url.clone(),
+        username: reach.username.clone(),
+        token,
+        tunnel_code,
+        self_signed: reach.self_signed,
+        peer,
+    })
+}
 
+/// The session's own server, chosen while it does not answer: asked once more
+/// with the sign-in, the trust and the code saved of it. Where those are on
+/// their way, and are waited for, the answer is left to come.
+fn ask_again(gui: &mut Gui, chosen: crate::tui::app::Session) {
+    let waited_for = gui.servers.switching.as_ref().is_some_and(|id| config::same_server(id, &chosen.server_id));
+    gui.app.take_as_saved(chosen);
+    if !(gui.app.connecting && waited_for) {
+        retry(gui);
+    }
+}
+
+/// `chosen` takes the place of the session there is, and opens where it was
+/// left.
+fn adopt(gui: &mut Gui, entry: &config::ServerEntry, chosen: crate::tui::app::Session) {
     keep_place(gui);
     at_the_top(gui);
-    let effects = gui.app.adopt_server(
-        crate::tui::app::Session {
-            server,
-            server_id: entry.url.clone(),
-            username: reach.username.clone(),
-            token,
-            tunnel_code,
-            self_signed: reach.self_signed,
-            peer,
-        },
-        entry.last_path.clone(),
-    );
+    let effects = gui.app.adopt_server(chosen, entry.last_path.clone());
     gui.pend(effects);
     // The Stats page and the Admin rooms were the old server's: they stand
     // down now, not when the new one answers, so a switch that never lands
@@ -844,7 +866,7 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
     super::stats::reopen(gui);
     super::admin::reopen(gui);
     wait_for(gui, entry.url.clone());
-    let shown = config::display_name(&entry);
+    let shown = config::display_name(entry);
     gui.note = Some((t!("gui.srv.reaching", server = shown).to_string(), false));
 }
 
@@ -893,21 +915,31 @@ fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
 /// The edit just saved renamed the session's server, and it has to be
 /// connected anew (`App::rename_server`): it is asked as it is saved now, at
 /// its new address, with the token and the trust the edit left it, and opens
-/// in the folder it is in.
+/// in the folder it is in where the session goes by the name that is saved.
+/// That is a switch, and no Try again: what answers at another address may be
+/// another server.
 fn connect_renamed(gui: &mut Gui) {
     keep_place(gui);
     gui.app.connected = false;
     let (picked, folder) = (gui.app.session.server_id.clone(), gui.app.path.clone());
-    if let Some(index) = gui.config.servers.iter().position(|s| config::same_server(&s.url, &picked)) {
-        switch_to(gui, index);
-        gui.app.path = folder;
+    let saved = gui.config.servers.iter().find(|s| config::same_server(&s.url, &picked)).cloned();
+    if let Some(entry) = saved
+        && let Some(chosen) = session_of(gui, &entry)
+    {
+        // With another account now, it may not be that one's folder.
+        let same_account = gui.app.session.username == chosen.username;
+        adopt(gui, &entry, chosen);
+        if same_account {
+            gui.app.path = folder;
+        }
     }
 }
 
 /// The edit just saved is of the session's server, or its peer's parent, with
 /// no session up: it is asked again, with the token and the trust it has now.
 /// The session kept the old ones, and Try again and every song from there
-/// went with those.
+/// went with those. With another account it is a switch, as it is where it is
+/// chosen (`App::is_chosen_again`).
 fn ask_as_saved(gui: &mut Gui, url: &str) {
     let session = &gui.app.session;
     let asked = session.peer.as_ref().map_or(session.server_id.as_str(), |(parent, _)| parent.as_str());
@@ -915,7 +947,17 @@ fn ask_as_saved(gui: &mut Gui, url: &str) {
         return;
     }
     let Some(saved) = gui.app.servers.iter().find(|s| config::same_server(&s.id, url)).cloned() else { return };
-    if session.token == saved.token && session.self_signed == saved.self_signed {
+    let another = session.username != saved.username;
+    if !another && session.token == saved.token && session.self_signed == saved.self_signed {
+        return;
+    }
+    if another {
+        let entry = gui.config.servers.iter().find(|s| config::same_server(&s.url, &session.server_id)).cloned();
+        if let Some(entry) = entry
+            && let Some(chosen) = session_of(gui, &entry)
+        {
+            adopt(gui, &entry, chosen);
+        }
         return;
     }
     let session = &mut gui.app.session;
@@ -926,8 +968,9 @@ fn ask_as_saved(gui: &mut Gui, url: &str) {
     retry(gui);
 }
 
-/// The room's "Try again": the same server, asked once more — the switch's
-/// own note and marker, so the answer lands the way a switch's does.
+/// The room's "Try again", or the server chosen again ([`ask_again`]): the
+/// same one, asked once more — the switch's own note and marker, so the answer
+/// lands the way a switch's does.
 fn retry(gui: &mut Gui) {
     let effects = gui.app.reconnect();
     // Its tunnel can be on its way already, by itself: that is waited for.
@@ -1122,13 +1165,13 @@ pub(crate) fn submit_form(gui: &mut Gui) {
                 config.servers.iter_mut().find(|s| config::same_server(&s.url, &old))
             {
                 entry.url = new_url.clone();
-                if username.is_some() {
-                    entry.username = username.clone();
-                }
                 entry.self_signed = self_signed;
             }
             if moved {
                 config::follow_rename(config, &old, &new_url);
+            }
+            if username.is_some() {
+                config::set_username(config, &new_url, username.clone());
             }
         });
         if saved {
@@ -1265,7 +1308,6 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
                     config.servers.iter_mut().find(|s| config::same_server(&s.url, old))
                 {
                     entry.url = url.clone();
-                    entry.username = username.clone();
                     entry.self_signed = self_signed;
                 }
                 // The URL is the identity (contract clause 1): the default,
@@ -1273,17 +1315,17 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
                 if moved {
                     config::follow_rename(config, old, &url);
                 }
+                config::set_username(config, &url, username.clone());
             }
             None => {
+                // One listed already, before it goes to the front with it. In
+                // public mode there are no accounts, so no name to sign in as.
+                config::set_username(config, &url, username.clone());
                 config::touch_server(config, &url, username.clone());
                 if let Some(entry) =
                     config.servers.iter_mut().find(|s| config::same_server(&s.url, &url))
                 {
                     entry.self_signed = self_signed;
-                    if username.is_none() {
-                        // Public mode: no accounts, so no name to sign in as.
-                        entry.username = None;
-                    }
                 }
             }
         }
@@ -3071,7 +3113,7 @@ mod tests {
         let _en = english();
         use super::super::{
             ALBUMS_NAV, ARTISTS_NAV, DISCOVER_NAV, FILES_NAV, GENRES_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV,
-            PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, SEARCH_NAV, SONIC_NAV, bar::clip,
+            PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, RECENT_NAV, SEARCH_NAV, SONIC_NAV, TORRENT_NAV, bar::clip,
         };
         use ratatui::layout::Position;
         let reaching = || {
@@ -3099,7 +3141,7 @@ mod tests {
         let rooms = [
             (FILES_NAV, 2), (ALBUMS_NAV, 0), (ARTISTS_NAV, 0), (GENRES_NAV, 0), (RECENT_NAV, 0), (RATED_NAV, 0),
             (LAST_PLAYED_NAV, 0), (MOST_PLAYED_NAV, 0), (SEARCH_NAV, 0), (DISCOVER_NAV, 2), (PEER_RECS_NAV, 2),
-            (PLAYLISTS_NAV, 2), (SONIC_NAV, 2),
+            (PLAYLISTS_NAV, 2), (SONIC_NAV, 2), (TORRENT_NAV, 2),
         ];
         let states: [fn() -> Gui; 3] = [reaching, offline, alone];
         for make in states {
@@ -3753,12 +3795,16 @@ mod tests {
         deliver(&mut gui, Event::Retargeted { identity: was, server: BRIDGE.into(), token: Some("guest-T1".into()) });
         assert!(gui.app.session_is_direct());
         gui.app.path = "music/Air".into();
+        (gui.app.query, gui.app.editing_query) = ("moon".into(), true);
+        gui.app.handle_action(crate::tui::app::Action::Submit);
+        assert_eq!(gui.app.searched(), Some("moon"));
         gui.pending.clear();
 
         open_edit(&mut gui, 0);
         gui.servers.form.as_mut().unwrap().server = new.into();
         submit_form(&mut gui);
         assert_eq!(connects(&gui), [new]);
+        assert_eq!(gui.app.searched(), None, "another server may answer there");
         let session = &gui.app.session;
         assert_eq!((&session.server_id, session.token.as_deref()), (&is, Some("jwt")), "not with the guest's token");
         assert_eq!(gui.app.path, "music/Air", "where it was");
@@ -5492,6 +5538,34 @@ mod tests {
         }
     }
 
+    /// The browsed server's parent is not in the list any more, so there is
+    /// nowhere to go first. That holds up neither: the server is parked, or
+    /// goes from the list, each says so, and the session stays where it is.
+    #[test]
+    fn hide_and_forget_do_their_part_where_there_is_no_parent_to_go_to() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-forget-no-parent");
+        for forget in [false, true] {
+            let (mut gui, pid) = reaching_nas();
+            answers(&mut gui, &pid);
+            gui.config.servers.retain(|e| e.url != ATTIC);
+            config::save(&gui.config).unwrap();
+            let at = saved_at(&gui, &pid);
+            if forget {
+                remove_server(&mut gui, at);
+                assert_eq!(said(&gui), Some(&*t!("gui.srv.removed", server = "Nas")));
+            } else {
+                set_hidden(&mut gui, at, true);
+                assert_eq!(said(&gui), Some(&*t!("gui.srv.hidden_note")));
+            }
+            let saved = config::load().unwrap().servers;
+            let nas = saved.iter().find(|e| e.url == pid).and_then(|e| e.peer.as_ref());
+            assert_eq!(nas.map(|peer| peer.hidden), (!forget).then_some(true), "{saved:?}");
+            assert_eq!((gui.app.session.server_id.as_str(), gui.app.connected), (pid.as_str(), true));
+            assert!(connects(&gui).is_empty(), "{:?}", gui.pending);
+        }
+    }
+
     /// A parent that is a Quick Connect server whose code is gone cannot be
     /// gone to. The line says that, and is not written over by the next frame
     /// or by the reason the session was to leave.
@@ -5527,6 +5601,296 @@ mod tests {
         set_hidden(&mut gui, at, true);
         assert_eq!(gui.app.session.server_id, pid);
         assert_eq!(said(&gui), Some(&*t!("gui.srv.no_code")));
+    }
+
+    /// attic, its connected server Nas, the Quick Connect server barn and
+    /// office, saved. `id` was open in a folder, with "moon" searched, and it
+    /// has signed the user out: the form that asked is put away. `direct`: it
+    /// was read over its own tunnel, which asks nobody to sign in, and went
+    /// down there.
+    fn down_after_a_search(id: &str, direct: bool) -> Gui {
+        use crate::api::types::{SearchGroup, SearchResults};
+        use crate::tui::app::Action;
+        let (code, barn) = crate::quickconnect::testing::code_for(1);
+        let nas = config::peer_identity(ATTIC, 3);
+        let peer = config::PeerEntry { parent: ATTIC.into(), id: 3, name: "Nas".into(), missing: false, hidden: false };
+        let servers = vec![
+            entry(ATTIC, Some("paul")),
+            ServerEntry { peer: Some(peer), ..entry(&nas, None) },
+            entry(&barn, None),
+            entry("http://office.local:3000", None),
+        ];
+        let config = Config { servers, ..Default::default() };
+        config::save(&config).unwrap();
+        let mut credentials = config::Credentials::default();
+        config::store_token(&mut credentials, ATTIC, Some("at".into()));
+        config::store_token(&mut credentials, &barn, Some("bt".into()));
+        config::store_pairing(&mut credentials, &barn, Some(code));
+        config::save_credentials(&credentials).unwrap();
+        let mut gui = Gui::new(config, true, App::new(None, None, None));
+        super::super::refresh_book(&mut gui);
+
+        let at = saved_at(&gui, id);
+        switch_to(&mut gui, at);
+        let mut server = ATTIC;
+        if id == barn {
+            server = BRIDGE;
+            deliver(&mut gui, Event::TunnelUp { id: barn, local_url: BRIDGE.into(), local_token: "lt".into() });
+        }
+        deliver(&mut gui, Event::Connected { server: server.into(), id: id.into(), username: None, token: None, ping: Box::default() });
+        if direct {
+            deliver(&mut gui, Event::TunnelUp { id: nas.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            deliver(&mut gui, Event::Retargeted { identity: nas, server: BRIDGE.into(), token: Some("guest-T1".into()) });
+            assert!(gui.app.session_is_direct());
+        }
+        gui.app.path = "music/Air".into();
+        (gui.app.query, gui.app.editing_query) = ("moon".into(), true);
+        gui.app.handle_action(Action::Submit);
+        let found = SearchResults { artists: vec![SearchGroup { name: "Moon Parade".into(), ..Default::default() }], ..Default::default() };
+        let generation = gui.app.session_gen();
+        deliver(&mut gui, Event::SearchResults { query: "moon".into(), results: Box::new(found), generation });
+        assert!(gui.app.search_hits.is_some());
+
+        if direct {
+            gui.app.connected = false;
+        } else {
+            let token = gui.app.session.token.clone();
+            deliver(&mut gui, Event::Unauthorized { token });
+            assert!(gui.servers.form.is_some());
+            gui.act(Act::FormCancel);
+        }
+        assert!(!gui.app.connected && gui.servers.form.is_none());
+        gui.pending.clear();
+        gui
+    }
+
+    /// The Connects waiting to go out: where to, and with which token.
+    fn asked_with(gui: &Gui) -> Vec<(&str, Option<&str>)> {
+        gui.pending
+            .iter()
+            .filter_map(|e| match e {
+                Effect::Api(ApiCmd::Connect { server, token, .. }) => Some((server.as_str(), token.as_deref())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The server one was on, chosen again in the menu or in the Servers room
+    /// while it was down, was a switch to itself: what had been searched there
+    /// went, and the folder, where Try again keeps both. It is Try again, with
+    /// the sign-in saved for it: for a server of one's own, for a Quick
+    /// Connect server, whose session stands at a port of this run where its
+    /// entry has no address, and for a connected server, by its parent, which
+    /// may have been read over its own tunnel to the last. And the pick asks
+    /// for the sign-in, though the form for it was put away.
+    #[test]
+    fn the_server_one_is_on_chosen_again_while_it_is_down_is_tried_again() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let _scratch = Scratch::new("gui-chosen-again");
+        let (_, barn) = crate::quickconnect::testing::code_for(1);
+        let nas = config::peer_identity(ATTIC, 3);
+        type Chooses = fn(&mut Gui, usize);
+        let ways: [(&str, Chooses); 3] = [
+            ("the menu", |gui, at| {
+                gui.act(Act::SrvSwitch(at));
+            }),
+            ("make default", |gui, at| {
+                gui.act(Act::SrvDefault(at));
+            }),
+            ("Enter in Manage servers", |gui, at| {
+                (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+                gui.servers.cursor = order(gui).iter().position(|stored| *stored == at).unwrap();
+                handle_key(gui, KeyEvent::from(KeyCode::Enter));
+            }),
+        ];
+        let servers = [
+            (ATTIC, false, ATTIC, "at"),
+            (barn.as_str(), false, BRIDGE, "bt"),
+            (nas.as_str(), false, ATTIC, "at"),
+            (nas.as_str(), true, ATTIC, "at"),
+        ];
+        for (id, direct, server, token) in servers {
+            for (way, choose) in ways {
+                let what = format!("{id}, direct: {direct}, {way}");
+                let mut gui = down_after_a_search(id, direct);
+                let at = saved_at(&gui, id);
+                choose(&mut gui, at);
+                assert_eq!(gui.app.searched(), Some("moon"), "{what}");
+                assert!(gui.app.search_hits.is_some() && !gui.app.search.entries.is_empty(), "{what}: its rows");
+                assert_eq!(gui.app.path, "music/Air", "{what}");
+                assert_eq!(asked_with(&gui), [(server, Some(token))], "{what}");
+                assert_eq!(gui.servers.switching.as_deref(), Some(id), "{what}");
+                assert!(said(&gui).is_some_and(|words| words.starts_with("reaching ")), "{what}: {:?}", gui.note);
+                deliver(&mut gui, Event::NeedsLogin { server: server.into(), id: id.into(), token: Some(token.into()) });
+                assert!(signs_in_at(&gui, server), "{what}: the form is up");
+            }
+        }
+    }
+
+    /// What was searched is one server's and one account's. Another server
+    /// chosen while the session is down, the same one saved with another
+    /// account since, or one re-addressed whose session stayed at the old
+    /// address, begins with nothing of it. Nor does a server whose edit signs
+    /// in as somebody else, or one connected to it.
+    #[test]
+    fn another_server_or_another_account_keeps_nothing_of_a_session_that_is_down() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-chosen-another");
+        type Finds = fn(&mut Gui) -> usize;
+        let others: [(&str, Finds); 4] = [
+            ("another server", |gui| saved_at(gui, "http://office.local:3000")),
+            ("one of attic's", |gui| saved_at(gui, &config::peer_identity(ATTIC, 3))),
+            ("another account", |gui| {
+                let at = saved_at(gui, ATTIC);
+                gui.config.servers[at].username = Some("ann".into());
+                at
+            }),
+            ("another address", |gui| {
+                gui.app.session.server = "http://attic.lan:3000".into();
+                saved_at(gui, ATTIC)
+            }),
+        ];
+        for (what, other) in others {
+            let mut gui = down_after_a_search(ATTIC, false);
+            let at = other(&mut gui);
+            gui.act(Act::SrvSwitch(at));
+            assert_eq!((gui.app.searched(), gui.app.path.as_str()), (None, ""), "{what}");
+            assert!(gui.app.search_hits.is_none(), "{what}");
+            assert_eq!(asked_with(&gui).len(), 1, "{what}");
+        }
+        for id in [ATTIC.to_string(), config::peer_identity(ATTIC, 3)] {
+            let mut gui = down_after_a_search(&id, false);
+            let (url, username, token) = (ATTIC.to_string(), Some("ann".to_string()), Some("ann's".to_string()));
+            apply_outcome(&mut gui, Outcome { url, username, token, self_signed: false, switch: false, editing: Some(ATTIC.into()), result: Ok(()) });
+            assert_eq!((gui.app.searched(), gui.app.path.as_str()), (None, ""), "{id} edited");
+            assert!(gui.app.search_hits.is_none(), "{id} edited");
+            assert_eq!(asked_with(&gui), [(ATTIC, Some("ann's"))], "{id} edited");
+            assert_eq!(gui.app.session.username.as_deref(), Some("ann"), "{id} edited");
+
+            // Nor where the name alone is edited, which signs in nowhere, of
+            // a server that only does not answer: its token stands.
+            let mut gui = down_after_a_search(&id, false);
+            gui.app.session.token = Some("at".into());
+            let at = saved_at(&gui, ATTIC);
+            open_edit(&mut gui, at);
+            gui.servers.form.as_mut().unwrap().username = "ann".into();
+            submit_form(&mut gui);
+            assert!(gui.servers.form.is_none(), "{id}: saved at once");
+            assert_eq!((gui.app.searched(), gui.app.path.as_str()), (None, ""), "{id}, the name");
+            assert_eq!(asked_with(&gui), [(ATTIC, Some("at"))], "{id}, the name");
+            assert_eq!(gui.app.session.username.as_deref(), Some("ann"), "{id}, the name");
+        }
+    }
+
+    /// The folder a server was left in is the account's that was there. Saved
+    /// with another one, by an edit with its password or of the name alone, of
+    /// its address too, or as it is added again, it opened in the last one's,
+    /// and so did a server connected to it. An address edited alone keeps the
+    /// folder that is open.
+    #[test]
+    fn a_server_saved_with_another_account_opens_in_none_of_the_last_ones_folders() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-another-accounts-folder");
+        let moved = "http://attic.lan:3000";
+        let signed_in = |gui: &mut Gui, editing: Option<&str>| {
+            let outcome = Outcome {
+                url: ATTIC.into(),
+                username: Some("ann".into()),
+                token: Some("ann's".into()),
+                self_signed: false,
+                switch: editing.is_none(),
+                editing: editing.map(str::to_string),
+                result: Ok(()),
+            };
+            apply_outcome(gui, outcome);
+        };
+        let edited = |gui: &mut Gui, server: &str, username: &str| {
+            let at = saved_at(gui, ATTIC);
+            open_edit(gui, at);
+            let form = gui.servers.form.as_mut().unwrap();
+            (form.server, form.username) = (server.into(), username.into());
+            submit_form(gui);
+        };
+        type Saves<'a> = &'a dyn Fn(&mut Gui);
+        let ways: [(&str, Saves, &str); 5] = [
+            ("with the password", &|gui| signed_in(gui, Some(ATTIC)), ""),
+            ("the name alone", &|gui| edited(gui, ATTIC, "ann"), ""),
+            ("the name and the address", &|gui| edited(gui, moved, "ann"), ""),
+            ("added again", &|gui| signed_in(gui, None), ""),
+            ("the address alone", &|gui| edited(gui, moved, "paul"), "music/Air"),
+        ];
+        for id in [ATTIC.to_string(), config::peer_identity(ATTIC, 3)] {
+            for (way, saves, opens_in) in ways {
+                let mut gui = down_after_a_search(&id, false);
+                let left_in = |gui: &Gui| gui.config.servers.iter().filter(|s| s.last_path.is_some()).count();
+                config::set_last_path(&mut gui.config, ATTIC, "music/Moon");
+                config::set_last_path(&mut gui.config, &config::peer_identity(ATTIC, 3), "music/Sun");
+                config::save(&gui.config).unwrap();
+                assert_eq!(left_in(&gui), 2);
+                saves(&mut gui);
+                assert_eq!(asked_with(&gui).len(), 1, "{id}, {way}: {:?}", gui.pending);
+                assert_eq!(gui.app.path, opens_in, "{id}, {way}");
+                assert_eq!(left_in(&gui), if opens_in.is_empty() { 0 } else { 2 }, "{id}, {way}: saved of both");
+            }
+        }
+    }
+
+    /// Chosen once more before it has answered, a server was asked twice. The
+    /// ask that is out is waited for, one the player made by itself too. Added
+    /// again meanwhile, with another password, it is asked with the new token:
+    /// what the old one is answered is nobody's.
+    #[test]
+    fn a_server_on_its_way_that_is_chosen_again_is_asked_once() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-chosen-twice");
+        let mut gui = down_after_a_search(ATTIC, false);
+        let at = saved_at(&gui, ATTIC);
+        gui.act(Act::SrvSwitch(at));
+        assert_eq!(asked_with(&gui), [(ATTIC, Some("at"))]);
+        gui.pending.clear();
+        for waited_for in [true, false] {
+            if !waited_for {
+                (gui.servers.switching, gui.note) = (None, None);
+            }
+            gui.act(Act::SrvSwitch(at));
+            assert!(gui.pending.is_empty() && gui.app.connecting, "{:?}", gui.pending);
+            assert_eq!(gui.servers.switching.as_deref(), Some(ATTIC));
+            assert!(gui.note.is_some());
+        }
+
+        let (url, username, token) = (ATTIC.to_string(), Some("paul".to_string()), Some("at2".to_string()));
+        apply_outcome(&mut gui, Outcome { url, username, token, self_signed: false, switch: true, editing: None, result: Ok(()) });
+        assert_eq!(asked_with(&gui), [(ATTIC, Some("at2"))]);
+        assert_eq!((gui.app.searched(), gui.app.path.as_str()), (Some("moon"), "music/Air"));
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: Some("at".into()) });
+        assert!(gui.servers.form.is_none() && gui.app.connecting);
+    }
+
+    /// A sign-in's box for a certificate that nobody vouches for goes into the
+    /// session as it is sent. Where the server that answers is not saved,
+    /// nothing else knows of it: dropped there, the sign-in went well, and all
+    /// that was asked after it was refused.
+    #[test]
+    fn a_sign_in_at_a_server_that_is_not_saved_keeps_the_trust_it_was_sent_with() {
+        let _en = english();
+        let elsewhere = "https://attic.lan:3000";
+        for trusted in [true, false] {
+            let mut gui = two_server_gui();
+            gui.app.connected = false;
+            gui.app.session.self_signed = !trusted;
+            deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+            let form = gui.servers.form.as_mut().expect("the form");
+            (form.server, form.self_signed, form.password) = (elsewhere.into(), trusted, "pw".into());
+            submit_form(&mut gui);
+            let sent = |e: &Effect| matches!(e, Effect::Api(ApiCmd::Login { self_signed, .. }) if *self_signed == trusted);
+            assert!(gui.pending.iter().any(sent), "{:?}", gui.pending);
+            let (server, id) = (elsewhere.to_string(), elsewhere.to_string());
+            let (username, token) = (Some("paul".into()), Some("new".into()));
+            deliver(&mut gui, Event::Connected { server, id, username, token, ping: Box::default() });
+            assert_eq!(gui.app.session.server_id, elsewhere);
+            assert_eq!(gui.app.session.self_signed, trusted);
+        }
     }
 
     #[test]

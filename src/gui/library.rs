@@ -471,7 +471,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let (_, rows) = rows_of(&gui.app, root);
     let shown: Vec<(usize, &Entry)> =
         rows.iter().enumerate().skip(first).take(visible).map(|(pos, entry)| (skip + pos, entry)).collect();
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
+    let playing = gui.app.playing_here();
     let marks = keep_doors::row_marks(&gui.app, &shown, false);
     super::draw_marked_rows(
         frame,
@@ -552,7 +552,7 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
             first,
             visible,
             cursor: position(gui.library.view.shown(gui.app.library.state.selected()), skip, rows.len()),
-            playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+            playing: gui.app.playing_here(),
             verbs: gui.app.capture.is_none(),
             words: None,
             marks: if peers {

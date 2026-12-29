@@ -686,6 +686,13 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
                 gui.note = Some((t!("gui.sonic.nothing_playing").to_string(), true));
                 return true;
             };
+            // A path is drawn in one server's index: a song of another is no
+            // end of it (contract clause 1).
+            if gui.app.playing_elsewhere() {
+                let server = gui.app.server_display();
+                gui.note = Some((t!("gui.discover.pick_other_server", server = server).to_string(), true));
+                return true;
+            }
             end_edit(gui, side, track);
         }
         Act::SonRandom(side) => {

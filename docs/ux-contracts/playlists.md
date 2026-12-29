@@ -36,6 +36,9 @@ every mStream server has playlists.
    words.
 5. The list refreshes after every successful create, rename, delete, and
    after the sonic room's save (already the case).
+6. The room's row in the nav, chosen again, finds the list, or the
+   playlist that is open, as it was left. One that did not come is asked
+   for again *(2026-12-22)*.
 
 ### Create
 
@@ -165,3 +168,8 @@ consumption.
   At some 120 columns with the queue open the question's Delete comes up where
   the row's [X] was, and a double click did the same: Delete takes no press for
   the half second after the question was asked for.
+- **2026-12-22 — A list that did not come is asked for again** (clause 6).
+  After a failure the room said "No playlists yet", and its row in the nav,
+  pressed again, asked nobody: the room counted as holding its list from the
+  moment it had been asked for. The way out was to open another room's list
+  first.
