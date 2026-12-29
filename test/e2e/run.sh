@@ -303,11 +303,11 @@ FAKE_TASTE=1 start_fake T || return
 ARGS=(gui --server "http://127.0.0.1:$PORT" --token fake-token)
 leg gui-discover-room gui-discover-room.exp "$WORK/h12" "$WORK/gui-discover-room.out"
 # The row itself, replayed (law 1): the ping's frame — the one that first
-# paints "connected to" — draws Discover in the nav column, before G.
+# paints the list's "/ filter" — draws Discover in the nav column, before G.
 assert "the nav grew its Discover row with the ping" "
 import subprocess
 raw=open('$WORK/gui-discover-room.out','rb').read()
-end=raw.find(b'\x1b[?2026l', raw.find(b'connected to'))
+end=raw.find(b'\x1b[?2026l', raw.find(b'filter'))
 assert end > 0, 'no ping frame'
 open('$WORK/ping.cut','wb').write(raw[:end])
 out=subprocess.run(['python3','$E2E/replay.py','$WORK/ping.cut','34','120'],capture_output=True,text=True).stdout

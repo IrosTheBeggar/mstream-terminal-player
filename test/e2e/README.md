@@ -189,7 +189,9 @@ run.sh):
    and a replay from byte 0 a frame. Gate expect on FIRST-paint single
    words only: even a first paint skips the blank cell between two plain
    words with a cursor move (`Second` ESC`[9;27H` `Shift`), so "Second
-   Shift" never matches.
+   Shift" never matches. No word of the status line is a gate: the newest
+   note has the line, and where two come between two frames the first is
+   never drawn ("connected to", lost to a sound card's error).
 2. **Drain, don't sleep.** A pty whose output buffer fills freezes the
    TUI mid-run; every wait in a leg is an `expect -timeout N timeout {}`
    drain that keeps reading.
