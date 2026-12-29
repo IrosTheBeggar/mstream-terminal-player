@@ -76,6 +76,7 @@ play:
   unplayable_all: "Эти треки не воспроизводятся — проверьте файлы или сервер."
   skipping_why: "Пропускаю трек, который не играет — %{what}: %{why}"
   skipping: "Пропускаю трек, который не играет — %{what}"
+  similar_elsewhere: "этот трек с другого сервера"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
@@ -2447,7 +2448,7 @@ gui:
     files: "↑ ↓ ряд · Enter открыть · h назад · a в очередь · Tab очередь · Space пауза · f фильтр · q выход"
     rows: "↑ ↓ строки · ← → изменить · Enter переключить · Esc готово · 1-8 разделы · q выход"
     base: "1-8 разделы · Tab очередь · Space пауза · D Авто-DJ · G открытия · T статистика · M админ · q выход"
-    now: "1-5 вкладки · ↑ ↓ список · Enter играть · Пробел пауза · -/+ звук · m действия · 0 библиотека"
+    now: "1-%{n} вкладки · ↑ ↓ список · Enter играть · Пробел пауза · -/+ звук · m действия · 0 библиотека"
     stats_back: "Esc библиотека"
     servers: "↑ ↓ строки · Enter сменить · e изменить · d основной · p привязать · x удалить · Esc назад"
     servers_bundled: "↑ ↓ строки · Enter сменить · e изменить · d основной · p привязать · Esc назад"

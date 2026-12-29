@@ -82,7 +82,11 @@ that clears it and reopens the methods.
     filter or a search is being typed, or a kept filter stands, Esc ends
     that first, and the next Esc the pick; the banner's `[X]` ends the pick
     at once, and whatever is being typed with it *(2026-12-17;
-    search-room.md clause 7)*.
+    search-room.md clause 7)*. So on every screen the pick goes along to
+    *(2026-12-22)*: on Now Playing, Stats and Admin too Esc lets it go and
+    returns here. What stands on top closes first — a window or the server
+    menu, and what the screen itself has open: a dialog, a list or a field
+    — and the next Esc is the pick's. The rule is every pick's.
 13. Re-entering the feature through navigation **disarms any stale
     capture** — a leftover armed pick must not swallow a later browse tap.
 
@@ -303,3 +307,13 @@ Gaps in the shared App that this contract adds (verify at implementation):
   the queue open, and shows whole there. The owner's ruling 10 of
   2026-12-01 (the three verbs on two rows) ends that when this room has its
   egui face.
+- **2026-12-22 — Esc is the pick's on every screen, under what stands on
+  top** (clause 12), for all five picks. On Now Playing, Stats and Admin
+  the banner said "Esc cancels", and Esc went back to the Library, or to
+  Admin's hallway, with the pick still armed. And under a playlist's
+  dialog, this room's menu or a tile's list it took the pick and
+  left the window up. Keep a copy's window and the others are above the
+  pick only where they hear the keys: one left standing under another
+  screen does not keep it. The footer's pick line, whose Enter answers on
+  the Library alone, shows there alone; Stats and Admin say what Esc does
+  in their own lines (stats-screen.md clause 6, admin-screen.md clause 27).

@@ -76,6 +76,7 @@ play:
   unplayable_all: "これらのトラックは再生できません — ファイルまたはサーバーを確認してください"
   skipping_why: "再生できないトラックをスキップします — %{what}: %{why}"
   skipping: "再生できないトラックをスキップします — %{what}"
+  similar_elsewhere: "このトラックは別のサーバーのものです"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
@@ -2447,7 +2448,7 @@ gui:
     files: "↑ ↓ 移動 · Enter 開く · h 戻る · a キューへ · Tab キュー · Space 再生/停止 · q 終了 · f 絞り込み"
     rows: "↑ ↓ 行 · ← → 調整 · Enter 切替 · Esc 完了 · 1-8 セクション · q 終了"
     base: "1-8 セクション · Tab キュー · Space 再生/停止 · D Auto DJ · G 見つける · T 統計 · M 管理 · q 終了"
-    now: "1-5 タブ · ↑ ↓ リスト · Enter 再生 · Space 再生/一時停止 · -/+ 音量 · m 操作 · 0 ライブラリ"
+    now: "1-%{n} タブ · ↑ ↓ リスト · Enter 再生 · Space 再生/一時停止 · -/+ 音量 · m 操作 · 0 ライブラリ"
     stats_back: "Esc ライブラリ"
     servers: "↑ ↓ 行 · Enter 切替 · e 編集 · d 既定 · p 連携 · x 削除 · Esc 戻る"
     servers_bundled: "↑ ↓ 行 · Enter 切替 · e 編集 · d 既定 · p 連携 · Esc 戻る"

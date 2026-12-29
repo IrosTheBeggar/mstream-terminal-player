@@ -2952,6 +2952,9 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     let ctrl = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
     let held = gui.torrent.cursor;
     match (held, key.code) {
+        // An armed pick's first, by the shell, but for the link box, which is
+        // being typed in (sonic-path clause 12).
+        (Some(row), KeyCode::Esc) if row != Row::Magnet && gui.app.capture.is_some() => return None,
         (Some(_), KeyCode::Esc) => {
             gui.torrent.cursor = None;
             gui.torrent.list.stow();

@@ -219,8 +219,9 @@ pub(crate) struct DeviceUi {
     pub(crate) quit_gate: bool,
     pub(crate) quit_since: Option<Instant>,
     /// The last frame was drawn as the mini player: no room for the gate,
-    /// so a quit there stops the sync at its next save as Ctrl+C does.
-    mini: bool,
+    /// so a quit there stops the sync at its next save as Ctrl+C does. Nor
+    /// is a screen drawn, so the loop asks for no visualizer's frames.
+    pub(crate) mini: bool,
     /// The last frame drew the page with egui (the window's panel), and
     /// the pointer was over something egui would act on: the hand.
     #[cfg(feature = "window")]
@@ -394,6 +395,11 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
     Drew::Page
 }
 
+/// Whether a modal of the page's is up.
+pub(super) fn modal_up(gui: &Gui) -> bool {
+    gui.device.page.as_ref().is_some_and(HostedRoom::modal_up)
+}
+
 /// The screen's keys (clauses 9 and 12). Returns true to quit.
 pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     // A write holds every key: the page's own (only `l` does anything
@@ -554,6 +560,12 @@ pub(crate) fn draw_quit_gate(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if inner.height == 0 {
         return;
     }
+    // Its box takes its own presses: one on its words, or on the air round
+    // them, worked the row that lay behind. The guard stands before the
+    // buttons, which are over it; beside the box the window answers as it
+    // did. A right press needs none, for no context answers while the gate
+    // is up (`Gui::modal_open`).
+    gui.ui.click(crate::kit::modal_rect(area, width, height, height), Act::Guard);
     for (i, line) in lines.into_iter().enumerate() {
         let y = inner.y + i as u16;
         if y + 1 >= inner.bottom() {
@@ -1840,6 +1852,87 @@ mod tests {
         stopped(&tell);
         frame(&mut gui);
         assert!(quit_ready(&gui), "the sync saved and ended: the quit goes");
+    }
+
+    /// The gate's box takes the presses on it: one on its title's line, over
+    /// the queue's rows, plays none of them, and the gate stands. Its buttons
+    /// answer, and with it gone the same press plays. The box registered
+    /// nothing but its buttons, so a hand that meant to read the question, or
+    /// missed a button by a cell, changed the song behind it.
+    #[test]
+    fn a_press_on_the_gates_words_changes_nothing_behind_it() {
+        let _en = english();
+        let (mut gui, (inbox, _tell)) = syncing_gui();
+        let host = "http://host:3000";
+        gui.app.session.server = host.into();
+        gui.app.session.server_id = host.into();
+        for n in 0..8 {
+            let path = format!("music/{n}.mp3");
+            gui.app.queue.push(super::super::queue::tests::queued(&path, "A song", None, None, 180.0, host));
+        }
+        key_in(&mut gui, KeyCode::Char('q'), KeyModifiers::NONE);
+        let buf = render_at(&mut gui, 100, 30);
+        let title = (0..30).find(|y| row(&buf, *y).contains("Stop syncing Car music and quit?")).expect("the gate's title");
+        // The first line of the gate from its title down with a row of the
+        // queue behind it.
+        let plays = |gui: &Gui, at: Position| {
+            let clicks = gui.ui.clicks_since(crate::kit::Mark::default());
+            clicks.iter().any(|(rect, act)| matches!(act, Act::QueueRow(_)) && rect.contains(at))
+        };
+        let at = (title..title + 6).map(|y| Position::new(80, y)).find(|at| plays(&gui, *at)).expect("a row of the queue behind it");
+        assert_eq!(gui.ui.hit(at), Some(Act::Guard));
+        click(&mut gui, at.x, at.y);
+        assert_eq!(gui.app.queue.current, None, "nothing behind it played");
+        assert!(quit_gate_open(&gui), "and the gate stands");
+        assert!(worker::sent(&inbox).is_empty());
+
+        // Keep syncing answers, and then the row does.
+        render_at(&mut gui, 100, 30);
+        let clicks = gui.ui.clicks_since(crate::kit::Mark::default());
+        let keep = clicks.iter().find(|(_, act)| *act == Act::QuitSync(false)).expect("Keep syncing").0;
+        click(&mut gui, keep.x + 1, keep.y);
+        assert!(!quit_gate_open(&gui) && !quit_waiting(&gui));
+        render_at(&mut gui, 100, 30);
+        click(&mut gui, at.x, at.y);
+        assert!(gui.app.queue.current.is_some(), "with the gate gone the row plays");
+    }
+
+    /// The gate's yes in a window saves the queue as it closes it, by `y` as
+    /// by its button: a song added while the sync ran is there at the next
+    /// start. The window takes a quit its face answers as one that wrote the
+    /// queue already, and this one never did, so a change of the last moment
+    /// was lost, and the place in the song could be ten seconds old.
+    #[cfg(feature = "window")]
+    #[test]
+    fn the_gates_yes_in_a_window_saves_the_queue_before_it_closes() {
+        use super::super::window::face::Face;
+        use super::super::{Flow, GuiFace, queue, tests};
+        use ratatui::crossterm::event::Event;
+        let _config = crate::config::testing::Scratch::new("gui-gate-saves-the-queue");
+        for by_key in [true, false] {
+            let _ = crate::config::delete_queue_file();
+            let (gui, _worker) = syncing_gui();
+            // The saver begins here, on the empty queue.
+            let ctx = tests::quiet_ctx(&gui);
+            let mut face = GuiFace { gui, ctx };
+            face.gui.app.queue.push(queue::tests::queued("music/late.mp3", "Late", None, None, 180.0, "http://host:3000"));
+            let key = |c: char| Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            assert_eq!(face.input(key('q')), Flow::Continue, "the gate, not the quit");
+            assert!(quit_gate_open(&face.gui));
+            let yes = if by_key {
+                key('y')
+            } else {
+                render_at(&mut face.gui, 100, 30);
+                let clicks = face.gui.ui.clicks_since(crate::kit::Mark::default());
+                let go = clicks.iter().find(|(_, act)| *act == Act::QuitSync(true)).expect("Stop and quit").0;
+                let kind = MouseEventKind::Down(MouseButton::Left);
+                Event::Mouse(MouseEvent { kind, column: go.x + 1, row: go.y, modifiers: KeyModifiers::NONE })
+            };
+            assert_eq!(face.input(yes), Flow::Quit, "the window closes at once");
+            assert!(quit_waiting(&face.gui), "its teardown waits for the save");
+            let saved = crate::config::load_queue_file().unwrap();
+            assert!(saved.is_some_and(|body| body.contains("music/late.mp3")), "by key {by_key}: the song is saved");
+        }
     }
 
     #[test]

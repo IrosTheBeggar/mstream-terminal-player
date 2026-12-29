@@ -76,6 +76,7 @@ play:
   unplayable_all: "无法播放这些曲目 — 请检查文件或服务器。"
   skipping_why: "跳过无法播放的曲目 — %{what}：%{why}"
   skipping: "跳过无法播放的曲目 — %{what}"
+  similar_elsewhere: "这首曲目来自另一台服务器"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
@@ -2447,7 +2448,7 @@ gui:
     files: "↑ ↓ 移动 · Enter 打开/播放 · h 返回 · a 入队 · Tab 队列 · Space 播放/暂停 · q 退出 · f 筛选"
     rows: "↑ ↓ 行 · ← → 调整 · Enter 切换 · Esc 完成 · 1-8 版块 · q 退出"
     base: "1-8 版块 · Tab 队列 · Space 播放/暂停 · D Auto DJ · G 发现 · T 统计 · M 管理 · q 退出"
-    now: "1-5 标签 · ↑ ↓ 列表 · Enter 播放 · 空格 播放/暂停 · -/+ 音量 · m 操作 · 0 音乐库"
+    now: "1-%{n} 标签 · ↑ ↓ 列表 · Enter 播放 · 空格 播放/暂停 · -/+ 音量 · m 操作 · 0 音乐库"
     stats_back: "Esc 曲库"
     servers: "↑ ↓ 行 · Enter 切换 · e 编辑 · d 默认 · p 配对 · x 移除 · Esc 返回"
     servers_bundled: "↑ ↓ 行 · Enter 切换 · e 编辑 · d 默认 · p 配对 · Esc 返回"

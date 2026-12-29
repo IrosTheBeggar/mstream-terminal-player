@@ -840,6 +840,42 @@ fn adding_to_an_empty_idle_queue_starts_playback() {
     assert!(effects.is_empty());
 }
 
+/// The queue verbs act on a row the full-screen view shows, and on nothing
+/// where it shows none: on any tab but Similar, and on Similar while it
+/// looks. They reached past the view to the browser, so `a` over the lyrics
+/// queued whatever song Files' cursor had been left on. Similar's own row
+/// is queued still, and the browser's once the view is down.
+#[test]
+fn a_verb_in_the_full_screen_view_queues_no_song_out_of_sight() {
+    let mut app = connected_app();
+    browsing(&mut app, &["hidden"], 0);
+    let mut playing = track("playing");
+    playing.metadata.has_lyrics = true;
+    app.replace_queue(vec![playing]);
+    app.play_index(0);
+    app.fullscreen = true;
+    for tab in NOW_TABS {
+        app.now_tab = tab;
+        assert_eq!(app.now_tab(), tab, "this song and this server have the tab");
+        // `a` twice: the first press on Similar is what sends it looking.
+        for verb in [Action::AddToQueue, Action::AddToQueue, Action::AddNext, Action::PlayNow] {
+            app.handle_action(verb.clone());
+            let queued: Vec<&str> = app.queue.items.iter().map(|row| row.filepath.as_str()).collect();
+            assert_eq!(queued, ["playing"], "{verb:?} on {tab:?}");
+        }
+    }
+
+    app.now_tab = NowTab::Discover;
+    assert!(app.now_discover.as_ref().is_some_and(|shown| shown.pending), "it was still looking");
+    let generation = app.session_gen();
+    app.apply_event(Event::Discover { tracks: vec![near("near", 0.9)], note: None, seed: "playing".into(), generation });
+    app.handle_action(Action::AddToQueue);
+    assert_eq!(app.queue.items.last().unwrap().filepath, "near", "the row in hand");
+    app.fullscreen = false;
+    app.handle_action(Action::AddToQueue);
+    assert_eq!(app.queue.items.last().unwrap().filepath, "hidden", "in sight again");
+}
+
 #[test]
 fn a_failed_browse_takes_its_column_back_with_it() {
     let mut app = connected_app();
@@ -901,6 +937,16 @@ fn waveforms_asked(effects: &[Effect]) -> Vec<String> {
         .collect()
 }
 
+/// A song of the test server's, as its shape is filed.
+fn here(path: &str) -> SeedKey {
+    SeedKey::new(&item(path).origin, path)
+}
+
+/// The answer to the ask for its shape.
+fn shape_of(path: &str, bars: Option<Vec<u8>>, settled: bool) -> Event {
+    Event::Waveform { filepath: path.into(), origin: item(path).origin, bars, settled }
+}
+
 #[test]
 fn a_waveform_is_asked_for_once_per_track() {
     let mut app = connected_app();
@@ -914,13 +960,13 @@ fn a_waveform_is_asked_for_once_per_track() {
     let effects = app.play_index(0);
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
 
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: Some(vec![7; 800]), settled: true });
-    assert_eq!(app.waveforms.get("a").unwrap().as_ref().unwrap().len(), 800);
+    app.apply_event(shape_of("a", Some(vec![7; 800]), true));
+    assert_eq!(app.waveforms.get(&here("a")).unwrap().as_ref().unwrap().len(), 800);
 
     // And a server with nothing to give is remembered just as firmly — a
     // track with no shape must not be re-asked on every replay.
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: true });
-    assert!(app.waveforms.get("a").unwrap().is_none());
+    app.apply_event(shape_of("a", None, true));
+    assert!(app.waveforms.get(&here("a")).unwrap().is_none());
     assert!(waveforms_asked(&app.play_index(0)).is_empty());
 }
 
@@ -934,8 +980,8 @@ fn a_shape_nobody_answered_for_is_asked_for_again() {
     app.replace_queue(vec![track("a")]);
     assert!(waveforms_asked(&app.handle_action(Action::PlayPause)).contains(&"a".to_string()));
 
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: false });
-    assert!(!app.waveforms.contains_key("a"), "nothing was learned, so nothing is remembered");
+    app.apply_event(shape_of("a", None, false));
+    assert!(!app.waveforms.contains_key(&here("a")), "nothing was learned, so nothing is remembered");
     assert!(
         waveforms_asked(&app.play_index(0)).contains(&"a".to_string()),
         "and playing it again asks again"
@@ -943,7 +989,7 @@ fn a_shape_nobody_answered_for_is_asked_for_again() {
 
     // A settled "no shape" still stops the asking — the two must not have
     // been collapsed the other way round either.
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: true });
+    app.apply_event(shape_of("a", None, true));
     assert!(waveforms_asked(&app.play_index(0)).is_empty());
 }
 
@@ -963,10 +1009,10 @@ fn the_next_tracks_waveform_is_fetched_before_it_plays() {
 
     // It lands while the first track is still on, and is waiting when the
     // second starts — which is the whole point.
-    app.apply_event(Event::Waveform { filepath: "b".into(), bars: Some(vec![9; 800]), settled: true });
+    app.apply_event(shape_of("b", Some(vec![9; 800]), true));
     let effects = app.handle_action(Action::NextTrack);
     assert!(waveforms_asked(&effects).is_empty(), "already in hand: {effects:?}");
-    assert!(app.waveforms.get("b").unwrap().is_some());
+    assert!(app.waveforms.get(&here("b")).unwrap().is_some());
 }
 
 #[test]
@@ -976,7 +1022,7 @@ fn a_queue_edit_moves_the_prefetch_with_it() {
     let mut app = connected_app();
     app.replace_queue(vec![track("a"), track("b")]);
     app.handle_action(Action::PlayPause);
-    assert!(app.waveforms.contains_key("b"));
+    assert!(app.waveforms.contains_key(&here("b")));
 
     // Drop 'b' and put 'c' in its place.
     app.queue.state.select(Some(1));
@@ -985,6 +1031,89 @@ fn a_queue_edit_moves_the_prefetch_with_it() {
     app.push_queue(track("c"));
     let effects = app.handle_action(Action::JumpToPlaying);
     assert!(waveforms_asked(&effects).contains(&"c".to_string()), "{effects:?}");
+}
+
+/// Two servers with a song under one path: the second played in the first
+/// one's shape, and was never asked for its own.
+#[test]
+fn a_waveform_belongs_to_its_server() {
+    let mut app = connected_app();
+    app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), ..faraway() });
+    app.push_queue(track("music/a.mp3"));
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    let effects = app.handle_action(Action::PlayPause);
+    assert_eq!(waveforms_asked(&effects), ["music/a.mp3", "music/a.mp3"], "each server for its own");
+    app.apply_event(shape_of("music/a.mp3", Some(vec![1; 800]), true));
+    assert_eq!(app.playing_shape(), Some([1; 800].as_slice()));
+
+    app.handle_action(Action::NextTrack);
+    assert_eq!(app.playing_shape(), None, "a plain bar until office says");
+    let office = |bars: Option<Vec<u8>>, settled: bool| Event::Waveform {
+        filepath: "music/a.mp3".into(),
+        origin: at(OFFICE, "music/a.mp3").origin,
+        bars,
+        settled,
+    };
+    // One that went unanswered gives back its own slot alone.
+    app.apply_event(office(None, false));
+    assert!(app.waveforms.get(&here("music/a.mp3")).is_some_and(Option::is_some));
+    app.apply_event(office(Some(vec![2; 800]), true));
+    assert_eq!(app.playing_shape(), Some([2; 800].as_slice()));
+    // And the first one's again, late, is not taken for it.
+    app.apply_event(shape_of("music/a.mp3", Some(vec![3; 800]), true));
+    assert_eq!(app.playing_shape(), Some([2; 800].as_slice()));
+}
+
+/// A song played while its server is on its way: the ask went to the client
+/// of the server left, where the new one does not answer, and what came was
+/// filed as the new one's. A connected server's songs are asked of it by its
+/// address as well: a pasted code's server takes the client over while this
+/// one is still the session's.
+#[test]
+fn a_shape_is_asked_of_no_other_server() {
+    let by_address = |effects: &[Effect], server: &str| {
+        let asked = |e: &Effect| matches!(e, Effect::Api(ApiCmd::Waveform { reach: Some(reach), .. }) if reach.base == server);
+        assert!(effects.iter().any(asked), "of {server}, by its address: {effects:?}");
+    };
+    let mut app = connected_app();
+    app.push_queue(track("music/a.mp3"));
+    by_address(&app.play_index(0), "http://host:3000");
+
+    let mut app = connected_app();
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.adopt_server(office_session(), None);
+    by_address(&app.play_index(0), OFFICE);
+    // One that has no address yet is asked for nothing.
+    app.waveforms.clear();
+    app.session.server.clear();
+    assert!(app.fetch_waveform("music/a.mp3", &at(OFFICE, "music/a.mp3").origin).is_none());
+}
+
+/// A server given another address while its song plays keeps the shape under
+/// the playhead. One still out, whose answer goes by the old name, is asked
+/// for again, the playing song's too: a song's start alone asked for that,
+/// and its bar stayed plain to the end.
+#[test]
+fn a_server_given_another_address_keeps_its_shapes() {
+    const MOVED: &str = "http://host.lan:3000";
+    for landed in [true, false] {
+        let mut app = connected_app();
+        app.replace_queue(vec![track("a"), track("b")]);
+        app.handle_action(Action::PlayPause);
+        if landed {
+            app.apply_event(shape_of("a", Some(vec![1; 800]), true));
+        }
+        app.rename_server("http://host:3000", MOVED);
+        let shape = [1; 800];
+        assert_eq!(app.playing_shape(), landed.then_some(shape.as_slice()));
+        let kept: &[SeedKey] = &[SeedKey::new(&at(MOVED, "a").origin, "a")];
+        assert_eq!(app.waveform_order, if landed { kept } else { &[] });
+        let asked = waveforms_asked(&app.apply_event(Event::PlaylistNames { names: None }));
+        assert_eq!(asked, if landed { vec!["b"] } else { vec!["a", "b"] });
+        let anew = Event::Waveform { filepath: "a".into(), origin: at(MOVED, "a").origin, bars: Some(vec![1; 800]), settled: true };
+        app.apply_event(anew);
+        assert_eq!(app.playing_shape(), Some(shape.as_slice()));
+    }
 }
 
 #[test]
@@ -1045,6 +1174,7 @@ fn the_full_screen_panel_still_just_follows_the_speakers() {
         tracks: vec![near("near-one", 0.94), near("near-two", 0.9)],
         note: None,
         seed: "first".into(),
+        generation: app.session_gen(),
     });
     assert_eq!(app.now_discover.as_ref().unwrap().tracks.len(), 2);
 
@@ -1057,9 +1187,180 @@ fn the_full_screen_panel_still_just_follows_the_speakers() {
     // The track changing re-aims it, and the old answer is dropped.
     app.handle_action(Action::NextTrack);
     assert_eq!(app.now_discover.as_ref().unwrap().seed, "second");
-    app.apply_event(Event::Discover { tracks: vec![near("stale", 0.5)], note: None, seed: "first".into() });
+    app.apply_event(Event::Discover {
+        tracks: vec![near("stale", 0.5)],
+        note: None,
+        seed: "first".into(),
+        generation: app.session_gen(),
+    });
     assert!(app.now_discover.as_ref().unwrap().tracks.is_empty());
     assert!(app.now_discover.as_ref().unwrap().pending);
+}
+
+/// The songs whose neighbours these effects ask for.
+fn looks_asked(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Discover { seed, .. }) => Some(seed.filepath.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Similar tab opened by its number, and what that asks.
+fn open_similar(app: &mut App) -> Vec<String> {
+    app.fullscreen = true;
+    let at = app.now_tabs().iter().position(|tab| *tab == NowTab::Discover).expect("the tab stands");
+    looks_asked(&app.handle_action(Action::SelectNowTab(at)))
+}
+
+/// A look for `seed`'s neighbours that found nobody to answer it.
+fn look_lost(app: &App, seed: &str) -> Event {
+    Event::DiscoverFailed { seed: seed.into(), generation: app.session_gen(), why: "could not reach server".into() }
+}
+
+/// Row `index` started, with what the shell's funnel adds to it.
+fn play_settled(app: &mut App, index: usize) -> Vec<Effect> {
+    let effects = app.play_index(index);
+    app.settle(effects)
+}
+
+/// Office answers, and it can say what is similar.
+fn office_with_similar() -> Event {
+    let ping = crate::api::types::Ping { vpaths: vec!["music".into()], discovery: true, ..Default::default() };
+    Event::Connected {
+        server: OFFICE.into(),
+        id: OFFICE.into(),
+        username: None,
+        token: Some("ot".into()),
+        ping: Box::new(ping),
+    }
+}
+
+/// Similar opened while the server was down said so and never asked again,
+/// not when the server was back and the tab was opened anew: the failed look
+/// went on standing for the answer. And asked again on the spot, it would be
+/// asked for after every event, for as long as the server is down.
+#[test]
+fn a_look_that_failed_is_asked_again_when_the_tab_is_opened_again_and_not_before() {
+    let mut app = connected_app();
+    app.replace_queue(vec![track("first"), track("second")]);
+    app.play_index(0);
+    assert_eq!(open_similar(&mut app), ["first"]);
+
+    let lost = look_lost(&app, "first");
+    assert!(looks_asked(&app.apply_event(lost)).is_empty());
+    let shown = app.now_discover.as_ref().unwrap();
+    assert_eq!((shown.pending, shown.failed, shown.note.as_deref()), (false, true, Some(LOOK_LOST)));
+    assert!(app.message.as_ref().is_some_and(|m| m.text == "could not reach server"), "{:?}", app.message);
+    for _ in 0..3 {
+        assert!(looks_asked(&app.apply_event(Event::PlaylistNames { names: None })).is_empty());
+        assert!(looks_asked(&app.handle_action(Action::Down)).is_empty());
+    }
+
+    app.handle_action(Action::SelectNowTab(0));
+    assert_eq!(open_similar(&mut app), ["first"], "opened again");
+    assert!(app.now_discover.as_ref().unwrap().pending);
+    assert!(looks_asked(&app.apply_event(Event::PlaylistNames { names: None })).is_empty(), "once");
+
+    // The server's own "nothing close" is an answer, and is kept.
+    app.apply_event(Event::Discover {
+        tracks: Vec::new(),
+        note: Some("nothing in your library sounds like this".into()),
+        seed: "first".into(),
+        generation: app.session_gen(),
+    });
+    app.handle_action(Action::SelectNowTab(0));
+    assert!(open_similar(&mut app).is_empty(), "it has been answered");
+
+    // Another song is another question, wherever the last one ended.
+    assert_eq!(looks_asked(&app.handle_action(Action::NextTrack)), ["second"]);
+    let lost = look_lost(&app, "second");
+    app.apply_event(lost);
+    assert_eq!(looks_asked(&play_settled(&mut app, 0)), ["first"]);
+}
+
+/// Any ask's failure ended the look too, and so did a 401 to another
+/// server's token: the tab said that the look had not come back, with its
+/// answer on the way.
+#[test]
+fn only_its_own_failure_ends_a_look() {
+    let looking = || {
+        let mut app = connected_app();
+        app.replace_queue(vec![track("first")]);
+        app.play_index(0);
+        assert_eq!(open_similar(&mut app), ["first"]);
+        app
+    };
+    let mut app = looking();
+    for other in [Event::Error("couldn't rename Road: gone".into()), refused_to("another server's"), look_lost(&app, "second")] {
+        app.apply_event(other);
+        assert!(app.now_discover.as_ref().unwrap().pending, "still out");
+    }
+    // One to the session's own, which it was asked with, is its end; and to
+    // the one it was asked with, where the session has a newer one by now.
+    for renewed in [false, true] {
+        let mut app = looking();
+        if renewed {
+            app.session.token = Some("newer".into());
+        }
+        app.apply_event(refused_to("tok"));
+        assert!(app.now_discover.as_ref().unwrap().failed, "renewed: {renewed}");
+    }
+}
+
+/// A server was switched to with Similar open: the last one's neighbours
+/// stayed under the song, and a song the two servers have by one path took
+/// the last one's answer for its own. Neither server is asked about a song
+/// of the other.
+#[test]
+fn similar_songs_belong_to_the_server_they_were_asked_of() {
+    let mut app = connected_app();
+    app.push_queue(track("music/a.mp3"));
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.play_index(0);
+    assert_eq!(open_similar(&mut app), ["music/a.mp3"]);
+    let left = app.session_gen();
+    let answer = |of: &str, generation: u64| Event::Discover {
+        tracks: vec![near(of, 0.9)],
+        note: None,
+        seed: "music/a.mp3".into(),
+        generation,
+    };
+    app.apply_event(answer("music/theirs.mp3", left));
+    assert_eq!(app.now_discover.as_ref().unwrap().tracks.len(), 1);
+
+    app.adopt_server(office_session(), None);
+    assert!(app.now_discover.is_none(), "the last server's songs went with it");
+    let effects = app.apply_event(office_with_similar());
+    assert!(app.playing_elsewhere() && app.on_now_discover());
+    assert!(looks_asked(&effects).is_empty() && app.now_discover.is_none(), "office does not know that song");
+
+    // Its own of the same path it is asked about, and the late answer of the
+    // server left is not taken for its.
+    assert_eq!(looks_asked(&app.handle_action(Action::NextTrack)), ["music/a.mp3"]);
+    app.apply_event(answer("music/theirs.mp3", left));
+    app.apply_event(Event::DiscoverFailed { seed: "music/a.mp3".into(), generation: left, why: "gone".into() });
+    let shown = app.now_discover.as_ref().unwrap();
+    assert!(shown.pending && shown.tracks.is_empty(), "{shown:?}");
+    app.apply_event(answer("music/ours.mp3", app.session_gen()));
+    assert_eq!(app.now_discover.as_ref().unwrap().tracks[0].filepath, "music/ours.mp3");
+}
+
+/// While a server is on its way nothing is asked: where that Connect fails
+/// the question goes to the server left, and its answer stood for the new
+/// one's. Once it is there the open tab asks by itself.
+#[test]
+fn a_look_waits_for_the_server_to_come() {
+    let mut app = connected_app();
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.fullscreen = true;
+    app.now_tab = NowTab::Discover;
+    app.adopt_server(office_session(), None);
+    assert!(looks_asked(&play_settled(&mut app, 0)).is_empty(), "office has not answered");
+    let effects = app.apply_event(office_with_similar());
+    assert_eq!(looks_asked(&effects), ["music/a.mp3"]);
 }
 
 #[test]
@@ -4844,7 +5145,7 @@ fn a_playing_row_from_another_server_asks_that_server_for_its_cover_and_shape() 
     assert!(
         effects.iter().any(|e| matches!(
             e,
-            Effect::Api(ApiCmd::Waveform { filepath, reach: Some(_) }) if filepath == "music/far.mp3"
+            Effect::Api(ApiCmd::Waveform { filepath, reach: Some(_), .. }) if filepath == "music/far.mp3"
         )),
         "and so does the shape: {effects:?}"
     );
@@ -7636,7 +7937,7 @@ fn the_genre_chooser_takes_space_rather_than_pausing_the_music() {
 
     // Space toggles a genre in there rather than pausing the music.
     app.replace_queue(vec![track("a")]);
-    let effects = app.handle_action(Action::PlayPause);
+    let effects = app.handle_action(Action::PickerToggle);
     assert!(effects.is_empty(), "no playback from inside the chooser");
 
     app.handle_action(Action::Cancel);
@@ -7701,13 +8002,13 @@ fn choosing_a_genre_switches_the_filter_on() {
     assert_eq!(picker.all, vec!["Ambient", "Techno"]);
     assert!(!picker.loading);
 
-    app.handle_action(Action::PlayPause); // toggle "Ambient"
+    app.handle_action(Action::PickerToggle); // toggle "Ambient"
     assert_eq!(app.dj.genres, vec!["Ambient"]);
     assert!(app.dj.genre_filter, "switched on for you");
     assert_eq!(app.dj.genre_mode, dj::GenreMode::Whitelist, "in the default mode");
 
     // And toggling it back off leaves nothing selected.
-    app.handle_action(Action::PlayPause);
+    app.handle_action(Action::PickerToggle);
     assert!(app.dj.genres.is_empty());
 
     app.handle_action(Action::Submit);
@@ -7825,17 +8126,14 @@ fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
 fn a_wait_nothing_will_answer_is_given_up_on() {
     // Every "waiting" flag in the player has to be cleared by the error
     // funnel as well as by its own reply, because the reply is exactly what
-    // an error means you will not get. Two of these were missed: the
-    // Auto-DJ sample lost its reset when the panel stopped being a modal
-    // that could be closed, and the full-screen Discover panel never had
-    // one — and neither can be retried while its flag is still up.
+    // an error means you will not get. The Auto-DJ sample's was missed: it
+    // lost its reset when the panel stopped being a modal that could be
+    // closed, and it cannot be retried while its flag is still up. (The
+    // full-screen Discover panel fails under its own name.)
     let mut app = connected_app();
     app.replace_queue(vec![track("first")]);
     app.play_index(0);
-    on_the_now_discover_tab(&mut app);
-    assert!(app.now_discover.as_ref().unwrap().pending);
-
-    // Same view, one tab along — leaving Discover does not answer its wait.
+    app.fullscreen = true;
     while app.now_tab() != NowTab::AutoDj {
         app.handle_action(Action::NowTabNext);
     }
@@ -7846,13 +8144,6 @@ fn a_wait_nothing_will_answer_is_given_up_on() {
     app.apply_event(Event::Error("the server hung up".into()));
 
     assert!(!app.dj_panel.sample_pending, "the sample row is askable again");
-    let shown = app.now_discover.as_ref().unwrap();
-    assert!(!shown.pending, "the panel stops saying it is looking");
-    // And it must not claim the *server* said there was nothing close —
-    // that is an answer, and this is the absence of one.
-    let why = shown.note.as_deref().unwrap_or_default();
-    assert!(!why.contains("nothing close"), "got {why:?}");
-    assert!(why.contains("didn't come back"), "got {why:?}");
 
     // Asking again is the point of clearing it.
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sample).unwrap();
@@ -8978,7 +9269,7 @@ fn the_chooser_remembers_when_asked_and_esc_leaves_the_dj_off() {
 
     app.handle_action(Action::ToggleAutoDj);
     app.handle_action(Action::Down); // Let me choose
-    app.handle_action(Action::PlayPause); // remember this
+    app.handle_action(Action::PickerToggle); // remember this
     app.handle_action(Action::Activate);
     assert_eq!(app.dj.empty_queue, dj::EmptyQueueStart::Pick, "remembered");
     assert_eq!(app.capture, Some(Capture::DjSeed), "the library, under the banner");
@@ -9314,11 +9605,11 @@ fn the_sources_chooser_keeps_one_library_on() {
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sources).unwrap();
     app.handle_action(Action::Activate);
     assert!(app.dj_panel.sources.is_some());
-    let effects = app.handle_action(Action::PlayPause); // Music off
+    let effects = app.handle_action(Action::PickerToggle); // Music off
     assert_eq!(app.dj_sources_off(), vec!["Music"]);
     assert!(matches!(effects.as_slice(), [Effect::SaveDjLibrary { server, .. }] if server == HOST));
     app.handle_action(Action::Down);
-    let effects = app.handle_action(Action::PlayPause); // Audiobooks off too?
+    let effects = app.handle_action(Action::PickerToggle); // Audiobooks off too?
     assert!(effects.is_empty());
     assert_eq!(app.dj_sources_off(), vec!["Music"], "the last source stays on");
     assert!(app.message.as_ref().unwrap().text.contains("At least one source"));
@@ -12294,14 +12585,18 @@ fn a_shape_that_lands_after_the_cache_let_go_of_its_claim_is_still_evictable() {
         app.fetch_waveform(&format!("t{i}.mp3"), &origin);
     }
     for i in 0..ART_CACHE_CAP {
-        app.apply_event(Event::Waveform { filepath: format!("t{i}.mp3"), bars: Some(vec![1]), settled: true });
+        app.apply_event(shape_of(&format!("t{i}.mp3"), Some(vec![1]), true));
     }
     assert_eq!(app.waveforms.len(), ART_CACHE_CAP);
     assert_eq!(app.waveform_order.len(), app.waveforms.len());
 }
 
 /// Pretend `name`'s last failed ask happened `secs` ago.
-fn age_rung(retry: &mut HashMap<String, TunnelRetry>, name: &str, secs: u64) {
+fn age_rung<K, Q>(retry: &mut HashMap<K, TunnelRetry>, name: &Q, secs: u64)
+where
+    K: std::borrow::Borrow<Q> + Eq + std::hash::Hash,
+    Q: Eq + std::hash::Hash + ?Sized,
+{
     retry.get_mut(name).expect("a failure on the ladder").failed_at =
         crate::clock::Instant::now() - std::time::Duration::from_secs(secs);
 }
@@ -12366,7 +12661,7 @@ fn failed_asks_leave_no_names_behind_in_the_eviction_order() {
         assert!(!app.fetch_art_from("aa.jpeg", None, true).is_empty());
         app.apply_event(unanswered("aa.jpeg"));
         assert!(app.fetch_waveform("a.mp3", &origin).is_some());
-        app.apply_event(Event::Waveform { filepath: "a.mp3".into(), bars: None, settled: false });
+        app.apply_event(shape_of("a.mp3", None, false));
     }
     assert!(app.art_order.is_empty() && app.art.is_empty());
     assert!(app.waveform_order.is_empty() && app.waveforms.is_empty());
@@ -12407,12 +12702,12 @@ fn the_next_tracks_shape_whose_ask_failed_is_not_asked_after_every_event() {
     app.replace_queue(vec![track("a"), track("b")]);
     assert!(waveforms_asked(&app.handle_action(Action::PlayPause)).contains(&"b".to_string()));
 
-    let effects = app.apply_event(Event::Waveform { filepath: "b".into(), bars: None, settled: false });
+    let effects = app.apply_event(shape_of("b", None, false));
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
     let effects = app.apply_event(Event::PlaylistNames { names: None });
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
 
-    age_rung(&mut app.waveform_retry, "b", 5);
+    age_rung(&mut app.waveform_retry, &here("b"), 5);
     let effects = app.apply_event(Event::PlaylistNames { names: None });
     assert_eq!(waveforms_asked(&effects), vec!["b".to_string()]);
 }
@@ -12444,12 +12739,12 @@ fn a_long_session_keeps_the_shape_cache_at_its_cap() {
     for n in 0..399 {
         app.play_index(n);
         for filepath in [format!("lib/{n}.mp3"), format!("lib/{}.mp3", n + 1)] {
-            app.apply_event(Event::Waveform { filepath, bars: Some(vec![1]), settled: true });
+            app.apply_event(shape_of(&filepath, Some(vec![1]), true));
         }
     }
     assert!(app.waveforms.len() <= ART_CACHE_CAP, "{}", app.waveforms.len());
     for held in ["lib/398.mp3", "lib/399.mp3"] {
-        assert!(app.waveforms.get(held).is_some_and(|bars| bars.is_some()), "{held}: playing and next stay");
+        assert!(app.waveforms.get(&here(held)).is_some_and(|bars| bars.is_some()), "{held}: playing and next stay");
     }
 }
 

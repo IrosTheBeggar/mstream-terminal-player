@@ -76,6 +76,7 @@ play:
   unplayable_all: "Can't play these tracks — check the files or server."
   skipping_why: "Skipping a track that won’t play — %{what}: %{why}"
   skipping: "Skipping a track that won’t play — %{what}"
+  similar_elsewhere: "this song is from another server"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
@@ -2447,7 +2448,7 @@ gui:
     files: "↑ ↓ move · Enter open/play · h back · a queue · Tab queue · Space play/pause · f filter · q quit"
     rows: "↑ ↓ rows · ← → adjust · Enter toggle · Esc done · 1-8 sections · q quit"
     base: "1-8 sections · Tab queue · Space play/pause · D Auto DJ · G discover · T stats · M admin · q quit"
-    now: "1-5 tabs · ↑ ↓ list · Enter play · Space play/pause · -/+ volume · m actions · 0 library"
+    now: "1-%{n} tabs · ↑ ↓ list · Enter play · Space play/pause · -/+ volume · m actions · 0 library"
     stats_back: "Esc library"
     servers: "↑ ↓ rows · Enter switch · e edit · d default · p pair · x remove · Esc back"
     servers_bundled: "↑ ↓ rows · Enter switch · e edit · d default · p pair · Esc back"

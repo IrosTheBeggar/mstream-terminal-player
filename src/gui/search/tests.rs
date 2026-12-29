@@ -14,6 +14,7 @@ use rust_i18n::t;
 use serde_json::{Value, json};
 
 use super::class_label;
+use crate::api::types::{Genre, GenreList, PlaylistSummary};
 use crate::gui::discover::taste_bar::BarRoom;
 use crate::gui::{
     ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, DJ_NAV, FILES_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV,
@@ -222,7 +223,7 @@ fn doors() -> Vec<Door> {
         ("quick config's Add song".into(), Box::new(arm_seeds)),
         ("Let me choose, from Now Playing".into(), Box::new(|gui| {
             gui.act(Act::Screen(Screen::NowPlaying));
-            gui.act(Act::DjPick);
+            gui.act(Act::DjChoose(1));
             assert_eq!((gui.screen, gui.active), (Screen::Library, FILES_NAV), "the App brought the browser up");
         })),
     ];
@@ -481,11 +482,12 @@ fn the_mp3_tab_lets_every_pick_go_over_every_prompt() {
     }
 }
 
-/// "Let me choose" pressed over a filter being typed puts the App on Files
-/// and leaves the room where it is, its prompt open. What ends that prompt
-/// with the pick empties that room's filter, as Esc in it always does: the
-/// `[X]`, the first Esc, and the MP3 tab as it opens. Files' was emptied in
-/// its stead, and the room stayed narrowed with no prompt to say so.
+/// "Let me choose" pressed over a filter being typed leaves the room where it
+/// is, the App on its pane and its prompt open. What ends that prompt with
+/// the pick empties that room's filter, as Esc in it always does: the `[X]`,
+/// the first Esc, and the MP3 tab as it opens. The App was put on Files, whose
+/// filter was emptied in its stead, and the room stayed narrowed with no
+/// prompt to say so.
 #[test]
 fn a_pick_armed_over_a_rooms_filter_goes_with_that_filter() {
     let _en = in_locale("en");
@@ -507,12 +509,83 @@ fn a_pick_armed_over_a_rooms_filter_goes_with_that_filter() {
             type_text(&mut gui, "au");
             let tab = gui.browse_tab();
             gui.act(Act::DjPick);
-            assert_eq!((gui.active, gui.app.tab, gui.app.filtering), (room, Tab::Files, true), "{what}: the prompt still the room's");
+            assert_eq!((gui.active, gui.app.tab, gui.app.filtering), (room, tab, true), "{what}: the prompt still the room's");
             assert_eq!(gui.app.pane_for(tab).filter, "au", "{what}");
             go(&mut gui);
             assert_eq!(gui.app.pane_for(tab).filter, "", "{what}: its filter is gone with the prompt");
             no_prompt(&gui, &what);
             assert_eq!((gui.screen, gui.active, gui.app.capture.is_some()), (screen, room, stands), "{what}");
+        }
+    }
+}
+
+/// Three rows land in the room that is up, each of its kind, "au" in the name
+/// of the first alone.
+fn three_rows(gui: &mut Gui) {
+    let names = ["Aurora", "Cassini", "Kodama"];
+    if gui.active == FILES_NAV {
+        gui.app.files.set(names.map(|name| Entry::Dir { label: name.into(), path: format!("music/{name}") }).into());
+        return;
+    }
+    let node = gui.app.library_node().clone();
+    let data = match &node {
+        LibraryNode::Artists(_) => LibraryData::Artists(names.map(String::from).into()),
+        LibraryNode::Albums(_) => albums_of(json!(names.map(|name| album_row(name, &["Vela"], None)))),
+        LibraryNode::Genres(_) => {
+            let genres = names.map(|name| Genre { name: name.into(), track_count: None }).into();
+            LibraryData::Genres(GenreList { genres, ..Default::default() })
+        }
+        LibraryNode::Playlists => LibraryData::Playlists(names.map(|name| PlaylistSummary { name: name.into() }).into()),
+        _ => songs_of(json!(names.map(|name| song_row(name, "Vela", None, None)))),
+    };
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::Library { generation, dest: Tab::Library, node, data });
+}
+
+/// Auto DJ's first song is picked in the room that is up: by the empty queue's
+/// button, at the question over the room, or at the question on Admin, with
+/// the room under that tab. A filter kept there is said under the banner as
+/// before, with its count, and Esc lets it go before the pick. The room read
+/// Files' list for both: it said "3 items" and no filter over the one row
+/// left, and the first Esc took the pick and left the filter.
+#[test]
+fn a_filter_kept_in_a_room_is_said_under_the_djs_pick_and_goes_before_it() {
+    let _en = in_locale("en");
+    let ways: [(&str, Step); 3] = [
+        ("the queue's button", |gui| {
+            gui.act(Act::DjPick);
+        }),
+        ("the question over the room", |gui| {
+            gui.act(Act::DjChoose(1));
+        }),
+        ("the question on Admin", |gui| {
+            gui.screen = Screen::Admin;
+            gui.act(Act::DjChoose(1));
+            gui.act(Act::Screen(Screen::Library));
+        }),
+    ];
+    for room in FILTERED {
+        for (way, arm) in ways {
+            let what = format!("{way}, {}", NAV[room].label());
+            let mut gui = stage();
+            gui.act(Act::Nav(room));
+            three_rows(&mut gui);
+            key(&mut gui, KeyCode::Char('f'));
+            type_text(&mut gui, "au");
+            key(&mut gui, KeyCode::Enter);
+            let kept = [row(&mut gui, 0), row(&mut gui, 1)];
+            assert!(kept[0].contains("1 of 3") && kept[1].starts_with("/ au [X]"), "{what}: {kept:?}");
+            arm(&mut gui);
+            assert_eq!([row(&mut gui, 0), row(&mut gui, 1)], kept, "{what}: under the banner");
+            let tab = gui.browse_tab();
+            key(&mut gui, KeyCode::Esc);
+            assert_eq!(
+                (gui.app.pane_for(tab).filter.as_str(), gui.app.capture),
+                ("", Some(Capture::DjSeed)),
+                "{what}: the filter first"
+            );
+            key(&mut gui, KeyCode::Esc);
+            assert_eq!((gui.active, gui.app.capture), (room, None), "{what}: then the pick");
         }
     }
 }

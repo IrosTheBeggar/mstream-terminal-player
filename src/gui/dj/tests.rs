@@ -883,6 +883,31 @@ fn the_toggle_on_an_empty_queue_asks_under_the_rows_own_name() {
     assert!(draw(&mut gui).join("\n").contains("Pick the opening song"));
 }
 
+/// Choose, at the question asked on Now Playing, puts Files up for the pick,
+/// its cursor stowed: neither Enter nor `a` acts on a row before a key has lit
+/// it, and Esc ends the pick with Files still up. Now Playing stayed up with
+/// the App gone from it, so Enter started the song Files' cursor was last on,
+/// out of sight, and `a` queued it.
+#[test]
+fn choose_on_now_playing_puts_files_up_for_the_pick() {
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.files.set(vec![Entry::Track { label: "Kodama".into(), track: Box::new(track("a.mp3")) }]);
+    gui.act(Act::Screen(Screen::NowPlaying));
+    for code in [KeyCode::Char('A'), KeyCode::Down, KeyCode::Enter] {
+        key(&mut gui, code);
+    }
+    let up = |gui: &Gui| (gui.screen, gui.active, gui.app.capture);
+    let picking = (Screen::Library, FILES_NAV, Some(Capture::DjSeed));
+    assert_eq!(up(&gui), picking, "Files, with the pick armed");
+    for code in [KeyCode::Enter, KeyCode::Char('a')] {
+        key(&mut gui, code);
+        assert_eq!((up(&gui), gui.app.queue.items.len()), (picking, 0), "{code:?}: no row is lit");
+    }
+    key(&mut gui, KeyCode::Esc);
+    assert_eq!(up(&gui), (Screen::Library, FILES_NAV, None), "Esc ends the pick, and Files stays");
+}
+
 #[test]
 fn recently_played_joins_the_question_and_a_song_of_it_opens_the_session() {
     let _en = english();

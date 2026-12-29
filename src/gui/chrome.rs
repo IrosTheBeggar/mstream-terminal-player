@@ -49,7 +49,7 @@
 //! (`dj::recent_slot`). Each keeps its cells draw's duties and registers
 //! nothing, and the chrome marks it. While a window of the layer stands it
 //! holds the whole grid less what the cells stacked over its slot (the
-//! quit's gate's buttons), as a popup holds it: the strip, the popups and
+//! quit's gate's box), as a popup holds it: the strip, the popups and
 //! the frame claim nothing and light nothing under it, and the page hears
 //! none of the pointer. Its presses are its own by the point each came down
 //! on, as the frame's are, a press off a window closing it and one on its
@@ -244,7 +244,7 @@ pub(super) struct Live {
     pub middle: Vec<Rect>,
     /// While the modal layer egui draws stands (the track sheet and its
     /// layers, Recently played), the grid less what the cells stacked over
-    /// its slot (the quit's gate's buttons). Nothing else of the chrome's
+    /// its slot (the quit's gate's box). Nothing else of the chrome's
     /// is live then: the strip, the popups and the frame lie under it.
     pub layer: Vec<Rect>,
 }

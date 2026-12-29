@@ -16,7 +16,7 @@ use ratatui::widgets::{
 
 use crate::api::types::fmt_duration;
 
-use super::app::{App, DjRow, NowTab, Repeat};
+use super::app::{App, DjRow, LOOK_LOST, NowTab, Repeat};
 use crate::api::types::TrackMetadata;
 
 /// The glyphs the drawing code varies, resolved once. Process-wide rather
@@ -159,7 +159,9 @@ pub(crate) struct NowRegions {
 /// view alone.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct NowExtras {
-    /// Rows kept free under the cover for the caller's controls.
+    /// Rows kept free under the cover for the caller's controls: its buttons
+    /// and the row of air over them. While any are kept, the card gives way
+    /// for the buttons ([`now_column`]); with none it stands whole.
     pub reserve: u16,
     /// Draw the cover as the mosaic even where pixels could go: an overlay
     /// stood over it last frame, and a picture's cells are skipped by the
@@ -207,6 +209,71 @@ const WAVE_HALF_ROWS: u16 = 1;
 /// [`Glyphs::mirrored`].
 fn wave_half_rows() -> u16 {
     if glyphs().mirrored { WAVE_HALF_ROWS } else { 0 }
+}
+
+/// The rows of the buttons a caller lays under the cover: the bar's frames.
+pub(crate) const NOW_BUTTON_ROWS: u16 = 3;
+
+/// The rows of the card that always stand: its first blank one, the title
+/// and the artist.
+const CARD_HEAD_ROWS: u16 = 3;
+
+/// Which rows of the card stand in a column with buttons at its foot. The
+/// rows between them, from the top: air, title, artist, air, the facts, air,
+/// the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NowColumn {
+    /// The blank row under the artist.
+    artist_air: bool,
+    /// How many facts stand, from the first.
+    facts: u16,
+    /// The blank row over the state.
+    state_air: bool,
+    /// The state's own row: playing, paused, starting.
+    state: bool,
+}
+
+impl NowColumn {
+    /// The card with everything it has to say.
+    fn whole(facts: u16) -> Self {
+        NowColumn { artist_air: true, facts, state_air: true, state: true }
+    }
+
+    /// The rows it takes, short of the blank one under it.
+    fn rows(self) -> u16 {
+        CARD_HEAD_ROWS
+            + u16::from(self.artist_air)
+            + self.facts
+            + u16::from(self.state_air)
+            + u16::from(self.state)
+    }
+}
+
+/// What the card shows in a column of `height` rows with buttons under it.
+///
+/// The buttons always stand. What they lack is taken from the card in the
+/// order it is missed least: the air under the artist, the air over the
+/// state, the state, then the facts from the last one up. The state goes
+/// only while the play button says as much; `state_says` is that it says
+/// more (starting, no audio device), and then its row stays.
+/// `cover_keeps` is how many rows the cover holds against all of that, the
+/// row of air under it not counted: none today, so the cover has only what
+/// a whole card leaves.
+fn now_column(height: u16, facts: u16, state_says: bool, cover_keeps: u16) -> NowColumn {
+    let cover = if cover_keeps > 0 { cover_keeps + 1 } else { 0 };
+    let room = height.saturating_sub(1 + cover + NOW_BUTTON_ROWS);
+    let mut column = NowColumn::whole(facts);
+    if column.rows() > room {
+        column.artist_air = false;
+    }
+    if column.rows() > room {
+        column.state_air = false;
+    }
+    if column.rows() > room && !state_says {
+        column.state = false;
+    }
+    column.facts = facts.saturating_sub(column.rows().saturating_sub(room));
+    column
 }
 
 pub(crate) fn now_regions(area: Rect) -> NowRegions {
@@ -306,7 +373,8 @@ pub(crate) fn render_now_view(
         .padding(Padding::horizontal(1));
     let facts_inner = divider.inner(facts_area);
     frame.render_widget(divider, facts_area);
-    let card = now_playing_card(app, facts_inner.width as usize);
+    let height = (extras.reserve > 0).then_some(facts_inner.height);
+    let card = now_playing_card(app, facts_inner.width as usize, height);
     // The card takes the rows it filled and the cover gets what is left
     // under it, one blank row apart — pinned under the facts it belongs
     // to rather than floating in the column's leftover space — short of
@@ -565,11 +633,22 @@ fn render_now_discover(frame: &mut Frame, area: Rect, app: &mut App) {
         head,
     );
 
+    if app.now_playing.is_some() && app.playing_elsewhere() {
+        return render_now_placeholder(frame, rest, "", &t!("play.similar_elsewhere"));
+    }
+    let looking = || format!("{} looking…", spinner_frame());
     let Some(shown) = app.now_discover.as_ref() else {
-        return render_now_placeholder(frame, rest, "", "nothing playing to compare against");
+        // Something plays, and nothing is asked: the server is on its way,
+        // or it did not come.
+        let why = match app.now_playing {
+            None => "nothing playing to compare against".to_string(),
+            Some(_) if app.connected || app.connecting => looking(),
+            Some(_) => LOOK_LOST.to_string(),
+        };
+        return render_now_placeholder(frame, rest, "", &why);
     };
     if shown.pending {
-        return render_now_placeholder(frame, rest, "", &format!("{} looking…", spinner_frame()));
+        return render_now_placeholder(frame, rest, "", &looking());
     }
     if shown.tracks.is_empty() {
         // The server's own words when it has them — an unanalysed track and
@@ -783,7 +862,10 @@ fn audio_shape(meta: &TrackMetadata) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("   "))
 }
 
-fn now_playing_card(app: &App, width: usize) -> Vec<Line<'static>> {
+/// The facts column's lines. `height` is the whole column's where buttons
+/// stand at its foot, and the card gives them their room ([`now_column`]);
+/// with `None` it has all it can say.
+fn now_playing_card(app: &App, width: usize, height: Option<u16>) -> Vec<Line<'static>> {
     let Some(track) = &app.now_playing else {
         return vec![
             Line::raw(""),
@@ -812,6 +894,7 @@ fn now_playing_card(app: &App, width: usize) -> Vec<Line<'static>> {
         )),
         Line::raw(""),
     ];
+    let head = lines.len();
 
     let faint = Style::new().fg(dim());
     let value_width = width.saturating_sub(8);
@@ -871,7 +954,21 @@ fn now_playing_card(app: &App, width: usize) -> Vec<Line<'static>> {
         fact_row(&mut lines, "Size", plain(crate::api::types::fmt_bytes(size)));
     }
 
-    lines.push(Line::raw(""));
+    let facts = (lines.len() - head) as u16;
+    let state_says = !app.audio_available || app.is_starting();
+    let column = height.map_or(NowColumn::whole(facts), |height| {
+        now_column(height, facts, state_says, 0)
+    });
+    lines.truncate(head + usize::from(column.facts));
+    if !column.artist_air {
+        lines.remove(head - 1);
+    }
+    if column.state_air {
+        lines.push(Line::raw(""));
+    }
+    if !column.state {
+        return lines;
+    }
     if !app.audio_available {
         lines.push(Line::from(Span::styled(
             "audio device unavailable",
@@ -1086,9 +1183,7 @@ fn waveform_top_line(app: &App, width: usize) -> Line<'static> {
 /// and every one of them draws the plain bar instead. It is a decoration on
 /// a control that works without it.
 fn playing_waveform(app: &App, columns: usize) -> Option<Vec<u8>> {
-    let filepath = &app.now_playing.as_ref()?.filepath;
-    let bars = app.waveforms.get(filepath)?.as_ref()?;
-    Some(resample_bars(bars, columns))
+    Some(resample_bars(app.playing_shape()?, columns))
 }
 
 /// The scrubber: the shape, the playhead, the hover marker and the time.
@@ -1781,8 +1876,47 @@ mod tests {
         }
     }
 
+    /// The order in which the card gives way to the buttons at the column's
+    /// foot, at every height down to the last where they fit: air first,
+    /// then the state unless it says what the play button cannot, then facts
+    /// from the bottom, and never a row more than the buttons lack. The card
+    /// used to take its rows first and the buttons what was left, so they
+    /// went from the ninth fact on in the smallest window with key hints on.
+    #[test]
+    fn the_card_gives_its_air_and_then_its_last_facts_to_the_buttons() {
+        for height in 8..=60 {
+            for facts in 0..=11 {
+                for says in [false, true] {
+                    let column = now_column(height, facts, says, 0);
+                    let at = format!("{height} rows, {facts} facts, says {says}: {column:?}");
+                    let used = column.rows() + 1 + NOW_BUTTON_ROWS;
+                    assert!(used <= height, "the buttons stand: {at}");
+                    if column != NowColumn::whole(facts) {
+                        assert_eq!(used, height, "and take only what they lack: {at}");
+                        assert!(!column.artist_air, "the artist's air goes first: {at}");
+                    }
+                    if !column.state {
+                        assert!(!column.state_air && !says, "the state after its air: {at}");
+                    }
+                    if column.facts < facts {
+                        assert!(!column.state_air && column.state == says, "facts last: {at}");
+                    }
+                }
+            }
+        }
+        // The windows there are, a song with all eleven facts: 100×30 with
+        // the key hints off and on, 100×24 the same, and under a banner.
+        let stand = |says, keeps| {
+            [25, 24, 19, 18, 17].map(|height| now_column(height, 11, says, keeps).facts)
+        };
+        assert_eq!(stand(false, 0), [11, 11, 11, 11, 10]);
+        assert_eq!(stand(true, 0), [11, 11, 11, 10, 9]);
+        // Six rows held for the cover come off the same card.
+        assert_eq!(stand(false, 6), [11, 10, 5, 4, 3]);
+    }
+
     fn card_text(app: &App) -> String {
-        now_playing_card(app, 60)
+        now_playing_card(app, 60, None)
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
             .collect::<Vec<_>>()
@@ -1840,6 +1974,24 @@ mod tests {
         assert_eq!(app.now_tab(), NowTab::Queue, "→ is not navigation any more");
         app.handle_action(Action::NowLeft);
         assert_eq!(app.now_tab(), NowTab::Queue);
+    }
+
+    /// A song of another server is not asked about, and the Similar tab says
+    /// so in the user's language. It said the song had nothing to be compared
+    /// with, or showed what the browsed server has under the same path.
+    #[test]
+    fn the_similar_tab_says_that_the_song_is_another_servers() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut app = connected_app();
+        app.replace_queue(vec![tagged_track()]);
+        app.play_index(0);
+        app.fullscreen = true;
+        app.now_tab = NowTab::Discover;
+        let words = "this song is from another server";
+        assert!(!draw(&mut app).contains(words), "its own is looked for");
+        app.queue.items[0].origin.server = "http://office:3000".into();
+        let text = draw(&mut app);
+        assert!(text.contains(words), "{text}");
     }
 
     #[test]
@@ -2099,7 +2251,7 @@ mod tests {
 
         // A shape that starts silent and ends loud.
         let bars: Vec<u8> = (0..800).map(|i| (i / 4) as u8).collect();
-        app.waveforms.insert("lib/a.mp3".into(), Some(bars));
+        app.waveforms.insert(app.playing_song().unwrap(), Some(bars));
         let line = progress_line(&app, 40, None, false);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.ends_with("0:30 / 1:00"), "the time is untouched: {text}");
@@ -2123,7 +2275,7 @@ mod tests {
 
         // A track the server has no shape for keeps the plain bar rather
         // than drawing nothing.
-        app.waveforms.insert("lib/a.mp3".into(), None);
+        app.waveforms.insert(app.playing_song().unwrap(), None);
         let none: String =
             progress_line(&app, 40, None, false).spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(none.contains('█') && none.contains('░'), "{none}");
@@ -2141,7 +2293,7 @@ mod tests {
         app.now_playing = Some(Track { filepath: "lib/a.mp3".into(), metadata: Default::default() });
         // Quiet at one end, loud at the other.
         let bars: Vec<u8> = (0..800).map(|i| (i / 4) as u8).collect();
-        app.waveforms.insert("lib/a.mp3".into(), Some(bars));
+        app.waveforms.insert(app.playing_song().unwrap(), Some(bars));
 
         // Whether there is a mirror at all is the font's call, so this
         // asserts whichever answer is in force on the machine running it —
@@ -2189,7 +2341,7 @@ mod tests {
 
         // With no shape to draw there is no half to draw it in — and the
         // scrubber falls back to the flat bar it always was.
-        app.waveforms.insert("lib/a.mp3".into(), None);
+        app.waveforms.insert(app.playing_song().unwrap(), None);
         assert!(waveform_top_line(&app, 40).spans.is_empty());
         let plain: String = progress_line(&app, 40, None, true)
             .spans
@@ -2252,7 +2404,7 @@ mod tests {
         app.status.position = 0.0;
         app.status.duration = 60.0;
         app.now_playing = Some(Track { filepath: "lib/a.mp3".into(), metadata: Default::default() });
-        app.waveforms.insert("lib/a.mp3".into(), Some(vec![255; 800]));
+        app.waveforms.insert(app.playing_song().unwrap(), Some(vec![255; 800]));
 
         let text: String =
             progress_line(&app, 40, Some(3), false).spans.iter().map(|s| s.content.as_ref()).collect();

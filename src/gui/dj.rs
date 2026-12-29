@@ -1171,9 +1171,8 @@ fn draw_chooser(frame: &mut Frame, gui: &mut Gui, area: Rect) {
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
-/// The DJ's keys: its layers outrank everything, the top one first; Esc
-/// leaves the opening-song road; then the room's own. `None` when none of
-/// them is up.
+/// The DJ's keys: its layers outrank everything, the top one first; then
+/// the room's own. `None` when none of them is up.
 pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     if gui.app.dj_chooser.is_some() {
         chooser_key(gui, key);
@@ -1215,16 +1214,12 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         }
         return Some(false);
     }
-    // Not on the MP3 Player tab, whose Esc is the page's (mp3-player-screen
-    // contract, clause 12); entering the tab lets the pick go anyway.
-    if gui.app.capture == Some(Capture::DjSeed)
-        && key.code == KeyCode::Esc
-        && gui.screen != Screen::Device
-    {
-        gui.cancel();
-        return Some(false);
-    }
     if !in_room(gui) {
+        return None;
+    }
+    // Under an armed pick Esc is the shell's, which lets the pick go: a row
+    // the hand rests on keeps none (sonic-path clause 12).
+    if key.code == KeyCode::Esc && gui.app.capture.is_some() {
         return None;
     }
     room_key(gui, key)
@@ -1397,6 +1392,9 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             let choice = if row == 0 { EmptyQueueStart::Random } else { EmptyQueueStart::Pick };
             let effects = gui.app.answer_dj_start(choice, remember);
             gui.pend(effects);
+            // Choose puts the App on the browser: asked on Now Playing, the
+            // screen follows it there, as after every action handed on.
+            gui.sync_screen();
             gui.save_soon();
         }
         Act::DjRemember => {
@@ -1516,10 +1514,12 @@ pub(crate) fn tips(gui: &Gui) -> Option<String> {
     if gui.dj.first.is_some() || gui.dj.recent.is_some() {
         return Some(t!("gui.tips.dj_list").to_string());
     }
-    match gui.app.capture {
-        Some(Capture::DjSeed) => return Some(t!("gui.tips.dj_pick").to_string()),
-        Some(Capture::Seeds(_)) => return Some(t!("gui.tips.dj_seed_pick").to_string()),
-        _ => {}
+    // The DJ's picks', where Enter answers them. Under a window of another's
+    // the line is that window's.
+    if gui.screen == Screen::Library
+        && let Some(pick @ (Capture::DjSeed | Capture::Seeds(_))) = gui.app.capture
+    {
+        return (!gui.window_here()).then(|| super::pick_keys(pick).into_owned());
     }
     if !in_room(gui) {
         return None;

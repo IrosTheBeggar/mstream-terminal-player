@@ -3497,6 +3497,8 @@ fn list_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     }
     let held = list.held.unwrap_or(0).min(len.saturating_sub(1));
     match key.code {
+        // An armed pick's first, by the shell (sonic-path clause 12).
+        KeyCode::Esc if gui.app.capture.is_some() => return None,
         KeyCode::Esc => {
             list.view.stow();
             return Some(false);
@@ -5124,6 +5126,26 @@ pub(crate) mod tests {
         assert!(rows[19].ends_with_at(64, "╭─────────────────╮") && rows[22].ends_with_at(64, "╰─────────────────╯"), "{}", rows.join("\n"));
         key(&mut gui, KeyCode::Esc);
         assert!(!modal_open(&gui) && in_room(&gui));
+    }
+
+    /// Under an armed pick the link's field has Esc first, being typed in, and
+    /// a row merely held has none: the pick goes from over it, and it stays.
+    #[test]
+    fn a_pick_goes_after_the_links_field_and_before_a_held_row() {
+        use crate::tui::app::Capture;
+        let _en = english();
+        let mut gui = canvas(after_jobs(), Some(canvas_songs()));
+        draw(&mut gui);
+        gui.app.capture = Some(Capture::DjSeed);
+        assert_eq!(gui.ytdl.draft.keys, Keys::Link);
+        key(&mut gui, KeyCode::Esc);
+        assert_eq!((gui.ytdl.draft.keys, gui.app.capture), (Keys::None, Some(Capture::DjSeed)), "the field's");
+        key(&mut gui, KeyCode::Down);
+        assert!(gui.ytdl.list.view.held);
+        key(&mut gui, KeyCode::Esc);
+        assert_eq!((gui.ytdl.list.view.held, gui.app.capture), (true, None), "the pick's");
+        key(&mut gui, KeyCode::Esc);
+        assert!(!gui.ytdl.list.view.held && in_room(&gui), "and then the list's");
     }
 
     /// The list's keys, the form's free: ↓ shows the cursor, then walks it

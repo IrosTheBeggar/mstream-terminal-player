@@ -1384,7 +1384,10 @@ comes from the cache, or a download, beside them.
     gold gate: "Stop syncing Car music and quit?", with *◂ Keep syncing*
     first and the primary, and *Stop and quit*. On the yes the GUI waits
     for the next save, at most about 30 s, the busy line counting, then
-    quits. The window's close button, Cmd-Q and the app menu's Quit don't
+    quits. In a window it closes at once, and what is said below of its
+    close button holds. However it quits, the queue and the place in the
+    song are saved first, as at any other quit (multi-server.md clause
+    39). The window's close button, Cmd-Q and the app menu's Quit don't
     ask: the window closes at once, and the player's teardown stops the
     sync at its next save and waits for it, the same 30 s at most, saying
     so on stderr. Ctrl+C in a terminal stops at the next save without
@@ -1393,7 +1396,13 @@ comes from the cache, or a download, beside them.
     or a power cut is recovered at the next run (the card contract's crash
     table). While the gate is up it holds every key but Ctrl+C, every
     paste and the mouse wheel: nothing under it moves, an Auto DJ sheet or
-    the header's server list among them.
+    the header's server list among them. Its box takes the presses on it:
+    one on its words does nothing, and nothing behind it answers there
+    *(2026-12-22)*. Beside the box a left press still works the top strip,
+    the transport bar, the Library, Now Playing and Admin's hallway
+    (library-shell.md, open question 5). The pages of Stats, Admin's rooms
+    and this tab hear none of it (clause 68), and a right press does
+    nothing.
     - **While a firmware write runs, the write's rule wins** (clauses
       9–11): `q` does nothing; Ctrl+C, the close button and Cmd-Q quit at
       once with no gate and no wait, leaving the board as clause 10 says;
@@ -3642,7 +3651,8 @@ setting no locale, prints in English.
   tooltip; under the open menu its items neither light nor ripen a
   tooltip, and a press there is the menu's catcher's, which shows the
   hand, as the cells' catcher does; under a layer that leaves row 0
-  uncovered, and under the quit's gate, which registers no guard, it
+  uncovered, and under the quit's gate, which registers no guard
+  *(2026-12-22: none but its own box's, which row 0 is never under)*, it
   still takes presses and shows the hand, as the cells let a tab's, the
   Visualizer's and [+]'s clicks through the gate (the bar's part is
   transport-bar.md's open question 14); and whether the
@@ -3692,3 +3702,18 @@ setting no locale, prints in English.
   no serial in the same reader, or the same one put back: it stays
   "reading" until it is taken out, an older fault with a change of its own
   to come.
+- **2026-12-22 — The gate's yes in a window saves the queue (clause 57).**
+  In the desktop window *Stop and quit* and `y` closed the window without
+  writing the queue, which every other quit does. A song added in the last
+  second before, or one taken away or moved, was as before at the next
+  start, and the place in the song could be ten seconds old. The queue is
+  written as the window closes. In a terminal it always was.
+- **2026-12-22 — The gate's box takes its own presses (clause 57).** Only
+  its two buttons answered: a press on the question, on the air round it or
+  a cell beside a button worked what lay behind it, in both faces. It
+  played a song of the queue, opened a folder, or closed the sheet the gate
+  stood over. The box is its own now. In the window nothing behind it
+  lights either; in a terminal a row that runs on past the box still lights
+  at its end while the pointer is on the box in its line. Whether the gate
+  holds the whole window, as a dialog does, is still the owner's to say
+  (library-shell.md, open question 5).

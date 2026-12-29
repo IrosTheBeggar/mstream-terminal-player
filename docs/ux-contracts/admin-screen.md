@@ -136,10 +136,15 @@ not.
     wants them, and `L` unless the room has a modal or a text field open
     — then every key is the room's, whichever of the three had the focus
     (clause 12). The host never takes a digit, `q`, Esc, `M`, `T`, `V` or
-    `D` from a focused room: they are the room's flags, tabs and verbs.
+    `D` from a focused room: they are the room's flags, tabs and verbs. But
+    for an armed pick's Esc (clause 14).
 14. **Esc at a room's base, or `q`, moves the focus to the hallway** and
     closes nothing, with the hallway's cursor on the room's row. `q` in
     the hallway quits the player, as on every GUI screen.
+    With a pick armed Esc lets the pick go first, home to the room that
+    asked, from the room, the hallway or the log, whichever has the focus;
+    a room that holds every key keeps it (clause 12) *(2026-12-22;
+    sonic-path clause 12)*.
 15. **The hallway's keys**: `↑` `↓` move the cursor; Enter or `→` opens the
     row and gives it the focus (the room, or the log for the Log row);
     Esc or `M` go to the Library, `T` to Stats, `0` to Now Playing, `V` to
@@ -307,7 +312,10 @@ not.
     the log, its keys (`y` copy and `d` download among them). Every line
     of the tab's own fits 99 cells in every locale. A focused room's own
     hint is the room's, written for the hub's full width, and may not: the
-    tail goes first, then the window's edge cuts the hint.
+    tail goes first, then the window's edge cuts the hint. With a pick
+    armed the part that names Esc says, where it stands, what Esc does to
+    the pick, or goes where the line would not fit; the line of a room that
+    holds every key is as it was *(2026-12-22)*.
 
 ### The window
 
@@ -993,3 +1001,10 @@ from every locale. The rooms' own strings (`admin.*`, `usr.*`, `bak.*`,
   cells are dimmed for the room's scrim only while no GUI modal dims
   the window now, so one scrim lies over them, as over the rest. The
   cells' Admin, with no egui room, dims none of them, as before.
+- **2026-12-22 — A pick armed over the tab (clauses 14 and 27).** Its
+  banner says that Esc cancels, and Esc handed the keys to the hallway or
+  went back to the Library, the pick still armed; the DJ's first song went
+  from under a room's open dialog. The footer named the pick's keys in
+  place of the tab's, "Enter picks" among them, where Enter opens a row.
+  Esc is the pick's now, after a room's dialog or text field, and the
+  footer is the tab's own with its part on Esc told as it is.

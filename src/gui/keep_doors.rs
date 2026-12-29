@@ -2891,7 +2891,7 @@ pub(crate) mod tests {
             }),
             ("Now Playing", |gui| {
                 gui.act(Act::Screen(Screen::NowPlaying));
-                gui.act(Act::DjPick);
+                gui.act(Act::DjChoose(1));
             }),
         ];
         for (what, by) in doors {

@@ -76,6 +76,7 @@ play:
   unplayable_all: "No se pueden reproducir estas pistas — revisa los archivos o el servidor."
   skipping_why: "Saltando una pista que no se reproduce — %{what}: %{why}"
   skipping: "Saltando una pista que no se reproduce — %{what}"
+  similar_elsewhere: "esta pista es de otro servidor"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
@@ -2447,7 +2448,7 @@ gui:
     files: "↑ ↓ mover · Enter abrir · h atrás · a encolar · Tab cola · Espacio pausa · f filtrar · q salir"
     rows: "↑ ↓ filas · ← → ajustar · Enter alternar · Esc listo · 1-8 secciones · q salir"
     base: "1-8 secciones · Tab cola · Space pausa · D Auto DJ · G descubrir · T estad. · M admin · q salir"
-    now: "1-5 pestañas · ↑ ↓ lista · Enter reproducir · Espacio pausa · -/+ vol · m acciones · 0 biblioteca"
+    now: "1-%{n} pestañas · ↑ ↓ lista · Enter reproducir · Espacio pausa · -/+ vol · m acciones · 0 biblioteca"
     stats_back: "Esc biblioteca"
     servers: "↑ ↓ filas · Enter cambiar · e editar · d predeterminado · p emparejar · x quitar · Esc volver"
     servers_bundled: "↑ ↓ filas · Enter cambiar · e editar · d predeterminado · p emparejar · Esc volver"

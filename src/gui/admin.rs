@@ -2392,6 +2392,36 @@ mod tests {
         assert!(!full(&gui), "behind the Library");
     }
 
+    /// A room's dialog and its text field take Esc before an armed pick,
+    /// whichever of the three has the focus, and the next Esc is the pick's.
+    /// A room at rest does not: the pick goes from under it, where Esc
+    /// handed the keys to the hallway and left the pick armed. The DJ's
+    /// first song used to go from under the dialog, which stayed up.
+    #[test]
+    fn a_rooms_dialog_and_field_take_esc_before_a_pick() {
+        use crate::tui::app::{Capture, SeedList, SonicSide};
+        let _en = english();
+        for pick in [Capture::Sonic(SonicSide::Start), Capture::TasteSeed, Capture::Seeds(SeedList::LessLike), Capture::DjSeed] {
+            for (what, modal, claim) in [("a dialog", true, Claim::Open), ("a field", false, Claim::All)] {
+                let probe = Probe::default();
+                let mut gui = hosting(&probe);
+                gui.app.capture = Some(pick);
+                gui.admin.focus = Focus::Room;
+                probe.0.borrow_mut().modal = modal;
+                probe.0.borrow_mut().claim = claim;
+                press(&mut gui, KeyCode::Esc);
+                assert_eq!(probe.0.borrow().keys, [KeyCode::Esc], "{what}: Esc is the room's");
+                assert_eq!((gui.app.capture, gui.screen), (Some(pick), Screen::Admin), "{what}: the pick stands");
+                probe.0.borrow_mut().modal = false;
+                probe.0.borrow_mut().claim = Claim::Open;
+                gui.admin.focus = Focus::Room;
+                press(&mut gui, KeyCode::Esc);
+                assert_eq!(probe.0.borrow().keys.len(), 1, "{what} gone: the room hears no second one");
+                assert_eq!(gui.app.capture, None, "{what} gone: Esc is the pick's");
+            }
+        }
+    }
+
     #[test]
     fn the_spill_guard_blanks_a_form_taller_than_the_room() {
         let _en = english();

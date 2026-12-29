@@ -76,6 +76,7 @@ play:
   unplayable_all: "Impossibile riprodurre queste tracce — controlla i file o il server."
   skipping_why: "Salto una traccia che non si riproduce — %{what}: %{why}"
   skipping: "Salto una traccia che non si riproduce — %{what}"
+  similar_elsewhere: "questa traccia è di un altro server"
 
 # The shared App's connection notes (both shells show them; multi-server contract, Wording).
 # Those the servers room says too are its gui.srv keys. `connected_*` is a plural family.
@@ -2447,7 +2448,7 @@ gui:
     files: "↑ ↓ muovi · Enter apri · h indietro · a in coda · Tab coda · Spazio pausa · f filtra · q esci"
     rows: "↑ ↓ righe · ← → regola · Enter attiva · Esc fine · 1-8 sezioni · q esci"
     base: "1-8 sezioni · Tab coda · Space pausa · D Auto DJ · G scopri · T statistiche · M admin · q esci"
-    now: "1-5 schede · ↑ ↓ elenco · Invio riproduci · Spazio pausa · -/+ volume · m azioni · 0 libreria"
+    now: "1-%{n} schede · ↑ ↓ elenco · Invio riproduci · Spazio pausa · -/+ volume · m azioni · 0 libreria"
     stats_back: "Esc libreria"
     servers: "↑ ↓ righe · Enter cambia · e modifica · d predefinito · p associa · x rimuovi · Esc indietro"
     servers_bundled: "↑ ↓ righe · Enter cambia · e modifica · d predefinito · p associa · Esc indietro"
