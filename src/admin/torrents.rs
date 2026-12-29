@@ -2163,9 +2163,10 @@ mod tests {
         assert_eq!(status_word("verifying"), "verifying");
         assert_eq!(status_word("weird"), "unknown");
         assert_eq!(common_prefix(&["boc.torrent".into(), "bob.torrent".into()]), "bo");
-        assert_eq!(probed_secs(&serde_json::json!((unix_now() - 90) * 1000), unix_now()), Some(90));
-        assert_eq!(probed_secs(&serde_json::json!(unix_now() - 3 * 86_400), unix_now()), Some(3 * 86_400));
-        assert_eq!(probed_secs(&serde_json::json!(null), unix_now()), None);
+        let now = unix_now();
+        assert_eq!(probed_secs(&serde_json::json!((now - 90) * 1000), now), Some(90));
+        assert_eq!(probed_secs(&serde_json::json!(now - 3 * 86_400), now), Some(3 * 86_400));
+        assert_eq!(probed_secs(&serde_json::json!(null), now), None);
         assert_eq!(ago_words("probed", 30), "probed just now");
         assert_eq!(ago_words("probed", 180), "probed 3m ago");
         assert_eq!(ago_words("added", 2 * 86_400), "2d ago");
