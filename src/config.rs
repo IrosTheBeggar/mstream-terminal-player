@@ -675,15 +675,29 @@ pub fn renamed_identity(identity: &str, old: &str, new: &str) -> Option<String> 
     same_server(parent, old).then(|| peer_identity(new, id))
 }
 
+/// [`renamed_identity`] for what names its server the way a queued row does:
+/// the server, or a peer's parent and the peer's number there.
+pub fn renamed_row(server: &str, peer: Option<i64>, old: &str, new: &str) -> Option<(String, Option<i64>)> {
+    let Some(id) = peer else {
+        return renamed_identity(server, old, new).map(|server| (server, None));
+    };
+    let renamed = renamed_identity(&peer_identity(server, id), old, new)?;
+    let (id, parent) = peer_identity_parts(&renamed)?;
+    Some((parent.to_string(), Some(id)))
+}
+
 /// The saved server `old` was re-addressed as `new` — its entry already
 /// carries the new spelling — and what named it follows (contract clause
 /// 1): the default, the peers reached through it (their parent link and
 /// the identity minted from it), Auto DJ's server. Both of the servers
 /// room's edit paths call this; without it the peers said they had no
-/// parent at the next switch.
+/// parent at the next switch. So does the parent's list, for a peer that
+/// comes back under another number (clause 22).
 pub fn follow_rename(config: &mut Config, old: &str, new: &str) {
-    if config.default_server.as_deref().is_some_and(|d| same_server(d, old)) {
-        config.default_server = Some(new.to_string());
+    if let Some(server) = config.default_server.as_mut()
+        && let Some(renamed) = renamed_identity(server, old, new)
+    {
+        *server = renamed;
     }
     for entry in config.servers.iter_mut() {
         if let Some(peer) = entry.peer.as_mut()
@@ -706,8 +720,8 @@ pub fn follow_rename(config: &mut Config, old: &str, new: &str) {
     // Auto DJ's seed rows (auto-dj clause 66): a peer's row names its parent.
     let dj = &mut config.player.dj;
     for row in dj.more_like_pins.iter_mut().chain(dj.less_like_pins.iter_mut()) {
-        if let Some(renamed) = renamed_identity(&row.server, old, new) {
-            row.server = renamed;
+        if let Some((server, peer)) = renamed_row(&row.server, row.peer, old, new) {
+            (row.server, row.peer) = (server, peer);
         }
     }
 }
@@ -753,12 +767,14 @@ pub fn grouped_order(servers: &[ServerEntry]) -> Vec<usize> {
 
 /// Fold a parent's peer list into the config (contract clauses 20–23):
 /// a listed peer is matched by id, then by name — the admin removing and
-/// re-adding a peer hands out a fresh id, and the old record's queued
-/// tracks must keep resolving — else appended; a rename updates the
-/// label only; a peer no longer listed is flagged missing, never deleted;
-/// one listed again is unflagged. Returns whether anything changed.
+/// re-adding a peer hands out a fresh id, and what named the old one
+/// follows it there ([`follow_rename`]; what a running player keeps, by
+/// [`renumbered`]) — else appended; a rename updates the label only; a peer
+/// no longer listed is flagged missing, never deleted; one listed again is
+/// unflagged. Returns whether anything changed.
 pub fn reconcile_peers(config: &mut Config, parent: &str, listed: &[(i64, String)]) -> bool {
     let mut changed = false;
+    let mut adopted: Vec<(String, String)> = Vec::new();
     let mut seen: Vec<usize> = Vec::new();
     for (id, name) in listed {
         let name = name.trim();
@@ -785,10 +801,14 @@ pub fn reconcile_peers(config: &mut Config, parent: &str, listed: &[(i64, String
                 let entry = &mut config.servers[index];
                 let peer = entry.peer.as_mut().expect("matched on a peer");
                 if peer.id != *id || peer.name != name || peer.missing {
+                    let another = peer.id != *id;
                     peer.id = *id;
                     peer.name = name.to_string();
                     peer.missing = false;
-                    entry.url = peer_identity(parent, *id);
+                    let was = std::mem::replace(&mut entry.url, peer_identity(parent, *id));
+                    if another {
+                        adopted.push((was, entry.url.clone()));
+                    }
                     changed = true;
                 }
                 seen.push(index);
@@ -820,7 +840,29 @@ pub fn reconcile_peers(config: &mut Config, parent: &str, listed: &[(i64, String
             changed = true;
         }
     }
+    for (old, new) in &adopted {
+        follow_rename(config, old, new);
+    }
     changed
+}
+
+/// The peers whose parent lists them under another number in `after` than in
+/// `before` (contract clause 22), each by the identity it had and the one it
+/// has: of the same name, where the old one is gone and the new one was not
+/// there. A server's numbers are never given out twice.
+pub fn renumbered(before: &[ServerEntry], after: &[ServerEntry]) -> Vec<(String, String)> {
+    let holds = |servers: &[ServerEntry], url: &str| servers.iter().any(|e| same_server(&e.url, url));
+    let mut out: Vec<(String, String)> = Vec::new();
+    for gone in before.iter().filter(|e| !holds(after, &e.url)) {
+        let Some(was) = &gone.peer else { continue };
+        let now = after.iter().find(|e| {
+            e.peer.as_ref().is_some_and(|p| same_server(&p.parent, &was.parent) && p.name == was.name)
+                && !holds(before, &e.url)
+                && !out.iter().any(|(_, taken)| *taken == e.url)
+        });
+        out.extend(now.map(|now| (gone.url.clone(), now.url.clone())));
+    }
+    out
 }
 
 /// Park a peer, or offer it again (contract clause 24). Returns whether the
@@ -1533,15 +1575,20 @@ pub fn same_server(a: &str, b: &str) -> bool {
 }
 
 /// The server to reconnect to, if any: the chosen default when one is set
-/// and still saved, otherwise the most recently used.
+/// and still saved, otherwise the most recently used. Never a connected server
+/// that is hidden or no longer shared ([`selectable`]) while another is saved:
+/// the picker does not offer it either.
 ///
 /// A `default_server` naming no saved entry falls through to the MRU order
-/// rather than failing — the pointer may outlive the entry it named.
+/// rather than failing — the pointer may outlive the entry it named. One that
+/// may not be opened just now does too, and stays the default for when it may.
 pub fn preferred_server(config: &Config) -> Option<&ServerEntry> {
     config
         .default_server
         .as_deref()
         .and_then(|wanted| config.servers.iter().find(|s| same_server(&s.url, wanted)))
+        .filter(|entry| selectable(entry))
+        .or_else(|| config.servers.iter().find(|entry| selectable(entry)))
         .or_else(|| config.servers.first())
 }
 
@@ -1781,11 +1828,31 @@ mod tests {
         assert_eq!(config.servers[1].url, "mstream+peer://3@http://attic:3000", "the identity stays");
 
         // Removed and re-added on the parent under a fresh id: the old
-        // record is adopted by name, so its queued tracks keep resolving.
+        // record is adopted by name, and all that named it by the old one
+        // follows. The player opened on another server than the default, and
+        // Auto DJ asked for a number that nothing listed.
+        let row = |peer: i64, path: &str| SeedPrefs {
+            server: "http://attic:3000".into(),
+            peer: Some(peer),
+            path: path.into(),
+            ..Default::default()
+        };
+        let (was, now) = ("mstream+peer://3@http://attic:3000", "mstream+peer://9@http://attic:3000");
+        set_default_server(&mut config, Some(was));
+        (config.player.autodj_server, config.player.autodj_home) = (Some(was.into()), Some(was.into()));
+        config.player.dj.more_like_pins = vec![row(3, "a"), row(4, "b")];
+        config.player.dj.less_like_pins = vec![row(3, "c")];
+        let before = config.servers.clone();
         assert!(reconcile_peers(&mut config, "http://attic:3000", &[(9, "The NAS".into()), (4, "Loft".into())]));
         assert_eq!(config.servers.len(), 3, "adopted, not appended");
         assert_eq!(config.servers[1].peer.as_ref().unwrap().id, 9);
-        assert_eq!(config.servers[1].url, "mstream+peer://9@http://attic:3000");
+        assert_eq!(config.servers[1].url, now);
+        assert_eq!(config.default_server.as_deref(), Some(now));
+        assert_eq!((config.player.autodj_server.as_deref(), config.player.autodj_home.as_deref()), (Some(now), Some(now)));
+        assert_eq!(config.player.dj.more_like_pins, [row(9, "a"), row(4, "b")], "Loft's stays Loft's");
+        assert_eq!(config.player.dj.less_like_pins, [row(9, "c")]);
+        assert_eq!(renumbered(&before, &config.servers), [(was.to_string(), now.to_string())]);
+        assert!(renumbered(&config.servers, &config.servers).is_empty());
 
         // Unlisted: flagged missing, never deleted; listed again: unflagged.
         assert!(reconcile_peers(&mut config, "http://attic:3000", &[(9, "The NAS".into())]));
@@ -1801,6 +1868,30 @@ mod tests {
         config.servers.push(peer_of("http://office:3000", 1, "Desk"));
         assert!(!reconcile_peers(&mut config, "http://attic:3000", &[]));
         assert!(!config.servers[3].peer.as_ref().unwrap().missing);
+    }
+
+    /// Two of one name, both added again: each old number has a new one of its
+    /// own. One that is no longer listed keeps its number and has none, though
+    /// another of its name is there; and a server of another parent's is none
+    /// of either.
+    #[test]
+    fn each_old_number_has_the_new_one_that_took_its_place() {
+        let attic = "http://attic:3000";
+        let mut config = Config::default();
+        let list = |config: &mut Config, peers: &[(i64, &str)]| {
+            let before = config.servers.clone();
+            let peers: Vec<(i64, String)> = peers.iter().map(|(id, name)| (*id, name.to_string())).collect();
+            reconcile_peers(config, attic, &peers);
+            renumbered(&before, &config.servers)
+        };
+        let pair = |was: i64, now: i64| (peer_identity(attic, was), peer_identity(attic, now));
+        config.servers.push(peer_of("http://office:3000", 8, "Nas"));
+        assert!(list(&mut config, &[(3, "Nas"), (5, "Nas")]).is_empty(), "new ones");
+        assert_eq!(list(&mut config, &[(9, "Nas"), (11, "Nas")]), [pair(3, 9), pair(5, 11)]);
+        assert!(list(&mut config, &[(11, "Nas")]).is_empty(), "9 is not shared any more");
+        assert_eq!(list(&mut config, &[(11, "Nas"), (12, "Nas")]), [pair(9, 12)], "and comes back");
+        assert!(list(&mut config, &[(12, "Nas")]).is_empty(), "nor 11");
+        assert_eq!(list(&mut config, &[(12, "Nas"), (14, "Nas")]), [pair(11, 14)], "12 was there before, and is no new one");
     }
 
     #[test]
@@ -2462,6 +2553,37 @@ mod tests {
         // A default pointing at nothing saved falls back rather than failing.
         set_default_server(&mut config, Some("http://gone:3000"));
         assert_eq!(preferred_server(&config).unwrap().url, "http://two:3000");
+    }
+
+    /// The player opened on a connected server that its parent shares no more,
+    /// or that the user had hidden, where that was the default or the last one
+    /// browsed: every press was an error, and the picker did not list it. It
+    /// stays the default, and is opened again once it may be.
+    #[test]
+    fn the_player_opens_on_no_server_that_may_not_be_picked() {
+        let attic = "http://attic:3000";
+        let nas = peer_identity(attic, 3);
+        let mut config = Config::default();
+        touch_server(&mut config, "http://office:3000", None);
+        touch_server(&mut config, attic, None);
+        config.servers.insert(0, peer_of(attic, 3, "Nas"));
+        let opens = |config: &Config| preferred_server(config).unwrap().url.clone();
+        assert_eq!(opens(&config), nas, "the last one browsed");
+        for default in [None, Some(&*nas)] {
+            set_default_server(&mut config, default);
+            let away: [fn(&mut PeerEntry, bool); 2] = [|peer, yes| peer.missing = yes, |peer, yes| peer.hidden = yes];
+            for flag in away {
+                flag(config.servers[0].peer.as_mut().unwrap(), true);
+                assert_eq!(opens(&config), attic);
+                assert_eq!(config.default_server.as_deref(), default, "nothing is unset");
+                flag(config.servers[0].peer.as_mut().unwrap(), false);
+                assert_eq!(opens(&config), nas);
+            }
+        }
+        // Nothing else is saved: it says itself why it does not answer.
+        config.servers.truncate(1);
+        config.servers[0].peer.as_mut().unwrap().missing = true;
+        assert_eq!(opens(&config), nas);
     }
 
     #[test]

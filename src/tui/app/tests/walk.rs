@@ -31,13 +31,10 @@
 //!   session is up. And what the session asks while the server of a pasted
 //!   code is being connected waits for that, and is asked of it. So a server
 //!   that asks for no sign-in never comes to ask for one ([`World::step`]).
-//! - Two leave a peer's session where nothing it asks is answered until it is
-//!   left and picked again ([`World::stranded`]):
-//!   - a peer's tunnel let go moves the session to the parent's proxies once,
-//!     and a move that fails is not made again: it stays at the closed port;
-//!   - a parent that takes its own sign-in no longer renews no ticket, and
-//!     while its peer is read over the peer's tunnel nobody is asked to sign
-//!     in at the parent again.
+//! - A parent that takes its own sign-in no longer renews no ticket, and while
+//!   its peer is read over the peer's tunnel nobody is asked to sign in at the
+//!   parent again: nothing the session asks is answered until its server is
+//!   left and picked again ([`World::stranded`]).
 
 use super::*;
 use crate::api::types::{Album, DirectAnswer, MoodFilter, Ping, SearchGroup};
@@ -161,7 +158,8 @@ struct Form {
 #[derive(Default)]
 struct Slot {
     tunnel: Option<Tunnel>,
-    dialling: bool,
+    /// The number of its dial that is out.
+    dialling: Option<u64>,
 }
 
 struct World {
@@ -179,7 +177,9 @@ struct World {
     held: VecDeque<ApiCmd>,
     reads: Vec<Asked>,
     slots: BTreeMap<String, Slot>,
-    dials: Vec<(String, String)>,
+    dials: Vec<(u64, String, String)>,
+    /// How many dials were made: each has a number, as the worker's have.
+    dialled: u64,
     out: VecDeque<Said>,
     /// Which site each loopback port was last handed to.
     ports: BTreeMap<u16, usize>,
@@ -197,9 +197,6 @@ struct World {
     renewals: u32,
     moves: u32,
     lookups: u32,
-    /// The ticket in hand as the session's last move failed: with that one it
-    /// is not made again.
-    unmoved: Option<String>,
     strict: bool,
     /// All that was said, once a run is known to fail: it takes most of a
     /// run's time to write.
@@ -276,6 +273,7 @@ impl World {
             reads: Vec::new(),
             slots: BTreeMap::new(),
             dials: Vec::new(),
+            dialled: 0,
             out: VecDeque::new(),
             ports: BTreeMap::new(),
             places: BTreeMap::new(),
@@ -286,7 +284,6 @@ impl World {
             renewals: 0,
             moves: 0,
             lookups: 0,
-            unmoved: None,
             strict: std::env::var("MSTREAM_WALK_STRICT").is_ok(),
             log: None,
             fault: None,
@@ -427,9 +424,10 @@ impl World {
                 if let Some(tunnel) = &slot.tunnel {
                     let port = tunnel.port;
                     self.say(self.tunnel_up(id, port));
-                } else if !slot.dialling {
-                    slot.dialling = true;
-                    self.dials.push((id, credential.reveal().to_string()));
+                } else if slot.dialling.is_none() {
+                    self.dialled += 1;
+                    slot.dialling = Some(self.dialled);
+                    self.dials.push((self.dialled, id, credential.reveal().to_string()));
                 }
             }
             ApiCmd::TunnelClose { id } => {
@@ -440,7 +438,10 @@ impl World {
                 match self.slots.get_mut(&id).and_then(|slot| slot.tunnel.as_mut()) {
                     Some(tunnel) => {
                         tunnel.credential = credential.reveal().to_string();
+                        // It dials again at once, and what comes of that is
+                        // told, though it be refused again (`worker::news`).
                         if tunnel.status == crate::quickconnect::TunnelStatus::Rejected {
+                            tunnel.status = crate::quickconnect::TunnelStatus::Reconnecting;
                             self.redial(&id);
                         }
                     }
@@ -514,21 +515,23 @@ impl World {
         if self.dials.is_empty() {
             return;
         }
-        let (id, credential) = self.dials.remove(n % self.dials.len());
-        match self.handshake(&id, &credential) {
-            Ok(at) => match self.slots.get_mut(&id) {
-                Some(slot) if slot.dialling => {
-                    slot.dialling = false;
-                    let open: Vec<u16> = self.slots.values().filter_map(|s| s.tunnel.as_ref()).map(|t| t.port).collect();
-                    let free = self.ports.keys().copied().find(|port| reuse && !open.contains(port));
-                    let port = free.unwrap_or(FIRST_PORT + self.ports.len() as u16);
-                    self.ports.insert(port, at);
-                    let status = crate::quickconnect::TunnelStatus::Connected;
-                    self.slots.get_mut(&id).expect("dialled").tunnel = Some(Tunnel { port, credential, status });
-                    self.say(self.tunnel_up(id, port));
-                }
-                _ => self.say(Event::TunnelClosed { id }),
-            },
+        let (number, id, credential) = self.dials.remove(n % self.dials.len());
+        let came = self.handshake(&id, &credential);
+        // Let go meanwhile, and asked for again since or not: it says nothing
+        // of the next one's, and leaves that alone (`worker::dial_over`).
+        if self.slots.get(&id).is_none_or(|slot| slot.dialling != Some(number)) {
+            return;
+        }
+        match came {
+            Ok(at) => {
+                let open: Vec<u16> = self.slots.values().filter_map(|s| s.tunnel.as_ref()).map(|t| t.port).collect();
+                let free = self.ports.keys().copied().find(|port| reuse && !open.contains(port));
+                let port = free.unwrap_or(FIRST_PORT + self.ports.len() as u16);
+                self.ports.insert(port, at);
+                let status = crate::quickconnect::TunnelStatus::Connected;
+                self.slots.insert(id.clone(), Slot { tunnel: Some(Tunnel { port, credential, status }), dialling: None });
+                self.say(self.tunnel_up(id, port));
+            }
             Err(rejected) => {
                 self.slots.remove(&id);
                 self.say(Event::TunnelFailed { id, rejected, why: "no such luck".into() });
@@ -625,7 +628,7 @@ impl World {
             },
             ApiCmd::OwnPing { server, .. } => Event::OwnPing { server: server.clone(), ping: None },
             ApiCmd::AlbumCredit { seq, generation, .. } => {
-                Event::AlbumCredit { seq: *seq, generation: *generation, rows: None }
+                Event::AlbumCredit { seq: *seq, generation: *generation, rows: None, refused: None }
             }
             _ => Event::Error(why.into()),
         };
@@ -638,9 +641,16 @@ impl World {
             Ok(site) => site,
             Err(No::Down) => return Said { event: failed("could not reach server"), refused: None },
             Err(No::Refused(at)) => {
-                // Three that never say who refused them.
+                // An album's credit says itself which token was refused; two
+                // never say that they were.
                 let quiet = matches!(cmd, ApiCmd::FederationPeers { .. } | ApiCmd::OwnPing { .. } | ApiCmd::AlbumCredit { .. });
-                let event = if quiet { failed("401") } else { Event::Unauthorized { token: caller.token.clone() } };
+                let event = match cmd {
+                    ApiCmd::AlbumCredit { seq, generation, .. } => {
+                        Event::AlbumCredit { seq: *seq, generation: *generation, rows: None, refused: caller.token.clone() }
+                    }
+                    _ if quiet => failed("401"),
+                    _ => Event::Unauthorized { token: caller.token.clone() },
+                };
                 let refused = (!quiet).then_some((at, caller.token));
                 return Said { event, refused };
             }
@@ -661,7 +671,8 @@ impl World {
                         return Said { event: failed("no such album"), refused: None };
                     }
                     LibraryNode::Album { name: title, .. } => {
-                        LibraryData::Tracks(vec![track(&format!("music/{title} song.mp3"))])
+                        // No song names a credit: the App asks for it.
+                        LibraryData::Tracks(vec![track_by(&format!("music/{title} song.mp3"), name)])
                     }
                     LibraryNode::Artist(artist) => LibraryData::Albums(vec![album(format!("{artist} lp"))]),
                     _ => LibraryData::Albums(vec![album(format!("{name} one")), album(format!("{name} two"))]),
@@ -686,6 +697,16 @@ impl World {
                 Event::JobsLookup { seq: *seq, generation: *generation, answer }
             }
             ApiCmd::OwnPing { server, .. } => Event::OwnPing { server: server.clone(), ping: Some(self.ping(site)) },
+            ApiCmd::AlbumCredit { seq, generation, artist } => {
+                let row = |album: &str| crate::api::types::ArtistAlbumRow {
+                    name: Some(format!("{name} {album}")),
+                    album_artist: Some(artist.clone()),
+                    credit_listed: true,
+                    ..Default::default()
+                };
+                let rows = Some(vec![row("one"), row("two")]);
+                Event::AlbumCredit { seq: *seq, generation: *generation, rows, refused: None }
+            }
             _ => failed("nothing of the kind"),
         };
         Said { event, refused: None }
@@ -775,17 +796,8 @@ impl World {
         }
         self.tell(|| format!("  lands {event:?}"));
         let anew = matches!(event, Event::Connected { .. });
-        match &event {
-            Event::RetargetFailed { identity, .. } if *identity == self.app.session.server_id => {
-                self.unmoved = self.app.direct_ticket(identity).map(|ticket| ticket.ticket.clone());
-            }
-            // Its tunnel up, the session is moved again with the same one.
-            Event::Retargeted { identity: id, .. } | Event::TunnelUp { id, .. } if *id == self.app.session.server_id => {
-                self.unmoved = None;
-            }
-            Event::Connected { id, .. } if !self.app.overtaken(id) => self.unmoved = None,
-            _ => {}
-        }
+        let moved = matches!(&event, Event::Retargeted { identity, .. }
+            if self.app.connected && *identity == self.app.session.server_id);
         if anew || matches!(event, Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. }) {
             self.asks = [0; 3];
         }
@@ -807,6 +819,9 @@ impl World {
             self.take(cmd);
         }
         self.stamp();
+        if moved && self.app.album_credit_waits() {
+            self.fail("an album's credit waits on", "the session has moved");
+        }
         if self.app.session.server_id != was.2 {
             self.leave();
         }
@@ -856,7 +871,7 @@ impl World {
         self.send(effects, false);
     }
 
-    /// Two answers read the clock themselves, which stands still here.
+    /// Some answers read the clock themselves, which stands still here.
     fn stamp(&mut self) {
         let (began, now) = (self.began, self.now);
         let real = |at: &mut Instant| {
@@ -868,12 +883,16 @@ impl World {
             state.last_failure.iter_mut().for_each(real);
             state.fetched_at.iter_mut().for_each(real);
         }
-        self.app.tunnel_retry.values_mut().for_each(|retry| real(&mut retry.failed_at));
+        self.app.tunnel_retry.values_mut().chain(&mut self.app.move_retry).for_each(|retry| real(&mut retry.failed_at));
+        self.app.album_credit_since().into_iter().for_each(real);
     }
 
     fn wait(&mut self, millis: u64) {
         self.now += std::time::Duration::from_millis(millis);
         let effects = self.app.tick_at(self.now);
+        if self.app.album_credit_waits() && !self.app.renewal_coming() {
+            self.fail("an album's credit waits on", "nothing is to renew the session's access");
+        }
         self.send(effects, false);
         self.frame();
     }
@@ -1110,7 +1129,11 @@ impl World {
     fn up(&mut self, at: usize, up: bool) {
         self.sites[at].up = up;
         let id = self.sites[at].id.clone();
-        self.redial(&id);
+        // One that was refused dials no more before it has another ticket.
+        let refused = crate::quickconnect::TunnelStatus::Rejected;
+        if self.slots.get(&id).and_then(|slot| slot.tunnel.as_ref()).is_none_or(|tunnel| tunnel.status != refused) {
+            self.redial(&id);
+        }
     }
 
     // ── What must hold ──────────────────────────────────────────────────────
@@ -1276,29 +1299,36 @@ impl World {
     }
 
     /// Whether the session goes by its peer's parent though the peer's own
-    /// tunnel is up and nothing is known against the ticket. Not where its
-    /// move failed: that is made again with the next ticket, and no sooner.
+    /// tunnel is connected and nothing is known against the ticket. Not where
+    /// its move failed and waits for its turn: after ten of them that is five
+    /// minutes, longer than the quiet is.
     fn passed_by(&self) -> bool {
         let app = &self.app;
         let Some((parent, _)) = &app.session.peer else { return false };
         let id = &app.session.server_id;
-        let up = matches!(app.tunnels.get(id), Some(TunnelState::Up { .. }));
+        let connected = crate::quickconnect::TunnelStatus::Connected;
+        let up = matches!(app.tunnels.get(id), Some(TunnelState::Up { status, .. }) if *status == connected);
         let ends = app.direct_ticket(id).and_then(|ticket| ticket.expires_at);
         let in_date = ends.is_none_or(|ends| std::time::SystemTime::now() < ends);
-        let failed = self.unmoved.is_some() && self.unmoved == app.direct_ticket(id).map(|ticket| ticket.ticket.clone());
-        app.connected && !app.session_is_direct() && !failed && up && app.direct_ready(id, parent) && in_date
+        app.connected && !app.session_is_direct() && !self.move_waits() && up && app.direct_ready(id, parent) && in_date
     }
 
-    /// Whether the session is one of those that no press helps, by the older
-    /// faults of this module's list, until its server is left and picked
-    /// again.
+    /// Whether a move of the session's failed, and is not to be made again yet.
+    fn move_waits(&self) -> bool {
+        self.app.move_retry.as_ref().is_some_and(|retry| {
+            self.now.saturating_duration_since(retry.failed_at) < tunnel_retry_delay(retry.failures)
+        })
+    }
+
+    /// Whether no press helps the session until its server is left and picked
+    /// again: by the older fault of this module's list, or, where its tunnel
+    /// is let go, for as long as its move waits.
     fn stranded(&self) -> bool {
         let Some((parent, _)) = self.app.session.peer.as_ref().filter(|_| !self.strict) else { return false };
         let on_a_bridge = self.app.connected && self.app.session_on_peer_bridge();
-        let bridge_let_go = on_a_bridge && !self.app.session_is_direct() && self.app.moves_out == 0;
         let saved = self.app.servers.iter().find(|known| known.id == *parent).and_then(|known| known.token.as_ref());
         let parent_refuses = saved.is_some_and(|token| self.site(parent).is_some_and(|at| !self.sites[at].takes.contains(token)));
-        bridge_let_go || on_a_bridge && parent_refuses
+        on_a_bridge && (parent_refuses || !self.app.session_is_direct() && self.move_waits())
     }
 
     /// All is well out there again, and the user tries: at most a few presses

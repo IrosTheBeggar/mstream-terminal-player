@@ -28,7 +28,7 @@ use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::worker::{ApiCmd, Event};
 use crate::tui::app::Effect;
 
-use super::{Act, Gui, SettingsRoom, accent, bright_bold, put, sel};
+use super::{Act, Gui, Screen, SettingsRoom, accent, bright_bold, put, sel};
 // The header's label moved to the strip with the rest of row 0; the
 // shell's tests still reach it here.
 #[cfg(test)]
@@ -203,6 +203,18 @@ struct Outcome {
     result: Result<(), String>,
 }
 
+/// A connected server that its parent lists no longer, or under another
+/// number, while the session is on it.
+pub(crate) struct HandOver {
+    id: String,
+    name: String,
+    parent: String,
+    /// The parent's servers of that name before its new list came.
+    namesakes: Vec<String>,
+    /// What the line at the bottom says of it.
+    says: Option<String>,
+}
+
 pub(crate) struct ServersUi {
     /// The header dropdown is open.
     pub drop_open: bool,
@@ -238,6 +250,12 @@ pub(crate) struct ServersUi {
     /// server again. More than one ask can be out as one is, and its tunnel
     /// is dialled again for as long as it is the session's.
     called_off: Option<String>,
+    /// The session leaves a connected server that is no longer listed as it
+    /// was, once the user's hands are free ([`hand_over`]).
+    handing_over: Option<HandOver>,
+    /// What is said once the switch to this server has landed. An error that
+    /// comes meanwhile may be the one's that was left: it takes nothing of it.
+    after: Option<(String, String)>,
     /// How many Adds and Edits were sent.
     asks: u64,
     versions: HashMap<String, Probe>,
@@ -261,6 +279,8 @@ impl ServersUi {
             pending_code: None,
             pending_dial: None,
             called_off: None,
+            handing_over: None,
+            after: None,
             asks: 0,
             versions: HashMap::new(),
             tx,
@@ -542,25 +562,148 @@ fn make_default(gui: &mut Gui, index: usize) {
     }
 }
 
+/// The connected server the session is on, as it is saved now: taken before
+/// its parent's list is folded in, for [`no_longer_listed`].
+pub(crate) fn browsed_peer(gui: &Gui) -> Option<HandOver> {
+    let (parent, _) = gui.app.session.peer.as_ref()?;
+    let id = &gui.app.session.server_id;
+    let entry = gui.config.servers.iter().find(|e| config::same_server(&e.url, id))?;
+    let peer = entry.peer.as_ref().filter(|peer| !peer.missing)?;
+    let namesake = |e: &&config::ServerEntry| {
+        e.peer.as_ref().is_some_and(|p| config::same_server(&p.parent, parent) && p.name == peer.name)
+    };
+    let namesakes = gui.config.servers.iter().filter(namesake).map(|e| e.url.clone()).collect();
+    Some(HandOver { id: id.clone(), name: peer.name.clone(), parent: parent.clone(), namesakes, says: None })
+}
+
+/// Its parent's list is folded in, and may name the server the session is on
+/// no longer (contract clause 23). What came by itself moves nothing yet: the
+/// line at the bottom says it, and [`hand_over`] waits for the user's hands.
+/// One that was added again under another number is shared as before.
+pub(crate) fn no_longer_listed(gui: &mut Gui, mut was: HandOver) {
+    if listed_as(gui, &was.id) {
+        return;
+    }
+    if listed_anew(gui, &was).is_none() {
+        let words = t!("gui.srv.no_longer_shared", parent = parent_label(gui, &was.parent));
+        let says = format!("{}: {words}", was.name);
+        gui.note = Some((says.clone(), false));
+        was.says = Some(says);
+    }
+    gui.servers.handing_over = Some(was);
+}
+
+/// Whether the connected server `id` is saved, and its parent lists it.
+fn listed_as(gui: &Gui, id: &str) -> bool {
+    let entry = gui.config.servers.iter().find(|e| config::same_server(&e.url, id));
+    entry.is_some_and(|e| e.peer.as_ref().is_some_and(|peer| !peer.missing))
+}
+
+/// The entry of `was` under its new number, where its parent added it again.
+fn listed_anew(gui: &Gui, was: &HandOver) -> Option<usize> {
+    gui.config.servers.iter().position(|e| {
+        config::selectable(e)
+            && e.peer.as_ref().is_some_and(|p| config::same_server(&p.parent, &was.parent) && p.name == was.name)
+            && !was.namesakes.iter().any(|url| config::same_server(url, &e.url))
+    })
+}
+
+/// Whether the user is in the middle of something that a switch nobody asked
+/// for would take from them: a window, a menu or a box of the GUI's, a dialog
+/// or a field of the Stats page's or an Admin room's, which stand down with
+/// the old server, Now Playing's word field or a picker lent to it; a field of a
+/// Library room; or a pasted code is being dialled. What the MP3 Player tab has
+/// open, a switch leaves alone.
+pub(super) fn hands_full(gui: &Gui) -> bool {
+    let page = match gui.screen {
+        Screen::Library | Screen::Device => false,
+        Screen::NowPlaying => super::now::mode_up(gui),
+        Screen::Stats => super::stats::modal_up(gui),
+        Screen::Admin => super::admin::modal_up(&gui.admin) || super::admin::holds_keys(&gui.admin),
+    };
+    // The last frame tells of a field that has the keyboard, the App of a filter
+    // and of Search's box, which it keeps open behind another screen.
+    let field = gui.ui.caret_at().is_some() || gui.app.filtering || gui.app.editing_query;
+    page || gui.line_dead() || (gui.screen == Screen::Library && field) || gui.servers.pending_dial.is_some()
+}
+
+/// Once a frame: the session leaves a server that is no longer listed as it
+/// was, for the same one under its new number, in the folder it is in, or for
+/// its parent. Not while the user's hands are full ([`hands_full`]); and not at
+/// all once the user has gone elsewhere, or it is listed again. True where
+/// something changed.
+pub(crate) fn hand_over(gui: &mut Gui) -> bool {
+    let Some(was) = &gui.servers.handing_over else { return false };
+    let over = !config::same_server(&gui.app.session.server_id, &was.id) || listed_as(gui, &was.id);
+    if hands_full(gui) && !over {
+        return false;
+    }
+    // Once: a parent that cannot be gone to says so itself, and stays said.
+    let Some(was) = gui.servers.handing_over.take() else { return false };
+    if over {
+        if was.says.is_some() && gui.note.as_ref().map(|(said, _)| said) == was.says.as_ref() {
+            gui.note = None;
+        }
+    } else if let Some(index) = listed_anew(gui, &was) {
+        let folder = gui.app.path.clone();
+        switch_to(gui, index);
+        gui.app.path = folder;
+    } else {
+        to_parent(gui, &was.id, was.says);
+    }
+    true
+}
+
+/// The session leaves the connected server `url` for its parent, where it is
+/// on it: connected, connecting or down. `after` is said once the parent has
+/// answered. False where it is on another, or stays: its parent is not saved
+/// any more, or cannot be gone to, which [`switch_to`] says.
+///
+/// The switch reads the settings again: no index holds after it.
+pub(crate) fn to_parent(gui: &mut Gui, url: &str, after: Option<String>) -> bool {
+    let session = &gui.app.session;
+    if !config::same_server(&session.server_id, url) {
+        return false;
+    }
+    let Some((parent, _)) = session.peer.clone() else { return false };
+    let Some(index) = gui.config.servers.iter().position(|e| config::same_server(&e.url, &parent)) else {
+        return false;
+    };
+    switch_to(gui, index);
+    let there = config::same_server(&gui.app.session.server_id, &parent);
+    if there {
+        gui.servers.after = after.map(|words| (parent, words));
+    }
+    there
+}
+
+/// The user hides or forgets the connected server `url`, which hands the session
+/// to its parent first. True where the line has its words already: the switch's,
+/// and `words` once it has landed, or why there is none.
+fn leaves_for_its_parent(gui: &mut Gui, url: &str, words: &str) -> bool {
+    // Settings that cannot be written hide and forget nothing.
+    if !gui.config_ok {
+        return false;
+    }
+    gui.note = None;
+    to_parent(gui, url, Some(words.to_string()));
+    gui.note.is_some()
+}
+
 /// Park a peer, or offer it again (contract clause 24). Hiding the one
 /// being browsed hands the browser to its parent first.
 fn set_hidden(gui: &mut Gui, index: usize, hidden: bool) {
-    let Some(entry) = gui.config.servers.get(index).cloned() else { return };
-    let Some(peer) = entry.peer.clone() else { return };
-    let current = gui.app.connected && config::same_server(&gui.app.session.server_id, &entry.url);
-    if hidden
-        && current
-        && let Some(parent) =
-            gui.config.servers.iter().position(|e| config::same_server(&e.url, &peer.parent))
-    {
-        switch_to(gui, parent);
-    }
+    let Some(entry) = gui.config.servers.get(index).filter(|e| e.peer.is_some()) else { return };
     let url = entry.url.clone();
-    if update_config(gui, |config| {
+    let words = t!("gui.srv.hidden_note").to_string();
+    let said = hidden && leaves_for_its_parent(gui, &url, &words);
+    let saved = update_config(gui, |config| {
         config::set_peer_hidden(config, &url, hidden);
-    }) && hidden
-    {
-        gui.note = Some((t!("gui.srv.hidden_note").to_string(), false));
+    });
+    if !saved {
+        gui.servers.after = None;
+    } else if hidden && !said {
+        gui.note = Some((words, false));
     }
 }
 
@@ -568,8 +711,11 @@ fn remove_server(gui: &mut Gui, index: usize) {
     let Some(entry) = gui.config.servers.get(index).cloned() else { return };
     let url = entry.url.clone();
     // A peer's record goes alone — Forget (contract clause 23) — and its
-    // queued rows with it.
+    // queued rows with it. The one being browsed hands the browser to its
+    // parent first.
     if let Some(peer) = entry.peer.clone() {
+        let words = t!("gui.srv.removed", server = peer.name).to_string();
+        let said = leaves_for_its_parent(gui, &url, &words);
         let saved = update_config(gui, |config| {
             config.servers.retain(|e| !config::same_server(&e.url, &url));
         });
@@ -580,7 +726,11 @@ fn remove_server(gui: &mut Gui, index: usize) {
             gui.pend(effects);
             gui.save_soon();
             gui.app.servers.retain(|s| !config::same_server(&s.id, &url));
-            gui.note = Some((t!("gui.srv.removed", server = peer.name).to_string(), false));
+            if !said {
+                gui.note = Some((words, false));
+            }
+        } else {
+            gui.servers.after = None;
         }
         let rows = gui.config.servers.len();
         gui.servers.cursor = gui.servers.cursor.min(rows);
@@ -708,6 +858,7 @@ pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
 fn wait_for(gui: &mut Gui, id: String) {
     gui.servers.switching = Some(id);
     gui.servers.called_off = None;
+    gui.servers.after = None;
 }
 
 /// The outgoing session's place is worth keeping before it is replaced.
@@ -727,6 +878,21 @@ fn keep_place(gui: &mut Gui) {
 fn at_the_top(gui: &mut Gui) {
     gui.files_view = Default::default();
     gui.albums.wall = Default::default();
+}
+
+/// The saved server `old` is `new` from now on, and what is kept of it under
+/// its old address follows: all that the App holds, and the session that waits
+/// to leave one of its connected servers ([`hand_over`]). True where the
+/// session has to be connected anew (`App::rename_server`).
+fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
+    if let Some(was) = gui.servers.handing_over.as_mut() {
+        for id in [&mut was.id, &mut was.parent].into_iter().chain(&mut was.namesakes) {
+            if let Some(renamed) = config::renamed_identity(id, old, new) {
+                *id = renamed;
+            }
+        }
+    }
+    gui.app.rename_server(old, new)
 }
 
 /// The edit just saved renamed the session's server, and it has to be
@@ -975,7 +1141,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             if moved {
                 // What the App holds under the old identity — queued rows,
                 // owed plays, the session, the DJ — follows.
-                anew = gui.app.rename_server(&old, &new_url);
+                anew = follow_the_edit(gui, &old, &new_url);
                 // The token was issued to the same server under its old
                 // spelling; it moves with the entry.
                 if let Some(token) = config::token_for(&credentials, &old) {
@@ -1138,7 +1304,7 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         gui.servers.versions.remove(old);
         // What the App holds under the old identity — queued rows, owed
         // plays, the session, the DJ — follows too.
-        anew = gui.app.rename_server(old, &url);
+        anew = follow_the_edit(gui, old, &url);
     }
     if let Some(mut credentials) = credentials {
         config::store_token(&mut credentials, &url, token);
@@ -1200,6 +1366,12 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             // nothing more to say.
             if gui.servers.switching.take().is_some() || of_the_dial || signed_in {
                 gui.note = None;
+            }
+            // Why it was gone to outlasts the "reaching…" that covered it.
+            if let Some((to, words)) = gui.servers.after.take()
+                && config::same_server(&to, id)
+            {
+                gui.note = Some((words, false));
             }
             // Seated by its answer alone, a pasted code's server or one left
             // before it answered opens where it was left. The one the
@@ -4949,6 +5121,415 @@ mod tests {
         assert_eq!(gui.app.session.tunnel_code.as_deref(), Some("mstr1:new"));
         let stays = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Browse(path)) if path == "music/Air");
         assert!(gui.pending.iter().any(stays), "where it was: {:?}", gui.pending);
+    }
+
+    /// attic, its connected server Nas, and office, saved; the session is on
+    /// its way to Nas through attic, and nothing else waits to go out. With
+    /// Nas' identity.
+    fn reaching_nas() -> (Gui, String) {
+        let pid = config::peer_identity(ATTIC, 3);
+        let mut gui = two_server_gui();
+        let peer = config::PeerEntry { parent: ATTIC.into(), id: 3, name: "Nas".into(), missing: false, hidden: false };
+        gui.config.servers.push(ServerEntry { url: pid.clone(), peer: Some(peer), ..Default::default() });
+        gui.config_ok = true;
+        config::save(&gui.config).unwrap();
+        super::super::refresh_book(&mut gui);
+        let at = saved_at(&gui, &pid);
+        switch_to(&mut gui, at);
+        assert_eq!(gui.app.session.server_id, pid);
+        gui.pending.clear();
+        (gui, pid)
+    }
+
+    fn saved_at(gui: &Gui, url: &str) -> usize {
+        gui.config.servers.iter().position(|e| e.url == url).expect("it is saved")
+    }
+
+    /// `id` answers the Connect that is out for it, through attic.
+    fn answers(gui: &mut Gui, id: &str) {
+        deliver(gui, Event::Connected { server: ATTIC.into(), id: id.into(), username: None, token: None, ping: Box::default() });
+        assert!(gui.app.connected);
+        gui.pending.clear();
+    }
+
+    /// attic's list of its connected servers comes, and is folded in.
+    fn attic_lists(gui: &mut Gui, peers: &[(i64, &str)]) {
+        let peers = peers.iter().map(|(id, name)| crate::api::types::PeerListing { id: *id, name: name.to_string() });
+        deliver(gui, Event::FederationPeers { parent: ATTIC.into(), peers: Some(peers.collect()) });
+        next_frame(gui);
+    }
+
+    fn next_frame(gui: &mut Gui) {
+        super::super::tests::loop_frame(gui, 100, 30);
+    }
+
+    fn said(gui: &Gui) -> Option<&str> {
+        gui.note.as_ref().map(|(text, _)| text.as_str())
+    }
+
+    /// The saved servers of one's own, on the disk.
+    fn own_ones() -> usize {
+        config::load().unwrap().servers.iter().filter(|e| e.peer.is_none()).count()
+    }
+
+    /// Nothing did what clause 23 says: the session stayed on a server its
+    /// parent shares no longer, every press an error, and the servers room
+    /// alone said why. Its own Connect had failed by then, as often as not.
+    #[test]
+    fn a_server_its_parent_lists_no_longer_hands_the_session_to_the_parent() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-delisted");
+        for up in [true, false] {
+            let (mut gui, pid) = reaching_nas();
+            if up {
+                answers(&mut gui, &pid);
+            } else {
+                deliver(&mut gui, Event::Error("no answer".into()));
+            }
+            attic_lists(&mut gui, &[(4, "Loft")]);
+            let words = said(&gui).expect("it is said").to_string();
+            assert!(words.starts_with("Nas: no longer shared by ") && !words.contains('!'), "{words}");
+            assert_eq!(gui.app.session.server_id, pid, "and the frame that says it moves nothing");
+            next_frame(&mut gui);
+            assert_eq!((gui.app.session.server_id.as_str(), &gui.app.session.peer), (ATTIC, &None), "up: {up}");
+            assert_ne!(said(&gui), Some(words.as_str()), "attic is on its way");
+            answers(&mut gui, ATTIC);
+            assert_eq!(said(&gui), Some(words.as_str()), "why it is attic that is up");
+            assert_eq!(own_ones(), 2);
+        }
+
+        // Nas' own Connect fails behind the move, and is not attic's.
+        let (mut gui, _) = reaching_nas();
+        attic_lists(&mut gui, &[]);
+        let words = said(&gui).expect("it is said").to_string();
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+        deliver(&mut gui, Event::Error("no answer".into()));
+        answers(&mut gui, ATTIC);
+        assert_eq!(said(&gui), Some(words.as_str()));
+
+        // Its parent is not saved any more: there is nowhere to go.
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        gui.config.servers.retain(|e| e.url != ATTIC);
+        config::save(&gui.config).unwrap();
+        attic_lists(&mut gui, &[]);
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, pid);
+        assert!(said(&gui).is_some_and(|words| words.starts_with("Nas: ")), "{:?}", gui.note);
+    }
+
+    /// The list comes by itself: a session taken from under an open sheet,
+    /// half a filter or a word half typed on Now Playing would be a move nobody
+    /// made. It waits, and is let go where the user goes elsewhere first, or the
+    /// server is listed again.
+    #[test]
+    fn a_session_waits_for_the_users_hands_before_it_leaves_for_the_parent() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-delisted-waits");
+        let sheet = |gui: &mut Gui, up: bool| {
+            if up {
+                let origin = crate::tui::app::Origin { server: ATTIC.into(), peer: Some(3) };
+                let track = crate::api::types::Track { filepath: "music/a.mp3".into(), metadata: Default::default() };
+                super::super::actions::open_for(gui, origin, track, None, None);
+            } else {
+                gui.actions.sheet = None;
+            }
+        };
+        fn on_now_playing(gui: &mut Gui, up: bool) {
+            gui.act(Act::Screen(if up { Screen::NowPlaying } else { Screen::Library }));
+        }
+        let word = |gui: &mut Gui, up: bool| {
+            on_now_playing(gui, up);
+            gui.app.dj_keyword = up.then(String::new);
+        };
+        let picker = |gui: &mut Gui, up: bool| {
+            on_now_playing(gui, up);
+            gui.app.dj_panel.sources = up.then(Default::default);
+        };
+        let hands: [fn(&mut Gui, bool); 5] =
+            [sheet, |gui, up| gui.app.filtering = up, |gui, up| gui.servers.drop_open = up, word, picker];
+        let waiting = |hold: fn(&mut Gui, bool)| {
+            let (mut gui, pid) = reaching_nas();
+            answers(&mut gui, &pid);
+            hold(&mut gui, true);
+            attic_lists(&mut gui, &[]);
+            let words = said(&gui).map(str::to_string);
+            assert!(words.is_some(), "it is said meanwhile");
+            for _ in 0..3 {
+                next_frame(&mut gui);
+            }
+            assert_eq!((gui.app.session.server_id.as_str(), said(&gui)), (pid.as_str(), words.as_deref()));
+            gui
+        };
+        for hold in hands {
+            let mut gui = waiting(hold);
+            hold(&mut gui, false);
+            // The next frame still has the last one's caret.
+            for _ in 0..2 {
+                next_frame(&mut gui);
+            }
+            assert_eq!(gui.app.session.server_id, ATTIC);
+        }
+
+        let mut gui = waiting(hands[1]);
+        attic_lists(&mut gui, &[(3, "Nas")]);
+        next_frame(&mut gui);
+        hands[1](&mut gui, false);
+        next_frame(&mut gui);
+        assert!(gui.app.session.peer.is_some(), "listed again, it stays");
+        assert_eq!(said(&gui), None, "and nothing is said of it");
+
+        // A filter left open behind Now Playing is typed in by nobody: the session
+        // stayed for as long as that was up.
+        let mut gui = waiting(hands[1]);
+        on_now_playing(&mut gui, true);
+        assert!(gui.app.filtering);
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+
+        // Nor did a link half typed in Add torrent keep it, and the rest of the
+        // link were the player's keys.
+        let link = |gui: &mut Gui, up: bool| {
+            use super::super::torrent::{Row, TorAct};
+            use ratatui::crossterm::event::{KeyCode, KeyEvent};
+            if up {
+                gui.act(Act::Nav(super::super::TORRENT_NAV));
+                next_frame(gui);
+                gui.act(Act::Tor(TorAct::Stop(Row::Magnet)));
+                next_frame(gui);
+                assert!(gui.ui.caret_at().is_some(), "the link box has the keys");
+            } else {
+                super::super::handle_key(gui, KeyEvent::from(KeyCode::Esc));
+                next_frame(gui);
+            }
+        };
+        let mut gui = waiting(link);
+        link(&mut gui, false);
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+
+        let mut gui = waiting(hands[2]);
+        let office = saved_at(&gui, "http://office.local:3000");
+        switch_to(&mut gui, office);
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, "http://office.local:3000", "the user had gone elsewhere");
+    }
+
+    /// The Stats page and the Admin rooms stand down with the server they were
+    /// opened on, and what was open there went with a session that left by
+    /// itself. The page's list has the user's hands as a window has; the page at
+    /// rest has not. (A room's dialog and field: src/gui/admin.rs.)
+    #[test]
+    fn what_the_stats_page_has_open_has_the_users_hands() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        // A host no name server knows: the page opened reaches nobody.
+        gui.app.session.server = "http://host.invalid:3000".into();
+        gui.app.session.server_id = "http://host.invalid:3000".into();
+        gui.act(Act::Screen(Screen::Stats));
+        assert!(gui.stats.page.is_some() && !hands_full(&gui));
+        super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Char('p')));
+        assert!(hands_full(&gui), "the period list is up");
+        super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Esc));
+        assert!(gui.screen == Screen::Stats && !hands_full(&gui));
+    }
+
+    /// attic's Edit form is up when its list comes without Nas, and the
+    /// address saved there is another. What waited to leave Nas had both under
+    /// the old one, and was let go as if the user had gone elsewhere: the session
+    /// stayed on a server that nobody shares.
+    #[test]
+    fn a_session_that_waits_to_leave_goes_to_its_parents_new_address() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-delisted-edited");
+        let new = "http://attic.lan:3000";
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        let at = saved_at(&gui, ATTIC);
+        open_edit(&mut gui, at);
+        attic_lists(&mut gui, &[]);
+        let words = said(&gui).expect("it is said").to_string();
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, pid, "the form has the keys");
+        gui.servers.form.as_mut().unwrap().server = new.into();
+        submit_form(&mut gui);
+        // The next frame still has the form's caret.
+        for _ in 0..2 {
+            next_frame(&mut gui);
+        }
+        assert_eq!((gui.app.session.server_id.as_str(), &gui.app.session.peer), (new, &None));
+        deliver(&mut gui, Event::Connected { server: new.into(), id: new.into(), username: None, token: None, ping: Box::default() });
+        assert_eq!(said(&gui), Some(words.as_str()));
+    }
+
+    /// An admin who takes a server off and adds it again hands it another
+    /// number. It is the same server, and shared: the session goes on there,
+    /// in the folder it was in. The old number, which nothing lists, was saved
+    /// as a server of one's own at every way out, the first of the list.
+    #[test]
+    fn a_server_added_again_under_another_number_is_gone_on_with() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-renumbered");
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        gui.app.path = "music/Air".into();
+        attic_lists(&mut gui, &[(9, "Nas")]);
+        assert_eq!(said(&gui), None, "it is shared");
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, config::peer_identity(ATTIC, 9));
+        assert_eq!(gui.app.session.peer, Some((ATTIC.to_string(), 9)));
+        assert_eq!(gui.app.path, "music/Air");
+        assert_eq!(own_ones(), 2);
+
+        // One of the same name that was there before is another server.
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        attic_lists(&mut gui, &[(3, "Nas"), (5, "Nas")]);
+        attic_lists(&mut gui, &[(5, "Nas")]);
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+
+        // Quitting on one that is not saved any more.
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        gui.config.servers.retain(|e| e.url != pid);
+        config::save(&gui.config).unwrap();
+        crate::tui::remember(&gui.app);
+        assert_eq!(own_ones(), 2);
+    }
+
+    /// What named it by its old number asked attic for one that it does not
+    /// list: a song queued from it was skipped, Auto DJ stopped, and the player
+    /// opened on another server than the default. It all goes by the new one at
+    /// once, though the session waits; and until that has gone over too, the
+    /// server is called by its name, where the header said
+    /// "mstream+peer://3@http://attic.local:3000".
+    #[test]
+    fn all_that_is_kept_of_a_server_follows_it_to_its_new_number() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-renumbered-kept");
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        config::set_default_server(&mut gui.config, Some(&pid));
+        config::save(&gui.config).unwrap();
+        let row = |peer: Option<i64>, path: &str| crate::tui::app::Queued {
+            dj: None,
+            origin: crate::tui::app::Origin { server: ATTIC.into(), peer },
+            track: crate::api::types::Track { filepath: path.into(), metadata: Default::default() },
+        };
+        gui.app.queue.items = vec![row(Some(3), "music/a.mp3"), row(None, "music/b.mp3"), row(Some(4), "music/c.mp3")];
+        gui.app.dj_server = Some(pid.clone());
+        gui.servers.drop_open = true;
+        gui.prefs_unsaved = None;
+        attic_lists(&mut gui, &[(9, "Nas")]);
+        let now = config::peer_identity(ATTIC, 9);
+        let numbers: Vec<Option<i64>> = gui.app.queue.items.iter().map(|item| item.origin.peer).collect();
+        assert_eq!(numbers, [Some(9), None, Some(4)]);
+        assert_eq!(gui.app.dj_server.as_deref(), Some(&*now));
+        assert_eq!(config::load().unwrap().default_server.as_deref(), Some(&*now));
+        assert!(gui.prefs_unsaved.is_some(), "and Auto DJ's server is saved");
+        for _ in 0..3 {
+            next_frame(&mut gui);
+            assert_eq!(gui.app.session.server_id, pid, "the menu is open");
+            let shown = gui.app.server_display();
+            assert!(shown.starts_with("Nas via ") && !shown.contains("mstream+peer"), "{shown}");
+        }
+        gui.servers.drop_open = false;
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, now);
+        assert!(gui.app.server_display().starts_with("Nas via "));
+    }
+
+    /// Forget left the session on the server just forgotten; Hide did where
+    /// that one was down. What each says was covered by the switch it made,
+    /// and gone as the parent answered.
+    #[test]
+    fn hide_and_forget_go_to_the_parent_first_whatever_the_session_is_at() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-forget-browsed");
+        let (mut gui, pid) = reaching_nas();
+        answers(&mut gui, &pid);
+        let at = saved_at(&gui, &pid);
+        remove_server(&mut gui, at);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+        let left = config::load().unwrap().servers;
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.iter().all(|e| e.peer.is_none()), "Nas went, and no other: {left:?}");
+        answers(&mut gui, ATTIC);
+        assert_eq!(said(&gui), Some(&*t!("gui.srv.removed", server = "Nas")));
+
+        let hidden = || {
+            let (mut gui, pid) = reaching_nas();
+            deliver(&mut gui, Event::Error("no answer".into()));
+            let at = saved_at(&gui, &pid);
+            set_hidden(&mut gui, at, true);
+            assert_eq!(gui.app.session.server_id, ATTIC);
+            assert!(gui.config.servers[saved_at(&gui, &pid)].peer.as_ref().unwrap().hidden);
+            gui
+        };
+        let mut gui = hidden();
+        answers(&mut gui, ATTIC);
+        assert_eq!(said(&gui), Some(&*t!("gui.srv.hidden_note")));
+        // attic does not answer, and is up later: that is news of its own.
+        let mut gui = hidden();
+        deliver(&mut gui, Event::Error("no answer".into()));
+        retry(&mut gui);
+        answers(&mut gui, ATTIC);
+        assert_eq!(said(&gui), None);
+
+        // Pressed with Nas' own Connect still out, which fails behind it.
+        type Leaves = fn(&mut Gui, usize);
+        let leaves: [(Leaves, String); 2] = [
+            (|gui, at| set_hidden(gui, at, true), t!("gui.srv.hidden_note").to_string()),
+            (remove_server, t!("gui.srv.removed", server = "Nas").to_string()),
+        ];
+        for (leave, words) in leaves {
+            let (mut gui, pid) = reaching_nas();
+            let at = saved_at(&gui, &pid);
+            leave(&mut gui, at);
+            deliver(&mut gui, Event::Error("no answer".into()));
+            answers(&mut gui, ATTIC);
+            assert_eq!(said(&gui), Some(words.as_str()));
+        }
+    }
+
+    /// A parent that is a Quick Connect server whose code is gone cannot be
+    /// gone to. The line says that, and is not written over by the next frame
+    /// or by the reason the session was to leave.
+    #[test]
+    fn a_parent_without_its_pairing_code_keeps_the_session_where_it_is() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-delisted-no-code");
+        let parent = crate::quickconnect::testing::sample_id();
+        let pid = config::peer_identity(&parent, 3);
+        let mut gui = two_server_gui();
+        let peer = config::PeerEntry { parent: parent.clone(), id: 3, name: "Shed".into(), missing: false, hidden: false };
+        gui.config.servers.push(entry(&parent, None));
+        gui.config.servers.push(ServerEntry { url: pid.clone(), peer: Some(peer), ..Default::default() });
+        gui.config_ok = true;
+        config::save(&gui.config).unwrap();
+        gui.app.session = crate::tui::app::Session {
+            server: BRIDGE.into(),
+            server_id: pid.clone(),
+            peer: Some((parent.clone(), 3)),
+            ..Default::default()
+        };
+        deliver(&mut gui, Event::FederationPeers { parent, peers: Some(Vec::new()) });
+        next_frame(&mut gui);
+        assert!(said(&gui).is_some_and(|words| words.starts_with("Shed: ")), "{:?}", gui.note);
+        for _ in 0..2 {
+            next_frame(&mut gui);
+            assert_eq!(gui.app.session.server_id, pid);
+            assert_eq!(gui.note, Some((t!("gui.srv.no_code").to_string(), true)));
+        }
+        // Hidden, it stays there too, for the same reason.
+        gui.note = None;
+        let at = saved_at(&gui, &pid);
+        set_hidden(&mut gui, at, true);
+        assert_eq!(gui.app.session.server_id, pid);
+        assert_eq!(said(&gui), Some(&*t!("gui.srv.no_code")));
     }
 
     #[test]

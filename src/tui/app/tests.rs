@@ -2612,7 +2612,8 @@ fn a_refusal_is_the_oldest_connects_and_not_the_newest_ones() {
 /// A refused ticket's tunnel is let go after its grace, off the list before
 /// the worker says it is closed. Asked of the list alone, the session was on
 /// no tunnel, and stayed at the closed port: every press a connection error,
-/// though the parent's proxies would have served.
+/// though the parent's proxies would have served. It moves with the tick that
+/// lets the tunnel go, and once, whatever is said of the tunnel after.
 #[test]
 fn a_tunnel_let_go_under_a_refused_ticket_sends_the_session_to_the_parent() {
     let to_attic = [(ATTIC.to_string(), Some("at".to_string()))];
@@ -2628,13 +2629,14 @@ fn a_tunnel_let_go_under_a_refused_ticket_sends_the_session_to_the_parent() {
         app.tick_at(start + secs(1));
         let effects = app.tick_at(start + secs(12));
         assert!(effects.contains(&Effect::Api(ApiCmd::TunnelClose { id: nas() })), "{effects:?}");
+        assert_eq!(moves(&effects), to_attic);
     };
 
     // attic failed the renewal, and the tunnel goes.
     let mut app = refused();
     app.apply_event(not_granted());
     let_go(&mut app);
-    assert_eq!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })), to_attic);
+    assert!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })).is_empty(), "once");
     app.apply_event(moved_to_attic());
     assert_eq!((app.session.server.as_str(), app.session_on_peer_bridge()), (ATTIC, false));
 
@@ -2644,9 +2646,10 @@ fn a_tunnel_let_go_under_a_refused_ticket_sends_the_session_to_the_parent() {
         let mut app = refused();
         let_go(&mut app);
         let closed = Event::TunnelClosed { id: nas() };
-        let (first, second) = if closed_first { (closed, declined()) } else { (declined(), closed) };
-        assert_eq!(moves(&app.apply_event(first)), to_attic, "closed first: {closed_first}");
-        assert!(moves(&app.apply_event(second)).is_empty(), "closed first: {closed_first}: once");
+        let both = if closed_first { [closed, declined()] } else { [declined(), closed] };
+        for said in both {
+            assert!(moves(&app.apply_event(said)).is_empty(), "closed first: {closed_first}: once");
+        }
         assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), [ApiCmd::Browse("music/Air".into())]);
     }
 
@@ -2696,14 +2699,17 @@ fn a_peers_own_way_that_opens_before_its_session_does_is_taken_once_it_has() {
     assert!(moves(&app.apply_event(granted("T2"))).is_empty(), "no session to move yet");
     assert_eq!(moves(&answers(&mut app)), to_nas("guest-T2"));
 
-    // Its move failed, it goes on by the parent: with that ticket it is not
-    // made again, with the next one it is.
+    // Its move failed, it goes on by the parent: it is made again a little
+    // later, and with the next ticket at once.
     let mut app = holding(guest("T1", 60, 86_340));
     app.adopt_server(nas_session(), None);
     app.apply_event(bridge_up());
     assert_eq!(moves(&answers(&mut app)), to_nas("guest-T1"));
     app.apply_event(not_moved());
-    assert!(moves(&app.tick_at(crate::clock::Instant::now())).is_empty());
+    let failed = app.move_retry.as_ref().unwrap().failed_at;
+    assert!(moves(&app.tick_at(failed)).is_empty());
+    assert_eq!(moves(&app.tick_at(failed + secs(5))), to_nas("guest-T1"));
+    app.apply_event(not_moved());
     assert_eq!(moves(&app.apply_event(granted("T2"))), to_nas("guest-T2"));
 
     // None where that way is shut, and none where the session came by it.
@@ -2718,6 +2724,199 @@ fn a_peers_own_way_that_opens_before_its_session_does_is_taken_once_it_has() {
     }
     let effects = reaching_nas_directly().apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
     assert!(moves(&effects).is_empty(), "{effects:?}");
+}
+
+/// The peer's tunnel closed, and the one move to the parent's proxies failed:
+/// the session stayed at the closed port, every press a connection error,
+/// until its server was left and picked again. The move is made again by the
+/// tunnels' ladder, and its failure is said once. Moved, or gone elsewhere,
+/// the session is due none.
+#[test]
+fn a_move_away_from_a_closed_port_that_failed_is_made_again() {
+    let to_attic = [(ATTIC.to_string(), Some("at".to_string()))];
+    let failed_at = |app: &App| app.move_retry.as_ref().expect("a failure").failed_at;
+    let failing = || {
+        let mut app = reading_nas_directly();
+        assert_eq!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })), to_attic);
+        assert!(moves(&ticks(&mut app)).is_empty(), "it is out");
+        app.apply_event(not_moved());
+        app
+    };
+
+    let mut app = failing();
+    assert!(app.message.take().is_some(), "said the first time");
+    for wait in [5, 10, 20, 40, 60, 60] {
+        let failed = failed_at(&app);
+        assert!(moves(&app.tick_at(failed + secs(wait) - std::time::Duration::from_millis(1))).is_empty(), "before {wait}");
+        assert_eq!(moves(&app.tick_at(failed + secs(wait))), to_attic, "{wait}");
+        app.apply_event(not_moved());
+        assert!(app.message.is_none(), "and not again: {:?}", app.message);
+    }
+    let later = failed_at(&app) + secs(3600);
+    app.tick_at(later);
+    app.apply_event(moved_to_attic());
+    assert!(!app.session_on_peer_bridge() && app.move_retry.is_none());
+    assert!(moves(&app.tick_at(later + secs(3600))).is_empty(), "it has moved");
+
+    let mut app = failing();
+    let later = failed_at(&app) + secs(3600);
+    app.adopt_server(office_session(), None);
+    assert!(moves(&app.tick_at(later)).is_empty(), "left, on the way");
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    assert!(moves(&app.tick_at(later)).is_empty(), "and there");
+
+    // The port is a server's of one's own by then: no more the session's.
+    let mut app = failing();
+    app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: NAS_BRIDGE.into(), local_token: "ft".into() });
+    let failed = failed_at(&app);
+    assert_eq!(moves(&app.tick_at(failed + secs(5))), to_attic);
+}
+
+/// Nas answers over its own tunnel as that closes, and by then the port is
+/// another server's. Seated there, the session goes on to attic's proxies.
+#[test]
+fn an_answer_that_seats_the_session_at_another_servers_port_does_not_keep_it_there() {
+    let up = |id: &str| Event::TunnelUp { id: id.into(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(up(&nas()));
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), [(NAS_BRIDGE.to_string(), None, Some("guest-T1".to_string()))]);
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    app.apply_event(up(FARAWAY));
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    assert_eq!(moves(&ticks(&mut app)), [(ATTIC.to_string(), Some("at".to_string()))]);
+}
+
+/// The peer's tunnel closed while its parent, a Quick Connect server, had none
+/// up either: there was nowhere to move to, so nothing was sent and nothing
+/// failed, and the parent's tunnel coming up again moved nobody. Nor where
+/// that was handed the very port the peer's had: the guest token went on to
+/// the parent. The ticket in hand told the two apart, until the parent took it
+/// back or sent the next one: the session was taken for one on the proxies.
+#[test]
+fn a_move_that_had_nowhere_to_go_is_made_once_the_parents_tunnel_is_up() {
+    use crate::api::types::DirectAnswer;
+    for parents in ["http://127.0.0.1:7000", "http://127.0.0.1:6000"] {
+        for answer in [DirectAnswer::Denied("federation is off there".into()), DirectAnswer::Granted(guest("S2", 60, 86_340))] {
+            a_parent_comes_up_at(parents, answer);
+        }
+    }
+}
+
+/// The parent's tunnel comes up at `parents`. The first move there fails, and
+/// the parent gives its `answer` to an ask for a ticket before it does.
+fn a_parent_comes_up_at(parents: &str, answer: crate::api::types::DirectAnswer) {
+    const OWN: &str = "http://127.0.0.1:6000";
+    let pid = crate::config::peer_identity(FARAWAY, 7);
+    let up = |id: &str, local_url: &str| Event::TunnelUp { id: id.into(), local_url: local_url.into(), local_token: "lt".into() };
+    let mut app = connected_app();
+    app.servers.push(faraway());
+    app.direct_offered.insert(FARAWAY.into());
+    app.direct.insert(pid.clone(), DirectState { ticket: Some(guest("S1", 60, 86_340)), ..Default::default() });
+    app.apply_event(up(&pid, OWN));
+    let peer = Some((FARAWAY.to_string(), 7));
+    let session = Session { server_id: pid.clone(), token: Some("t".into()), tunnel_code: Some("mstr1:far".into()), peer, ..Default::default() };
+    assert_eq!(connects(&app.adopt_server(session, None)), [(OWN.to_string(), None, Some("guest-S1".to_string()))]);
+    app.apply_event(connected_to(OWN, &pid, "guest-S1"));
+    assert!(app.session_is_direct());
+
+    assert!(moves(&app.apply_event(Event::TunnelClosed { id: pid.clone() })).is_empty(), "nowhere to go");
+    let effects = ticks(&mut app);
+    assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::TunnelOpen { id, .. }) if id == FARAWAY)), "{effects:?}");
+    assert!(moves(&effects).is_empty(), "it is being dialled");
+    app.apply_event(up(FARAWAY, parents));
+    let to_parent = [(parents.to_string(), Some("t".to_string()))];
+    assert_eq!(moves(&ticks(&mut app)), to_parent);
+    assert!(moves(&ticks(&mut app)).is_empty(), "once");
+
+    assert!(moves(&app.apply_event(Event::DirectAccess { parent: FARAWAY.into(), id: 7, answer })).is_empty(), "it is out");
+    app.apply_event(Event::RetargetFailed { identity: pid.clone(), why: "timed out".into(), refused: None });
+    let failed = app.move_retry.as_ref().expect("a failure").failed_at;
+    assert_eq!(moves(&app.tick_at(failed + secs(5))), to_parent, "still at the port that was let go");
+    app.apply_event(Event::Retargeted { identity: pid, server: parents.into(), token: Some("t".into()) });
+    assert!(moves(&app.tick_at(failed + secs(3600))).is_empty(), "it has moved");
+}
+
+/// A session that reads Nas through attic. The move onto Nas' own tunnel, which
+/// came up meanwhile, had no answer, or the token `refused`.
+fn by_attic_after_a_move_that_failed(refused: Option<&str>) -> App {
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.adopt_server(nas_session(), None);
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    let effects = app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))]);
+    app.message = None;
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "no".into(), refused: refused.map(str::to_string) });
+    assert!(app.message.take().is_some(), "said the first time");
+    app
+}
+
+/// Nas takes none of the tickets attic has for it, and each new one moves the
+/// session, which stays on attic's proxies. With no move due between them the
+/// failure was forgotten, and said again with every ticket: once a minute, for
+/// as long as Nas was browsed.
+#[test]
+fn a_move_refused_with_one_ticket_after_another_is_said_once() {
+    let mut app = by_attic_after_a_move_that_failed(Some("guest-T1"));
+    for ticket in ["T2", "T3"] {
+        assert!(moves(&ticks(&mut app)).is_empty(), "none is due to a ticket that was refused");
+        let guest = format!("guest-{ticket}");
+        assert_eq!(moves(&app.apply_event(granted(ticket))), [(NAS_BRIDGE.to_string(), Some(guest.clone()))]);
+        app.apply_event(Event::RetargetFailed { identity: nas(), why: "401".into(), refused: Some(guest) });
+        assert!(app.message.is_none(), "{ticket}: {:?}", app.message);
+    }
+    // Another server's session has its own.
+    app.adopt_server(office_session(), None);
+    assert!(app.move_retry.is_none());
+}
+
+/// A tunnel that has lost its way is up while it dials again, on the same
+/// port. A read waits there for ten seconds, and what is pressed meanwhile
+/// waits behind a move onto it: made again by the ladder, that held a session
+/// up once a minute which attic's proxies served at once.
+#[test]
+fn a_tunnel_that_dials_again_is_moved_onto_once_it_is_connected() {
+    use crate::quickconnect::TunnelStatus;
+    let to_nas = [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))];
+    let says = |app: &mut App, status| moves(&app.apply_event(Event::TunnelStatus { id: nas(), status }));
+    let mut app = by_attic_after_a_move_that_failed(None);
+    let later = app.move_retry.as_ref().unwrap().failed_at + secs(3600);
+    assert!(says(&mut app, TunnelStatus::Reconnecting).is_empty());
+    assert!(moves(&app.tick_at(later)).is_empty(), "attic serves it meanwhile");
+    assert!(says(&mut app, TunnelStatus::Connected).is_empty());
+    assert_eq!(moves(&app.tick_at(later)), to_nas);
+
+    // Nor is one just seated by attic's answer held up there.
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.adopt_server(nas_session(), None);
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    says(&mut app, TunnelStatus::Reconnecting);
+    assert!(moves(&app.apply_event(connected_to(ATTIC, &nas(), "at"))).is_empty());
+    says(&mut app, TunnelStatus::Connected);
+    assert_eq!(moves(&ticks(&mut app)), to_nas);
+
+    // A new ticket comes meanwhile: it is for the tunnel, and no reason to go
+    // there sooner.
+    let mut app = by_attic_after_a_move_that_failed(None);
+    says(&mut app, TunnelStatus::Reconnecting);
+    let effects = app.apply_event(granted("T2"));
+    assert!(effects.contains(&Effect::Api(ApiCmd::TunnelCredential { id: nas(), credential: "mstrfedg1:T2".into() })), "{effects:?}");
+    assert!(moves(&effects).is_empty());
+    says(&mut app, TunnelStatus::Connected);
+    let later = app.move_retry.as_ref().unwrap().failed_at + secs(3600);
+    assert_eq!(moves(&app.tick_at(later)), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))]);
+
+    // Nor is one picked while its tunnel dials again asked there.
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    says(&mut app, TunnelStatus::Reconnecting);
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic());
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    says(&mut app, TunnelStatus::Connected);
+    assert_eq!(moves(&ticks(&mut app)), to_nas);
 }
 
 /// A peer's own tunnel came up, and ten seconds on its parent's was let go.
@@ -3668,6 +3867,151 @@ fn only_renewals_without_an_answer_between_them_are_counted() {
     (2..6).for_each(&mut lapse);
 }
 
+/// An ask for an album's credit: its number, its session's, and the artist.
+type CreditAsked = (u64, u64, String);
+
+fn credit_asks(effects: &[Effect]) -> Vec<CreditAsked> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::AlbumCredit { seq, generation, artist }) => Some((*seq, *generation, artist.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The album asked for as `node` answers with one song of Vela's, which names
+/// no credit.
+fn lumen_lands(app: &mut App, node: &LibraryNode) -> Vec<Effect> {
+    let (generation, node) = (app.session_gen(), node.clone());
+    let data = LibraryData::Tracks(vec![track_by("music/Lumen/01.mp3", "Vela")]);
+    app.apply_event(Event::Library { generation, node, dest: Tab::Library, data })
+}
+
+fn it_is_velas(ask: &CreditAsked) -> Event {
+    let row = crate::api::types::ArtistAlbumRow {
+        name: Some("Lumen".into()),
+        album_artist: Some("Vela".into()),
+        credit_listed: true,
+        ..Default::default()
+    };
+    Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: Some(vec![row]), refused: None }
+}
+
+fn credit_refused_to(ask: &CreditAsked, token: &str) -> Event {
+    Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: None, refused: Some(token.into()) }
+}
+
+/// A 401 to an album's credit was "no rows": the page had no credit, and
+/// with it no word and no marks, until the album was left and opened again.
+/// It is asked once more, once access is renewed or at once where it was
+/// refused to a token the session has left, and counts as no room's renewal.
+#[test]
+fn an_albums_credit_refused_to_a_guest_is_asked_once_more() {
+    let on_an_album = || {
+        let mut app = reading_nas_directly();
+        open_an_album(&mut app);
+        let node = app.library_node().clone();
+        let asked = credit_asks(&lumen_lands(&mut app, &node));
+        assert_eq!(asked.len(), 1);
+        (app, asked[0].clone())
+    };
+    let names_vela = |app: &mut App, ask: &CreditAsked| {
+        assert_eq!(ask.2, "Vela");
+        app.apply_event(it_is_velas(ask));
+        assert_eq!(app.album_credit_words().as_deref(), Some("Vela"));
+        assert_eq!(app.room_asks.renewals, 0, "the rooms have theirs yet");
+    };
+
+    // Renewed.
+    let renewed = || {
+        let (mut app, first) = on_an_album();
+        assert!(credit_asks(&app.apply_event(credit_refused_to(&first, "guest-T1"))).is_empty(), "not with that token");
+        assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+        assert!(app.album_credit_resolving());
+        app.apply_event(granted("T2"));
+        let again = credit_asks(&app.apply_event(moved("guest-T2")));
+        assert_eq!(again.len(), 1);
+        (app, again[0].clone())
+    };
+    let (mut app, again) = renewed();
+    names_vela(&mut app, &again);
+
+    // The renewal took longer than the eight seconds an answer is waited for.
+    let (mut app, first) = on_an_album();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    app.tick_at(crate::clock::Instant::now() + secs(9));
+    assert!(app.album_credit_resolving(), "nothing of it is out");
+    app.apply_event(granted("T2"));
+    let again = credit_asks(&app.apply_event(moved("guest-T2")));
+    names_vela(&mut app, &again[0]);
+
+    // Refused to the next one too: that is its answer.
+    let (mut app, again) = renewed();
+    assert!(app.apply_event(credit_refused_to(&again, "guest-T2")).is_empty(), "no third time");
+    assert!(!app.album_credit_resolving() && app.connected);
+
+    // The session had moved before the old token's refusal came.
+    let (mut app, first) = on_an_album();
+    app.apply_event(granted("T2"));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty(), "it is out");
+    let again = credit_asks(&app.apply_event(credit_refused_to(&first, "guest-T1")));
+    assert_eq!(again.len(), 1);
+    names_vela(&mut app, &again[0]);
+
+    // The renewal does not come: the page's marks wait for nothing.
+    let (mut app, first) = on_an_album();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    ticks(&mut app);
+    app.apply_event(not_granted());
+    assert!(!app.album_credit_resolving());
+
+    // The page was left meanwhile.
+    let (mut app, first) = on_an_album();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    open_the_albums(&mut app);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty());
+}
+
+/// An album left and opened again while its credit was still being asked: the
+/// answer was put on the page that waited for its tracks, and those, asked for
+/// without a credit, were taken for another page's. "Loading" stood until the
+/// album was left. A renewal asks for both at once, and either may be first.
+#[test]
+fn an_album_opened_again_takes_its_tracks_before_its_credit() {
+    let on_lumen = || {
+        let mut app = reading_nas_directly();
+        open_an_album(&mut app);
+        let node = app.library_node().clone();
+        let asked = credit_asks(&lumen_lands(&mut app, &node)).remove(0);
+        (app, node, asked)
+    };
+    let open_again = |app: &mut App, node: &LibraryNode| {
+        open_the_albums(app);
+        let effects = app.open_library_node(node.clone(), true);
+        app.note_pending(&effects);
+        assert!(app.library.loading);
+    };
+    let (mut app, node, first) = on_lumen();
+    open_again(&mut app, &node);
+    app.apply_event(it_is_velas(&first));
+    let anew = credit_asks(&lumen_lands(&mut app, &node)).remove(0);
+    assert!(!app.library.loading && matches!(app.library.entries.last(), Some(Entry::Track { .. })));
+    app.apply_event(it_is_velas(&anew));
+    assert_eq!(app.album_credit_words().as_deref(), Some("Vela"));
+
+    let (mut app, node, first) = on_lumen();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    open_again(&mut app, &node);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty(), "its tracks first");
+    assert_eq!(credit_asks(&lumen_lands(&mut app, &node)).len(), 1);
+}
+
 /// Nothing will renew it. The parent offers direct access no longer: its
 /// proxies take the session. Or the parent is a Quick Connect server whose
 /// own tunnel is down, so nobody can be asked: the wait is over.
@@ -4086,6 +4430,22 @@ fn a_running_peer_tunnel_that_gives_up_on_its_token_has_it_re_minted() {
     // re-dials with it at once.
     let effects = app.apply_event(granted("T2"));
     assert!(effects.contains(&Effect::Api(ApiCmd::TunnelCredential { id: nas(), credential: "mstrfedg1:T2".into() })), "{effects:?}");
+
+    // Refused too, before the tunnel was connected with it: the next is asked
+    // for after the gap, or attic would mint them as fast as Nas says no.
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert_eq!(app.direct.get(&nas()).and_then(|s| s.refused.clone()), Some("mstrfedg1:T2".into()));
+    assert!(direct_asks(&app.tick_at(now + secs(30))).is_empty());
+    assert_eq!(direct_asks(&app.tick_at(now + secs(62))), vec![(3, true)]);
+    // One it was connected with is another matter.
+    app.apply_event(granted("T3"));
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Connected });
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert_eq!(direct_asks(&app.tick_at(now + secs(63))), vec![(3, true)]);
+    // And the one after that is a new one again.
+    app.apply_event(granted("T4"));
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert!(direct_asks(&app.tick_at(now + secs(64))).is_empty(), "never connected with it");
 
     // A Quick Connect tunnel saying the same is a re-pair, not a retry.
     let mut qc = connected_app();
@@ -9592,6 +9952,69 @@ fn a_removed_server_takes_its_seeds_and_a_renamed_one_keeps_them() {
     app.drop_server_items("http://new:3000");
     assert!(app.seeds.positives(&moved).is_empty(), "pinned or not");
     assert_eq!(app.seeds.negatives(&other), ["far"], "another server's row stays");
+}
+
+/// attic lists Nas under another number, for it was taken off there and added
+/// again: all that is kept of it by the old one follows, and what is kept of
+/// attic and of attic's other servers stays. The session waits (its reads name
+/// the number it was seated with), and a row held for Nas' access is played.
+#[test]
+fn what_is_kept_of_a_connected_server_follows_it_to_its_new_number() {
+    let now = crate::clock::Instant::now();
+    let numbered = |peer: i64| Origin { server: ATTIC.into(), peer: Some(peer) };
+    let owed = |peer: i64| crate::tui::app::stats::Owed {
+        origin: numbered(peer),
+        play: crate::tui::app::stats::Play {
+            id: format!("p{peer}"),
+            file_path: "music/y.mp3".into(),
+            peer_id: Some(peer),
+            started_at: 1,
+            ended_at: 2,
+            played_ms: 1,
+            duration_ms: None,
+            outcome: crate::tui::app::stats::Outcome::Completed,
+            source: "queue".into(),
+            session_id: "s".into(),
+            pause_count: 0,
+            track: None,
+        },
+        account: None,
+    };
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let mut lofts = nas_row("music/z.mp3");
+    lofts.origin = numbered(4);
+    app.queue.items = vec![nas_row("music/y.mp3"), lofts, at(ATTIC, "music/x.mp3")];
+    app.stats.outbox = vec![owed(3), owed(4)];
+    (app.dj_server, app.dj_home) = (Some(nas()), Some(nas()));
+    app.seeds.add_manual(SeedList::MoreLike, SeedKey::new(&numbered(3), "theirs"), track("theirs"), now);
+    app.lane.picked = [SeedKey::new(&numbered(3), "p"), SeedKey::new(&numbered(4), "q")].into_iter().collect();
+    app.tunnel_wait = Some(TunnelWait { index: 0, id: nas() });
+
+    let renumbered = crate::config::peer_identity(ATTIC, 9);
+    app.servers[1].id = renumbered.clone();
+    app.servers[1].peer = Some((ATTIC.into(), 9));
+    let effects = app.renumbered(&nas(), &renumbered);
+    assert_eq!(played_url(&effects), "http://attic:3000/api/v1/federation/peers/9/stream/music/y.mp3?token=at");
+    assert!(app.tunnel_wait.is_none());
+    let rows: Vec<Option<i64>> = app.queue.items.iter().map(|item| item.origin.peer).collect();
+    assert_eq!(rows, [Some(9), Some(4), None]);
+    let plays: Vec<(Option<i64>, Option<i64>)> = app.stats.outbox.iter().map(|owed| (owed.origin.peer, owed.play.peer_id)).collect();
+    assert_eq!(plays, [(Some(9), Some(9)), (Some(4), Some(4))], "a number attic does not list is let go by there");
+    assert_eq!((app.dj_server.as_deref(), app.dj_home.as_deref()), (Some(&*renumbered), Some(&*renumbered)));
+    assert_eq!(app.seeds.positives(&numbered(9)), ["theirs"]);
+    assert!(app.lane.picked.contains(&SeedKey::new(&numbered(9), "p")) && app.lane.picked.contains(&SeedKey::new(&numbered(4), "q")));
+    assert_eq!((app.session.server_id.as_str(), &app.session.peer), (&*nas(), &Some((ATTIC.to_string(), 3))));
+
+    // And it is called by its name till the session has gone over.
+    let name = app.servers[1].name.clone();
+    assert_eq!((app.server_display(), app.server_name_of(&nas())), (format!("{name} via {ATTIC}"), name));
+    app.adopt_server(attic_session(), None);
+    assert_eq!(app.server_name_of(&nas()), nas(), "no other session's");
+    let elsewhere = "http://elsewhere:3000";
+    app.adopt_server(Session { server: elsewhere.into(), server_id: elsewhere.into(), ..Session::default() }, None);
+    assert_eq!(app.server_name_of(elsewhere), crate::quickconnect::display_server(elsewhere), "nor is it a server's that is not saved");
 }
 
 #[test]
@@ -15248,7 +15671,7 @@ mod keep {
         assert_eq!(artist, "Boukmanflow");
         assert!(app.album_credit_resolving() && app.album_credit_words().is_none(), "nothing drawn while it resolves");
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("Boukmanflow".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq: *seq, generation: *generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq: *seq, generation: *generation, rows: Some(rows), refused: None });
         assert!(!app.album_credit_resolving());
         assert_eq!(app.album_credit_words().as_deref(), Some("Boukmanflow"));
         // No answer in 8 s: unknown, for this visit.
@@ -15760,7 +16183,7 @@ mod keep {
         let asks: Vec<MarkAsk> = std::iter::once(MarkAsk::AlbumPage).chain(tracks.iter().map(MarkAsk::Song)).collect();
         assert!(app.keep_marks_ask(&MarksPage::Library(node), &asks).is_empty(), "nothing while its credit is asked");
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("Boukmanflow".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows), refused: None });
         let page = MarksPage::Library(app.library_stack.here().clone());
         let (_, recs) = lookups(&app.keep_marks_ask(&page, &asks)).pop().expect("the page's lookup");
         assert_eq!(recs.len(), 3);
@@ -15779,7 +16202,7 @@ mod keep {
         // Another album opened meanwhile, its credit known.
         album_page(&mut app, tapes_node(AlbumCredit::Known("Boukmanflow".into())), vec![]);
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("ALM".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows), refused: None });
         assert_eq!(app.library_stack.here(), &tapes_node(AlbumCredit::Known("Boukmanflow".into())));
         assert_eq!(app.album_credit_words().as_deref(), Some("Boukmanflow"));
     }

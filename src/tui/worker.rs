@@ -969,8 +969,10 @@ pub enum Event {
     KeepFolderTags { seq: u64, generation: u64, tracks: Option<Vec<Track>> },
     /// The album page's credit, step 3 ([`ApiCmd::AlbumCredit`]): the
     /// connected server's albums by the first song's artist, `None` when it
-    /// did not answer. `generation` is the session's: the page is.
-    AlbumCredit { seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>> },
+    /// did not answer. `generation` is the session's: the page is. `refused`
+    /// is the token it was asked with, where the answer was a 401: an
+    /// `Unauthorized` would name no ask.
+    AlbumCredit { seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>>, refused: Option<String> },
     /// A user's own server's ping, asked while one of its connected servers
     /// is browsed ([`ApiCmd::OwnPing`]): its flags are what Keep a copy is
     /// gated on there. `None` when it did not answer.
@@ -1618,13 +1620,19 @@ pub fn spawn_api(events: Sender<Event>) -> Sender<ApiCmd> {
 #[derive(Default)]
 struct Tunnels {
     slots: std::collections::HashMap<String, TunnelSlot>,
+    /// How many dials have gone out, which is how they are told apart.
+    dials: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct TunnelSlot {
     tunnel: Option<iroh_tunnel::Tunnel>,
-    dialling: bool,
+    /// The number of the dial that is out for it.
+    dialling: Option<u64>,
+    /// The dial its tunnel came of, and how many credentials that was given
+    /// since: a status sampled after another of either is news ([`news`]).
+    given: (u64, u64),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2367,7 +2375,9 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
             Ok(Event::KeepFolderTags { seq, generation, tracks: crate::api::wait(c.metadata_batch_tracks_async(&filepaths)).ok() })
         }
         ApiCmd::AlbumCredit { seq, generation, artist } => {
-            Ok(Event::AlbumCredit { seq, generation, rows: crate::api::wait(c.artist_album_rows_async(&artist)).ok() })
+            let rows = crate::api::wait(c.artist_album_rows_async(&artist));
+            let refused = if matches!(rows, Err(ApiError::Unauthorized)) { c.token().map(str::to_string) } else { None };
+            Ok(Event::AlbumCredit { seq, generation, rows: rows.ok(), refused })
         }
         ApiCmd::OwnPing { server, .. } => Ok(Event::OwnPing { server, ping: c.ping().ok().map(Box::new) }),
         // A failed ask is `None`: nothing about the saved peers changes.
@@ -2444,8 +2454,9 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
 /// dial is out wins: the tunnel is shut down as soon as it arrives.
 #[cfg(not(target_arch = "wasm32"))]
 fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: Secret, events: Sender<Event>) {
-    {
+    let dial = {
         let mut table = lock(tunnels);
+        let table = &mut *table;
         let slot = table.slots.entry(id.clone()).or_default();
         if let Some(tunnel) = &slot.tunnel {
             // Refused, it dials no more: the server's code has changed, and
@@ -2458,6 +2469,7 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: Secret, event
                     let _ = events.send(Event::TunnelFailed { id, rejected: false, why });
                     return;
                 }
+                slot.given.1 += 1;
             }
             // Already up: say so again, so an App whose picture of this
             // tunnel lagged never waits on a dial that will not happen.
@@ -2468,48 +2480,58 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: Secret, event
             });
             return;
         }
-        if slot.dialling {
+        if slot.dialling.is_some() {
             return; // the dial in flight will report
         }
-        slot.dialling = true;
-    }
+        table.dials += 1;
+        slot.dialling = Some(table.dials);
+        table.dials
+    };
     let tunnels = Arc::clone(tunnels);
     let _ = thread::Builder::new().name("mstream-tunnel-dial".into()).spawn(move || {
         let dialled = match crate::runtime::block_on(iroh_tunnel::connect_tunnel(credential.reveal(), 0)) {
             Ok(dialled) => dialled,
             Err(why) => Err(iroh_tunnel::DialError::Local(why)),
         };
-        let event = match dialled {
-            Ok(tunnel) => {
-                let local_url = tunnel.local_url();
-                let local_token = tunnel.local_token();
-                let mut table = lock(&tunnels);
-                match table.slots.get_mut(&id) {
-                    Some(slot) if slot.dialling => {
-                        slot.dialling = false;
-                        slot.tunnel = Some(tunnel);
-                        Event::TunnelUp { id, local_url, local_token }
-                    }
-                    // Closed while the dial was out.
-                    _ => {
-                        drop(table);
-                        if let Ok(rt) = crate::runtime::handle() {
-                            tunnel.begin_shutdown(rt);
-                        }
-                        Event::TunnelClosed { id }
-                    }
-                }
-            }
-            Err(e) => {
-                lock(&tunnels).slots.remove(&id);
-                // A refused credential is the one failure a re-dial with
-                // the same code cannot fix; everything else is a server
-                // that did not answer.
-                Event::TunnelFailed { id, rejected: e.is_rejected(), why: e.to_string() }
-            }
-        };
-        let _ = events.send(event);
+        if let Some(event) = dial_over(&tunnels, id, dial, dialled) {
+            let _ = events.send(event);
+        }
     });
+}
+
+/// What came of a dial, where its tunnel is still waited for. One let go
+/// meanwhile was said to be closed then, and may have been asked for again
+/// since: this dial says nothing of the next one's, and leaves it alone.
+#[cfg(not(target_arch = "wasm32"))]
+fn dial_over(
+    tunnels: &TunnelTable,
+    id: String,
+    dial: u64,
+    dialled: Result<iroh_tunnel::Tunnel, iroh_tunnel::DialError>,
+) -> Option<Event> {
+    let mut table = lock(tunnels);
+    let waited_for = table.slots.get(&id).is_some_and(|slot| slot.dialling == Some(dial));
+    match dialled {
+        Ok(tunnel) if waited_for => {
+            let (local_url, local_token) = (tunnel.local_url(), tunnel.local_token());
+            table.slots.insert(id.clone(), TunnelSlot { tunnel: Some(tunnel), dialling: None, given: (dial, 0) });
+            Some(Event::TunnelUp { id, local_url, local_token })
+        }
+        Ok(tunnel) => {
+            drop(table);
+            if let Ok(rt) = crate::runtime::handle() {
+                tunnel.begin_shutdown(rt);
+            }
+            None
+        }
+        Err(e) => waited_for.then(|| {
+            table.slots.remove(&id);
+            // A refused credential is the one failure a re-dial with the same
+            // code cannot fix; everything else is a server that did not
+            // answer.
+            Event::TunnelFailed { id, rejected: e.is_rejected(), why: e.to_string() }
+        }),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2526,8 +2548,8 @@ fn close_tunnel(tunnels: &Arc<TunnelTable>, id: String) -> Event {
 #[cfg(not(target_arch = "wasm32"))]
 fn swap_credential(tunnels: &Arc<TunnelTable>, id: String, credential: &str) -> Option<Event> {
     let failed = |why: String| Some(Event::TunnelFailed { id: id.clone(), rejected: false, why });
-    let table = lock(tunnels);
-    let Some(tunnel) = table.slots.get(&id).and_then(|slot| slot.tunnel.as_ref()) else {
+    let mut table = lock(tunnels);
+    let Some(TunnelSlot { tunnel: Some(tunnel), given, .. }) = table.slots.get_mut(&id) else {
         return failed("no open tunnel to update".into());
     };
     let rt = match crate::runtime::handle() {
@@ -2535,7 +2557,10 @@ fn swap_credential(tunnels: &Arc<TunnelTable>, id: String, credential: &str) -> 
         Err(e) => return failed(e),
     };
     match tunnel.set_credential(credential, rt) {
-        Ok(()) => None,
+        Ok(()) => {
+            given.1 += 1;
+            None
+        }
         Err(e) => failed(e.to_string()),
     }
 }
@@ -2551,15 +2576,36 @@ fn tunnel_log_name(id: &str) -> String {
     }
 }
 
-/// Watch every open tunnel and tell the UI when one changes state or path.
-/// Holds only a Weak: when the api thread drops the table, the next sample
-/// fails to upgrade and this thread ends. The first sample of a tunnel is
-/// sent unconditionally, so a fresh one shows its state within a beat. The
+/// What the sampler saw of a tunnel: which it was and the credential it had
+/// ([`TunnelSlot::given`]), its status and its path.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq)]
+struct Sample {
+    given: (u64, u64),
+    status: u8,
+    path: u8,
+}
+
+/// Which of a tunnel's status and path the UI has not heard: what changed, all
+/// that is seen first of a tunnel, and the status after another credential,
+/// whatever it is. Refused again before the next sample, that looked like the
+/// one before it, and a ticket that nobody took passed for good.
+#[cfg(not(target_arch = "wasm32"))]
+fn news(before: Option<Sample>, now: Sample) -> (bool, bool) {
+    let same = before.filter(|before| before.given.0 == now.given.0);
+    let status = same.is_none_or(|before| before.given != now.given || before.status != now.status);
+    (status, same.is_none_or(|before| before.path != now.path))
+}
+
+/// Watch every open tunnel and tell the UI when one changes state or path
+/// ([`news`]). Holds only a Weak: when the api thread drops the table, the next
+/// sample fails to upgrade and this thread ends. The first sample of a tunnel
+/// is sent unconditionally, so a fresh one shows its state within a beat. The
 /// shared client's own event ring is drained into the log on the way.
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_tunnel_sampler(tunnels: std::sync::Weak<TunnelTable>, events: Sender<Event>) {
     let _ = thread::Builder::new().name("mstream-tunnel-watch".into()).spawn(move || {
-        let mut last: std::collections::HashMap<String, (u8, u8)> = Default::default();
+        let mut last: std::collections::HashMap<String, Sample> = Default::default();
         loop {
             let Some(tunnels) = tunnels.upgrade() else { return };
             let mut seen = Vec::new();
@@ -2573,21 +2619,21 @@ fn spawn_tunnel_sampler(tunnels: std::sync::Weak<TunnelTable>, events: Sender<Ev
                             tracing::info!("tunnel {shown}: {line}");
                         }
                     }
-                    seen.push((id.clone(), tunnel.status(), tunnel.path_kind()));
+                    seen.push((id.clone(), Sample { given: slot.given, status: tunnel.status(), path: tunnel.path_kind() }));
                 }
             }
             drop(tunnels);
-            last.retain(|id, _| seen.iter().any(|(seen_id, _, _)| seen_id == id));
-            for (id, status, path) in seen {
-                let before = last.insert(id.clone(), (status, path));
-                if before.map(|(s, _)| s) != Some(status) {
-                    let status = crate::quickconnect::TunnelStatus::from_code(status);
+            last.retain(|id, _| seen.iter().any(|(seen_id, _)| seen_id == id));
+            for (id, sample) in seen {
+                let (status, path) = news(last.insert(id.clone(), sample), sample);
+                if status {
+                    let status = crate::quickconnect::TunnelStatus::from_code(sample.status);
                     if events.send(Event::TunnelStatus { id: id.clone(), status }).is_err() {
                         return;
                     }
                 }
-                if before.map(|(_, p)| p) != Some(path) {
-                    let path = crate::quickconnect::TunnelPath::from_kind(path);
+                if path {
+                    let path = crate::quickconnect::TunnelPath::from_kind(sample.path);
                     if events.send(Event::TunnelPath { id, path }).is_err() {
                         return;
                     }
@@ -3760,6 +3806,55 @@ pub(crate) fn journey_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dial can give up half a minute after its tunnel was let go. Where the
+    /// server had been picked again by then, it took the next dial's tunnel
+    /// down with it: the port answered nothing, and all that was asked of the
+    /// server failed.
+    #[test]
+    fn a_dial_given_up_late_leaves_the_next_ones_tunnel_alone() {
+        let tunnels = TunnelTable::default();
+        let gives_up = |dial| dial_over(&tunnels, "a".into(), dial, Err(iroh_tunnel::DialError::Local("no answer".into())));
+        lock(&tunnels).slots.insert("a".into(), TunnelSlot { tunnel: None, dialling: Some(2), given: (0, 0) });
+        assert!(gives_up(1).is_none());
+        assert_eq!(lock(&tunnels).slots["a"].dialling, Some(2));
+        assert!(matches!(gives_up(2), Some(Event::TunnelFailed { rejected: false, .. })));
+        assert!(gives_up(2).is_none() && lock(&tunnels).slots.is_empty());
+    }
+
+    /// The numbers are given where a tunnel is asked for: each dial has its
+    /// own, and a second ask while one is out sends none.
+    #[test]
+    fn every_dial_has_a_number_of_its_own() {
+        let tunnels: Arc<TunnelTable> = Arc::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for dials in [1, 2] {
+            open_tunnel(&tunnels, "a".into(), "no code at all".into(), tx.clone());
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(20)), Ok(Event::TunnelFailed { .. })));
+            let table = lock(&tunnels);
+            assert_eq!((table.dials, table.slots.len()), (dials, 0));
+        }
+        lock(&tunnels).slots.insert("a".into(), TunnelSlot { tunnel: None, dialling: Some(2), given: (0, 0) });
+        open_tunnel(&tunnels, "a".into(), "no code at all".into(), tx);
+        assert_eq!(lock(&tunnels).dials, 2);
+    }
+
+    /// A connected server that refused one ticket and then the next, both
+    /// between two looks at its tunnel, was refused all along to the eye: the
+    /// second passed for good, nobody asked for another, and every read went
+    /// into a tunnel that dialled no more.
+    #[test]
+    fn a_status_is_told_again_after_another_ticket_and_of_another_tunnel() {
+        let (refused, connected) = (iroh_tunnel::STATUS_REJECTED, iroh_tunnel::STATUS_CONNECTED);
+        let seen = |given, status, path| Sample { given, status, path };
+        let before = seen((1, 0), refused, 0);
+        assert_eq!(news(None, before), (true, true), "the first look");
+        assert_eq!(news(Some(before), before), (false, false));
+        assert_eq!(news(Some(before), seen((1, 1), refused, 0)), (true, false), "refused again");
+        assert_eq!(news(Some(before), seen((1, 1), connected, 1)), (true, true));
+        assert_eq!(news(Some(before), seen((1, 0), refused, 1)), (false, true));
+        assert_eq!(news(Some(before), seen((2, 0), refused, 0)), (true, true), "another tunnel, whose path was not told");
+    }
 
     /// A command prints whole, and with it went the password typed, or the
     /// code that opens a server.

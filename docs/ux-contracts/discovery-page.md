@@ -2291,7 +2291,9 @@ screen names a choice, a place, a state or an action needed right there**
      {year}" on its header line, the credit the resolver's
      (the opener's — a card's `album_artist`, the Discover tile's, a
      Search album hit's — else the songs' agreeing `album-artist`, else
-     one artists-albums ask on the connected server, 8 s), or the
+     one artists-albums ask on the connected server, 8 s, made once more
+     where a guest token that had run out was refused to it, as soon as
+     access is renewed (multi-server.md clause 27; 2026-12-22)), or the
      disagreeing artists joined ", "; **nothing while it resolves**. It
      is data beside the name, no label: it gives way before the name and
      the word keeps its place. Opened from an artist's wall, the way
@@ -4844,3 +4846,14 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
     the path stood elsewhere, with no press. In cells it still does.
   - **As before, in either face**: a card says a cancelled copy, and on a
     page's line it leaves the word.
+- **2026-12-22 — An album's credit outlasts a renewal** (clause 156;
+  multi-server.md clause 27 and its log of the same day). A connected
+  server browsed over its own tunnel answers 401 once its guest ticket has
+  run out, and to the ask for an album's credit that was "no rows": no
+  credit on the header line for that visit, and so no "keep a copy" there,
+  though the album's tracks came a moment later. It is asked once more as
+  access is renewed, its 8 s counted anew. Where no renewal comes the page
+  goes without, and its marks are asked at once. Your own server's refusal
+  of it stays unsaid: the next read says it. And an album left and opened
+  again while its credit was still asked waits for its tracks first; it went
+  on loading until it was left.

@@ -1876,13 +1876,21 @@ pub struct KeepShelf {
 
 /// The album page's credit, step 3, while it is out (spec §4.1.3): the
 /// page it was asked for, and since when — 8 s without an answer is no
-/// answer.
+/// answer, unless nothing is out for it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreditAsk {
     seq: u64,
     generation: u64,
     node: LibraryNode,
     since: crate::clock::Instant,
+    /// The first song's, whose albums are asked for.
+    artist: String,
+    /// The session's guest token was refused to it: it is asked again once
+    /// access is renewed, and nothing is out until then. It waits for as long
+    /// as something may renew it ([`App::end_waits_for_no_renewal`]).
+    waits: bool,
+    /// It has been asked again, which is done once.
+    again: bool,
 }
 
 /// "By your layout" reads a folder's songs' tags only up to this many
@@ -2987,23 +2995,75 @@ impl App {
         }
         let artist = tracks.iter().find_map(|t| t.metadata.artist.clone().filter(|a| !a.trim().is_empty()));
         let (Some(artist), Some(_)) = (artist, self.session.peer.as_ref()) else { return Vec::new() };
-        let seq = self.keep.next_seq();
-        self.keep_shelf.credit = Some(CreditAsk { seq, generation: self.session_gen, node: node.clone(), since: crate::clock::Instant::now() });
-        vec![Effect::Api(ApiCmd::AlbumCredit { seq, generation: self.session_gen, artist })]
+        vec![self.album_credit_ask(node.clone(), artist, false)]
+    }
+
+    fn album_credit_ask(&mut self, node: LibraryNode, artist: String, again: bool) -> Effect {
+        let (seq, generation) = (self.keep.next_seq(), self.session_gen);
+        let since = crate::clock::Instant::now();
+        self.keep_shelf.credit = Some(CreditAsk { seq, generation, node, since, artist: artist.clone(), waits: false, again });
+        Effect::Api(ApiCmd::AlbumCredit { seq, generation, artist })
     }
 
     /// Step 3 answered: the one album of the page's name and year among
     /// the artist's — its credit, or that its rows disagree; anything
     /// else, unknown. Nothing once the page is another, or past its wait.
-    pub(super) fn album_credit_answered(&mut self, seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>>) -> Vec<Effect> {
+    ///
+    /// A guest token `refused` is no answer: it is asked again, once, at once
+    /// where the session has left that token, else as its access is renewed
+    /// (multi-server contract, clause 27). The parent's own 401 is one: the
+    /// next read says it.
+    pub(super) fn album_credit_answered(
+        &mut self,
+        seq: u64,
+        generation: u64,
+        rows: Option<Vec<ArtistAlbumRow>>,
+        refused: Option<String>,
+    ) -> Vec<Effect> {
         let Some(ask) = self.keep_shelf.credit.take_if(|ask| ask.seq == seq && ask.generation == generation) else {
             return Vec::new();
         };
+        if !self.album_page_up(&ask.node) {
+            return Vec::new();
+        }
+        if refused.is_some() && !ask.again {
+            if refused != self.session.token {
+                return vec![self.album_credit_ask(ask.node, ask.artist, true)];
+            }
+            if self.session_on_peer_bridge() {
+                let since = crate::clock::Instant::now();
+                self.keep_shelf.credit = Some(CreditAsk { since, waits: true, ..ask });
+                return self.guest_lapsed();
+            }
+        }
         if let (Some(rows), LibraryNode::Album { name, year, .. }) = (rows, &ask.node) {
             let (credit, compilation) = credit_of_rows(&rows, name, *year);
             self.album_credit_store(&ask.node, credit, compilation);
         }
         Vec::new()
+    }
+
+    /// The session's access was renewed: the credit that waited for it asked
+    /// again, for the page it was asked for.
+    pub(super) fn album_credit_renewed(&mut self) -> Option<Effect> {
+        let ask = self.keep_shelf.credit.take_if(|ask| ask.waits)?;
+        self.album_page_up(&ask.node).then(|| self.album_credit_ask(ask.node, ask.artist, true))
+    }
+
+    /// Whether the album page `node` is up, its tracks landed. One opened
+    /// again waits for them under the node it was asked by, which a credit
+    /// stored meanwhile would make another: they were let go by, and the page
+    /// waited for ever. Its tracks ask for its credit anew.
+    fn album_page_up(&self, node: &LibraryNode) -> bool {
+        self.library_stack.wants(node) && !self.library.loading
+    }
+
+    /// Nothing renews the session's access: a credit that waited for it is
+    /// not known, for this visit.
+    pub(super) fn album_credit_not_renewed(&mut self) {
+        if self.keep_shelf.credit.as_ref().is_some_and(|ask| ask.waits) {
+            self.keep_shelf.credit = None;
+        }
     }
 
     /// The credit found, on the page's node — while the page is still it.
@@ -3020,6 +3080,19 @@ impl App {
     /// The album page's credit is still being asked of its server.
     pub fn album_credit_resolving(&self) -> bool {
         self.keep_shelf.credit.as_ref().is_some_and(|ask| self.library_stack.wants(&ask.node))
+    }
+
+    /// Since when it is asked, for the walk, whose clock is its own.
+    #[cfg(test)]
+    pub(super) fn album_credit_since(&mut self) -> Option<&mut crate::clock::Instant> {
+        self.keep_shelf.credit.as_mut().map(|ask| &mut ask.since)
+    }
+
+    /// Whether the page's credit waits for the session's access to be renewed,
+    /// for the walk.
+    #[cfg(test)]
+    pub(super) fn album_credit_waits(&self) -> bool {
+        self.keep_shelf.credit.as_ref().is_some_and(|ask| ask.waits && self.library_stack.wants(&ask.node))
     }
 
     /// The album page on screen's credit, as it draws beside the album's
@@ -3118,7 +3191,8 @@ impl App {
     /// first time that landing is chosen; and the album page's credit ask
     /// given up after its wait.
     pub(crate) fn keep_tick(&mut self, now: crate::clock::Instant) -> Vec<Effect> {
-        if self.keep_shelf.credit.as_ref().is_some_and(|ask| now.saturating_duration_since(ask.since) >= CREDIT_WAIT) {
+        let given_up = |ask: &CreditAsk| !ask.waits && now.saturating_duration_since(ask.since) >= CREDIT_WAIT;
+        if self.keep_shelf.credit.as_ref().is_some_and(given_up) {
             self.keep_shelf.credit = None;
         }
         if !self.connected {

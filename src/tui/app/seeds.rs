@@ -95,6 +95,13 @@ impl SeedKey {
     pub fn is_on(&self, origin: &Origin) -> bool {
         crate::config::same_server(&self.server, &origin.server) && self.peer == origin.peer
     }
+
+    /// The key once the saved server `old` goes by `new`, where that is its
+    /// server, or its peer (`config::renamed_row`).
+    pub fn renamed(&self, old: &str, new: &str) -> Option<SeedKey> {
+        let (server, peer) = crate::config::renamed_row(&self.server, self.peer, old, new)?;
+        Some(SeedKey::new(&Origin { server, peer }, &self.path))
+    }
 }
 
 /// One row of a list.
@@ -373,8 +380,8 @@ impl Seeds {
     pub fn rename_server(&mut self, old: &str, new: &str) -> bool {
         let mut changed = false;
         for seed in self.more_like.iter_mut().chain(self.less_like.iter_mut()) {
-            if let Some(renamed) = crate::config::renamed_identity(&seed.key.server, old, new) {
-                seed.key.server = renamed.trim_end_matches('/').to_string();
+            if let Some(renamed) = seed.key.renamed(old, new) {
+                seed.key = renamed;
                 changed = true;
             }
         }
@@ -1714,6 +1721,11 @@ mod tests {
         assert_eq!(seeds.more_like[1].key.server, "http://new:3000");
         assert_eq!(seeds.less_like[0].key, SeedKey::new(&Origin { server: "http://new:3000".into(), peer: Some(3) }, "c"));
         assert_eq!(seeds.more_like[0].key, SeedKey::new(&other, "b"), "another server's rows stay");
+        let numbered = |row| crate::config::peer_identity("http://new:3000", row);
+        assert!(seeds.rename_server(&numbered(3), &numbered(9)), "a peer that comes back under another number");
+        assert_eq!(seeds.less_like[0].key.peer, Some(9));
+        assert!(!seeds.rename_server(&numbered(4), &numbered(5)));
+        assert!(seeds.rename_server(&numbered(9), &numbered(3)));
         assert!(!seeds.rename_server("http://gone:1", "http://x:1"));
         assert!(seeds.drop_where(|k| crate::config::same_server(&k.server, "http://new:3000") && k.peer == Some(3)));
         assert!(seeds.less_like.is_empty() && seeds.more_like.len() == 2, "the peer's rows only");

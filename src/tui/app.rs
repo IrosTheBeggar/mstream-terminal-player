@@ -1072,6 +1072,9 @@ pub struct DirectState {
     /// The ticket the peer refused at the handshake, or that its wall
     /// answered 401 to: not dialled again; the next ask is a re-mint.
     pub refused: Option<String>,
+    /// The peer's tunnel was connected since the ticket in hand came: refused
+    /// after that, the next is asked for at once, and else after the gap.
+    pub taken: bool,
 }
 
 /// The rooms whose answers are the browsed server's: what one waits for when
@@ -1115,7 +1118,8 @@ pub(crate) fn ticket_stale(ticket: &crate::api::types::DirectTicket, now: std::t
 }
 
 /// A tunnel's failed dials, for the ladder — and a cover's or a shape's
-/// failed fetches, spaced by the same rungs.
+/// failed fetches, and the moves of a peer's session, spaced by the same
+/// rungs.
 #[derive(Debug, Clone)]
 pub struct TunnelRetry {
     pub failed_at: crate::clock::Instant,
@@ -1948,9 +1952,21 @@ pub struct App {
     /// Moves of a session's transport still out: the worker answers each with
     /// a `Retargeted` or a `RetargetFailed`.
     moves_out: u32,
+    /// The failures of the session's moves since one last landed, for the
+    /// ladder they are made again by ([`App::move_when_due`]). None too once
+    /// the session is another.
+    move_retry: Option<TunnelRetry>,
+    /// Whether the session was seated at a peer's own tunnel, by its Connected
+    /// or by its last move: with that tunnel let go, its port may be another's
+    /// ([`App::at_a_port_let_go`]).
+    seated_direct: bool,
     /// The name the session's Connected came under. The worker knows the
     /// session by it, whatever its server was renamed to since.
     seated_as: String,
+    /// What the session's server is called once its parent lists it under
+    /// another number and the saved list has it no more under the session's,
+    /// until the session has gone over ([`App::renumbered`]).
+    session_name: Option<String>,
     /// The server whose pairing code was found gone ([`App::begin`]). The
     /// session names none from then on, and what it still holds is that one's.
     unpaired: String,
@@ -2375,7 +2391,10 @@ impl App {
             connecting_direct: None,
             room_asks: RoomAsks::default(),
             moves_out: 0,
+            move_retry: None,
+            seated_direct: false,
             seated_as: String::new(),
+            session_name: None,
             unpaired: String::new(),
             unlisted: Default::default(),
             opens_at: None,
@@ -2902,12 +2921,7 @@ impl App {
     pub fn server_display(&self) -> String {
         // A peer is named, and named through its parent.
         if let Some((parent, _)) = &self.session.peer {
-            let name = self
-                .servers
-                .iter()
-                .find(|s| crate::config::same_server(&s.id, &self.session.server_id))
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| self.session.server_id.clone());
+            let name = self.server_name_of(&self.session.server_id);
             return format!("{name} via {}", crate::quickconnect::display_server(parent));
         }
         if crate::quickconnect::is_tunnel_id(&self.session.server_id) {
@@ -4091,14 +4105,13 @@ impl App {
         crate::config::same_server(id, self.session_transport()).then(|| token.to_string())
     }
 
-    /// What to call a server identity: the book's name, else the identity
-    /// as it should be shown.
+    /// What to call a server identity: the book's name, else the name of the
+    /// session's own server that the book has under another number by now, else
+    /// the identity as it should be shown.
     pub(crate) fn server_name_of(&self, id: &str) -> String {
-        self.servers
-            .iter()
-            .find(|s| crate::config::same_server(&s.id, id))
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| crate::quickconnect::display_server(id))
+        let booked = self.servers.iter().find(|s| crate::config::same_server(&s.id, id)).map(|s| s.name.clone());
+        let own = || self.session_name.clone().filter(|_| crate::config::same_server(id, &self.session.server_id));
+        booked.or_else(own).unwrap_or_else(|| crate::quickconnect::display_server(id))
     }
 
     /// Whether a row is the session's own — same server, same peer or none.
@@ -4621,8 +4634,10 @@ impl App {
     pub fn tick_at(&mut self, now: crate::clock::Instant) -> Vec<Effect> {
         let mut effects = self.reconcile_direct(now);
         effects.extend(self.reconcile_tunnels(now));
-        // Behind the two that ask for a renewal: what neither did is not
-        // coming.
+        // Behind the tunnels: one just let go is what it moves away from.
+        effects.extend(self.move_when_due(now));
+        // Behind the three that bring a renewal: what none of them did is
+        // not coming.
         self.end_waits_for_no_renewal();
         effects.extend(self.probe_stall(now));
         effects.extend(self.stats_flush_due(now));
@@ -6099,7 +6114,7 @@ impl App {
             // browsed (keep-a-copy spec §3.2).
             Event::OwnPing { server, ping } => self.keep_own_pinged(server, ping),
             // The album page's credit, step 3 (keep-a-copy spec §4.1.3).
-            Event::AlbumCredit { seq, generation, rows } => self.album_credit_answered(seq, generation, rows),
+            Event::AlbumCredit { seq, generation, rows, refused } => self.album_credit_answered(seq, generation, rows, refused),
             Event::AlbumArt { file, art, settled, small } => {
                 // Keyed by the server's own filename, an answer is never
                 // stale: one that lands after the player has moved on just
@@ -6259,6 +6274,8 @@ impl App {
                 if self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
+                    self.move_retry = None;
+                    self.note_the_seat();
                     return self.access_renewed();
                 }
                 Vec::new()
@@ -6275,12 +6292,14 @@ impl App {
                     self.refuse_ticket(&identity, &guest, false);
                 }
                 // The session keeps the transport it had; say why the move
-                // did not happen. A room that waited for it is told the
-                // reason alone: where it stays is what refused it.
-                if crate::config::same_server(&identity, &self.session.server_id)
-                    && (self.renewal_coming() || !self.end_lapsed_waits(&says))
-                {
-                    self.info(format!("{what}: {why} — staying on the current path"));
+                // did not happen, the first time. A room that waited for it is
+                // told the reason alone: where it stays is what refused it.
+                if crate::config::same_server(&identity, &self.session.server_id) {
+                    let first = self.move_failed();
+                    let told = !self.renewal_coming() && self.end_lapsed_waits(&says);
+                    if first && !told {
+                        self.info(format!("{what}: {why} — staying on the current path"));
+                    }
                 }
                 Vec::new()
             }

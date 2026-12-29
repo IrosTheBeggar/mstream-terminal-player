@@ -122,12 +122,83 @@ impl App {
             && ends.is_none_or(|ends| std::time::SystemTime::now() < ends)
     }
 
+    /// Whether it serves the session just now, too. A tunnel that has lost its
+    /// way and dials again has each read wait for seconds, and a move made
+    /// onto it all that is pressed meanwhile, where the parent's proxies
+    /// answer at once. So no session is opened there, and none moved, before it
+    /// is connected.
+    fn own_way_serves(&self) -> bool {
+        let connected = crate::quickconnect::TunnelStatus::Connected;
+        let tunnel = self.tunnels.get(&self.session.server_id);
+        matches!(tunnel, Some(super::TunnelState::Up { status, .. }) if *status == connected) && self.own_way_open()
+    }
+
+    /// The session has an address, by its Connected or by a move: whether
+    /// that is a peer's own tunnel's.
+    pub(super) fn note_the_seat(&mut self) {
+        self.seated_direct = self.session_is_direct() || self.session_on_peer_bridge();
+    }
+
+    /// Whether the session is still at the port of a peer's tunnel that was
+    /// let go: nothing answers there, or another server whose tunnel was
+    /// handed the port since. Where that is the parent's, the address alone
+    /// would do; how the session was seated tells, whatever became of the
+    /// ticket it was seated with.
+    pub(super) fn at_a_port_let_go(&self) -> bool {
+        if self.session.peer.is_none() || self.session_is_direct() {
+            return false;
+        }
+        let anothers = |(id, _): (&str, &str)| !crate::config::same_server(id, self.session_transport());
+        self.seated_direct
+            || self.session_on_peer_bridge()
+            || self.tunnel_at(&self.session.server).is_some_and(anothers)
+    }
+
+    /// Once a tick: the move that a peer's session is due, asked of where it
+    /// stands and not of what went wrong (contract clause 27). At a port let
+    /// go it goes to the peer's own tunnel, where that serves, or to the
+    /// parent's proxies; at the proxies, to the peer's own tunnel. The events
+    /// that open or shut a way move it as they come: this makes the move that
+    /// failed, or had nowhere to go yet, again. One that failed waits for its
+    /// rung of the tunnels' ladder, one that could not be sent for the next
+    /// tick.
+    pub(super) fn move_when_due(&mut self, now: crate::clock::Instant) -> Option<Effect> {
+        let own_way = self.own_way_serves();
+        let due = self.connected && (self.at_a_port_let_go() || own_way && !self.session_is_direct());
+        if !due {
+            return None;
+        }
+        let waits = self
+            .move_retry
+            .as_ref()
+            .is_some_and(|retry| now.duration_since(retry.failed_at) < super::tunnel_retry_delay(retry.failures));
+        if waits || self.moves_out > 0 {
+            return None;
+        }
+        if own_way {
+            let pid = self.session.server_id.clone();
+            self.retarget_to_direct(&pid)
+        } else {
+            self.retarget_to_proxy()
+        }
+    }
+
+    /// A move of the session's failed: one more rung before the next. Whether
+    /// it is the first since the session last moved, or was seated.
+    pub(super) fn move_failed(&mut self) -> bool {
+        let failed_at = crate::clock::Instant::now();
+        let retry = self.move_retry.get_or_insert(super::TunnelRetry { failed_at, failures: 0 });
+        retry.failures += 1;
+        retry.failed_at = failed_at;
+        retry.failures == 1
+    }
+
     /// The Connect for a peer session over the peer's own tunnel; `None`
-    /// when it rides the parent instead ([`App::own_way_open`]). The session
+    /// when it rides the parent instead ([`App::own_way_serves`]). The session
     /// keeps its parent's address until the tunnel has answered: a Connect
     /// that fails leaves Try again one that outlives the tunnel.
     fn connect_direct(&mut self) -> Option<Vec<Effect>> {
-        if !self.own_way_open() {
+        if !self.own_way_serves() {
             return None;
         }
         let pid = self.session.server_id.clone();
@@ -242,7 +313,7 @@ impl App {
 
     /// The session's guest token was refused: what the rooms wait for is
     /// asked again once it has a better one (contract clause 27).
-    fn guest_lapsed(&mut self) -> Vec<Effect> {
+    pub(super) fn guest_lapsed(&mut self) -> Vec<Effect> {
         self.room_asks.lapsed = ASKING_ROOMS.map(|tab| self.room_waits(tab));
         let pid = self.session.server_id.clone();
         if let Some(guest) = self.session.token.clone() {
@@ -274,10 +345,12 @@ impl App {
     /// and the line that said it was being renewed goes.
     pub(super) fn access_renewed(&mut self) -> Vec<Effect> {
         self.take_renewing_down();
-        let effects = self.ask_lapsed_rooms();
+        let mut effects = self.ask_lapsed_rooms();
         if !effects.is_empty() {
             self.room_asks.renewals += 1;
         }
+        // An album's credit is no room's, and has its one time more.
+        effects.extend(self.album_credit_renewed());
         effects
     }
 
@@ -329,6 +402,7 @@ impl App {
     /// No renewal: the rooms that waited for one end as they do when their
     /// ask fails, and `why` is said. False where none waited.
     pub(super) fn end_lapsed_waits(&mut self, why: &str) -> bool {
+        self.album_credit_not_renewed();
         let lapsed = std::mem::take(&mut self.room_asks.lapsed);
         let mut ended = false;
         for (tab, lapsed) in ASKING_ROOMS.into_iter().zip(lapsed) {
@@ -360,6 +434,7 @@ impl App {
         if self.renewal_coming() {
             return;
         }
+        self.album_credit_not_renewed();
         if self.room_asks.lapsed == [false; 3] {
             if self.connected && self.tunnel_wait.is_none() {
                 self.take_renewing_down();
@@ -458,11 +533,9 @@ impl App {
     }
 
     /// The saved server `old` was re-addressed as `new` (the servers room's
-    /// edit; multi-server clause 1): every reference the App holds follows
-    /// — the queued rows' origins and the plays owed under them, the
-    /// session's own identity or its peer's parent, the DJ's server and
-    /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the
-    /// lane's marks of them (decision 39).
+    /// edit; multi-server clause 1): every reference the App holds follows,
+    /// the session's own identity, or its peer's parent, and all the others
+    /// ([`App::rename_kept`]).
     ///
     /// True where the caller has to connect the session anew. None is up: it
     /// did not answer at the old address, or its Connect is still out, asked
@@ -471,21 +544,69 @@ impl App {
     /// old name and is let go with it; or a move onto that or off it is still
     /// out, whose answer names the old one too.
     pub(crate) fn rename_server(&mut self, old: &str, new: &str) -> bool {
+        self.rename_kept(old, new);
         let picked = self.session.server_id.clone();
+        if let Some(renamed) = crate::config::renamed_identity(&picked, old, new) {
+            self.session.server_id = renamed;
+        }
+        if let Some((parent, _)) = self.session.peer.as_mut()
+            && let Some(renamed) = crate::config::renamed_identity(parent, old, new)
+        {
+            *parent = renamed;
+        }
+        let renamed = self.session.server_id != picked;
+        let down = renamed && !self.connected;
+        self.connecting &= !down;
+        down || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
+    }
+
+    /// The parent of the connected server `old` lists it as `new` now, under
+    /// another number (multi-server clause 22): all that is kept of it follows
+    /// ([`App::rename_kept`]). The session does not: its reads name the number
+    /// it was seated with, so it goes over by a switch, once the user's hands
+    /// are free (`gui::servers::hand_over`).
+    ///
+    /// A row that waits for access to be renewed is not renewed as the old one,
+    /// and is played as the new.
+    pub(crate) fn renumbered(&mut self, old: &str, new: &str) -> Vec<Effect> {
+        self.rename_kept(old, new);
+        // The saved list has the new one alone by now, and it is of one name
+        // with the old.
+        if crate::config::same_server(&self.session.server_id, old) {
+            self.session_name = Some(self.server_name_of(new));
+        }
+        match self.tunnel_wait.take_if(|wait| crate::config::same_server(&wait.id, old)) {
+            Some(wait) => self.play_row_resuming(wait.index),
+            None => Vec::new(),
+        }
+    }
+
+    /// `old` goes by `new` in all that names a server but the session: the
+    /// queued rows' origins and the plays owed under them, the DJ's server and
+    /// Play from's home, Auto DJ's seed rows (auto-dj clause 66) and the lane's
+    /// marks of them (decision 39).
+    fn rename_kept(&mut self, old: &str, new: &str) {
         let rename = |id: &mut String| {
             if let Some(renamed) = crate::config::renamed_identity(id, old, new) {
                 *id = renamed;
             }
         };
+        let follow = |origin: &mut super::Origin| {
+            if let Some((server, peer)) = crate::config::renamed_row(&origin.server, origin.peer, old, new) {
+                *origin = super::Origin { server, peer };
+            }
+        };
         for item in &mut self.queue.items {
-            rename(&mut item.origin.server);
+            follow(&mut item.origin);
         }
         self.queue.touch();
         for owed in &mut self.stats.outbox {
-            rename(&mut owed.origin.server);
+            follow(&mut owed.origin);
+            // A parent lets a play go by whose number it does not list.
+            owed.play.peer_id = owed.origin.peer;
         }
         if let Some(session) = self.stats.session.as_mut() {
-            rename(&mut session.origin.server);
+            follow(&mut session.origin);
         }
         let backoff = std::mem::take(&mut self.stats.backoff);
         self.stats.backoff = backoff
@@ -495,10 +616,6 @@ impl App {
                 (server, until)
             })
             .collect();
-        rename(&mut self.session.server_id);
-        if let Some((parent, _)) = self.session.peer.as_mut() {
-            rename(parent);
-        }
         if let Some(server) = self.dj_server.as_mut() {
             rename(server);
         }
@@ -511,10 +628,7 @@ impl App {
             rename(home);
         }
         self.seeds.rename_server(old, new);
-        let rekey = |key: &super::SeedKey| match crate::config::renamed_identity(&key.server, old, new) {
-            Some(server) => super::SeedKey { server: server.trim_end_matches('/').to_string(), ..key.clone() },
-            None => key.clone(),
-        };
+        let rekey = |key: &super::SeedKey| key.renamed(old, new).unwrap_or_else(|| key.clone());
         self.lane.picked = self.lane.picked.iter().map(rekey).collect();
         self.lane.last_started = self.lane.last_started.as_ref().map(rekey);
         // The blend's marks follow too (decision 39): a quick skip of the
@@ -527,10 +641,6 @@ impl App {
                 self.lane.passed_over.push(key);
             }
         }
-        let renamed = self.session.server_id != picked;
-        let down = renamed && !self.connected;
-        self.connecting &= !down;
-        down || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
     }
 
     /// The peer a sign-in at `identity` is for: the session's own, when
@@ -576,6 +686,7 @@ impl App {
         // The tunnel it may still be waiting for goes too: a server seated by
         // its answer alone, as a pasted code's is, never comes by `begin`.
         self.pending_tunnel = None;
+        self.session_name = None;
         self.announced = None;
         self.search_hits = None;
         self.search_summary = None;
@@ -601,8 +712,10 @@ impl App {
         self.browse_undo = None;
         self.browse_undone = None;
         self.files.loading = true;
-        // What the rooms waited for through a lapse was the old server's.
+        // What the rooms waited for through a lapse was the old server's, and
+        // so were the moves that failed.
         self.room_asks = RoomAsks::default();
+        self.move_retry = None;
         // The album wall was the old server's too, and so were the
         // Artists and Genres lists.
         self.albums = None;
@@ -670,8 +783,10 @@ impl App {
                 self.unpaired.clear();
                 self.connected = true;
                 self.connecting = false;
+                self.move_retry = None;
                 self.session.server = server;
                 self.session.server_id = id;
+                self.note_the_seat();
                 let just_signed_in = username.is_some() && token.is_some();
                 if token.is_some() {
                     self.session.token = token;
@@ -800,8 +915,9 @@ impl App {
                 // A peer's own tunnel, or the ticket for it, came while the
                 // session was on its way through the parent. Each moves a
                 // session as it comes, and there was none to move. Behind the
-                // first folder's ask, which waits for no move.
-                if self.own_way_open() && !self.session_is_direct() {
+                // first folder's ask, which waits for no move. One that dials
+                // again takes it once it is connected ([`App::move_when_due`]).
+                if self.own_way_serves() && !self.session_is_direct() {
                     let pid = self.session.server_id.clone();
                     effects.extend(self.retarget_to_direct(&pid));
                 }
@@ -886,6 +1002,9 @@ impl App {
                     },
                 );
                 self.tunnel_retry.remove(&id);
+                if let Some(state) = self.direct.get_mut(&id) {
+                    state.taken = true;
+                }
                 self.path_came_up();
                 let mut effects = Vec::new();
                 if self.pending_tunnel.as_deref() == Some(id.as_str()) {
@@ -976,15 +1095,23 @@ impl App {
                 }
                 // A running peer tunnel whose supervisor gave up on the guest
                 // token: the parent re-mints it, and the swap re-dials at
-                // once (contract clause 27). A Quick Connect server's
-                // rotated code is a re-pair, not a retry.
-                if status == crate::quickconnect::TunnelStatus::Rejected
-                    && id.starts_with(crate::config::PEER_ID_PREFIX)
+                // once (contract clause 27). One refused before the tunnel
+                // was ever connected with it waits out the gap: a peer that
+                // takes none of them would have its parent mint without end.
+                // A Quick Connect server's rotated code is a re-pair, not a
+                // retry.
+                if id.starts_with(crate::config::PEER_ID_PREFIX)
                     && let Some(state) = self.direct.get_mut(&id)
-                    && state.refused.is_none()
                 {
-                    state.refused = state.ticket.as_ref().map(|t| t.ticket.clone());
-                    state.last_ask = None;
+                    if status == crate::quickconnect::TunnelStatus::Connected {
+                        state.taken = true;
+                    }
+                    if status == crate::quickconnect::TunnelStatus::Rejected && state.refused.is_none() {
+                        state.refused = state.ticket.as_ref().map(|t| t.ticket.clone());
+                        if state.taken {
+                            state.last_ask = None;
+                        }
+                    }
                 }
                 Vec::new()
             }
@@ -1036,6 +1163,7 @@ impl App {
                 state.ticket = Some(ticket.clone());
                 state.fetched_at = Some(now);
                 state.refused = None;
+                state.taken = false;
                 match self.tunnels.get(&pid) {
                     // In place: same port, the queued URLs survive; only what
                     // is asked for from now on carries the new token.
@@ -1044,8 +1172,11 @@ impl App {
                             id: pid.clone(),
                             credential: ticket.ticket.as_str().into(),
                         }));
+                        // Read by the parent meanwhile, the session goes over
+                        // once the tunnel is connected (`move_when_due`).
                         if browsed
                             && self.connected
+                            && (self.session_is_direct() || self.own_way_serves())
                             && let Some(effect) = self.retarget_to_direct(&pid)
                         {
                             effects.push(effect);

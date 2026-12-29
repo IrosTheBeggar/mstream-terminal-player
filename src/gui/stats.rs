@@ -127,9 +127,14 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
     }
 }
 
+/// Whether a modal of the page's is up.
+pub(super) fn modal_up(gui: &Gui) -> bool {
+    gui.stats.page.as_ref().is_some_and(Page::modal_open)
+}
+
 /// The screen's keys (contract clause 4). Returns true to quit.
 pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
-    let modal = gui.stats.page.as_ref().is_some_and(Page::modal_open);
+    let modal = modal_up(gui);
     if !modal {
         match key.code {
             KeyCode::Char('q') => return true,
