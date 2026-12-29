@@ -6,17 +6,20 @@
 //! share (`browse::egui_view::tests`), handed a view read off a Gui the cells
 //! drew.
 
+use std::collections::BTreeSet;
+
 use egui::{PointerButton, Pos2, Rangef, Stroke};
 use ratatui::layout::Rect;
 use rust_i18n::t;
+use serde_json::json;
 
 use super::super::tests::{Stand, album, artist_gui, every_way_in_reaches_its_card, page_gui, song, stand_gui, stands, wall_gui};
 use super::super::{Grid, shape, wall_albums, wall_ref};
 use super::*;
-use crate::api::types::{AlbumCredit, MoodFilter, MoodScale, Track};
+use crate::api::types::{AlbumCredit, JobMark, MoodFilter, MoodScale, PluginJob, Track};
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::browse::egui_view::{Stands, geom};
-use crate::gui::keep_doors;
+use crate::gui::keep_doors::{self, tests as copies};
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{FRAME, draw_at};
 use crate::gui::middle::{self, Room, RoomSlot};
@@ -24,6 +27,7 @@ use crate::gui::moods::{self, MoodAct};
 use crate::gui::window::ByHand;
 use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::Pal;
+use crate::gui::ytdl_here::SpotWords;
 use crate::gui::{ALBUMS_NAV, Faces, Gui, List, RowVerb, discover};
 use crate::setup::tests::{in_locale, in_own_process};
 use crate::tui::app::{Capture, Effect, SonicSide, Tab};
@@ -582,13 +586,15 @@ fn an_albums_head_gives_way_in_points_in_the_cells_order() {
                     credit,
                     year: runs(" · 2019"),
                     count: runs("3 items") + 16.0,
+                    tail: 0.0,
+                    spot: 0.0,
                 };
                 let stands = fit(ui, &line, named);
                 let credited = stands.title.len() > name.len();
                 if credit.is_some() && !named && !credited {
                     assert_eq!(stands, fit(ui, &Line { credit: None, ..line }, false), "{name} in {room}: as with no credit");
                 }
-                let Stands { short, title, room: given, year, count } = stands;
+                let Stands { short, title, room: given, year, count, .. } = stands;
                 let wide = studio::width_of(ui, &title, strong(13.0));
                 let whole = wide <= given;
                 let used = if short { 24.0 } else { line.lead.0 } + wide.min(given) + if year { line.year } else { 0.0 } + if count { line.count } else { 0.0 };
@@ -881,6 +887,236 @@ fn an_albums_page_says_why_it_has_no_song_to_show() {
     assert!(shot.has("0 of 3") && shot.spot(&opens(0)).is_some(), "{:?}", shot.line(ONE));
 }
 
+// ── An album's page on a peer ──────────────────────────────────────────────
+
+/// What `up` brings on a peer's session, drawn by egui with the queue open,
+/// the copies it looks up answered from `jobs`.
+fn peers(up: &dyn Fn(&mut Gui), jobs: &[PluginJob]) -> Gui {
+    let mut gui = copies::peer_gui();
+    up(&mut gui);
+    let mut gui = shown(gui);
+    copies::land_lookups(&mut gui, jobs);
+    drawn(&mut gui);
+    gui
+}
+
+/// The page of Boukmanflow's Borrowed Tapes, its three songs landed.
+fn borrowed(gui: &mut Gui) {
+    copies::album_page(gui, copies::tapes_node(AlbumCredit::Known("Boukmanflow".into())), copies::tapes(Some("Boukmanflow")));
+}
+
+/// The key of that album's copies.
+const BORROWED: &str = "album:boukmanflow|borrowed tapes";
+
+/// The copy under `key` of a whole album or of all of an artist's, as its
+/// `scope` says, standing at `mark`.
+fn copy(mark: JobMark, scope: &str, key: &str) -> PluginJob {
+    let mut job = copies::folder_job(mark);
+    (job.key, job.params.scope) = (Some(key.into()), Some(scope.into()));
+    job
+}
+
+/// How a state is said in English where egui says it, `word` its own, in what
+/// ink, and how far in after its check: "! " before the three troubles in the
+/// gold, a check before the two that came through.
+fn said_of(mark: JobMark, word: &str, pal: &Pal) -> (String, egui::Color32, f32) {
+    match mark {
+        JobMark::Copying => (word.into(), pal.accent, 0.0),
+        JobMark::Kept => (word.into(), pal.ok, 16.0),
+        JobMark::Yours => (word.into(), pal.dim, 16.0),
+        JobMark::Failed | JobMark::Stopped | JobMark::Refused => (format!("! {word}"), pal.gold, 0.0),
+        JobMark::Waiting | JobMark::Stopping | JobMark::Cancelled => (word.into(), pal.dim, 0.0),
+    }
+}
+
+/// A page's spot as Keep a copy hands it to the face, drawn and a button: the
+/// word, or the state `mark`.
+fn keeps(mark: Option<JobMark>) -> SpotWords {
+    let spot = keep_doors::PageSpot { cells: 0, planned: Some(keep_doors::Spot { mark, live: true }), shown: true };
+    keep_doors::spot_words(&spot).expect("a page with a spot").0
+}
+
+/// The words on line one, from the left.
+fn line_one(shot: &Shot) -> Vec<String> {
+    shot.line(ONE).into_iter().map(|text| text.words).collect()
+}
+
+/// On a peer's album Keep a copy's word stands 24 after the year, in the
+/// accent, or in its place how the album's own copy stands: in its token, a
+/// trouble behind its "! ", kept and yours led by the kit's check. A copy that
+/// was cancelled leaves the word. Either is one button on the line's baseline,
+/// and a press on it is Keep a copy's. While a song is held the word goes and
+/// a state stays, and nothing else on the line moves. In a room wide enough
+/// for all of it in any face. Guards a page that says nothing of its copy, one
+/// that says it of a row's, and a line that closes up as a song is picked up.
+#[test]
+fn a_peers_album_says_keep_a_copy_or_how_its_copy_stands_after_its_year() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::sized(160, 30, true);
+    let baseline = rig.baseline(ONE);
+    for state in std::iter::once(None).chain(copies::MARKS.map(Some)) {
+        let jobs: Vec<PluginJob> = state.map(|(mark, _)| copy(mark, "album", BORROWED)).into_iter().collect();
+        let mut gui = peers(&borrowed, &jobs);
+        let state = state.filter(|(mark, _)| *mark != JobMark::Cancelled);
+        let (said, ink, indent) = state.map_or_else(|| ("keep a copy".into(), pal.accent, 0.0), |(mark, word)| said_of(mark, word, &pal));
+        let rest = rig.rest(&page(&gui), AWAY);
+        assert_eq!(line_one(&rest), ["Albums", "Borrowed Tapes \u{2014} Boukmanflow", " · 2019", said.as_str(), "3 items"], "{said}");
+        let (year, word) = (rest.text(" · 2019"), rest.text(&said));
+        let own = rest.spot(&Act::KeepWord).unwrap_or_else(|| panic!("{said}: a button"));
+        assert!(near(own.min.x, year.rect.max.x + 24.0) && near(word.rect.min.x, own.min.x + indent), "{said}: 24 after the year: {own:?}, {word:?}, {year:?}");
+        assert!(word.ink == ink && word.font == body(13.0) && !word.cut && near(word.baseline, baseline), "{said}: {word:?}");
+        let check = rest.inked_in(egui::Rect::from_x_y_ranges(own.min.x..=own.min.x + 10.0, ONE));
+        let inks: Vec<egui::Color32> = check.iter().map(|(.., ink)| *ink).collect();
+        assert_eq!(inks, if indent > 0.0 { vec![ink] } else { Vec::new() }, "{said}: its check: {check:?}");
+        assert_eq!(rig.press(&page(&gui), own.center()).presses, [(own.center(), Act::KeepWord)], "{said}: its press");
+
+        gui.app.library.state.select(Some(1));
+        gui.albums.wall.tracks.held = true;
+        drawn(&mut gui);
+        let held = rig.rest(&page(&gui), AWAY);
+        let others = |shot: &Shot| shot.line(ONE).into_iter().filter(|text| text.words != said).map(|text| (text.words, text.rect)).collect::<Vec<_>>();
+        assert_eq!(held.has(&said), state.is_some(), "{said}: with a song held");
+        assert_eq!(others(&held), others(&rest), "{said}: and the rest of the line where it was");
+    }
+}
+
+/// A peer's album has no word before its credit is known, for Keep a copy
+/// could not name the album: while it is asked the line is the way back, the
+/// name and the year, and with the answer the credit and the word are there.
+/// The artist's loose tracks, and an album whose songs are credited apart, have
+/// none. Guards a word whose press would open nothing.
+#[test]
+fn a_peers_album_has_no_word_before_its_credit_is_known() {
+    let _en = in_locale("en");
+    let mut rig = Rig::sized(160, 30, true);
+    let mut gui = peers(&|gui| copies::album_page(gui, copies::tapes_node(AlbumCredit::Unknown), copies::tapes(None)), &[]);
+    let asked = |effect: &Effect| match effect {
+        Effect::Api(ApiCmd::AlbumCredit { seq, generation, .. }) => Some((*seq, *generation)),
+        _ => None,
+    };
+    let (seq, generation) = gui.pending.iter().find_map(asked).expect("its credit asked");
+    assert_eq!(line_one(&rig.rest(&page(&gui), AWAY)), ["Albums", "Borrowed Tapes", " · 2019", "3 items"], "while it is asked");
+    assert_eq!(page(&gui).spot, None);
+
+    let rows = copies::bouk_wall().iter().map(Album::as_row).collect();
+    let effects = gui.app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+    gui.pend(effects);
+    drawn(&mut gui);
+    let known = rig.rest(&page(&gui), AWAY);
+    assert_eq!(line_one(&known), ["Albums", "Borrowed Tapes \u{2014} Boukmanflow", " · 2019", "keep a copy", "3 items"], "once it is known");
+    assert!(known.spot(&Act::KeepWord).is_some());
+
+    let split = LibraryNode::Album {
+        name: "Split Series".into(),
+        artist: None,
+        album_artist: AlbumCredit::Disagree(vec!["ALM".into(), "Boukmanflow".into()]),
+        year: Some(2022),
+        compilation: false,
+    };
+    for (node, title) in [(LibraryNode::album("", None), "Singles"), (split, "Split Series \u{2014} ALM, Boukmanflow")] {
+        let gui = peers(&|gui| copies::album_page(gui, node.clone(), copies::tapes(None)), &[]);
+        let shot = rig.rest(&page(&gui), AWAY);
+        assert!(shot.has(title) && !shot.has("keep a copy") && shot.spot(&Act::KeepWord).is_none(), "{title}: {:?}", line_one(&shot));
+    }
+}
+
+/// The songs of a peer's album lead with how their copies stand, what the
+/// album's copy did with each: copied, already here, or failed; `..` leads with
+/// nothing. Each mark is in its token, and after the dwell says its word
+/// alone, with no glyph and no "! ". A press on it opens the song's row, as one
+/// on its title does. On your own server the same page asks nothing of the
+/// copies, and has neither a mark nor the word. Guards marks a row too high
+/// under `..`, a mark that takes its row's press, and Keep a copy offered of
+/// what is yours.
+#[test]
+fn a_peers_songs_lead_with_their_copies_marks_and_say_them_in_words() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let from = |k: usize| copies::tapes(Some("Boukmanflow"))[k].filepath.clone();
+    let account = json!({ "scope": "album", "stopped": null, "songs": { "total": 3,
+        "copied": [{ "from": from(0), "filepath": "copies/a.mp3" }],
+        "skipped": [{ "from": from(1), "why": "owned", "at": "music/b.mp3" }],
+        "failed": [{ "from": from(2) }] } });
+    let gui = peers(&borrowed, &[copies::job(50, BORROWED, Some("album"), "done", 1, account)]);
+    let Body::Rows(rows) = page(&gui).body else { panic!("its rows") };
+    assert_eq!(rows.marks, [None, Some(JobMark::Kept), Some(JobMark::Yours), Some(JobMark::Failed)]);
+
+    let mut rig = Rig::new();
+    let lead = |k: usize| egui::Rect::from_x_y_ranges(LEFT..=LEFT + 20.0, row(k));
+    let rest = rig.rest(&page(&gui), AWAY);
+    assert!(rest.inked_in(lead(0)).is_empty(), "`..` has none");
+    for (k, words, ink) in [(1, "kept", pal.ok), (2, "yours", pal.dim), (3, "failed", pal.gold)] {
+        let mark = rest.inked_in(lead(k));
+        assert!(!mark.is_empty() && mark.iter().all(|(.., own)| *own == ink), "{words}: {mark:?}");
+        let at = lead(k).center();
+        let _ = rig.rest(&page(&gui), at);
+        rig.dwell();
+        assert_eq!(rig.pass(&page(&gui), Vec::new()).tip().as_deref(), Some(words), "its tooltip");
+        assert_eq!(rig.press(&page(&gui), at).presses, [(at, opens(k))], "{words}: the row's press");
+    }
+
+    let mut own = copies::own_gui();
+    borrowed(&mut own);
+    let mut own = shown(own);
+    assert!(copies::land_lookups(&mut own, &[]).is_empty(), "nothing asked");
+    let view = page(&own);
+    assert!(view.spot.is_none() && matches!(&view.body, Body::Rows(rows) if rows.marks.is_empty()), "your own");
+    assert!(!rig.rest(&view, AWAY).has("keep a copy"));
+}
+
+/// That how a page's own copy stands moves nothing on its line one, in the
+/// language up: with each state in the word's place the rest of the line, as
+/// `draw` lays it out for a spot, is what it was with the word, each piece
+/// where it was, and the state starts where the word did, though it be the
+/// wider; the room a column narrower at a time, from one that holds the whole
+/// line to one that holds little of it. What stood on the way: the spot or
+/// not, and how many pieces beside it.
+fn holds_still<F: Face>(rig: &mut Rig, what: &str, draw: &dyn Fn(HeadSpot) -> F) -> BTreeSet<(bool, usize)> {
+    let word = keeps(None);
+    let tick = |spot: &SpotWords| if spot.ticked { 16.0 } else { 0.0 };
+    let marks = copies::MARKS.into_iter().map(|(mark, _)| mark).filter(|mark| *mark != JobMark::Cancelled);
+    let states: Vec<SpotWords> = marks.map(|mark| keeps(Some(mark))).collect();
+    let mut stood = BTreeSet::new();
+    for width in (30..=90).rev() {
+        rig.part.width = width;
+        // The line without its spot, and where that starts, its check's room
+        // and all.
+        let mut line = |spot: &SpotWords| {
+            let shot = rig.pass(&draw(HeadSpot::keep(None, (spot.clone(), true))), Vec::new());
+            let (own, rest): (Vec<Drawn>, Vec<Drawn>) = shot.line(ONE).into_iter().partition(|text| text.words == spot.words);
+            let rest: Vec<_> = rest.into_iter().map(|text| (text.words, text.rect, text.cut)).collect();
+            (own.first().map(|text| text.rect.min.x - tick(spot)), rest)
+        };
+        let (from, with) = line(&word);
+        for spot in &states {
+            let (at, rest) = line(spot);
+            assert_eq!(rest, with, "{what}, {width} columns, {:?}: the rest of the line", spot.words);
+            let there = match (at, from) {
+                (Some(at), Some(from)) => near(at, from),
+                (at, from) => at == from,
+            };
+            assert!(there, "{what}, {width} columns, {:?}: from {at:?}, the word from {from:?}", spot.words);
+        }
+        stood.insert((from.is_some(), with.len()));
+    }
+    stood
+}
+
+/// As a copy of an album waits, comes over and is kept, its page's line one
+/// stands as it did with the word, in every language and however little of it
+/// there is room for ([`holds_still`]). Guards the way back's word and the
+/// year coming back as a copy starts, and going again as it is let go, with no
+/// press.
+#[test]
+fn a_copy_that_starts_and_is_kept_leaves_an_albums_line_one_where_the_word_had_it() {
+    let Some(locale) = in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let mut rig = Rig::sized(160, 30, true);
+    let gui = peers(&borrowed, &[]);
+    let stood = holds_still(&mut rig, locale, &|spot| AlbumFace { spot: Some(spot), body: Body::Listing, ..page(&gui) });
+    assert!(stood.len() >= 4, "{locale}: the pieces beside the word gave way: {stood:?}");
+}
+
 // ── A wall ─────────────────────────────────────────────────────────────────
 
 impl Face for WallFace<'_> {
@@ -1030,7 +1266,7 @@ fn no_figure_of_a_walls_count_is_drawn_in_part_in_any_language() {
             .flat_map(|(count, pager)| [false, true].map(|opener| (count, pager, opener)))
         {
             let what = format!("{locale}, queue open {open}, {count:?}, {pager:?}, the opener {opener}");
-            let shot = rig.rest(&headed(WallHead { artist: None, count: Some(count.clone()), opener, pager }), AWAY);
+            let shot = rig.rest(&headed(WallHead { artist: None, count: Some(count.clone()), spot: None, opener, pager }), AWAY);
             let pager_at = pager.map(|(_, pages)| right - 56.0 - rig.width(&format!("{pages}/{pages}"), mono(12.0)));
             let edge = pager_at.map_or(f32::INFINITY, |at| at - 24.0).min(right - 116.0);
             assert_eq!(shot.spot(&FILTERS).is_some(), opener, "{what}");
@@ -1062,7 +1298,9 @@ fn no_figure_of_a_walls_count_is_drawn_in_part_in_any_language() {
 /// of room before the pager it gives way in the cells' order: the count, the
 /// way back to its chevron with the pointer, then his name is cut with an
 /// ellipsis, 16 before the pager, or 8 in from the room's right where a filter
-/// left nothing to page. Guards an artist's name drawn under the pager.
+/// left nothing to page. A peer's spot stands through all of them, and goes
+/// after them, in the cells' order too. Guards an artist's name drawn under
+/// the pager.
 #[test]
 fn an_artists_line_one_is_the_way_back_his_name_the_count_and_the_pager() {
     let _en = in_locale("en");
@@ -1105,20 +1343,168 @@ fn an_artists_line_one_is_the_way_back_his_name_the_count_and_the_pager() {
     let shot = rig.rest(&wall_of(&gui), AWAY);
     assert!(!shot.has("1/1") && near(shot.text(long).wrap, (END - AFTER_BACK).floor()), "no card to page: {:?}", shot.line(ONE));
 
-    let in_cells = (10..=100).rev().map(|width| {
-        let head = keep_doors::Head::artist_wall(width, "◂ Artists", "▸ ", long, Some("6 albums"), 7, 0);
-        let plan = keep_doors::fit(&head);
-        Told { count: plan.count, year: false, word: !plan.short, credit: None, name: plan.subject == long }
-    });
-    let in_points = rig.measure(|ui| {
-        let count = studio::runs_width(ui, &studio::figured("6 albums", &[], body(13.0), mono(12.0), egui::Color32::WHITE)) + 16.0;
-        let wide = studio::width_of(ui, long, strong(13.0));
-        let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count };
-        (80..=800).rev().map(|room| fit(ui, &line(room), false)).map(|stands| Told { count: stands.count, year: stands.year, word: !stands.short, credit: None, name: wide <= stands.room }).collect::<Vec<_>>()
-    });
-    let (cells, points) = (steps(in_cells), steps(in_points.into_iter()));
-    assert!(points == cells && cells.len() == 4, "the points' steps {points:?}, the cells' {cells:?}");
+    // On your own server, and on a peer with the word: whether that stands,
+    // and the rest.
+    for (word, count) in [(None, 4), (Some(keeps(None)), 5)] {
+        let in_cells = (10..=120).rev().map(|width| {
+            let spot = word.as_ref().map_or(0, |word| word.words.len() as u16);
+            let head = keep_doors::Head::artist_wall(width, "◂ Artists", "▸ ", long, Some("6 albums"), 7, spot);
+            let plan = keep_doors::fit(&head);
+            (plan.spot, Told { count: plan.count, year: false, word: !plan.short, credit: None, name: plan.subject == long })
+        });
+        let in_points = rig.measure(|ui| {
+            let count = studio::runs_width(ui, &studio::figured("6 albums", &[], body(13.0), mono(12.0), egui::Color32::WHITE)) + 16.0;
+            let wide = studio::width_of(ui, long, strong(13.0));
+            let spot = word.clone().map_or(0.0, |word| SPOT_GAP + HeadSpot::keep(None, (word, true)).room(ui));
+            let line = |room: u16| Line { room: f32::from(room), lead: lead(ui, "Artists", STEP), name: long, credit: None, year: 0.0, count, tail: 0.0, spot };
+            let told = |stands: Stands| (stands.spot, Told { count: stands.count, year: stands.year, word: !stands.short, credit: None, name: wide <= stands.room });
+            (80..=900).rev().map(|room| told(fit(ui, &line(room), false))).collect::<Vec<_>>()
+        });
+        let mut cells: Vec<(bool, Told)> = in_cells.collect();
+        let mut points = in_points;
+        cells.dedup();
+        points.dedup();
+        assert!(points == cells && cells.len() == count, "the points' steps {points:?}, the cells' {cells:?}");
+    }
 }
+
+// ── An artist's wall on a peer ─────────────────────────────────────────────
+
+/// Boukmanflow's wall, its four albums landed, three of them Boukmanflow's own.
+fn boukmanflows(gui: &mut Gui) {
+    copies::artist_wall(gui, "Boukmanflow", copies::bouk_wall());
+}
+
+/// The key of the copies of all of Boukmanflow's.
+const ALL_OF_IT: &str = "artist:boukmanflow";
+
+/// On a peer's artist's wall Keep a copy's word stands 24 after the count, or
+/// in its place how the copy of all the artist made stands, said as an album's
+/// page says it; a cancelled one leaves the word. It is a button that does
+/// Keep a copy, and the pager stays at the room's right. While a card is held
+/// the word goes, a state stays, and nothing else on the line moves. In a room
+/// wide enough for all of it in any face. Guards the spot in the count's place
+/// or over the pager, and how one album stands said of them all.
+#[test]
+fn a_peers_artist_says_keep_a_copy_or_how_the_copy_stands_after_the_count() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::sized(160, 30, true);
+    let baseline = rig.baseline(ONE);
+    let one_album = copy(JobMark::Waiting, "album", BORROWED);
+    for state in std::iter::once(None).chain(copies::MARKS.map(Some)) {
+        let of_all = state.map(|(mark, _)| copy(mark, "artist", ALL_OF_IT));
+        let jobs: Vec<PluginJob> = of_all.into_iter().chain([one_album.clone()]).collect();
+        let mut gui = peers(&boukmanflows, &jobs);
+        let state = state.filter(|(mark, _)| *mark != JobMark::Cancelled);
+        let (said, ink, indent) = state.map_or_else(|| ("keep a copy".into(), pal.accent, 0.0), |(mark, word)| said_of(mark, word, &pal));
+        let rest = rig.rest(&wall_of(&gui), AWAY);
+        assert_eq!(line_one(&rest), ["Artists", "Boukmanflow", "4 albums", said.as_str(), "1/1"], "{said}");
+        let (name, count) = (rest.text("Boukmanflow"), rest.text("4 albums"));
+        let word = rest.line(ONE).swap_remove(3);
+        let own = rest.spot(&Act::KeepWord).unwrap_or_else(|| panic!("{said}: a button"));
+        assert!(near(count.rect.min.x, name.rect.max.x + 16.0) && near(own.min.x, count.rect.max.x + 24.0), "{said}: 24 after the count: {own:?}, {count:?}");
+        assert!(near(word.rect.min.x, own.min.x + indent) && near(word.baseline, baseline) && word.ink == ink && !word.cut, "{said}: {word:?}");
+        assert_eq!(rig.press(&wall_of(&gui), own.center()).presses, [(own.center(), Act::KeepWord)], "{said}: its press");
+
+        gui.library.wall.held = true;
+        drawn(&mut gui);
+        let held = rig.rest(&wall_of(&gui), AWAY);
+        let others = |shot: &Shot| {
+            let mut line = shot.line(ONE);
+            line.retain(|text| text.words != said);
+            line.into_iter().map(|text| (text.words, text.rect)).collect::<Vec<_>>()
+        };
+        assert_eq!(line_one(&held).contains(&said), state.is_some(), "{said}: with a card held");
+        assert_eq!(others(&held), others(&rest), "{said}: and the rest of the line where it was");
+    }
+}
+
+/// No word stands where Keep a copy has nothing to copy: on Various Artists'
+/// wall, on one of an artist who is only on others' albums, and on your own
+/// server. The Albums room's wall has none on a peer either, nor says there
+/// that it is read-only. Guards a word whose press would open nothing.
+#[test]
+fn a_wall_with_nothing_of_its_artists_own_has_no_word() {
+    let _en = in_locale("en");
+    let mut rig = Rig::sized(160, 30, true);
+    let sampler = || copies::bouk_wall().split_off(3);
+    for artist in ["Various Artists", "Lantern Choir"] {
+        let gui = peers(&|gui| copies::artist_wall(gui, artist, sampler()), &[]);
+        assert_eq!(line_one(&rig.rest(&wall_of(&gui), AWAY)), ["Artists", artist, "1 album", "1/1"]);
+    }
+    let mut own = copies::own_gui();
+    boukmanflows(&mut own);
+    let own = shown(own);
+    assert_eq!(line_one(&rig.rest(&wall_of(&own), AWAY)), ["Artists", "Boukmanflow", "4 albums", "1/1"], "your own");
+    let root = peers(&all_albums, &[]);
+    assert_eq!(line_one(&rig.rest(&wall_of(&root), AWAY)), ["Albums", "4 albums", "1/1"], "the Albums room's");
+}
+
+/// The Albums room on its wall, Boukmanflow's four albums landed.
+fn all_albums(gui: &mut Gui) {
+    gui.act(Act::Nav(ALBUMS_NAV));
+    land(gui, LibraryData::Albums(copies::bouk_wall()));
+}
+
+/// As a copy of all an artist made waits, comes over and is kept, line one of
+/// the wall stands as it did with the word, in every language and however
+/// little of it there is room for ([`holds_still`]); and the widest of what
+/// stands there ends 16 before the pager at the nearest, as whatever ends the
+/// line there does. Guards the count coming back as a copy starts, and a word
+/// drawn into the pager's arrow.
+#[test]
+fn a_copy_that_starts_and_is_kept_leaves_an_artists_line_one_where_the_word_had_it() {
+    let Some(locale) = in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let mut rig = Rig::sized(160, 30, true);
+    let count = discover::plural("gui.alb.count", 4);
+    let wall = |spot: HeadSpot| headed(WallHead { artist: Some("Boukmanflow"), count: Some(count.clone()), spot: Some(spot), opener: false, pager: Some((1, 1)) });
+    let stood = holds_still(&mut rig, locale, &wall);
+    assert!(stood.len() >= 4, "{locale}: the pieces beside the word gave way: {stood:?}");
+    // How wide a spot stands, and how far before the pager: its figures, and
+    // before them its arrow in back's slot.
+    let mut stands = |spot: &SpotWords, width: u16| {
+        rig.part.width = width;
+        let shot = rig.pass(&wall(HeadSpot::keep(None, (spot.clone(), true))), Vec::new());
+        let own = shot.spot(&Act::KeepWord)?;
+        Some((own.width(), shot.text("1/1").rect.min.x - PAGER_GAP - BACK - own.max.x))
+    };
+    // The word, or a state of the copy where that is the wider one: so it is in
+    // a face that draws a box for each letter of Chinese.
+    let marks = copies::MARKS.into_iter().map(|(mark, _)| Some(mark)).filter(|mark| *mark != Some(JobMark::Cancelled));
+    let spots = std::iter::once(None).chain(marks).map(keeps);
+    let wide: Vec<(f32, SpotWords)> = spots.map(|spot| (stands(&spot, 90).expect("room for it").0, spot)).collect();
+    let (_, widest) = wide.iter().max_by(|a, b| a.0.total_cmp(&b.0)).expect("the word");
+    let nearest = (30..=90).filter_map(|width| stands(widest, width)).map(|(_, before)| before).fold(f32::INFINITY, f32::min);
+    assert!((16.0 - 0.01..16.0 + 8.0).contains(&nearest), "{locale}: 16 before the pager, a column's width over at the most: {nearest}, {widest:?}");
+}
+
+/// A press is the spot's it was aimed at: one on Keep a copy's word of an
+/// album's page, heard by the pass that drew an artist's wall in its place,
+/// opens nothing, nor does one on the wall's heard by the page. The two words
+/// lie over one another here. Guards a press meant for one album that takes
+/// all the artist made.
+#[test]
+fn a_press_aimed_at_an_albums_word_is_never_the_artists() {
+    let _en = in_locale("en");
+    let short = LibraryNode::Album { name: "EP".into(), artist: None, album_artist: AlbumCredit::Known("Boukmanflow".into()), year: Some(2019), compilation: false };
+    let album = peers(&|gui| copies::album_page(gui, short.clone(), copies::tapes(Some("Boukmanflow"))), &[]);
+    let artist = peers(&boukmanflows, &[]);
+    let views = [up(&album), up(&artist)];
+    let mut rig = Rig::sized(160, 30, true);
+    let boxes = [0, 1].map(|k| rig.pass(&views[k], Vec::new()).spot(&Act::KeepWord).expect("the word"));
+    let both = boxes[0].intersect(boxes[1]);
+    assert!(both.is_positive(), "{boxes:?}");
+    let at = both.center();
+    for (from, to) in [(0, 1), (1, 0)] {
+        let _ = rig.rest(&views[from], at);
+        let shot = rig.pass(&views[to], vec![button(at, true), button(at, false)]);
+        assert!(shot.presses.is_empty(), "nobody's: {:?}", shot.presses);
+        assert_eq!(rig.press(&views[to], at).presses, [(at, Act::KeepWord)], "and the next is its own");
+    }
+}
+
+// ── A wall's strips and its cards ──────────────────────────────────────────
 
 /// The Albums room's wall stands its strips on the lines kept for them: the
 /// letters on the first over 25 albums or more, and a line lower while the
@@ -1322,6 +1708,123 @@ fn a_card_stands_on_a_tile_under_the_pointer_and_wears_the_ring_under_the_keyboa
     gui.albums.wall.held = false;
     drawn(&mut gui);
     assert!(rig.rest(&wall_of(&gui), AWAY).outlined(ring).is_empty(), "stowed, no ring");
+}
+
+/// Ten of Boukmanflow's albums, Tape 0 to Tape 9, of 2010 on.
+fn tape_list() -> Vec<Album> {
+    (0..10).map(|k| copies::card(Some(&format!("Tape {k}")), json!("Boukmanflow"), 2010 + k, false)).collect()
+}
+
+/// The artist's wall with the ten on it, and the Albums room's.
+fn tapes_wall(gui: &mut Gui) {
+    copies::artist_wall(gui, "Boukmanflow", tape_list());
+}
+
+fn all_tapes(gui: &mut Gui) {
+    gui.act(Act::Nav(ALBUMS_NAV));
+    land(gui, LibraryData::Albums(tape_list()));
+}
+
+/// Their copies: Tape 0 to Tape 8 in the nine states a copy can be in, in the
+/// order of [`copies::MARKS`]. Tape 9 has none.
+fn tape_jobs() -> Vec<PluginJob> {
+    let one = |(k, (mark, _)): (usize, (JobMark, &str))| PluginJob { id: 80 + k as i64, ..copy(mark, "album", &format!("album:boukmanflow|tape {k}")) };
+    copies::MARKS.into_iter().enumerate().map(one).collect()
+}
+
+/// What stands on the second line of the card in `card`, and nothing else
+/// there.
+fn below(shot: &Shot, card: egui::Rect) -> Drawn {
+    let line = card.with_min_y(card.min.y + 116.0);
+    let mut on: Vec<Drawn> = shot.texts().into_iter().filter(|text| line.contains(text.rect.center())).collect();
+    assert_eq!(on.len(), 1, "one text under the name: {on:?}");
+    on.remove(0)
+}
+
+/// On a peer a card whose album has a copy says how that stands in the year's
+/// place, in each of the nine states, the cancelled one too, which leaves the
+/// word on a page's line one: in the line's 12.5 and on its baseline, in its
+/// token, a trouble behind its "! ", kept and yours led by the kit's check. A
+/// card with no copy says its year. The state looks the same under the pointer
+/// and the keyboard's ring, has no tooltip, and a press on it opens the album,
+/// as anywhere on the card. Guards a state in the year's dim, one that turns
+/// white and bold with its card's name, and one whose press opens Keep a copy.
+#[test]
+fn a_peers_card_says_how_its_copy_stands_in_place_of_its_year() {
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    // The queue folded, for ten cards on the page.
+    let mut rig = Rig::sized(100, 30, false);
+    let mut gui = copies::peer_gui();
+    tapes_wall(&mut gui);
+    gui.chrome.forced = Some(FRAME);
+    drawn(&mut gui);
+    copies::land_lookups(&mut gui, &tape_jobs());
+    drawn(&mut gui);
+    let rest = rig.rest(&wall_of(&gui), AWAY);
+    let cards: Vec<egui::Rect> = cards_of(&rest).into_iter().map(|(_, card)| card).collect();
+    assert_eq!(cards.len(), 10);
+    let year = below(&rest, cards[9]);
+    assert!(year.words == "2019" && year.ink == pal.dim && near(year.rect.min.x, cards[9].min.x), "no copy, its year: {year:?}");
+    for (k, (mark, word)) in copies::MARKS.into_iter().enumerate() {
+        let (said, ink, indent) = said_of(mark, word, &pal);
+        let card = cards[k];
+        let state = below(&rest, card);
+        assert!(state.words == said && state.ink == ink && state.font == body(12.5) && !state.cut, "{said}: {state:?}");
+        assert!(near(state.rect.min.x, card.min.x + indent), "{said}: after its check: {state:?}");
+        assert!(near(state.baseline - card.min.y, year.baseline - cards[9].min.y), "{said}: where a year stands: {state:?}");
+        let led = egui::Rect::from_x_y_ranges(card.min.x..=card.min.x + 10.0, card.min.y + 116.0..=card.max.y);
+        let looks = |shot: &Shot| (below(shot, card).ink, below(shot, card).font, below(shot, card).rect, shot.inked_in(led));
+        let (.., check) = looks(&rest);
+        assert_eq!(check.iter().map(|(.., ink)| *ink).collect::<Vec<_>>(), if indent > 0.0 { vec![ink] } else { Vec::new() }, "{said}: its check: {check:?}");
+
+        let at = state.rect.center();
+        let hot = rig.rest(&wall_of(&gui), at);
+        assert_eq!(hot.text(&format!("Tape {k}")).font, strong(13.0), "{said}: its card lit");
+        assert_eq!(looks(&hot), looks(&rest), "{said}: and the state as it was");
+        rig.dwell();
+        assert!(rig.pass(&wall_of(&gui), Vec::new()).out.tip.is_none(), "{said}: no tooltip");
+        assert_eq!(rig.press(&wall_of(&gui), at).presses, [(at, Act::AlbCell(k))], "{said}: its press opens the album");
+
+        (gui.library.wall.cursor, gui.library.wall.held) = (k, true);
+        drawn(&mut gui);
+        assert_eq!(looks(&rig.rest(&wall_of(&gui), AWAY)), looks(&rest), "{said}: under the ring too");
+        gui.library.wall.held = false;
+        drawn(&mut gui);
+    }
+}
+
+/// Both walls' cards say it, the Albums room's in place of the year and the
+/// artist, and each card of the page up its own album's: on the second page of
+/// ten albums, the last three states and then the one with no copy. On your
+/// own server no card does, and nothing is asked. Guards the states of the
+/// first page worn by the second's cards, and a mark on what is yours.
+#[test]
+fn the_cards_of_either_wall_say_their_own_albums_copies() {
+    let _en = in_locale("en");
+    let mut rig = Rig::new();
+    type Walls = [(fn(&mut Gui), &'static str); 2];
+    const WALLS: Walls = [(tapes_wall, "2019"), (all_tapes, "2019 · Boukmanflow")];
+    for (up, last) in WALLS {
+        let mut says = |gui: &Gui| -> Vec<String> {
+            let shot = rig.rest(&wall_of(gui), AWAY);
+            cards_of(&shot).into_iter().map(|(_, card)| below(&shot, card).words).collect()
+        };
+        let mut gui = peers(&up, &tape_jobs());
+        assert_eq!(says(&gui), ["waiting", "copying\u{2026}", "stopping\u{2026}", "kept", "yours", "! failed"], "{last}: the first page");
+        (gui.albums.wall.page, gui.library.wall.page) = (1, 1);
+        drawn(&mut gui);
+        copies::land_lookups(&mut gui, &tape_jobs());
+        drawn(&mut gui);
+        assert_eq!(says(&gui), ["! stopped", "! refused", "cancelled", last], "{last}: the second");
+
+        let mut own = copies::own_gui();
+        up(&mut own);
+        let mut own = shown(own);
+        assert!(copies::land_lookups(&mut own, &tape_jobs()).is_empty(), "{last}: your own asks nothing");
+        assert!(matches!(&wall_of(&own).body, WallBody::Cards(cards) if cards.marks.is_empty()), "{last}: and has no mark");
+        assert_eq!(says(&own)[0], last.replace("2019", "2010"), "{last}: its year");
+    }
 }
 
 /// A card's words stay under its cover: a name or a second line too long is

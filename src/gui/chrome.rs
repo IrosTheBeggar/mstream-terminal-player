@@ -1,9 +1,9 @@
 //! The GUI's own chrome drawn by egui in its window: the top strip (row 0,
 //! its tooltips and the server menu), the transport bar, quick config, the
 //! Library's frame (the nav, an armed pick's banner and the queue panel
-//! round the room, and the room too where it is Files, whoever's server is
-//! browsed, or, on the session's own server, a list room, a wall of covers,
-//! an album's page or Search; src/gui/middle.rs), the scrim under a modal
+//! round the room, and the room too where it is Files, a list room, a wall
+//! of covers, an album's page or Search, whoever's server is browsed;
+//! src/gui/middle.rs), the scrim under a modal
 //! that dims the window, and the modal layer (the track sheet and its layers
 //! on every screen, src/gui/actions/egui_view.rs, and the empty queue's
 //! Recently played list, src/gui/dj/egui_view.rs), on the panel's chrome
@@ -170,12 +170,11 @@ impl ChromeUi {
 /// window's panel would run a pass (a window attached, of some size); none
 /// without a panel, which `MSTREAM_WINDOW_CELLS=1` sets aside. The strip
 /// covers its tooltips and the server menu, the Library's frame a room that
-/// has a face of its own (Files, whoever's server is browsed; the six list
-/// rooms, the walls and the album's page, and Search, on the session's own
-/// server); the scrim lies
-/// under a modal that dims the window; the modal layer is the track sheet and
-/// its layers and the empty queue's Recently played list. A test may force any
-/// of them.
+/// has a face of its own, whoever's server is browsed (Files, the six list
+/// rooms, the walls and the album's page, and Search); the scrim lies under a
+/// modal that dims the window; the modal layer is the track sheet and its
+/// layers and the empty queue's Recently played list. A test may force any of
+/// them.
 pub(super) fn faces(gui: &Gui) -> Faces {
     #[cfg(test)]
     if let Some(forced) = gui.chrome.forced {

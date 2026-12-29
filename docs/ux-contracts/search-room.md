@@ -5,7 +5,7 @@
 | **Design of record** | The GUI's own: a search whose hits stand behind a menu of classes, with a chip to each class, has no record elsewhere in the family. The room since `888754e5` (2026-08-28), extracted here as it stands at `697a00e1` (2026-12-17): `src/gui/search.rs`, and the search itself in the shared App (`src/tui/app.rs`). The phone's whole-server search (`mstream_music` @ `0aafecf8`, `lib/widgets/browser_toolbar.dart`, `lib/screens/browser.dart`, `lib/singletons/api.dart`) and the webapp's search panel (`mStream` @ `17fc5fe7`, `webapp/alpha/m.js`) are named where this room parts from them. Its egui face (clauses 31–37) is the "Library Screen in egui" canvas (2026-11-30): its Search board, the class menu's count on its Rows board and Main.dc.html's ROWS pattern, with the owner's answers of 2026-12-16; `src/gui/search/egui_view.rs`, hosted by `src/gui/middle.rs`. |
 | **Server API** | `POST /api/v1/db/search {search}` → `{artists, albums, title, files, lyrics}`, read at mStream `17fc5fe7`. `search` is 512 UTF-16 units at the most. Each class holds **30 rows at the most**, and nothing in the answer says that there were more. An artist has his `name`; an album its `name`, `album_artist` (null where its rows disagree or name none) and `year`; a song its `name`, `filepath` and `metadata`, and a lyrics hit a `snippet` besides, the line that matched, or null. The route takes `noArtists`, `noAlbums`, `noTitles`, `noFiles` and `noLyrics`, which this player does not send. It is on the federation allowlist, so a peer is searched too. An artist and an album are opened by `db/artists-albums` and `db/album-songs` (library-rooms.md). |
 | **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. The rows, their verbs and their sheet are every list's (track-actions.md); the album's page is library-rooms.md clauses 2 and 8; the order a line gives way in is discovery-page.md clause 155's; the frame round the room is library-shell.md's. |
-| **Status** | Extracted 2026-12-17, once the room's faults were mended in both faces and its egui face was built. In the desktop window egui draws it on the session's own server, wherever its drill stands; on a peer's the cells still do. |
+| **Status** | Extracted 2026-12-17, once the room's faults were mended in both faces and its egui face was built. In the desktop window egui draws it wherever its drill stands, on the session's own server, and since 2026-12-22 on a connected one too. |
 
 ## Intent
 
@@ -281,12 +281,16 @@ was, asking the server nothing.
     fewer. Songs show no verbs, a press or Enter on one answers the pick, and
     the drill goes on as before. A right press still opens a song's sheet,
     and `a`, `N` and `P` still work.
-28. **On a peer's server** the room is the cells', and searches the peer. A
-    song wears its copy's mark in its lead (discovery-page.md clauses 161
-    and 162), asked for by the words searched, whatever is being typed, with
-    the mark's words as its tooltip; `c` on a held song opens Keep a copy,
-    and stowed it does nothing. `C` opens the Copies list while your own
-    server's gate is open, with your own server up as with a peer's
+28. **On a connected server** the room searches that server, and has the
+    face it has on your own *(2026-12-22: in the desktop window it was the
+    cells')*. A song, a hit or an opened album's, wears its copy's mark in
+    its lead (discovery-page.md clauses 161 and 162), asked for by the
+    words searched, whatever is being typed, with the mark's words as its
+    tooltip. The place line says what it says on your own server, inside an
+    album too: no read-only, no word of Keep a copy's and no copy's state,
+    for a search is about many things. `c` on a held song opens Keep a
+    copy, and stowed it does nothing. `C` opens the Copies list while your
+    own server's gate is open, with your own server up as with a peer's
     (discovery-page.md clause 158).
 29. **The tips line**, with key hints on, is the box's while it takes the
     keys, whatever the queue panel holds and whatever pick is armed: "type ·
@@ -322,10 +326,11 @@ was, asking the server nothing.
 
 ### Drawn by egui in the window
 
-31. **In the desktop window, egui draws the room on the session's own
-    server**, inside the Library's frame and a part of it as Files is
-    (library-shell.md clause 12), in every state and wherever its drill
-    stands: the artists and albums opened here with it.
+31. **In the desktop window, egui draws the room**, inside the Library's
+    frame and a part of it as Files is (library-shell.md clause 12), in
+    every state and wherever its drill stands, the artists and albums
+    opened here with it, whoever's server is browsed *(2026-12-22: a
+    connected server's was the cells')*.
     - **Where.** In the room's columns (library-shell.md clause 1). With T
       the top of the room's first row (y 32, or 48 under a pick's banner),
       the field is T to T+34, the chips T+42 to T+62, the place line T+64 to
@@ -368,7 +373,8 @@ was, asking the server nothing.
     rest or lit, whichever is the wider, so the word is never cut with room
     beside it, and nothing moves as it lights.
 35. **The rows** are Files' (library-shell.md clause 15): 20 points, a lead
-    of 20, the name 24 in, the same verbs, ring and thumb. What follows a
+    of 20, the name 24 in, the same verbs, ring and thumb, and on a
+    connected server the same marks of copies (clause 28). What follows a
     name is dim in the regular however the row stands, and starts where the
     name ends lit or at rest, so it does not move. A class's count is at its
     row's right, dim in the monospace, where a length stands, and the name
@@ -492,9 +498,10 @@ search ("Filenames", "20 matches") are English too, and its own.
 - **The two together** (`src/gui/chrome/tests.rs`): what can be pressed,
   state by state, and one script of keys, presses and answers through both
   faces, which must agree after every step on the model, on what was asked,
-  on what can be pressed and on what the room says; the room dead under each
-  layer; the caret under quick config and Recently played; and a peer's
-  Search the cells'.
+  on what can be pressed and on what the room says; the room dead under
+  each layer; the caret under quick config and Recently played; and a
+  connected server's Search egui's too, asking how the same copies stand as
+  the cells do, and marking the same songs.
 
 ## Deviations log
 
@@ -618,3 +625,9 @@ search ("Filenames", "20 matches") are English too, and its own.
   where an artist or an album was on its way, and nothing asked again once
   access was renewed. Each waits for the renewal now, and is asked again
   with it (multi-server.md clause 27).
+- **2026-12-22, later — A connected server's Search drawn by egui in the
+  window** (clauses 28, 31 and 35; library-shell.md, that day's entry on
+  its other rooms). It was the cells'. It has the face it has on your own
+  server, and its songs have the marks of their copies in their lead. The
+  place line has nothing more there, in an album opened from a search too,
+  as in cells.

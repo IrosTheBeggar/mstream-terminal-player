@@ -30,8 +30,9 @@
 //!
 //! Line one is each room's own. What more than one of them has on it is here:
 //! the way back by name, how a line with an album on it gives way ([`fit`])
-//! and is drawn ([`album_line`]), and the mood Filters' opener. And so are the
-//! strips that stand on the lines a room keeps: the moods' and the letters'.
+//! and is drawn ([`album_line`]), the page's spot ([`HeadSpot`]), and the mood
+//! Filters' opener. And so are the strips that stand on the lines a room keeps:
+//! the moods' and the letters'.
 //!
 //! A room draws with the one [`Pen`]. Its own pieces are free functions over
 //! it, never methods of a second `impl Pen`: two of one name, in two rooms'
@@ -56,6 +57,7 @@ use crate::gui::window::panel::Cells;
 use crate::gui::window::studio::{
     self, CopyShape, FieldStyle, Gate, Icon, Input, LowSwitch, Mark, ModelRows, Pal, RowLook, Run, TargetsShown, Tip, body, mono, strong,
 };
+use crate::gui::ytdl_here::{SpotTone, SpotWords};
 use crate::gui::{Act, List, RowVerb, bar, keep, keep_doors, library, servers};
 use crate::kit::STRIP_BUCKETS;
 use crate::tui::app::{Entry, Tab};
@@ -155,6 +157,16 @@ const STEP_W: f32 = 7.0;
 const STEP_BEFORE: f32 = 8.0;
 const STEP_AFTER: f32 = 6.0;
 pub(crate) const STEP: f32 = STEP_BEFORE + STEP_W + STEP_AFTER;
+/// The page's spot after what names the page, or after its read-only (the
+/// cells' 3 cells), and the room it keeps before the count (Q-S2-7: the cells
+/// keep 2 cells, and Main's count would go).
+pub(crate) const SPOT_GAP: f32 = 24.0;
+pub(crate) const SPOT_ROOM: f32 = 8.0;
+/// The check before a spot's word, `added`'s and a copy's that is kept or
+/// yours: the kit's 10-point box and the room after it, a verb's mark's
+/// (D-S2-23).
+const TICK: f32 = 10.0;
+const TICK_GAP: f32 = 6.0;
 /// The mood strip's clear, and the room between the run and it
 /// (Lists.dc.html:206-214).
 const CLEAR: f32 = 20.0;
@@ -1145,7 +1157,8 @@ impl Pen<'_> {
     }
 }
 
-// ── What some of the rooms share: the way back by name, and the strips ─────
+// ── What some of the rooms share: the way back by name, the page's spot, and
+// the strips ─────────────────────────────────────────────────────────────────
 //
 // A room hands each of these a name of its own for its controls (`room`, or
 // an id made from it). A press is a control's by the box the last pass laid
@@ -1209,6 +1222,9 @@ pub(crate) const APART: f32 = 16.0;
 /// to before it goes (the cells' 12 cells).
 const CREDIT_SEP: &str = " \u{2014} ";
 const CREDIT_FLOOR: f32 = 96.0;
+/// The least the name is cut to while the page's spot stands beside it (the
+/// cells' 12 cells).
+const NAME_FLOOR: f32 = 96.0;
 
 /// A line that says where the room stands, measured in points, each piece as
 /// wide as it is drawn: what `keep_doors::Head` is in cells.
@@ -1223,6 +1239,10 @@ pub(crate) struct Line<'a> {
     /// The year, and the count with the room it keeps before it; 0 for none.
     pub year: f32,
     pub count: f32,
+    /// A peer's " · read-only" after the name, and the page's spot, drawn or
+    /// not, with the room before it ([`SPOT_GAP`]); 0 for none.
+    pub tail: f32,
+    pub spot: f32,
 }
 
 /// How a [`Line`] stands once it fits.
@@ -1236,15 +1256,19 @@ pub(crate) struct Stands {
     pub room: f32,
     pub year: bool,
     pub count: bool,
+    pub tail: bool,
+    pub spot: bool,
 }
 
 /// `line` with what does not fit gone, as the cells' line gives way
 /// (`keep_doors::fit_album`), by the one order the two faces share
-/// ([`LADDER`]): the count, the year, then the way back to its chevron. Then
-/// the credit is cut, to [`CREDIT_FLOOR`] at the least, and goes; and last the
-/// name is cut. A credit that went whole gives the way back, the year and the
-/// count back as far as they fit without it. One that the way back names
-/// (`named`) is said only once the word has gone.
+/// ([`LADDER`]): the read-only, the count, the year, then the way back to its
+/// chevron. Then the credit is cut, to [`CREDIT_FLOOR`] at the least, and goes;
+/// and last the name is cut. A credit that went whole gives the way back, the
+/// year and the count back as far as they fit without it. One that the way
+/// back names (`named`) is said only once the word has gone. The page's spot
+/// has its room before any of them: it goes only where the name would be cut
+/// to less than [`NAME_FLOOR`] beside it, and the name takes the room.
 pub(crate) fn fit(ui: &Ui, line: &Line, named: bool) -> Stands {
     let bare = named.then(|| fit_with(ui, line, None)).filter(|bare| !bare.short);
     bare.unwrap_or_else(|| fit_with(ui, line, line.credit))
@@ -1255,22 +1279,27 @@ fn fit_with(ui: &Ui, line: &Line, credit: Option<&str>) -> Stands {
     let wide = |words: &str| studio::width_of(ui, words, strong(WORDS));
     let title = credit.map_or_else(|| line.name.to_string(), |credit| format!("{}{CREDIT_SEP}{credit}", line.name));
     let title_w = wide(&title);
-    for keep_doors::Step { count, year, short, .. } in LADDER {
-        let (count, year) = (count && line.count > 0.0, year && line.year > 0.0);
+    let spot = line.spot > 0.0;
+    let some = |stands: bool, wide: f32| if stands { wide } else { 0.0 };
+    for keep_doors::Step { tail, count, year, short } in LADDER {
+        let (tail, count, year) = (tail && line.tail > 0.0, count && line.count > 0.0, year && line.year > 0.0);
         let lead = if short { line.lead.1 } else { line.lead.0 };
-        let used = lead + title_w + if year { line.year } else { 0.0 } + if count { line.count } else { 0.0 };
+        let used = lead + title_w + some(year, line.year) + some(count, line.count) + some(tail, line.tail) + line.spot;
         if used <= line.room {
-            return Stands { short, title, room: title_w + 1.0, year, count };
+            return Stands { short, title, room: title_w + 1.0, year, count, tail, spot };
         }
     }
-    let left = line.room - line.lead.1;
+    let bare = line.room - line.lead.1;
+    let left = bare - line.spot;
     if let Some(credit) = credit
         && wide(line.name) + wide(CREDIT_SEP) + wide(credit).min(CREDIT_FLOOR) > left
     {
         return fit_with(ui, line, None);
     }
     // Cut at the whole points under its room, where egui cuts.
-    Stands { short: true, title, room: left.floor(), year: false, count: false }
+    let spot = spot && title_w.min(NAME_FLOOR) <= left;
+    let room = if spot { left } else { bare };
+    Stands { short: true, title, room: room.floor(), year: false, count: false, tail: false, spot }
 }
 
 /// How far in from the room's left what follows the way back starts: `after`
@@ -1310,30 +1339,42 @@ pub(crate) fn runs_from(pen: &Pen, line: Rangef, x: f32, runs: &[Run]) {
 /// `head`'s: the way back, named for where it goes; the album 16 after it, or
 /// after the small pointer where the way back is stepped, in the semibold and
 /// the text colour, its credit after a dash in the same; its year after a
-/// dot, dim, its figures in the monospace; and the count at the room's right.
-/// Short of room it gives way ([`fit`]), and shrunk to its chevron the way
-/// back leaves the album 24 in, as Files' back leaves its crumb. The way back
-/// is the one control on it. A head with no credit and no year, as a class
-/// of Search's or an artist has, is its name.
-pub(crate) fn album_line(pen: &mut Pen, way: &WayBack, head: &AlbumHead) {
+/// dot, dim, its figures in the monospace; the page's `spot`, on a peer's
+/// album page, 24 after what stands before it ([`draw_spot`]); and the count
+/// at the room's right. Short of room it gives way ([`fit`]), and shrunk to
+/// its chevron the way back leaves the album 24 in, as Files' back leaves its
+/// crumb. The way back is the one control on it but the spot. A head with no
+/// credit and no year, as a class of Search's or an artist has, is its name.
+///
+/// The count keeps 16 before it, or the spot's 8 where the page has one, drawn
+/// or not: by the drawn one alone the count would come and go as a row is
+/// held.
+pub(crate) fn album_line(pen: &mut Pen, way: &WayBack, head: &AlbumHead, spot: Option<&HeadSpot>) {
     let ui = pen.ui;
     let (back, name) = (studio::one_line(way.word), studio::one_line(&head.title));
     let credit = head.credit.as_deref().map(studio::one_line);
     let year = head.year.map(|year| aside(pen, &format!(" · {year}")));
     let count = head.count.as_deref().map(|count| aside(pen, count));
     let wide = |runs: &Vec<Run>| studio::runs_width(ui, runs);
+    let clear = if spot.is_some() { SPOT_ROOM } else { APART };
     let line = Line {
         room: pen.at.right - IN - pen.at.left,
         lead: lead(ui, &back, if way.stepped { STEP } else { APART }),
         name: &name,
         credit: credit.as_deref(),
         year: year.as_ref().map_or(0.0, wide),
-        count: count.as_ref().map_or(0.0, |runs| wide(runs) + APART),
+        count: count.as_ref().map_or(0.0, |runs| wide(runs) + clear),
+        tail: 0.0,
+        spot: spot.map_or(0.0, |spot| SPOT_GAP + spot.room(ui)),
     };
     let stands = fit(ui, &line, head.named);
-    let end = back_and_name(pen, way, &line, &stands);
+    let mut end = back_and_name(pen, way, &line, &stands);
     if let Some(runs) = year.filter(|_| stands.year) {
         runs_from(pen, way.on, end, &runs);
+        end += line.year;
+    }
+    if let Some(spot) = spot.filter(|_| stands.spot) {
+        draw_spot(pen, spot, end + SPOT_GAP);
     }
     if let Some(runs) = count.filter(|_| stands.count) {
         pen.count(way.on, &runs);
@@ -1419,6 +1460,103 @@ fn mood_strip(pen: &mut Pen, room: &str, line: Rangef, run: &[(String, StripPart
     let slot = egui::Rect::from_x_y_ranges(rect.max.x + CLEAR_GAP..=rect.max.x + CLEAR_GAP + CLEAR, line);
     let response = pen.control(slot, Id::new(room).with("clear"), Act::Mood(MoodAct::Drop));
     studio::icon_look(ui, slot, Icon::Close, pal.dim, pen.cx.gate.hot(response.as_ref()), pal);
+}
+
+/// What stands after the name of the page on its line one: Add from YouTube's
+/// door in Files on your own server, Keep a copy's word or the page's own copy
+/// on a peer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HeadSpot {
+    /// What it says wherever it stands, its act only where a press works.
+    pub words: SpotWords,
+    /// Whether it is drawn. One that is not keeps its room, and nothing on
+    /// the line moves as it comes and goes; it takes no press.
+    pub shown: bool,
+    /// Its control's name, a page's own: a press aimed at one page's spot is
+    /// never another's, nor the door's.
+    pub id: Id,
+    /// All that may stand in its place, which its line keeps room for: on a
+    /// peer the word and a copy's states (`keep_doors::spot_says`); none for
+    /// the door.
+    pub says: Vec<SpotWords>,
+}
+
+impl HeadSpot {
+    /// Add from YouTube's door (`ytdl_here::door_spot`), drawn wherever it
+    /// stands.
+    pub(crate) fn door(words: SpotWords) -> HeadSpot {
+        HeadSpot { words, shown: true, id: Id::new("library-files-door"), says: Vec::new() }
+    }
+
+    /// Keep a copy's word, or the state of the page's own copy, and whether it
+    /// is drawn (`keep_doors::spot_words`), on `page` (`keep_doors::page_id`).
+    /// The page is in its name: Backspace alone brings the folder above to
+    /// where a folder's word was pressed.
+    pub(crate) fn keep(page: Option<u64>, (words, shown): (SpotWords, bool)) -> HeadSpot {
+        HeadSpot { words, shown, id: Id::new("library-keep").with(page), says: keep_doors::spot_says() }
+    }
+
+    /// The room its line is planned with, drawn or not: what it says, or on a
+    /// peer the widest of all it may say. Planned by the width of a state what
+    /// had given way to the word would come back as a copy starts, and go
+    /// again as it is let go, with no press. What it says stands at the left
+    /// of that room, its box its own.
+    pub(crate) fn room(&self, ui: &Ui) -> f32 {
+        self.says.iter().map(|words| spot_width(ui, words)).fold(spot_width(ui, &self.words), f32::max)
+    }
+}
+
+/// How wide a spot stands: its check, and its words as wide as they get, lit
+/// or at rest ([`name_width`]), so the pointer on it moves nothing on the
+/// line and cuts no word.
+fn spot_width(ui: &Ui, spot: &SpotWords) -> f32 {
+    let tick = if spot.ticked { TICK + TICK_GAP } else { 0.0 };
+    tick + name_width(ui, &spot.words)
+}
+
+/// The page's spot at `x` on line one, in its tone; nothing where it is not
+/// drawn. In Files on your own server it is Add from YouTube's word, or the
+/// job it started there in a word; on a peer it is Keep a copy's, or how the
+/// page's own copy stands. `added`, and a copy kept or yours, are led by the
+/// kit's check. A spot that does something (the door's own word, `! failed`,
+/// and any of Keep a copy's while its window opens) lights under the pointer
+/// in the text colour and the semibold, with the hand, and a press does it.
+/// One that only says (`adding`, `added`), and any spot under a modal, a popup
+/// or the quit's gate (Q-S2-6, Q-S7-3), stands at rest, sensed by nothing. No
+/// tooltip: the word says it.
+pub(crate) fn draw_spot(pen: &mut Pen, spot: &HeadSpot, x: f32) {
+    if !spot.shown {
+        return;
+    }
+    let HeadSpot { words: spot, id, .. } = spot;
+    let w = spot_width(pen.ui, spot);
+    let rect = egui::Rect::from_x_y_ranges(x..=x + w, pen.at.line_one);
+    let response = spot.act.clone().and_then(|act| pen.control(rect, *id, act));
+    let hot = pen.cx.gate.hot(response.as_ref());
+    spot_look(pen.ui, pos2(x, pen.one()), spot, WORDS, w + 1.0, hot, pen.cx.pal);
+}
+
+/// How a spot looks at `size` points, on a page's line one ([`draw_spot`]) and
+/// on a wall's card: its check, where it has one, the kit's 10 points from
+/// `at`'s left, on the middle of the words' small letters, and its words 6
+/// after it; in its tone, or while `hot` in the text colour and the semibold.
+/// `at` is where the spot starts, on the middle its line's capitals stand by
+/// (`studio::caps_mid` at this size), and `room` how wide the two may be, which
+/// cuts the words with an ellipsis.
+pub(crate) fn spot_look(ui: &Ui, at: Pos2, spot: &SpotWords, size: f32, room: f32, hot: bool, pal: &Pal) {
+    let tone = match spot.tone {
+        SpotTone::Accent => pal.accent,
+        SpotTone::Ok => pal.ok,
+        SpotTone::Gold => pal.gold,
+        SpotTone::Dim => pal.dim,
+    };
+    let (ink, font) = if hot { (pal.text, strong(size)) } else { (tone, body(size)) };
+    let mut from = at.x;
+    if spot.ticked {
+        studio::check(ui, pos2(from + TICK / 2.0, studio::led_mid(ui, at.y, &body(size), false)), ink);
+        from += TICK + TICK_GAP;
+    }
+    studio::text(ui, pos2(from, at.y), &spot.words, font, ink, at.x + room - from, Align2::LEFT_CENTER);
 }
 
 /// What a room's letters stand for: those something on its list starts

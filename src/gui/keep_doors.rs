@@ -263,9 +263,10 @@ pub(super) fn open_page(gui: &mut Gui) {
     }
 }
 
-/// The page on screen, as its spot remembers the visit: the room, the
-/// session, its node or its Files path. `None` off the pages a word serves.
-fn page_id(gui: &Gui) -> Option<u64> {
+/// The page on screen, as its spot remembers the visit, and as its control is
+/// named in the window: the room, the session, its node or its Files path.
+/// `None` off the pages a word serves.
+pub(super) fn page_id(gui: &Gui) -> Option<u64> {
     let files = gui.active == FILES_NAV;
     if !served(gui) || !(files || library_room(gui)) {
         return None;
@@ -318,7 +319,7 @@ pub(crate) struct Spot {
 impl Spot {
     /// The cells' text: the word, or the state in the tile words.
     fn text(&self) -> String {
-        self.mark.map_or_else(|| t!("gui.discover.keep.keep_word").to_string(), keep::mark_word)
+        self.mark.map_or_else(keep_word, keep::mark_word)
     }
 
     /// The cells' ink at rest: the word's ACCENT, or the state's token.
@@ -396,28 +397,46 @@ pub(super) fn draw_spot(frame: &mut Frame, gui: &mut Gui, x: u16, y: u16, spot: 
     }
 }
 
-/// A page's spot in the words egui draws, and whether it is drawn or only
-/// keeps its room. The check of a kept copy and of one already yours is
-/// egui's to draw, as the YouTube door's is; a failure leads with its "! ",
-/// as every gold line does (the owner's ruling 6 of 2026-12-01); the other
-/// states are their words alone. The press goes with `live`. `None` where
-/// the page has no spot.
+/// How a copy that stands at `mark` is said in the words egui draws, on a
+/// page's line one and on a wall's card, with no press. The check of a kept
+/// copy and of one already yours is egui's to draw, as the YouTube door's is;
+/// a failure leads with its "! ", as every gold line does (the owner's ruling
+/// 6 of 2026-12-01); the other states are their words alone.
+#[cfg(feature = "window")]
+pub(crate) fn mark_words(mark: JobMark) -> SpotWords {
+    let said = keep::mark_said(mark);
+    let (words, tone) = match mark {
+        JobMark::Copying => (said, SpotTone::Accent),
+        JobMark::Kept => (said, SpotTone::Ok),
+        JobMark::Failed | JobMark::Stopped | JobMark::Refused => (format!("! {said}"), SpotTone::Gold),
+        JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled => (said, SpotTone::Dim),
+    };
+    SpotWords { words, tone, ticked: matches!(mark, JobMark::Kept | JobMark::Yours), act: None }
+}
+
+/// A page's spot in the words egui draws, the word or its copy's state
+/// ([`mark_words`]), and whether it is drawn or only keeps its room. The press
+/// goes with `live`. `None` where the page has no spot.
 #[cfg(feature = "window")]
 pub(crate) fn spot_words(spot: &PageSpot) -> Option<(SpotWords, bool)> {
     let Spot { mark, live } = spot.planned?;
-    let words = match mark {
-        None => t!("gui.discover.keep.keep_word").to_string(),
-        Some(mark @ (JobMark::Failed | JobMark::Stopped | JobMark::Refused)) => format!("! {}", keep::mark_said(mark)),
-        Some(mark) => keep::mark_said(mark),
-    };
-    let tone = match mark {
-        None | Some(JobMark::Copying) => SpotTone::Accent,
-        Some(JobMark::Kept) => SpotTone::Ok,
-        Some(JobMark::Failed | JobMark::Stopped | JobMark::Refused) => SpotTone::Gold,
-        Some(JobMark::Waiting | JobMark::Stopping | JobMark::Yours | JobMark::Cancelled) => SpotTone::Dim,
-    };
-    let ticked = matches!(mark, Some(JobMark::Kept | JobMark::Yours));
-    Some((SpotWords { words, tone, ticked, act: live.then_some(Act::KeepWord) }, spot.shown))
+    let words = mark.map_or_else(word_spot, mark_words);
+    Some((SpotWords { act: live.then_some(Act::KeepWord), ..words }, spot.shown))
+}
+
+/// The word as a spot says it.
+#[cfg(feature = "window")]
+fn word_spot() -> SpotWords {
+    SpotWords { words: keep_word(), tone: SpotTone::Accent, ticked: false, act: None }
+}
+
+/// All that a page's spot may say on a peer: the word, and every state its
+/// copy may stand in there. One that was cancelled leaves the word.
+#[cfg(feature = "window")]
+pub(crate) fn spot_says() -> Vec<SpotWords> {
+    use JobMark::{Copying, Failed, Kept, Refused, Stopped, Stopping, Waiting, Yours};
+    let states = [Waiting, Copying, Stopping, Kept, Yours, Failed, Stopped, Refused];
+    std::iter::once(word_spot()).chain(states.map(mark_words)).collect()
 }
 
 // ── The header line's give-way (spec §4.1.4) ────────────────────────────────
@@ -465,6 +484,11 @@ pub(super) struct Head<'a> {
     pub pager: u16,
     /// The word's or the state's (step 5).
     pub spot: u16,
+}
+
+/// Keep a copy's word, as both faces say it on a page of a peer's.
+pub(super) fn keep_word() -> String {
+    t!("gui.discover.keep.keep_word").to_string()
 }
 
 /// What a line one's subject ends in on a peer, which takes nothing
@@ -1130,7 +1154,7 @@ pub(crate) mod tests {
         gui
     }
 
-    fn song(file: &str, title: &str, credit: Option<&str>) -> Track {
+    pub(crate) fn song(file: &str, title: &str, credit: Option<&str>) -> Track {
         Track {
             filepath: format!("peerlib/Boukmanflow/Borrowed Tapes/{file}"),
             metadata: TrackMetadata {
@@ -1153,12 +1177,12 @@ pub(crate) mod tests {
         ]
     }
 
-    fn tapes_node(credit: AlbumCredit) -> LibraryNode {
+    pub(crate) fn tapes_node(credit: AlbumCredit) -> LibraryNode {
         LibraryNode::Album { name: "Borrowed Tapes".into(), artist: None, album_artist: credit, year: Some(2019), compilation: false }
     }
 
     /// The Albums room on an album page, its songs landed.
-    fn album_page(gui: &mut Gui, node: LibraryNode, tracks: Vec<Track>) {
+    pub(crate) fn album_page(gui: &mut Gui, node: LibraryNode, tracks: Vec<Track>) {
         gui.active = ALBUMS_NAV;
         let asked = gui.app.open_library_node(node.clone(), true);
         gui.pend(asked);
@@ -1166,7 +1190,7 @@ pub(crate) mod tests {
         apply(gui, Event::Library { generation, dest: Tab::Library, node, data: LibraryData::Tracks(tracks) });
     }
 
-    fn card(name: Option<&str>, credit: Value, year: i32, compilation: bool) -> Album {
+    pub(crate) fn card(name: Option<&str>, credit: Value, year: i32, compilation: bool) -> Album {
         serde_json::from_value(json!({ "name": name, "year": year, "album_artist": credit, "compilation": compilation,
             "artists": ["Boukmanflow"] }))
         .unwrap()
@@ -1174,7 +1198,7 @@ pub(crate) mod tests {
 
     /// Boukmanflow's wall on Stage Peer B (spec §2): three of his, the
     /// compilation he appears on.
-    fn bouk_wall() -> Vec<Album> {
+    pub(crate) fn bouk_wall() -> Vec<Album> {
         vec![
             card(Some("Borrowed Tapes"), json!("Boukmanflow"), 2019, false),
             card(Some("Harbour Lights"), json!("Boukmanflow"), 2021, false),
@@ -1184,7 +1208,7 @@ pub(crate) mod tests {
     }
 
     /// The Artists room on an artist's wall, its listing landed.
-    fn artist_wall(gui: &mut Gui, artist: &str, albums: Vec<Album>) {
+    pub(crate) fn artist_wall(gui: &mut Gui, artist: &str, albums: Vec<Album>) {
         gui.active = ARTISTS_NAV;
         let asked = gui.app.open_library_node(LibraryNode::Artist(artist.into()), true);
         gui.pend(asked);
@@ -2948,6 +2972,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// Every state a copy can be in has its words for egui, the cancelled one
+    /// too, which a card says and a page's line one does not: the marks' own,
+    /// with "! " before the three troubles alone and a check before the two
+    /// that came through, none of them a press. Guards a trouble said without
+    /// its "! " on a card, or with two.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_copys_state_is_said_in_one_way_wherever_egui_says_it() {
+        let _guard = english();
+        for (mark, english) in MARKS {
+            let gold = matches!(mark, JobMark::Failed | JobMark::Stopped | JobMark::Refused);
+            let said = super::mark_words(mark);
+            assert_eq!(said.words, if gold { format!("! {english}") } else { english.to_string() }, "{mark:?}");
+            assert_eq!((said.tone == SpotTone::Gold, said.ticked), (gold, matches!(mark, JobMark::Kept | JobMark::Yours)), "{mark:?}");
+            assert_eq!(said.act, None, "{mark:?}");
+        }
+    }
+
     /// The Files folder's own copy, in the state `mark` names.
     #[cfg(feature = "window")]
     pub(crate) fn folder_job(mark: JobMark) -> PluginJob {
@@ -3123,8 +3165,7 @@ pub(crate) mod tests {
     #[cfg(feature = "window")]
     #[test]
     fn a_peers_files_drawn_by_egui_ask_and_keep_what_the_cells_do() {
-        use crate::gui::browse::egui_view::Body;
-        use crate::gui::files::egui_view::HeadSpot;
+        use crate::gui::browse::egui_view::{Body, HeadSpot};
         use crate::gui::middle::tests::{FRAME, files_view};
         let _guard = english();
         let mut pair = [None, Some(FRAME)].map(|faces| {
@@ -3184,7 +3225,8 @@ pub(crate) mod tests {
                 assert_eq!(view.head.is_some(), gui.app.connected, "{what}");
                 let Some(head) = view.head else { continue };
                 assert!(head.tail, "{what}: read-only");
-                assert_eq!(head.spot, egui.spot.as_ref().and_then(super::spot_words).map(HeadSpot::keep), "{what}: the slot's own");
+                let own = egui.spot.as_ref().and_then(super::spot_words).map(|spot| HeadSpot::keep(super::page_id(gui), spot));
+                assert_eq!(head.spot, own, "{what}: the slot's own");
                 spots.extend(head.spot.map(|spot| spot.words.words));
                 if let Body::Rows(rows) = view.body {
                     assert_eq!(rows.marks.len(), rows.visible.min(rows.entries.len()), "{what}: a mark for each row on view");
@@ -3193,6 +3235,118 @@ pub(crate) mod tests {
         }
         spots.dedup();
         assert_eq!(spots, ["keep a copy", "kept", "keep a copy", "kept"], "what the walk met");
+    }
+
+    /// The same two players in a peer's other rooms, each drawn by the cells
+    /// in one and by egui in the other: Recent, a genre, the Albums room's
+    /// wall, a search's songs, an artist's wall and an album's page, each on
+    /// its way and landed, with a song and a card held, with the gate closed
+    /// and with the session lost and back. After every step the copies stand
+    /// alike: the same things looked up in the same order, a page's own copy
+    /// first, the same poll and visit, and the same spot, on the album's page
+    /// and the artist's wall alone. An album's page says how its own copy
+    /// stands from the frame after it is told, and never how the wall before
+    /// it stood. Both walls hold fewer albums than either face's page, whose
+    /// cards differ in number. Guards a room that asks for no marks, asks for
+    /// them while its cells would not, or settles a spot its page does not
+    /// have.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_peers_other_rooms_drawn_by_egui_ask_and_keep_what_the_cells_do() {
+        use super::super::GENRES_NAV;
+        use crate::api::types::GenreSource;
+        use crate::gui::middle::tests::FRAME;
+        /// The room at `nav` drilled to `node`, which loads.
+        fn asks(gui: &mut Gui, nav: usize, node: LibraryNode) {
+            gui.active = nav;
+            let asked = gui.app.open_library_node(node, true);
+            gui.pend(asked);
+        }
+        /// What the drill asked for lands.
+        fn lands(gui: &mut Gui, data: LibraryData) {
+            let (generation, node) = (gui.app.session_gen(), gui.app.library_stack.here().clone());
+            apply(gui, Event::Library { generation, dest: Tab::Library, node, data });
+        }
+        /// "late" searched, its two songs landed and opened.
+        fn searched(gui: &mut Gui) {
+            gui.act(Act::Nav(SEARCH_NAV));
+            for c in "late".chars() {
+                key(gui, KeyCode::Char(c));
+            }
+            key(gui, KeyCode::Enter);
+            let hit = |track: &Track| SearchTrack {
+                name: track.metadata.title.clone().unwrap_or_default(),
+                filepath: track.filepath.clone(),
+                metadata: track.metadata.clone(),
+                ..Default::default()
+            };
+            let results = Box::new(SearchResults { title: tapes(None)[1..].iter().map(hit).collect(), ..Default::default() });
+            let generation = gui.app.session_gen();
+            apply(gui, Event::SearchResults { query: "late".into(), results, generation });
+            key(gui, KeyCode::Enter);
+        }
+        let _guard = english();
+        let mut pair = [None, Some(FRAME)].map(|faces| {
+            let mut gui = peer_gui();
+            gui.chrome.forced = faces;
+            gui
+        });
+        let jobs = [
+            job(50, "album:boukmanflow|borrowed tapes", Some("album"), "running", B, Value::Null),
+            job(73, "text:late train verse", None, "done", C, json!({ "copied": { "filepath": "copies/x.mp3" } })),
+        ];
+        // What it is, what brings it, and whether it has rows to look up.
+        let walk: [(&str, Step, bool); 17] = [
+            ("Recent, on its way", |gui| {
+                gui.act(Act::Nav(RECENT_NAV));
+            }, false),
+            ("Recent", |gui| lands(gui, LibraryData::Tracks(tapes(None))), true),
+            ("a song held", |gui| key(gui, KeyCode::Down), false),
+            ("a genre, on its way", |gui| asks(gui, GENRES_NAV, LibraryNode::Genre("Boom Bap".into(), GenreSource::default())), false),
+            ("a genre", |gui| lands(gui, LibraryData::Tracks(tapes(None))), true),
+            ("the Albums wall, on its way", |gui| {
+                gui.act(Act::Nav(ALBUMS_NAV));
+            }, false),
+            ("the Albums wall", |gui| lands(gui, LibraryData::Albums(bouk_wall())), true),
+            ("a search's songs", searched, true),
+            ("an artist's wall, on its way", |gui| asks(gui, ARTISTS_NAV, LibraryNode::Artist("Boukmanflow".into())), true),
+            ("an artist's wall", |gui| lands(gui, LibraryData::Albums(bouk_wall())), true),
+            ("a card held", |gui| key(gui, KeyCode::Down), false),
+            ("an album, on its way", |gui| asks(gui, ALBUMS_NAV, tapes_node(AlbumCredit::Known("Boukmanflow".into()))), true),
+            ("an album", |gui| lands(gui, LibraryData::Tracks(tapes(Some("Boukmanflow")))), true),
+            ("its gate closed", |gui| gui.app.keep.gate.view.as_mut().unwrap().destination = None, false),
+            ("no session", |gui| gui.app.connected = false, false),
+            ("the session again", |gui| gui.app.connected = true, false),
+            ("a room with no copies", |gui| {
+                gui.act(Act::Nav(super::super::DJ_NAV));
+            }, false),
+        ];
+        let mut spots = Vec::new();
+        for (what, step, looks) in walk {
+            for landed in [false, true] {
+                let what = format!("{what}, its marks landed {landed}");
+                let mut facts = Vec::new();
+                for gui in &mut pair {
+                    if !landed {
+                        step(gui);
+                    }
+                    facts.push(stood(gui, (100, 30), &jobs));
+                }
+                let egui = facts.pop().unwrap();
+                assert_eq!(Some(&egui), facts.last(), "{what}: egui's, and the cells'");
+                assert!(!looks || landed || !egui.recs.is_empty(), "{what}: it looks something up");
+                let slot = pair[1].middle.mark.as_ref().and_then(|mark| mark.room.as_ref());
+                assert_eq!(slot.is_some(), pair[1].active != super::super::DJ_NAV, "{what}: egui draws it");
+                let wall = slot.and_then(|slot| slot.wall.as_ref());
+                assert!(wall.is_none_or(|page| page.visible.len() == bouk_wall().len()), "{what}: every album on the page");
+                let says = egui.spot.as_ref().and_then(super::spot_words).map(|(spot, _)| spot.words);
+                let page = what.starts_with("an ") || what.starts_with("a card") || what.starts_with("its gate") || what.starts_with("the session");
+                assert!(page || says.is_none(), "{what}: no page, no spot: {says:?}");
+                spots.extend(says);
+            }
+        }
+        spots.dedup();
+        assert_eq!(spots[..2], ["keep a copy", "copying\u{2026}"], "the artist's wall's word, then the album's copy: {spots:?}");
     }
 
     /// A peer's folder left and come back to, by the ways that open no other
@@ -3308,7 +3462,7 @@ pub(crate) mod tests {
             for _ in 0..2 {
                 draw(gui);
                 let view = files_view(gui).unwrap_or_else(|| panic!("{what}: egui draws it"));
-                assert!(view.head.is_none_or(|head| !head.tail && head.spot.is_none_or(|spot| spot.id == "library-files-door")), "{what}");
+                assert!(view.head.is_none_or(|head| !head.tail && head.spot.is_none_or(|spot| spot.id == egui::Id::new("library-files-door"))), "{what}");
                 assert!(!matches!(view.body, Body::Rows(rows) if !rows.marks.is_empty()), "{what}: no marks");
                 let slot = gui.middle.mark.as_ref().and_then(|mark| mark.room.as_ref()).expect("the slot");
                 assert_eq!(slot.spot, None, "{what}");

@@ -8,11 +8,11 @@
 //! there, measured by the tests at the bottom of this file.
 //!
 //! The GUI's window draws the wall, an artist's and an album's page with
-//! egui on the session's own server (`egui_view`, hosted by
-//! src/gui/middle.rs); the terminal and a peer's session are drawn here, in
-//! cells. What both faces go by is told once, in functions of its own: how
-//! many cards a page holds ([`grid`]), a card's words and a song's, and what
-//! a frame does besides its paint.
+//! egui, whoever's server is browsed (`egui_view`, hosted by
+//! src/gui/middle.rs); the terminal's are drawn here, in cells. What both
+//! faces go by is told once, in functions of its own: how many cards a page
+//! holds ([`grid`]), a card's words and a song's, and what a frame does
+//! besides its paint.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -889,10 +889,13 @@ pub(super) fn album_slot(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 /// first on its way line one is the name, an artist's after the way back to
 /// him, and nothing else stands over the words that say so, no line two and
 /// no strip (library-rooms clause 38); their lines are kept as they would be.
-/// With no card to show, the words for that.
+/// With no card to show, the words for that. On a peer an artist's line one
+/// has the spot the slot settled, which is none for the Albums room, and with
+/// the list on its way only says how a copy stands; and either wall's cards
+/// have their copies' marks, read from the App's holder, which the slot asked.
 #[cfg(feature = "window")]
 pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> egui_view::WallFace<'a> {
-    use super::browse::egui_view::Letters;
+    use super::browse::egui_view::{HeadSpot, Letters};
     use egui_view::{Cards, WallBody};
     let Strips { mood, lines, .. } = slot.strips;
     let page = slot.wall.as_ref();
@@ -900,6 +903,7 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
     let head = gui.app.connected.then(|| egui_view::WallHead {
         artist,
         count: page.map(|page| wall_count(gui, page.all)),
+        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(keep_doors::page_id(gui), spot)),
         opener: page.is_some() && super::moods::offered_here(gui),
         pager: page.filter(|page| page.total > 0).map(|page| (page.page + 1, page.pages)),
     });
@@ -916,6 +920,11 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
             of: artist,
             art: &gui.app.art,
             held: state.held.then_some(state.cursor),
+            marks: if gui.app.session.peer.is_some() {
+                page.visible.iter().map(|&at| albums.get(at).and_then(|album| gui.app.keep_card_mark(album))).collect()
+            } else {
+                Vec::new()
+            },
             list: (keep_doors::sig(|hasher| keep_doors::hash_node(gui.app.library_stack.here(), hasher)), gui.app.albums_rev),
         }),
     };
@@ -935,10 +944,12 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
 /// what the cells' page reads. The frame gives the page its face only while a
 /// session is up (`middle::mark`). While the album holds no song it is on its
 /// way or empty, and says which; else the pane's whole listing, `..` first
-/// and never hidden, its songs in the page's own words.
+/// and never hidden, its songs in the page's own words. On a peer line one has
+/// the spot the slot settled, and the songs on view wear their copies' marks,
+/// read from the App's holder, which the slot asked.
 #[cfg(feature = "window")]
 pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::AlbumFace<'a> {
-    use super::browse::egui_view::{Body, Places, Rows};
+    use super::browse::egui_view::{Body, HeadSpot, Places, Rows};
     use super::search::RowWords;
     let pane = &gui.app.library;
     let body = match slot.window {
@@ -952,7 +963,12 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
             playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
             verbs: gui.app.capture.is_none(),
             words: Some(RowWords::Songs(song_words(gui))),
-            marks: Vec::new(),
+            marks: if gui.app.session.peer.is_some() {
+                let shown: Vec<_> = pane.entries.iter().enumerate().skip(first).take(visible).collect();
+                keep_doors::row_marks(&gui.app, &shown, false)
+            } else {
+                Vec::new()
+            },
             nothing_matched: super::library::nothing_matched(gui),
         }),
         None if pane.loading => Body::Listing,
@@ -960,6 +976,7 @@ pub(super) fn album_view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> eg
     };
     egui_view::AlbumFace {
         head: album_head(gui),
+        spot: slot.spot.as_ref().and_then(keep_doors::spot_words).map(|spot| HeadSpot::keep(keep_doors::page_id(gui), spot)),
         controls: super::browse::controls(gui, pane.has_tracks(), None),
         place: keep_doors::sig(|hasher| keep_doors::hash_node(gui.app.library_stack.here(), hasher)),
         body,
@@ -1057,6 +1074,16 @@ fn wall_marks(gui: &mut Gui, visible: &[usize]) {
         let albums = albums_of(app, root);
         visible.iter().filter_map(|&at| albums.and_then(|a| a.get(at))).map(|album| keep_doors::Row::Card(Box::new(album.clone()))).collect()
     });
+}
+
+/// What the cells do on a peer besides paint, where egui draws the wall: its
+/// marks asked, `visible` the cards of its page by their places on the list,
+/// none while the list has not landed or a filter leaves none; and then an
+/// artist's wall's spot, which reads them. The Albums room's has none.
+#[cfg(feature = "window")]
+pub(super) fn wall_duties(gui: &mut Gui, visible: &[usize]) -> Option<keep_doors::PageSpot> {
+    wall_marks(gui, visible);
+    (!on_root_wall(gui)).then(|| keep_doors::page_spot(gui))
 }
 
 pub(crate) fn draw_wall(frame: &mut Frame, gui: &mut Gui, content: Rect) {
@@ -1268,6 +1295,15 @@ fn tracks_marks(gui: &mut Gui, (first, visible): (usize, usize)) {
         let rows: Vec<(usize, &crate::tui::app::Entry)> = app.library.entries.iter().enumerate().skip(near.start).take(near.len()).collect();
         keep_doors::list_rows(&rows, false)
     });
+}
+
+/// What the cells do on a peer besides paint, where egui draws the album's
+/// page: its marks asked, over the slot's `window` on its rows or with none on
+/// view, and then the page's spot, which reads them.
+#[cfg(feature = "window")]
+pub(super) fn page_duties(gui: &mut Gui, window: Option<(usize, usize)>) -> keep_doors::PageSpot {
+    tracks_marks(gui, window.unwrap_or_default());
+    keep_doors::page_spot(gui)
 }
 
 pub(crate) fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect) {

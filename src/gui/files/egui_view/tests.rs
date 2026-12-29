@@ -3,6 +3,8 @@
 //! on the rig the browse rooms' faces share (`browse::egui_view::tests`),
 //! handed a view built by hand or read off a Gui the cells drew.
 
+use std::hash::Hash;
+
 use egui::epaint::Shape;
 use egui::{FontId, PointerButton, Pos2, Rangef, Stroke};
 use ratatui::layout::Rect;
@@ -11,11 +13,12 @@ use super::*;
 use crate::api::types::{JobMark, Track, TrackMetadata};
 use crate::gui::browse::egui_view::tests::*;
 use crate::gui::browse::egui_view::{Geom, Places, Rows};
-use crate::gui::keep_doors::{PageSpot, Spot, spot_words};
+use crate::gui::keep_doors::{PageSpot, Spot, sig, spot_words};
 use crate::gui::middle::tests::{FRAME, files_view, frame_gui};
 use crate::gui::window::panel::Cells;
+use crate::gui::window::studio::strong;
 use crate::gui::ytdl::{YtAct, yt};
-use crate::gui::ytdl_here::HereAct;
+use crate::gui::ytdl_here::{HereAct, SpotTone, SpotWords};
 use crate::gui::{Gui, List, RowVerb, servers};
 use crate::setup::tests::in_locale;
 use crate::tui::app::{Entry, Tab};
@@ -144,7 +147,8 @@ impl Lines {
     /// What the face draws from: these lines, over an empty folder, whose
     /// words stand on the first row's line, clear of both.
     fn view(&self) -> FilesView<'_> {
-        let spot = |words| if self.peer { HeadSpot::keep((words, self.shown)) } else { HeadSpot::door(words) };
+        let page = sig(|hasher| self.path.hash(hasher));
+        let spot = |words| if self.peer { HeadSpot::keep(Some(page), (words, self.shown)) } else { HeadSpot::door(words) };
         let head = Head { back: self.back, path: &self.path, tail: self.peer, count: self.count.clone(), spot: self.door.clone().map(spot) };
         let controls = Controls { filter: &self.filter, live: self.live, verbs: self.verbs, switch: None, composition: &self.composition };
         FilesView { head: Some(head), controls: Some(controls), body: Body::Empty(t!("gui.files.empty")) }
@@ -737,24 +741,28 @@ fn a_spots_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
 
 /// A press is the spot's it was aimed at: one on Add from YouTube's word,
 /// heard by the pass that drew a peer's in its place, opens nothing, and one
-/// on Keep a copy's opens no YouTube window. A session may move between the
-/// two. Guards the two under one name.
+/// on Keep a copy's opens no YouTube window; a session may move between the
+/// two. Nor does one on a folder's word, heard once Backspace has the folder
+/// above up. Guards two of them under one name.
 #[test]
 fn a_press_aimed_at_one_spot_is_never_the_other_ones() {
     let _en = in_locale("en");
     let own = Lines::at("music/Vela", Some(door()));
-    let peers = Lines { back: true, ..Lines::peers("music/Vela", Some(keeps(None, true, true))) };
+    let peers = |path| Lines { back: true, ..Lines::peers(path, Some(keeps(None, true, true))) };
+    let (folder, inside) = (peers("music/Vela"), peers("music/Vela/CD 1"));
     let mut rig = Rig::sized(160, 30, true);
-    // Where the two words lie over one another, so that a press stands on
-    // both.
-    let words = [door().words, t!("gui.discover.keep.keep_word").to_string()];
-    let boxes = [(&own, &words[0]), (&peers, &words[1])].map(|(lines, words)| rig.pass(&lines.view(), Vec::new()).text(words).rect);
-    let both = boxes[0].intersect(boxes[1]);
-    assert!(both.is_positive(), "{boxes:?}");
-    for (from, to) in [(&own, &peers), (&peers, &own)] {
-        let _ = rig.rest(&from.view(), both.center());
-        let press = vec![button(both.center(), true), button(both.center(), false)];
-        assert!(rig.pass(&to.view(), press).presses.is_empty(), "nobody's");
+    let (door, keep) = (door().words, t!("gui.discover.keep.keep_word").to_string());
+    for two in [[(&own, &door), (&folder, &keep)], [(&folder, &keep), (&inside, &keep)]] {
+        // Where the two words lie over one another, so that a press stands on
+        // both.
+        let boxes = two.map(|(lines, words)| rig.pass(&lines.view(), Vec::new()).text(words).rect);
+        let both = boxes[0].intersect(boxes[1]);
+        assert!(both.is_positive(), "{boxes:?}");
+        for (from, to) in [(two[0].0, two[1].0), (two[1].0, two[0].0)] {
+            let _ = rig.rest(&from.view(), both.center());
+            let press = vec![button(both.center(), true), button(both.center(), false)];
+            assert!(rig.pass(&to.view(), press).presses.is_empty(), "nobody's: {} to {}", from.path, to.path);
+        }
     }
 }
 
@@ -818,22 +826,60 @@ fn at_the_opening_size_a_drill_moves_neither_the_word_nor_read_only() {
     }
 }
 
+/// How the folder's copy stands takes the word's place and moves nothing: as a
+/// copy waits, comes over and is kept, and as it stops or fails, the crumb,
+/// read-only and the count are what they were with the word, each where it
+/// was, and the state starts where the word did, in every language, though it
+/// be the wider, the room a column narrower at a time down to one that cuts
+/// the crumb. Guards read-only and the count coming back as a copy starts, and
+/// going again as its state is let go, with no press.
+#[test]
+fn a_copy_that_starts_and_is_kept_leaves_a_peers_line_one_where_the_word_had_it() {
+    let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+    let mut rig = Rig::sized(160, 30, true);
+    let (word, _) = keeps(None, true, true);
+    let states = KEEPS[1..].iter().map(|mark| keeps(*mark, true, true).0).collect::<Vec<_>>();
+    let mut stood = std::collections::BTreeSet::new();
+    for width in (30..=90).rev() {
+        rig.part.width = width;
+        // The line without its spot, and where that starts, its check's room
+        // and all.
+        let mut line = |spot: &SpotWords| {
+            let shot = rig.pass(&Lines::peers("peerlib/Boukmanflow", Some((spot.clone(), true))).view(), Vec::new());
+            let (own, rest): (Vec<_>, Vec<_>) = stands(shot.line(ONE)).into_iter().partition(|(said, ..)| *said == spot.words);
+            (own.first().map(|(_, rect, ..)| rect.min.x - if spot.ticked { 16.0 } else { 0.0 }), rest)
+        };
+        let (from, with) = line(&word);
+        for spot in &states {
+            let (at, rest) = line(spot);
+            assert_eq!(rest, with, "{locale}, {width} columns, {:?}: the rest of the line", spot.words);
+            let there = match (at, from) {
+                (Some(at), Some(from)) => near(at, from),
+                (at, from) => at == from,
+            };
+            assert!(there, "{locale}, {width} columns, {:?}: from {at:?}, the word from {from:?}", spot.words);
+        }
+        stood.insert((from.is_some(), with.len()));
+    }
+    assert!(stood.len() >= 4, "{locale}: the word and the pieces beside it gave way: {stood:?}");
+}
+
 /// In every language, in the system's face and in Noto Sans, at every scale
 /// and in windows dragged to an odd size, a peer's line one gives way in
 /// points, piece by piece, as its widths say: all of it while it fits, the
-/// spot 24 after the crumb and 8 before the count; then without read-only;
-/// then without the count, the spot 8 in from the room's right at the latest;
-/// then with the crumb cut from its left, to 96 points; then the plain line,
-/// without the spot: all of it, the count 16 after; without read-only; and at
-/// last its crumb cut. With no count, or no spot, the pieces it has go in the
-/// same order, read-only where a count of two figures would put it out. Once
-/// read-only is gone the line stands, piece for piece, as your own server's
-/// would with that spot. No piece lies over another, and every line's
-/// letters keep inside it. The room is the narrowest that holds each
-/// step, and a column less. No window is so narrow that the spot goes: the
-/// part of the frame alone is taken to that. Guards a piece out of turn, a
-/// spot that lost its word's room to a hair, and the cells' whole folders cut
-/// where the window cuts letters.
+/// spot 24 after the crumb and 8 before the count, in the room of the widest
+/// it may say; then without read-only; then without the count, the spot 8 in
+/// from the room's right at the latest; then with the crumb cut from its left,
+/// to 96 points; then the plain line, without the spot: all of it, the count 16
+/// after; without read-only; and at last its crumb cut. With no count, or no
+/// spot, the pieces it has go in the same order, read-only where a count of two
+/// figures would put it out. Once read-only is gone the line stands, piece for
+/// piece, as your own server's would with a spot of that room. No piece lies
+/// over another, and every line's letters keep inside it. The room is the
+/// narrowest that holds each step, and a column less. No window is so narrow
+/// that the spot goes: the part of the frame alone is taken to that. Guards a
+/// piece out of turn, a spot that lost its room to a hair, and the cells' whole
+/// folders cut where the window cuts letters.
 #[test]
 fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_spot() {
     let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
@@ -863,6 +909,9 @@ fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_s
             // the other windows.
             let (paths, spots) = if k == 0 { (vec!["", "peerlib", "peerlib/Boukmanflow", deep], &every[..]) } else { (vec![deep], &every[1..2]) };
             let (tail_w, count_w) = (rig.width(&tail, body(13.0)), rig.count_width(&items));
+            // The widest it may say, its check with it.
+            let wide = |spot: &SpotWords| rig.width(&spot.words, strong(13.0)) + if spot.ticked { 16.0 } else { 0.0 };
+            let widest = KEEPS.iter().map(|mark| wide(&keeps(*mark, true, true).0)).fold(0.0, f32::max);
             // The count to come, which read-only leaves room for already.
             let to_come = rig.count_width(&crate::gui::discover::plural("gui.files.items", 10));
             for (path, spot) in paths.iter().flat_map(|path| spots.iter().map(move |spot| (*path, spot))) {
@@ -871,7 +920,8 @@ fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_s
                 let x0 = at.left + if back { 24.0 } else { 0.0 };
                 let crumb = if back { rig.crumb_width(path) } else { rig.width(&files, body(13.0)) };
                 let indent = spot.as_ref().map_or(0.0, |(spot, _)| if spot.ticked { 16.0 } else { 0.0 });
-                let spot_w = spot.as_ref().map(|(spot, _)| indent + rig.width(&spot.words, strong(13.0)));
+                let own_w = spot.as_ref().map(|(spot, _)| indent + rig.width(&spot.words, strong(13.0)));
+                let spot_w = own_w.map(|_| widest);
                 for count in [Some(count_w), None] {
                     let lines = Lines { back, count: count.map(|_| items.clone()), ..Lines::peers(path, spot.clone()) };
                     // The steps, each with the least room from the crumb's
@@ -951,7 +1001,8 @@ fn a_peers_line_one_gives_way_read_only_first_then_the_count_the_crumb_and_the_s
                             _ => assert!(shown == format!("{files}{path}") && near(ends, x0 + crumb), "{what}: whole: {shown:?} to {ends}"),
                         }
 
-                        if !reads {
+                        // The door has the room of its own words alone.
+                        if !reads && own_w == spot_w {
                             let own = rig.pass(&Lines { peer: false, ..lines.clone() }.view(), Vec::new());
                             let inked = |shot: &Shot| shot.inked_in(egui::Rect::from_x_y_ranges(at.left..=at.right, at.line_one));
                             assert_eq!((stands(own.line(at.line_one)), inked(&own)), (stands(line), inked(&shot)), "{what}: as your own server's");

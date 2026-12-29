@@ -594,7 +594,7 @@ fn a_line_that_says_where_the_room_stands_is_all_on_the_line_it_is_given() {
             rig.drawn_by(Vec::new(), |ui, cx| {
                 let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 2), out: BrowseShown::default() };
                 let way = WayBack { on, id: Id::new("a room's"), act: act.clone(), word: &head.back, stepped };
-                album_line(&mut pen, &way, &head);
+                album_line(&mut pen, &way, &head, None);
                 pen.out
             })
         };
@@ -635,7 +635,7 @@ fn a_way_backs_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
                     rig.drawn_by(events, |ui, cx| {
                         let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 2), out: BrowseShown::default() };
                         let way = WayBack { on: ONE, id: Id::new("a room's"), act: Act::SearchBack, word: &head.back, stepped };
-                        album_line(&mut pen, &way, &head);
+                        album_line(&mut pen, &way, &head, None);
                         pen.out
                     })
                 };
@@ -651,6 +651,186 @@ fn a_way_backs_word_is_whole_at_rest_and_moves_nothing_as_it_lights() {
                     let button = shot.spot(&Act::SearchBack).expect("the button");
                     assert!(near(button.max.x, AFTER_BACK + rig.word_width(word)) && line[0].rect.max.x <= button.max.x + 0.01, "{what}, {stands}: {button:?}");
                     assert!(near(line[1].rect.min.x, button.max.x + if stepped { 21.0 } else { 16.0 }), "{what}, {stands}: {line:?}");
+                }
+            }
+        }
+    }
+}
+
+// ── The page's spot ────────────────────────────────────────────────────────
+
+/// Keep a copy's word on a page of the tests' own, drawn or not.
+fn keep_word(shown: bool) -> HeadSpot {
+    HeadSpot::keep(None, (SpotWords { words: "keep a copy".into(), tone: SpotTone::Accent, ticked: false, act: Some(Act::KeepWord) }, shown))
+}
+
+/// Of a line with the page's spot the count goes, then the year, then the way
+/// back's word, in the cells' order, and only then its credit is cut and the
+/// name, to 96 points beside the spot; with no room for that, or for all of a
+/// shorter name, the spot goes and the name takes its room. A credit gives way
+/// before the spot too. While the spot stands the rest of the line is what it
+/// would be in a room without the spot's, and with no spot and no read-only
+/// planned none is said to stand. Guards two faces that drop their pieces in
+/// another order, a name cut to nothing beside a word that stands, and your own
+/// server's line moved by what only a peer's has.
+#[test]
+fn a_line_with_the_pages_spot_gives_way_in_the_cells_order_and_the_spot_goes_last() {
+    let _en = crate::setup::tests::in_locale("en");
+    let rig = Rig::new();
+    const SPOT: f32 = 90.0;
+    let long = "The Long Way Round The Harbour At Night";
+    // What stands: the count, the year, the way back's word, the name whole,
+    // the spot.
+    type Told = [bool; 5];
+    let steps = |told: Vec<Told>| {
+        let mut told = told;
+        told.dedup();
+        told
+    };
+    let line = |ui: &Ui, room: f32, name: &'static str, credit: Option<&'static str>, spot: f32| Line {
+        room,
+        lead: super::lead(ui, "Albums", APART),
+        name,
+        credit,
+        year: 40.0,
+        count: 60.0,
+        tail: 0.0,
+        spot,
+    };
+    for name in [long, "Dub"] {
+        let in_cells = (10..=100).rev().map(|width| {
+            let head = keep_doors::Head::album_page(width, "\u{25c2} Albums", name, None, " · 2019", "3 items", 11);
+            let plan = keep_doors::fit_album(&head, false);
+            [plan.count, plan.year, !plan.short, plan.subject == name, plan.spot]
+        });
+        let in_points = rig.measure(|ui| {
+            let wide = studio::width_of(ui, name, strong(WORDS));
+            let told = |room: i32| {
+                let stands = fit(ui, &line(ui, room as f32, name, None, SPOT), false);
+                assert!(!stands.tail, "{name} in {room}: no read-only");
+                assert!(!stands.spot || wide <= stands.room || stands.room >= 96.0, "{name} in {room}: cut to {} beside the spot", stands.room);
+                if stands.spot {
+                    let without = fit(ui, &line(ui, room as f32 - SPOT, name, None, 0.0), false);
+                    assert_eq!(stands, Stands { spot: true, ..without }, "{name} in {room}: the rest as in a room without the spot's");
+                }
+                [stands.count, stands.year, !stands.short, wide <= stands.room, stands.spot]
+            };
+            (60..=1400).rev().map(told).collect::<Vec<Told>>()
+        });
+        let (cells, points) = (steps(in_cells.collect()), steps(in_points));
+        assert_eq!(points, cells, "{name}: the points' steps, then the cells'");
+        assert_eq!(points.first(), Some(&[true; 5]), "{name}: all of it with the room");
+        assert_eq!(points.last().map(|told| told[4]), Some(false), "{name}: and the spot gone at last: {points:?}");
+    }
+
+    let credit = "The Boukmanflow Collective";
+    let credited = rig.measure(|ui| {
+        let stands = |room: i32| fit(ui, &line(ui, room as f32, long, Some(credit), SPOT), false);
+        let told = |stands: Stands| [stands.count, stands.year, !stands.short, stands.title.len() > long.len(), stands.spot];
+        (60..=1400).rev().map(|room| told(stands(room))).collect::<Vec<Told>>()
+    });
+    let gone = credited.iter().position(|told| !told[3]).expect("the credit gone in the end");
+    let want = [[true; 5], [false, true, true, true, true], [false, false, true, true, true], [false, false, false, true, true]];
+    assert_eq!(steps(credited[..gone].to_vec()), want, "the count, the year and the word before the credit");
+    assert!(credited[gone][4] && credited[gone..].iter().all(|told| !told[3]), "the credit goes with the spot up, and stays gone");
+}
+
+/// The page's spot stands 24 after what the line says before it, and whether
+/// it is drawn, lit or not drawn at all moves nothing else on the line: the way
+/// back, the name, the year and the count stand or are gone alike, each where
+/// it was, however little room the count has. Drawn it is one control, a press
+/// on it its own, and lights in the semibold with the hand; not drawn it is
+/// none, and its place is blank and nobody's. Guards a count that comes into
+/// the word's room as a row is held, and a line that jumps under the pointer.
+#[test]
+fn the_pages_spot_drawn_lit_or_hidden_leaves_the_rest_of_the_line_where_it_was() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::sized(100, 30, false);
+    let mut counted = Vec::new();
+    let mut said = String::from("Cassini ");
+    // A letter at a time, so that some name leaves the count what it keeps
+    // beside the spot and not what it keeps with none.
+    for _ in 0..110 {
+        said.push('r');
+        let head = AlbumHead { back: "Albums".into(), title: said.clone(), credit: None, named: false, year: Some(2019), count: Some("9 items".into()) };
+        let mut pass = |to: Pos2, shown: bool, press: bool| {
+            let spot = keep_word(shown);
+            let mut draw = |events: Vec<Event>| {
+                rig.drawn_by(events, |ui, cx| {
+                    let mut pen = Pen { ui, cx, at: geom(cx.cells, cx.part, 0), out: BrowseShown::default() };
+                    let way = WayBack { on: ONE, id: Id::new("a page's back"), act: Act::LibBack, word: &head.back, stepped: false };
+                    album_line(&mut pen, &way, &head, Some(&spot));
+                    pen.out
+                })
+            };
+            let _ = draw(vec![moved(to)]);
+            let shot = draw(Vec::new());
+            if !press {
+                return shot;
+            }
+            let pressed = draw(vec![button(to, true)]);
+            let _ = draw(vec![button(to, false)]);
+            pressed
+        };
+        let rest = |shot: &Shot| {
+            let others = shot.line(ONE).into_iter().filter(|text| text.words != "keep a copy");
+            others.map(|text| (text.words, text.rect, text.cut)).collect::<Vec<_>>()
+        };
+        let drawn = pass(AWAY, true, false);
+        let word = drawn.text("keep a copy");
+        let own = drawn.spot(&Act::KeepWord).expect("the word's box");
+        assert!(word.ink == pal.accent && word.font == body(13.0) && !word.cut, "{said}: at rest: {word:?}");
+        let before = rest(&drawn).into_iter().filter(|(_, rect, _)| rect.min.x < own.min.x).map(|(_, rect, _)| rect.max.x).fold(0.0, f32::max);
+        assert!(near(own.min.x, before + 24.0) && near(word.rect.min.x, own.min.x), "{said}: 24 after the line: {own:?} after {before}");
+        let lit = pass(own.center(), true, false);
+        assert!(lit.hand() && lit.text("keep a copy").font == strong(13.0) && lit.text("keep a copy").ink == pal.text, "{said}: lit");
+        let hidden = pass(own.center(), false, false);
+        assert!(!hidden.has("keep a copy") && !hidden.hand() && hidden.spot(&Act::KeepWord).is_none(), "{said}: not drawn, no control");
+        assert_eq!(rest(&lit), rest(&drawn), "{said}: lit");
+        assert_eq!(rest(&hidden), rest(&drawn), "{said}: not drawn");
+        counted.push(drawn.has("9 items"));
+        if counted.len() == 1 {
+            assert_eq!(pass(own.center(), true, true).presses, [(own.center(), Act::KeepWord)], "its press");
+            assert!(pass(own.center(), false, true).presses.is_empty(), "and nobody's where it is not drawn");
+        }
+    }
+    counted.dedup();
+    assert_eq!(counted, [true, false], "the count stood, and gave way as the name grew");
+}
+
+/// A spot looks alike on line one and, smaller, on a card: its words in the
+/// regular of the size asked, in its tone, or while it is lit in the semibold
+/// and the text colour; a check in its first 10 points in the same ink, the
+/// words 16 in after it and at its left without one; and in too little room
+/// the words are cut there, the check's room taken off. Guards a card's state
+/// at line one's size, a check in another ink than its word, and a word that
+/// runs on over the next card.
+#[test]
+fn a_spot_looks_alike_at_either_size_and_is_cut_where_its_room_ends() {
+    let _en = crate::setup::tests::in_locale("en");
+    let pal = Pal::now();
+    let mut rig = Rig::new();
+    let states = [(JobMark::Kept, pal.ok), (JobMark::Yours, pal.dim), (JobMark::Copying, pal.accent), (JobMark::Failed, pal.gold)];
+    for (mark, tone) in states {
+        let short = keep_doors::mark_words(mark);
+        let long = SpotWords { words: format!("{} and what it would say in a longer language", short.words), ..short.clone() };
+        let indent = if short.ticked { 16.0 } else { 0.0 };
+        for (spot, cut) in [(&short, false), (&long, true)] {
+            for size in [WORDS, 12.5] {
+                for hot in [false, true] {
+                    let what = format!("{mark:?} at {size}, lit {hot}, cut {cut}");
+                    let shot = rig.drawn_by(Vec::new(), |ui, cx| {
+                        let at = pos2(LEFT, studio::caps_mid(ui, ONE, &body(size)));
+                        spot_look(ui, at, spot, size, 96.0, hot, cx.pal);
+                        BrowseShown::default()
+                    });
+                    let (ink, font) = if hot { (pal.text, strong(size)) } else { (tone, body(size)) };
+                    let word = shot.text(&spot.words);
+                    assert!(near(word.rect.min.x, LEFT + indent) && word.font == font && word.ink == ink, "{what}: {word:?}");
+                    assert!(word.cut == cut && near(word.wrap, 96.0 - indent), "{what}: {word:?}");
+                    let check = shot.inked_in(egui::Rect::from_x_y_ranges(LEFT..=LEFT + 10.0, ONE));
+                    assert_eq!(check.iter().map(|(.., ink)| *ink).collect::<Vec<_>>(), if spot.ticked { vec![ink] } else { Vec::new() }, "{what}: {check:?}");
                 }
             }
         }

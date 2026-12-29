@@ -199,9 +199,9 @@ parent changes a peer's label only.
     note slot, in the error's gold, on the screens with a bar
     (transport-bar.md clause 18); the room's offline words stay the
     room's. The header's egui label goes on naming the chosen server, with
-    no sign that it does not answer. In Files, whoever's server is browsed
-    *(2026-12-22)*, and in the six list rooms, the Albums room and Search
-    on the session's own server the room's offline words are drawn by egui
+    no sign that it does not answer. In Files, the six list rooms, the
+    Albums room and Search, whoever's server is browsed *(2026-12-22)*,
+    the room's offline words are drawn by egui
     (library-shell.md clauses 16, 34 and 42, search-room.md clause 36):
     the gold line led by `! `, as every gold line is (the owner's ruling 6
     of 2026-12-01), the hint dim under it, and Try again, the tall
@@ -251,8 +251,9 @@ parent changes a peer's label only.
     server" / "Playlists and ratings stay on your own server" (the
     terminal GUI says it with one word, "read-only", on the Files crumb
     and the Artists, Genres and Recent headings — the explanation cut on
-    2026-10-27, the first thing to give way on a short line; the log).
-    Absent on a
+    2026-10-27, the first thing to give way on a short line; the log; in
+    the desktop window egui says it on the same four, dim, and nowhere
+    else: library-shell.md clauses 13 and 30; 2026-12-22). Absent on a
     peer: Playlists (tile and add-to-playlist), Rated, ratings and lyrics
     badges, sharing ("Tracks on a shared server can't be shared from here —
     they live in someone else's library."), transcoding, similar-tracks
