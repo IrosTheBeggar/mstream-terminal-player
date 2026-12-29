@@ -3401,15 +3401,19 @@ impl Player {
 }
 
 /// An answer of the worker's, folded in as the loop folds it: what the servers
-/// make of it first, then the App, then the room a session that came opens.
+/// make of it first, then the App, then the room a session that came opens,
+/// and a sign-in that is owed last.
 fn heard(gui: &mut Gui, event: News) {
-    crate::gui::servers::observe(gui, &event);
+    if !crate::gui::servers::observe(gui, &event) {
+        return;
+    }
     let connected = matches!(event, News::Connected { .. });
     let effects = gui.app.apply_event(event);
     gui.pend(effects);
-    if connected {
+    if connected && gui.app.connected {
         gui.reopen_room();
     }
+    crate::gui::servers::settle(gui);
 }
 
 /// The session that comes up on the server `id`.
@@ -3582,13 +3586,21 @@ fn searchs_keys_and_presses_do_in_egui_what_they_do_in_cells() {
         ("put away", Do::Comes(|g| g.device.quit_gate = false), |g| !g.modal_open()),
         ("typing", Do::Key(Char('/')), |g| g.app.editing_query),
         ("light", Do::Type("light"), |g| g.app.query == "moonlight"),
-        ("the session lost", Do::Comes(|g| heard(g, News::Unauthorized { token: g.app.session.token.clone() })), |g| !g.app.connected && g.modal_open()),
+        ("the session lost", Do::Comes(|g| heard(g, News::Unauthorized { token: g.app.session.token.clone() })), |g| !g.app.connected && !g.modal_open()),
+        ("its box is gone, and the sign-in comes once the hands have rested", Do::Comes(|g| {
+            g.pressed_at = None;
+            crate::gui::servers::settle(g);
+        }), |g| g.modal_open()),
         ("its form put away", Do::Comes(|g| { g.act(Act::FormCancel); }), |g| !g.modal_open()),
         ("Files with none", Do::Press(Act::Nav(FILES_NAV)), |g| g.active == FILES_NAV && !g.app.editing_query && g.app.query == "moon"),
         ("no box without a session", Do::Key(Char('/')), |g| g.active == SEARCH_NAV && !g.app.editing_query),
         ("the same server again", Do::Comes(|g| heard(g, session_on(&g.app.session.server_id.clone()))), |g| g.app.connected && !g.app.editing_query),
         ("its rows stand", open(1), |g| depth(g) == 1 && g.app.search.entries.len() == 4),
-        ("another server", Do::Comes(|g| heard(g, session_on(ELSEWHERE))), |g| g.app.editing_query && g.app.query.is_empty() && depth(g) == 0),
+        ("another server", Do::Comes(|g| {
+            let session = crate::tui::app::Session { server: ELSEWHERE.into(), server_id: ELSEWHERE.into(), ..Default::default() };
+            let _ = g.app.adopt_server(session, None);
+            heard(g, session_on(ELSEWHERE));
+        }), |g| g.app.editing_query && g.app.query.is_empty() && depth(g) == 0),
         ("searched", Do::Type("none"), |g| g.app.query == "none"),
         ("asked", Do::Key(Enter), |g| phase(g) == SearchPhase::Out),
         ("it has nothing", Do::Comes(|g| searches::land(g, "none", searches::hits([0; 5]))), |g| phase(g) == SearchPhase::Landed && at(g).is_none()),

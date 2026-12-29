@@ -5555,6 +5555,8 @@ pub(crate) mod tests {
         let mut ctx = super::super::tests::quiet_ctx(&gui);
         let token = gui.app.session.token.clone();
         super::super::servers::observe(&mut gui, &Event::Unauthorized { token });
+        gui.app.connected = false;
+        super::super::servers::settle(&mut gui);
         assert!(gui.servers.modal_open() && in_room(&gui), "the sign-in form over the room");
         assert!(!wants_paste(&gui), "bracketed paste goes off");
         super::super::input(&mut gui, &mut ctx, TermEvent::Paste("hunter2".into()));

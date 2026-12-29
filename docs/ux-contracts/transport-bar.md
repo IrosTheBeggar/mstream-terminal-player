@@ -87,8 +87,12 @@ opens the queue.
    steps fill as the rounding falls. `-` and `+` brighten under the
    pointer; the cells do not.
 7. **The note** on the bottom row from column 24, W−70 columns wide (30 at
-   100): one line, cut with the kit's mark. The shell's own note outranks
-   the App's news; the shell's is dim, its error gold; the App's Info dim,
+   100): one line, cut with the kit's mark. The newest of the shell's own
+   note and the App's news shows, the shell's where one answer brought both,
+   and the other again once it is gone; why the session is to leave its
+   server outranks the App's errors (multi-server.md clause 23); the next
+   key or button is done with a note of the shell's under the App's
+   *(2026-12-22)*; the shell's is dim, its error gold; the App's Info dim,
    Busy in the accent, a landing's Success in the ok green, Plain in the
    text colour (discovery-page clause 118). Now Playing, which has no bar,
    writes its note on a row of its own.
@@ -262,9 +266,9 @@ each half on its own, as the plan's decision D13 drew it:
    drawn there, and keeps its chevron.
 8. **The card's byline** (R20) never names the album.
 9. **The quit's countdown** (R21) overwrites the bottom row.
-10. **The note** (R22): a long note is cut at its 30 cells; the shell's
-    note hides the App's news with no timer; "reaching …" is dim, not
-    busy.
+10. **The note** (R22): a long note is cut at its 30 cells; no note goes
+    by a timer; "reaching …" is dim, not busy. *(2026-12-22: the shell's
+    note no longer hides the App's news, clause 7.)*
 11. **Keyed tooltips on the buttons** (R24), shown only with key hints on.
 12. **Hard-coded English** (R7): the auto-dj word, `BPM`.
 13. **The bar under an Admin room's egui modal** (the transport spec's
@@ -354,3 +358,10 @@ each half on its own, as the plan's decision D13 drew it:
   the two faces part on it. Left as it is: the cells still name the hand
   over that control, which shows nowhere while the pointer is out of the
   window.
+- **2026-12-22 — The newest note shows (clause 7, open question 10).** The
+  shell's note, "Saved office" for one, stood until a room was picked on
+  the left, and all that the App said in the meantime was hidden under it:
+  a song that would not play, "Auto DJ stopped", the answer to a press on
+  repeat. Whichever came last shows now, in the bar and on Now Playing.
+  What the App says twice in the same words is no news the second time; what
+  the shell does is, after a press.

@@ -76,6 +76,12 @@ pub fn crosses_the_internet_unencrypted(url: &str) -> bool {
     }
 }
 
+/// Whether a request can be sent to `url` at all: an address that was written
+/// into the config by hand may have no scheme, or another one.
+pub fn takes_requests(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
 /// Which scheme to assume when none was typed. Guessing `http` for an address
 /// that could be public would quietly downgrade every later request, so only
 /// addresses that *cannot* be public get it.

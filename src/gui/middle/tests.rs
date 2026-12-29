@@ -914,12 +914,13 @@ fn a_rooms_word_that_ends_before_the_queues_rule_is_whole() {
     gui.app.connected = true;
     gui.app.session.server_id = gui.config.servers[1].url.clone();
     let rows = draw(&mut gui);
-    let remove = registered(&gui, &Act::SrvRemove(1));
+    let act = Act::SrvRemove(gui.config.servers[1].url.clone());
+    let remove = registered(&gui, &act);
     assert!(remove.right() > 64 && remove.right() <= QUEUE.x, "the word ends in the air: {remove:?}");
     let word: String = rows[usize::from(remove.y)].chars().skip(usize::from(remove.x)).take(usize::from(remove.width)).collect();
     assert_eq!(word, "remove");
     for at in remove.positions() {
-        assert!(!gui.chrome.claims.holds(at) && gui.ui.hit(at) == Some(Act::SrvRemove(1)), "the room's at {at:?}");
+        assert!(!gui.chrome.claims.holds(at) && gui.ui.hit(at).as_ref() == Some(&act), "the room's at {at:?}");
     }
 }
 
@@ -936,7 +937,7 @@ fn a_rooms_words_that_run_under_the_queue_lie_under_it() {
     }
     let mut gui = servers_gui();
     draw(&mut gui);
-    let remove = registered(&gui, &Act::SrvRemove(1));
+    let remove = registered(&gui, &Act::SrvRemove(gui.config.servers[1].url.clone()));
     let over = remove.intersection(QUEUE);
     assert!(over.right() > 70, "the word reaches the songs' columns: {remove:?}");
     for at in over.positions() {

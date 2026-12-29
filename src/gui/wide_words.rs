@@ -256,10 +256,10 @@ fn servers(look: &mut Look) {
     // server.
     gui.act(Act::SrvRow(2));
     look.draw("Servers, on another server", &mut gui);
-    look.answers(&gui, &Act::SrvSwitch(1), &t!("gui.srv.act_switch"));
-    look.answers(&gui, &Act::SrvEdit(1), &t!("gui.srv.act_edit"));
-    look.answers(&gui, &Act::SrvDefault(1), &t!("gui.srv.act_default"));
-    look.answers(&gui, &Act::SrvRemove(1), &t!("gui.srv.act_remove"));
+    look.answers(&gui, &Act::SrvSwitch(OFFICE.into()), &t!("gui.srv.act_switch"));
+    look.answers(&gui, &Act::SrvEdit(OFFICE.into()), &t!("gui.srv.act_edit"));
+    look.answers(&gui, &Act::SrvDefault(OFFICE.into()), &t!("gui.srv.act_default"));
+    look.answers(&gui, &Act::SrvRemove(OFFICE.into()), &t!("gui.srv.act_remove"));
     gui.app.bundled_server = Some(OFFICE.into());
     look.draw("Servers, on the installer's own", &mut gui);
     look.whole(&format!("{}   {}", t!("gui.srv.act_default"), t!("gui.srv.bundled")));
@@ -267,10 +267,12 @@ fn servers(look: &mut Look) {
     let said = gui.ui.tips.iter().find(|(_, words)| *words == note).map(|(rect, _)| usize::from(rect.width));
     look.same("the cells that say why", said, Some(crate::kit::width(&t!("gui.srv.bundled"))));
 
-    gui.act(Act::SrvEdit(1));
+    gui.act(Act::SrvEdit(OFFICE.into()));
     look.draw("a server's form", &mut gui);
-    for (field, words) in [(3, t!("gui.srv.self_signed")), (4, t!("gui.srv.public"))] {
-        look.answers(&gui, &Act::FormToggle(field), &format!("{} {words}", check_glyphs().1));
+    // It has no account, so the form is on "public".
+    let (on, off) = check_glyphs();
+    for (field, words, tick) in [(3, t!("gui.srv.self_signed"), off), (4, t!("gui.srv.public"), on)] {
+        look.answers(&gui, &Act::FormToggle(field), &format!("{tick} {words}"));
     }
 }
 

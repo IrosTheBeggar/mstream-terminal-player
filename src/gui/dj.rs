@@ -1214,7 +1214,20 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         }
         return Some(false);
     }
-    if !in_room(gui) {
+    // Nor the room's under a servers' dialog, which has the keys next.
+    if !in_room(gui) || gui.servers.modal_open() {
+        return None;
+    }
+    // The server menu over it closes at any key: Esc is its own, and another
+    // goes on (multi-server clause 12).
+    if gui.servers.drop_open {
+        if key.code == KeyCode::Esc {
+            return None;
+        }
+        gui.servers.drop_open = false;
+    }
+    // The queue panel holds the keys: the room yields them.
+    if gui.queue_open && gui.app.focus == crate::tui::app::Focus::Queue {
         return None;
     }
     // Under an armed pick Esc is the shell's, which lets the pick go: a row
@@ -1521,7 +1534,8 @@ pub(crate) fn tips(gui: &Gui) -> Option<String> {
     {
         return (!gui.window_here()).then(|| super::pick_keys(pick).into_owned());
     }
-    if !in_room(gui) {
+    // So it is with the room's.
+    if !in_room(gui) || gui.window_here() {
         return None;
     }
     let tip = match gui.dj.cursor {

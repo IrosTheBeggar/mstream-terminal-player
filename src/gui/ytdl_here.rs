@@ -1509,6 +1509,27 @@ pub(crate) mod tests {
         assert!(!ytdl::wants_paste(&gui));
     }
 
+    /// Under the screens' size the window is drawn nowhere, and a paste went
+    /// into it all the same: the link that stood there was gone, and the new
+    /// one was looked up, with nobody seeing it. No key gets there either.
+    #[test]
+    fn a_paste_goes_into_no_window_that_the_mini_player_hides() {
+        let _en = english();
+        let mut gui = files_gui(1);
+        key(&mut gui, KeyCode::Char('y'));
+        let pasted = |gui: &mut Gui| {
+            let mut ctx = super::super::tests::quiet_ctx(gui);
+            super::super::input(gui, &mut ctx, TermEvent::Paste(LINK.into()));
+            (gui.ytdl.here.draft.link.value().to_string(), gui.ytdl.work.len())
+        };
+        let asked = gui.ytdl.work.len();
+        buffer(&mut gui, 70, 20);
+        assert_eq!(pasted(&mut gui), (String::new(), asked));
+        assert!(window_up(&gui) && ytdl::wants_paste(&gui), "it waits, and typed out the paste would be the player's keys");
+        buffer(&mut gui, 100, 30);
+        assert_eq!(pasted(&mut gui), (LINK.to_string(), asked + 1), "drawn again it takes one");
+    }
+
     /// Files (the canvas's board): over the queue's 47-cell room the
     /// window centres on the frame at x 12–87 — the room's own form inside
     /// it: the link's band with `Paste`, the song's card, `Saves here` and

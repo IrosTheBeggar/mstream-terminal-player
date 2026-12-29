@@ -283,12 +283,10 @@ impl App {
 
     /// How a server is reached right now: `Ok(None)` is the session's own
     /// client, `Ok(Some(_))` a reach of its own, `Err` a tunnel not up yet.
+    /// By a queued row's rule, as what is picked there is queued as that
+    /// server's: a session on its way has the client of the server left.
     fn reach_for(&self, identity: &str) -> Result<Option<Reach>, String> {
-        let origin = self.origin_of(identity);
-        if self.is_session_origin(&origin) {
-            return Ok(None);
-        }
-        self.reach(&origin).map(Some)
+        self.row_reach_checked(&self.origin_of(identity))
     }
 
     /// The rules of a server's library (clause 51): its own entry's, with
@@ -1296,28 +1294,39 @@ impl App {
         if self.dj_info.is_none() {
             effects.extend(self.probe_dj());
         }
-        if self.lane.owed {
-            self.lane.owed = false;
-            self.lane.logged_deferred = false;
-            effects.extend(self.request_turn());
-        }
+        effects.extend(self.ask_owed_turn());
         effects
     }
 
-    /// The session reconnected to what the DJ is armed on: its capabilities
-    /// are the session's until the probe says more.
+    /// The turn that is owed, where one is: the DJ's server could not be
+    /// asked for it, or did not answer, and can now (clause 33).
+    fn ask_owed_turn(&mut self) -> Vec<Effect> {
+        if !std::mem::take(&mut self.lane.owed) {
+            return Vec::new();
+        }
+        self.lane.logged_deferred = false;
+        self.request_turn()
+    }
+
+    /// The session reconnected. Where that is to what the DJ is armed on, its
+    /// capabilities are the session's until the probe says more, and a turn
+    /// that is owed is asked for, for the server answers again (clause 33).
     pub(super) fn dj_session_connected(&mut self) -> Vec<Effect> {
-        if self.dj_server.is_none() {
+        let Some(identity) = self.dj_server.clone() else {
             // Off, what the room knew was the previous server's: the room
             // probes the new one when it opens (clause 50).
             self.dj_info = None;
             self.dj_panel.rebuild(&self.dj, None, self.dj_is_peer());
             return Vec::new();
-        }
+        };
+        let mut effects = Vec::new();
         if self.dj_info.is_none() {
-            return self.probe_dj();
+            effects.extend(self.probe_dj());
         }
-        Vec::new()
+        if self.session_identity().is_some_and(|s| crate::config::same_server(&s, &identity)) {
+            effects.extend(self.ask_owed_turn());
+        }
+        effects
     }
 
     /// The DJ's server as a tunnel target while armed (clause 19): a Quick
@@ -2019,8 +2028,24 @@ impl App {
         let sources = self.dj_panel.genres.as_ref().and_then(|picker| picker.sources);
         self.dj_panel.genres =
             Some(GenrePicker { loading: true, sources, shown: Some(source), ..Default::default() });
-        let reach = self.dj_library_target().and_then(|target| self.reach_for(&target).ok()).flatten();
-        vec![Effect::Api(ApiCmd::DjGenres { reach, source })]
+        self.ask_genres(|reach| ApiCmd::DjGenres { reach, source })
+    }
+
+    /// The open list's genres are those of the library the rule is FOR, the
+    /// DJ's server while armed, and not of whichever server is browsed
+    /// (clauses 48 and 51). Where that one cannot be asked yet, or there is
+    /// none, nobody is asked and the list says so.
+    fn ask_genres(&mut self, ask: impl FnOnce(Option<Reach>) -> ApiCmd) -> Vec<Effect> {
+        let why = match self.dj_library_target().map(|target| self.reach_for(&target)) {
+            Some(Ok(reach)) => return vec![Effect::Api(ask(reach))],
+            Some(Err(_)) => t!("dj.not_reachable"),
+            None => t!("dj.needs_server"),
+        };
+        if let Some(picker) = self.dj_panel.genres.as_mut() {
+            picker.loading = false;
+            picker.failed = Some(why.to_string());
+        }
+        Vec::new()
     }
 
     /// The room's server picker (clause 41): re-selecting the DJ's server is
@@ -2066,10 +2091,7 @@ impl App {
 
     pub(crate) fn open_genre_picker(&mut self) -> Vec<Effect> {
         self.dj_panel.genres = Some(GenrePicker { loading: true, ..Default::default() });
-        // The genres of the library the rule is FOR — the DJ's server while
-        // armed — not whichever server is browsed (clauses 48 and 51).
-        let reach = self.dj_library_target().and_then(|target| self.reach_for(&target).ok()).flatten();
-        vec![Effect::Api(ApiCmd::Genres { reach })]
+        self.ask_genres(|reach| ApiCmd::Genres { reach })
     }
 
     /// The sources picker (clause 42): the DJ server's libraries, each a

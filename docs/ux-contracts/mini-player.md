@@ -75,7 +75,10 @@ for the whole player again.
    frames and the line — the line stands alone, centred.
 9. **The keys are unchanged**: they are the screen's, as they were in a
    small window before — Space, `p`, `n`, `-` `+` and `q` do what the bar
-   names; the rest act on the screen that waits.
+   names; the rest act on the screen that waits. While a window waits with
+   it, undrawn, a modal of the GUI's or a dialog of the page's, those six do
+   the same and the rest do nothing: no key answers what nobody sees, and no
+   paste goes there *(2026-12-22)*.
 
 ## Wording
 
@@ -127,3 +130,11 @@ words are the track's; the stars, the key's `♪` and `BPM` are the card's.
   end it: only a drawn frame of the tab says that its picture has come to
   rest, and none is drawn here. The tab's pace holds only while the tab is
   on the screen now (now-playing.md clause 10), and comes back with it.
+- **2026-12-22 — No key answers a window that waits** (clause 9). A window
+  left up as the terminal shrank had every key, though nobody saw it: a "y"
+  removed the server that was asked about, Enter sent a form, and Space and
+  `p` were letters in it, not the player's. The page's own dialogs, on
+  Stats, Admin and the MP3 Player tab, had them likewise. And a link pasted
+  went into the hidden window of Add from YouTube, and was looked up. A field
+  of a page or of a room that holds the keys with no window up has them
+  still, and any key closes the server menu, as before.

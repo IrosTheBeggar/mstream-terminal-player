@@ -81,9 +81,9 @@ pub(crate) struct BarView<'a> {
     /// The screen keeps its tips line under the bar: the bar sits one row
     /// higher.
     pub footer: bool,
-    /// The note on the bar's bottom row and its tone: the shell's own
-    /// first, else the App's words (`Gui::note`). The cells' note is the
-    /// shell's to draw, after the screen; the egui face draws this one.
+    /// The note on the bar's bottom row and its tone: the newer of the
+    /// shell's and the App's (`Gui::note`). The cells' note is the shell's
+    /// to draw, after the screen; the egui face draws this one.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub note: Option<(String, NoteTone)>,
     /// The playing track's cover, decoded (`has_art`'s picture), for a face

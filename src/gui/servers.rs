@@ -17,17 +17,19 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use rust_i18n::t;
 
 use crate::api::{ApiError, Client};
 use crate::config::{self, Config};
-use crate::kit::{dim, modal_frame_on, modal_close, tall_button, tall_secondary};
+use crate::input::typed_letter;
+use crate::kit::{dim, modal_frame_on, modal_close, tall_button, tall_frame, tall_secondary};
 use crate::kit::theme::{legacy_conhost, th};
 use crate::tui::worker::{ApiCmd, Event};
 use crate::tui::app::Effect;
 
+use super::playlists::DOUBLE_CLICK;
 use super::{Act, Gui, Screen, SettingsRoom, accent, bright_bold, put, sel};
 // The header's label moved to the strip with the rest of row 0; the
 // shell's tests still reach it here.
@@ -58,12 +60,17 @@ pub(crate) enum FormStage {
     QuickConnect,
 }
 
-/// The add/edit form. `session_login` marks the flavour that signs in to
-/// the session's own target through the funnel (a switch that turned out
-/// to need credentials) rather than validating on a one-shot client.
+/// The add/edit form. The flavour with an `account` signs in at a server that
+/// has asked for it, through the funnel, rather than validating on a one-shot
+/// client.
 pub(crate) struct Form {
     pub stage: FormStage,
     pub server: String,
+    /// Whose sign-in this is, by the identity of its server: a peer's parent,
+    /// for a peer has no accounts of its own. Where that stands is looked up
+    /// as the form is sent and no sooner (`App::sign_in_address`): the port
+    /// that asked may be another server's tunnel by then.
+    pub account: Option<String>,
     pub username: String,
     pub password: String,
     pub self_signed: bool,
@@ -77,6 +84,10 @@ pub(crate) struct Form {
     pub row: usize,
     /// Servers found on this network, for the Quick Connect page.
     pub found: Vec<crate::discovery::DiscoveredServer>,
+    /// The first of them on the page, which has room for [`FOUND_ROWS`], and
+    /// whether the cursor is owed a look since a key moved it.
+    pub scroll: usize,
+    pub reveal: bool,
     pub searching: bool,
     /// The identity being edited, when this is an edit rather than an add.
     pub editing: Option<String>,
@@ -91,7 +102,6 @@ pub(crate) struct Form {
     /// Adopt the server as the session once it answers. Adds switch;
     /// edits save and stay.
     pub switch: bool,
-    pub session_login: bool,
     /// The URL whose plain-http warning has been said, and when it last held
     /// a press back: warn once, let the answer be yes.
     pub insecure_ack: Option<(String, Instant)>,
@@ -101,6 +111,9 @@ pub(crate) struct Form {
     pub locked_url: bool,
 }
 
+/// The servers found that the Quick Connect page shows at a time.
+const FOUND_ROWS: usize = 4;
+
 impl Form {
     pub(crate) const FIELDS: usize = 5;
 
@@ -108,6 +121,7 @@ impl Form {
         Form {
             stage: FormStage::Choosing,
             server: String::new(),
+            account: None,
             username: String::new(),
             password: String::new(),
             self_signed: false,
@@ -116,6 +130,8 @@ impl Form {
             code: String::new(),
             row: 0,
             found: Vec::new(),
+            scroll: 0,
+            reveal: false,
             searching: false,
             editing: None,
             submitting: false,
@@ -123,29 +139,40 @@ impl Form {
             sent_public: false,
             error: None,
             switch: true,
-            session_login: false,
             insecure_ack: None,
             locked_url: false,
         }
     }
 
-    /// To sign in at `server`, which has asked for it.
-    fn sign_in(server: String, username: Option<String>, self_signed: bool) -> Self {
+    /// To sign in with an account of the server `account`, which has asked
+    /// for it.
+    fn sign_in(account: String, username: Option<String>, self_signed: bool) -> Self {
         Form {
             stage: FormStage::Direct,
-            server,
+            server: account.clone(),
+            account: Some(account),
             username: username.unwrap_or_default(),
             self_signed,
             focus: 1,
-            session_login: true,
             locked_url: true,
             ..Form::add()
         }
     }
 
+    /// Whether this signs in at a server that has asked, and adds or edits
+    /// none.
+    fn signs_in(&self) -> bool {
+        self.account.is_some()
+    }
+
     /// The paste-a-code row sits after any discovered servers.
     fn paste_row(&self) -> usize {
         self.found.len()
+    }
+
+    /// Whether the wheel has left the found server that is lit off the page.
+    fn row_unseen(&self) -> bool {
+        self.row < self.found.len() && !(self.scroll..self.scroll + FOUND_ROWS).contains(&self.row)
     }
 
     /// Whether field `i` takes part in the focus cycle right now.
@@ -185,6 +212,15 @@ pub(crate) struct Qr {
     pub label: String,
 }
 
+/// One of the servers' dialogs, for [`show`].
+enum Dialog {
+    /// An Add, an Edit or a sign-in.
+    Form(Box<Form>),
+    /// The question before the server of this identity is removed.
+    Confirm(String),
+    Qr(Qr),
+}
+
 /// What the background threads send home.
 enum Reply {
     Version { key: String, version: Option<String> },
@@ -215,12 +251,26 @@ pub(crate) struct HandOver {
     says: Option<String>,
 }
 
+/// A sign-in that a server asked for by itself, until it can open ([`settle`]).
+struct Owed {
+    /// Whose account signs in.
+    account: String,
+    /// The session had been up, and what the App says of its end stands.
+    ran_out: bool,
+    /// A window was up as it was last looked at. Whether a field has the keys
+    /// under it, the frame without it is the first to tell.
+    covered: bool,
+}
+
 pub(crate) struct ServersUi {
     /// The header dropdown is open.
     pub drop_open: bool,
-    /// Row cursor in the room: an index into the saved list, or the add
-    /// row at `len`.
+    /// Row cursor in the room: a display position, or the add row at `len`.
+    /// The light stays with the server there, wherever that goes in the list
+    /// ([`lit_row`]).
     pub cursor: usize,
+    /// That server, by its identity. None for the add row.
+    lit: Option<String>,
     /// The first display row the room shows. The list scrolls (the
     /// review's finding: past a dozen entries the cursor walked onto rows
     /// never drawn and the add row was gone) — the wheel moves the window,
@@ -233,6 +283,9 @@ pub(crate) struct ServersUi {
     /// Remove confirmation, by the server's identity: a session saved while
     /// the question stands puts its server first in the list.
     pub confirm: Option<String>,
+    /// When it was asked for: a press on its Remove within [`DOUBLE_CLICK`]
+    /// of that is no answer.
+    pub asked: Option<Instant>,
     pub qr: Option<Qr>,
     /// A switch in flight: the identity being adopted, for routing
     /// NeedsLogin into the form.
@@ -246,16 +299,22 @@ pub(crate) struct ServersUi {
     /// The identity that code parsed to — what the dial is filed under,
     /// and what `TunnelUp` is matched against.
     pub pending_dial: Option<String>,
+    /// How many codes were dialled, which is the last one's number: what it
+    /// asks goes out under that, and is answered so ([`ApiCmd::Dial`]).
+    dials: u64,
     /// Whose sign-in form was put away last: none opens by itself for that
     /// server again. More than one ask can be out as one is, and its tunnel
     /// is dialled again for as long as it is the session's.
     called_off: Option<String>,
+    /// The sign-in that waits for the user's hands. One at a time: the last
+    /// asked.
+    owed: Option<Owed>,
     /// The session leaves a connected server that is no longer listed as it
     /// was, once the user's hands are free ([`hand_over`]).
     handing_over: Option<HandOver>,
-    /// What is said once the switch to this server has landed. An error that
-    /// comes meanwhile may be the one's that was left: it takes nothing of it.
-    after: Option<(String, String)>,
+    /// What is said once the switch to this server has landed, and whether it
+    /// is an error. What fails meanwhile takes nothing of it.
+    after: Option<(String, (String, bool))>,
     /// How many Adds and Edits were sent.
     asks: u64,
     versions: HashMap<String, Probe>,
@@ -269,16 +328,20 @@ impl ServersUi {
         ServersUi {
             drop_open: false,
             cursor: 0,
+            lit: None,
             scroll: 0,
             reveal: false,
             drop_scroll: 0,
             form: None,
             confirm: None,
+            asked: None,
             qr: None,
             switching: None,
             pending_code: None,
             pending_dial: None,
+            dials: 0,
             called_off: None,
+            owed: None,
             handing_over: None,
             after: None,
             asks: 0,
@@ -286,6 +349,26 @@ impl ServersUi {
             tx,
             rx,
         }
+    }
+
+    /// `ask` as it goes out: under the dial's number while a pasted code
+    /// waits, whose it is then.
+    fn numbered(&self, ask: ApiCmd) -> ApiCmd {
+        match self.pending_dial {
+            Some(_) => ApiCmd::Dial { dial: self.dials, ask: Box::new(ask) },
+            None => ask,
+        }
+    }
+
+    /// Whether the pasted code that waits is the one dialled as this.
+    fn waits_for(&self, dial: u64) -> bool {
+        self.pending_dial.is_some() && dial == self.dials
+    }
+
+    /// Whether what the form sent is waited for: only Cancel does anything
+    /// then (contract clause 5).
+    fn sending(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.submitting)
     }
 
     /// Whether any servers surface owns the pointer and keyboard.
@@ -296,8 +379,7 @@ impl ServersUi {
     /// Whether a thread of this layer's is out — a form's submit, a version
     /// probe — so the loop waits briskly for its answer (`kit::pace`).
     pub(crate) fn busy(&self) -> bool {
-        self.form.as_ref().is_some_and(|form| form.submitting)
-            || self.versions.values().any(|probe| matches!(probe, Probe::Pending))
+        self.sending() || self.versions.values().any(|probe| matches!(probe, Probe::Pending))
     }
 
     fn version_label(&self, key: &str) -> String {
@@ -316,7 +398,7 @@ impl ServersUi {
 /// exception is the live session, whose loopback bridge can answer for it.
 pub(crate) fn open_room(gui: &mut Gui) {
     gui.settings_room = Some(SettingsRoom::Servers);
-    gui.servers.cursor = 0;
+    light(gui, 0);
     gui.servers.scroll = 0;
     // The Settings rows' cursor stows: their keys (Space, ← →) would flip
     // a hidden row under this room otherwise.
@@ -360,9 +442,28 @@ fn probe_version(gui: &mut Gui, key: String, target: String, self_signed: bool) 
     });
 }
 
-pub(crate) fn open_add(gui: &mut Gui) {
+/// The one door of the servers' dialogs: one of them is up at a time, or one
+/// had the keys under another. The server menu closes, and what was up goes
+/// as its own way out has it go.
+fn show(gui: &mut Gui, dialog: Dialog) {
     gui.servers.drop_open = false;
-    gui.servers.form = Some(Form::add());
+    (gui.servers.confirm, gui.servers.qr) = (None, None);
+    if gui.servers.form.is_some() {
+        close_form(gui);
+    }
+    match dialog {
+        Dialog::Form(form) => gui.servers.form = Some(*form),
+        Dialog::Confirm(url) => (gui.servers.confirm, gui.servers.asked) = (Some(url), Some(Instant::now())),
+        Dialog::Qr(qr) => gui.servers.qr = Some(qr),
+    }
+}
+
+fn show_form(gui: &mut Gui, form: Form) {
+    show(gui, Dialog::Form(Box::new(form)));
+}
+
+pub(crate) fn open_add(gui: &mut Gui) {
+    show_form(gui, Form::add());
 }
 
 fn open_edit(gui: &mut Gui, index: usize) {
@@ -371,18 +472,38 @@ fn open_edit(gui: &mut Gui, index: usize) {
         return; // a tunnel identity is not an editable address
     }
     let locked_url = is_bundled(gui, &entry.url);
-    gui.servers.form = Some(Form {
+    // Where nobody has an account, none is asked for. One known by a token
+    // alone has one: a public save would let that go.
+    let has_a_token = gui.app.servers.iter().any(|s| s.token.is_some() && config::same_server(&s.id, &entry.url));
+    let public = entry.username.is_none() && !has_a_token;
+    let form = Form {
         stage: FormStage::Direct,
         server: entry.url.clone(),
         username: entry.username.clone().unwrap_or_default(),
         self_signed: entry.self_signed,
+        public,
         editing: Some(entry.url.clone()),
         switch: false,
         locked_url,
         // The address cannot take a key, so the cursor starts past it.
-        focus: if locked_url { 1 } else { 0 },
+        focus: match (locked_url, public) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 3,
+        },
         ..Form::add()
-    });
+    };
+    show_form(gui, form);
+}
+
+/// The Edit that is up was opened to sign in, as the MP3 Player page opens
+/// one for a card whose server has refused this computer: on the account,
+/// whether or not the entry has one.
+pub(crate) fn edit_signs_in(gui: &mut Gui) {
+    if let Some(form) = gui.servers.form.as_mut().filter(|form| form.editing.is_some()) {
+        form.public = false;
+        form.focus = 1;
+    }
 }
 
 /// Whether `url` is the server this player was installed beside (contract
@@ -412,6 +533,7 @@ fn open_quick_connect(gui: &mut Gui) {
         form.searching = true;
         form.found.clear();
         form.row = 0;
+        form.scroll = 0;
     }
     gui.pend(vec![Effect::Discover]);
 }
@@ -436,7 +558,7 @@ fn pick_discovered(gui: &mut Gui, index: usize) {
 /// Direct page directly (an edit, a sign-in) just closes.
 fn form_back(gui: &mut Gui) {
     let Some(form) = gui.servers.form.as_mut() else { return };
-    if form.session_login || form.editing.is_some() || form.stage == FormStage::Choosing {
+    if form.signs_in() || form.editing.is_some() || form.stage == FormStage::Choosing {
         close_form(gui);
         return;
     }
@@ -450,12 +572,14 @@ fn form_back(gui: &mut Gui) {
     drop_dial(gui);
 }
 
-/// The form put away, and a dial of its own called off. The line goes on
-/// asking for no sign-in, over all that is said next.
+/// The form put away, whichever way out was taken: what was typed goes with
+/// it, and a dial of its own is called off. The line goes on asking for no
+/// sign-in, over all that is said next.
 fn close_form(gui: &mut Gui) {
-    if gui.servers.form.take().is_some_and(|f| f.session_login) {
-        let of_the_dial = gui.servers.pending_dial.clone();
-        gui.servers.called_off = Some(of_the_dial.unwrap_or_else(|| gui.app.keep_session_owner()));
+    if let Some(account) = gui.servers.form.take().and_then(|form| form.account) {
+        // One that waited behind it was for the same.
+        gui.servers.owed.take_if(|owed| config::same_server(&owed.account, &account));
+        gui.servers.called_off = Some(account);
         gui.note = None;
     }
     drop_dial(gui);
@@ -463,12 +587,20 @@ fn close_form(gui: &mut Gui) {
 
 /// A dial walked away from must not ambush a later connect, and its tunnel
 /// is not held any longer. Nor does the line go on asking for its sign-in.
+/// What it has asked is answered all the same, under a number that nobody
+/// waits for from here on ([`observe`]): the session has stayed what it was.
 fn drop_dial(gui: &mut Gui) {
     gui.servers.pending_code = None;
     if gui.servers.pending_dial.take().is_some() {
         gui.note = None;
     }
     gui.app.tunnel_hold = None;
+}
+
+/// What to do where a server's pairing code is gone: words short enough for
+/// the note line whole.
+fn no_code() -> String {
+    t!("gui.srv.no_code", quick = t!("gui.srv.method_qc")).to_string()
 }
 
 fn open_qr(gui: &mut Gui, index: usize) {
@@ -479,15 +611,16 @@ fn open_qr(gui: &mut Gui, index: usize) {
         .ok()
         .and_then(|credentials| config::pairing_for(&credentials, &url));
     let Some(code) = code else {
-        gui.note = Some((t!("gui.srv.no_code").to_string(), true));
+        gui.note = Some((no_code(), true));
         return;
     };
-    gui.servers.qr = Some(Qr {
+    let qr = Qr {
         lines: crate::setup::qr_lines(&code).unwrap_or_default(),
         art: crate::setup::qr_art(&code),
         code,
         label,
-    });
+    };
+    show(gui, Dialog::Qr(qr));
 }
 
 // ── Config writes ───────────────────────────────────────────────────────────
@@ -496,35 +629,64 @@ fn open_qr(gui: &mut Gui, index: usize) {
 /// fresh copy back to the Gui — so a stale in-memory config can never
 /// undo what another flow (a connect's SaveSession, an exit-time
 /// remember) has written since boot.
+///
+/// False where nothing was written, and the note line says why.
 pub(crate) fn update_config(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> bool {
+    let Err(words) = write_config(gui, mutate) else { return true };
+    if let Some(words) = words {
+        gui.note = Some((words, true));
+    }
+    false
+}
+
+/// [`update_config`] for a form, which says why itself and stays: what was
+/// typed is there still, but for the password.
+fn update_config_from_form(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> bool {
+    let Err(words) = write_config(gui, mutate) else { return true };
+    if let Some(form) = gui.servers.form.as_mut() {
+        form.submitting = false;
+        form.password.clear();
+        form.error = words;
+    }
+    false
+}
+
+/// The write, or what to say of it.
+fn write_config(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> Result<(), Option<String>> {
     if !gui.config_ok {
-        return false;
+        return Err(unsaved(gui));
     }
     gui.flush_prefs();
-    let mut config = match config::load() {
-        Ok(config) => config,
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            return false;
-        }
-    };
+    let mut config = config::load().map_err(|e| Some(could_not_save(&e)))?;
     mutate(&mut config);
-    match config::save(&config) {
-        Ok(()) => {
-            gui.config = config;
-            true
-        }
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            false
-        }
-    }
+    config::save(&config).map_err(|e| Some(could_not_save(&e)))?;
+    gui.config = config;
+    Ok(())
+}
+
+/// What is said of a choice that is not kept, since the config would not
+/// load as the player started and is not written over: nothing where it did.
+pub(crate) fn unsaved(gui: &Gui) -> Option<String> {
+    gui.config_fault.as_deref().map(could_not_save)
+}
+
+/// The first line of the fault: which file, and where in it. The parser
+/// draws the place under that.
+fn could_not_save(fault: &str) -> String {
+    t!("note.settings_save_failed", err = fault.lines().next().unwrap_or_default()).to_string()
 }
 
 /// The room's rows in display order — peers under their parent — as
-/// indices into the stored list, which is what every action keys on.
+/// indices into the stored list. They hold until the list is next written:
+/// what is drawn and pressed later names its server ([`place_of`]).
 fn order(gui: &Gui) -> Vec<usize> {
     config::grouped_order(&gui.config.servers)
+}
+
+/// Where the saved server of this identity stands in the stored list now.
+/// None for one taken off it since.
+pub(crate) fn place_of(gui: &Gui, id: &str) -> Option<usize> {
+    gui.config.servers.iter().position(|e| config::same_server(&e.url, id))
 }
 
 /// The stored entry under display position `pos`.
@@ -532,9 +694,33 @@ fn stored_at(gui: &Gui, pos: usize) -> Option<usize> {
     order(gui).get(pos).copied()
 }
 
+/// The display position in the light: its server's, which a session saved
+/// since may have put elsewhere in the list. Of one that is off the list, the
+/// place that it had.
+fn lit_row(gui: &Gui) -> usize {
+    let order = order(gui);
+    let stored = gui.servers.lit.as_ref().and_then(|id| place_of(gui, id));
+    let row = stored.and_then(|stored| order.iter().position(|&i| i == stored));
+    row.unwrap_or(gui.servers.cursor).min(order.len())
+}
+
+/// The light goes to display position `row`, and from then on with the server
+/// that stands there.
+fn light(gui: &mut Gui, row: usize) {
+    gui.servers.cursor = row;
+    gui.servers.lit = stored_at(gui, row).and_then(|i| gui.config.servers.get(i)).map(|entry| entry.url.clone());
+}
+
+/// The light goes along with its server, which is saved as `new` from now on.
+pub(super) fn light_follows(gui: &mut Gui, old: &str, new: &str) {
+    if let Some(renamed) = gui.servers.lit.as_ref().and_then(|id| config::renamed_identity(id, old, new)) {
+        gui.servers.lit = Some(renamed);
+    }
+}
+
 /// The entry the room's cursor rests on.
 pub(crate) fn cursor_entry(gui: &Gui) -> Option<&config::ServerEntry> {
-    stored_at(gui, gui.servers.cursor).and_then(|i| gui.config.servers.get(i))
+    stored_at(gui, lit_row(gui)).and_then(|i| gui.config.servers.get(i))
 }
 
 /// The parent's display name for a peer's "via" line.
@@ -557,8 +743,11 @@ fn make_default(gui: &mut Gui, index: usize) {
         let shown = config::display_name(&entry);
         gui.note = Some((t!("gui.srv.made_default", server = shown).to_string(), false));
         // Make default switches at once, not just on the next launch
-        // (contract clause 15).
-        switch_to(gui, index);
+        // (contract clause 15). The settings were read again: their order
+        // may be another one.
+        if let Some(index) = place_of(gui, &url) {
+            switch_to(gui, index);
+        }
     }
 }
 
@@ -622,16 +811,28 @@ pub(super) fn hands_full(gui: &Gui) -> bool {
     page || gui.line_dead() || (gui.screen == Screen::Library && field) || gui.servers.pending_dial.is_some()
 }
 
+/// Whether the note says why the session is to leave the server it is on, and
+/// it has not yet.
+pub(super) fn says_why_it_leaves(gui: &Gui) -> bool {
+    let says = gui.servers.handing_over.as_ref().and_then(|was| was.says.as_ref());
+    says.is_some() && gui.note.as_ref().map(|(said, _)| said) == says
+}
+
 /// Once a frame: the session leaves a server that is no longer listed as it
 /// was, for the same one under its new number, in the folder it is in, or for
-/// its parent. Not while the user's hands are full ([`hands_full`]); and not at
-/// all once the user has gone elsewhere, or it is listed again. True where
-/// something changed.
+/// its parent. Not while the user's hands are full ([`hands_full`]): until then
+/// the line says why, and says it again where words that took its place are
+/// gone. And not at all once the user has gone elsewhere, or it is listed again.
+/// True where something changed.
 pub(crate) fn hand_over(gui: &mut Gui) -> bool {
     let Some(was) = &gui.servers.handing_over else { return false };
     let over = !config::same_server(&gui.app.session.server_id, &was.id) || listed_as(gui, &was.id);
     if hands_full(gui) && !over {
-        return false;
+        if gui.note.is_some() || was.says.is_none() {
+            return false;
+        }
+        gui.note = was.says.clone().map(|says| (says, false));
+        return true;
     }
     // Once: a parent that cannot be gone to says so itself, and stays said.
     let Some(was) = gui.servers.handing_over.take() else { return false };
@@ -661,13 +862,11 @@ pub(crate) fn to_parent(gui: &mut Gui, url: &str, after: Option<String>) -> bool
         return false;
     }
     let Some((parent, _)) = session.peer.clone() else { return false };
-    let Some(index) = gui.config.servers.iter().position(|e| config::same_server(&e.url, &parent)) else {
-        return false;
-    };
+    let Some(index) = place_of(gui, &parent) else { return false };
     switch_to(gui, index);
     let there = config::same_server(&gui.app.session.server_id, &parent);
     if there {
-        gui.servers.after = after.map(|words| (parent, words));
+        gui.servers.after = after.map(|words| (parent, (words, false)));
     }
     there
 }
@@ -702,6 +901,17 @@ fn set_hidden(gui: &mut Gui, index: usize, hidden: bool) {
     }
 }
 
+/// The question before a server is removed, held by its identity; for the
+/// one the player was installed beside, why there is none.
+fn ask_to_remove(gui: &mut Gui, index: usize) {
+    let Some(url) = gui.config.servers.get(index).map(|e| e.url.clone()) else { return };
+    if is_bundled(gui, &url) {
+        gui.note = Some((t!("gui.srv.bundled_note").to_string(), false));
+    } else {
+        show(gui, Dialog::Confirm(url));
+    }
+}
+
 fn remove_server(gui: &mut Gui, index: usize) {
     let Some(entry) = gui.config.servers.get(index).cloned() else { return };
     let url = entry.url.clone();
@@ -733,17 +943,11 @@ fn remove_server(gui: &mut Gui, index: usize) {
     }
     // An unreadable credentials file is left alone: writing defaults over
     // it would drop every other server's token and pairing code (the rule
-    // every other writer follows) — the entry goes, its secrets stay put.
-    let mut credentials = match config::load_credentials() {
-        Ok(credentials) => Some(credentials),
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            None
-        }
-    };
-    let saved = update_config(gui, |config| match credentials.as_mut() {
-        Some(credentials) => config::remove_server(config, credentials, &url),
-        None => config.servers.retain(|e| !config::same_server(&e.url, &url)),
+    // every other writer follows) — the entry goes, its secrets stay put,
+    // and that is said.
+    let mut credentials = config::load_credentials().ok();
+    let saved = update_config(gui, |config| {
+        config::remove_server(config, credentials.as_mut().unwrap_or(&mut Default::default()), &url);
     });
     if saved {
         gui.app.unlisted.insert(url.clone());
@@ -752,16 +956,17 @@ fn remove_server(gui: &mut Gui, index: usize) {
         if gui.servers.switching.as_ref().is_some_and(gone) {
             gui.servers.switching = None;
         }
-        let Some(credentials) = &credentials else {
-            // Said above; the entry is gone all the same.
-            return;
-        };
-        if config::save_credentials(credentials).is_err() {
-            gui.note = Some((t!("note.settings_save_failed", err = "credentials").to_string(), true));
-        } else {
-            let shown = crate::quickconnect::display_server(&url);
-            gui.note = Some((t!("gui.srv.removed", server = shown).to_string(), false));
+        if gui.servers.owed.as_ref().is_some_and(|owed| gone(&owed.account)) {
+            owes_nothing(gui);
         }
+        let shown = crate::quickconnect::display_server(&url);
+        let forgotten = credentials.is_some_and(|credentials| config::save_credentials(&credentials).is_ok());
+        let says = if forgotten {
+            t!("gui.srv.removed", server = shown)
+        } else {
+            t!("gui.srv.removed_not_signin")
+        };
+        gui.note = Some((says.to_string(), !forgotten));
         // Its queued tracks go with it, silently (contract clause 35), and
         // its seed rows, pinned ones included — written soon (auto-dj
         // clause 66).
@@ -782,12 +987,19 @@ fn remove_server(gui: &mut Gui, index: usize) {
 /// changes. The session's own, chosen while it is down, is Try again: what
 /// was searched there and the folder stay (contract clause 13).
 pub(crate) fn switch_to(gui: &mut Gui, index: usize) {
+    switch_with(gui, index, None);
+}
+
+/// [`switch_to`], with the sign-in just made where the file did not take it:
+/// with what is filed the server would ask for the password again at once.
+fn switch_with(gui: &mut Gui, index: usize, unfiled: Option<String>) {
     gui.servers.drop_open = false;
     let Some(entry) = gui.config.servers.get(index).cloned() else { return };
     if gui.app.connected && config::same_server(&gui.app.session.server_id, &entry.url) {
         return; // already there
     }
-    let Some(chosen) = session_of(gui, &entry) else { return };
+    let Some(mut chosen) = session_of(gui, &entry) else { return };
+    chosen.token = unfiled.or(chosen.token);
     if gui.app.is_chosen_again(&chosen) {
         ask_again(gui, chosen);
     } else {
@@ -823,7 +1035,7 @@ fn session_of(gui: &mut Gui, entry: &config::ServerEntry) -> Option<crate::tui::
     let token = config::token_for(&credentials, &reach.url);
     let (server, tunnel_code) = if crate::quickconnect::is_tunnel_id(&reach.url) {
         let Some(code) = config::pairing_for(&credentials, &reach.url) else {
-            gui.note = Some((t!("gui.srv.no_code").to_string(), true));
+            gui.note = Some((no_code(), true));
             return None;
         };
         (String::new(), Some(code))
@@ -875,7 +1087,10 @@ fn adopt(gui: &mut Gui, entry: &config::ServerEntry, chosen: crate::tui::app::Se
 fn wait_for(gui: &mut Gui, id: String) {
     gui.servers.switching = Some(id);
     gui.servers.called_off = None;
+    owes_nothing(gui);
     gui.servers.after = None;
+    // This press asks for the sign-in that may come of it.
+    gui.pressed_at = None;
 }
 
 /// The outgoing session's place is worth keeping before it is replaced.
@@ -898,10 +1113,12 @@ fn at_the_top(gui: &mut Gui) {
 }
 
 /// The saved server `old` is `new` from now on, and what is kept of it under
-/// its old address follows: all that the App holds, and the session that waits
-/// to leave one of its connected servers ([`hand_over`]). True where the
-/// session has to be connected anew (`App::rename_server`).
+/// its old address follows: all that the App holds, the light in the room, and
+/// the session that waits to leave one of its connected servers
+/// ([`hand_over`]). True where the session has to be connected anew
+/// (`App::rename_server`).
 fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
+    light_follows(gui, old, new);
     if let Some(was) = gui.servers.handing_over.as_mut() {
         for id in [&mut was.id, &mut was.parent].into_iter().chain(&mut was.namesakes) {
             if let Some(renamed) = config::renamed_identity(id, old, new) {
@@ -913,7 +1130,8 @@ fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
 }
 
 /// The edit just saved renamed the session's server, and it has to be
-/// connected anew (`App::rename_server`): it is asked as it is saved now, at
+/// connected anew (`App::rename_server`), or signed in there as somebody else
+/// ([`goes_on_as_saved`]): it is asked as it is saved now, at
 /// its new address, with the token and the trust the edit left it, and opens
 /// in the folder it is in where the session goes by the name that is saved.
 /// That is a switch, and no Try again: what answers at another address may be
@@ -935,18 +1153,23 @@ fn connect_renamed(gui: &mut Gui) {
     }
 }
 
-/// The edit just saved is of the session's server, or its peer's parent, with
-/// no session up: it is asked again, with the token and the trust it has now.
-/// The session kept the old ones, and Try again and every song from there
-/// went with those. With another account it is a switch, as it is where it is
-/// chosen (`App::is_chosen_again`).
+/// The edit just saved is of the session's server, or its peer's parent; so is
+/// an Add of the one whose session is up. That goes on with it
+/// ([`goes_on_as_saved`]). With no session up it is asked again, with the token
+/// and the trust it has now. The session kept the old ones, and Try again and
+/// every song from there went with those. With another account it is a switch,
+/// as it is where it is chosen (`App::is_chosen_again`).
 fn ask_as_saved(gui: &mut Gui, url: &str) {
     let session = &gui.app.session;
     let asked = session.peer.as_ref().map_or(session.server_id.as_str(), |(parent, _)| parent.as_str());
-    if gui.app.connected || !config::same_server(asked, url) {
+    if !config::same_server(asked, url) {
         return;
     }
     let Some(saved) = gui.app.servers.iter().find(|s| config::same_server(&s.id, url)).cloned() else { return };
+    if gui.app.connected {
+        goes_on_as_saved(gui, &saved);
+        return;
+    }
     let another = session.username != saved.username;
     if !another && session.token == saved.token && session.self_signed == saved.self_signed {
         return;
@@ -966,6 +1189,27 @@ fn ask_as_saved(gui: &mut Gui, url: &str) {
     // let go by.
     gui.app.connecting = false;
     retry(gui);
+}
+
+/// The session that is up goes on with what the edit left of its server,
+/// which is `saved` in the book now. The name is the session's at once: it is
+/// written back with the folder as the server is left. Signed in as somebody
+/// else it is connected anew, for the rooms are that one's then. Where the
+/// file with the sign-ins cannot be read, the book has none, and nothing is
+/// taken from it.
+fn goes_on_as_saved(gui: &mut Gui, saved: &crate::tui::app::KnownServer) {
+    if config::load_credentials().is_err() {
+        return;
+    }
+    let app = &mut gui.app;
+    let was = std::mem::replace(&mut app.session.username, saved.username.clone());
+    let signed_in_anew = app.session.token != saved.token && !app.session_is_direct();
+    if signed_in_anew && was != saved.username {
+        connect_renamed(gui);
+        return;
+    }
+    let moves = app.take_up_the_edit(saved);
+    gui.pend(moves.into_iter().collect());
 }
 
 /// The room's "Try again", or the server chosen again ([`ask_again`]): the
@@ -1061,6 +1305,7 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             }
             gui.servers.pending_code = Some(code.clone());
             gui.servers.pending_dial = Some(id.clone());
+            gui.servers.dials += 1;
             // Held up until its Connected seats the session: a sign-in typed
             // on it can take longer than the idle release grace.
             gui.app.tunnel_hold = Some(id.clone());
@@ -1078,20 +1323,23 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             return;
         }
         form.error = None;
-        let server = match crate::api::server_url::normalize(&form.server) {
-            Ok(server) => server,
-            Err(message) => {
-                form.error = Some(message);
-                return;
-            }
-        };
-        form.server = server.clone();
+        // A sign-in's was not typed: it is the identity of its server.
+        if !form.signs_in() {
+            form.server = match crate::api::server_url::normalize(&form.server) {
+                Ok(server) => server,
+                Err(message) => {
+                    form.error = Some(message);
+                    return;
+                }
+            };
+        }
+        let server = form.server.clone();
         let username = form.username.trim().to_string();
         if !form.public && username.is_empty() {
             form.error = Some(t!("gui.srv.need_username").to_string());
             return;
         }
-        if !form.public && !form.session_login && form.editing.is_none() && form.password.is_empty()
+        if !form.public && !form.signs_in() && form.editing.is_none() && form.password.is_empty()
         {
             form.error = Some(t!("gui.srv.need_password").to_string());
             return;
@@ -1104,43 +1352,48 @@ pub(crate) fn submit_form(gui: &mut Gui) {
             form.password.clone(),
             form.editing.clone(),
             form.switch,
-            form.session_login,
+            form.account.clone(),
         )
     };
-    let (server, username, public, self_signed, password, editing, switch, session_login) =
+    let (server, username, public, self_signed, password, editing, switch, account) =
         snapshot;
 
-    // The session-login flavour goes through the funnel: the api worker
-    // installs the client, Connected repoints the session, SaveSession
-    // persists.
-    if session_login {
+    // A sign-in goes through the funnel: the api worker installs the client,
+    // Connected repoints the session, SaveSession persists.
+    if let Some(account) = account {
         if !public && password.is_empty() {
             if let Some(form) = gui.servers.form.as_mut() {
                 form.error = Some(t!("gui.srv.need_password").to_string());
             }
             return;
         }
+        // Its tunnel is down: there is nowhere to send it, and what was typed
+        // does not wait for one.
+        let Some((server, local_token)) = gui.app.sign_in_address(&account) else {
+            let offline = t!("gui.srv.offline", server = gui.app.server_name_of(&account)).to_string();
+            if let Some(form) = gui.servers.form.as_mut() {
+                form.error = Some(offline);
+                form.password.clear();
+            }
+            return;
+        };
         if !public && warns_of_plain_http(gui, &server) {
             return;
         }
         // At a pasted code's server the session is still another's, which
-        // keeps the trust it has.
-        if gui.servers.pending_dial.is_none() {
+        // keeps the trust it has, and waits for nothing.
+        if gui.servers.pending_dial.is_none() && config::same_server(&account, &gui.app.keep_session_owner()) {
             gui.app.session.self_signed = self_signed;
+            gui.app.signing_in = true;
         }
-        // A form aimed at a tunnel's bridge signs in under the tunnel's
-        // identity, with the bridge's loopback token on every request.
-        let (identity, local_token) = match gui.app.tunnel_at(&server) {
-            Some((id, token)) => (id.to_string(), Some(token.to_string())),
-            None => (server.clone(), None),
-        };
         // A peer session's parent asked: the sign-in keeps the peer (clause 26).
-        let peer = gui.app.peer_behind(&identity);
-        let effect = if public {
-            Effect::Api(ApiCmd::Connect { server, identity, token: None, self_signed, peer, local_token })
+        let peer = gui.app.peer_behind(&account);
+        let ask = if public {
+            ApiCmd::Connect { server, identity: account, token: None, self_signed, peer, local_token }
         } else {
-            Effect::Api(ApiCmd::Login { server, identity, username, password: password.into(), self_signed, local_token, peer })
+            ApiCmd::Login { server, identity: account, username, password: password.into(), self_signed, local_token, peer }
         };
+        let effect = Effect::Api(gui.servers.numbered(ask));
         if let Some(form) = gui.servers.form.as_mut() {
             form.submitting = true;
             form.sent_public = public;
@@ -1158,9 +1411,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
     {
         let username = (!username.is_empty()).then_some(username);
         let new_url = server.clone();
-        let mut credentials = config::load_credentials().unwrap_or_default();
+        let credentials = config::load_credentials();
         let moved = !config::same_server(&old, &new_url);
-        let saved = update_config(gui, |config| {
+        let saved = update_config_from_form(gui, |config| {
             if let Some(entry) =
                 config.servers.iter_mut().find(|s| config::same_server(&s.url, &old))
             {
@@ -1176,17 +1429,19 @@ pub(crate) fn submit_form(gui: &mut Gui) {
         });
         if saved {
             let mut anew = false;
+            let mut kept = true;
             if moved {
                 // What the App holds under the old identity — queued rows,
                 // owed plays, the session, the DJ — follows.
                 anew = follow_the_edit(gui, &old, &new_url);
                 // The token was issued to the same server under its old
                 // spelling; it moves with the entry.
-                if let Some(token) = config::token_for(&credentials, &old) {
+                kept = credentials.is_ok_and(|mut credentials| {
+                    let Some(token) = config::token_for(&credentials, &old) else { return true };
                     config::store_token(&mut credentials, &old, None);
                     config::store_token(&mut credentials, &new_url, Some(token));
-                    let _ = config::save_credentials(&credentials);
-                }
+                    config::save_credentials(&credentials).is_ok()
+                });
                 gui.servers.versions.remove(&old);
             }
             // The book is reread, and not before the token has moved: read
@@ -1199,6 +1454,9 @@ pub(crate) fn submit_form(gui: &mut Gui) {
                 connect_renamed(gui);
             } else {
                 ask_as_saved(gui, &new_url);
+            }
+            if !kept {
+                say_unkept(gui, &new_url);
             }
             if gui.settings_room == Some(SettingsRoom::Servers) {
                 probe_version(gui, new_url.clone(), new_url, self_signed);
@@ -1292,16 +1550,13 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         return;
     }
     // An unreadable credentials file is not written over with the one token
-    // in hand (every other server's would go with it): said, and skipped.
-    let mut credentials = match config::load_credentials() {
-        Ok(credentials) => Some(credentials),
-        Err(e) => {
-            gui.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            None
-        }
-    };
+    // in hand: every other server's would go with it.
+    let mut credentials = config::load_credentials().ok();
     let moved = editing.as_deref().is_some_and(|old| !config::same_server(old, &url));
-    let saved = update_config(gui, |config| {
+    // Left out of it is the sign-in just made, or the one that is filed under
+    // the address that was.
+    let mut unkept = credentials.is_none() && (token.is_some() || moved);
+    let saved = update_config_from_form(gui, |config| {
         match &editing {
             Some(old) => {
                 if let Some(entry) =
@@ -1343,23 +1598,27 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
         // plays, the session, the DJ — follows too.
         anew = follow_the_edit(gui, old, &url);
     }
+    let unfiled = token.clone();
     if let Some(mut credentials) = credentials {
         config::store_token(&mut credentials, &url, token);
-        if config::save_credentials(&credentials).is_err() {
-            gui.note = Some((t!("note.settings_save_failed", err = "credentials").to_string(), true));
-        }
+        unkept = config::save_credentials(&credentials).is_err();
     }
     // The book is reread with the token just saved, a server's whose address
     // stayed too: the old one is what it had.
     super::refresh_book(gui);
 
     gui.servers.form = None;
+    // One that was added is in the light.
+    if editing.is_none() {
+        gui.servers.lit = Some(url.clone());
+    }
     let shown = crate::quickconnect::display_server(&url);
-    if switch {
-        if let Some(index) =
-            gui.config.servers.iter().position(|s| config::same_server(&s.url, &url))
-        {
-            switch_to(gui, index);
+    // The server whose session is up, added again, is no switch: that would
+    // leave it as it was, with the sign-in it had.
+    let there = gui.app.connected && config::same_server(&gui.app.session.server_id, &url);
+    if switch && !there {
+        if let Some(index) = place_of(gui, &url) {
+            switch_with(gui, index, unfiled.filter(|_| unkept));
         }
     } else {
         gui.note = Some((t!("gui.srv.saved", server = shown).to_string(), false));
@@ -1369,34 +1628,145 @@ fn apply_outcome(gui: &mut Gui, outcome: Outcome) {
             ask_as_saved(gui, &url);
         }
     }
+    if unkept {
+        say_unkept(gui, &url);
+    }
     if gui.settings_room == Some(SettingsRoom::Servers) {
         probe_version(gui, url.clone(), url, self_signed);
     }
 }
 
+/// The line after `url` was saved without its sign-in: the server will ask
+/// for it at the next start. Where it is being gone to, "reaching…" stands
+/// first, and this once it has answered.
+fn say_unkept(gui: &mut Gui, url: &str) {
+    let note = (t!("gui.srv.signin_unsaved").to_string(), true);
+    let reached = gui.servers.switching.clone().filter(|id| config::same_server(config::account_of(id), url));
+    match reached {
+        Some(id) => gui.servers.after = Some((id, note)),
+        None => gui.note = Some(note),
+    }
+}
+
 // ── Session events ──────────────────────────────────────────────────────────
 
-/// Whether the form that is up signs in at `server`.
-fn signs_in_at(gui: &Gui, server: &str) -> bool {
-    gui.servers.form.as_ref().is_some_and(|f| f.session_login && config::same_server(&f.server, server))
+/// Whose account the form that is up signs in with, where it is a sign-in's.
+fn signs_in_for(gui: &Gui) -> Option<&str> {
+    gui.servers.form.as_ref()?.account.as_deref()
+}
+
+/// Whether what is answered as `id` is asked with the account that the form
+/// on screen signs in with: its server's, or a peer's of that.
+fn signs_in_at(gui: &Gui, id: &str) -> bool {
+    signs_in_for(gui).is_some_and(|account| config::same_server(account, config::account_of(id)))
+}
+
+/// Whether the form on screen is where what is answered as `id` was asked, the
+/// dial's or the session's own. While a pasted code waits it is the code's: the
+/// session's answer from the same server is none to it, nor the other way round.
+fn of_the_form(gui: &Gui, id: &str, of_the_dial: bool) -> bool {
+    of_the_dial == gui.servers.pending_dial.is_some() && signs_in_at(gui, id)
+}
+
+/// The form to sign in with `account`: with the name and the trust that are
+/// saved of its server. The session has them of one that is not saved.
+fn sign_in_form(gui: &Gui, account: String) -> Form {
+    let entry = gui.config.servers.iter().find(|s| config::same_server(&s.url, &account));
+    let session = config::same_server(&account, &gui.app.keep_session_owner()).then_some(&gui.app.session);
+    let username = entry.and_then(|e| e.username.clone()).or_else(|| session.and_then(|s| s.username.clone()));
+    let self_signed = entry.map_or(session.is_some_and(|s| s.self_signed), |e| e.self_signed);
+    Form::sign_in(account, username, self_signed)
+}
+
+/// The session's server wants the sign-in of `account`, and nobody pressed
+/// for its form: that is owed until [`settle`] opens it. Nothing else is
+/// waited for meanwhile, and the line at the bottom has nothing newer.
+fn owe(gui: &mut Gui, account: String, ran_out: bool) {
+    gui.servers.switching = None;
+    gui.servers.owed = Some(Owed { account, ran_out, covered: false });
+    gui.note = None;
+}
+
+/// The sign-in that waited is wanted no longer: neither the shell nor the App
+/// asks for it at the bottom. True where one of them did.
+fn owes_nothing(gui: &mut Gui) -> bool {
+    gui.servers.owed = None;
+    let asks = [t!("gui.srv.sign_in"), t!("gui.srv.tunnel_signin")];
+    let note = gui.note.take_if(|(said, _)| *said == asks[0]);
+    let message = gui.app.message.take_if(|said| asks.iter().any(|ask| *ask == said.text));
+    note.is_some() || message.is_some()
+}
+
+/// What the tips' row of a page says that has no line for notes, while a
+/// sign-in waits for the user's hands.
+pub(crate) fn waits(gui: &Gui) -> Option<String> {
+    gui.servers.owed.as_ref().map(|_| t!("gui.srv.sign_in").to_string())
+}
+
+/// How long the hands rest before a sign-in opens by itself: with the field or
+/// the window that had the keys gone, more of them can be on their way to it.
+const AT_REST: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Last in a pass, before it draws: the sign-in that is owed opens as the
+/// user's hands are free, and the line at the bottom says until then that one waits
+/// (contract clause 8). Gone is one whose server the session has left, or
+/// asks again, or has signed in to since. True where something changed.
+pub(crate) fn settle(gui: &mut Gui) -> bool {
+    let Some(owed) = &gui.servers.owed else { return false };
+    let app = &gui.app;
+    let stands = !(app.connected || app.connecting || app.signing_in)
+        && config::same_server(&owed.account, &app.keep_session_owner());
+    let asks = t!("gui.srv.sign_in").to_string();
+    let covered = !gui.free_for_a_window();
+    let uncovered = !covered && owed.covered;
+    let pressing = gui.pressed_at.is_some_and(|at| at.elapsed() < AT_REST);
+    if stands && (covered || uncovered || pressing || gui.typing_words()) {
+        let says = gui.note.is_none();
+        if says {
+            gui.note = Some((asks, false));
+        }
+        if let Some(owed) = &mut gui.servers.owed {
+            owed.covered = covered;
+        }
+        return says || uncovered;
+    }
+    if !stands {
+        return owes_nothing(gui);
+    }
+    let Some(owed) = gui.servers.owed.take() else { return false };
+    let form = sign_in_form(gui, owed.account);
+    show_form(gui, form);
+    if !owed.ran_out {
+        gui.note = Some((asks, false));
+    }
+    true
 }
 
 /// Watch the worker's session events go by, BEFORE the App applies them:
-/// a server that asks for a sign-in opens the form.
-pub(crate) fn observe(gui: &mut Gui, event: &Event) {
+/// a server that asks for a sign-in has its form owed ([`settle`]), a pasted
+/// code's at once. Each answers what asked it and nothing else, by the server
+/// it names: the pasted code's dial, the switch, or the sign-in that the form
+/// has sent (contract clause 13).
+///
+/// False for one that nobody after this is to have: the answer of a server
+/// left before it came or of a dial called off, and what a dial's says to its
+/// own form. The session that the App has asked none of them.
+pub(crate) fn observe(gui: &mut Gui, event: &Event) -> bool {
     match event {
-        Event::Connected { server, id, .. } => {
-            // A dial's sign-in made while one of that server's own peers is
-            // browsed comes back as the peer: the dial's all the same.
-            let signed_in = signs_in_at(gui, server);
-            let of_the_dial = gui.servers.pending_dial.as_deref().is_some_and(|dial| {
-                dial == id
-                    || signed_in && config::peer_identity_parts(id).is_some_and(|(_, parent)| parent == dial)
-            });
-            // A server left before it answered: the App lets it go by, and
-            // the switch is still out.
-            if !of_the_dial && gui.app.overtaken(id) {
-                return;
+        Event::Dialled { dial, answer } => gui.servers.waits_for(*dial) && answered(gui, answer, true),
+        event => answered(gui, event, false),
+    }
+}
+
+/// [`observe`], with whose answer it is: the pasted code's, or the session's.
+fn answered(gui: &mut Gui, event: &Event, of_the_dial: bool) -> bool {
+    match event {
+        Event::Connected { id, .. } => {
+            let signed_in = of_the_form(gui, id, of_the_dial);
+            // Of a server left before it answered: another was picked since,
+            // or a pasted code's came up, whether that is still asked or not.
+            if !of_the_dial && !gui.app.is_picked(id) {
+                return false;
             }
             gui.servers.called_off = None;
             // The switch landed, the dial, or the sign-in: its note has
@@ -1405,14 +1775,14 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
                 gui.note = None;
             }
             // Why it was gone to outlasts the "reaching…" that covered it.
-            if let Some((to, words)) = gui.servers.after.take()
+            if let Some((to, note)) = gui.servers.after.take()
                 && config::same_server(&to, id)
             {
-                gui.note = Some((words, false));
+                gui.note = Some(note);
             }
-            // Seated by its answer alone, a pasted code's server or one left
-            // before it answered opens where it was left. The one the
-            // session is on, paired again, stays where it is.
+            // A pasted code's server, seated by its answer alone, opens where
+            // it was left. The one the session is on, paired again, stays
+            // where it is.
             if !config::same_server(id, &gui.app.session.server_id) {
                 keep_place(gui);
                 let saved = gui.config.servers.iter().find(|s| config::same_server(&s.url, id));
@@ -1421,10 +1791,10 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
             } else if of_the_dial {
                 gui.app.opens_at = Some(gui.app.path.clone());
             }
-            // A pairing-code dial answered — THIS dial's identity, not any
-            // Connected that lands while a code waits (a launch dial
-            // finishing meanwhile once took the code, and the other
-            // server's pairing code was written over): the session the App
+            // A pairing-code dial answered — THIS dial, not any Connected
+            // that lands while a code waits (a launch dial finishing
+            // meanwhile once took the code, and the other server's
+            // pairing code was written over): the session the App
             // seats from this event is the tunnel's, so the code goes in
             // now — nothing later knows it — and the old server's browse
             // state is shed the way a switch sheds it (the queue stays).
@@ -1432,10 +1802,12 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
                 // Listed again where it had been removed: this asks for it.
                 if let Some(dial) = gui.servers.pending_dial.take() {
                     gui.app.unlisted.retain(|gone| !config::same_server(gone, &dial));
+                    // And in the light, once it is in the list.
+                    gui.servers.lit = Some(dial);
                 }
                 gui.app.tunnel_hold = None;
                 // Asked last, whatever was on its way before it.
-                gui.app.connecting = false;
+                (gui.app.connecting, gui.app.signing_in) = (false, false);
                 gui.app.session.self_signed = false;
                 if let Some(code) = gui.servers.pending_code.take() {
                     gui.app.session.tunnel_code = Some(code);
@@ -1466,14 +1838,15 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         Event::TunnelUp { id, local_url, local_token }
             if gui.servers.pending_dial.as_deref() == Some(id.as_str()) =>
         {
-            gui.pend(vec![Effect::Api(ApiCmd::Connect {
+            let ask = gui.servers.numbered(ApiCmd::Connect {
                 server: local_url.clone(),
                 identity: id.clone(),
                 token: None,
                 self_signed: false,
                 peer: None,
                 local_token: Some(local_token.clone()),
-            })]);
+            });
+            gui.pend(vec![Effect::Api(ask)]);
         }
         // A peer's own tunnel refused its guest token: nobody signs in there,
         // where a password would go to another operator's server. The App goes
@@ -1487,100 +1860,112 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // The server picked asks, by a switch, by Try again or as the player
         // starts; or the pasted code's; or the one the form on screen was
         // sent to without a password.
-        Event::NeedsLogin { server, id, token } => {
+        Event::NeedsLogin { id, token, .. } => {
             // The form that signs in there is up already. Only what it sent
-            // without a password is answered so: one with a password opens the
-            // server or ends in an error. This is the answer to an ask from
-            // before, and took what was being typed, or that password's end.
-            let of_the_form = signs_in_at(gui, server);
+            // without a password is answered so, and no token went with it: one
+            // with a password opens the server or fails. This is the answer to
+            // an ask from before, and took what was being typed, or that
+            // password's end.
+            let of_the_form = of_the_form(gui, id, of_the_dial);
             if of_the_form
                 && let Some(form) = gui.servers.form.as_mut()
-                && !(form.submitting && form.sent_public)
+                && !(form.submitting && form.sent_public && token.is_none())
             {
-                // Another request's failure had set it free, and stands on it
-                // as if that were why the server does not open.
-                if std::mem::take(&mut form.sent_public) && form.public {
+                // An older ask's failure had set it free, and stands on it as
+                // if that were why the server does not open.
+                if token.is_none() && std::mem::take(&mut form.sent_public) && form.public {
                     form.error = Some(t!("gui.srv.public_auth").to_string());
                 }
-                return;
+                return !of_the_dial;
             }
-            let of_the_dial = gui.servers.pending_dial.as_ref() == Some(id);
             // For a peer its parent asks: that has the account and the trust.
-            let asks = if of_the_dial { id.clone() } else { gui.app.keep_session_owner() };
+            let asks = if of_the_dial { config::account_of(id).to_string() } else { gui.app.keep_session_owner() };
             if !of_the_dial && !of_the_form {
                 let called_off = gui.servers.called_off.as_ref().is_some_and(|away| config::same_server(away, &asks));
-                if called_off || !gui.app.wants_sign_in(id, token) {
-                    return;
-                }
-                // It takes the place of no form that is being filled in and of
-                // no question, whose keys it would not get; and one just taken
-                // off the list does not ask by itself. The room says that it
-                // is offline then, and Try again asks for the sign-in.
+                // One just taken off the list does not ask by itself.
                 let taken_off = gui.servers.switching.is_none() && crate::tui::taken_off(&gui.app, &gui.config, &asks);
-                if gui.servers.modal_open() || taken_off {
-                    switch_failed(gui);
-                    return;
+                if !called_off && !taken_off && gui.app.wants_sign_in(id, token) {
+                    owe(gui, asks, false);
                 }
+                return true;
             }
+            // From here on in the place of the form that asked, where it stands.
             if !of_the_dial {
                 // Answered: once the form is put away, nothing waits.
                 gui.servers.switching = None;
             }
-            // A fresh dial's form aims at its bridge. The code is seated by
-            // the Connected the sign-in ends in — its pending marker stays
-            // armed until then — never now, into the session that is still
-            // another server's.
-            let entry = gui.config.servers.iter().find(|s| config::same_server(&s.url, &asks));
-            let (username, self_signed) = (entry.and_then(|e| e.username.clone()), entry.is_some_and(|e| e.self_signed));
-            let mut form = Form::sign_in(server.clone(), username, self_signed);
+            // A fresh dial's code is seated by the Connected the sign-in ends
+            // in — its pending marker stays armed until then — never now,
+            // into the session that is still another server's.
+            let mut form = sign_in_form(gui, asks);
             // Its own ask, sent without a password: what was typed stays, and
-            // what was said of the address is not said again.
+            // what was said of the address is not said again. Taken here, a
+            // dial's form becomes its sign-in where it stands: it is not put
+            // away, which would let go of the code.
             if let Some(sent) = gui.servers.form.take().filter(|_| of_the_form) {
                 (form.username, form.self_signed, form.insecure_ack) = (sent.username, sent.self_signed, sent.insecure_ack);
             }
-            gui.servers.form = Some(form);
+            show_form(gui, form);
             let note = if of_the_dial { t!("gui.srv.tunnel_signin") } else { t!("gui.srv.sign_in") };
             gui.note = Some((note.to_string(), false));
+            return !of_the_dial;
         }
         // A direct peer's wall refusing its guest token is renewed through
         // the parent by the App (contract clause 27): no sign-in form aimed
         // at the peer's own bridge, not even one just let go, and none at the
         // parent for a guest's 401 that lands after the move to its proxies.
-        Event::Unauthorized { token } if gui.app.signed_out_by(token) && !gui.servers.modal_open() => {
-            // One taken off the list does not ask by itself.
-            if crate::tui::taken_off(&gui.app, &gui.config, &gui.app.keep_session_owner()) {
-                return;
+        Event::Unauthorized { token } if gui.app.signed_out_by(token) => {
+            // An established session went bad: the sign-in is offered for the
+            // server we were already on. One taken off the list does not ask
+            // by itself.
+            let account = gui.app.keep_session_owner();
+            if !crate::tui::taken_off(&gui.app, &gui.config, &account) {
+                owe(gui, account, true);
             }
-            // An established session went bad; offer the sign-in for the
-            // server we were already on, the way the TUI does.
-            let session = &gui.app.session;
-            let (server, username) = (session.server.clone(), session.username.clone());
-            gui.servers.form = Some(Form::sign_in(server, username, session.self_signed));
         }
-        // Of the pasted code's server, or of the one a switch waits for. Any
-        // other's is no news to either.
+        // Of the pasted code's server, of the one a switch waits for, or of
+        // the one that the form's sign-in goes through. Any other's is no news
+        // to them, a peer's own tunnel to its parent's sign-in neither.
         Event::TunnelFailed { id, why, .. } => {
             if gui.app.pending_tunnel.as_ref() == Some(id) {
                 switch_failed(gui);
+            }
+            if signs_in_for(gui).is_some_and(|account| config::same_server(account, id)) {
+                form_failed(gui, why);
             }
             if gui.servers.pending_dial.as_ref() == Some(id) {
                 form_failed(gui, why);
                 drop_dial(gui);
             }
         }
-        // Whose this is it does not say.
-        Event::Error(message) => {
-            switch_failed(gui);
-            // Set free by one before it, the form does not take this one: it is
-            // said on the line, which asked for the sign-in over it. It can be
-            // what became of the password.
-            if gui.servers.form.as_ref().is_some_and(|f| f.session_login && !f.submitting) {
-                gui.note = None;
+        // The dial's, by its number; the switch's or the sign-in's, by the server
+        // it names. An `Event::Error` names none, and ends none of them.
+        Event::ConnectFailed { id, why } => {
+            let of_the_form = of_the_form(gui, id, of_the_dial);
+            if !of_the_dial && gui.servers.switching.as_ref().is_some_and(|to| config::same_server(to, id)) {
+                switch_failed(gui);
             }
-            form_failed(gui, message);
+            // Set free by an older ask's before it, the form does not take
+            // this one, which can be what became of the password. The App says
+            // it on the line, which asked for the sign-in over it. A dial's the
+            // App does not hear: the form says it in the place of the other.
+            if of_the_form
+                && let Some(form) = gui.servers.form.as_mut().filter(|form| !form.submitting)
+            {
+                if !of_the_dial {
+                    gui.note = None;
+                } else if form.error.is_some() {
+                    form.error = Some(why.clone());
+                }
+            }
+            if of_the_dial || of_the_form {
+                form_failed(gui, why);
+            }
+            return !of_the_dial;
         }
         _ => {}
     }
+    true
 }
 
 /// A switch (or a retry) whose server would not answer: its "reaching…"
@@ -1594,12 +1979,12 @@ fn switch_failed(gui: &mut Gui) {
 
 /// A dial (or a connect) that failed leaves the session exactly as it was —
 /// the code never reached it. The error lands on the form, which can be sent
-/// again: a password typed wrong, or another request's failure, does not cost
-/// the code. It is kept until the form is closed.
+/// again: a password typed wrong does not cost the code. It is kept until the
+/// form is closed.
 fn form_failed(gui: &mut Gui, message: &str) {
     let dialling = gui.servers.pending_code.is_some();
     if let Some(form) = gui.servers.form.as_mut()
-        && (form.session_login || dialling)
+        && (form.signs_in() || dialling)
         && form.submitting
     {
         form.submitting = false;
@@ -1608,6 +1993,14 @@ fn form_failed(gui: &mut Gui, message: &str) {
 }
 
 // ── Acting ──────────────────────────────────────────────────────────────────
+
+/// A verb on the saved server `id`, where it stands in the list now. One
+/// taken off it since the verb was drawn is let be.
+fn at_server(gui: &mut Gui, id: &str, verb: fn(&mut Gui, usize)) {
+    if let Some(index) = place_of(gui, id) {
+        verb(gui, index);
+    }
+}
 
 /// The servers side of [`Gui::act`]. Returns true when the act was one of
 /// ours.
@@ -1620,28 +2013,33 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         Act::SrvCloseDrop => gui.servers.drop_open = false,
         Act::SrvRetry => retry(gui),
         Act::SrvAdd => open_add(gui),
-        Act::SrvRow(i) => gui.servers.cursor = *i,
-        Act::SrvSwitch(i) => switch_to(gui, *i),
-        Act::SrvHide(i) => set_hidden(gui, *i, true),
-        Act::SrvShow(i) => set_hidden(gui, *i, false),
-        Act::SrvEdit(i) => open_edit(gui, *i),
-        Act::SrvDefault(i) => make_default(gui, *i),
-        Act::SrvQr(i) => open_qr(gui, *i),
-        Act::SrvRemove(i) => {
-            if gui.config.servers.get(*i).is_some_and(|e| is_bundled(gui, &e.url)) {
-                gui.note = Some((t!("gui.srv.bundled_note").to_string(), false));
-            } else {
-                gui.servers.confirm = gui.config.servers.get(*i).map(|e| e.url.clone());
-            }
-        }
+        Act::SrvRow(i) => light(gui, *i),
+        Act::SrvSwitch(id) => at_server(gui, id, switch_to),
+        Act::SrvHide(id) => at_server(gui, id, |gui, index| set_hidden(gui, index, true)),
+        Act::SrvShow(id) => at_server(gui, id, |gui, index| set_hidden(gui, index, false)),
+        Act::SrvEdit(id) => at_server(gui, id, open_edit),
+        Act::SrvDefault(id) => at_server(gui, id, make_default),
+        Act::SrvQr(id) => at_server(gui, id, open_qr),
+        Act::SrvRemove(id) => at_server(gui, id, ask_to_remove),
         Act::SrvConfirm(yes) => {
+            // The second half of the double click that asked is no yes.
+            if *yes && gui.servers.asked.is_some_and(|asked| asked.elapsed() < DOUBLE_CLICK) {
+                return true;
+            }
             if let Some(url) = gui.servers.confirm.take()
                 && *yes
-                && let Some(index) = gui.config.servers.iter().position(|e| config::same_server(&e.url, &url))
             {
-                remove_server(gui, index);
+                at_server(gui, &url, remove_server);
             }
         }
+        // What was sent stands as it went, whatever is pressed.
+        Act::FormFocus(_)
+        | Act::FormToggle(_)
+        | Act::FormMethod(_)
+        | Act::FormPick(_)
+        | Act::FormBack
+        | Act::FormSubmit
+            if gui.servers.sending() => {}
         Act::FormFocus(i) => {
             if let Some(form) = gui.servers.form.as_mut() {
                 // On the Quick Connect page the one focus is the row
@@ -1690,6 +2088,28 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
     true
 }
 
+/// The keys of the servers window that is up, for the footer.
+pub(crate) fn tips(gui: &Gui) -> std::borrow::Cow<'static, str> {
+    if gui.servers.qr.is_some() {
+        return t!("gui.tips.srv_qr");
+    }
+    if let Some(url) = &gui.servers.confirm {
+        // By the word that its answer has.
+        let peer = gui.config.servers.iter().any(|e| e.peer.is_some() && config::same_server(&e.url, url));
+        let verb = if peer { t!("gui.srv.act_forget") } else { t!("gui.srv.act_remove") };
+        return t!("gui.tips.srv_confirm", verb = verb);
+    }
+    // On its way a form has the one key too, whichever page it is on.
+    if gui.servers.sending() {
+        return t!("gui.tips.srv_qr");
+    }
+    match gui.servers.form.as_ref().map(|form| form.stage) {
+        Some(FormStage::Choosing) => t!("gui.tips.srv_choose"),
+        Some(FormStage::QuickConnect) => t!("gui.tips.srv_quick"),
+        Some(FormStage::Direct) | None => t!("gui.tips.form"),
+    }
+}
+
 /// The servers side of the key handler: Some(quit) when a servers surface
 /// owned the key, None to fall through. Runs before everything except
 /// ctrl+c, so an open modal really owns the keyboard.
@@ -1705,10 +2125,13 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
 
     if gui.servers.confirm.is_some() {
         match key.code {
+            // The key is nobody's second click, however soon.
             KeyCode::Char('y') => {
+                gui.servers.asked = None;
                 gui.act(Act::SrvConfirm(true));
             }
-            KeyCode::Char('n') | KeyCode::Esc => {
+            // Enter answers with the button that is lit, the safe one.
+            KeyCode::Char('n') | KeyCode::Enter | KeyCode::Esc => {
                 gui.act(Act::SrvConfirm(false));
             }
             _ => {}
@@ -1717,16 +2140,16 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
     }
 
     if gui.servers.form.is_some() {
-        let (stage, submitting, session_login, focus) = {
-            let Some(form) = gui.servers.form.as_ref() else { return Some(false) };
-            (form.stage, form.submitting, form.session_login, form.focus)
-        };
-        if submitting {
-            if key.code == KeyCode::Esc && !session_login {
+        if gui.servers.sending() {
+            if key.code == KeyCode::Esc {
                 close_form(gui);
             }
             return Some(false);
         }
+        let (stage, focus) = {
+            let Some(form) = gui.servers.form.as_ref() else { return Some(false) };
+            (form.stage, form.focus)
+        };
         match stage {
             FormStage::Choosing => match key.code {
                 KeyCode::Esc => form_back(gui),
@@ -1740,15 +2163,21 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
             },
             FormStage::QuickConnect => match key.code {
                 KeyCode::Esc => form_back(gui),
-                KeyCode::Enter => submit_form(gui),
+                KeyCode::Enter => match gui.servers.form.as_mut() {
+                    // A key acts on what is seen: the first shows the row.
+                    Some(form) if form.row_unseen() => form.reveal = true,
+                    _ => submit_form(gui),
+                },
                 KeyCode::Up => {
                     if let Some(form) = gui.servers.form.as_mut() {
                         form.row = form.row.saturating_sub(1);
+                        form.reveal = true;
                     }
                 }
                 KeyCode::Down | KeyCode::Tab => {
                     if let Some(form) = gui.servers.form.as_mut() {
                         form.row = (form.row + 1).min(form.paste_row());
+                        form.reveal = true;
                     }
                 }
                 KeyCode::Backspace => {
@@ -1756,9 +2185,11 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
                         form.code.pop();
                     }
                 }
-                KeyCode::Char(c) => {
+                KeyCode::Char(_) => {
                     // Typing anywhere means "I have a code", the TUI's rule.
-                    if let Some(form) = gui.servers.form.as_mut() {
+                    if let Some(c) = typed_letter(key)
+                        && let Some(form) = gui.servers.form.as_mut()
+                    {
                         form.row = form.paste_row();
                         form.code.push(c);
                     }
@@ -1788,8 +2219,9 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
                         value.pop();
                     }
                 }
-                KeyCode::Char(c) => {
-                    if let Some(form) = gui.servers.form.as_mut()
+                KeyCode::Char(_) => {
+                    if let Some(c) = typed_letter(key)
+                        && let Some(form) = gui.servers.form.as_mut()
                         && let Some(value) = form.value_mut()
                     {
                         value.push(c);
@@ -1810,11 +2242,17 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
         return None;
     }
 
+    // The queue panel holds the keys: the room yields them.
+    if gui.queue_open && gui.app.focus == crate::tui::app::Focus::Queue {
+        return None;
+    }
+
     if gui.in_settings_room(SettingsRoom::Servers) {
         let rows = gui.config.servers.len(); // + the add row at `rows`
         // The cursor walks display order (peers under their parent); the
         // verbs key on the stored entry under it.
-        let stored = stored_at(gui, gui.servers.cursor);
+        let at = lit_row(gui);
+        let stored = stored_at(gui, at);
         let entry = stored.and_then(|i| gui.config.servers.get(i)).cloned();
         let peer = entry.as_ref().and_then(|e| e.peer.clone());
         match key.code {
@@ -1822,11 +2260,11 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
             KeyCode::Esc if gui.app.capture.is_some() => return None,
             KeyCode::Esc => gui.settings_room = None,
             KeyCode::Down => {
-                gui.servers.cursor = (gui.servers.cursor + 1).min(rows);
+                light(gui, (at + 1).min(rows));
                 gui.servers.reveal = true;
             }
             KeyCode::Up => {
-                gui.servers.cursor = gui.servers.cursor.saturating_sub(1);
+                light(gui, at.saturating_sub(1));
                 gui.servers.reveal = true;
             }
             KeyCode::Enter => match stored {
@@ -1860,9 +2298,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: ratatui::crossterm::event::KeyEvent
             KeyCode::Char('x') => match (stored, peer.as_ref()) {
                 // A listed peer is the parent admin's data: no removal.
                 (Some(_), Some(peer)) if !peer.missing => {}
-                (Some(index), _) => {
-                    gui.act(Act::SrvRemove(index));
-                }
+                (Some(index), _) => ask_to_remove(gui, index),
                 (None, _) => {}
             },
             _ => return None,
@@ -1951,12 +2387,13 @@ pub(crate) struct MenuView {
     pub scroll: usize,
 }
 
-/// A server's row: `Act::SrvSwitch(index)` on a press. `current` is the
+/// A server's row: `Act::SrvSwitch(id)` on a press. `current` is the
 /// session's server, answering or not — the choice stands; `default` the
 /// one the player starts on.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MenuRow {
-    pub index: usize,
+    /// The server's identity.
+    pub id: String,
     /// A server's display name, or a peer's own name.
     pub name: String,
     pub peer: Option<MenuPeer>,
@@ -2013,7 +2450,7 @@ pub(crate) fn menu_view(gui: &Gui) -> Option<MenuView> {
                 }
                 None => (config::display_name(s), None),
             };
-            Some(MenuRow { index: i, name, peer, current, default })
+            Some(MenuRow { id: s.url.clone(), name, peer, current, default })
         })
         .collect();
     Some(MenuView { rows, add: t!("gui.srv.add").to_string(), scroll: gui.servers.drop_scroll })
@@ -2028,8 +2465,8 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.click(area, Act::SrvCloseDrop);
 
     let branch = if legacy_conhost() { "+" } else { "└" };
-    let entries: Vec<(usize, String, bool, bool)> =
-        view.rows.iter().map(|row| (row.index, row.label(branch), row.current, row.default)).collect();
+    let entries: Vec<(&String, String, bool, bool)> =
+        view.rows.iter().map(|row| (&row.id, row.label(branch), row.current, row.default)).collect();
     let add_label = format!("+ {}", view.add);
     let widest = entries
         .iter()
@@ -2063,7 +2500,7 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let total = entries.len() + 1;
     gui.servers.drop_scroll = gui.servers.drop_scroll.min(total.saturating_sub(fit));
     let scroll = gui.servers.drop_scroll;
-    for (row, (i, label, current, default)) in entries.iter().enumerate().skip(scroll).take(fit) {
+    for (row, (id, label, current, default)) in entries.iter().enumerate().skip(scroll).take(fit) {
         let y = inner.y + (row - scroll) as u16;
         let row = Rect { x: inner.x, y, width: inner.width, height: 1 };
         let hover = gui.ui.hovers(row);
@@ -2078,7 +2515,7 @@ pub(crate) fn draw_dropdown(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         if *default {
             put(frame, inner.right().saturating_sub(1), y, star, Style::default().fg(th().gold));
         }
-        gui.ui.click(row, Act::SrvSwitch(*i));
+        gui.ui.click(row, Act::SrvSwitch((*id).clone()));
     }
     let add_pos = entries.len();
     if add_pos >= scroll && add_pos < scroll + fit {
@@ -2108,11 +2545,14 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let branch = if legacy_conhost() { "+" } else { "└" };
     let order = order(gui);
     // The rows that fit under the title, over the gap and the actions line.
-    // The window follows the cursor when a key moved it, else the wheel.
+    // The window follows the cursor when a key moved it, or when it was in
+    // view and its server went elsewhere in the list; else the wheel.
     let total = order.len() + 1; // the add row closes the list
     let fit = (content.height.saturating_sub(5) as usize).max(1);
-    let cursor = gui.servers.cursor.min(total - 1);
-    if std::mem::take(&mut gui.servers.reveal) {
+    let (was, cursor) = (gui.servers.cursor, lit_row(gui));
+    let went = cursor != was && (gui.servers.scroll..gui.servers.scroll + fit).contains(&was);
+    light(gui, cursor);
+    if std::mem::take(&mut gui.servers.reveal) || went {
         gui.servers.scroll = gui.servers.scroll.clamp((cursor + 1).saturating_sub(fit), cursor);
     }
     gui.servers.scroll = gui.servers.scroll.min(total.saturating_sub(fit));
@@ -2212,6 +2652,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let bundled = is_bundled(gui, &entry.url);
     let peer = entry.peer.clone();
     let selectable = config::selectable(entry);
+    let id = || entry.url.clone();
 
     let mut x = content.x + 2;
     let word = |frame: &mut Frame,
@@ -2249,7 +2690,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_switch").to_string(),
             Style::default().fg(th().accent).add_modifier(Modifier::BOLD),
             bright_bold(),
-            Some(Act::SrvSwitch(index)),
+            Some(Act::SrvSwitch(id())),
         );
     }
     // A peer has nothing to edit and no removal while listed: hide or
@@ -2263,7 +2704,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_default").to_string(),
                 dim(),
                 bright_bold(),
-                Some(Act::SrvDefault(index)),
+                Some(Act::SrvDefault(id())),
             );
         }
         if peer.missing {
@@ -2274,7 +2715,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_forget").to_string(),
                 Style::default().fg(th().danger),
                 Style::default().fg(th().danger).add_modifier(Modifier::BOLD),
-                Some(Act::SrvRemove(index)),
+                Some(Act::SrvRemove(id())),
             );
         } else if peer.hidden {
             word(
@@ -2284,7 +2725,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_show").to_string(),
                 dim(),
                 bright_bold(),
-                Some(Act::SrvShow(index)),
+                Some(Act::SrvShow(id())),
             );
         } else {
             word(
@@ -2294,7 +2735,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
                 t!("gui.srv.act_hide").to_string(),
                 dim(),
                 bright_bold(),
-                Some(Act::SrvHide(index)),
+                Some(Act::SrvHide(id())),
             );
         }
         return;
@@ -2307,7 +2748,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_edit").to_string(),
             dim(),
             bright_bold(),
-            Some(Act::SrvEdit(index)),
+            Some(Act::SrvEdit(id())),
         );
     }
     if !is_default {
@@ -2318,7 +2759,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_default").to_string(),
             dim(),
             bright_bold(),
-            Some(Act::SrvDefault(index)),
+            Some(Act::SrvDefault(id())),
         );
     }
     if tunnel {
@@ -2329,7 +2770,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             t!("gui.srv.act_qr").to_string(),
             dim(),
             bright_bold(),
-            Some(Act::SrvQr(index)),
+            Some(Act::SrvQr(id())),
         );
     }
     if bundled {
@@ -2348,7 +2789,7 @@ pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
         t!("gui.srv.act_remove").to_string(),
         Style::default().fg(th().danger),
         Style::default().fg(th().danger).add_modifier(Modifier::BOLD),
-        Some(Act::SrvRemove(index)),
+        Some(Act::SrvRemove(id())),
     );
 }
 
@@ -2376,7 +2817,7 @@ struct FormView {
     editing: bool,
     submitting: bool,
     error: Option<String>,
-    session_login: bool,
+    signs_in: bool,
     locked_url: bool,
 }
 
@@ -2448,11 +2889,18 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     put(frame, inner.x + 1, inner.y, &t!("gui.srv.form_qc"), bright_bold());
     modal_close(frame, &mut gui.ui, inner, Act::FormCancel);
 
-    let (found, row, searching, code, submitting, error) = {
-        let Some(form) = gui.servers.form.as_ref() else { return };
+    let (found, row, scroll, searching, code, submitting, error) = {
+        let Some(form) = gui.servers.form.as_mut() else { return };
+        // The list follows the cursor that a key moved, and the wheel. On
+        // the code's row below them, it shows the last of them.
+        if std::mem::take(&mut form.reveal) {
+            form.scroll = form.scroll.clamp((form.row + 1).saturating_sub(FOUND_ROWS), form.row);
+        }
+        form.scroll = form.scroll.min(form.found.len().saturating_sub(FOUND_ROWS));
         (
             form.found.clone(),
             form.row,
+            form.scroll,
             form.searching,
             form.code.clone(),
             form.submitting,
@@ -2467,11 +2915,11 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     } else if found.is_empty() {
         put(frame, inner.x + 2, list_y, &t!("gui.srv.none_found"), dim());
     }
-    for (i, server) in found.iter().take(4).enumerate() {
-        let y = list_y + i as u16;
+    for (i, server) in found.iter().enumerate().skip(scroll).take(FOUND_ROWS) {
+        let y = list_y + (i - scroll) as u16;
         let rect = Rect { x: inner.x + 1, y, width: inner.width.saturating_sub(2), height: 1 };
-        let selected = row == i;
-        let hover = gui.ui.hovers(rect);
+        let selected = row == i && !submitting;
+        let hover = !submitting && gui.ui.hovers(rect);
         if selected {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
@@ -2488,16 +2936,19 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             let vstyle = if selected { sel() } else { dim() };
             put(frame, rect.right().saturating_sub(1 + crate::kit::width(&shown) as u16), y, &shown, vstyle);
         }
-        gui.ui.click(rect, Act::FormPick(i));
+        if !submitting {
+            gui.ui.click(rect, Act::FormPick(i));
+        }
     }
 
     // The paste card: focused whenever the cursor sits on the paste row,
-    // which is where typing anywhere puts it.
+    // which is where typing anywhere puts it. While the code is on its way no
+    // row and no field of the page is held or lights: none takes a press.
     let card_y = list_y + 5;
     let on_paste = row >= found.len();
     let rect = Rect { x: inner.x + 1, y: card_y, width: inner.width.saturating_sub(2), height: 3 };
-    let hover = gui.ui.hovers(rect);
-    let border = if on_paste {
+    let hover = !submitting && gui.ui.hovers(rect);
+    let border = if on_paste && !submitting {
         Style::default().fg(th().accent)
     } else if hover {
         Style::default().fg(th().bright)
@@ -2511,13 +2962,22 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         .title(ratatui::text::Span::styled(t!("gui.srv.form_code").to_string(), dim()));
     let body = block.inner(rect);
     frame.render_widget(block, rect);
-    if on_paste {
+    // The letters are the code's from any row, and so is a paste: the window
+    // hands one only to a field that has said where its caret is, and starts
+    // an input method there, whose words show here as they are composed.
+    if !submitting && (on_paste || !gui.ui.composition().is_empty()) {
         let cursor = code.chars().count();
         super::text_field(frame, &mut gui.ui, body.x + 1, body.y, &code, cursor, body.width.saturating_sub(2), Style::default());
     } else {
-        put(frame, body.x + 1, body.y, &super::bar::clip(&code, body.width as usize - 2), dim());
+        let shown = super::bar::clip(&code, body.width as usize - 2);
+        put(frame, body.x + 1, body.y, &shown, dim());
+        if !submitting {
+            gui.ui.note_caret(Position { x: body.x + 1 + crate::kit::width(&shown) as u16, y: body.y });
+        }
     }
-    gui.ui.click(rect, Act::FormFocus(found.len()));
+    if !submitting {
+        gui.ui.click(rect, Act::FormFocus(found.len()));
+    }
 
     let status_y = card_y + 4;
     let buttons_y = inner.bottom().saturating_sub(3);
@@ -2542,7 +3002,18 @@ fn draw_quick_connect(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         width: inner.right().saturating_sub(connect.right() + 2),
         height: 3,
     };
-    tall_secondary(frame, &mut gui.ui, beside, &t!("gui.srv.back"), Act::FormBack);
+    let (words, act) = quiet_button(!submitting);
+    tall_secondary(frame, &mut gui.ui, beside, &words, act);
+}
+
+/// The button beside a form's own: Back where there is a page to go back to,
+/// else Cancel, which is all that works while an answer is waited for.
+fn quiet_button(back: bool) -> (String, Act) {
+    if back {
+        (t!("gui.srv.back").to_string(), Act::FormBack)
+    } else {
+        (t!("gui.srv.cancel").to_string(), Act::FormCancel)
+    }
 }
 
 fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
@@ -2550,8 +3021,10 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let inner = modal_frame_on(frame, &mut gui.ui, area, 60, 20, th().accent);
     let view = {
         let Some(form) = gui.servers.form.as_ref() else { return };
+        // The server a sign-in is for is called what the list calls it.
+        let named = |account: &String| gui.app.server_name_of(account);
         FormView {
-            server: form.server.clone(),
+            server: form.account.as_ref().map_or_else(|| form.server.clone(), named),
             username: form.username.clone(),
             password: form.password.clone(),
             self_signed: form.self_signed,
@@ -2560,12 +3033,12 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             editing: form.editing.is_some(),
             submitting: form.submitting,
             error: form.error.clone(),
-            session_login: form.session_login,
+            signs_in: form.signs_in(),
             locked_url: form.locked_url,
         }
     };
 
-    let title = if view.session_login {
+    let title = if view.signs_in {
         t!("gui.srv.form_signin").to_string()
     } else if view.editing {
         t!("gui.srv.form_edit").to_string()
@@ -2588,6 +3061,9 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                     mask: bool,
                     act: Act| {
         let rect = Rect { x: inner.x + 1, y, width: field_w, height: 3 };
+        // On its way the form takes no letter and no press: no field of it is
+        // held, for the input method either, and none lights.
+        let enabled = enabled && !view.submitting;
         let hover = enabled && gui.ui.hovers(rect);
         let border = if focused && enabled {
             Style::default().fg(th().accent)
@@ -2637,7 +3113,7 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         t!("gui.srv.form_server").to_string(),
         &view.server,
         view.focus == 0,
-        !view.session_login && !view.locked_url,
+        !view.signs_in && !view.locked_url,
         false,
         Act::FormFocus(0),
     );
@@ -2674,8 +3150,8 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         let y = inner.y + 10 + slot as u16;
         let text = format!("{} {}", if on { check_on } else { check_off }, label);
         let rect = Rect { x: inner.x + 2, y, width: crate::kit::width(&text) as u16, height: 1 };
-        let focused = view.focus == slot + 3;
-        let hover = gui.ui.hovers(rect);
+        let focused = view.focus == slot + 3 && !view.submitting;
+        let hover = !view.submitting && gui.ui.hovers(rect);
         let style = if focused {
             sel().add_modifier(Modifier::BOLD)
         } else if hover {
@@ -2686,7 +3162,9 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             dim()
         };
         put(frame, rect.x, y, &text, style);
-        gui.ui.click(rect, Act::FormToggle(slot + 3));
+        if !view.submitting {
+            gui.ui.click(rect, Act::FormToggle(slot + 3));
+        }
     }
 
     let status_y = inner.y + 13;
@@ -2706,7 +3184,7 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         draw_error(frame, inner, status_y, buttons_y, error);
     }
 
-    let submit_label = if view.session_login || !view.editing {
+    let submit_label = if view.signs_in || !view.editing {
         t!("gui.srv.connect").to_string()
     } else {
         t!("gui.srv.save").to_string()
@@ -2722,14 +3200,14 @@ fn draw_direct(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     };
     // An add came through the chooser and can go back to it; an edit or a
     // sign-in arrived here directly, so its neutral exit is cancel.
-    let (back_label, back_act) = if view.session_login || view.editing {
-        (t!("gui.srv.cancel").to_string(), Act::FormCancel)
-    } else {
-        (t!("gui.srv.back").to_string(), Act::FormBack)
-    };
-    tall_secondary(frame, &mut gui.ui, beside, &back_label, back_act);
+    let (words, act) = quiet_button(!(view.signs_in || view.editing || view.submitting));
+    tall_secondary(frame, &mut gui.ui, beside, &words, act);
 }
 
+/// The gate before a server goes: a gold frame and no cross, the safe answer
+/// first and lit, the other red under the pointer alone (the kit's law). A
+/// peer that its server shares no longer is forgotten, which is the word of
+/// its row, and not removed.
 fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, url: &str) {
     gui.ui.click(area, Act::Guard);
     let Some(entry) = gui.config.servers.iter().find(|e| config::same_server(&e.url, url)) else {
@@ -2738,9 +3216,12 @@ fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, url: &str) {
     };
     let shown = config::display_name(entry);
     let tunnel = crate::quickconnect::is_tunnel_id(url);
-    let inner = modal_frame_on(frame, &mut gui.ui, area, 56, if tunnel { 11 } else { 9 }, th().danger);
-    put(frame, inner.x + 1, inner.y, &t!("gui.srv.remove_title"), bright_bold());
-    modal_close(frame, &mut gui.ui, inner, Act::SrvConfirm(false));
+    let (title, yes) = match entry.peer {
+        Some(_) => (t!("gui.srv.forget_title"), t!("gui.srv.forget_yes")),
+        None => (t!("gui.srv.remove_title"), t!("gui.srv.remove_yes")),
+    };
+    let inner = modal_frame_on(frame, &mut gui.ui, area, 56, if tunnel { 11 } else { 9 }, th().gold);
+    put(frame, inner.x + 1, inner.y, &title, Style::default().fg(th().gold).add_modifier(Modifier::BOLD));
 
     put(
         frame,
@@ -2752,25 +3233,21 @@ fn draw_confirm(frame: &mut Frame, gui: &mut Gui, area: Rect, url: &str) {
         ),
         Style::default(),
     );
+    let buttons_y = inner.bottom().saturating_sub(3);
     if tunnel {
-        frame.render_widget(
-            ratatui::widgets::Paragraph::new(t!("gui.srv.remove_tunnel_note").to_string())
-                .style(Style::default().fg(th().gold))
-                .wrap(ratatui::widgets::Wrap { trim: true }),
-            Rect { x: inner.x + 2, y: inner.y + 3, width: inner.width - 4, height: 2 },
-        );
+        draw_error(frame, inner, inner.y + 3, buttons_y, &t!("gui.srv.remove_tunnel_note"));
     }
 
-    let buttons_y = inner.bottom().saturating_sub(3);
     let at = Rect { x: inner.x + 1, y: buttons_y, width: inner.width - 1, height: 3 };
-    let yes = tall_button(frame, &mut gui.ui, at, &t!("gui.srv.remove_yes"), true, Act::SrvConfirm(true));
+    let keep = tall_button(frame, &mut gui.ui, at, &t!("gui.srv.remove_keep"), true, Act::SrvConfirm(false));
     let beside = Rect {
-        x: yes.right() + 2,
+        x: keep.right() + 2,
         y: buttons_y,
-        width: inner.right().saturating_sub(yes.right() + 2),
+        width: inner.right().saturating_sub(keep.right() + 2),
         height: 3,
     };
-    tall_secondary(frame, &mut gui.ui, beside, &t!("gui.srv.remove_keep"), Act::SrvConfirm(false));
+    let tone = |hovered: bool| if hovered { (th().danger, true) } else { (th().dim, false) };
+    tall_frame(frame, &mut gui.ui, beside, &yes, 2, tone, Some(Act::SrvConfirm(true)));
 }
 
 fn draw_qr(frame: &mut Frame, gui: &mut Gui, area: Rect) {
@@ -2851,6 +3328,17 @@ pub(crate) fn wheel(gui: &mut Gui, delta: i32) {
     gui.servers.scroll = (gui.servers.scroll as i64 + i64::from(delta)).clamp(0, last) as usize;
 }
 
+/// The wheel over the Quick Connect page turns the servers found, where they
+/// are more than it shows. Whether that page is up.
+pub(crate) fn wheel_found(gui: &mut Gui, delta: i32) -> bool {
+    let Some(form) = gui.servers.form.as_mut().filter(|form| form.stage == FormStage::QuickConnect) else {
+        return false;
+    };
+    let last = form.found.len().saturating_sub(FOUND_ROWS) as i64;
+    form.scroll = (form.scroll as i64 + i64::from(delta)).clamp(0, last) as usize;
+    true
+}
+
 /// The wheel over the open header dropdown.
 pub(crate) fn wheel_dropdown(gui: &mut Gui, delta: i32) {
     let last = gui.config.servers.len() as i64;
@@ -2898,6 +3386,17 @@ mod tests {
         gui
     }
 
+    /// `count` servers found on this network: srv1, srv2 and on.
+    fn found(count: usize) -> Vec<crate::discovery::DiscoveredServer> {
+        let server = |i: usize| crate::discovery::DiscoveredServer {
+            name: format!("srv{i}"),
+            base_url: format!("http://10.0.0.{i}:3000"),
+            version: None,
+            quick_connect: false,
+        };
+        (1..=count).map(server).collect()
+    }
+
     fn draw(gui: &mut Gui) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
         terminal.draw(|frame| super::super::render(frame, gui)).unwrap();
@@ -2906,6 +3405,13 @@ mod tests {
         (0..area.height)
             .map(|y| (0..area.width).map(|x| buffer[(x, y)].symbol()).collect::<String>())
             .collect()
+    }
+
+    /// Yes to the question before a removal, by its key: that counts at once,
+    /// where a press so soon would be the second half of a double click.
+    fn answer_yes(gui: &mut Gui) {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        handle_key(gui, KeyEvent::from(KeyCode::Char('y')));
     }
 
     #[test]
@@ -2958,7 +3464,7 @@ mod tests {
             assert!(rows[shown].contains(&row.name), "{:?} on its row:\n{}", row.name, rows.join("\n"));
             let at = rows[shown].find(&row.name).unwrap();
             let x = rows[shown][..at].chars().count() as u16;
-            assert_eq!(gui.ui.hit(ratatui::layout::Position { x, y: shown as u16 }), Some(Act::SrvSwitch(row.index)));
+            assert_eq!(gui.ui.hit(ratatui::layout::Position { x, y: shown as u16 }), Some(Act::SrvSwitch(row.id.clone())));
             assert!(row.peer.is_none());
         }
         assert!(view.rows[0].current && !view.rows[1].current, "the session's server");
@@ -3051,10 +3557,7 @@ mod tests {
         // reaches the shell's observer and the App, as the loop delivers it.
         switch_to(&mut gui, 1);
         assert!(!gui.app.connected);
-        let failed = Event::Error("connection refused".into());
-        observe(&mut gui, &failed);
-        let effects = gui.app.apply_event(failed);
-        gui.pend(effects);
+        deliver(&mut gui, failed("http://office.local:3000", "connection refused"));
         assert!(!gui.app.connecting, "the attempt is over");
         assert!(gui.servers.switching.is_none(), "the switch is over");
         assert!(gui.note.is_none(), "its reaching… note is gone");
@@ -3346,6 +3849,109 @@ mod tests {
         assert_eq!(form.server, "http://192.168.1.71:3999");
     }
 
+    /// Ctrl+V typed a "v" where the paste found no field, and any other
+    /// letter with Ctrl its own: at the end of a password, unseen. AltGr
+    /// comes as Ctrl and Alt, and types.
+    #[test]
+    fn ctrl_with_a_letter_types_nothing_and_altgr_types() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(0));
+        gui.act(Act::FormFocus(2));
+        for (letter, held) in [('a', KeyModifiers::NONE), ('v', KeyModifiers::CONTROL), ('@', altgr), ('B', KeyModifiers::SHIFT)] {
+            handle_key(&mut gui, KeyEvent::new(KeyCode::Char(letter), held));
+        }
+        assert_eq!(gui.servers.form.as_ref().unwrap().password, "a@B");
+
+        gui.act(Act::FormBack);
+        gui.act(Act::FormMethod(1));
+        gui.servers.form.as_mut().unwrap().found = found(1);
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Char('v'), KeyModifiers::CONTROL));
+        let form = gui.servers.form.as_ref().unwrap();
+        assert!(form.code.is_empty() && form.row == 0, "nor does it take the cursor to the code");
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Char('m'), altgr));
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.code.as_str(), form.row), ("m", 1));
+    }
+
+    /// The window hands a paste to a field that has said where its caret is,
+    /// and with the cursor on a server that was found none had: the code
+    /// went nowhere, and Ctrl+V typed its "v" there.
+    #[test]
+    fn a_paste_goes_to_the_code_from_a_found_servers_row() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        draw(&mut gui);
+        assert_eq!(gui.ui.caret_at(), None, "the first page has no field");
+        gui.act(Act::FormMethod(1));
+        gui.servers.form.as_mut().unwrap().found = found(2);
+        let caret = |gui: &mut Gui| {
+            draw(gui);
+            let card = gui.ui.clicks.iter().find(|(_, act)| *act == Act::FormFocus(2)).map(|(rect, _)| *rect);
+            let at = gui.ui.caret_at().expect("the code's caret");
+            assert!(card.is_some_and(|card| card.contains(at)), "{at:?} in {card:?}");
+            at
+        };
+        let start = caret(&mut gui);
+        assert_eq!(gui.servers.form.as_ref().unwrap().row, 0);
+        // As the window types what the clipboard has (src/gui/window/input.rs).
+        for letter in "mstr1:abc".chars() {
+            handle_key(&mut gui, KeyEvent::from(KeyCode::Char(letter)));
+        }
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.code.as_str(), form.row), ("mstr1:abc", 2));
+        // Up from there, the next one goes on where this one ends.
+        handle_key(&mut gui, KeyEvent::from(KeyCode::Up));
+        assert_eq!(gui.servers.form.as_ref().unwrap().row, 1);
+        assert_eq!(caret(&mut gui).x, start.x + 9);
+        // What an input method composes shows there before it is typed.
+        gui.ui.set_composition("xyz");
+        assert!(draw(&mut gui).join("\n").contains("mstr1:abcxyz"));
+    }
+
+    /// The page has four rows for the servers found, and drew the first four:
+    /// the cursor went on to a fifth unseen, and Enter there picked it.
+    #[test]
+    fn the_servers_found_follow_the_cursor_and_the_wheel() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(1));
+        gui.servers.form.as_mut().unwrap().found = found(6);
+        // The servers that the page shows, by the press each takes.
+        let shown = |gui: &mut Gui| {
+            let page = draw(gui).join("\n");
+            let picks: Vec<usize> = gui.ui.clicks.iter().filter_map(|(_, act)| if let Act::FormPick(i) = act { Some(*i) } else { None }).collect();
+            assert!(picks.iter().all(|i| page.contains(&format!("srv{} — http://10.0.0.{}:3000", i + 1, i + 1))), "{picks:?}: {page}");
+            picks
+        };
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::from(code));
+        assert_eq!(shown(&mut gui), [0, 1, 2, 3]);
+        for _ in 0..4 {
+            press(&mut gui, KeyCode::Down);
+        }
+        assert_eq!(shown(&mut gui), [1, 2, 3, 4], "the fifth is on the page as the cursor is");
+        // The wheel turns the list and leaves the cursor.
+        let at = Position { x: 50, y: 14 };
+        gui.wheel(at, -3);
+        assert_eq!(shown(&mut gui), [0, 1, 2, 3]);
+        assert_eq!(gui.servers.form.as_ref().unwrap().row, 4);
+        // Enter shows the server that is lit, and then takes it.
+        press(&mut gui, KeyCode::Enter);
+        assert_eq!(gui.servers.form.as_ref().unwrap().stage, FormStage::QuickConnect);
+        assert_eq!(shown(&mut gui), [1, 2, 3, 4]);
+        gui.wheel(at, 9);
+        assert_eq!(shown(&mut gui), [2, 3, 4, 5], "no further than the last");
+        press(&mut gui, KeyCode::Enter);
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.stage, form.server.as_str()), (FormStage::Direct, "http://10.0.0.5:3000"));
+    }
+
     #[test]
     fn a_pasted_code_dials_through_the_funnel_and_seats_on_answer() {
         let scratch = Scratch::new("gui-pasted-code");
@@ -3386,47 +3992,47 @@ mod tests {
             },
         );
         assert!(
-            gui.pending.iter().any(|e| matches!(
-                e,
-                Effect::Api(ApiCmd::Connect { server, identity, local_token, .. })
+            matches!(
+                &code_asks(&gui)[..],
+                [ApiCmd::Connect { server, identity, local_token, .. }]
                     if server == "http://127.0.0.1:51234" && *identity == id && local_token.as_deref() == Some("lt")
-            )),
+            ),
             "connected through the fresh tunnel: {:?}",
             gui.pending
         );
 
-        // Another server's Connected landing meanwhile — a launch dial that
-        // finished — takes nothing: the code is this dial's alone.
+        // Another Connected landing meanwhile — a launch dial that finished,
+        // the same server's among them — takes nothing: the code is this
+        // dial's alone.
         gui.app.push_queue(crate::api::types::Track {
             filepath: "music/a.mp3".into(),
             metadata: Default::default(),
         });
-        observe(
-            &mut gui,
-            &Event::Connected {
-                server: "http://127.0.0.1:40000".into(),
-                id: "mstream+iroh://someoneelse".into(),
-                username: None,
-                token: None,
-                ping: Box::default(),
-            },
-        );
-        assert!(gui.app.session.tunnel_code.is_none(), "another identity's Connected seats nothing");
-        assert_eq!(gui.servers.pending_dial.as_deref(), Some(id.as_str()), "the dial stays pending");
+        for other in ["mstream+iroh://someoneelse", id.as_str()] {
+            observe(
+                &mut gui,
+                &Event::Connected {
+                    server: "http://127.0.0.1:40000".into(),
+                    id: other.into(),
+                    username: None,
+                    token: None,
+                    ping: Box::default(),
+                },
+            );
+            assert!(gui.app.session.tunnel_code.is_none(), "{other}: another's Connected seats nothing");
+            assert_eq!(gui.servers.pending_dial.as_deref(), Some(id.as_str()), "{other}: the dial stays pending");
+        }
 
-        // The tunnel answers under the identity the Connect named: the code
-        // is seated for the save, the queue stays (its rows know their
-        // server), the form closes.
-        observe(
-            &mut gui,
-            &Event::Connected {
-                server: "http://127.0.0.1:51234".into(),
-                id: id.clone(),
-                username: None,
-                token: None,
-                ping: Box::default(),
-            },
-        );
+        // The dial is answered: the code is seated for the save, the queue
+        // stays (its rows know their server), the form closes.
+        let answer = Box::new(Event::Connected {
+            server: "http://127.0.0.1:51234".into(),
+            id: id.clone(),
+            username: None,
+            token: None,
+            ping: Box::default(),
+        });
+        assert!(observe(&mut gui, &Event::Dialled { dial: 1, answer }), "the App's to seat");
         assert_eq!(gui.app.session.tunnel_code.as_deref(), Some(code.as_str()));
         assert!(gui.app.tunnel_hold.is_none(), "the dial's hold on its tunnel is let go");
         assert_eq!(gui.app.queue.items.len(), 1, "the queue is kept across the dial");
@@ -3512,7 +4118,7 @@ mod tests {
         gui.app.session.server_id = far.into();
         deliver(&mut gui, Event::NeedsLogin { server: far.into(), id: far.into(), token: None });
         let form = gui.servers.form.as_mut().expect("its sign-in");
-        assert!(form.session_login);
+        assert!(form.signs_in());
         (form.username, form.password) = ("alice".into(), "pw".into());
         gui.act(Act::FormSubmit);
         assert!(!sent(&gui) && gui.servers.form.as_ref().is_some_and(|f| !f.submitting && f.password == "pw"));
@@ -3673,6 +4279,147 @@ mod tests {
         assert_eq!(config::token_for(&credentials, "http://attic.local:3000"), None);
     }
 
+    /// Edit asked for an account at a server that has none, and saved nothing
+    /// without one: its address could not be put right until "public" was
+    /// found and ticked. From the MP3 Player page it is opened to sign in.
+    #[test]
+    fn an_edit_opens_public_where_there_is_no_account() {
+        let office = "http://office.local:3000";
+        let mut gui = two_server_gui();
+        let opens = |gui: &mut Gui, row: usize| {
+            gui.act(Act::SrvEdit(gui.config.servers[row].url.clone()));
+            let form = gui.servers.form.as_ref().expect("the edit is up");
+            (form.public, form.focus)
+        };
+        assert_eq!(opens(&mut gui, 0), (false, 0), "paul's");
+        assert_eq!(opens(&mut gui, 1), (true, 0));
+        edit_signs_in(&mut gui);
+        let form = gui.servers.form.as_ref().unwrap();
+        assert_eq!((form.public, form.focus, form.server.as_str()), (false, 1, office), "the page's own door");
+        // The installer's server has its address locked, and then nothing to
+        // type in.
+        gui.app.bundled_server = Some(office.into());
+        assert_eq!(opens(&mut gui, 1), (true, 3));
+        // A token without a name is a sign-in, which a public save drops.
+        let mut credentials = config::Credentials::default();
+        config::store_token(&mut credentials, office, Some("jwt".into()));
+        gui.app.servers = crate::tui::known_servers(&gui.config, &credentials);
+        assert_eq!(opens(&mut gui, 1), (false, 1));
+        // No door opens an Add on its account.
+        gui.act(Act::SrvAdd);
+        edit_signs_in(&mut gui);
+        assert_eq!(gui.servers.form.as_ref().unwrap().focus, 0);
+    }
+
+    /// With a config that would not load nothing is written over it, and
+    /// nothing said so: an Add that had answered stood there as if nobody had
+    /// pressed Connect, and Make default did nothing.
+    #[test]
+    fn what_could_not_be_saved_is_said_in_the_form_and_on_the_line() {
+        let _en = english();
+        let scratch = Scratch::new("gui-unsaved");
+        for broken_at_start in [true, false] {
+            std::fs::write(scratch.dir.join("config.toml"), "servers = what\n").unwrap();
+            let fault = config::load().map(|_| ()).expect_err("it does not load");
+            assert!(fault.lines().count() > 1, "{fault}");
+            let mut gui = two_server_gui();
+            gui.config_ok = !broken_at_start;
+            gui.config_fault = broken_at_start.then(|| fault.clone());
+            let words = t!("note.settings_save_failed", err = fault.lines().next().unwrap()).to_string();
+
+            for editing in [None, Some("http://office.local:3000".to_string())] {
+                open_add(&mut gui);
+                let form = gui.servers.form.as_mut().unwrap();
+                (form.stage, form.submitting) = (FormStage::Direct, true);
+                (form.server, form.password) = ("http://barn.local:3000".into(), "s3cret".into());
+                form.editing = editing.clone();
+                let (username, token) = (Some("paul".to_string()), Some("jwt".to_string()));
+                apply_outcome(&mut gui, Outcome { url: "http://barn.local:3000".into(), username, token, self_signed: false, switch: editing.is_none(), editing, result: Ok(()) });
+                let form = gui.servers.form.as_ref().expect("the form stays");
+                assert_eq!(form.error.as_deref(), Some(words.as_str()));
+                assert_eq!((form.server.as_str(), form.password.as_str(), form.submitting), ("http://barn.local:3000", "", false));
+            }
+            // An edit that types no password is saved from the form itself.
+            gui.act(Act::SrvEdit("http://attic.local:3000".into()));
+            gui.servers.form.as_mut().unwrap().server = "http://attic.lan:3000".into();
+            submit_form(&mut gui);
+            assert_eq!(gui.servers.form.as_ref().expect("the form stays").error.as_deref(), Some(words.as_str()));
+            gui.act(Act::FormCancel);
+
+            let office = || "http://office.local:3000".to_string();
+            let mut acts = vec![vec![Act::SrvDefault(office())], vec![Act::SrvRemove(office()), Act::SrvConfirm(true)]];
+            if broken_at_start {
+                acts.push(vec![Act::Row(crate::gui::ROW_GAPLESS)]);
+            }
+            for presses in acts {
+                gui.note = None;
+                for act in presses.clone() {
+                    // As if the question had stood for a while.
+                    gui.servers.asked = None;
+                    gui.act(act);
+                }
+                assert_eq!(gui.note, Some((words.clone(), true)), "{presses:?}");
+            }
+            assert!(gui.config.servers.len() == 2 && gui.pending.iter().all(|e| !matches!(e, Effect::Api(ApiCmd::Connect { .. }))));
+            assert!(config::token_for(&config::load_credentials().unwrap(), "http://barn.local:3000").is_none());
+        }
+    }
+
+    /// Where the file with the sign-ins could not be read, the one that an Add
+    /// or an Edit had made was not kept, and "saved…" or "reaching…" stood over
+    /// the word of it at once: the password was asked for again at the next
+    /// start, and nobody had said why. A server without an account has none.
+    /// One that was added was gone to without it, and asked for the password
+    /// at once: it has the one just typed, and says the rest once it is up.
+    /// And the words were cut before the one that told what was not saved.
+    #[test]
+    fn a_sign_in_that_was_not_kept_is_said_where_nothing_stands_over_it() {
+        let _en = english();
+        let scratch = Scratch::new("gui-unkept");
+        let _ = &scratch;
+        let (office, barn) = ("http://office.local:3000", "http://barn.local:3000");
+        let broken = "not = [toml";
+        let unkept = Some(("its sign-in is not saved".to_string(), true));
+        let gui = || {
+            let mut gui = two_server_gui();
+            config::save(&gui.config).unwrap();
+            std::fs::write(config::credentials_path().unwrap(), broken).unwrap();
+            gui.config_ok = true;
+            gui
+        };
+        let answered = |url: &str, token: Option<&str>, editing: Option<&str>| {
+            let (username, token) = (token.map(|_| "paul".to_string()), token.map(str::to_string));
+            let (switch, editing) = (editing.is_none(), editing.map(str::to_string));
+            Outcome { url: url.into(), username, token, self_signed: false, switch, editing, result: Ok(()) }
+        };
+        // Edited: a password for it, another address, and neither.
+        for (url, token, says) in [(office, Some("ot"), true), (barn, None, true), (office, None, false)] {
+            let mut gui = gui();
+            apply_outcome(&mut gui, answered(url, token, Some(office)));
+            assert_eq!(gui.note == unkept, says, "{url}, {token:?}: {:?}", gui.note);
+            assert_eq!(draw(&mut gui).join("\n").contains("its sign-in is not saved"), says, "{url}, {token:?}");
+            assert!(gui.config.servers.iter().any(|s| s.url == url));
+        }
+        // Another address, and no password typed.
+        let mut one = gui();
+        open_edit(&mut one, 0);
+        one.servers.form.as_mut().unwrap().server = "http://attic.lan:3000".into();
+        one.app.connected = false;
+        one.app.session = Default::default();
+        submit_form(&mut one);
+        assert_eq!(one.note, unkept);
+        // Added: the server is gone to, and says it once it is up.
+        for (token, says) in [(Some("bt"), true), (None, false)] {
+            let mut gui = gui();
+            apply_outcome(&mut gui, answered(barn, token, None));
+            assert!(gui.servers.switching.as_deref() == Some(barn) && said(&gui).is_some_and(|line| line.starts_with("reaching")), "{:?}", gui.note);
+            assert_eq!(asked_with(&gui), [(barn, token)]);
+            deliver(&mut gui, Event::Connected { server: barn.into(), id: barn.into(), username: None, token: None, ping: Box::default() });
+            assert_eq!(gui.note == unkept, says, "{token:?}: {:?}", gui.note);
+        }
+        assert_eq!(std::fs::read_to_string(config::credentials_path().unwrap()).unwrap(), broken, "the others' are left as they are");
+    }
+
     /// The App's book was read again before the token an edit moves, or gets,
     /// was filed, and with the address unchanged not at all: the queue's rows
     /// from that server were asked for with none, or with the old one, and
@@ -3736,7 +4483,7 @@ mod tests {
         };
         let answers = |gui: &mut Gui| {
             let (server, id) = (BRIDGE.to_string(), paired.clone());
-            deliver(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+            code_hears(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
             let folder = |effect: &Effect| if let Effect::Api(ApiCmd::Browse(path)) = effect { Some(path.clone()) } else { None };
             gui.pending.iter().filter_map(folder).collect::<Vec<_>>()
         };
@@ -3758,9 +4505,17 @@ mod tests {
         let mut gui = on("", "");
         dialled(&mut gui);
         assert_eq!(answers(&mut gui), ["music/Moon"], "its own, which was gone");
-        let mut gui = on(ATTIC, "music/Air");
-        assert_eq!(answers(&mut gui), ["music/Moon"], "left before it answered");
-        assert_eq!((gui.files_view.scroll, gui.albums.wall.page), (0, 0));
+        // Left before it answered, it takes no seat at all: not where the one
+        // picked since is up, nor where that is still asked, nor offline.
+        for (connected, connecting) in [(true, false), (false, true), (false, false)] {
+            let mut gui = on(ATTIC, "music/Air");
+            (gui.app.connected, gui.app.connecting) = (connected, connecting);
+            let (server, id) = (BRIDGE.to_string(), paired.clone());
+            deliver(&mut gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+            assert_eq!((gui.app.connected, gui.app.connecting), (connected, connecting));
+            assert_eq!((gui.app.session.server_id.as_str(), gui.app.path.as_str()), (ATTIC, "music/Air"));
+            assert_eq!((gui.files_view.scroll, gui.albums.wall.page), (40, 3));
+        }
 
         let mut gui = on("", "");
         switch_to(&mut gui, 0);
@@ -3886,8 +4641,9 @@ mod tests {
             let mut gui = Gui::new(config, true, App::new(None, None, None));
             switch_to(&mut gui, usize::from(of_a_peer));
             assert_eq!(connects(&gui), [old], "{what}");
+            let late = if of_a_peer { config::peer_identity(old, 7) } else { old.to_string() };
             if offline {
-                deliver(&mut gui, Event::Error("no answer".into()));
+                deliver(&mut gui, failed(&late, "no answer"));
                 gui.app.path = "music/Air".into();
             }
             gui.pending.clear();
@@ -3919,7 +4675,6 @@ mod tests {
                 let (server, id) = (server.to_string(), id.to_string());
                 Event::Connected { server, id, username: None, token: None, ping: Box::default() }
             };
-            let late = if of_a_peer { config::peer_identity(old, 7) } else { old.to_string() };
             deliver(&mut gui, answered(old, &late));
             assert!(!gui.app.connected, "{what}: the old address is not it");
             deliver(&mut gui, answered(new, &id));
@@ -3992,6 +4747,120 @@ mod tests {
             assert!(gui.app.connected && asked(&mut gui).is_empty(), "{what}");
             assert_eq!(gui.app.session.token.as_deref(), Some("new"), "{what}");
         }
+    }
+
+    /// A sign-in put right in Manage servers while its server was browsed was
+    /// saved, and used from the next connect on: the old token went out with
+    /// every ask until then, and the first that was refused asked for the
+    /// password just typed. The session goes on where it is with the new one,
+    /// a peer's of that server too. As somebody else it is connected anew, in
+    /// the folder it is in; and the name that was typed stays, where the
+    /// session wrote its own back as the server was left.
+    #[test]
+    fn a_session_that_is_up_goes_on_with_the_sign_in_that_an_edit_saved() {
+        let _en = english();
+        let scratch = Scratch::new("gui-edit-connected");
+        let _ = &scratch;
+        let edited = |gui: &mut Gui, url: &str, username: &str, token: &str| {
+            let (url, username, token) = (url.to_string(), Some(username.to_string()), Some(token.to_string()));
+            apply_outcome(gui, Outcome { url, username, token, self_signed: false, switch: false, editing: Some(ATTIC.into()), result: Ok(()) });
+        };
+        let moves = |gui: &mut Gui| -> Vec<(String, String, Option<String>, Option<i64>)> {
+            let of = |effect: Effect| match effect {
+                Effect::Api(ApiCmd::Retarget { identity, server, token, peer, .. }) => Some((identity, server, token, peer)),
+                _ => None,
+            };
+            std::mem::take(&mut gui.pending).into_iter().filter_map(of).collect()
+        };
+        for row in [None, Some(7)] {
+            let id = row.map_or(ATTIC.to_string(), |row| config::peer_identity(ATTIC, row));
+            let up = || {
+                let mut shed = entry(&config::peer_identity(ATTIC, 7), None);
+                shed.peer = Some(config::PeerEntry { parent: ATTIC.into(), id: 7, name: "Shed".into(), missing: false, hidden: false });
+                let config = Config { servers: vec![entry(ATTIC, Some("paul")), shed], ..Default::default() };
+                config::save(&config).unwrap();
+                let mut credentials = config::Credentials::default();
+                config::store_token(&mut credentials, ATTIC, Some("old".into()));
+                config::save_credentials(&credentials).unwrap();
+                let mut gui = Gui::new(config, true, App::new(None, None, None));
+                switch_to(&mut gui, usize::from(row.is_some()));
+                let (server, id) = (ATTIC.to_string(), id.clone());
+                deliver(&mut gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+                gui.app.path = "music/Air".into();
+                gui.pending.clear();
+                gui
+            };
+            let mut gui = up();
+            edited(&mut gui, ATTIC, "paul", "new");
+            assert_eq!(moves(&mut gui), [(id.clone(), ATTIC.to_string(), Some("new".to_string()), row)], "{id}");
+            deliver(&mut gui, Event::Retargeted { identity: id.clone(), server: ATTIC.into(), token: Some("new".into()) });
+            assert!(gui.app.connected && gui.app.session.token.as_deref() == Some("new"), "{id}");
+            assert_eq!(gui.app.path, "music/Air", "{id}");
+
+            let mut gui = up();
+            edited(&mut gui, ATTIC, "ann", "ann's");
+            assert_eq!(asked_with(&gui), [(ATTIC, Some("ann's"))], "{id}, as somebody else");
+            assert_eq!(gui.app.path, "music/Air", "{id}, as somebody else");
+            let saved = config::load().unwrap();
+            let name = saved.servers.iter().find(|s| s.url == ATTIC).and_then(|s| s.username.clone());
+            assert_eq!(name.as_deref(), Some("ann"), "{id}");
+
+            // With its address edited as well, the session is at the old one
+            // still, where another server may answer: that is not told.
+            let mut gui = up();
+            edited(&mut gui, "http://attic.lan:3000", "paul", "new");
+            assert!(moves(&mut gui).is_empty(), "{id}, at another address");
+        }
+        // A peer that is read over its own tunnel is shown its guest's ticket
+        // alone, whoever signs in at the parent now.
+        for username in ["paul", "ann"] {
+            let (mut gui, id) = reaching_a_peer_directly();
+            let token = || Some("guest-T1".to_string());
+            deliver(&mut gui, Event::Connected { server: BRIDGE.into(), id: id.clone(), username: None, token: token(), ping: Box::default() });
+            gui.pending.clear();
+            edited(&mut gui, ATTIC, username, "new");
+            assert!(gui.app.connected && asked_with(&gui).is_empty() && moves(&mut gui).is_empty(), "{username}");
+            assert_eq!((gui.app.session.server.as_str(), gui.app.session.token.clone()), (BRIDGE, token()), "{username}");
+        }
+    }
+
+    /// The server one is on, added again with a new password or as somebody
+    /// else: the form went without a word, and the session went on with the
+    /// sign-in it had. As the server was left, the old name was written back
+    /// beside the other account's token. It goes on as after an edit. From a
+    /// peer of it the Add is a switch, as from any other server.
+    #[test]
+    fn the_server_one_is_on_added_again_goes_on_with_the_sign_in_just_typed() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-added-again");
+        let on_attic = || {
+            let mut gui = two_server_gui();
+            gui.config_ok = true;
+            config::save(&gui.config).unwrap();
+            (gui.app.session.username, gui.app.session.token) = (Some("paul".into()), Some("at".into()));
+            gui
+        };
+        let add = |gui: &mut Gui, username: &str, token: &str| {
+            let (url, username, token) = (ATTIC.to_string(), Some(username.to_string()), Some(token.to_string()));
+            apply_outcome(gui, Outcome { url, username, token, self_signed: false, switch: true, editing: None, result: Ok(()) });
+        };
+        let mut gui = on_attic();
+        add(&mut gui, "paul", "at2");
+        let moves = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Retarget { token, .. }) if token.as_deref() == Some("at2"));
+        assert!(gui.app.connected && gui.pending.iter().any(moves), "{:?}", gui.pending);
+        assert!(said(&gui).is_some_and(|line| line.starts_with("saved")), "{:?}", gui.note);
+
+        let mut gui = on_attic();
+        add(&mut gui, "ann", "ann's");
+        assert_eq!(asked_with(&gui), [(ATTIC, Some("ann's"))]);
+        assert!(said(&gui).is_some_and(|line| line.starts_with("reaching")), "{:?}", gui.note);
+        assert_eq!(gui.config.servers[saved_at(&gui, ATTIC)].username.as_deref(), Some("ann"), "written as the old session ended");
+
+        let (mut gui, nas) = reaching_nas();
+        answers(&mut gui, &nas);
+        add(&mut gui, "paul", "at2");
+        assert_eq!(asked_with(&gui), [(ATTIC, Some("at2"))], "a switch");
+        assert_eq!(gui.app.session.server_id, ATTIC);
     }
 
     #[test]
@@ -4070,13 +4939,13 @@ mod tests {
         assert!(all.contains("paul"), "who signs in is a column");
 
         // Remove the tunnel: confirm, and the pairing code goes with it.
-        gui.servers.cursor = 1;
-        gui.act(Act::SrvRemove(1));
+        gui.act(Act::SrvRow(1));
+        gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         assert_eq!(gui.servers.confirm.as_deref(), Some("mstream+iroh://endpointabcdef123456"));
         let all = draw(&mut gui).join("\n");
         // Wrapped across the modal's width, so ask for a stable fragment.
         assert!(all.contains("pairing code"), "removal says what a tunnel loses");
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         assert_eq!(gui.config.servers.len(), 1);
         let credentials = config::load_credentials().unwrap();
         assert_eq!(
@@ -4099,19 +4968,332 @@ mod tests {
         config::save(&config).unwrap();
         let mut gui = Gui::new(config, true, App::new(None, None, None));
         let asks = |gui: &mut Gui, name: &str| draw(gui).join("\n").contains(&*t!("gui.srv.remove_body", server = name));
-        gui.act(Act::SrvRemove(1));
+        gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         assert!(asks(&mut gui, barn));
         config::touch_server(&mut gui.config, office, None);
         config::save(&gui.config).unwrap();
         assert!(asks(&mut gui, barn));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         let left: Vec<&str> = gui.config.servers.iter().map(|s| s.url.as_str()).collect();
         assert_eq!(left, [office, attic]);
         // Gone by itself, it is asked about no longer.
-        gui.act(Act::SrvRemove(1));
+        gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         gui.config.servers.pop();
         draw(&mut gui);
         assert!(gui.servers.confirm.is_none());
+    }
+
+    /// The verbs of Manage servers and the menu's rows kept the number of a
+    /// row as well. A session saved between the draw and the press puts its
+    /// server first: "edit" and "remove" were another server's then, and Make
+    /// default, which reads the settings again, switched to another than the
+    /// one it had just starred, where another player had changed their order.
+    #[test]
+    fn a_verb_pressed_as_the_list_is_reordered_is_its_own_servers() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-verbs-order");
+        let [attic, barn, office] = ["http://attic.local:3000", "http://barn.local:3000", "http://office.local:3000"];
+        type Is = fn(&Gui) -> Option<&str>;
+        let session: Is = |gui| Some(gui.app.session.server_id.as_str());
+        let editing: Is = |gui| gui.servers.form.as_ref().and_then(|form| form.editing.as_deref());
+        let asked: Is = |gui| gui.servers.confirm.as_deref();
+        let default: Is = |gui| gui.config.default_server.as_deref();
+        let verbs = [
+            ("gui.srv.act_switch", vec![session]),
+            ("gui.srv.act_edit", vec![editing]),
+            ("gui.srv.act_remove", vec![asked]),
+            ("gui.srv.act_default", vec![default, session]),
+        ];
+        for menu in [false, true] {
+            // A row of the menu switches.
+            for (verb, answers) in verbs.iter().take(if menu { 1 } else { verbs.len() }) {
+                for known in [true, false] {
+                    let what = format!("{verb}, in the menu: {menu}, the new order is known: {known}");
+                    let config = Config { servers: [attic, barn, office].map(|url| entry(url, None)).to_vec(), ..Default::default() };
+                    config::save(&config).unwrap();
+                    let mut gui = Gui::new(config, true, App::new(None, None, None));
+                    gui.queue_open = false;
+                    if menu {
+                        gui.act(Act::SrvMenu);
+                    } else {
+                        gui.active = super::super::SETTINGS_NAV;
+                        gui.settings_room = Some(SettingsRoom::Servers);
+                        gui.servers.cursor = 1;
+                    }
+                    let word = if menu { barn.to_string() } else { t!(*verb).to_string() };
+                    let rows = draw(&mut gui);
+                    let (y, row) = rows.iter().enumerate().rfind(|(_, row)| row.contains(&word)).expect("it is drawn");
+                    let x = row[..row.find(&word).unwrap()].chars().count();
+                    let pressed = gui.ui.hit(ratatui::layout::Position { x: x as u16, y: y as u16 }).expect("it is pressed");
+                    let mut now = gui.config.clone();
+                    config::touch_server(&mut now, office, None);
+                    config::save(&now).unwrap();
+                    if known {
+                        gui.config = now;
+                    }
+                    gui.act(pressed);
+                    for is in answers {
+                        assert_eq!(is(&gui), Some(barn), "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The light of Manage servers kept the number of its row, and the keys
+    /// went by that. A server that is switched to goes to the front of the list
+    /// as it opens, and the light was then on the one that had come down into
+    /// its place: "d" made that one the default, and switched to it. The light
+    /// goes with its server, and with its new address too; where the server is
+    /// taken off the list, what stands in its place then has it.
+    #[test]
+    fn the_light_goes_with_its_server_as_the_list_is_reordered() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let _scratch = Scratch::new("gui-light-order");
+        let [barn, moved, office] = ["http://barn.local:3000", "http://barn.lan:3000", "http://office.local:3000"];
+        let key = |gui: &mut Gui, code: char| handle_key(gui, KeyEvent::from(KeyCode::Char(code)));
+        let lit = |gui: &Gui| cursor_entry(gui).map(|entry| entry.url.clone());
+        let switched_to_barn = || {
+            let config = Config { servers: [ATTIC, barn, office].map(|url| entry(url, Some("paul"))).to_vec(), ..Default::default() };
+            config::save(&config).unwrap();
+            // Signed in there: such a session is saved as it opens.
+            let mut credentials = config::load_credentials().unwrap();
+            config::store_token(&mut credentials, barn, Some("jwt".into()));
+            config::save_credentials(&credentials).unwrap();
+            let mut gui = Gui::new(config, true, App::new(Some(ATTIC.into()), None, None));
+            (gui.app.connected, gui.queue_open) = (true, false);
+            (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+            draw(&mut gui);
+            for code in [KeyCode::Down, KeyCode::Enter] {
+                handle_key(&mut gui, KeyEvent::from(code));
+            }
+            deliver(&mut gui, Event::Connected { server: barn.into(), id: barn.into(), username: None, token: None, ping: Box::default() });
+            next_frame(&mut gui);
+            assert_eq!(gui.config.servers[0].url, barn, "it went to the front");
+            assert_eq!(lit(&gui).as_deref(), Some(barn));
+            gui
+        };
+        let mut gui = switched_to_barn();
+        key(&mut gui, 'd');
+        assert_eq!((gui.config.default_server.as_deref(), gui.app.session.server_id.as_str()), (Some(barn), barn));
+
+        // Its address is edited where another player has written the list in
+        // an order of its own.
+        let mut now = gui.config.clone();
+        config::touch_server(&mut now, office, None);
+        config::save(&now).unwrap();
+        // Known already, so that nobody goes to ask it.
+        gui.servers.versions.insert(moved.into(), Probe::Version("5.13.2".into()));
+        key(&mut gui, 'e');
+        gui.servers.form.as_mut().expect("its edit").server = moved.into();
+        submit_form(&mut gui);
+        assert_eq!(gui.config.servers[1].url, moved);
+        assert_eq!(lit(&gui).as_deref(), Some(moved));
+
+        let mut gui = switched_to_barn();
+        key(&mut gui, 'x');
+        key(&mut gui, 'y');
+        assert_eq!(gui.config.servers.len(), 2);
+        assert_eq!(lit(&gui).as_deref(), Some(ATTIC), "the next in the list");
+    }
+
+    /// With more servers than the room has rows for, the one switched to went
+    /// out of view as it went to the front, and the light with it. The rows
+    /// shown follow it there, but not where the wheel had left the light
+    /// behind.
+    #[test]
+    fn the_rows_follow_the_light_as_its_server_goes_to_the_front() {
+        let _en = english();
+        let url = |i: usize| format!("http://srv{i:02}.local:3000");
+        let config = Config { servers: (0..30).map(|i| entry(&url(i), None)).collect(), ..Default::default() };
+        let mut gui = Gui::new(config, false, App::new(None, None, None));
+        gui.queue_open = false;
+        (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+        gui.act(Act::SrvRow(25));
+        gui.servers.reveal = true;
+        draw(&mut gui);
+        assert!(gui.servers.scroll > 0);
+        config::touch_server(&mut gui.config, &url(25), None);
+        draw(&mut gui);
+        assert_eq!((gui.servers.cursor, gui.servers.scroll), (0, 0));
+
+        gui.act(Act::SrvRow(25));
+        draw(&mut gui);
+        config::touch_server(&mut gui.config, &url(28), None);
+        draw(&mut gui);
+        assert_eq!((gui.servers.cursor, gui.servers.scroll), (26, 0), "the light was out of view");
+    }
+
+    /// With a server added from the row at its end the list was a row longer,
+    /// and the light was on the server that had come to stand there.
+    #[test]
+    fn a_server_that_was_added_has_the_light() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-light-added");
+        let barn = "http://barn.local:3000";
+        let (code, shed) = crate::quickconnect::testing::code_for(1);
+        let on_the_add_row = || {
+            let mut gui = two_server_gui();
+            (gui.config_ok, gui.queue_open) = (true, false);
+            config::save(&gui.config).unwrap();
+            (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+            gui.act(Act::SrvRow(2));
+            draw(&mut gui);
+            assert!(cursor_entry(&gui).is_none());
+            gui
+        };
+        let mut gui = on_the_add_row();
+        // Known already, so that nobody goes to ask it.
+        gui.servers.versions.insert(barn.into(), Probe::Version("5.13.2".into()));
+        let (username, token) = (Some("paul".to_string()), Some("bt".to_string()));
+        apply_outcome(&mut gui, Outcome { url: barn.into(), username, token, self_signed: false, switch: true, editing: None, result: Ok(()) });
+        assert_eq!(gui.config.servers.len(), 3);
+        assert_eq!(cursor_entry(&gui).map(|entry| entry.url.as_str()), Some(barn));
+
+        // By a pasted code it is in the list once its session is saved.
+        let mut gui = on_the_add_row();
+        (gui.servers.pending_code, gui.servers.pending_dial) = (Some(code), Some(shed.clone()));
+        code_hears(&mut gui, Event::Connected { server: BRIDGE.into(), id: shed.clone(), username: None, token: None, ping: Box::default() });
+        next_frame(&mut gui);
+        assert_eq!(gui.config.servers.len(), 3);
+        assert_eq!(cursor_entry(&gui).map(|entry| entry.url.as_str()), Some(shed.as_str()));
+    }
+
+    /// The window's script prints the acts it finds under the pointer. They
+    /// name a server that is reached by a pairing code by its public key, and
+    /// have nothing of the code, which lets anybody in who has it.
+    #[test]
+    fn no_act_of_a_paired_server_shows_its_code() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-acts-code");
+        let (code, barn) = crate::quickconnect::testing::code_for(1);
+        let config = Config { servers: vec![entry(ATTIC, None), entry(&barn, None)], ..Default::default() };
+        let mut credentials = config::Credentials::default();
+        config::store_pairing(&mut credentials, &barn, Some(code.clone()));
+        config::save_credentials(&credentials).unwrap();
+        let mut gui = Gui::new(config, true, App::new(None, None, None));
+        gui.active = super::super::SETTINGS_NAV;
+        gui.settings_room = Some(SettingsRoom::Servers);
+        (gui.queue_open, gui.servers.cursor) = (false, 1);
+        let dumped = |gui: &mut Gui| {
+            draw(gui);
+            let screen = Rect { x: 0, y: 0, width: 100, height: 30 };
+            screen.positions().filter_map(|at| gui.ui.hit(at)).map(|act| format!("{act:?}")).collect::<Vec<_>>().join("\n")
+        };
+        for shown in ["the room", "its code", "the menu"] {
+            if shown == "its code" {
+                gui.act(Act::SrvQr(barn.clone()));
+                assert!(gui.servers.qr.as_ref().is_some_and(|qr| qr.code == code));
+            } else if shown == "the menu" {
+                gui.act(Act::QrClose);
+                gui.act(Act::SrvMenu);
+            }
+            let dumped = dumped(&mut gui);
+            assert!(!dumped.contains(&code), "{shown}");
+            assert!(shown == "its code" || dumped.contains(&barn), "{shown} names it");
+        }
+    }
+
+    /// Remove was lit and stood first, in a red frame with a cross, as if it
+    /// were the answer to give, and Enter gave none. A peer that is shared no
+    /// longer was asked about as a server of the reader's own.
+    #[test]
+    fn the_remove_question_lights_the_safe_answer_and_forget_has_its_own_words() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let mut gui = two_server_gui();
+        gui.queue_open = false;
+        gui.config.servers.push(ServerEntry {
+            peer: Some(config::PeerEntry {
+                parent: "http://attic.local:3000".into(),
+                id: 3,
+                name: "Barn".into(),
+                missing: true,
+                hidden: false,
+            }),
+            ..entry(&config::peer_identity("http://attic.local:3000", 3), None)
+        });
+        // The answers' frames, and the colour that each is drawn in.
+        let buttons = |gui: &mut Gui| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| super::super::render(frame, gui)).unwrap();
+            [false, true].map(|yes| {
+                let answers: Vec<Rect> = gui.ui.clicks.iter().filter(|(_, act)| *act == Act::SrvConfirm(yes)).map(|(rect, _)| *rect).collect();
+                assert_eq!(answers.len(), 1, "no cross says it too: {answers:?}");
+                (answers[0], terminal.backend().buffer()[(answers[0].x, answers[0].y)].fg)
+            })
+        };
+        for (index, title, verb) in [(1, "REMOVE SERVER", "Remove"), (2, "FORGET SERVER", "Forget")] {
+            gui.act(Act::SrvRemove(gui.config.servers[index].url.clone()));
+            gui.ui.pointer = None;
+            let [(keep, lit), (go, rest)] = buttons(&mut gui);
+            assert!(keep.right() < go.x, "{title}: the safe answer is first");
+            assert_eq!((lit, rest), (th().accent, th().dim), "{title}");
+            gui.ui.pointer = Some(Position { x: go.x + 1, y: go.y + 1 });
+            assert_eq!(buttons(&mut gui)[1].1, th().danger, "{title}: red under the pointer");
+            let rows = draw(&mut gui);
+            assert!(rows.iter().any(|row| row.contains(title)), "{title}: {rows:#?}");
+            let said = &rows[go.y as usize + 1];
+            assert!(said.contains("Keep") && said.contains(verb), "{title}: {said}");
+            handle_key(&mut gui, KeyEvent::from(KeyCode::Enter));
+            assert!(gui.servers.confirm.is_none(), "{title}: Enter keeps it");
+            assert_eq!(gui.config.servers.len(), 3);
+        }
+    }
+
+    /// At the size the window opens in, with some ten servers in the list, the
+    /// question's Remove comes up under the pointer that asked. The second half
+    /// of a double click took the server off the list, its sign-in and its
+    /// pairing code with it, before the question was read.
+    #[test]
+    fn a_double_click_on_a_servers_remove_asks_and_removes_nothing() {
+        use ratatui::crossterm::event::{Event as TermEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        let _en = english();
+        let scratch = Scratch::new("gui-remove-twice");
+        let _ = &scratch;
+        let url = |n: usize| if n == 0 { ATTIC.to_string() } else { format!("http://office{n}.local:3000") };
+        let mut config = Config { servers: (0..10).map(|n| entry(&url(n), None)).collect(), ..Default::default() };
+        config::set_default_server(&mut config, Some(ATTIC));
+        config::save(&config).unwrap();
+        let mut gui = Gui::new(config, true, App::new(Some(ATTIC.into()), None, None));
+        (gui.app.connected, gui.queue_open) = (true, false);
+        (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+
+        // The cell that is both: on the question's Remove, and on the word of
+        // the row that is under it.
+        gui.act(Act::SrvRemove(ATTIC.into()));
+        draw(&mut gui);
+        let screen = Rect { x: 0, y: 0, width: 100, height: 30 };
+        let yes: Vec<Position> = screen.positions().filter(|at| gui.ui.hit(*at) == Some(Act::SrvConfirm(true))).collect();
+        gui.act(Act::SrvConfirm(false));
+        draw(&mut gui);
+        let both = yes.into_iter().find(|at| gui.ui.hit(*at) == Some(Act::SrvRemove(ATTIC.into())));
+        let at = both.expect("the two lie in one place at this size");
+        let press = |gui: &mut Gui| {
+            let mut ctx = super::super::tests::quiet_ctx(gui);
+            for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+                let event = MouseEvent { kind, column: at.x, row: at.y, modifiers: KeyModifiers::NONE };
+                super::super::input(gui, &mut ctx, TermEvent::Mouse(event));
+            }
+        };
+
+        press(&mut gui);
+        assert_eq!(gui.servers.confirm.as_deref(), Some(ATTIC), "the first press asks");
+        draw(&mut gui);
+        // The second is as soon after it, however long the draw took here.
+        gui.servers.asked = gui.servers.asked.map(|_| Instant::now());
+        press(&mut gui);
+        assert_eq!(gui.servers.confirm.as_deref(), Some(ATTIC), "it asks still");
+        assert_eq!(gui.config.servers.len(), 10);
+        // A press that comes later is meant for the question.
+        gui.servers.asked = Some(Instant::now() - DOUBLE_CLICK);
+        press(&mut gui);
+        assert!(gui.servers.confirm.is_none() && place_of(&gui, ATTIC).is_none());
+        // The key is nobody's second click, however soon.
+        gui.act(Act::SrvRemove(url(1)));
+        answer_yes(&mut gui);
+        assert_eq!(gui.config.servers.len(), 8);
     }
 
     /// Removed while it was browsed, a server was in the list again with the
@@ -4131,9 +5313,10 @@ mod tests {
         };
         switch_to(&mut gui, 0);
         answered(&mut gui, attic);
-        gui.act(Act::SrvRemove(0));
-        gui.act(Act::SrvConfirm(true));
+        gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
+        answer_yes(&mut gui);
         assert!(gui.app.connected && gui.app.session.server_id == attic, "it plays on");
+        switch_to(&mut gui, 0);
         answered(&mut gui, office);
         assert_eq!(gui.app.session.server_id, office);
         let listed: Vec<String> = config::load().unwrap().servers.into_iter().map(|s| s.url).collect();
@@ -4156,7 +5339,8 @@ mod tests {
         let mut gui = Gui::new(config, true, App::new(None, None, None));
         let answered = |gui: &mut Gui| {
             let (server, id) = (BRIDGE.to_string(), barn.clone());
-            deliver(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+            let answer = Event::Connected { server, id, username: None, token: None, ping: Box::default() };
+            if gui.servers.pending_dial.is_some() { code_hears(gui, answer) } else { deliver(gui, answer) }
             for effect in std::mem::take(&mut gui.pending) {
                 if effect == Effect::SaveSession {
                     crate::tui::save_login(&gui.app).unwrap();
@@ -4167,8 +5351,8 @@ mod tests {
         };
         // Removed while it is being reached, it opens, and that is all.
         switch_to(&mut gui, 0);
-        gui.act(Act::SrvRemove(0));
-        gui.act(Act::SrvConfirm(true));
+        gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
+        answer_yes(&mut gui);
         assert_eq!(answered(&mut gui), (0, None));
         assert!(gui.app.connected);
         gui.servers.pending_dial = Some(barn.clone());
@@ -4190,7 +5374,6 @@ mod tests {
         // The footer is a setting on this surface, off by default.
         gui.config.gui.key_hints = true;
         open_room(&mut gui);
-        gui.servers.cursor = 0;
         let text = draw(&mut gui).join("\n");
         assert!(text.contains(&t!("gui.srv.bundled").to_string()), "the mark: {text}");
         assert!(!text.contains(&t!("gui.srv.act_remove").to_string()), "no remove verb: {text}");
@@ -4201,7 +5384,7 @@ mod tests {
         assert_eq!(gui.note.as_ref().map(|n| n.0.as_str()), Some(t!("gui.srv.bundled_note").as_ref()));
 
         // The other server is as removable as ever.
-        gui.servers.cursor = 1;
+        gui.act(Act::SrvRow(1));
         let text = draw(&mut gui).join("\n");
         assert!(text.contains(&t!("gui.srv.act_remove").to_string()), "{text}");
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
@@ -4209,7 +5392,7 @@ mod tests {
         gui.act(Act::SrvConfirm(false));
 
         // Editing the bundled entry: the URL field is locked and skipped.
-        gui.servers.cursor = 0;
+        gui.act(Act::SrvRow(0));
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('e')));
         let form = gui.servers.form.as_ref().expect("the edit form opened");
         assert!(form.locked_url);
@@ -4258,7 +5441,7 @@ mod tests {
             .expect("the parent row");
         assert!(rows[attic + 1].contains("Paul's NAS"), "the peer sits under its parent: {rows:?}");
         assert!(rows[attic + 1].contains("via http://attic.local"), "{}", rows[attic + 1]);
-        gui.servers.cursor = 1; // display position: the peer
+        gui.act(Act::SrvRow(1)); // display position: the peer
         let text = draw(&mut gui).join("\n");
         assert!(text.contains(&t!("gui.srv.act_hide").to_string()), "a listed peer can be parked: {text}");
         assert!(!text.contains(&t!("gui.srv.act_edit").to_string()), "and has nothing to edit");
@@ -4292,7 +5475,7 @@ mod tests {
         let peer_url = config::peer_identity("http://attic.local:3000", 3);
         let peer_at = |gui: &Gui| gui.config.servers.iter().position(|e| e.url == peer_url).expect("the peer");
         let at = peer_at(&gui);
-        gui.act(Act::SrvHide(at));
+        gui.act(Act::SrvHide(gui.config.servers[at].url.clone()));
         // The session save reorders the list by recency; find it again.
         let at = peer_at(&gui);
         assert!(gui.config.servers[at].peer.as_ref().unwrap().hidden);
@@ -4306,7 +5489,8 @@ mod tests {
         // x on a listed peer asks nothing; once missing, x means Forget.
         let at = peer_at(&gui);
         gui.config.servers[at].peer.as_mut().unwrap().hidden = false;
-        gui.servers.cursor = config::grouped_order(&gui.config.servers).iter().position(|&i| i == at).unwrap();
+        let row = order(&gui).iter().position(|&i| i == at).unwrap();
+        gui.act(Act::SrvRow(row));
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
         assert!(gui.servers.confirm.is_none());
         gui.config.servers[at].peer.as_mut().unwrap().missing = true;
@@ -4314,7 +5498,7 @@ mod tests {
         assert!(text.contains("no longer shared by"), "{text}");
         handle_key(&mut gui, KeyEvent::from(KeyCode::Char('x')));
         assert_eq!(gui.servers.confirm.as_ref(), Some(&gui.config.servers[at].url));
-        gui.act(Act::SrvConfirm(true));
+        answer_yes(&mut gui);
         assert_eq!(gui.config.servers.len(), 2, "forgotten");
     }
 
@@ -4377,31 +5561,31 @@ mod tests {
         };
         let held = |gui: &Gui| (gui.servers.pending_code.clone(), gui.servers.pending_dial.clone(), gui.app.tunnel_hold.clone());
         let kept = (Some(code.clone()), Some(id.clone()), Some(id.clone()));
-        let fails = |gui: &mut Gui, why: &str| deliver(gui, Event::Error(why.into()));
-        let answers = |gui: &mut Gui, server: &str, id: &str| {
+        let fails = |gui: &mut Gui, why: &str| code_hears(gui, failed(&id, why));
+        let answer = |server: &str, id: &str| {
             let (server, id, token) = (server.to_string(), id.to_string(), Some("jwt".to_string()));
-            deliver(gui, Event::Connected { server, id, username: Some("paul".into()), token, ping: Box::default() });
+            Event::Connected { server, id, username: Some("paul".into()), token, ping: Box::default() }
         };
 
-        // attic's folder, as the code is dialled: the form can be sent again.
+        // Its server does not answer: the form can be sent again.
         let mut gui = pasted();
-        fails(&mut gui, "no such folder");
+        fails(&mut gui, "no answer");
         let form = gui.servers.form.as_ref().unwrap();
-        assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no such folder")));
+        assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no answer")));
         assert_eq!(held(&gui), kept);
         // Its server asks for a sign-in.
         deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
-        deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+        code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
         for password in ["wrong", "right"] {
-            fails(&mut gui, "no such folder");
-            answers(&mut gui, ATTIC, ATTIC);
+            deliver(&mut gui, Event::Error("no such folder".into()));
+            deliver(&mut gui, answer(ATTIC, ATTIC));
             let form = gui.servers.form.as_mut().expect("neither was for this form");
-            assert!(form.session_login && !form.submitting);
+            assert!(form.signs_in() && !form.submitting);
             (form.username, form.password) = ("paul".into(), password.into());
             gui.pending.clear();
             submit_form(&mut gui);
-            let at_its_tunnel = |e: &Effect| matches!(e, Effect::Api(ApiCmd::Login { identity, local_token: Some(_), .. }) if *identity == id);
-            assert!(gui.pending.iter().any(at_its_tunnel), "{password}: {:?}", gui.pending);
+            let at_its_tunnel = |ask: &ApiCmd| matches!(ask, ApiCmd::Login { identity, local_token: Some(_), .. } if *identity == id);
+            assert!(code_asks(&gui).iter().any(at_its_tunnel), "{password}: {:?}", gui.pending);
             assert!(gui.app.session.self_signed, "attic's trust is attic's");
             if password == "wrong" {
                 fails(&mut gui, "login failed");
@@ -4409,22 +5593,299 @@ mod tests {
                 assert_eq!(held(&gui), kept);
             }
         }
-        answers(&mut gui, BRIDGE, &id);
+        code_hears(&mut gui, answer(BRIDGE, &id));
         assert_eq!(gui.app.session.tunnel_code.as_ref(), Some(&code));
         assert_eq!(held(&gui), (None, None, None));
         assert!(gui.servers.form.is_none() && gui.note.is_none(), "{:?}", gui.note);
 
-        // Back lets go of it, as Cancel does, and the form is live again. So
-        // does a server found on the network that is picked instead.
+        // Set free by its server's failure, Back lets go of it as Cancel
+        // does. So does a server found on the network that is picked instead.
         let found = || crate::discovery::DiscoveredServer { name: "Loft".into(), base_url: "http://loft.local".into(), version: None, quick_connect: false };
         for (leaves, stage) in [(Act::FormBack, FormStage::Choosing), (Act::FormPick(0), FormStage::Direct)] {
             let mut gui = pasted();
             gui.servers.form.as_mut().unwrap().found = vec![found()];
+            fails(&mut gui, "no answer");
+            assert_eq!(held(&gui), kept, "{stage:?}");
             gui.act(leaves);
             assert_eq!(held(&gui), (None, None, None), "{stage:?}");
             let form = gui.servers.form.as_ref().unwrap();
             assert!(form.stage == stage && !form.submitting, "{stage:?}");
         }
+    }
+
+    /// A pasted code that is being dialled, and its server's identity.
+    fn dialling() -> (Gui, String) {
+        let id = crate::quickconnect::testing::sample_id();
+        let mut gui = two_server_gui();
+        paste_and_dial(&mut gui);
+        assert!(gui.servers.sending() && gui.app.tunnel_targets().contains(&id));
+        (gui, id)
+    }
+
+    fn paste_and_dial(gui: &mut Gui) {
+        open_add(gui);
+        gui.act(Act::FormMethod(1));
+        gui.servers.form.as_mut().unwrap().code = crate::quickconnect::testing::sample_code();
+        gui.act(Act::FormSubmit);
+    }
+
+    /// Nothing of a dial is left: not the code, nor the hold on its tunnel.
+    fn let_go(gui: &Gui, id: &str) -> bool {
+        gui.servers.pending_code.is_none() && gui.servers.pending_dial.is_none() && !gui.app.tunnel_targets().contains(id)
+    }
+
+    /// A code called off once its tunnel was up opened its server all the
+    /// same, over the one that was browsed; called off with the password on
+    /// its way it did that too, and was saved with its token and without its
+    /// code. Its answer is nobody's now, whatever it says and however late, and
+    /// also where a code was pasted since, that same one again or not: this
+    /// waits for its own.
+    #[test]
+    fn a_code_called_off_opens_nothing_whatever_its_server_answers() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-dial-called-off");
+        let up = |id: &str| Event::TunnelUp { id: id.into(), local_url: BRIDGE.into(), local_token: "lt".into() };
+        let answers: [fn(&str) -> Event; 3] = [
+            |id| {
+                let (username, token) = (Some("ann".to_string()), Some("ann's".to_string()));
+                Event::Connected { server: BRIDGE.into(), id: id.into(), username, token, ping: Box::default() }
+            },
+            |id| failed(id, "no answer"),
+            |id| Event::NeedsLogin { server: BRIDGE.into(), id: id.into(), token: None },
+        ];
+        for (signing_in, again) in [(false, false), (false, true), (true, false), (true, true)] {
+            for answer in answers {
+                let (mut gui, id) = dialling();
+                config::save(&gui.config).unwrap();
+                deliver(&mut gui, up(&id));
+                if signing_in {
+                    code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+                    let form = gui.servers.form.as_mut().unwrap();
+                    (form.username, form.password) = ("ann".into(), "pw".into());
+                    gui.act(Act::FormSubmit);
+                }
+                assert!(gui.servers.sending());
+                let dial = gui.servers.dials;
+                gui.act(Act::FormCancel);
+                assert!(let_go(&gui, &id));
+                if again {
+                    paste_and_dial(&mut gui);
+                    deliver(&mut gui, up(&id));
+                }
+                gui.pending.clear();
+                let what = format!("signing in: {signing_in}, pasted again: {again}, {:?}", answer(&id));
+                let before = (gui.app.session.server_id.clone(), gui.app.session.server.clone());
+                for _ in 0..2 {
+                    assert!(!observe(&mut gui, &Event::Dialled { dial, answer: Box::new(answer(&id)) }), "{what}");
+                }
+                assert_eq!((gui.app.session.server_id.clone(), gui.app.session.server.clone()), before, "{what}");
+                assert!(gui.app.connected && gui.app.session.tunnel_code.is_none() && gui.pending.is_empty(), "{what}");
+                assert_eq!((gui.servers.sending(), gui.servers.pending_dial.is_some()), (again, again), "{what}");
+                assert!(gui.servers.form.as_ref().is_none_or(|form| form.error.is_none() && !form.signs_in()), "{what}");
+            }
+        }
+        // The session is on its way there itself, and gets there: the one is
+        // told nothing of what the other is.
+        let (mut gui, id) = dialling();
+        config::save(&gui.config).unwrap();
+        deliver(&mut gui, up(&id));
+        gui.app.session.server_id = id.clone();
+        (gui.app.connected, gui.app.connecting) = (false, true);
+        gui.act(Act::FormCancel);
+        for answer in answers {
+            code_hears(&mut gui, answer(&id));
+            assert!(gui.app.connecting && gui.app.message.is_none() && gui.servers.form.is_none(), "{:?}", answer(&id));
+        }
+        let its_own = Event::Connected { server: BRIDGE.into(), id: id.clone(), username: None, token: Some("jwt".into()), ping: Box::default() };
+        deliver(&mut gui, its_own);
+        assert!(gui.app.connected && gui.app.session.server_id == id);
+    }
+
+    /// A code pasted while a connected server of its own is browsed: the
+    /// sign-in is made for that one, and its answer names it. The code is
+    /// saved under the server it leads to, with that server's token. Where
+    /// that asked for no account the code was not saved at all; and the token
+    /// in hand is then a guest's of the connected server, which is nobody's to
+    /// save.
+    #[test]
+    fn a_code_that_comes_back_as_a_connected_server_is_saved_under_its_own() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-dial-as-a-peer");
+        let (code, barn) = crate::quickconnect::testing::code_for(1);
+        let shed = config::peer_identity(&barn, 7);
+        for public in [false, true] {
+            let mut config = Config { servers: vec![entry(&barn, Some("paul")), entry(&shed, None)], ..Default::default() };
+            config.servers[1].peer = Some(config::PeerEntry { parent: barn.clone(), id: 7, name: "Shed".into(), missing: false, hidden: false });
+            config::save(&config).unwrap();
+            let mut credentials = config::Credentials::default();
+            config::store_pairing(&mut credentials, &barn, Some("mstr1:old".into()));
+            config::store_token(&mut credentials, &barn, Some("old".into()));
+            config::save_credentials(&credentials).unwrap();
+            let mut gui = Gui::new(config, true, App::new(None, None, None));
+            super::super::refresh_book(&mut gui);
+            gui.app.connected = true;
+            let session = &mut gui.app.session;
+            (session.server, session.server_id, session.peer) = ("http://127.0.0.1:7000".into(), shed.clone(), Some((barn.clone(), 7)));
+            (session.token, session.tunnel_code) = (Some("guest-T1".into()), Some("mstr1:old".into()));
+
+            open_add(&mut gui);
+            gui.act(Act::FormMethod(1));
+            gui.servers.form.as_mut().unwrap().code = code.clone();
+            gui.act(Act::FormSubmit);
+            deliver(&mut gui, Event::TunnelUp { id: barn.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: barn.clone(), token: None });
+            let form = gui.servers.form.as_mut().expect("its sign-in");
+            (form.password, form.public) = ("pw".into(), public);
+            gui.act(Act::FormSubmit);
+            gui.pending.clear();
+            let given = |what: &str| (!public).then(|| what.to_string());
+            let (server, id, username, token) = (BRIDGE.to_string(), shed.clone(), given("paul"), given("new"));
+            code_hears(&mut gui, Event::Connected { server, id, username, token, ping: Box::default() });
+            assert_eq!(gui.app.session.server_id, shed, "public: {public}");
+
+            assert!(gui.pending.contains(&Effect::SaveSession), "public: {public}");
+            crate::tui::save_login(&gui.app).unwrap();
+            let credentials = config::load_credentials().unwrap();
+            assert_eq!(config::pairing_for(&credentials, &barn), Some(code.clone()), "public: {public}");
+            let own = if public { "old" } else { "new" };
+            assert_eq!(config::token_for(&credentials, &barn).as_deref(), Some(own), "public: {public}");
+            assert!(config::pairing_for(&credentials, &shed).is_none() && config::token_for(&credentials, &shed).is_none());
+        }
+    }
+
+    /// The servers' dialogs stood over one another, and the one that had the
+    /// keys was not the one that was drawn: with the question before a
+    /// removal under a form, a "y" typed in the address was its Yes.
+    #[test]
+    fn one_of_the_servers_dialogs_is_up_at_a_time() {
+        let _en = english();
+        type Opens = fn(&mut Gui);
+        let openers: [(&str, Opens); 4] = [
+            ("add", open_add),
+            ("edit", |gui| open_edit(gui, 1)),
+            ("remove", |gui| ask_to_remove(gui, 1)),
+            ("code", |gui| {
+                let qr = Qr { code: "mstr1:c".into(), lines: Vec::new(), art: None, label: "barn".into() };
+                show(gui, Dialog::Qr(qr));
+            }),
+        ];
+        for (next, opens_next) in openers {
+            let alone = (matches!(next, "add" | "edit"), next == "remove", next == "code");
+            let up = |gui: &Gui| (gui.servers.form.is_some(), gui.servers.confirm.is_some(), gui.servers.qr.is_some());
+            for (first, opens) in openers {
+                let mut gui = two_server_gui();
+                gui.servers.drop_open = true;
+                opens(&mut gui);
+                assert!(!gui.servers.drop_open, "{first}: the menu under it");
+                opens_next(&mut gui);
+                assert_eq!(up(&gui), alone, "{first}, then {next}");
+            }
+            // A code being dialled is let go of, as by Cancel.
+            let (mut gui, id) = dialling();
+            opens_next(&mut gui);
+            assert!(up(&gui) == alone && let_go(&gui, &id), "a dial, then {next}");
+        }
+        let mut gui = two_server_gui();
+        ask_to_remove(&mut gui, 1);
+        open_add(&mut gui);
+        gui.act(Act::FormMethod(0));
+        handle_key(&mut gui, ratatui::crossterm::event::KeyEvent::from(ratatui::crossterm::event::KeyCode::Char('y')));
+        assert_eq!(gui.servers.form.as_ref().map(|f| f.server.as_str()), Some("y"));
+    }
+
+    /// Back was live while an answer was waited for, and so were the boxes,
+    /// the fields and the found servers, under the pointer: a press changed
+    /// what the form said it had sent, or let go of a dial in passing. And
+    /// Esc did nothing at a sign-in whose server never answered. Of what works
+    /// no longer all lit up still, and the field that had the cursor kept its
+    /// look and its caret, by which an input method stayed on.
+    #[test]
+    fn while_a_form_is_sent_only_cancel_works() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        use ratatui::layout::Position;
+        let _en = english();
+        type Raised = fn() -> Gui;
+        let forms: [(&str, Raised); 3] = [
+            ("an Add", || {
+                let mut gui = two_server_gui();
+                open_add(&mut gui);
+                let form = gui.servers.form.as_mut().unwrap();
+                (form.stage, form.server, form.submitting) = (FormStage::Direct, "http://barn.local:3000".into(), true);
+                gui
+            }),
+            ("a dial", || dialling().0),
+            ("a sign-in", || {
+                let mut gui = two_server_gui();
+                gui.app.connected = false;
+                deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+                gui.servers.form.as_mut().unwrap().password = "pw".into();
+                gui.act(Act::FormSubmit);
+                gui
+            }),
+        ];
+        // What a press on the words `of` a button does.
+        let on = |gui: &mut Gui, of: &str| {
+            let rows = draw(gui);
+            let at = rows.iter().zip(0..).find_map(|(row, y)| {
+                let before = row.find(&format!("  {of}  "))?;
+                Some(Position { x: row[..before].chars().count() as u16 + 2, y })
+            });
+            at.and_then(|at| gui.ui.hit(at))
+        };
+        let drawn = |gui: &mut Gui| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal.draw(|frame| super::super::render(frame, gui)).unwrap();
+            terminal.backend().buffer().clone()
+        };
+        for (what, form) in forms {
+            let mut gui = form();
+            let found = crate::discovery::DiscoveredServer { name: "Loft".into(), base_url: "http://loft.local".into(), version: None, quick_connect: false };
+            gui.servers.form.as_mut().unwrap().found = vec![found];
+            gui.pending.clear();
+            let looks = |gui: &Gui| {
+                let form = gui.servers.form.as_ref();
+                form.map(|f| (f.stage, f.focus, f.row, f.public, f.self_signed, f.server.clone(), f.code.clone(), f.submitting))
+            };
+            let sent = looks(&gui);
+            assert!(gui.servers.sending(), "{what}");
+            for act in [Act::FormFocus(0), Act::FormToggle(3), Act::FormToggle(4), Act::FormMethod(0), Act::FormMethod(1), Act::FormPick(0), Act::FormBack, Act::FormSubmit] {
+                gui.act(act.clone());
+                assert_eq!(looks(&gui), sent, "{what}, {act:?}");
+            }
+            for code in [KeyCode::Down, KeyCode::Tab, KeyCode::Char(' '), KeyCode::Char('x'), KeyCode::Backspace, KeyCode::Enter] {
+                handle_key(&mut gui, KeyEvent::from(code));
+                assert_eq!(looks(&gui), sent, "{what}, {code:?}");
+            }
+            assert!(gui.pending.is_empty(), "{what}: {:?}", gui.pending);
+            // The first cell of all that can be pressed in it before it is sent.
+            gui.servers.form.as_mut().unwrap().submitting = false;
+            drawn(&mut gui);
+            let its = gui.ui.clicks.iter().skip_while(|(_, act)| *act != Act::Guard);
+            let places: Vec<(Act, Position)> = its.map(|(at, act)| (act.clone(), Position { x: at.x, y: at.y })).collect();
+            assert!(places.len() > 4, "{what}: {places:?}");
+            gui.servers.form.as_mut().unwrap().submitting = true;
+            let still = drawn(&mut gui);
+            assert!(gui.ui.caret_at().is_none(), "{what}: a field has the caret");
+            for (act, at) in places {
+                gui.ui.pointer = Some(at);
+                let (lit, hit) = (drawn(&mut gui) != still, gui.ui.hit(at));
+                let right = matches!((lit, &hit), (true, Some(Act::FormCancel)) | (false, Some(Act::Guard)));
+                assert!(right, "{what}, where {act:?} was: lit {lit}, {hit:?}");
+            }
+            gui.ui.pointer = None;
+            for (focus, row) in [(0, 0), (2, 1), (4, 1)] {
+                let form = gui.servers.form.as_mut().unwrap();
+                (form.focus, form.row) = (focus, row);
+                assert!(drawn(&mut gui) == still, "{what}: the cursor shows, on {focus} or in row {row}");
+            }
+            assert_eq!((on(&mut gui, "Cancel"), on(&mut gui, "Back")), (Some(Act::FormCancel), None), "{what}");
+            handle_key(&mut gui, KeyEvent::from(KeyCode::Esc));
+            assert!(gui.servers.form.is_none() && let_go(&gui, &crate::quickconnect::testing::sample_id()), "{what}: Esc");
+        }
+        // Answered, there is a page to go back to again.
+        let (mut gui, id) = dialling();
+        deliver(&mut gui, Event::TunnelFailed { id, rejected: false, why: "no answer".into() });
+        assert_eq!((on(&mut gui, "Back"), on(&mut gui, "Cancel")), (Some(Act::FormBack), None));
     }
 
     /// An address being typed was gone as any server answered, the one the
@@ -4507,40 +5968,155 @@ mod tests {
 
     /// A sign-in takes the place of no form that is being filled in, and
     /// opens over no question: the keys went on to that, and a "y" in the
-    /// name was its Yes. It is asked for with Try again then, or where the
-    /// session had run out.
+    /// name was its Yes. It waits, by a switch, by Try again or where the
+    /// session had run out; the line at the bottom says so, in the place of
+    /// "reaching…"; and it opens as what was up is closed. It took a press on
+    /// Try again before, and nothing said what for.
     #[test]
     fn a_sign_in_waits_for_what_is_open() {
         let _en = english();
         let open_remove = |gui: &mut Gui| {
-            gui.act(Act::SrvRemove(1));
+            gui.act(Act::SrvRemove(gui.config.servers[1].url.clone()));
         };
         let open_code = |gui: &mut Gui| {
             gui.servers.qr = Some(Qr { code: "mstr1:c".into(), lines: Vec::new(), art: None, label: "barn".into() });
         };
-        for (what, open) in [("add", open_add as fn(&mut Gui)), ("remove", open_remove), ("code", open_code)] {
+        type Opens = fn(&mut Gui);
+        let cases: [(&str, Opens, Act); 4] = [
+            ("add", open_add, Act::FormCancel),
+            ("remove", open_remove, Act::SrvConfirm(false)),
+            ("code", open_code, Act::QrClose),
+            ("menu", |gui| gui.servers.drop_open = true, Act::SrvCloseDrop),
+        ];
+        for (what, open, close) in cases {
             for ran_out in [false, true] {
                 let what = format!("{what}, ran out: {ran_out}");
-                let asks = || Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None };
                 let mut gui = two_server_gui();
                 gui.app.connected = ran_out;
+                gui.servers.switching = (!ran_out).then(|| ATTIC.to_string());
+                gui.note = Some(("reaching attic.local…".into(), false));
                 open(&mut gui);
-                deliver(&mut gui, if ran_out { Event::Unauthorized { token: None } } else { asks() });
-                assert!(gui.servers.modal_open() && !signs_in_at(&gui, ATTIC) && !gui.app.connected, "{what}");
-                (gui.servers.form, gui.servers.confirm, gui.servers.qr) = (None, None, None);
-                gui.act(Act::SrvRetry);
-                deliver(&mut gui, asks());
-                assert!(signs_in_at(&gui, ATTIC), "{what}");
+                deliver(&mut gui, if ran_out { Event::Unauthorized { token: None } } else { attics() });
+                assert!(gui.servers.modal_open() || gui.servers.drop_open, "{what}");
+                assert!(!signs_in_at(&gui, ATTIC) && !gui.app.connected && gui.servers.switching.is_none(), "{what}");
+                assert_eq!(said(&gui), Some("this server needs a sign-in"), "{what}");
+                gui.act(close.clone());
+                assert!(settle(&mut gui) && !signs_in_at(&gui, ATTIC), "{what}: a frame without it first");
+                assert!(settle(&mut gui) && signs_in_at(&gui, ATTIC) && !gui.servers.drop_open, "{what}");
+                assert!(!settle(&mut gui), "{what}: once");
             }
         }
-        // Nor does a switch, which is over then.
-        let mut gui = two_server_gui();
-        gui.app.connected = false;
-        gui.servers.switching = Some(ATTIC.into());
-        gui.note = Some(("reaching attic.local…".into(), false));
-        open_add(&mut gui);
-        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
-        assert!(!signs_in_at(&gui, ATTIC) && gui.servers.switching.is_none() && gui.note.is_none());
+    }
+
+    /// attic asks for a sign-in, to a Connect without a token.
+    fn attics() -> Event {
+        Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None }
+    }
+
+    /// The sign-in that waits is let go of with what asked for it: another
+    /// server is picked, this one is asked again, or let the session in, or
+    /// was taken off the list from the very window that held the form back.
+    /// It would come up for a server that was left.
+    #[test]
+    fn a_sign_in_that_waits_goes_with_what_asked_for_it() {
+        let _en = english();
+        let scratch = Scratch::new("gui-owed-sign-in");
+        let _ = &scratch;
+        type Does = fn(&mut Gui);
+        let ways: [(&str, Does); 4] = [
+            ("another is picked", |gui| switch_to(gui, 1)),
+            ("tried again", |gui| {
+                gui.act(Act::SrvRetry);
+            }),
+            ("it lets the session in", |gui| {
+                let (server, id) = (ATTIC.to_string(), ATTIC.to_string());
+                deliver(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
+            }),
+            ("removed", |gui| {
+                gui.act(Act::SrvRemove(ATTIC.into()));
+                answer_yes(gui);
+            }),
+        ];
+        for (what, way) in ways {
+            let mut gui = two_server_gui();
+            config::save(&gui.config).unwrap();
+            gui.config_ok = true;
+            gui.app.connected = false;
+            open_add(&mut gui);
+            deliver(&mut gui, attics());
+            assert!(gui.servers.owed.is_some(), "{what}");
+            gui.act(Act::FormCancel);
+            way(&mut gui);
+            settle(&mut gui);
+            assert!(gui.servers.form.is_none() && gui.servers.owed.is_none(), "{what}");
+            // Nor does the App ask for it, whose words come out as the shell's go.
+            let asks = |words: Option<&str>| words == Some("this server needs a sign-in");
+            assert!(!asks(said(&gui)) && !asks(gui.app.message.as_ref().map(|said| said.text.as_str())), "{what}");
+        }
+    }
+
+    /// A session can run out behind the sign-in that a pasted code of its very
+    /// server has asked for. Put away, that came up again by itself.
+    #[test]
+    fn a_form_put_away_takes_the_one_that_waits_for_the_same_account() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-owed-behind");
+        let (mut gui, id) = dialling();
+        gui.app.session.server_id = id.clone();
+        deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+        code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+        deliver(&mut gui, Event::Unauthorized { token: None });
+        assert!(gui.servers.owed.is_some() && signs_in_at(&gui, &id) && !gui.app.connected);
+        gui.act(Act::FormCancel);
+        for _ in 0..2 {
+            settle(&mut gui);
+        }
+        assert!(gui.servers.form.is_none() && gui.servers.owed.is_none());
+    }
+
+    /// The line at the bottom cut these short in half of the languages.
+    #[test]
+    fn what_the_line_says_of_a_sign_in_is_whole_in_every_language() {
+        let Some(code) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
+        let room = usize::from(super::super::bar::note_width(super::super::MIN_W));
+        for words in [t!("gui.srv.sign_in"), t!("gui.srv.removed_not_signin")] {
+            assert!(crate::kit::width(&words) <= room, "{code}: {words}");
+        }
+    }
+
+    /// A code on its way takes no letters, and its field showed a caret.
+    #[test]
+    fn a_code_shows_its_caret_until_it_is_dialled() {
+        let _en = english();
+        for (dialled, mut gui) in [(false, two_server_gui()), (true, dialling().0)] {
+            if !dialled {
+                open_add(&mut gui);
+                gui.act(Act::FormMethod(1));
+            }
+            draw(&mut gui);
+            assert_eq!(gui.ui.caret_at().is_none(), dialled, "dialled: {dialled}");
+        }
+    }
+
+    /// What is typed as a password stands on no row, waits to go out as what
+    /// it is, and is in nothing of that which can be printed.
+    #[test]
+    fn a_password_is_shown_nowhere() {
+        let _en = english();
+        let word = "correct-horse-7";
+        let (mut gui, id) = dialling();
+        deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+        code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+        let form = gui.servers.form.as_mut().unwrap();
+        (form.username, form.password) = ("ann".into(), word.into());
+        gui.act(Act::FormFocus(2));
+        assert!(!draw(&mut gui).join("\n").contains(word), "typed");
+        gui.act(Act::FormSubmit);
+        assert!(code_asks(&gui).iter().any(|ask| matches!(ask, ApiCmd::Login { password, .. } if password.reveal() == word)));
+        assert!(!format!("{:?}", gui.pending).contains(word), "waiting");
+        assert!(!draw(&mut gui).join("\n").contains(word), "sent");
+        code_hears(&mut gui, failed(&id, "login failed"));
+        assert!(!draw(&mut gui).join("\n").contains(word) && gui.servers.form.as_ref().unwrap().password.is_empty(), "refused");
     }
 
     /// A server taken off the list as it was being reached, or a peer of it,
@@ -4558,7 +6134,7 @@ mod tests {
             (true, true, &own),
             (true, true, &peer),
             (false, false, &own),
-            // Another request failed while the form's ask was out.
+            // An older ask failed while the form's was out.
             (false, true, &own),
         ];
         for (removed, other, id) in cases {
@@ -4573,8 +6149,8 @@ mod tests {
             config::save(&gui.config).unwrap();
             gui.config_ok = true;
             if removed {
-                gui.act(Act::SrvRemove(0));
-                gui.act(Act::SrvConfirm(true));
+                gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
+                answer_yes(&mut gui);
                 assert_eq!(gui.config.servers.len(), 1);
             } else {
                 deliver(&mut gui, asks());
@@ -4582,10 +6158,7 @@ mod tests {
                 gui.act(Act::FormSubmit);
                 assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting));
                 if other {
-                    deliver(&mut gui, Event::Error("no such folder".into()));
-                } else {
-                    // The box still takes a press: what was sent stays sent.
-                    gui.act(Act::FormToggle(4));
+                    deliver(&mut gui, failed(id, "no answer"));
                 }
                 gui.act(Act::FormCancel);
             }
@@ -4610,15 +6183,15 @@ mod tests {
             Outcome { url: "http://barn.local:3000".into(), username: None, token: None, self_signed: false, switch, editing, result }
         };
         for (switch, well) in [(true, true), (true, false), (false, true), (false, false)] {
-            for (away, next) in [(Act::FormCancel, true), (Act::FormBack, true), (Act::FormBack, false)] {
-                let what = format!("an add: {switch}, went well: {well}, {away:?}, another form: {next}");
+            for next in [true, false] {
+                let what = format!("an add: {switch}, went well: {well}, another form: {next}");
                 let mut gui = two_server_gui();
                 config::save(&gui.config).unwrap();
                 gui.config_ok = true;
                 if switch { open_add(&mut gui) } else { open_edit(&mut gui, 0) }
                 let form = gui.servers.form.as_mut().unwrap();
                 (form.stage, form.submitting, form.sent) = (FormStage::Direct, true, 1);
-                gui.act(away.clone());
+                gui.act(Act::FormCancel);
                 if next {
                     open_add(&mut gui);
                     let form = gui.servers.form.as_mut().unwrap();
@@ -4635,18 +6208,19 @@ mod tests {
                 if next {
                     assert_eq!(form, Some(("http://shed.local:3000", true, false)), "{what}");
                 } else {
-                    assert!(form.is_none_or(|(_, waits, error)| !waits && !error), "{what}");
+                    assert_eq!(form, None, "{what}");
                 }
             }
         }
-        // Nor the same form's, gone back and on to the other page: its error
-        // stood under the pairing code.
+        // Nor one's that dials a pairing code since: the error stood under the
+        // code.
         for well in [true, false] {
             let mut gui = two_server_gui();
             open_add(&mut gui);
             let form = gui.servers.form.as_mut().unwrap();
             (form.stage, form.submitting, form.sent) = (FormStage::Direct, true, 1);
-            gui.act(Act::FormBack);
+            gui.act(Act::FormCancel);
+            open_add(&mut gui);
             gui.act(Act::FormMethod(1));
             gui.servers.form.as_mut().unwrap().code = crate::quickconnect::testing::sample_code();
             gui.act(Act::FormSubmit);
@@ -4686,11 +6260,43 @@ mod tests {
         gui.config_ok = true;
         gui.app.connected = false;
         gui.servers.switching = Some(ATTIC.into());
-        gui.act(Act::SrvRemove(0));
-        gui.act(Act::SrvConfirm(true));
+        gui.act(Act::SrvRemove(gui.config.servers[0].url.clone()));
+        answer_yes(&mut gui);
         assert!(gui.config.servers.len() == 1 && gui.servers.switching.is_none());
         deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
         assert!(gui.servers.form.is_none());
+    }
+
+    /// Removed while the file with the sign-ins could not be read, a server
+    /// left its token and its pairing code in there, and all that was said was
+    /// that some settings were not saved. The rest of it stayed as well: its
+    /// songs in the queue, its rows in the book, its being the default. The
+    /// file is left as it is, for the others' sign-ins are in it.
+    #[test]
+    fn a_server_removed_beside_an_unreadable_file_leaves_its_sign_in_and_says_so() {
+        let _en = english();
+        let scratch = Scratch::new("gui-removed-sign-in-stays");
+        let _ = &scratch;
+        let mut gui = two_server_gui();
+        config::set_default_server(&mut gui.config, Some(ATTIC));
+        config::save(&gui.config).unwrap();
+        gui.config_ok = true;
+        super::super::refresh_book(&mut gui);
+        let broken = "[[token]]\nserver = \"http://attic.local:3000\"\ntoken = \"at\"\nnot = [toml";
+        std::fs::write(config::credentials_path().unwrap(), broken).unwrap();
+        gui.app.queue.items = vec![crate::tui::app::Queued {
+            dj: None,
+            origin: crate::tui::app::Origin { server: ATTIC.into(), peer: None },
+            track: crate::api::types::Track { filepath: "a.mp3".into(), metadata: Default::default() },
+        }];
+        gui.act(Act::SrvRemove(ATTIC.into()));
+        answer_yes(&mut gui);
+        let note = gui.note.clone().expect("it is said");
+        assert_eq!(note, ("its sign-in is still saved".to_string(), true));
+        assert_eq!(std::fs::read_to_string(config::credentials_path().unwrap()).unwrap(), broken);
+        assert!(gui.app.queue.items.is_empty() && !gui.app.servers.iter().any(|s| s.id == ATTIC));
+        let saved = config::load().unwrap();
+        assert_eq!((saved.servers.len(), saved.default_server), (1, None));
     }
 
     /// A form put away with its password out cost the next Try again its
@@ -4718,7 +6324,7 @@ mod tests {
             assert!(gui.servers.form.is_none() && gui.note.is_none(), "sent: {sent}");
             gui.act(Act::SrvRetry);
             if sent {
-                deliver(&mut gui, Event::Error("wrong password".into()));
+                deliver(&mut gui, failed(ATTIC, "wrong password"));
             }
             deliver(&mut gui, asks());
             assert!(signs_in_at(&gui, ATTIC), "sent: {sent}");
@@ -4738,10 +6344,10 @@ mod tests {
                 assert!(gui.app.connected);
                 gui.app.connected = false;
             } else {
-                deliver(&mut gui, Event::Error("no answer".into()));
+                deliver(&mut gui, failed(ATTIC, "no answer"));
                 gui.act(Act::SrvRetry);
                 deliver(&mut gui, Event::Error("no such folder".into()));
-                assert!(gui.servers.switching.is_none());
+                assert!(gui.servers.switching.is_some(), "that is no answer of its");
             }
             deliver(&mut gui, asks());
             assert!(signs_in_at(&gui, ATTIC), "let in: {let_in}");
@@ -4775,8 +6381,16 @@ mod tests {
         send(&mut gui, "wrong");
         deliver(&mut gui, asks());
         assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting), "the password is still on its way");
-        deliver(&mut gui, Event::Error("login failed".into()));
+        deliver(&mut gui, failed(ATTIC, "login failed"));
         assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("login failed"));
+        // An attempt without an account carries no token: a refusal of one is
+        // the answer to an ask from before it.
+        let mut gui = asked();
+        send(&mut gui, "");
+        deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: Some("old".into()) });
+        assert!(gui.servers.form.as_ref().is_some_and(|f| f.submitting && f.public), "the attempt is still on its way");
+        deliver(&mut gui, asks());
+        assert!(gui.servers.form.as_ref().is_some_and(|f| !f.submitting && !f.public), "and this is what became of it");
 
         for sent in [None, Some("wrong"), Some("")] {
             let mut gui = asked();
@@ -4798,10 +6412,11 @@ mod tests {
         gui.app.connected = false;
         let dial = crate::quickconnect::testing::sample_id();
         gui.servers.pending_dial = Some(dial.clone());
+        deliver(&mut gui, Event::TunnelUp { id: dial.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
         let codes = || Event::NeedsLogin { server: BRIDGE.into(), id: dial.clone(), token: None };
-        deliver(&mut gui, codes());
+        code_hears(&mut gui, codes());
         gui.servers.form.as_mut().unwrap().username = "ann".into();
-        deliver(&mut gui, codes());
+        code_hears(&mut gui, codes());
         assert_eq!(gui.servers.form.as_ref().map(|f| f.username.as_str()), Some("ann"));
         send(&mut gui, "");
         gui.act(Act::FormCancel);
@@ -4809,9 +6424,10 @@ mod tests {
         assert!(signs_in_at(&gui, ATTIC));
     }
 
-    /// Another request's failure lets the form be sent again. What became of
-    /// the password comes after that, and was said nowhere: the line went on
-    /// asking for the sign-in.
+    /// An older ask's failure lets the form be sent again: the same server's,
+    /// so nothing tells it from the sign-in's own. What became of the password
+    /// comes after that, and was said nowhere: the line went on asking for the
+    /// sign-in.
     #[test]
     fn a_wrong_password_is_said_whatever_failed_before_it() {
         let _en = english();
@@ -4821,10 +6437,22 @@ mod tests {
         gui.servers.form.as_mut().unwrap().password = "wrong".into();
         gui.act(Act::FormSubmit);
         let said = |gui: &Gui| gui.note().map(|(text, _)| text);
-        for (error, line) in [("no such folder", "this server needs a sign-in"), ("login failed", "login failed")] {
-            deliver(&mut gui, Event::Error(error.into()));
-            assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("no such folder"));
+        for (error, line) in [("no answer", "this server needs a sign-in"), ("login failed", "login failed")] {
+            deliver(&mut gui, failed(ATTIC, error));
+            assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("no answer"));
             assert_eq!(said(&gui).as_deref(), Some(line));
+        }
+        // A pasted code's form says it itself, for the line is the session's.
+        let (mut gui, id) = dialling();
+        deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+        code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+        let form = gui.servers.form.as_mut().unwrap();
+        (form.username, form.password) = ("ann".into(), "wrong".into());
+        gui.act(Act::FormSubmit);
+        for error in ["no answer", "login failed"] {
+            code_hears(&mut gui, failed(&id, error));
+            let form = gui.servers.form.as_ref().unwrap();
+            assert_eq!((form.submitting, form.error.as_deref()), (false, Some(error)));
         }
     }
 
@@ -4836,16 +6464,20 @@ mod tests {
     fn an_attempt_without_an_account_is_answered_whatever_failed_before_it() {
         let _en = english();
         let code = crate::quickconnect::testing::sample_id();
+        let hears = |gui: &mut Gui, answer: Event| {
+            if gui.servers.pending_dial.is_some() { code_hears(gui, answer) } else { deliver(gui, answer) }
+        };
         let freed = |server: &str, id: &str| {
             let mut gui = two_server_gui();
             gui.app.connected = false;
             gui.servers.pending_dial = (id == code).then(|| code.clone());
-            deliver(&mut gui, Event::NeedsLogin { server: server.into(), id: id.into(), token: None });
+            deliver(&mut gui, Event::TunnelUp { id: code.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            hears(&mut gui, Event::NeedsLogin { server: server.into(), id: id.into(), token: None });
             gui.act(Act::FormToggle(4));
             gui.act(Act::FormSubmit);
-            deliver(&mut gui, Event::Error("no such folder".into()));
+            hears(&mut gui, failed(id, "no answer"));
             let form = gui.servers.form.as_mut().unwrap();
-            assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no such folder")));
+            assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no answer")));
             form.username = "ann".into();
             gui
         };
@@ -4853,7 +6485,7 @@ mod tests {
             let asks = || Event::NeedsLogin { server: server.into(), id: id.clone(), token: None };
             let mut gui = freed(server, &id);
             for _ in 0..2 {
-                deliver(&mut gui, asks());
+                hears(&mut gui, asks());
                 let form = gui.servers.form.as_ref().unwrap();
                 assert_eq!(form.error.as_deref(), Some("this server asks for a sign-in \u{2014} uncheck Public server"), "{server}");
                 assert_eq!((form.username.as_str(), form.public, form.submitting), ("ann", true, false));
@@ -4868,7 +6500,7 @@ mod tests {
                     gui.servers.form.as_mut().unwrap().password = "secret".into();
                     gui.act(Act::FormSubmit);
                 }
-                deliver(&mut gui, asks());
+                hears(&mut gui, asks());
                 let form = gui.servers.form.as_ref().unwrap();
                 assert_eq!((form.username.as_str(), form.public, form.submitting), ("ann", false, submitting), "{server}");
                 assert_eq!(form.error, said.clone().filter(|_| !submitting), "{server}");
@@ -4881,19 +6513,324 @@ mod tests {
         let mut gui = two_server_gui();
         gui.app.connected = false;
         gui.servers.switching = Some("http://attic.local:3000".into());
-        observe(&mut gui, &Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+        deliver(&mut gui, attics());
         let form = gui.servers.form.as_ref().expect("the form opened");
-        assert!(form.session_login, "this sign-in rides the funnel, not a one-shot client");
+        assert!(form.signs_in(), "this sign-in rides the funnel, not a one-shot client");
         assert_eq!(form.username, "paul", "the saved entry prefills");
         assert_eq!(form.focus, 1, "straight to the username");
     }
 
     /// One event as the loop delivers it: the shell looks first, then the
-    /// App, whose asks go out.
+    /// App, whose asks go out, unless the shell keeps it; and a sign-in that
+    /// is owed opens where it can.
     fn deliver(gui: &mut Gui, event: Event) {
-        observe(gui, &event);
-        let effects = gui.app.apply_event(event);
-        gui.pend(effects);
+        if observe(gui, &event) {
+            let effects = gui.app.apply_event(event.undialled());
+            gui.pend(effects);
+        }
+        settle(gui);
+    }
+
+    /// The same of an answer to what the code pasted last has asked.
+    fn code_hears(gui: &mut Gui, answer: Event) {
+        let dial = gui.servers.dials;
+        deliver(gui, Event::Dialled { dial, answer: Box::new(answer) });
+    }
+
+    /// What a pasted code has asked, of all that waits to go out.
+    fn code_asks(gui: &Gui) -> Vec<ApiCmd> {
+        let asks = |effect: &Effect| if let Effect::Api(ApiCmd::Dial { ask, .. }) = effect { Some((**ask).clone()) } else { None };
+        gui.pending.iter().filter_map(asks).collect()
+    }
+
+    /// The Connect or the sign-in for `id` came to nothing.
+    fn failed(id: &str, why: &str) -> Event {
+        Event::ConnectFailed { id: id.into(), why: why.into() }
+    }
+
+    /// What can land while a server is waited for and is no answer of its: a
+    /// room's failure, and all that another says, which was left before it
+    /// had answered or has a song in the queue.
+    fn of_others() -> Vec<Event> {
+        let barn = || "http://barn.local:3000".to_string();
+        let (_, far) = crate::quickconnect::testing::code_for(9);
+        vec![
+            Event::Error("no such folder".into()),
+            failed(&barn(), "no answer"),
+            Event::NeedsLogin { server: barn(), id: barn(), token: None },
+            Event::TunnelFailed { id: far, rejected: true, why: "wrong or rotated".into() },
+            Event::Connected { server: barn(), id: barn(), username: None, token: None, ping: Box::default() },
+        ]
+    }
+
+    /// Whatever failed while a switch was out ended it, and so did the server
+    /// left before it, answering late: the room said that the one picked was
+    /// offline while it was on its way, and where that asked for a sign-in
+    /// next, no form opened.
+    #[test]
+    fn a_switch_waits_for_the_server_picked_and_for_no_other() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-switch-answers");
+        let office = "http://office.local:3000";
+        let switching = || {
+            let mut gui = two_server_gui();
+            config::save(&gui.config).unwrap();
+            switch_to(&mut gui, 1);
+            assert_eq!(disconnected_view(&gui), Disconnected::Reaching);
+            gui
+        };
+        for event in of_others() {
+            let what = format!("{event:?}");
+            let mut gui = switching();
+            let says = said(&gui).map(str::to_string);
+            deliver(&mut gui, event);
+            assert_eq!((gui.servers.switching.as_deref(), gui.app.session.server_id.as_str()), (Some(office), office), "{what}");
+            assert_eq!(disconnected_view(&gui), Disconnected::Reaching, "{what}");
+            assert!(gui.servers.form.is_none() && says.is_some() && said(&gui) == says.as_deref(), "{what}: {:?}", gui.note);
+        }
+        let mut gui = switching();
+        deliver(&mut gui, failed(office, "no answer"));
+        assert!(gui.servers.switching.is_none() && gui.note.is_none());
+        assert_ne!(disconnected_view(&gui), Disconnected::Reaching);
+    }
+
+    /// Whatever failed while a pasted code was dialled was said under it, as
+    /// if it were why its server does not open, and the form could be sent
+    /// again. Its own failure the form says, and no line of the session's,
+    /// which did not ask. What the same server says to the session, which is on
+    /// its way there itself, was taken for the code's too: its failure stood
+    /// under the code, its sign-in opened over it, and where it went well the
+    /// code was saved without having been tried.
+    #[test]
+    fn a_dial_waits_for_its_own_server_and_tells_its_own_form() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-dial-answers");
+        let same = crate::quickconnect::testing::sample_id();
+        let of_the_same = [
+            failed(&same, "no answer"),
+            Event::NeedsLogin { server: BRIDGE.into(), id: same.clone(), token: Some("old".into()) },
+            Event::Connected { server: BRIDGE.into(), id: same.clone(), username: None, token: Some("old".into()), ping: Box::default() },
+        ];
+        for on_its_way in [false, true] {
+            for event in of_others().into_iter().chain(of_the_same.iter().map(again)) {
+                let what = format!("on its way: {on_its_way}, {event:?}");
+                let (mut gui, id) = dialling();
+                config::save(&gui.config).unwrap();
+                if on_its_way {
+                    (gui.app.session.server_id, gui.app.session.token) = (id.clone(), Some("old".into()));
+                    (gui.app.connected, gui.app.connecting) = (false, true);
+                }
+                deliver(&mut gui, event);
+                assert!(gui.servers.sending() && gui.servers.pending_dial.as_ref() == Some(&id), "{what}");
+                assert!(gui.servers.form.as_ref().is_some_and(|form| form.error.is_none() && !form.signs_in()), "{what}");
+                assert!(gui.app.session.tunnel_code.is_none(), "{what}");
+            }
+        }
+        for on_its_way in [false, true] {
+            let (mut gui, id) = dialling();
+            gui.app.session.server_id = id.clone();
+            (gui.app.connected, gui.app.connecting, gui.app.message) = (false, on_its_way, None);
+            code_hears(&mut gui, failed(&id, "no answer"));
+            let form = gui.servers.form.as_ref().unwrap();
+            assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no answer")));
+            assert!(gui.servers.pending_dial.is_some(), "it can be sent again");
+            assert_eq!((gui.app.connecting, gui.app.message.is_some()), (on_its_way, false));
+        }
+        // Its sign-in, once that is out, signs in with the account that the
+        // session at the same server asks with. That is no answer to it either.
+        for event in of_the_same.iter().map(again) {
+            let what = format!("signing in: {event:?}");
+            let (mut gui, id) = dialling();
+            config::save(&gui.config).unwrap();
+            deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
+            let form = gui.servers.form.as_mut().expect("its sign-in");
+            (form.username, form.password) = ("ann".into(), "pw".into());
+            gui.act(Act::FormSubmit);
+            (gui.app.session.server_id, gui.app.session.token) = (id.clone(), Some("old".into()));
+            (gui.app.connected, gui.app.connecting) = (false, true);
+            deliver(&mut gui, event);
+            assert!(gui.servers.sending() && gui.servers.pending_dial.as_ref() == Some(&id), "{what}");
+            assert!(gui.servers.form.as_ref().is_some_and(|form| form.error.is_none() && form.signs_in()), "{what}");
+        }
+    }
+
+    /// The session can be on its way to the very server whose code is pasted.
+    /// What the code's own ask is told is no news of that: the window and the
+    /// App wait for it still, whatever the code's form was told, and told again.
+    #[test]
+    fn what_a_dial_is_told_ends_no_wait_of_the_sessions() {
+        let _en = english();
+        let asks = |id: &str| Event::NeedsLogin { server: BRIDGE.into(), id: id.into(), token: None };
+        for answer in [asks, |id: &str| failed(id, "no answer")] {
+            let (mut gui, id) = dialling();
+            deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            gui.app.session.server_id = id.clone();
+            (gui.app.connected, gui.app.connecting) = (false, true);
+            gui.servers.switching = Some(id.clone());
+            for time in ["once", "twice"] {
+                let what = format!("{time}: {:?}", answer(&id));
+                code_hears(&mut gui, answer(&id));
+                assert!(gui.app.connecting, "{what}");
+                assert_eq!(gui.servers.switching.as_ref(), Some(&id), "{what}");
+            }
+        }
+    }
+
+    /// A sign-in goes through its server's tunnel, a connected server's
+    /// through its parent's. Where that goes while the sign-in is out, nothing
+    /// else tells the form so: it would say that it is connecting for good.
+    #[test]
+    fn a_tunnel_that_goes_under_a_sign_in_sets_its_form_free() {
+        let _en = english();
+        let (_, barn) = crate::quickconnect::testing::code_for(1);
+        for peer in [None, Some(7)] {
+            let id = peer.map_or(barn.clone(), |row| config::peer_identity(&barn, row));
+            let mut gui = two_server_gui();
+            gui.config.servers.push(entry(&barn, Some("paul")));
+            gui.app.connected = false;
+            gui.app.session.server_id = id.clone();
+            gui.app.session.peer = peer.map(|row| (barn.clone(), row));
+            deliver(&mut gui, Event::TunnelUp { id: barn.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
+            deliver(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id, token: None });
+            gui.servers.form.as_mut().expect("its sign-in").password = "pw".into();
+            gui.act(Act::FormSubmit);
+            assert!(gui.servers.sending(), "{peer:?}");
+            deliver(&mut gui, Event::TunnelFailed { id: barn.clone(), rejected: false, why: "no route".into() });
+            let form = gui.servers.form.as_ref().expect("to be sent again");
+            assert_eq!((form.submitting, form.error.as_deref()), (false, Some("no route")), "{peer:?}");
+        }
+    }
+
+    /// The form to sign in with has the name and the trust that are saved of
+    /// its server. Of one that is not saved the session has them, and of any
+    /// other nobody does.
+    #[test]
+    fn a_sign_in_form_opens_with_its_own_servers_name_and_trust() {
+        let barn = "http://barn.local:3000";
+        let mut gui = two_server_gui();
+        gui.config.servers[0].self_signed = true;
+        gui.app.session.server_id = barn.into();
+        (gui.app.session.username, gui.app.session.self_signed) = (Some("ann".into()), true);
+        for (account, username, trusted) in [(ATTIC, "paul", true), ("http://office.local:3000", "", false), (barn, "ann", true), ("http://loft.local", "", false)] {
+            let form = sign_in_form(&gui, account.into());
+            assert_eq!((form.username.as_str(), form.self_signed), (username, trusted), "{account}");
+        }
+    }
+
+    /// Another of `event`, which is no `Clone`.
+    fn again(event: &Event) -> Event {
+        match event {
+            Event::ConnectFailed { id, why } => failed(id, why),
+            Event::NeedsLogin { server, id, token } => Event::NeedsLogin { server: server.clone(), id: id.clone(), token: token.clone() },
+            Event::Connected { server, id, token, .. } => {
+                Event::Connected { server: server.clone(), id: id.clone(), username: None, token: token.clone(), ping: Box::default() }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The same of a sign-in that is out, and what a server left before says
+    /// late took the place of the one being signed in to, whose form went.
+    /// For a connected server it is made at the parent: neither that server's
+    /// own tunnel nor another of the parent's has a say in it.
+    #[test]
+    fn a_sign_in_waits_for_its_own_server_and_no_other_takes_its_place() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-sign-in-answers");
+        for id in [ATTIC.to_string(), config::peer_identity(ATTIC, 3)] {
+            let shed = config::peer_identity(ATTIC, 5);
+            let of_attics = [
+                Event::TunnelFailed { id: config::peer_identity(ATTIC, 3), rejected: true, why: "expired".into() },
+                Event::Connected { server: ATTIC.into(), id: shed, username: None, token: None, ping: Box::default() },
+            ];
+            for event in of_others().into_iter().chain(of_attics) {
+                let what = format!("{id}: {event:?}");
+                let mut gui = two_server_gui();
+                config::save(&gui.config).unwrap();
+                gui.app.connected = false;
+                gui.app.session.server_id = id.clone();
+                gui.app.session.peer = config::peer_identity_parts(&id).map(|(row, parent)| (parent.to_string(), row));
+                deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: id.clone(), token: None });
+                gui.servers.form.as_mut().expect("its sign-in").password = "pw".into();
+                gui.act(Act::FormSubmit);
+                deliver(&mut gui, event);
+                assert!(gui.servers.sending() && !gui.app.connected, "{what}");
+                assert_eq!(gui.app.session.server_id, id, "{what}");
+                deliver(&mut gui, failed(&id, "login failed"));
+                let form = gui.servers.form.as_ref().expect("to be sent again");
+                assert_eq!((form.submitting, form.error.as_deref()), (false, Some("login failed")), "{what}");
+            }
+        }
+    }
+
+    /// A sign-in's form kept the port that had asked. The tunnel came back at
+    /// another while the password was typed, and the port was another
+    /// server's: that one was sent the password, with the token that opens its
+    /// own tunnel. While the tunnel was down it went to a port that anything
+    /// on the computer may have taken. And the form named the port, or the
+    /// connected server that has no accounts, and not whose password it wants.
+    #[test]
+    fn a_sign_in_goes_where_its_server_stands_as_it_is_sent() {
+        let _en = english();
+        let [(_, barn), (_, shed)] = [1, 2].map(crate::quickconnect::testing::code_for);
+        let name = crate::quickconnect::display_server(&barn);
+        for (what, peer, of_a_dial) in [("its own", None, false), ("a peer's", Some(7), false), ("a pasted code's", None, true)] {
+            let mut gui = two_server_gui();
+            gui.config.servers.push(entry(&barn, Some("paul")));
+            let id = peer.map_or(barn.clone(), |row| config::peer_identity(&barn, row));
+            if of_a_dial {
+                gui.servers.pending_dial = Some(barn.clone());
+            } else {
+                gui.app.connected = false;
+                gui.app.session.server_id = id.clone();
+                gui.app.session.peer = peer.map(|row| (barn.clone(), row));
+            }
+            let up = |of: &str, port: u16, token: &str| Event::TunnelUp {
+                id: of.into(),
+                local_url: format!("http://127.0.0.1:{port}"),
+                local_token: token.into(),
+            };
+            deliver(&mut gui, up(&barn, 5000, "barn's"));
+            let asks = Event::NeedsLogin { server: BRIDGE.into(), id, token: None };
+            if of_a_dial { code_hears(&mut gui, asks) } else { deliver(&mut gui, asks) }
+            let form = gui.servers.form.as_mut().expect("its sign-in");
+            assert_eq!(form.username, "paul", "{what}");
+            form.password = "pw".into();
+            let rows = draw(&mut gui);
+            let label = t!("gui.srv.form_server").to_string();
+            let at = rows.iter().position(|row| row.contains(&label)).unwrap_or_else(|| panic!("{}", rows.join("\n")));
+            assert!(rows[at + 1].contains(&name), "{what}: {}", rows[at + 1]);
+
+            gui.app.tunnels.remove(&barn);
+            gui.pending.clear();
+            gui.act(Act::FormSubmit);
+            assert!(gui.pending.is_empty(), "{what}: {:?}", gui.pending);
+            let form = gui.servers.form.as_mut().unwrap();
+            assert_eq!(form.error.clone(), Some(t!("gui.srv.offline", server = &name).to_string()), "{what}");
+            assert!(form.password.is_empty() && !form.submitting, "{what}");
+            assert!(!gui.app.signing_in, "{what}");
+
+            deliver(&mut gui, up(&shed, 5000, "shed's"));
+            deliver(&mut gui, up(&barn, 5001, "barn's next"));
+            gui.servers.form.as_mut().unwrap().password = "pw".into();
+            gui.pending.clear();
+            gui.act(Act::FormSubmit);
+            let asks = gui.pending.iter().filter_map(|effect| match effect {
+                Effect::Api(ApiCmd::Dial { ask, .. }) => Some(&**ask),
+                Effect::Api(ask) => Some(ask),
+                _ => None,
+            });
+            let logins: Vec<_> = asks
+                .filter_map(|ask| match ask {
+                    ApiCmd::Login { server, identity, local_token, peer, .. } => {
+                        Some((server.as_str(), identity.as_str(), local_token.as_deref(), *peer))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(logins, [("http://127.0.0.1:5001", barn.as_str(), Some("barn's next"), peer)], "{what}");
+        }
     }
 
     const ATTIC: &str = "http://attic.local:3000";
@@ -5055,18 +6992,24 @@ mod tests {
         assert_eq!(connects(&gui), [ATTIC]);
         deliver(&mut gui, attic_asks());
         assert_eq!(gui.servers.form.as_ref().map(|f| f.server.as_str()), Some(ATTIC));
-        // Signed in at another spelling of it: the switch is over, whatever
-        // name it comes back under.
+        // Nor does it end the sign-in that is made for the peer. That comes
+        // back as the peer, and the switch is over.
+        let form = gui.servers.form.as_mut().unwrap();
+        (form.username, form.password) = ("paul".into(), "pw".into());
+        gui.act(Act::FormSubmit);
+        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: ATTIC.into(), username: None, token: None, ping: ping() });
+        assert!(gui.servers.sending() && !gui.app.connected);
         let token = Some("new".into());
-        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: "http://10.0.0.5:3000".into(), username: Some("paul".into()), token, ping: ping() });
-        assert!(gui.servers.switching.is_none() && gui.servers.form.is_none());
+        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: pid, username: Some("paul".into()), token, ping: ping() });
+        assert!(gui.app.connected && gui.servers.switching.is_none() && gui.servers.form.is_none());
     }
 
     /// A Quick Connect server that opened by its answer alone, for it had been
     /// left before that came, or its code taken back, was saved with the last
     /// one's code. Its own was gone with that, which an admin alone can hand
     /// out again; and at the next launch it opened the other server, which was
-    /// sent its sign-in.
+    /// sent its sign-in. The shell lets neither through now ([`observe`]); the
+    /// App is told of them here all the same.
     #[test]
     fn a_server_that_opens_by_its_answer_alone_keeps_its_own_pairing_code() {
         let _en = english();
@@ -5098,7 +7041,8 @@ mod tests {
         let answered = |gui: &mut Gui, id: &str, signed_in: bool| {
             let given = |what: &str| signed_in.then(|| what.to_string());
             let (server, id, username, token) = (BRIDGE.to_string(), id.to_string(), given("paul"), given("jwt"));
-            deliver(gui, Event::Connected { server, id, username, token, ping: Box::default() });
+            let effects = gui.app.apply_event(Event::Connected { server, id, username, token, ping: Box::default() });
+            gui.pend(effects);
         };
         // Barn, shed and barn again are picked before the first has answered.
         for pick in [&barn, &shed, &barn] {
@@ -5132,8 +7076,7 @@ mod tests {
         }
     }
 
-    /// Another request's failure lets the form be sent again, and takes
-    /// nothing of what it had sent.
+    /// Another request's failure says nothing of what the form has sent.
     fn sign_in_at_a_dial_as_a_peer(another_failed: bool) {
         let (mut gui, _) = reaching_a_peer_directly();
         let dial = crate::quickconnect::testing::sample_id();
@@ -5146,20 +7089,20 @@ mod tests {
         gui.servers.pending_code = Some("mstr1:new".into());
         gui.app.tunnel_hold = Some(dial.clone());
         deliver(&mut gui, Event::TunnelUp { id: dial.clone(), local_url: "http://127.0.0.1:6000".into(), local_token: "lt".into() });
-        deliver(&mut gui, Event::NeedsLogin { server: "http://127.0.0.1:6000".into(), id: dial, token: None });
+        code_hears(&mut gui, Event::NeedsLogin { server: "http://127.0.0.1:6000".into(), id: dial, token: None });
         {
             let form = gui.servers.form.as_mut().expect("the dial's sign-in");
             (form.username, form.password) = ("paul".into(), "pw".into());
         }
         gui.pending.clear();
         submit_form(&mut gui);
-        assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Login { peer: Some(3), .. }))), "{:?}", gui.pending);
+        assert!(matches!(code_asks(&gui)[..], [ApiCmd::Login { peer: Some(3), .. }]), "{:?}", gui.pending);
         if another_failed {
             deliver(&mut gui, Event::Error("no such folder".into()));
         }
         let (username, token) = (Some("paul".into()), Some("new".into()));
         gui.app.path = "music/Air".into();
-        deliver(&mut gui, Event::Connected { server: "http://127.0.0.1:6000".into(), id: pid, username, token, ping: Box::default() });
+        code_hears(&mut gui, Event::Connected { server: "http://127.0.0.1:6000".into(), id: pid, username, token, ping: Box::default() });
         assert!(gui.servers.pending_dial.is_none() && gui.app.tunnel_hold.is_none());
         assert_eq!(gui.app.session.tunnel_code.as_deref(), Some("mstr1:new"));
         let stays = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Browse(path)) if path == "music/Air");
@@ -5227,7 +7170,7 @@ mod tests {
             if up {
                 answers(&mut gui, &pid);
             } else {
-                deliver(&mut gui, Event::Error("no answer".into()));
+                deliver(&mut gui, failed(&pid, "no answer"));
             }
             attic_lists(&mut gui, &[(4, "Loft")]);
             let words = said(&gui).expect("it is said").to_string();
@@ -5242,12 +7185,12 @@ mod tests {
         }
 
         // Nas' own Connect fails behind the move, and is not attic's.
-        let (mut gui, _) = reaching_nas();
+        let (mut gui, pid) = reaching_nas();
         attic_lists(&mut gui, &[]);
         let words = said(&gui).expect("it is said").to_string();
         next_frame(&mut gui);
         assert_eq!(gui.app.session.server_id, ATTIC);
-        deliver(&mut gui, Event::Error("no answer".into()));
+        deliver(&mut gui, failed(&pid, "no answer"));
         answers(&mut gui, ATTIC);
         assert_eq!(said(&gui), Some(words.as_str()));
 
@@ -5359,6 +7302,80 @@ mod tests {
         assert_eq!(gui.app.session.server_id, "http://office.local:3000", "the user had gone elsewhere");
     }
 
+    /// What was asked of it before its parent's list came, it refuses: "not
+    /// found: api/" stood on the line in the place of why. What the App says
+    /// that is no error is news as ever.
+    #[test]
+    fn what_a_server_shared_no_longer_refuses_does_not_cover_why_the_session_leaves() {
+        use crate::tui::app::{Message, MessageKind};
+        let _en = english();
+        let _scratch = Scratch::new("gui-delisted-refuses");
+        let line = |gui: &Gui| gui.note().map(|(words, _)| words).unwrap_or_default();
+        let app_says = |gui: &mut Gui, text: &str, kind| {
+            gui.app.message = Some(Message { text: text.into(), kind });
+            next_frame(gui);
+        };
+        let (mut gui, pid) = reaching_nas();
+        gui.servers.drop_open = true;
+        attic_lists(&mut gui, &[]);
+        let why = said(&gui).expect("it is said meanwhile").to_string();
+        deliver(&mut gui, failed(&pid, "not found: api/"));
+        next_frame(&mut gui);
+        assert_eq!(gui.app.message.as_ref().map(|m| m.text.as_str()), Some("not found: api/"), "it was refused");
+        assert_eq!(line(&gui), why);
+
+        app_says(&mut gui, "repeat: one", MessageKind::Info);
+        assert_eq!(line(&gui), "repeat: one");
+        gui.pressed();
+        app_says(&mut gui, "not found: api/v1/ping", MessageKind::Error);
+        assert_eq!(line(&gui), why, "it stands again, whatever was pressed meanwhile");
+
+        gui.servers.drop_open = false;
+        next_frame(&mut gui);
+        assert_eq!(gui.app.session.server_id, ATTIC);
+        assert_ne!(line(&gui), why, "the parent is being reached");
+        app_says(&mut gui, "no such song", MessageKind::Error);
+        assert_eq!(line(&gui), "no such song", "an error is news again");
+
+        // It answers after all: it is to be left as before.
+        let (mut gui, pid) = reaching_nas();
+        gui.servers.drop_open = true;
+        attic_lists(&mut gui, &[]);
+        answers(&mut gui, &pid);
+        next_frame(&mut gui);
+        assert_eq!(said(&gui), Some(why.as_str()));
+
+        // The room's own nav row, which empties its filter, clears the line; so
+        // does a pasted code that fails, behind the filter.
+        (gui.servers.drop_open, gui.app.filtering) = (false, true);
+        let here = gui.active;
+        gui.act(Act::Nav(here));
+        assert_eq!((said(&gui), gui.app.filtering), (None, true));
+        next_frame(&mut gui);
+        assert_eq!(said(&gui), Some(why.as_str()), "the nav row pressed");
+        let dial = crate::quickconnect::testing::sample_id();
+        gui.servers.pending_dial = Some(dial.clone());
+        deliver(&mut gui, Event::TunnelFailed { id: dial, rejected: false, why: "no answer".into() });
+        assert_eq!((said(&gui), gui.servers.pending_dial.is_none()), (None, true));
+        next_frame(&mut gui);
+        assert_eq!(said(&gui), Some(why.as_str()), "a code's dial failed");
+
+        // Its own tunnel turned the guest ticket away, and its parent has none.
+        let (mut gui, pid) = reaching_a_peer_directly();
+        let peer = config::PeerEntry { parent: ATTIC.into(), id: 3, name: "Nas".into(), missing: false, hidden: false };
+        gui.config.servers.push(ServerEntry { url: pid.clone(), peer: Some(peer), ..Default::default() });
+        config::save(&gui.config).unwrap();
+        gui.servers.drop_open = true;
+        attic_lists(&mut gui, &[]);
+        assert_eq!(said(&gui), Some(why.as_str()));
+        deliver(&mut gui, turned_away());
+        next_frame(&mut gui);
+        assert_eq!(line(&gui), "Renewing access to Nas\u{2026}");
+        deliver(&mut gui, failed(&pid, "not found: api/"));
+        next_frame(&mut gui);
+        assert_eq!(line(&gui), why, "said again");
+    }
+
     /// The Stats page and the Admin rooms stand down with the server they were
     /// opened on, and what was open there went with a session that left by
     /// itself. The page's list has the user's hands as a window has; the page at
@@ -5464,10 +7481,13 @@ mod tests {
         };
         gui.app.queue.items = vec![row(Some(3), "music/a.mp3"), row(None, "music/b.mp3"), row(Some(4), "music/c.mp3")];
         gui.app.dj_server = Some(pid.clone());
+        let nas = order(&gui).iter().position(|&i| gui.config.servers[i].url == pid).unwrap();
+        light(&mut gui, nas);
         gui.servers.drop_open = true;
         gui.prefs_unsaved = None;
         attic_lists(&mut gui, &[(9, "Nas")]);
         let now = config::peer_identity(ATTIC, 9);
+        assert_eq!(gui.servers.lit.as_deref(), Some(&*now), "the light of Manage servers");
         let numbers: Vec<Option<i64>> = gui.app.queue.items.iter().map(|item| item.origin.peer).collect();
         assert_eq!(numbers, [Some(9), None, Some(4)]);
         assert_eq!(gui.app.dj_server.as_deref(), Some(&*now));
@@ -5505,7 +7525,7 @@ mod tests {
 
         let hidden = || {
             let (mut gui, pid) = reaching_nas();
-            deliver(&mut gui, Event::Error("no answer".into()));
+            deliver(&mut gui, failed(&pid, "no answer"));
             let at = saved_at(&gui, &pid);
             set_hidden(&mut gui, at, true);
             assert_eq!(gui.app.session.server_id, ATTIC);
@@ -5517,7 +7537,7 @@ mod tests {
         assert_eq!(said(&gui), Some(&*t!("gui.srv.hidden_note")));
         // attic does not answer, and is up later: that is news of its own.
         let mut gui = hidden();
-        deliver(&mut gui, Event::Error("no answer".into()));
+        deliver(&mut gui, failed(ATTIC, "no answer"));
         retry(&mut gui);
         answers(&mut gui, ATTIC);
         assert_eq!(said(&gui), None);
@@ -5532,7 +7552,7 @@ mod tests {
             let (mut gui, pid) = reaching_nas();
             let at = saved_at(&gui, &pid);
             leave(&mut gui, at);
-            deliver(&mut gui, Event::Error("no answer".into()));
+            deliver(&mut gui, failed(&pid, "no answer"));
             answers(&mut gui, ATTIC);
             assert_eq!(said(&gui), Some(words.as_str()));
         }
@@ -5566,6 +7586,58 @@ mod tests {
         }
     }
 
+    /// One line, of the form's fields, stood under every window of the
+    /// servers, whose keys are others. And what a lost pairing code said was
+    /// cut in the note line before it came to what to do.
+    #[test]
+    fn each_servers_window_names_its_own_keys_and_the_words_fit_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let mut gui = two_server_gui();
+        let peer = config::PeerEntry { parent: ATTIC.into(), id: 3, name: "Nas".into(), missing: true, hidden: false };
+        gui.config.servers.push(ServerEntry { url: config::peer_identity(ATTIC, 3), peer: Some(peer), ..Default::default() });
+        let mut lines = Vec::new();
+        for (act, key) in [
+            (Act::SrvAdd, "srv_choose"),
+            (Act::FormMethod(1), "srv_quick"),
+            (Act::SrvEdit(ATTIC.into()), "form"),
+            (Act::FormCancel, ""),
+            (Act::SrvRemove("http://office.local:3000".into()), "srv_confirm"),
+        ] {
+            gui.act(act);
+            if !key.is_empty() {
+                lines.push((key, tips(&gui).into_owned()));
+            }
+        }
+        assert!(lines[3].1.contains(&*t!("gui.srv.act_remove")), "{code}: {lines:?}");
+        gui.act(Act::SrvRemove(config::peer_identity(ATTIC, 3)));
+        let forget = tips(&gui).into_owned();
+        assert!(forget.contains(&*t!("gui.srv.act_forget")), "{code}: {forget}");
+        gui.act(Act::SrvConfirm(false));
+        // A form that was sent has the keys of the code's window: Esc.
+        let sent = [FormStage::Direct, FormStage::QuickConnect].map(|stage| {
+            open_add(&mut gui);
+            let form = gui.servers.form.as_mut().unwrap();
+            (form.stage, form.submitting) = (stage, true);
+            tips(&gui).into_owned()
+        });
+        gui.act(Act::FormCancel);
+        gui.servers.qr = Some(Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Barn".into() });
+        lines.push(("srv_qr", tips(&gui).into_owned()));
+        assert!(sent.iter().all(|line| *line == lines[4].1), "{code}: {sent:?}");
+        let room = usize::from(super::super::MIN_W) - 1;
+        for (i, (key, line)) in lines.iter().enumerate() {
+            assert!(!line.contains("gui.") && crate::kit::width(line) <= room, "{code}, {key}: {line}");
+            assert!(lines[..i].iter().all(|(_, other)| other != line), "{code}: {key} says what another says: {line}");
+        }
+        // The bar has 30 cells for a note, two of them the "! ".
+        let gone = no_code();
+        assert!(gone.contains(&*t!("gui.srv.method_qc")), "{code}: {gone}");
+        for words in [gone, t!("gui.srv.signin_unsaved").to_string()] {
+            assert!(!words.contains("gui.") && crate::kit::width(&words) <= 28, "{code}: {words}");
+        }
+    }
+
     /// A parent that is a Quick Connect server whose code is gone cannot be
     /// gone to. The line says that, and is not written over by the next frame
     /// or by the reason the session was to leave.
@@ -5593,14 +7665,14 @@ mod tests {
         for _ in 0..2 {
             next_frame(&mut gui);
             assert_eq!(gui.app.session.server_id, pid);
-            assert_eq!(gui.note, Some((t!("gui.srv.no_code").to_string(), true)));
+            assert_eq!(gui.note, Some((no_code(), true)));
         }
         // Hidden, it stays there too, for the same reason.
         gui.note = None;
         let at = saved_at(&gui, &pid);
         set_hidden(&mut gui, at, true);
         assert_eq!(gui.app.session.server_id, pid);
-        assert_eq!(said(&gui), Some(&*t!("gui.srv.no_code")));
+        assert_eq!(said(&gui), Some(no_code().as_str()));
     }
 
     /// attic, its connected server Nas, the Quick Connect server barn and
@@ -5693,10 +7765,10 @@ mod tests {
         type Chooses = fn(&mut Gui, usize);
         let ways: [(&str, Chooses); 3] = [
             ("the menu", |gui, at| {
-                gui.act(Act::SrvSwitch(at));
+                gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
             }),
             ("make default", |gui, at| {
-                gui.act(Act::SrvDefault(at));
+                gui.act(Act::SrvDefault(gui.config.servers[at].url.clone()));
             }),
             ("Enter in Manage servers", |gui, at| {
                 (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
@@ -5723,7 +7795,7 @@ mod tests {
                 assert_eq!(gui.servers.switching.as_deref(), Some(id), "{what}");
                 assert!(said(&gui).is_some_and(|words| words.starts_with("reaching ")), "{what}: {:?}", gui.note);
                 deliver(&mut gui, Event::NeedsLogin { server: server.into(), id: id.into(), token: Some(token.into()) });
-                assert!(signs_in_at(&gui, server), "{what}: the form is up");
+                assert!(signs_in_at(&gui, id), "{what}: the form is up");
             }
         }
     }
@@ -5754,7 +7826,7 @@ mod tests {
         for (what, other) in others {
             let mut gui = down_after_a_search(ATTIC, false);
             let at = other(&mut gui);
-            gui.act(Act::SrvSwitch(at));
+            gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
             assert_eq!((gui.app.searched(), gui.app.path.as_str()), (None, ""), "{what}");
             assert!(gui.app.search_hits.is_none(), "{what}");
             assert_eq!(asked_with(&gui).len(), 1, "{what}");
@@ -5846,14 +7918,14 @@ mod tests {
         let _scratch = Scratch::new("gui-chosen-twice");
         let mut gui = down_after_a_search(ATTIC, false);
         let at = saved_at(&gui, ATTIC);
-        gui.act(Act::SrvSwitch(at));
+        gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
         assert_eq!(asked_with(&gui), [(ATTIC, Some("at"))]);
         gui.pending.clear();
         for waited_for in [true, false] {
             if !waited_for {
                 (gui.servers.switching, gui.note) = (None, None);
             }
-            gui.act(Act::SrvSwitch(at));
+            gui.act(Act::SrvSwitch(gui.config.servers[at].url.clone()));
             assert!(gui.pending.is_empty() && gui.app.connecting, "{:?}", gui.pending);
             assert_eq!(gui.servers.switching.as_deref(), Some(ATTIC));
             assert!(gui.note.is_some());
@@ -5878,10 +7950,11 @@ mod tests {
         for trusted in [true, false] {
             let mut gui = two_server_gui();
             gui.app.connected = false;
-            gui.app.session.self_signed = !trusted;
-            deliver(&mut gui, Event::NeedsLogin { server: ATTIC.into(), id: ATTIC.into(), token: None });
+            let session = &mut gui.app.session;
+            (session.server, session.server_id, session.self_signed) = (elsewhere.into(), elsewhere.into(), !trusted);
+            deliver(&mut gui, Event::NeedsLogin { server: elsewhere.into(), id: elsewhere.into(), token: None });
             let form = gui.servers.form.as_mut().expect("the form");
-            (form.server, form.self_signed, form.password) = (elsewhere.into(), trusted, "pw".into());
+            (form.username, form.self_signed, form.password) = ("paul".into(), trusted, "pw".into());
             submit_form(&mut gui);
             let sent = |e: &Effect| matches!(e, Effect::Api(ApiCmd::Login { self_signed, .. }) if *self_signed == trusted);
             assert!(gui.pending.iter().any(sent), "{:?}", gui.pending);
@@ -5937,12 +8010,40 @@ mod tests {
         gui.queue_open = false;
         gui.active = super::super::SETTINGS_NAV;
         open_room(&mut gui);
-        gui.servers.cursor = 1;
+        gui.act(Act::SrvRow(1));
         gui.act(super::super::Act::Screen(Screen::NowPlaying));
         super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Enter));
         assert!(gui.servers.switching.is_none(), "Enter on the screen switches nothing");
         super::super::handle_key(&mut gui, KeyEvent::from(KeyCode::Esc));
         assert_eq!(gui.screen, Screen::Library, "Esc leaves the screen, not the hidden room");
         assert!(gui.in_settings_room(SettingsRoom::Servers), "which stands where it was");
+    }
+
+    /// The queue panel had been given the keys, and the room took them: "d",
+    /// for the song in hand, made a server the default and switched to it.
+    /// Until Esc gives them back they are the panel's.
+    #[test]
+    fn the_manage_room_leaves_the_queue_its_keys() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let _en = english();
+        let _scratch = Scratch::new("gui-manage-queue");
+        let mut gui = two_server_gui();
+        gui.config_ok = true;
+        config::save(&gui.config).unwrap();
+        (gui.active, gui.settings_room) = (super::super::SETTINGS_NAV, Some(SettingsRoom::Servers));
+        for name in ["a", "b", "c"] {
+            gui.app.push_queue(crate::api::types::Track { filepath: format!("music/{name}.mp3"), metadata: Default::default() });
+        }
+        draw(&mut gui);
+        let press = |gui: &mut Gui, code: KeyCode| super::super::handle_key(gui, KeyEvent::from(code));
+        gui.act(Act::QueueRow(0));
+        press(&mut gui, KeyCode::Down);
+        press(&mut gui, KeyCode::Char('d'));
+        assert_eq!(gui.app.queue.items.len(), 2, "the song is out");
+        assert_eq!((gui.config.default_server.as_deref(), gui.app.session.server_id.as_str()), (None, ATTIC));
+        press(&mut gui, KeyCode::Esc);
+        assert!(gui.in_settings_room(SettingsRoom::Servers) && gui.servers.cursor == 0, "the room is as it was");
+        press(&mut gui, KeyCode::Down);
+        assert_eq!(gui.servers.cursor, 1, "and has its keys again");
     }
 }

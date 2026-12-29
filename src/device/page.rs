@@ -474,6 +474,12 @@ impl Page {
         }
     }
 
+    /// A test asks the GUI for something, as a card's button does.
+    #[cfg(test)]
+    pub(crate) fn want(&mut self, wants: Wants) {
+        self.wants = Some(wants);
+    }
+
     /// What the GUI is asked to do for a card, taken once.
     pub(crate) fn take_wants(&mut self) -> Option<Wants> {
         self.wants.take()

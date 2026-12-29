@@ -6384,7 +6384,11 @@ pub(crate) mod tests {
         gui.act(Act::Disc(DiscAct::TileList(0)));
         let rows = draw(&mut gui, 100, 30);
         assert_eq!(rows[17].chars().skip(16).take(24).collect::<String>(), "│ Open on Stage Peer B │");
-        gui.act(Act::Disc(DiscAct::TileVerb(super::super::discover::TileVerb::OpenOn(1))));
+        // Another server is saved first in the list as the row is pressed: it
+        // is still Stage Peer B's row, where its number was the host's then.
+        let pressed = gui.ui.hit(Position { x: 20, y: 17 }).expect("its row");
+        gui.config.servers.insert(0, crate::config::ServerEntry { url: "http://barn.local:3000".into(), ..Default::default() });
+        gui.act(pressed);
         assert_eq!(gui.app.session.peer, Some((HOST.to_string(), B)), "the session moved to Stage Peer B");
         assert_eq!(gui.active, super::super::ALBUMS_NAV, "the Albums room");
         assert!(

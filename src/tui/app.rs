@@ -1966,11 +1966,20 @@ pub struct App {
     /// The guest token of the session's own Connect, the last one out, where
     /// it goes over a peer's own tunnel.
     connecting_direct: Option<String>,
+    /// The sign-in that the shell's form sent for the session is out
+    /// (`gui::servers::submit_form`): what comes of another server until it
+    /// is answered is not seated over it. The session is not `connecting`
+    /// meanwhile, and its room goes on saying that it is offline.
+    pub(crate) signing_in: bool,
     /// The rooms' asks, for a guest ticket that lapses under them.
     room_asks: RoomAsks,
     /// Moves of a session's transport still out: the worker answers each with
-    /// a `Retargeted` or a `RetargetFailed`.
+    /// a `Retargeted` or a `RetargetFailed`, in the order they were asked.
     moves_out: u32,
+    /// How many of those were asked before the Connected that the session was
+    /// seated by last. That one says where it goes, to the worker too, and
+    /// what comes of them moves nothing ([`App::move_answered`]).
+    moves_void: u32,
     /// The failures of the session's moves since one last landed, for the
     /// ladder they are made again by ([`App::move_when_due`]). None too once
     /// the session is another.
@@ -2414,8 +2423,10 @@ impl App {
             direct_offered: Default::default(),
             peer_bridges: Default::default(),
             connecting_direct: None,
+            signing_in: false,
             room_asks: RoomAsks::default(),
             moves_out: 0,
+            moves_void: 0,
             move_retry: None,
             seated_direct: false,
             seated_as: String::new(),
@@ -5180,18 +5191,36 @@ impl App {
         self.row_reach_checked(&item.origin)
     }
 
-    /// A row's reach for a read, or `None` for the session's own rows —
-    /// the session client serves those.
     /// A row's own server when it is not the session's (contract clause 30)
     /// — `None` means the session's client. A row whose server cannot be
     /// reached is refused rather than answered `None`: the worker would read
     /// that as the session's client and send the row's rating, playlist add
     /// or shape ask to the wrong server (the review's dialling-tunnel row).
+    ///
+    /// The session's client is its own server's only while that is connected.
+    /// Until the server picked has answered it is still the last one's: the
+    /// session's own rows are asked for by their address then.
     pub(crate) fn row_reach_checked(&self, origin: &Origin) -> Result<Option<Reach>, String> {
-        if self.is_session_origin(origin) {
+        if self.connected && self.is_session_origin(origin) {
             return Ok(None);
         }
-        self.reach(origin).map(Some)
+        self.reach_where_it_stands(origin).map(Some)
+    }
+
+    /// [`App::reach`] where the row's server stands now, and takes requests.
+    /// The port that a tunnel of the session's has left may be another's, and
+    /// so may an address the session is not connected at.
+    fn reach_where_it_stands(&self, origin: &Origin) -> Result<Reach, String> {
+        let offline = || t!("gui.srv.offline", server = self.server_name_of(&origin.server)).to_string();
+        let answers = self.connected && !crate::quickconnect::is_tunnel_id(&origin.server);
+        if self.is_session_origin(origin) && !answers && !self.session_is_direct() {
+            let stands = self.sign_in_address(&origin.server);
+            if !stands.is_some_and(|(at, _)| crate::config::same_server(&at, &self.session.server)) {
+                return Err(offline());
+            }
+        }
+        let reach = self.reach(origin)?;
+        if crate::api::server_url::takes_requests(&reach.base) { Ok(reach) } else { Err(offline()) }
     }
 
     /// Ask for one cover by the art file that names it, unless the cache
@@ -5273,14 +5302,7 @@ impl App {
             if !self.wants_art(file) {
                 continue;
             }
-            let reach = if self.is_session_origin(&item.origin) {
-                None
-            } else {
-                match self.reach(&item.origin) {
-                    Ok(reach) => Some(reach),
-                    Err(_) => continue,
-                }
-            };
+            let Ok(reach) = self.row_reach_checked(&item.origin) else { continue };
             asks.push((index, reach));
         }
         if asks.is_empty() {
@@ -5536,9 +5558,9 @@ impl App {
         // Its server is asked by its address, the session's own too. What
         // rides the session's client is asked of whichever server that is
         // when the worker comes to it: the last one's until the one browsed
-        // has answered, or a pasted code's once that is through, and the
-        // answer was filed as this one's. While it has no address, nothing.
-        let reach = Some(self.reach(origin).ok().filter(|reach| !reach.base.is_empty())?);
+        // has answered, and the answer was filed as this one's. While it has
+        // no address, nothing.
+        let reach = Some(self.reach_where_it_stands(origin).ok()?);
         let song = SeedKey::new(origin, filepath);
         if self.waveforms.contains_key(&song) {
             return None;
@@ -5993,6 +6015,7 @@ impl App {
             event @ (Event::Connected { .. }
             | Event::ServersDiscovered(_)
             | Event::NeedsLogin { .. }
+            | Event::ConnectFailed { .. }
             | Event::Unauthorized { .. }) => {
                 // A connect is when owed plays can go out again
                 // (play-reporting contract, clause 8).
@@ -6380,12 +6403,12 @@ impl App {
             Event::Reachable { server, reachable } => self.probe_answered(&server, reachable),
             Event::DirectAccess { parent, id, answer } => self.consume_direct(&parent, id, answer),
             Event::Retargeted { identity, server, token } => {
-                self.moves_out = self.moves_out.saturating_sub(1);
+                let counts = self.move_answered();
                 self.path_came_up();
                 // Not while a Connect is out: the move was asked before the
                 // session was left and taken up again, and the Connect says
-                // where it goes now.
-                if self.connected && crate::config::same_server(&identity, &self.session.server_id) {
+                // where it goes now. Nor once that has said so.
+                if counts && self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
                     self.move_retry = None;
@@ -6395,7 +6418,7 @@ impl App {
                 Vec::new()
             }
             Event::RetargetFailed { identity, why, refused } => {
-                self.moves_out = self.moves_out.saturating_sub(1);
+                let counts = self.move_answered();
                 let what = self.server_name_of(&identity);
                 // A 401's own words are the command line's.
                 let says = match &refused {
@@ -6408,7 +6431,7 @@ impl App {
                 // The session keeps the transport it had; say why the move
                 // did not happen, the first time. A room that waited for it is
                 // told the reason alone: where it stays is what refused it.
-                if crate::config::same_server(&identity, &self.session.server_id) {
+                if counts && crate::config::same_server(&identity, &self.session.server_id) {
                     let first = self.move_failed();
                     let told = !self.renewal_coming() && self.end_lapsed_waits(&says);
                     if first && !told {
@@ -6429,8 +6452,12 @@ impl App {
                 }
                 None => Vec::new(),
             },
+            // Whether a pasted code is still wanted the shell knows, which
+            // hands on what is in it (`Event::undialled`).
+            Event::Dialled { .. } => Vec::new(),
+            // It names no ask, and ends no wait for a server: a Connect that
+            // fails says so itself (`Event::ConnectFailed`).
             Event::Error(e) => {
-                self.connecting = false;
                 self.undo_browse();
                 // A mood re-ask this error answers will never land: the
                 // node goes back to the rows' own filter, so the strip names

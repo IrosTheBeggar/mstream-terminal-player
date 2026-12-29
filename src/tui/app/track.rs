@@ -18,7 +18,7 @@ pub struct RatingWrite {
 }
 
 /// The server's playlist names for the add-to-playlist picker (clause 12):
-/// not asked yet (or out), asked and refused, or listed.
+/// not asked yet (or out), refused or not to be asked for, or listed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum PlaylistNames {
     #[default]
@@ -280,12 +280,14 @@ impl App {
         self.track_info = Some(track);
     }
 
-    /// Ask a track's server for its playlist names (clause 12).
+    /// Ask a track's server for its playlist names (clause 12). Where it
+    /// cannot be asked no answer will come: they could not be listed.
     pub(crate) fn fetch_playlist_names(&mut self, origin: &Origin) -> Vec<Effect> {
         self.playlist_names = PlaylistNames::Unasked;
         let reach = match self.row_reach_checked(origin) {
             Ok(reach) => reach,
             Err(why) => {
+                self.playlist_names = PlaylistNames::Failed;
                 self.error(why);
                 return Vec::new();
             }

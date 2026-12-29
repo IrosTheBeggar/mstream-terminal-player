@@ -52,6 +52,7 @@ impl App {
         // paths, the guest token — rather than through the parent's
         // proxies (contract clause 27).
         self.connecting_direct = None;
+        self.signing_in = false;
         // The tunnel waited for until now may be the last server's: up later,
         // it would have this one's token sent through it.
         self.pending_tunnel = None;
@@ -217,6 +218,17 @@ impl App {
         }
     }
 
+    /// A move of the session's is answered. Whether that still counts: not
+    /// where the session was seated once more after it was asked. The worker
+    /// went where that Connected says as it was told of it, whatever move it
+    /// had made before ([`ApiCmd::Seat`]).
+    pub(super) fn move_answered(&mut self) -> bool {
+        self.moves_out = self.moves_out.saturating_sub(1);
+        let void = self.moves_void > 0;
+        self.moves_void = self.moves_void.saturating_sub(1);
+        !void
+    }
+
     /// A move of the session's failed: one more rung before the next. Whether
     /// it is the first since the session last moved, or was seated.
     pub(super) fn move_failed(&mut self) -> bool {
@@ -269,8 +281,10 @@ impl App {
         !self.connected && self.is_picked(id) && *token == self.session.token
     }
 
-    /// Whether `id` is the server the session is for.
-    fn is_picked(&self, id: &str) -> bool {
+    /// Whether `id` is the server the session is for. A Connected of any other
+    /// is a server's that was left before it answered, unless it is a pasted
+    /// code's, which the shell knows by its number (`gui::servers`).
+    pub(crate) fn is_picked(&self, id: &str) -> bool {
         crate::config::same_server(id, &self.identity_or_server())
     }
 
@@ -305,11 +319,17 @@ impl App {
             && (self.session_is_direct() || self.moves_out == 0)
     }
 
+    /// Whether the session waits for its own server: its Connect is out, or
+    /// the sign-in that the shell's form sent for it.
+    fn is_asking(&self) -> bool {
+        self.connecting || self.signing_in
+    }
+
     /// Whether a Connected as `id` is of a server left before it answered:
-    /// the Connect of the one picked since is still out, and what the session
-    /// is, its answer says. A sign-in may come back under another name.
+    /// the one picked since is still asked, or signed in at, and what the
+    /// session is, its answer says.
     pub(crate) fn overtaken(&self, id: &str) -> bool {
-        self.connecting && !self.is_picked(id)
+        self.is_asking() && !self.is_picked(id)
     }
 
     /// Whether `tab`'s room waits for an answer: a search out waits in the
@@ -523,6 +543,35 @@ impl App {
         }))
     }
 
+    /// The edit just saved is of the server whose session is up, or of the
+    /// parent of its peer: `saved`, from the book. The session goes on where
+    /// it is, with the token and the trust that are saved now, once that has
+    /// answered to them. A peer read over its own tunnel has its guest's, and
+    /// no other. Nor is the new token shown to the address that a session was
+    /// left at as its server's was edited: it is another server's, perhaps.
+    pub(crate) fn take_up_the_edit(&mut self, saved: &super::KnownServer) -> Option<Effect> {
+        let trust = saved.self_signed && !crate::quickconnect::is_tunnel_id(&saved.id);
+        let as_it_was = self.session.token == saved.token && self.session.self_signed == trust;
+        if as_it_was || self.session_is_direct() || self.session_on_peer_bridge() {
+            return None;
+        }
+        let (server, local_token) = self.sign_in_address(&saved.id)?;
+        if !crate::config::same_server(&server, &self.session.server) {
+            return None;
+        }
+        self.session.self_signed = trust;
+        self.moves_out += 1;
+        Some(Effect::Api(ApiCmd::Retarget {
+            identity: self.session.server_id.clone(),
+            session: self.seated_as.clone(),
+            server,
+            token: saved.token.clone(),
+            self_signed: trust,
+            peer: self.session.peer.as_ref().map(|(_, id)| *id),
+            local_token,
+        }))
+    }
+
     /// Connect the session through the tunnel under `transport`: at once
     /// when it is up, after opening it when it is not — `TunnelUp` then
     /// finishes the job.
@@ -595,6 +644,7 @@ impl App {
         let renamed = self.session.server_id != picked;
         let down = renamed && !self.connected;
         self.connecting &= !down;
+        self.signing_in &= !down;
         down || renamed && (self.session_on_peer_bridge() || self.moves_out > 0)
     }
 
@@ -702,6 +752,24 @@ impl App {
             .as_ref()
             .filter(|(parent, _)| crate::config::same_server(parent, identity))
             .map(|(_, id)| *id)
+    }
+
+    /// Where a sign-in with an account of the server `account` goes now, and
+    /// the loopback token that opens that way: the address the server goes
+    /// by, or the bridge of its tunnel. None while the tunnel is not up. To
+    /// be asked as the sign-in is sent: the port a tunnel had when its server
+    /// asked can be another server's a moment later, and the password would
+    /// be that one's to read.
+    pub(crate) fn sign_in_address(&self, account: &str) -> Option<(String, Option<String>)> {
+        if !crate::quickconnect::is_tunnel_id(account) {
+            return Some((account.to_string(), None));
+        }
+        match self.tunnels.get(account) {
+            Some(super::TunnelState::Up { local_url, local_token, .. }) => {
+                Some((local_url.clone(), Some(local_token.clone())))
+            }
+            _ => None,
+        }
     }
 
     /// Point the session at another saved server and reconnect — the GUI's
@@ -845,15 +913,18 @@ impl App {
                 if let Some(path) = opens_at {
                     self.path = path;
                 }
+                let seat = ApiCmd::Seat { server: server.clone(), identity: id.clone(), token: token.clone() };
                 self.seated_as = id.clone();
+                self.moves_void = self.moves_out;
                 self.unpaired.clear();
                 self.connected = true;
-                self.connecting = false;
+                (self.connecting, self.signing_in) = (false, false);
                 self.move_retry = None;
                 self.session.server = server;
                 self.session.server_id = id;
                 self.note_the_seat();
                 let just_signed_in = username.is_some() && token.is_some();
+                let asked_no_account = username.is_none() && token.is_none();
                 if token.is_some() {
                     self.session.token = token;
                 }
@@ -870,6 +941,19 @@ impl App {
                 }
                 if username.is_some() {
                     self.session.username = username;
+                }
+                // A code pasted while a peer is browsed, whose parent it leads
+                // to and is saved under. Where that asks for no account the
+                // token in hand is from before, and can be the peer's guest's:
+                // the parent is saved with its own.
+                let parent = self.session.peer.as_ref().map(|(parent, _)| parent);
+                let known = parent.and_then(|parent| self.servers.iter().find(|s| crate::config::same_server(&s.id, parent)));
+                let newly_paired = asked_no_account
+                    && parent.is_some()
+                    && self.session.tunnel_code.is_some()
+                    && known.and_then(|known| known.pairing.as_ref()) != self.session.tunnel_code.as_ref();
+                if newly_paired {
+                    self.session.token = known.and_then(|known| known.token.clone());
                 }
                 self.capabilities = crate::api::types::Capabilities::from(ping.as_ref());
                 // A peer keeps none of the optional features: its similar
@@ -931,6 +1015,8 @@ impl App {
                 // path is a promise about how the server will spell it.
                 self.opening = true;
                 let mut effects = vec![
+                    // Ahead of all that is asked of it.
+                    Effect::Api(seat),
                     Effect::Api(ApiCmd::Browse(self.opening_path())),
                     Effect::Audio(AudioCmd::SetVolume(self.volume)),
                     Effect::Audio(AudioCmd::SetCrossfade(self.crossfade)),
@@ -945,10 +1031,10 @@ impl App {
                 // a pairing code, which is the only way back to this server
                 // even when it needs no login at all. A peer session holds
                 // the parent's, saved under the parent already unless a
-                // sign-in was made on the way to it.
+                // sign-in was made on the way to it, or its code pasted.
                 let signed_in = self.session.token.is_some() && self.session.username.is_some();
                 let worth_saving = match self.session.peer {
-                    Some(_) => just_signed_in,
+                    Some(_) => just_signed_in || newly_paired,
                     None => signed_in || self.session.tunnel_code.is_some(),
                 };
                 if worth_saving {
@@ -1010,6 +1096,11 @@ impl App {
                     self.info(t!("conn.renewing", server = what));
                     return self.begin();
                 }
+                // A sign-in sent without an account carries no token, whatever
+                // the session has: this answers it.
+                if token.is_none() && self.is_picked(&id) {
+                    self.signing_in = false;
+                }
                 // A reply from a connection attempt that has been overtaken —
                 // we already reached somewhere else, or are on the way there.
                 // Applying it would drag the session back to a login form.
@@ -1018,14 +1109,25 @@ impl App {
                 }
                 self.connecting = false;
                 // A tunnel that came up and was asked to sign in: the shell's
-                // form carries the loopback address, a real, working endpoint
-                // for the sign-in about to happen; the identity is what the
-                // session is filed under, a peer's where it is made for one.
+                // form holds the identity of the server whose account signs
+                // in, and where that stands is looked up as it is sent
+                // ([`App::sign_in_address`]).
                 self.info(if self.tunnel_at(&server).is_some() {
                     t!("gui.srv.tunnel_signin")
                 } else {
                     t!("gui.srv.sign_in")
                 });
+                Vec::new()
+            }
+            // Of a server left before it answered, or of an ask from before
+            // the one that was: nobody waits for it.
+            Event::ConnectFailed { id, .. } if self.connected || !self.is_picked(&id) => Vec::new(),
+            Event::ConnectFailed { why, .. } => {
+                (self.connecting, self.signing_in) = (false, false);
+                self.clear_pending();
+                self.undo_browse();
+                self.put_back_moods();
+                self.error(why);
                 Vec::new()
             }
             Event::Unauthorized { token } => {
@@ -1048,7 +1150,7 @@ impl App {
                 self.error(t!("conn.expired"));
                 Vec::new()
             }
-            // The caller matches exactly the four arms above.
+            // The caller matches exactly the events above.
             _ => Vec::new(),
         }
     }
@@ -1082,6 +1184,15 @@ impl App {
                 if self.pending_tunnel.as_deref() == Some(id.as_str()) {
                     self.pending_tunnel = None;
                     effects.extend(self.connect_over_tunnel(&id));
+                } else if self.session.server.is_empty()
+                    && crate::config::same_server(&id, self.session_transport())
+                    && let Some((at, _)) = self.sign_in_address(&id)
+                {
+                    // Up at a later dial than the one its Connect waited for.
+                    // The browser stays offline until the user tries again,
+                    // but this is where the server's songs are, and where all
+                    // that is asked for one of them goes.
+                    self.session.server = at;
                 }
                 // The row parked on it starts — at its restored spot when it
                 // holds one (contract clause 37).

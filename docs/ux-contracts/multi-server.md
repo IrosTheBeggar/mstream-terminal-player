@@ -44,7 +44,7 @@ remove the server it shipped with.
 
 **The server list** is stored in order; index 0 is the default. Federated
 peers are appended as the reconcile finds them and *displayed* grouped
-under their parent (the stored order is what actions key on). Each entry
+under their parent (an action keys on the entry's identity: clause 4). Each entry
 is one of three kinds — a **standard** server (a URL, optional
 credentials), a **Quick Connect** server (a pairing code is its identity;
 its URL is a placeholder for the live loopback tunnel), or a **federated
@@ -88,6 +88,14 @@ parent changes a peer's label only.
 4. **Order.** Stored order is display order, except that each peer sits
    directly under its parent. Index 0 is the default and wears the star;
    the Make default action is absent on that row.
+   *This surface:* a server that signs in moves to the front of the list,
+   and that can be while a row of the picker or of Manage servers is under
+   the pointer, or a question about one stands. What is pressed goes to the
+   server whose row or words were pressed, and Yes to the one that was asked
+   about, wherever they stand by then. The light in Manage servers goes with
+   its server too, and the keys with the light. One that was added has it, and
+   where a server is taken off the list, what stands in its place then
+   *(2026-12-22)*.
 5. **Adding — the fields.** Server URL (needed; must parse to an origin;
    stored as scheme + host + port), a **Public access** switch (stands the
    username and password down and persists them empty), an **Accept a
@@ -106,6 +114,24 @@ parent changes a peer's label only.
    a name without a dot, and the private addresses, a tailnet's among them.
    A password goes with the page it was typed on: Back, or a server picked
    from those found, empties it *(2026-12-22)*.
+   *This surface:* one of the servers' dialogs is up at a time: a form, the
+   question before a server is removed, or a pairing code's window. Opening
+   one closes the server menu, and puts away what was up as its own way out
+   does, a password typed there and a code being dialled with it. A pasted
+   code whose server asks for a sign-in goes on in the sign-in's form, and
+   is kept. Once a form was sent only Cancel does anything until the answer
+   comes: the button beside its own says so then, in the place of Back, and
+   the close mark and Esc do the same, at a sign-in too. No field of it is
+   held then, and nothing else lights under the pointer *(2026-12-22)*. A
+   pasted code that is called off opens nothing, however far it had got: the
+   server that was browsed is browsed still, and nothing is saved
+   *(2026-12-22)*.
+   On the Quick Connect page the letters are the code's, and take the cursor
+   to it, on whichever row it stands; so is a paste. In no field of these
+   forms does Ctrl with a letter type it; AltGr does *(2026-12-22)*.
+   The page shows four of the servers found, and the rest by the arrows and
+   the wheel. Enter on one that the wheel has left off the page shows it;
+   the next Enter takes it *(2026-12-22)*.
 6. **Adding — the connect check, in order.** Ping the origin (5 s). A 200
    saves the entry with no token. Otherwise, public access on → "Could not
    reach server. If it requires login, turn off "Public access" and add
@@ -122,23 +148,45 @@ parent changes a peer's label only.
    leaves it alone. A peer has no edit form: its row opens Info instead.
    *This surface:* where the server picked is that one, or a peer of it,
    and no session is up, an edit that changes its address, its sign-in or
-   its trust has it asked again as it is saved, with those; and a form put
+   its trust has it asked again as it is saved, with those. A session that
+   is up goes on with the new sign-in and the trust where it is, and as
+   another account it is connected anew; so it does as the server it is on
+   is added again. And a form put
    away before its server has answered, an Add's or an Edit's, saves
-   nothing and opens nothing *(2026-12-22)*.
+   nothing and opens nothing *(2026-12-22)*. What it is to save and cannot
+   write, it says, and stays with what was typed, but for the password; a
+   default, a hide or a removal that is not written is said at the bottom,
+   and so is a sign-in that is not kept with its server, once that is up
+   *(2026-12-22)*. The MP3 Player page opens an edit to sign in again, on
+   the account, not in public mode. A server behind a pairing code has no
+   edit here, and nothing opens for it yet; picked in the header it asks for
+   its sign-in.
 8. **Sessions.** Credentials belong to the entry. The record never
    re-logs-in on a 401: an expired session surfaces as a failed request,
    and the fix is editing the server. *This surface re-prompts — see the
-   deviations log — but never at a peer's own tunnel (clause 27), nor over
-   what is open: a form being filled in, the question before a server is
-   removed, a pairing code's window. The room says then that the server is
-   offline, and Try again asks for the sign-in. So it does once the form
-   was put away: it stays away, whatever is refused after that, until Try
-   again or a pick asks (2026-12-22).* The trust in a self-signed
+   deviations log — but never at a peer's own tunnel (clause 27), and the
+   form opens by itself only where the user's hands are free. While a
+   window, the list of the servers or the question before a quit is up,
+   the MP3 Player tab writes, the mini player is drawn or a word stands in
+   the field that has the keys, the line at the bottom says "this server
+   needs a sign-in". The form opens as that is done with and no key or
+   button was pressed for a second, but after a pick or Try again at once.
+   A field without a word holds nothing back, save on Admin and the MP3
+   Player tab, where any field with the keys does. The Stats page and the MP3
+   Player tab have no such line: that of their keys says it there. It is let
+   go of where the server is asked
+   again, is left or is removed. Once the form was put away it stays away,
+   whatever is refused after that, until Try again or a pick asks
+   (2026-12-22).* The trust in a self-signed
    certificate belongs to the entry as well: *on this surface a server that
    comes up in the place of another, by its answer alone, has the trust its
    own entry has, a connected one its parent's, and one reached through a
    tunnel none. One that is not saved keeps what its sign-in was sent with
-   (2026-12-22).*
+   (2026-12-22).* *The sign-in this surface asks for names the server whose
+   account it wants, as the list does: a connected one's parent, never a
+   port on this computer. What is typed goes where that server stands as it
+   is sent. While its tunnel is down nothing is sent: the form says that it
+   is offline, and the password is typed again (2026-12-22).*
 9. **Each entry shows its server's version** when known ("Server
    v{version}", else "Server version unknown"), and a Quick Connect entry
    that is current shows its path — Direct or Relay — while connected.
@@ -196,8 +244,12 @@ parent changes a peer's label only.
     Server" and leaves the selection standing — the choice was made, the
     server is the thing that failed. *This surface:* a server left for
     another before it answered opens no session, and asks for no sign-in,
-    when it answers at last *(2026-12-22; the log has the few cases where
-    one still opens)*.
+    when it answers at last *(2026-12-22)*. The one picked is waited for until it has answered
+    itself, and so is a sign-in that is on its way: what another server
+    says meanwhile, or a request that fails in a room, ends neither, and
+    puts nobody in its place *(2026-12-22)*. A pasted code's server tells
+    the form it was pasted in, and the server that is browsed hears nothing
+    of it.
 
     *This surface:* the server the session is on, chosen again while it is
     down, is tried again and not switched to *(2026-12-22)*: in the picker,
@@ -249,10 +301,10 @@ parent changes a peer's label only.
     (clause 26) at mint and on every refresh, whatever the peer reports.
     *This surface* *(2026-12-22)*: all that is kept of it by its id goes by
     the fresh one with the record: its queued tracks, the default server,
-    Auto DJ's server and its seed songs, the plays not reported yet. A
-    session on it goes on with it there, in the folder it is in, at the
-    moment clause 23 gives; until then the peer is called by its name, and
-    nothing says that it is no longer shared.
+    Auto DJ's server and its seed songs, the plays not reported yet, the
+    light in Manage servers. A session on it goes on with it there, in the
+    folder it is in, at the moment clause 23 gives; until then the peer is
+    called by its name, and nothing says that it is no longer shared.
 23. **Missing.** A peer the parent stops listing is **flagged, not
     deleted** — queued tracks point at it. It leaves the picker, its
     Manage row reads "No longer shared by {parent}", and **Forget** (the
@@ -268,13 +320,15 @@ parent changes a peer's label only.
     pasted code is being dialled (the MP3 Player tab's hold nothing up: a
     switch leaves that tab alone); whether the peer was open, on its way or
     had failed. "Reaching {parent}…" covers the note meanwhile, and it
-    stands again once the parent has answered. Where the session has gone
-    elsewhere by then, or the peer is listed again, nothing moves. A parent
-    that cannot be gone to, its pairing code gone, says so, and one that is
-    not saved any more leaves the note: the session stays. The parent's list
-    is asked as a session starts on the parent, so a peer dropped during a
-    long visit is noticed when the parent is next opened. **Forget** of the
-    browsed peer goes to the parent first, as Hide does (clause 24).
+    stands again once the parent has answered. An error of what was asked of
+    the peer does not cover it: the note says why. Where the session has
+    gone elsewhere by then, or the peer is listed again, nothing moves. A
+    parent that cannot be gone to, its pairing code gone, says so, and one
+    that is not saved any more leaves the note: the session stays. The
+    parent's list is asked as a session starts on the parent, so a peer
+    dropped during a long visit is noticed when the parent is next opened.
+    **Forget** of the browsed peer goes to the parent first, as Hide does
+    (clause 24).
 24. **Hidden.** A user choice that survives every reconcile (a "remove"
     would only last until the parent's list was mirrored again). A hidden
     peer leaves the picker but stays addressable — "Hidden peers keep
@@ -286,7 +340,9 @@ parent changes a peer's label only.
 25. **A peer's Manage row**: branch glyph, name, "via {parent}"; actions
     Info · Make default (if selectable) · Hide / Show (while listed) ·
     Forget (once missing). **No Edit, no Remove while listed** — a peer is
-    the parent admin's data. Row activation is Info.
+    the parent admin's data. Row activation is Info. Forget asks in its own
+    words, "FORGET SERVER" and "Forget", where a server of the reader's own
+    is removed *(2026-12-22)*.
 26. **A peer is read-only.** Its home leads with an inert note — "Read-only
     server" / "Playlists and ratings stay on your own server" (the
     terminal GUI says it with one word, "read-only", on the Files crumb
@@ -327,12 +383,14 @@ parent changes a peer's label only.
       the ticket for one that is, while the switch is still asking through
       the parent, the session moves onto it as soon as it is open; the first
       folder is asked before the move and waits for none. A move asked for a
-      session whose place another has taken meanwhile is not made. A parent
-      that is a Quick Connect server keeps its own tunnel for as long as its
-      peer is browsed: a move may fail, a sign-in be typed there first, and
-      Keep a copy, Stats and Admin ask the parent whichever way the session
-      goes. It keeps it for a queued song of its peer's as well, for as long
-      as Keep a copy is offered there (discovery-page.md clause 159).
+      session whose place another has taken meanwhile is not made, and one
+      asked before its own server was connected once more counts for nothing:
+      where the session goes the later answer says. A parent that is a Quick
+      Connect server keeps its own tunnel for as long as its peer is browsed:
+      a move may fail, a sign-in be typed there first, and Keep a copy, Stats
+      and Admin ask the parent whichever way the session goes. It keeps it for
+      a queued song of its peer's as well, for as long as Keep a copy is
+      offered there (discovery-page.md clause 159).
     - **A move that is due is made until it lands.** The session is due one
       onto the tunnel while that is open and the parent carries it, and one
       away from the port of a tunnel that has gone: onto the tunnel dialled
@@ -395,8 +453,11 @@ parent changes a peer's label only.
     incapable servers lands each track on the right endpoint.
 31. **Mixed queues are ordinary.** No verb checks homogeneity — batch
     metadata is fetched one request per server, one tunnel is kept per
-    referenced server, a rating lands on the track's source server. The
-    single-server rule exists in exactly one place: sharing (Out of scope).
+    referenced server, a rating lands on the track's source server — *also
+    while that is the session's and has not answered: it is asked by its
+    own address, or nobody is, and then the line at the bottom says that it
+    is offline (2026-12-22)*. The single-server rule exists in exactly one
+    place: sharing (Out of scope).
 32. **The verbs.** Play now (insert after the current track, jump, play).
     Add next (after the current track; at the end when nothing is
     playing). Add to end (never plays). Play from here (replace the queue
@@ -431,15 +492,25 @@ parent changes a peer's label only.
     as a Clear would. A DJ pointed at that server is disarmed. *This
     surface:* one removed while it is browsed is browsed on until another is
     picked. Neither that nor its answer lists it again, nor its peers, and
-    nor does a sign-in there *(2026-12-22)*: only adding it does.
+    nor does a sign-in there *(2026-12-22)*: only adding it does. It is asked
+    first, and the safe answer is the one that is lit: Keep stands first and
+    Enter gives it, as Esc does; `y` or a press on the other removes the
+    server. The second half of the double click that asked does not
+    *(2026-12-22)*. Its token and its pairing code go with it. Where
+    their file cannot be read or written it is left as it is, for the other
+    servers' are in it: the server is removed all the same, and the line at
+    the bottom says that its sign-in is not *(2026-12-22)*.
 36. **A missing or hidden peer keeps its tracks in the queue**; a missing
     peer's tracks simply fail at play time and walk clause 37.
 37. **The failure walk** (a track that will not load): a local copy is
     tried first (n/a here); a tunnel that is not up is brought up and the
-    spot re-seeded **without skipping**; a transient network error probes
-    connectivity — offline → pause and hold, resuming when the network
-    returns; online → retry the same track a bounded number of times,
-    then skip. Each skip says "Skipping a track that won’t play."
+    spot re-seeded **without skipping** *(also the picked server's, where
+    that came up only at a later dial: its songs play from then on, while
+    its rooms stay offline until the user tries again; 2026-12-22)*; a
+    transient network error probes connectivity — offline → pause and
+    hold, resuming when the network returns; online → retry the same track
+    a bounded number of times, then skip. Each skip says "Skipping a track
+    that won’t play."
     (debounced). Once every track has failed: offline → "Lost the
     connection — paused. Resumes when you’re back online." and pause;
     online → "Can't play these tracks — check the files or server." and
@@ -545,11 +616,11 @@ already exists (`gui.srv.*`).
 | Server URL / Quick Connect (the add tabs) | addServerTabUrl / addServerTabQuickConnect | gui.srv.method_direct / method_qc |
 | Show pairing code | irohShowPairingCode | gui.srv.act_qr |
 | Direct / Relay | irohPathDirect / irohPathRelay | — |
-| Server pairing changed — re-pair to reconnect. / Re-pair | irohBannerRepair / irohRepairAction | gui.srv.no_code (partial) |
+| Server pairing changed — re-pair to reconnect. / Re-pair | irohBannerRepair / irohRepairAction | gui.srv.no_code, on the note line, which has room for what to do alone: "add it again: Quick Connect" |
 | Server v{version} / Server version unknown | serverVersionLabel / serverVersionUnknown | (Manage shows a live version) |
 | via {parent} | serverPickerVia | — |
 | No longer shared by {parent} | federatedNoLongerListed | gui.srv.no_longer_shared (the peer's row; behind "{peer}: " on the note line, clause 23) |
-| Forget / Hide from the picker / Show in the picker | federatedForget / federatedHide / federatedShow | — |
+| Forget / Hide from the picker / Show in the picker | federatedForget / federatedHide / federatedShow | gui.srv.act_forget / act_hide / act_show; the question before Forget: forget_title / forget_yes |
 | Show in server picker — Hidden peers keep playing what you queued from them. | federationShowInPicker / federationShowInPickerNote | — |
 | Unnamed server | federationUnnamedServer | — |
 | Read-only server / Playlists and ratings stay on your own server | browserFederatedReadOnly / browserFederatedReadOnlyNote | gui.srv.read_only "read-only" (the note's first half alone, since 2026-10-27) |
@@ -575,6 +646,7 @@ New, written here (ten locales at implementation):
 |---|---|
 | Came with the installer | gui.srv.bundled |
 | This server was installed with the player, so it can't be removed from here. Other servers can be added and removed as usual. | gui.srv.bundled_note |
+| its sign-in is still saved *(clause 35, 2026-12-22)* | gui.srv.removed_not_signin |
 | connected to {server} ({n} library / libraries) *(the ping's status line; the e2e legs gate on its "connected to")* | conn.connected_one / few / many / other |
 | connecting to {server}… *(a server found on this network, chosen)* | conn.connecting |
 | the pairing code for the last server is gone — paste it again to reconnect | conn.code_gone |
@@ -613,7 +685,7 @@ Idiom mapping, per the kit's conventions (docs/ui-kit.md):
 |---|---|
 | App-bar picker | The header dropdown — exists; gains grouped peers, "via {parent}", the branch glyph, and the Add server row |
 | Manage Servers screen + ⋮ row menu | The Manage Servers room — exists; verbs are keys (Enter switch · e edit · d default · p pair · x remove) and hover verbs; peers add h hide/show and, once missing, x Forget |
-| Remove dialog | The kit warning modal — exists ("REMOVE SERVER · Forget %{server}?" with the pairing-code note); no checkbox |
+| Remove dialog | The kit warning modal — exists ("REMOVE SERVER · Forget %{server}?" with the pairing-code note; "FORGET SERVER" for a peer): gold, no [X], Keep first and lit; `y` removes, Enter or Esc keeps; no checkbox |
 | Peer row (`└` branch glyph) | The same glyph — the record's `kPeerBranch` is a box-drawing character; hidden peers dim |
 | Read-only note row | The word "read-only" after the Files crumb and on the Artists, Genres and Recent headings (` · read-only`), giving way first where the line is short (discovery-page clause 155) |
 | Snackbars / toasts | The note line above the bar |
@@ -1062,7 +1134,7 @@ additions to drawn idioms. Revisit if discussion disagrees.
     with all that had been typed. The other way about it took the place of
     Add a server, half filled in, and it opened over the question before a
     server is removed, which went on taking the keys: a "y" in the name was
-    its Yes. It opens over neither now (clause 8), nor by itself for a server
+    its Yes. It waits for both now (clause 8), and does not open for a server
     just removed or a peer of its, or once it was put away: more than one
     ask can be out then, and each is refused. Such a refusal also came in
     the place of the form whose password was on its way, and nothing was
@@ -1138,7 +1210,8 @@ additions to drawn idioms. Revisit if discussion disagrees.
     all the same: an old one is what the next launch dials;
   - a code pasted for a server of the list asks for its password again;
   - in the GUI a server whose code is taken back while it is being
-    connected opens for that run, and is not listed;
+    connected opens for that run, and is not listed (mended by this day's
+    entry on a code that is called off);
   - the peers of a server opened with `--server`, one without accounts that
     is on no list, are listed before it is: picked, they say that the server
     they are reached through is gone, until another one is picked or the
@@ -1154,17 +1227,21 @@ additions to drawn idioms. Revisit if discussion disagrees.
     it, the `..` row does nothing until that library has been listed again;
   - a read of the last server that fails while the switch is out ends the
     wait for it: the room says that the server picked is offline until it
-    answers, and a server left may open meanwhile;
+    answers, and a server left may open meanwhile (mended by this day's
+    entry on what answers whom);
   - a server picked, left for another and picked again before it has
-    answered opens twice, with the other in between;
+    answered opens twice, with the other in between (it opens twice still,
+    and the other no longer, by this day's entry on the rooms that read the
+    server taken);
   - a listing asked of the last server can land in the next one's room;
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
   - an edit of a server whose session is up is saved and not used until it
     is next connected, its new address among it, and as it is left the
-    account's name goes back to the one the session had; and a song held
-    for a server that is away (clause 37) does not go on by itself once
-    that server's address has been put right.
+    account's name goes back to the one the session had (mended by this
+    day's entry on an edit of the server one is on, but for the address);
+    and a song held for a server that is away (clause 37) does not go on by
+    itself once that server's address has been put right.
 - **2026-12-22 — Passwords and codes stay where they belong** (clauses 5
   and 8). A sign-in sent its password over plain http past the local network
   without a word, where an Add asked first. That warning ran off the form's
@@ -1259,3 +1336,177 @@ additions to drawn idioms. Revisit if discussion disagrees.
   nobody vouches for was taken from it unasked, or its own, which the user
   had said yes to, was refused. And it had nobody's name, so what was played
   there was reported under none.
+- **2026-12-22 — What is pressed is its own server's** (clause 4). The
+  verbs of Manage servers, the rows of the picker and Discover's "Open on"
+  carried the number of a row in the list. A session that was saved between
+  the draw and the press puts its server first, and the numbers were other
+  servers' then: "edit" opened another's form, "remove" asked about another,
+  and a row of the picker opened another. Make default starred the right one
+  and switched to another, where the list had been written by a second
+  player since. They carry the server itself now, as the question before a
+  removal did already. The light in Manage servers had the number of its row
+  as well, and the keys went by that: after Enter on a server the light was on
+  another as soon as that one had opened, and "d" made the other the default
+  and switched to it. It goes with its server now.
+- **2026-12-22 — One of the servers' dialogs at a time, and one way out**
+  (clause 5). The form, the question before a removal and a pairing code's
+  window stood over one another, and the one that had the keys was not
+  always the one that was drawn: a "y" typed in a form could be the Yes to
+  a question under it. A form that waited for its answer took presses still:
+  its boxes and fields changed what it said it had sent, and Back let go of
+  a dial in passing. They lit under the pointer, too, and the field with the
+  cursor stayed held, an input method with it. And at a sign-in whose server
+  did not answer Esc did nothing, though the close mark put the form away. In
+  the Auto DJ room the
+  arrows and Enter worked the room under a form, so that Enter could start
+  the DJ or stop it: they are the form's there as everywhere else. And the
+  server menu stood on there under those keys: each closes it first now, and
+  Esc does no more (clause 12).
+- **2026-12-22 — What answers whom** (clauses 5, 8 and 13). An error did not
+  say what had failed, and an answer was not always asked whose it was. With
+  one server down and another picked, the first one's failure came in first:
+  the room called the second offline while it was on its way, and where that
+  asked for a sign-in next no form opened. A cover that would not load did
+  the same, and set free a form that was waiting, with its own words under
+  the password as if they were what became of it. While a sign-in was on its
+  way nothing was waited for at all, and a server left earlier could open in
+  its place. A server that does not answer is named now, and each wait (the
+  switch, the pasted code, the sign-in) ends by what its own server says.
+  After the failure of a server left the one picked is still the session, and
+  offline if it fails too: it was the one left that opened then. What a
+  pasted code's server says goes to its form alone; the browsed one's line
+  said it as well.
+- **2026-12-22 — A sign-in goes where its server stands** (clause 8). The
+  form kept the address that had asked, and for a Quick Connect server that
+  is a port on this computer. A tunnel that dropped and came back while the
+  password was typed had another by then, and the first could be another
+  server's tunnel: that server was sent the password. With the tunnel still
+  down it went to a port that anything may have taken. The form holds the
+  server now, and its address is looked up as it is sent. It also showed
+  that port as the server's name.
+- **2026-12-22 — A code that is called off opens nothing** (clauses 5 and
+  13). With Cancel pressed once the tunnel was up, or with a password on its
+  way, the server opened all the same, over the one that was browsed: its
+  folder and its search went, and what was opened was not in the list at the
+  next launch, or was there without its code. And until it had answered, all
+  that the rooms asked waited for it and was then asked of it. What a pasted
+  code asks goes out beside the session now, with the code's own number on
+  it. The rooms go on with the server that is browsed until the code's has
+  answered and is opened, and what is said to a number that nobody waits for
+  is let go by. A password that is on its way cannot be called back: it went
+  to the server it was typed for, and what it brought is not kept. And a code
+  pasted while a connected server is browsed is saved under the server it
+  leads to also where that asks for no account. **Left as it is:** at a server
+  that was picked, Cancel puts the form of its sign-in away and no more. A
+  password already on its way is judged there all the same, and where it was
+  right the server opens: it is the one that was picked.
+- **2026-12-22 — The rooms read the server that was taken** (clause 13). One
+  picked, another after it and then the first again, before any of them had
+  answered: the first answer opened the first server, while the other two were
+  still to come. The second opened over it then, and stayed where the last ask
+  failed. Now that an answer opens nothing where another server has been
+  picked since (the entry on what answers whom), the first one stays; but the
+  second took the connection as it answered, and the rooms would have read its
+  library under the first one's name. An answer brings its connection with it,
+  and that is read from as the answer is taken, and not before.
+- **2026-12-22 — A sign-in that waits is said, and opens by itself** (clauses
+  8 and 51). A server that asked for one while a form, a question or a
+  pairing code's window was up was called offline, and nothing said why; its
+  form opened by Try again alone. Over the list of the servers, a dialog of
+  the Admin room's or a word that was being typed it opened at once, and
+  took the next letters into the account's name; and during a write on the
+  MP3 Player tab, or in the mini player, it opened where no key worked it or
+  nobody saw it. It waits for all of these, one at a time, and then for a
+  second without a press, for the next letters can be on their way as a field
+  goes. The line at the bottom says that it waits, and on the Stats page and
+  the MP3 Player tab the line of the keys does. **Left as it is:** the room
+  itself says "is offline" of such a server still, with Try again, which
+  brings the form up (clause 13). The filter of a room and Search's box go
+  with the session itself, so what is being typed there holds the form back
+  for that second only. The Stats page with
+  its key hints off has no line at all, nor has the mini player: nothing is
+  said there of a sign-in that waits. Nor is it on the MP3 Player tab during a
+  write, whose line warns of that.
+- **2026-12-22 — The picked server's songs play once its tunnel is up**
+  (clauses 37 and 38). A server behind a pairing code was picked, the first
+  dial of its tunnel was not answered, and a later one was. The session had
+  no address until the user tried again: the song that waited for the tunnel
+  was skipped as that came up, and so was every other of the server's behind
+  it. A rating, a playlist add, a cover and a turn that Auto DJ owed were
+  refused as if the server were offline. The session has its tunnel's
+  address now as soon as that is up. Its rooms are as they were: they say
+  that the server is offline until the user tries again (the entry of
+  2026-09-19).
+- **2026-12-22 — A rating goes to its song's own server** (clauses 30 and
+  31). With another server picked that was offline, asked for a sign-in or
+  had no tunnel up yet, a song of its rated in the queue was rated at the
+  server left, whatever that had under the same path; a playlist add, the
+  songs' covers and what the track sheet asks went there too, and to a pasted
+  code's server that came up while the session was elsewhere. And what was
+  asked for a song of a saved server whose address is no address went to the
+  browsed one. So did what Auto DJ asks: armed on a server the session was on
+  its way to, it queued songs of the one left as that one's. And its list of
+  genres was the session's while its own server's tunnel was down, and that
+  of the one left while Auto DJ had no server yet and the one picked was not
+  connected; the list says now that it cannot be loaded, and why.
+- **2026-12-22 — An edit of the server one is on is used at once** (clauses 7
+  and 8). A password typed for it in Manage servers was tried and saved, and
+  the session went on with the old token until it was next connected; where
+  that was refused, the password just typed was asked for again. The session
+  takes up the new one now, and the trust in the certificate, once the
+  server has answered to them: nothing on the screen moves. So does a peer's
+  that is read through that server; one read over its own tunnel has its
+  guest's ticket. Signed in as somebody else it is connected anew, in the
+  folder it is in, and the name typed is no longer written over as the server
+  is left. The server one is on, added again with a new password or as
+  somebody else, was saved as well and gone on with as before, without a word:
+  that is as good as the edit now. **Left as it is:** with its address edited
+  too, or alone, the
+  session stays at the old one until it is next connected, and neither the
+  new token nor the trust goes there. And the Stats page and an Admin room
+  that are open go on with the old token until they are opened again.
+- **2026-12-22 — A sign-in that a removal leaves behind is said** (clause
+  35). A server removed while the file with the sign-ins could not be read
+  left its token and its pairing code there, and the line said only that the
+  settings were not saved. Its songs stayed in the queue then, and its peers
+  in the list, and it was the default still. It goes with all of that now;
+  what stays in the file is said, and the file is never written over. **Left
+  as it is:** the file is not cleaned later on, once it can be read, and a
+  server's address edited meanwhile leaves its token under the old one.
+- **2026-12-22 — The servers' windows, their keys and their words** (clauses
+  5, 7, 25, 35). In the desktop window a paste with the cursor on a server
+  that was found went nowhere, for no field had said that it had the keys,
+  and Ctrl+V typed a "v" there instead. So did Ctrl with any letter, at the
+  end of a password unseen. A code pasted there goes to the code's field
+  now, and Ctrl with a letter types nothing.
+  The question before a server goes (clauses 25, 35) lit Remove and put it
+  first, in a red frame with a cross, and Enter did nothing there. It is a
+  gate like the others now, with Keep first and lit. Of a peer it asks "Forget",
+  the word that its row has. In a window of some 120 columns, with some ten
+  servers in the list, the other answer came up where the row's `remove` was,
+  and a double click there asked and removed in one go. With Keep first it
+  comes up there at the size the window opens in. It takes no press for the
+  half second after the question was asked for, and `y` answers at once.
+  Of the servers found on the network a fifth was never drawn, though the
+  cursor went to it and Enter took it. The list follows the cursor and the
+  wheel.
+  An edit (clause 7) opened out of public mode at a server without an
+  account, and saved nothing without one. And where the player could not
+  read its config as it started, which it then does not write over, an Add,
+  an Edit, Make default, Hide, Remove and the Settings switches did nothing
+  or forgot it, without a word. Each says now that it could not be saved,
+  and why. A sign-in that could not be kept as its server was added or
+  edited was said and written over in the same moment, by "saved" or
+  "reaching". It is said after that, and in words of its own: those it had
+  were cut off, in nine of the ten languages, before what was not saved. And
+  a server just added was gone to without it, and asked for the password
+  again before anybody had said why: it is signed in to with the one just
+  typed.
+  The footer named the form's keys under every one of these windows; the
+  chooser, the Quick Connect page, the question and the pairing code's window
+  have their own, and a form on its way names Esc alone. A server whose
+  pairing code is gone was said to be mended
+  in the classic player, and cut off before that: the line says to add it
+  again by Quick Connect. The code's window no longer says to copy the code
+  below, where a small window has cut it. And a sign-in that was refused is
+  told in the reader's language.

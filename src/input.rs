@@ -78,3 +78,12 @@ mod wasm {
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{KeyCode, KeyEvent, KeyModifiers};
+
+/// The letter a key types in a field, where it types one. With Ctrl held it
+/// is a command that nothing here answers, and not the letter it is named
+/// by. Ctrl and Alt together are AltGr, which types `@` on a German layout.
+pub fn typed_letter(key: KeyEvent) -> Option<char> {
+    let KeyCode::Char(letter) = key.code else { return None };
+    let held = |modifier| key.modifiers.contains(modifier);
+    (!held(KeyModifiers::CONTROL) || held(KeyModifiers::ALT)).then_some(letter)
+}

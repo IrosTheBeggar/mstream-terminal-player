@@ -1067,8 +1067,8 @@ fn a_waveform_belongs_to_its_server() {
 /// A song played while its server is on its way: the ask went to the client
 /// of the server left, where the new one does not answer, and what came was
 /// filed as the new one's. A connected server's songs are asked of it by its
-/// address as well: a pasted code's server takes the client over while this
-/// one is still the session's.
+/// address as well, but where that is a port its tunnel has left: another may
+/// have it next, and the session's token with it.
 #[test]
 fn a_shape_is_asked_of_no_other_server() {
     let by_address = |effects: &[Effect], server: &str| {
@@ -1087,6 +1087,16 @@ fn a_shape_is_asked_of_no_other_server() {
     app.waveforms.clear();
     app.session.server.clear();
     assert!(app.fetch_waveform("music/a.mp3", &at(OFFICE, "music/a.mp3").origin).is_none());
+
+    let mut app = connected_app();
+    let (left, now) = ("http://127.0.0.1:4242", "http://127.0.0.1:5151");
+    let (token, tunnel_code) = (Some("t".into()), Some("mstr1:far".into()));
+    app.session = Session { server: left.into(), server_id: FARAWAY.into(), token, tunnel_code, ..Default::default() };
+    app.tunnels.insert(FARAWAY.into(), tunnel_up(now));
+    let row = at(FARAWAY, "music/a.mp3").origin;
+    assert!(app.fetch_waveform("music/a.mp3", &row).is_none());
+    app.session.server = now.into();
+    by_address(&Vec::from_iter(app.fetch_waveform("music/a.mp3", &row)), now);
 }
 
 /// A server given another address while its song plays keeps the shape under
@@ -2046,7 +2056,7 @@ fn through_attic() -> Vec<(String, Option<i64>, Option<String>)> {
 #[test]
 fn a_direct_connect_that_fails_leaves_the_session_at_its_parents_address() {
     let mut app = reaching_nas_directly();
-    app.apply_event(Event::Error("connection refused".into()));
+    app.apply_event(did_not_answer(&nas()));
     assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
     assert!(!app.connecting);
     app.apply_event(Event::TunnelClosed { id: nas() });
@@ -2079,6 +2089,36 @@ fn a_move_answered_while_a_connect_is_out_moves_nothing() {
     let mut app = reaching_nas_directly();
     app.apply_event(Event::Retargeted { identity: nas(), server: format!("{NAS_BRIDGE}/"), token: Some("guest-T1".into()) });
     assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+}
+
+/// Nas picked, another server and then Nas again: it is connected twice, and
+/// its own tunnel comes up between the two answers. The second one says where
+/// the session goes, and the worker goes there as the App takes it: the move
+/// asked before it is over, whatever comes of that. Taken, the session would be
+/// on the tunnel, with the guest's token, and all that it asks would go by attic
+/// with attic's. The move asked after it moves the session.
+#[test]
+fn a_move_asked_before_the_session_was_connected_again_moves_nothing() {
+    let bridge = [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))];
+    for first in [moved("guest-T1"), not_moved()] {
+        let mut app = federated_app();
+        app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+        for picked in [nas_session(), office_session(), nas_session()] {
+            app.adopt_server(picked, None);
+        }
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        let up = Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+        assert_eq!(moves(&app.apply_event(up)), bridge);
+        assert_eq!(moves(&app.apply_event(connected_to(ATTIC, &nas(), "at"))), bridge, "asked again");
+        app.message = None;
+
+        assert!(app.apply_event(first).is_empty());
+        assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+        assert!(app.message.is_none() && app.move_retry.is_none(), "{:?}", app.message);
+        assert!(moves(&ticks(&mut app)).is_empty(), "the second is out");
+        app.apply_event(moved("guest-T1"));
+        assert!(app.session_is_direct());
+    }
 }
 
 /// A read's 401, to the token the session has.
@@ -2120,9 +2160,10 @@ fn on_nas_directly() -> App {
     app
 }
 
-/// Where the window's sign-in form opens on `event`: the shell looks at each
-/// before the App has it (`gui::servers::observe`), and asks the App whether a
-/// sign-in is wanted. Then the App has it.
+/// Who asked, by its address, where the window's sign-in form opens on
+/// `event`: the shell looks at each before the App has it
+/// (`gui::servers::observe`), and asks the App whether a sign-in is wanted.
+/// Then the App has it.
 fn form_after(app: &mut App, event: Event) -> Option<String> {
     let at = match &event {
         Event::NeedsLogin { token, .. } if app.guest_turned_away(token) => None,
@@ -2141,23 +2182,19 @@ fn no_form(app: &App) {
 }
 
 /// The sign-in the window's form sends for a session (`gui::servers::submit_form`):
-/// what was typed goes to `server`, under the identity of what answers there,
-/// and names the peer it is made for.
-fn signing_in(app: &App, server: &str) -> ApiCmd {
-    let (identity, local_token) = match app.tunnel_at(server) {
-        Some((id, token)) => (id.to_string(), Some(token.to_string())),
-        None => (server.to_string(), None),
-    };
-    let peer = app.peer_behind(&identity);
-    ApiCmd::Login {
-        server: server.into(),
-        identity,
+/// what was typed goes where the account's server stands now, under its
+/// identity, and names the peer it is made for. None while its tunnel is down.
+fn signing_in(app: &App, account: &str) -> Option<ApiCmd> {
+    let (server, local_token) = app.sign_in_address(account)?;
+    Some(ApiCmd::Login {
+        server,
+        identity: account.into(),
         username: "paul".into(),
         password: "pw".into(),
         self_signed: false,
         local_token,
-        peer,
-    }
+        peer: app.peer_behind(account),
+    })
 }
 
 /// Any ticket in hand was ridden, whatever was known of it: one the peer had
@@ -2266,6 +2303,123 @@ fn office_session() -> Session {
     Session { server: OFFICE.into(), server_id: OFFICE.into(), token: Some("ot".into()), ..Default::default() }
 }
 
+/// A song rated, put into a playlist or drawn with its cover while its server
+/// was on its way: the worker had the client of the server left still, which
+/// was asked for the song of that name, and kept the stars. The song's own is
+/// asked, by its address, or nobody. Where nobody was, the picker of the
+/// playlists waited all the same, and said "listing…" until it was closed.
+#[test]
+fn a_rating_a_playlist_and_a_cover_go_to_no_server_but_the_songs_own() {
+    let _en = english();
+    // Who is asked for a song of `server`'s, and with which token.
+    let asked = |app: &mut App, server: &str| -> Vec<Option<(String, Option<String>)>> {
+        let row = at(server, "music/a.mp3");
+        let mut effects = app.rate_track(&row.origin, "music/a.mp3", Some(8));
+        effects.extend(app.add_to_playlist(&row.origin, "music/a.mp3", "Mix"));
+        let mut covered = row;
+        covered.track.metadata.album_art = Some("aa.jpeg".into());
+        app.queue.push(covered);
+        app.art.clear();
+        effects.extend(app.fetch_queue_art(app.queue.items.len() - 1));
+        let whom = |effect: Effect| match effect {
+            Effect::Api(cmd) => cmd.reach().map(|reach| (reach.base.clone(), reach.token.clone())),
+            other => panic!("{other:?}"),
+        };
+        effects.into_iter().map(whom).collect()
+    };
+    let by = |base: &str, token: &str| vec![Some((base.to_string(), Some(token.to_string()))); 3];
+    let host = "http://host:3000";
+    let mut app = connected_app();
+    assert_eq!(asked(&mut app, host), [None, None, None], "its own client, while it is connected");
+    app.adopt_server(office_session(), None);
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "on its way");
+    app.apply_event(did_not_answer(OFFICE));
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "and offline");
+
+    // A tunnel's port is asked while the tunnel is its server's: another's
+    // may have it next.
+    let mut app = connected_app();
+    let bridge = "http://127.0.0.1:4242";
+    let (token, tunnel_code) = (Some("t".into()), Some("mstr1:far".into()));
+    app.adopt_server(Session { server_id: FARAWAY.into(), token, tunnel_code, ..Default::default() }, None);
+    app.session.server = bridge.into();
+    app.tunnels.insert("mstream+iroh://barn".into(), tunnel_up(bridge));
+    assert!(asked(&mut app, FARAWAY).is_empty());
+    assert!(app.message.as_ref().is_some_and(|m| m.text.contains("is offline")), "{:?}", app.message);
+    assert!(app.fetch_playlist_names(&at(FARAWAY, "music/a.mp3").origin).is_empty());
+    assert_eq!(app.playlist_names, PlaylistNames::Failed, "no answer is on its way");
+    app.tunnels.clear();
+    app.tunnels.insert(FARAWAY.into(), tunnel_up(bridge));
+    assert_eq!(asked(&mut app, FARAWAY), by(bridge, "t"));
+
+    // Nor is an address that takes no request made up for by the session's.
+    let mut app = connected_app();
+    app.servers.push(KnownServer { id: "nas:3000".into(), ..faraway() });
+    assert!(asked(&mut app, "nas:3000").is_empty());
+}
+
+/// What Auto DJ asks its server went to the server left as well, while the
+/// session was on its way to the DJ's: the songs picked there were queued as
+/// this one's, and Preview, what the server offers, its genres and Recently
+/// played were the other's. So were the genres while Auto DJ had no server
+/// yet and the one picked was not connected.
+#[test]
+fn auto_dj_asks_no_server_but_its_own() {
+    let _en = english();
+    let asked = |app: &mut App, server: &str| -> Vec<Option<(String, Option<String>)>> {
+        app.lane.pending = false;
+        app.dj_panel.sample_pending = false;
+        let mut effects = app.request_turn();
+        effects.extend(app.sample_dj());
+        effects.extend(app.probe_dj());
+        effects.extend(app.dj_want_recent(server));
+        effects.extend(app.dj_genres_ask(crate::api::types::GenreSource::Tag));
+        effects.extend(app.open_genre_picker());
+        let whom = |effect: Effect| match effect {
+            Effect::Api(cmd) => cmd.reach().map(|reach| (reach.base.clone(), reach.token.clone())),
+            other => panic!("{other:?}"),
+        };
+        effects.into_iter().map(whom).collect()
+    };
+    let by = |base: &str, token: &str| vec![Some((base.to_string(), Some(token.to_string()))); 6];
+    let host = "http://host:3000";
+    let mut app = connected_app();
+    app.arm_dj(host.into());
+    assert_eq!(asked(&mut app, host), vec![None; 6], "its own client, while it is connected");
+    app.adopt_server(office_session(), None);
+    app.arm_dj(OFFICE.into());
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "on its way");
+    app.apply_event(did_not_answer(OFFICE));
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "and offline");
+
+    // A server whose tunnel is down is asked nothing. A turn is owed then,
+    // and the list of the genres, which was the session's, says why it has
+    // none.
+    app.servers.push(faraway());
+    app.arm_dj(FARAWAY.into());
+    assert!(asked(&mut app, FARAWAY).is_empty() && app.lane.owed);
+    let genres = app.dj_panel.genres.as_ref().expect("the list is open");
+    assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some("that server is not reachable yet")));
+
+    // Nor is another asked for the genres while there is no server for it.
+    let mut app = connected_app();
+    app.adopt_server(office_session(), None);
+    app.apply_event(did_not_answer(OFFICE));
+    let sheet: fn(&mut App) -> Vec<Effect> = |app| app.dj_genres_ask(GenreSource::Tag);
+    let picker: fn(&mut App) -> Vec<Effect> = App::open_genre_picker;
+    for open in [sheet, picker] {
+        assert!(open(&mut app).is_empty());
+        let genres = app.dj_panel.genres.as_ref().expect("the list is open");
+        let why = "Auto DJ needs a server — connect to one first.";
+        assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some(why)));
+    }
+}
+
+/// `id` did not answer its Connect, or took no such password.
+fn did_not_answer(id: &str) -> Event {
+    Event::ConnectFailed { id: id.into(), why: "no answer".into() }
+}
+
 /// A Connect answered, as the worker says it: `id` is the server browsed.
 fn connected_to(server: &str, id: &str, token: &str) -> Event {
     let ping = Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
@@ -2293,7 +2447,7 @@ fn a_server_answering_after_the_session_went_on_seats_nothing() {
         let effects = app.apply_event(connected_to(server, &id, token));
         assert!(effects.is_empty(), "{id}: {effects:?}");
         assert!(!app.connected && app.connecting, "{id}: office has not answered");
-        app.apply_event(Event::Error("no answer".into()));
+        app.apply_event(did_not_answer(OFFICE));
         assert_eq!((app.session.server_id.as_str(), app.session.peer.clone()), (OFFICE, None), "{id}");
         assert_eq!(connects(&app.reconnect()), [(OFFICE.to_string(), None, Some("ot".to_string()))], "{id}");
         app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
@@ -2379,7 +2533,7 @@ fn nothing_behind_the_rooms_goes_on_to_the_next_server() {
 
     let mut app = on_attic();
     app.adopt_server(nas_session(), None);
-    app.apply_event(Event::Error("no answer".into()));
+    app.apply_event(did_not_answer(&nas()));
     assert_eq!((app.path.as_str(), rows(&app).len()), ("", 0), "nas has shown nothing yet");
     assert_eq!(connects(&app.reconnect()), through_attic());
     let its_top = [ApiCmd::Browse(crate::api::BEST_START.into())];
@@ -2792,17 +2946,112 @@ fn a_row_opened_before_its_folder_is_listed_again_stays_open() {
     assert_eq!((app.path.as_str(), labels(&app), app.files.trail.len()), ("music/Air/Moon", vec!["..", "Deep"], 1));
 }
 
-/// An error clears the Connect that is out, any read's: a peer's late answer
-/// is seated then, and was as a server of one's own. It lost "read-only",
-/// its tunnel was wanted by nobody, and the guest token's 401 opened a
-/// sign-in at another operator's server. It is the peer it is, until the
-/// server picked answers.
+/// Any error ended the wait for the server picked, a cover's that would not
+/// load too, and the peer left before it had answered was seated by its late
+/// answer. Office is what was picked: it is waited for until it answers
+/// itself, and where that says no it is the session still, and offline. The
+/// worker's last client is the peer's then, and nothing is read by it.
 #[test]
-fn a_peer_answering_after_the_session_went_on_is_seated_as_the_peer() {
+fn a_peer_answering_after_the_session_went_on_takes_no_seat() {
     for (server, token) in [(NAS_BRIDGE, "guest-T1"), (ATTIC, "at")] {
         let mut app = reaching_nas_directly();
         app.adopt_server(office_session(), None);
-        app.apply_event(Event::Error("no answer".into()));
+        app.apply_event(Event::Error("a cover failed".into()));
+        assert!(app.apply_event(connected_to(server, &nas(), token)).is_empty(), "{server}");
+        assert!(app.connecting, "{server}: office has not answered");
+        assert!(app.apply_event(did_not_answer(OFFICE)).is_empty(), "{server}");
+        assert_eq!((app.session.server_id.as_str(), &app.session.peer), (OFFICE, &None), "{server}");
+        assert!(!app.connected && !app.connecting, "{server}");
+        assert!(rooms_asked(&ticks(&mut app)).is_empty(), "{server}");
+    }
+}
+
+/// Another account's answer, or another peer's of the same parent: whose wait
+/// is over says the server it names, and no other's ends one. The parent asks
+/// for both of its peers, with the one account.
+#[test]
+fn a_server_picked_is_waited_for_until_it_answers_itself() {
+    let shed = crate::config::peer_identity(ATTIC, 5);
+    let to_shed = || Session {
+        server: ATTIC.into(),
+        server_id: crate::config::peer_identity(ATTIC, 5),
+        token: Some("at".into()),
+        peer: Some((ATTIC.into(), 5)),
+        ..Default::default()
+    };
+    for (session, picked) in [(office_session as fn() -> Session, OFFICE), (to_shed, shed.as_str())] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(session(), None);
+        let late = [
+            Event::Error("no such folder".into()),
+            did_not_answer(&nas()),
+            connected_to(ATTIC, &nas(), "at"),
+            Event::NeedsLogin { server: ATTIC.into(), id: nas(), token: None },
+        ];
+        for event in late {
+            let what = format!("{picked}: {event:?}");
+            assert!(app.apply_event(event).is_empty(), "{what}");
+            assert!(app.connecting && !app.connected, "{what}");
+            assert_eq!(app.session.server_id, picked, "{what}");
+        }
+        app.message = None;
+        app.apply_event(did_not_answer(picked));
+        assert!(!app.connecting && app.message.as_ref().is_some_and(|m| m.text == "no answer"), "{picked}");
+    }
+}
+
+/// A server can be asked twice, picked again before it has answered. Once it
+/// is up, the failure of the other ask is no news of it.
+#[test]
+fn a_failure_after_the_session_is_up_is_not_told() {
+    let mut app = federated_app();
+    app.adopt_server(office_session(), None);
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    app.message = None;
+    assert!(app.apply_event(did_not_answer(OFFICE)).is_empty());
+    assert!(app.connected && app.message.is_none(), "{:?}", app.message);
+}
+
+/// The sign-in that the window's form had sent was no wait to the App, for
+/// the server's asking for it had ended that of the Connect. A server left
+/// before it answered was seated over the one being signed in to, and so was
+/// another peer of the same parent's.
+#[test]
+fn nobody_is_seated_over_the_server_that_is_being_signed_in_to() {
+    let shed = crate::config::peer_identity(ATTIC, 5);
+    for session in [attic_session as fn() -> Session, nas_session] {
+        let mut app = federated_app();
+        app.adopt_server(session(), None);
+        let picked = app.session.server_id.clone();
+        app.apply_event(Event::NeedsLogin { server: ATTIC.into(), id: picked.clone(), token: Some("at".into()) });
+        assert!(!app.connecting, "it has answered");
+        app.signing_in = true;
+        for (server, late) in [(OFFICE, OFFICE), (ATTIC, ATTIC), (ATTIC, shed.as_str())] {
+            if late == picked {
+                continue;
+            }
+            assert!(app.apply_event(connected_to(server, late, "at")).is_empty(), "{late} over {picked}");
+            app.apply_event(did_not_answer(late));
+            app.apply_event(Event::Error("no such folder".into()));
+            assert!(app.signing_in && !app.connected, "{late} over {picked}");
+            assert_eq!(app.session.server_id, picked);
+        }
+        app.apply_event(connected_to(ATTIC, &picked, "new"));
+        assert!(app.connected && !app.signing_in, "{picked}");
+        assert_eq!((app.session.server_id.as_str(), app.session.token.as_deref()), (picked.as_str(), Some("new")));
+    }
+}
+
+/// With nothing asked for the session, a Connected is a pasted code's, whose
+/// sign-in may come back as a peer. That was seated as a server of one's own:
+/// it lost "read-only", its tunnel was wanted by nobody, and the guest
+/// token's 401 opened a sign-in at another operator's server.
+#[test]
+fn a_peer_seated_by_its_answer_alone_is_the_peer() {
+    for (server, token) in [(NAS_BRIDGE, "guest-T1"), (ATTIC, "at")] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(office_session(), None);
+        app.apply_event(did_not_answer(OFFICE));
         app.apply_event(connected_to(server, &nas(), token));
         assert_eq!(app.session.peer, Some((ATTIC.to_string(), 3)), "{server}");
         assert_eq!((app.session.server_id.clone(), app.session.server.as_str()), (nas(), server));
@@ -2884,7 +3133,7 @@ fn two_direct_connects_refused_go_through_the_parent_once() {
 
     // One that failed is answered too, and is waited for no longer.
     let mut app = reaching_nas_directly();
-    app.apply_event(Event::Error("no answer".into()));
+    app.apply_event(did_not_answer(&nas()));
     assert_eq!(connects(&app.reconnect()).len(), 1);
     assert_eq!(connects(&app.apply_event(refusal())), through_attic());
 }
@@ -3319,7 +3568,10 @@ fn a_tunnelled_parents_sign_in_for_its_peer_leaves_the_session_the_peers() {
     assert_eq!((form.as_deref(), app.session.server_id.as_str()), (Some(LOCAL), pid.as_str()));
     let parent = app.session.peer.as_ref().map(|(parent, _)| parent.clone()).unwrap();
     assert!(
-        matches!(signing_in(&app, LOCAL), ApiCmd::Login { identity, peer: Some(3), local_token: Some(_), .. } if identity == parent),
+        matches!(
+            signing_in(&app, &app.keep_session_owner()),
+            Some(ApiCmd::Login { server, identity, peer: Some(3), local_token: Some(_), .. }) if server == LOCAL && identity == parent
+        ),
         "the sign-in is the parent's, and is made for the peer"
     );
     app.apply_event(connected_to(LOCAL, &pid, "new"));
@@ -4642,7 +4894,9 @@ fn a_server_renamed_while_it_is_on_its_way_waits_for_nobody() {
         assert!(!app.connecting, "nothing it could be answered with is taken for it");
         assert_eq!(app.reconnect().len(), 1, "and it can be tried again");
         // Nor did it answer where it was: that is not the place to ask.
-        app.apply_event(Event::Error("no answer".into()));
+        let picked = app.session.server_id.clone();
+        app.apply_event(did_not_answer(&picked));
+        assert!(!app.connecting);
         assert!(app.rename_server("http://attic.lan:3000", ATTIC));
     }
     // Another's name, and one that is up, are no news to a Connect.
@@ -5061,6 +5315,45 @@ fn a_row_on_a_tunnel_not_yet_up_is_held_and_starts_when_it_comes_up() {
     });
     assert_eq!(played_url(&effects), "http://127.0.0.1:4242/media/music/far.mp3?token=t&__lt=lt");
     assert!(app.tunnel_wait.is_none());
+}
+
+/// The tunnel of the server picked did not come up at its first dial, and did
+/// at a later one. Until the user tried again its session had no address: the
+/// row held for the tunnel was skipped as that came up, with every other of
+/// the server's behind it, and what was asked for one of them was refused as
+/// if the server were offline.
+#[test]
+fn the_picked_servers_songs_play_when_its_tunnel_comes_up_at_a_later_dial() {
+    let bridge = "http://127.0.0.1:4242";
+    let mut app = App::new(Some(FARAWAY.into()), Some("t".into()), None).with_tunnel(Some("mstr1:far".into()));
+    app.servers.push(faraway());
+    app.queue.push(at(FARAWAY, "music/far.mp3"));
+    assert!(matches!(app.start().as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]));
+    assert_eq!(app.play_index(0), vec![Effect::Audio(AudioCmd::Stop)]);
+    app.arm_dj(FARAWAY.into());
+    assert!(app.tunnel_wait.is_some() && app.lane.owed, "its song and a turn of Auto DJ's wait for it");
+    app.apply_event(Event::TunnelFailed { id: FARAWAY.into(), rejected: false, why: "no answer".into() });
+    let failed = app.tunnel_retry.get(FARAWAY).expect("on the ladder").failed_at;
+    assert!(matches!(app.tick_at(failed + secs(5)).as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]));
+
+    // Another server's tunnel comes up first: that is no way to this one.
+    let barn = "mstream+iroh://barn".to_string();
+    app.apply_event(Event::TunnelUp { id: barn, local_url: "http://127.0.0.1:4343".into(), local_token: "bt".into() });
+    assert!(app.session.server.is_empty() && app.tunnel_wait.is_some(), "at {:?}", app.session.server);
+
+    let effects =
+        app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: bridge.into(), local_token: "lt".into() });
+    assert_eq!(played_url(&effects), format!("{bridge}/media/music/far.mp3?token=t&__lt=lt"));
+    let there = |reach: Option<&Reach>| reach.map(|r| (r.base.clone(), r.token.clone(), r.local_token.clone()));
+    let over_it = Some((bridge.to_string(), Some("t".to_string()), Some("lt".to_string())));
+    assert_eq!(there(dj_request(&effects).expect("the turn owed").reach.as_ref()), over_it);
+    // The browser stays offline: that waits for the user.
+    assert!(connects(&effects).is_empty() && !app.connected && !app.connecting, "{effects:?}");
+
+    let song = at(FARAWAY, "music/far.mp3").origin;
+    let rated = app.rate_track(&song, "music/far.mp3", Some(8));
+    let [Effect::Api(rating)] = rated.as_slice() else { panic!("one write: {rated:?}") };
+    assert_eq!(there(rating.reach()), over_it);
 }
 
 #[test]
@@ -9445,6 +9738,48 @@ fn the_djs_tunnel_server_is_a_target_while_armed_and_its_turn_is_owed_until_it_s
     assert_eq!(reach.local_token.as_deref(), Some("lt"));
     assert!(dj_probe_effect(&effects).is_some(), "and the server is probed");
     assert!(!app.lane.owed);
+}
+
+/// The queue ran out while the DJ's server did not answer, and the turn that
+/// failed was owed. Only a tunnel that came up asked for it again: with a
+/// server at an address of its own, connected once more by Try again, nothing
+/// played until the user started a song.
+#[test]
+fn an_owed_turn_is_asked_for_as_the_djs_server_is_connected_again() {
+    let owing = || {
+        let mut app = connected_app();
+        app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), pairing: None, ..faraway() });
+        app.adopt_server(office_session(), None);
+        app.apply_event(did_not_answer(OFFICE));
+        app.queue.push(at(OFFICE, "music/last.mp3"));
+        app.queue.current = Some(0);
+        let epoch = dj_request(&app.arm_dj(OFFICE.into())).expect("asked at its own address").epoch;
+        app.apply_event(Event::AutoDjPick {
+            epoch,
+            songs: vec![],
+            ignore_list: vec![],
+            sonic: false,
+            note: None,
+            failure: Some(crate::tui::worker::DjFailure::Network("down".into())),
+        });
+        assert!(app.lane.owed);
+        app
+    };
+
+    // Try again, and it answers: the session's own client asks, once it is
+    // seated there.
+    let mut app = owing();
+    assert_eq!(connects(&app.reconnect()), [(OFFICE.to_string(), None, Some("ot".to_string()))]);
+    let effects = app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    let seat = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::Seat { .. })));
+    let turn = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::AutoDj(turn)) if turn.reach.is_none()));
+    assert!(seat.is_some() && seat < turn && !app.lane.owed, "{effects:?}");
+
+    // Another one that is connected is no news of it.
+    let mut app = owing();
+    app.adopt_server(attic_session(), None);
+    let effects = app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert!(app.connected && dj_request(&effects).is_none() && app.lane.owed, "{effects:?}");
 }
 
 #[test]

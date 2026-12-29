@@ -851,6 +851,7 @@ pub(super) fn after_draw(gui: &mut Gui) -> bool {
     if presses.is_empty() && contexts.is_empty() && acts.is_empty() {
         return false;
     }
+    gui.pressed();
     for (at, act) in presses {
         if gui.press_preamble(at)
             && let Some(act) = act

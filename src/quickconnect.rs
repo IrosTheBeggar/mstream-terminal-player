@@ -578,7 +578,7 @@ mod tests {
         assert_eq!(up(next("tunnel", &|event| matches!(event, Event::TunnelUp { .. } | Event::TunnelFailed { .. }))), bridge, "where it was");
         let (server, local_token) = bridge;
         api.send(ApiCmd::Connect { server, identity: id.clone(), token: None, self_signed: false, peer: None, local_token: Some(local_token) }).unwrap();
-        match next("answer", &|event| matches!(event, Event::Connected { .. } | Event::Error(_) | Event::NeedsLogin { .. })) {
+        match next("answer", &|event| matches!(event, Event::Connected { .. } | Event::ConnectFailed { .. } | Event::NeedsLogin { .. })) {
             Event::Connected { id: seated, .. } => assert_eq!(seated, id),
             other => panic!("{other:?}"),
         }
