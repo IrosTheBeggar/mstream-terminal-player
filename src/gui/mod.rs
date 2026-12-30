@@ -4748,6 +4748,9 @@ pub fn run(
     // wizard's ordering, for the wizard's reasons.
     let claim = theme::acquire_ground();
     let ground_guard = GroundGuard;
+    // Before the page is up, not after: the engine runs already, and what it
+    // has to say of the sound card would stay on the page.
+    crate::console::claim_terminal();
     // ratatui's init, with each frame written whole and shown at once —
     // a resize's clear never painted on its own (`kit::frames`).
     let mut terminal = crate::kit::frames::init();
@@ -4755,7 +4758,6 @@ pub fn run(
     // strangely makes its mess on the alternate screen, which restore
     // throws away.
     gui.app.graphics = crate::tui::graphics::Graphics::probe();
-    crate::console::claim_terminal();
     let mouse_on = execute!(std::io::stdout(), EnableMouseCapture).is_ok();
     if let Some(seq) = claim {
         let _ = execute!(std::io::stdout(), ratatui::crossterm::style::Print(seq));

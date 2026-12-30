@@ -18,8 +18,10 @@ PAT = re.compile(
     r"\x1b\[(?P<p>[0-9;?]*)(?P<f>[A-Za-z])|\x1b\](?P<osc>[^\x07\x1b]*)(\x07|\x1b\\)|(?P<esc>\x1b.)|(?P<ch>[^\x1b])",
     re.S,
 )
-# Leaving the alternate screen: what the stream says after it is the
-# shell's, not the app's, so a prefix that holds one is cut there.
+# The alternate screen. It comes up empty: what was printed before it is on
+# the shell's screen, not under the page. What the stream says after leaving
+# it is the shell's again, so a prefix that holds a leave is cut there.
+ENTER = "?1049"
 LEAVE = b"\x1b[?1049l"
 
 
@@ -51,7 +53,7 @@ class Screen:
                 if f == "H":
                     r = (nums[0] - 1) if nums else 0
                     c = (nums[1] - 1) if len(nums) > 1 else 0
-                elif f == "J" and (not nums or nums[0] in (0, 2, 3)):
+                elif f == "J" and (not nums or nums[0] in (0, 2, 3)) or f == "h" and p == ENTER:
                     grid = [[" "] * cols for _ in range(rows)]
                 elif f == "K":
                     for x in range(c, cols):

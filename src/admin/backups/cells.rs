@@ -1115,7 +1115,8 @@ mod tests {
         };
         room.apply(loaded(dests(), BackupStatus { active: Some(active.clone()), queue_length: 1 }));
         let frame = draw(&mut room);
-        assert!(frame.contains("• running — podcasts → /Volumes/Backup/podcasts · after each scan · 2m 14s"), "{frame}");
+        // 2m 14s, or more where the clock has ticked meanwhile.
+        assert!(frame.contains("• running — podcasts → /Volumes/Backup/podcasts · after each scan · 2m 1"), "{frame}");
         assert!(frame.contains("▰▰▰▰▱▱▱▱▱▱ 41% · 1,204 of 2,930 · 812 copied · 380 unchanged · 12 trashed · 3.4 GB written"), "{frame}");
         assert!(frame.contains("polls every 2 s"), "{frame}");
         assert!(row(&frame, "podcasts").contains("running… 41%"), "{frame}");

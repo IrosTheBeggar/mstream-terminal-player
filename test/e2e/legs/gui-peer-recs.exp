@@ -71,8 +71,10 @@ proc mark {name} {
 proc key {k} { send $k; drain_ms 300 }
 spawn {*}$argv
 exec stty rows 30 columns 100 < $spawn_out(slave,name)
+# The ping's frame, by the list's "/ filter": an error of the sound card's
+# can take the status line from "connected to" in that very frame.
 expect {
-    "connected to" {}
+    "filter" {}
     eof { puts "DIED-EARLY"; exit 6 }
     timeout { fail "NO-SESSION" 2 }
 }
