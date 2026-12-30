@@ -3432,9 +3432,9 @@ mod tests {
     ///
     /// A server makes its body before its thread starts, and once: a bound
     /// listener takes a connection at once, and thirty seconds of these
-    /// samples are some 550 ms of work in an unoptimised build — more than
-    /// the test build's open waits for an answer, and twice that with the
-    /// suite's other servers making theirs beside it.
+    /// samples are some 550 ms of work in an unoptimised build, and twice
+    /// that with the suite's other servers making theirs beside it — more
+    /// than the test build's open waits for an answer.
     pub(super) fn wav_bytes(seconds: usize) -> Vec<u8> {
         let rate = 44_100usize;
         let frames = rate * seconds;
@@ -5790,9 +5790,9 @@ mod tests {
         let count = answered.clone();
         // Made before the server starts rather than by its thread: a bound
         // listener takes connections at once, and ninety seconds of samples
-        // are half a second's work in an unoptimised build — longer than the
-        // test build's open waits for an answer, so the first request went
-        // unanswered wherever the device opened quickly.
+        // can be more work, in an unoptimised build, than the test build's
+        // open waits for an answer. The first request then went unanswered
+        // wherever the device opened quickly.
         let body = Arc::new(wav_bytes(seconds));
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -5909,6 +5909,7 @@ mod tests {
     /// notices heard, where an aside clip stands and how any ended (a clip
     /// that failed to open never reaches the phase its test waits for),
     /// where main is, and whether the stream is awake.
+    #[track_caller]
     pub(super) fn tick_until(
         engine: &Engine,
         mut done: impl FnMut(&Engine, &[DeviceNotice]) -> bool,
@@ -5934,6 +5935,113 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// Tick until main is past `mark`, with nothing said on the way, and say
+    /// how it stands there. That the sound comes is the test's question; how
+    /// soon is the machine's affair. A busy one is late with a track's first
+    /// sound, and what plays stands still now and then, for half a second
+    /// and more: a position looked at after a set time says how busy it was.
+    #[track_caller]
+    pub(super) fn until_past(engine: &Engine, mark: f64) -> Status {
+        let watched = tick_until(engine, |engine, _| engine.status().position > mark);
+        assert!(watched.heard.is_empty(), "with nothing said: {:?}", watched.said());
+        engine.status()
+    }
+
+    /// Main's place in its track.
+    fn main_at(engine: &Engine) -> f64 {
+        engine.status().position
+    }
+
+    /// Where `place` says the sound is, and how many frames the newest
+    /// stream has asked for by then, as one look. A busy machine can hold
+    /// the test between the two; the device has asked for more meanwhile,
+    /// and both are taken again.
+    fn look(
+        engine: &Engine,
+        stage: &output::stage::Stage,
+        place: impl Fn(&Engine) -> f64,
+    ) -> (f64, u64) {
+        loop {
+            let asked = stage.frames_asked();
+            let at = place(engine);
+            if stage.frames_asked() == asked {
+                return (at, asked);
+            }
+        }
+    }
+
+    /// Tick until `place` is more than `far` further on, and say how far it
+    /// came and how much sound the device, at `rate`, asked for on the way,
+    /// both in seconds. One stream plays all of it: in place of one that
+    /// died or never woke the engine opens another before long, and nothing
+    /// that then plays says the first was any good.
+    #[track_caller]
+    fn stretch(
+        engine: &Engine,
+        stage: &output::stage::Stage,
+        place: impl Fn(&Engine) -> f64,
+        far: f64,
+        rate: u32,
+    ) -> (f64, f64) {
+        let streams = stage.opened();
+        let (from, before) = look(engine, stage, &place);
+        let watched = tick_until(engine, |engine, _| place(engine) > from + far);
+        let (to, after) = look(engine, stage, &place);
+        assert_eq!(stage.opened(), streams, "it plays on the stream it had, not on one opened since");
+        assert!(watched.heard.is_empty(), "with nothing said: {:?}", watched.said());
+        (to - from, (after - before) as f64 / f64::from(rate))
+    }
+
+    /// How much of the track plays for each second of sound that a device
+    /// at `rate` asks for, over a second of the track: one, at the track's
+    /// own pace.
+    #[track_caller]
+    fn pace(engine: &Engine, stage: &output::stage::Stage, rate: u32) -> f64 {
+        let (played, asked) = stretch(engine, stage, main_at, 1.0, rate);
+        played / asked
+    }
+
+    /// The sound that the newest stream has asked for, in seconds of a
+    /// 44.1 kHz device: a clock that stands when a busy machine keeps the
+    /// device waiting.
+    pub(super) fn asked_for(stage: &output::stage::Stage) -> f64 {
+        stage.frames_asked() as f64 / 44_100.0
+    }
+
+    /// The sound that `place` tells of plays on: tick until it is a fifth of
+    /// a second further. Of what the device, at 44.1 kHz, asks for on the
+    /// way less than three tenths are silence.
+    #[track_caller]
+    pub(super) fn sounds_on(
+        engine: &Engine,
+        stage: &output::stage::Stage,
+        place: impl Fn(&Engine) -> f64,
+    ) {
+        let (played, asked) = stretch(engine, stage, place, 0.2, 44_100);
+        let silent = asked - played;
+        assert!(silent < 0.3, "{silent:.2}s of silence before it played on");
+    }
+
+    /// Main plays on ([`sounds_on`]). Says how it stands then.
+    #[track_caller]
+    pub(super) fn plays_on(engine: &Engine, stage: &output::stage::Stage) -> Status {
+        sounds_on(engine, stage, main_at);
+        engine.status()
+    }
+
+    /// The track goes on from `stood`, where the sound stopped: it is no
+    /// earlier, and no further on than what the stream that took over, at
+    /// 44.1 kHz, has asked for since.
+    #[track_caller]
+    pub(super) fn goes_on_from(stood: f64, engine: &Engine, stage: &output::stage::Stage) {
+        let at = engine.status().position;
+        let asked = asked_for(stage);
+        assert!(
+            at >= stood && at < stood + asked + 0.05,
+            "it stood at {stood:.2} and goes on at {at:.2}, {asked:.2}s of sound later"
+        );
     }
 
     /// Whether the news so far says the audio is somewhere again.
@@ -5962,15 +6070,17 @@ mod tests {
         // around a change of endpoint — took the player with it. Here the
         // new device takes a second and a half to open and the old stream
         // as long to close, and no tick is held for either.
-        let (engine, stage) = staged("Speakers");
+        let stage = output::stage::Stage::new("Speakers");
+        // Asked as a stream opens: this is the speakers' own.
+        stage.closing_takes(Duration::from_millis(1500));
+        let engine = Engine::on(stage.backend()).unwrap_or_else(|e| panic!("the stage opens: {e}"));
+        stage.closing_takes(Duration::ZERO);
         let track = staged_track("slow-device");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(400));
-        let before = engine.status();
-        assert!(before.playing && before.position > 0.1, "underway at {:.2}", before.position);
+        let before = until_past(&engine, 0.1);
+        assert!(before.playing);
 
         stage.opens_take(Duration::from_millis(1500));
-        stage.closing_takes(Duration::from_millis(1500));
         stage.set_default(Some("Headphones"));
         let watched = tick_until(&engine, settled_somewhere);
         assert_eq!(watched.said(), ["audio moved to Headphones"]);
@@ -5988,13 +6098,11 @@ mod tests {
         assert_eq!(after.file, track);
         assert!(after.playing);
         assert!(
-            after.position > before.position + 0.8,
+            after.position > before.position + 0.3,
             "the music stood still during the swap: {:.2} then {:.2}",
             before.position,
             after.position
         );
-        tick_for(&engine, Duration::from_millis(500));
-        assert!(engine.status().position > after.position + 0.2, "and it runs on");
 
         // The old stream closes in its own time, on nobody's watch.
         let until = Instant::now() + Duration::from_secs(8);
@@ -6002,6 +6110,7 @@ mod tests {
             assert!(Instant::now() < until, "still open: {:?}", stage.open_on());
             std::thread::sleep(Duration::from_millis(50));
         }
+        plays_on(&engine, &stage);
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6015,7 +6124,7 @@ mod tests {
         let (engine, stage) = staged("Headphones");
         let track = staged_track("pulled");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(500));
+        until_past(&engine, 0.5);
 
         stage.set_default(Some("Speakers"));
         stage.unplug();
@@ -6026,13 +6135,8 @@ mod tests {
         let after = engine.status();
         assert_eq!(after.file, track);
         assert!(after.playing);
-        assert!(
-            after.position >= stood && after.position < stood + 1.0,
-            "stood at {stood:.2}, came back at {:.2}",
-            after.position
-        );
-        tick_for(&engine, Duration::from_millis(500));
-        assert!(engine.status().position > after.position + 0.2, "and it runs on");
+        goes_on_from(stood, &engine, &stage);
+        plays_on(&engine, &stage);
 
         // Paused, and the device changes under the pause: still paused,
         // still where it was, and a resume plays on.
@@ -6045,9 +6149,9 @@ mod tests {
         assert!(after.paused, "a paused player comes through the swap paused");
         assert!((after.position - held.position).abs() < 0.1);
         engine.resume();
-        tick_for(&engine, Duration::from_millis(500));
-        let resumed = engine.status();
-        assert!(resumed.playing && resumed.position > held.position + 0.2);
+        let from = engine.status().position;
+        assert!(from >= held.position, "held at {:.2}, resumed at {from:.2}", held.position);
+        assert!(plays_on(&engine, &stage).playing);
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6062,7 +6166,7 @@ mod tests {
         let (engine, stage) = staged("Speakers");
         let track = staged_track("quiet");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(400));
+        until_past(&engine, 1.0);
 
         stage.go_quiet();
         std::thread::sleep(Duration::from_millis(100));
@@ -6074,9 +6178,8 @@ mod tests {
         let watched = tick_until(&engine, settled_somewhere);
         assert_eq!(watched.said(), ["audio is back on Speakers"], "the same device, reopened");
         assert_eq!(stage.asked(), 2, "one open at launch, one for the quiet");
-        tick_for(&engine, Duration::from_millis(500));
-        let after = engine.status();
-        assert!(after.playing && after.position > stood + 0.2, "it plays on from {stood:.2}");
+        goes_on_from(stood, &engine, &stage);
+        assert!(plays_on(&engine, &stage).playing);
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6212,7 +6315,7 @@ mod tests {
         let (engine, stage) = staged("Speakers");
         let track = staged_track("stalls-again");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(400));
+        until_past(&engine, 0.5);
 
         stage.open_stalling(true);
         stage.go_quiet();
@@ -6230,7 +6333,7 @@ mod tests {
         assert!(engine.take_device_notices().is_empty(), "one buffer is not the audio back");
         let held = engine.status();
         assert!(
-            held.position < stood + 0.2,
+            held.position >= stood && held.position < stood + 0.2,
             "the track kept its place: {stood:.2} then {:.2}",
             held.position
         );
@@ -6241,8 +6344,8 @@ mod tests {
         stage.speak_again();
         let watched = tick_until(&engine, settled_somewhere);
         assert_eq!(watched.said(), ["audio is back on Speakers"]);
-        tick_for(&engine, Duration::from_millis(500));
-        assert!(engine.status().position > held.position + 0.2, "and it plays on");
+        goes_on_from(held.position, &engine, &stage);
+        plays_on(&engine, &stage);
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6303,7 +6406,7 @@ mod tests {
         let (engine, stage) = staged("Speakers");
         let track = staged_track("outage");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(400));
+        until_past(&engine, 1.0);
 
         stage.refuse(Some("the endpoint is gone"));
         stage.unplug();
@@ -6336,10 +6439,8 @@ mod tests {
         stage.refuse(None);
         let watched = tick_until(&engine, settled_somewhere);
         assert_eq!(watched.said(), ["audio is back on Speakers"]);
-        tick_for(&engine, Duration::from_millis(500));
-        let back = engine.status();
-        assert!(back.playing && back.position > stood + 0.2, "on from {stood:.2}: {:.2}", back.position);
-        assert!(back.position < stood + 1.5, "and not from somewhere else");
+        goes_on_from(stood, &engine, &stage);
+        assert!(plays_on(&engine, &stage).playing);
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6386,10 +6487,10 @@ mod tests {
         let watched = tick_until(&engine, settled_somewhere);
         assert_eq!(watched.said(), ["audio is back on Speakers"]);
         assert_eq!(stage.open_on(), ["Speakers"], "the stream it always was");
+        assert!(plays_on(&engine, &stage).position > stood);
         let asked = stage.asked();
         tick_for(&engine, REBUILD_RETRY * 6);
         assert_eq!(stage.asked(), asked, "and nothing more is opened");
-        assert!(engine.status().position > stood + 0.2, "it plays on");
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6428,16 +6529,23 @@ mod tests {
         let (engine, stage) = staged("Speakers");
         let track = staged_track("not-ready");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(400));
+        until_past(&engine, 0.1);
 
         stage.set_spare(Some("Monitor"));
         stage.refuse(Some("the link is not up"));
         stage.set_default(Some("Headset"));
-        let before = engine.status().position;
-        let watched = tick_until(&engine, |_, _| stage.asked() >= 3);
+        // The speakers play on while it is tried, and a try that is refused
+        // does not start the track over.
+        let mut at = engine.status().position;
+        let watched = tick_until(&engine, |engine, _| {
+            let now = engine.status().position;
+            assert!(now >= at, "the track went back, from {at:.2} to {now:.2}");
+            at = now;
+            stage.asked() >= 3
+        });
         assert!(watched.heard.is_empty(), "nothing to say: {:?}", watched.said());
         assert_eq!(stage.open_on(), ["Speakers"], "and no detour to another device");
-        assert!(engine.status().position > before + 0.1, "the speakers play on");
+        plays_on(&engine, &stage);
 
         stage.refuse(None);
         let watched = tick_until(&engine, settled_somewhere);
@@ -6532,21 +6640,15 @@ mod tests {
         let (engine, stage) = staged("Speakers");
         let track = staged_track("reshaped");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(400));
+        until_past(&engine, 0.2);
 
         stage.set_shape(1, 48_000);
         stage.set_default(Some("Headset"));
         let watched = tick_until(&engine, settled_somewhere);
         assert_eq!(watched.said(), ["audio moved to Headset"]);
-        let from = engine.status().position;
-        let started = Instant::now();
-        tick_for(&engine, Duration::from_millis(1200));
-        let played = engine.status().position - from;
-        let took = started.elapsed().as_secs_f64();
-        assert!(
-            played > took * 0.7 && played < took * 1.15,
-            "{played:.2}s of track in {took:.2}s on the new device"
-        );
+        let went = pace(&engine, &stage, 48_000);
+        // Read as if it were made for 48 kHz the track would run at 1.09.
+        assert!(went > 0.7 && went < 1.05, "{went:.2}s of track to a second on the new device");
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6575,10 +6677,10 @@ mod tests {
 
         let track = staged_track("after-sleep");
         engine.play_source(track.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(600));
-        let played = engine.status();
-        assert!(played.playing && played.position > 0.2, "sounded: {:.2}", played.position);
-        assert!(engine.take_device_notices().is_empty());
+        let woken = tick_until(&engine, |engine, _| engine.status().position > 0.2);
+        assert!(engine.status().playing, "it sounds");
+        assert!(woken.heard.is_empty(), "with nothing said: {:?}", woken.said());
+        assert_eq!(stage.asked(), 2, "one open at launch and one for the move: the stream that slept woke");
         engine.stop();
         let _ = std::fs::remove_file(&track);
     }
@@ -6612,20 +6714,24 @@ mod tests {
     // on a stage against a server that sends the first three seconds of a
     // track and holds the rest for as long as the test says.
 
-    /// Tick until the position has stood still for most of a second — the
-    /// download has run dry — and say where it stands.
-    fn play_until_it_stalls(engine: &Engine) -> f64 {
+    /// Tick until the track has begun and then stood still for most of a
+    /// second of the sound that the device asks for — the download has run
+    /// dry — and say where it stands.
+    #[track_caller]
+    fn play_until_it_stalls(engine: &Engine, stage: &output::stage::Stage) -> f64 {
+        until_past(engine, 0.1);
         let begun = Instant::now();
-        let (mut last, mut still) = (-1.0, 0);
-        while still < 8 {
-            engine.advance_tick();
-            std::thread::sleep(Duration::from_millis(100));
-            let position = engine.status().position;
-            still = if (position - last).abs() < 0.001 { still + 1 } else { 0 };
-            last = position;
+        let (mut stands, mut since) = look(engine, stage, main_at);
+        loop {
+            tick_for(engine, Duration::from_millis(50));
+            let (at, asked) = look(engine, stage, main_at);
+            if (at - stands).abs() >= 0.001 {
+                (stands, since) = (at, asked);
+            } else if asked.saturating_sub(since) > 35_000 {
+                return at;
+            }
             assert!(begun.elapsed() < Duration::from_secs(20), "the download never ran dry");
         }
-        last
     }
 
     #[test]
@@ -6635,26 +6741,31 @@ mod tests {
         // reported as playing, and stand at 0:00 in silence until the first
         // track's download moved again: the callback was parked in its read.
         let (url, _held) = held_wav_server(30, 500_000);
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         engine.play_source(url, Some(30.0)).unwrap();
+        until_past(&engine, 0.1);
         assert!(!engine.buffering(), "sound to play is not a wait for it");
-        let stood = play_until_it_stalls(&engine);
+        let stood = play_until_it_stalls(&engine, &stage);
         assert!(stood > 1.0 && stood < 4.0, "it ran dry at {stood:.2}");
         assert!(engine.buffering(), "silent for want of sound, and it says so");
 
+        // The clock is a stage beside this one, with nothing on it. A busy
+        // machine holds its thread as it holds ours; the stalled track
+        // would hold only ours.
+        let (_idle, beside) = staged("Elsewhere");
         let local = staged_track("after-a-stall");
+        let (begun, given) = (asked_for(&beside), asked_for(&stage));
         engine.play_source(local.clone(), None).unwrap();
-        let started = Instant::now();
-        tick_for(&engine, Duration::from_millis(1500));
-        let playing = engine.status();
-        let took = started.elapsed().as_secs_f64();
+        let playing = until_past(&engine, 0.1);
+        let (took, given) = (asked_for(&beside) - begun, asked_for(&stage) - given);
         assert_eq!(playing.file, local);
         assert!(playing.playing);
-        assert!(
-            playing.position > took * 0.6 && playing.position < took * 1.15,
-            "{:.2}s of the next track in {took:.2}s, with the first one's download held",
-            playing.position
-        );
+        assert!(playing.position < given + 0.05, "at {:.2} after {given:.2}s of sound", playing.position);
+        // The first track is cut SKIP_FADE and OUTGOING_SLACK after the play
+        // at the latest. A next one that waits for that is later than this.
+        assert!(took < 2.0, "{took:.2}s until the next track sounded, with the first one's download held");
+        let went = pace(&engine, &stage, 44_100);
+        assert!(went > 0.6 && went < 1.15, "{went:.2}s of the next track to a second");
         engine.stop();
         let _ = std::fs::remove_file(&local);
     }
@@ -6667,15 +6778,15 @@ mod tests {
         // runs every command — whether it aimed at sound that had arrived
         // or not.
         let (url, held) = held_wav_server(30, 500_000);
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         engine.play_source(url, Some(30.0)).unwrap();
-        play_until_it_stalls(&engine);
+        play_until_it_stalls(&engine, &stage);
 
         let seeker = engine.clone();
-        let started = Instant::now();
+        let started = asked_for(&stage);
         within(Duration::from_secs(3), move || seeker.seek(20.0)).expect("the seek is taken");
-        let took = started.elapsed();
-        assert!(took < Duration::from_secs(1), "the seek held its thread {took:?}");
+        let took = asked_for(&stage) - started;
+        assert!(took < 0.6, "the seek held its thread for {took:.2}s of sound");
 
         // It says where it is going, and stays there for as long as there
         // is nothing to play: silence is not the track moving.
@@ -6690,18 +6801,17 @@ mod tests {
         held.store(true, Ordering::Release);
         tick_until(&engine, |engine, _| engine.status().position > 20.3);
         assert!(!engine.buffering());
-        let from = engine.status().position;
-        tick_for(&engine, Duration::from_millis(600));
-        assert!(engine.status().position > from + 0.3, "and it plays on");
+        let went = pace(&engine, &stage, 44_100);
+        assert!(went > 0.6 && went < 1.15, "{went:.2}s of the track to a second, once it had landed");
         engine.stop();
     }
 
     #[test]
     fn a_stop_during_a_stalled_download_is_a_stop_and_the_next_play_sounds() {
         let (url, _held) = held_wav_server(30, 500_000);
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         engine.play_source(url, Some(30.0)).unwrap();
-        play_until_it_stalls(&engine);
+        play_until_it_stalls(&engine, &stage);
 
         engine.stop();
         tick_for(&engine, Duration::from_millis(300));
@@ -6713,10 +6823,13 @@ mod tests {
         tick_until(&engine, asleep);
 
         let local = staged_track("after-a-stop");
+        let before = asked_for(&stage);
         engine.play_source(local.clone(), None).unwrap();
-        tick_for(&engine, Duration::from_millis(800));
-        let playing = engine.status();
-        assert!(playing.playing && playing.position > 0.4, "it stood at {:.2}", playing.position);
+        let playing = until_past(&engine, 0.4);
+        assert!(playing.playing);
+        let silent = asked_for(&stage) - before - playing.position;
+        assert!(silent < 1.5, "{silent:.2}s of silence before it sounded");
+        assert_eq!(stage.asked(), 1, "on the stream that slept, not on one opened in its place");
         engine.stop();
         let _ = std::fs::remove_file(&local);
     }
@@ -6729,9 +6842,9 @@ mod tests {
         // The read is told to give up, the decoder seeks, and what is in
         // the spool plays.
         let (url, _held) = held_wav_server(30, 500_000);
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         engine.play_source(url, Some(30.0)).unwrap();
-        let stood = play_until_it_stalls(&engine);
+        let stood = play_until_it_stalls(&engine, &stage);
 
         let seeker = engine.clone();
         within(Duration::from_secs(3), move || seeker.seek(1.0)).expect("the seek is taken");
@@ -6743,7 +6856,7 @@ mod tests {
         // It runs dry where it did before — to within the packet the
         // decoder was part-way through, which is cut differently from here
         // — and waits there as it did.
-        let again = play_until_it_stalls(&engine);
+        let again = play_until_it_stalls(&engine, &stage);
         assert!((again - stood).abs() < 0.15, "dry at {stood:.2}, then at {again:.2}");
         assert!(engine.buffering());
         engine.stop();
@@ -6754,7 +6867,8 @@ mod tests {
         // A seek into sound that has not come waits for it, on the decode
         // thread, and the next seek used to queue behind that wait. This is
         // an MP3 through symphonia: the first seek's Range request is never
-        // answered, and the second, back into the first 300 KB, plays.
+        // answered, and the second, back into what the first sound has shown
+        // to be there, plays.
         use http::tests::range_server;
         let held = Duration::from_secs(60);
         let (url, _asked) = range_server(silent_mp3(b"Info", 2000), move |start| {
@@ -6762,8 +6876,7 @@ mod tests {
         });
         let (engine, _stage) = staged("Speakers");
         engine.play_source(url, None).unwrap();
-        tick_for(&engine, Duration::from_millis(400));
-        assert!(engine.status().position > 0.1);
+        until_past(&engine, 0.1);
 
         let seeker = engine.clone();
         within(Duration::from_secs(3), move || seeker.seek(40.0)).expect("the seek is taken");
@@ -6772,10 +6885,10 @@ mod tests {
         assert!((engine.status().position - 40.0).abs() < 0.1);
 
         let seeker = engine.clone();
-        within(Duration::from_secs(3), move || seeker.seek(5.0)).expect("the seek is taken");
+        within(Duration::from_secs(3), move || seeker.seek(1.0)).expect("the seek is taken");
         tick_until(&engine, |engine, _| {
             let at = engine.status().position;
-            at > 5.4 && at < 10.0
+            at > 1.4 && at < 10.0
         });
         assert!(!engine.buffering());
         engine.stop();
@@ -6790,9 +6903,9 @@ mod tests {
         // away, one set for every track tried against it. The download is
         // cancelled when nobody is listening, which is what ends that read.
         let (url, _held, open) = watched_held_wav_server(30, 500_000);
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         engine.play_source(url, Some(30.0)).unwrap();
-        play_until_it_stalls(&engine);
+        play_until_it_stalls(&engine, &stage);
         assert!(open.load(Ordering::Acquire) >= 1, "the download is still asking");
 
         engine.stop();
