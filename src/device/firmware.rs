@@ -1281,6 +1281,7 @@ fn fetch_within(
     what: &str,
     stall: Duration,
 ) -> Result<Vec<u8>, DeviceError> {
+    crate::runtime::install_tls_provider();
     let failed = |err: String| DeviceError::Firmware(t!("dev.fw_download", what = what, err = err).to_string());
     let result = crate::runtime::block_on(async {
         let client = reqwest::Client::builder()
@@ -1324,6 +1325,7 @@ struct Answer {
 /// JSON media type and version. Any status is an answer; only no answer
 /// at all is an error.
 fn get_api(url: &str) -> Result<Answer, String> {
+    crate::runtime::install_tls_provider();
     let result = crate::runtime::block_on(async {
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
