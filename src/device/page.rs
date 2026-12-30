@@ -2779,6 +2779,9 @@ mod tests {
     fn details_shows_the_facts_and_the_log_and_asks_l_once_for_the_flash() {
         let _en = english();
         let (mut page, ends) = page_with(Ends::up_to_date);
+        // The log's times count from the page's opening: one still to come
+        // is no time gone, however long this thread stands still.
+        page.opened = Instant::now() + Duration::from_secs(60);
         let line = |port: &str, text: &str, kind: LogKind| Event::Log { port: Some(port.into()), text: text.into(), kind };
         ends.tell([
             line("COM3", "listening on COM3 — DTR and RTS low, no reset", LogKind::Phase),
@@ -2831,6 +2834,8 @@ mod tests {
         let _en = english();
         let own = formats("COM3", "v0.8.0", |_| {});
         let (mut page, ends) = page_with(|e| e.boards(vec![own.clone()]));
+        // As above: no time gone since the page's opening.
+        page.opened = Instant::now() + Duration::from_secs(60);
         press(&mut page, KeyCode::Char('d'));
         assert!(!window(&mut page).contains("Clock "), "no clock set, no fact");
 
@@ -2975,9 +2980,11 @@ mod tests {
         assert_eq!(page.hint(), "d details · Esc library", "no Cancel: the player's own ends it");
         press(&mut page, KeyCode::Char('f'));
         assert!(page.gate.is_none(), "never twice at once");
-        let running = at(exfat(), Format::Running { pct: 41 });
-        ends.tell([Event::Board(at(exfat(), Format::Restarting)), Event::Board(running)]);
-        page.pump();
+        // What is left counts from the restart: one still to come takes
+        // nothing off it, however long this thread stands still.
+        let soon = Instant::now() + Duration::from_secs(60);
+        page.apply_at(Event::Board(at(exfat(), Format::Restarting)), soon);
+        page.apply_at(Event::Board(at(exfat(), Format::Running { pct: 41 })), soon);
         let frame = window(&mut page);
         assert!(frame.contains("SD card       ▰▰▰▰▱▱▱▱▱▱ 41% formatting the card…"), "{frame}");
         assert!(frame.contains("about 33 s left · leaving the tab doesn't stop it: the"), "{frame}");

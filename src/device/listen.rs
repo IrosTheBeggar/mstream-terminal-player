@@ -1091,9 +1091,9 @@ pub(crate) mod tests {
     /// Waits that a scripted board, answering at once, never runs into
     /// even on a busy machine — and that a silent one costs little.
     pub(crate) const QUICK: Waits = Waits {
-        l: Duration::from_millis(800),
-        boot: Duration::from_millis(800),
-        reply: Duration::from_millis(800),
+        l: Duration::from_millis(1200),
+        boot: Duration::from_millis(1200),
+        reply: Duration::from_millis(1200),
         count_idle: Duration::from_millis(1500),
         again: Duration::from_millis(200),
         up: Duration::from_millis(2500),
@@ -1105,7 +1105,7 @@ pub(crate) mod tests {
 
     fn asked(script: &mut Script) -> Asked {
         let stop = AtomicBool::new(false);
-        ask(script, "COM3", Duration::from_millis(800), QUICK, &stop, &mut |_| {}).unwrap()
+        ask(script, "COM3", Duration::from_millis(1200), QUICK, &stop, &mut |_| {}).unwrap()
     }
 
     #[test]
@@ -1246,7 +1246,8 @@ pub(crate) mod tests {
         let late = b"@status fw=v0.9.0 card=none\n".to_vec();
         let after = Instant::now() + Duration::from_millis(700);
         let mut wire = Delayed { inner: Script::new(&[("@status\n", boot)]), late, after };
-        let asked = ask(&mut wire, "COM3", Duration::from_millis(300), QUICK, &stop, &mut |_| {}).unwrap();
+        let waits = Waits { boot: Duration::from_secs(10), ..QUICK };
+        let asked = ask(&mut wire, "COM3", Duration::from_millis(300), waits, &stop, &mut |_| {}).unwrap();
         assert!(matches!(asked.heard, Heard::Status(ref s) if s.fw == "v0.9.0"), "{asked:?}");
         assert!(asked.boot.unwrap().contains("v0.9.0"));
         // A board from before the host lines: its name, and nothing to `@`.
@@ -1320,9 +1321,10 @@ pub(crate) mod tests {
         let stop = AtomicBool::new(false);
         let wait = Duration::from_millis(200);
         let t0 = Instant::now();
-        let quiet = ask(&mut Script::new(&[]), "COM3", wait, QUICK, &stop, &mut |_| {}).unwrap();
+        let long = Waits { boot: Duration::from_secs(10), ..QUICK };
+        let quiet = ask(&mut Script::new(&[]), "COM3", wait, long, &stop, &mut |_| {}).unwrap();
         assert_eq!(quiet.heard, Heard::Silent);
-        assert!(t0.elapsed() < wait + QUICK.boot, "nothing printed: today's one wait, {:?}", t0.elapsed());
+        assert!(t0.elapsed() < long.boot, "nothing printed: today's one wait, {:?}", t0.elapsed());
         let chatty = format!("{ARDUINO}\r\nI (1234) wifi: connected\r\n");
         let t0 = Instant::now();
         let talking = ask(&mut Script::new(&[("@status\n", chatty.as_str())]), "COM3", wait, QUICK, &stop, &mut |_| {});
@@ -1343,15 +1345,16 @@ pub(crate) mod tests {
     #[test]
     fn a_board_starting_up_is_asked_again_on_the_same_port_until_it_answers() {
         let busy = format!("{BT}\r\n{BT}\r\n");
-        let script = Script::new(&[("@status\n", busy.as_str())]);
+        // Nothing to the second question; the third is answered.
+        let up = "[stats] bat=87\r\n@status fw=v0.9.0 card=none\r\n";
+        let mut script = Script::new(&[("@status\n", busy.as_str()), ("@status\n", ""), ("@status\n", up)]);
         let sent = script.sent.clone();
-        let late = b"[stats] bat=87\r\n@status fw=v0.9.0 card=none\r\n".to_vec();
-        let mut wire = Delayed { inner: script, late, after: Instant::now() + Duration::from_millis(900) };
-        let (asked, told) = till_up(&mut wire, QUICK, None);
+        let waits = Waits { up: Duration::from_secs(10), ..QUICK };
+        let (asked, told) = till_up(&mut script, waits, None);
         assert!(matches!(asked.heard, Heard::Status(ref s) if s.fw == "v0.9.0"), "{asked:?}");
         assert_eq!(told, [Heard::Starting { version: None, elf: None }], "told once that it is starting up");
-        let asks = sent.lock().unwrap().iter().filter(|s| *s == "@status\n").count();
-        assert!(asks >= 3, "asked every `again` meanwhile: {asks}");
+        let sent = sent.lock().unwrap();
+        assert!(sent.len() >= 3 && sent.iter().all(|s| s == "@status\n"), "asked every `again` meanwhile: {sent:?}");
     }
 
     #[test]
@@ -1386,7 +1389,7 @@ pub(crate) mod tests {
         let t0 = Instant::now();
         let asked = ask(&mut Script::new(&[]), "COM3", Duration::from_secs(5), QUICK, &stop, &mut |_| {}).unwrap();
         assert_eq!(asked.heard, Heard::Nothing, "stopped: nothing learned, nothing claimed");
-        assert!(t0.elapsed() < Duration::from_secs(1));
+        assert!(t0.elapsed() < Duration::from_secs(5), "the wait, not sat out");
     }
 
     #[test]
