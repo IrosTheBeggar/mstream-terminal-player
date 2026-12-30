@@ -340,6 +340,8 @@ fn a_stop_keeps_what_came_and_the_next_sync_asks_for_the_rest() {
     assert_eq!(ran(&again).verified, Ok(()), "{:?}", again.notes);
     let mut asked = asked_since(&fake);
     asked.sort();
+    // An ask given up at the stop can reach the fake's list as late as this.
+    asked.dedup();
     assert_eq!(asked, [TWO, WAV, OPUS]);
     assert_eq!(named(&sim, &scratch).unwrap().1, slots_of(&sim, &ROCK));
 }
@@ -618,7 +620,10 @@ fn a_server_with_no_ffmpeg_is_waited_out_a_few_times_then_asked_no_more() {
     let note = fetched.note.expect("a note");
     assert!(note.contains("came: the server has no ffmpeg to make them"), "{note}");
 
-    // Bars came first: a server that has some is asked for every one.
+    // Bars came first: a server that has some is asked for every one. One of
+    // its own: a question given up on above may reach the first one late.
+    let (base, fake) = server();
+    let client = Client::new(&base).unwrap();
     say(&fake, &paths[0], vec![Wave::Peaks(peaks_of(&paths[0]))]);
     for path in &paths[1..] {
         let slow = Wave::Slow(Duration::from_millis(300), Box::new(Wave::Says("503 Service Unavailable")));
@@ -638,9 +643,13 @@ fn three_ask_at_once_and_two_once_an_answer_was_a_decode() {
         Wave::Slow(Duration::from_millis(80), Box::new(Wave::Peaks(peaks_of(path))))
     };
     for (i, path) in paths.iter().enumerate() {
-        // The first three answer only with all three in flight.
+        // The first three answer only with all three in flight, the next
+        // two only once no more than two are, looked at when both have had
+        // time to come: the fake counts an ask as in flight until its own
+        // thread is done with it.
         let wave = match i {
             0..3 => Wave::Together(3, Box::new(decode(path))),
+            3..5 => Wave::Slow(Duration::from_millis(80), Box::new(Wave::AtMost(2, Box::new(decode(path))))),
             _ => decode(path),
         };
         say(&fake, path, vec![wave]);

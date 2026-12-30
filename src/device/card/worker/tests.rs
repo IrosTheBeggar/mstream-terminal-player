@@ -652,11 +652,19 @@ fn a_sync_of_plays_alone_makes_no_commit_and_says_100_at_its_last_look() {
 #[test]
 fn a_stop_before_anything_is_written_leaves_the_card_as_it_was() {
     let scratch = Scratch::new("worker-stop");
-    let (mut rig, key, _fake, sim) = with_card(&scratch);
+    let (mut rig, key, fake, sim) = with_card(&scratch);
     let before = without_lock(&sim);
+    // The server says nothing until the stop is in: a sync past its listing
+    // by then would write.
+    let silent = fake.lock().unwrap();
     rig.send(Cmd::Sync { key: key.clone(), allow: Box::default() });
     rig.send(Cmd::Stop { key: key.clone() });
     let wanted = key.clone();
+    rig.until("the stop taken", |f| {
+        let taken = |c: &CardView| c.ended.is_some() || c.run.as_ref().is_some_and(|r| r.stopping);
+        f.cards.iter().any(|c| c.key == wanted && taken(c))
+    });
+    drop(silent);
     rig.until("the stop", |f| f.cards.iter().any(|c| c.key == wanted && c.ended.is_some()));
     let ended = rig.card(&key).ended.clone();
     assert!(matches!(ended, Some(Ended::Stopped { at: 0, .. })), "{ended:?}");
@@ -666,12 +674,16 @@ fn a_stop_before_anything_is_written_leaves_the_card_as_it_was() {
 #[test]
 fn one_sync_at_a_time_the_second_waits_its_turn_and_dont_wait_forgets_it() {
     let scratch = Scratch::new("worker-two");
-    let (mut rig, key, _fake, _sim) = with_card(&scratch);
+    let (mut rig, key, fake, _sim) = with_card(&scratch);
     // A second card of its own: another serial, another id.
     let (key_b, _other) = second_card(&mut rig, "worker-two-b");
 
+    // The server says nothing until both are asked for: the first is still
+    // under way as the second comes.
+    let silent = fake.lock().unwrap();
     rig.send(Cmd::Sync { key: key.clone(), allow: Box::default() });
     rig.send(Cmd::Sync { key: key_b.clone(), allow: Box::default() });
+    drop(silent);
     // Both end, one after the other: every report of a run under way names
     // one card until that card's run has ended (the runs never overlap),
     // and the second waits its turn meanwhile.
@@ -709,26 +721,43 @@ fn one_sync_at_a_time_the_second_waits_its_turn_and_dont_wait_forgets_it() {
     assert!(!rig.card(&key_b).syncing());
 
     // A second one forgotten before its turn never runs.
+    let silent = fake.lock().unwrap();
     rig.send(Cmd::Sync { key: key.clone(), allow: Box::default() });
     rig.send(Cmd::Sync { key: key_b.clone(), allow: Box::default() });
     rig.send(Cmd::DontWait { key: key_b.clone() });
     let a = key.clone();
+    rig.until("the first under way again", |f| f.cards.iter().any(|c| c.key == a && c.run.is_some()));
+    drop(silent);
     rig.until("the first again", |f| {
         f.cards.iter().any(|c| c.key == a && c.run.is_none() && c.ended.is_some())
     });
+    // Its turn would come as the first ends: nothing that the worker tells
+    // after that, up to its own end, says that it runs.
+    rig.send(Cmd::Quit);
+    let t0 = Instant::now();
+    while !rig.fold.idle {
+        assert!(t0.elapsed() < Duration::from_secs(30), "idle: {:#?}", rig.fold.cards);
+        let Ok(event) = rig.events.recv_timeout(Duration::from_millis(50)) else { continue };
+        let ran = running_in(&event).is_some_and(|(k, running)| running && k == key_b);
+        assert!(!ran, "a sync that was forgotten ran");
+        rig.fold.apply(event);
+    }
     assert!(rig.card(&key_b).run.is_none());
 }
 
 #[test]
 fn a_quit_stops_the_run_at_its_save_and_the_one_waiting_never_starts() {
     let scratch = Scratch::new("worker-quit");
-    let (mut rig, key, _fake, _sim) = with_card(&scratch);
+    let (mut rig, key, fake, _sim) = with_card(&scratch);
     let (key_b, _other) = second_card(&mut rig, "worker-quit-b");
     // The second queued behind the first, then the quit, before the first
-    // can end: the quit's wait is the first's save alone.
+    // can end (its server silent until then): the quit's wait is the first's
+    // save alone.
+    let silent = fake.lock().unwrap();
     rig.send(Cmd::Sync { key: key.clone(), allow: Box::default() });
     rig.send(Cmd::Sync { key: key_b.clone(), allow: Box::default() });
     rig.send(Cmd::Quit);
+    drop(silent);
     let (t0, mut waited) = (Instant::now(), false);
     while !rig.fold.idle {
         assert!(t0.elapsed() < Duration::from_secs(30), "idle: {:#?}", rig.fold.cards);
@@ -1711,6 +1740,14 @@ fn a_sync_paused_for_the_sign_in_waits_for_another_though_its_listing_answers() 
     let count = |fake: &Fake, what: &str| {
         fake.lock().unwrap().asked.iter().filter(|a| a.contains(what)).count()
     };
+    // The most asks for any one file: the one the sync stopped at. Not the
+    // asks for all of them: one sent ahead of it as the sync stopped can
+    // reach the server's list only after the pause.
+    let most = |fake: &Fake| {
+        let lib = fake.lock().unwrap();
+        let files = lib.asked.iter().filter(|a| a.contains("/media/"));
+        files.map(|a| lib.asked.iter().filter(|b| *b == a).count()).max()
+    };
     {
         let mut lib = fake.lock().unwrap();
         let paths: Vec<String> = lib.tracks.iter().map(|t| t.path.clone()).collect();
@@ -1725,11 +1762,12 @@ fn a_sync_paused_for_the_sign_in_waits_for_another_though_its_listing_answers() 
         })
     };
     rig.until("the pause, and the look after it", paused_and_planned);
-    let (fetched, listed) = (count(&fake, "/media/"), count(&fake, "/sync/manifest"));
+    let (fetched, listed) = (most(&fake), count(&fake, "/sync/manifest"));
+    assert!(fetched.is_some(), "it stopped at a file");
     rig.send(Cmd::Look { key: key.clone() });
     let looked_again = |f: &Fold| paused_and_planned(f) && count(&fake, "/sync/manifest") > listed;
     rig.until("another look past the pause", looked_again);
-    assert_eq!(count(&fake, "/media/"), fetched, "no file asked for again under the same sign-in");
+    assert_eq!(most(&fake), fetched, "no file asked for again under the same sign-in");
     assert!(matches!(rig.card(&key).paused(), Some(Pause::SignIn)));
 
     fake.lock().unwrap().refused.clear();
