@@ -4499,6 +4499,16 @@ impl Gui {
             || ytdl::dims(self)
     }
 
+    /// What stands over the page that the screen hosts and egui draws, as
+    /// each of the three hosts tells it before its pass
+    /// (`studio::note_above`). The window dims for the GUI's own modals
+    /// alone: counted in, a modal of the page's would lose the scrim that it
+    /// lays itself.
+    #[cfg(feature = "window")]
+    fn above_the_page(&self) -> window::studio::Above {
+        window::studio::Above { window_dims: self.dims_the_window(), dialog: self.modal_open() }
+    }
+
     /// Which App tab the active browse room's pane rides — the bar's acts
     /// and keys seat it before forwarding (docs/ux-contracts/browser-top-bar.md).
     fn browse_tab(&self) -> Tab {
@@ -6444,6 +6454,69 @@ mod tests {
         // A press on the bar's row was never the page's, and nor is its release.
         assert!(!stats::pointer(&mut gui, at(MouseEventKind::Down(left), 30, 0)));
         assert!(!stats::pointer(&mut gui, at(MouseEventKind::Up(left), 30, 0)));
+    }
+
+    /// The Stats tab on its log, sixty plays long: its bar stands at the
+    /// page's right edge. The page was given them, and asks no server for any.
+    fn stats_log_gui() -> Gui {
+        use crate::admin::stats::{Loaded, Page};
+        let mut gui = browsing_gui();
+        gui.app.session.server = "http://host.invalid:3000".into();
+        gui.app.session.server_id = "http://host.invalid:3000".into();
+        gui.act(Act::Screen(Screen::Stats));
+        let client = crate::api::Client::new("http://host.invalid:3000").unwrap();
+        let mut page = Page::new(client, None, None).hosted();
+        page.tab = crate::admin::stats::Tab::Recent;
+        let (summary, series, hours, top, history) = Default::default();
+        page.data = Some(Loaded { periods: None, summary, previous: None, series, hours, top, history });
+        let play = crate::api::types::HistoryItem { started_at: "2026-12-01T10:00:00.000Z".into(), ..Default::default() };
+        page.history = vec![play; 60];
+        gui.stats.page = Some(page);
+        gui
+    }
+
+    /// The page was not told that the pointer had gone, to a dialog that came
+    /// up over it or straight up to the top bar: the play it had been on
+    /// stayed lit, and the hand stood.
+    #[test]
+    fn a_play_on_the_stats_page_rests_as_the_pointer_goes_to_a_dialog_or_to_the_top_bar() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = stats_log_gui();
+        let (up, down) = bar_ends(&draw_buffer(&mut gui), 98);
+        let y = (up + down) / 2;
+        // The play's time is bright, and the pointer is a hand.
+        let lit = |gui: &mut Gui| (draw_buffer(gui)[(2, y)].fg == th().bright, stats::frame(gui).over);
+        assert_eq!(lit(&mut gui), (false, false), "at rest");
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, y);
+        assert_eq!(lit(&mut gui), (true, true), "under the pointer");
+
+        gui.act(Act::SrvAdd);
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, y + 1);
+        assert_eq!(lit(&mut gui), (false, false), "with the servers' form up");
+        gui.act(Act::FormCancel);
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, y);
+        assert_eq!(lit(&mut gui), (true, true), "the form gone, and the pointer on the play again");
+
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, 0);
+        assert_eq!(lit(&mut gui), (false, false), "with the pointer on the top bar");
+    }
+
+    /// A dialog can come up by itself while an arrow of the log's bar is held.
+    /// The page did not hear the button let go under it, and the log went on
+    /// stepping.
+    #[test]
+    fn an_arrow_of_the_stats_pages_log_let_go_under_a_dialog_steps_no_further() {
+        use crate::admin::Screen as _;
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = stats_log_gui();
+        let (_, down) = bar_ends(&draw_buffer(&mut gui), 98);
+        press_at(&mut gui, 98, down);
+        assert!(gui.stats.page.as_mut().unwrap().ui().holding(), "the arrow is held");
+        gui.act(Act::SrvAdd);
+        draw_buffer(&mut gui);
+        release_at(&mut gui, 98, down);
+        past_the_hold_delay();
+        assert!(!stats::frame(&mut gui).stepped, "let go, it steps no further");
     }
 
     /// A press the window's chrome takes runs the cells' preamble, as a

@@ -1015,7 +1015,10 @@ the modal's to answer, as its catcher answers in cells. A layer over a
 modal lays no scrim of its own. A Dropdown, a list that hangs from a
 control, the chrome's popups and the quit's gate lay none: the window
 beneath them stays at rest. A page's modal (Admin, the MP3 tab, the
-wizard) keeps the page's `Dialog`, its scrim over its room alone.
+wizard) keeps the page's `Dialog`, its scrim over its room alone, and lays
+none while a modal that dims the window is up over it. The page's open
+field rests under any modal of the window's: the resting edge, no caret, a
+long value as far along as it was (`studio::Input::away`, 2026-12-22).
 **The track sheet and its layers** stand in the Studio kit's window on
 the chrome (`studio::Window`, 2026-12-09;
 docs/ux-contracts/library-shell.md clauses 20–25): centred on the whole

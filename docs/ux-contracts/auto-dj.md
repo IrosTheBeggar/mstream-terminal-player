@@ -2723,3 +2723,9 @@ where this player differs, the build settled it so:
   error that belonged to nobody. A preview now ends as any that fails, in its
   own words, and a turn is owed, as after any network failure. "Could not
   load genres" (clause 48) is said there too.
+- **2026-12-22 — A page stays in sight under the DJ's layers** (clauses 58
+  and 67). The First song question, Play from, the Seeds sheet or Smart
+  filters blanked the Admin room and its log, the one egui page they can
+  stand over. The page is drawn round them now and hears none of the
+  pointer, as it does under quick config, which egui draws. Whether that
+  one may float over a page is still the owner's to say.

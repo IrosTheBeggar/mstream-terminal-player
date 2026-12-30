@@ -3105,6 +3105,42 @@ fn the_pick_goes_and_comes_home_by_the_screens_own_door() {
     assert!(!gui.admin.log.running() && gui.admin.room.is_none(), "the Admin tab let go");
 }
 
+/// A window that quick config opens over the Admin tab clears nothing beside
+/// it: the band is the Library room's own ground, and here it blanked the
+/// admin room and its log from edge to edge on the window's rows. Over the
+/// DJ's room the band stands as it did.
+#[test]
+fn a_window_over_the_admin_tab_clears_nothing_beside_it() {
+    use super::quick::QStop;
+    let _en = english();
+    for (w, h) in [(100, 30), (160, 45)] {
+        for stop in [QStop::Seeds, QStop::PlayFrom, QStop::Smart] {
+            for (screen, own) in [(Screen::Admin, true), (Screen::Library, false)] {
+                let what = format!("{stop:?} over {screen:?} at {w}×{h}");
+                let mut gui = room_gui();
+                // Beside an open queue the room is no wider than the window, and
+                // has no band at the smaller size.
+                gui.queue_open = false;
+                gui.act(Act::Screen(screen));
+                let page = draw_sized(&mut gui, w, h);
+                gui.act(Act::DjQuick(QuickAct::Toggle));
+                gui.act(Act::DjQuick(QuickAct::Press(stop)));
+                let rows = draw_sized(&mut gui, w, h);
+                let ground = *gui.ui.overlays_since(crate::kit::Mark::default()).last().expect("the window's ground");
+                assert_eq!(ground.width == 66, own, "{what}: {ground:?}");
+                if !own {
+                    continue;
+                }
+                let beside = |row: &str| (cells(row, 0, ground.x.into()), cells(row, ground.right().into(), w.into()));
+                for y in ground.top()..ground.bottom() {
+                    let y = usize::from(y);
+                    assert_eq!(beside(&rows[y]), beside(&page[y]), "{what}: row {y}");
+                }
+            }
+        }
+    }
+}
+
 // ── Every language ──────────────────────────────────────────────────────────
 
 const LOCALES: [&str; 10] = ["en", "de", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];

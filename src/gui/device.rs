@@ -372,6 +372,7 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
         return Drew::Cells;
     }
     let grid = frame.area();
+    let above = gui.above_the_page();
     let Some(page) = gui.device.page.as_mut() else {
         let Some((parting, _)) = &gui.device.parting else { return Drew::Cells };
         let words = parting.parting_words();
@@ -383,6 +384,7 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
     let mut caret: Option<(egui::Rect, egui::Pos2)> = None;
     let shown = panel.show(area, grid, &mut |ui| {
         let points = ui.max_rect();
+        super::window::studio::note_above(ui.ctx(), above);
         // egui may run a frame's pass twice: the caret is the last run's.
         caret = HostedRoom::draw_egui(page, ui).and_then(|pass| pass.caret).map(|foot| (points, foot));
     });
@@ -609,7 +611,8 @@ pub(crate) fn quit_words(gui: &Gui) -> Option<String> {
 /// The pointer (clauses 9 and 14). Outside a write, the page's area is the
 /// page's, on its own surface, and so are the drag and the release of a
 /// press that began there, wherever they land; a GUI modal or the server
-/// menu owns the pointer while open. During a write every event is the
+/// menu owns the pointer while open. The page lets go of the pointer then,
+/// and where it goes out of the area. During a write every event is the
 /// screen's: inside the area the page's, outside it nobody's — the top
 /// bar's clicks do nothing and nothing on the GUI's surface lights, the
 /// mini player's buttons included. True when the event was the screen's
@@ -636,9 +639,11 @@ pub(crate) fn pointer(gui: &mut Gui, mouse: MouseEvent) -> bool {
         return locked;
     };
     if !locked && (gui.modal_open() || gui.servers.drop_open) {
+        pointer_gone(gui);
         return false;
     }
     if !area.contains(at) && !held {
+        pointer_gone(gui);
         if !locked {
             return false;
         }
@@ -661,6 +666,15 @@ pub(crate) fn pointer(gui: &mut Gui, mouse: MouseEvent) -> bool {
     }
     end_if_finished(gui);
     true
+}
+
+/// The pointer is not on the page any more: nothing there stays lit. It is
+/// the host's word for it, not the page's own `leave`, which tells the
+/// worker to let every port go.
+fn pointer_gone(gui: &mut Gui) {
+    if let Some(page) = gui.device.page.as_mut() {
+        HostedRoom::leave(page);
+    }
 }
 
 /// What the screen's per-frame duties found.
@@ -1735,6 +1749,41 @@ mod tests {
         click(&mut gui, lx + 1, 0);
         assert_eq!(gui.screen, Screen::Library);
         assert!(gui.device.page.is_none());
+    }
+
+    /// The page was not told that the pointer had gone, to a dialog that came
+    /// up over it or straight up to the top bar, during a write too: the word
+    /// it had been on stayed lit, and the hand stood.
+    #[test]
+    fn a_word_of_the_page_rests_as_the_pointer_goes_to_a_dialog_or_to_the_top_bar() {
+        let _en = english();
+        // The word is bright, and the pointer is a hand.
+        let lit = |gui: &mut Gui, x: u16, y: u16| (render_at(gui, 100, 30)[(x, y)].fg == th().bright, super::frame(gui).over);
+        let mut gui = on_tab();
+        ends(&gui).two();
+        frame(&mut gui);
+        let x = col(&row(&render_at(&mut gui, 100, 30), 2), "COM5").expect("the second board's tab");
+        assert_eq!(lit(&mut gui, x, 2), (false, false), "at rest");
+        mouse(&mut gui, MouseEventKind::Moved, x, 2);
+        assert_eq!(lit(&mut gui, x, 2), (true, true), "under the pointer");
+
+        gui.act(Act::SrvAdd);
+        mouse(&mut gui, MouseEventKind::Moved, x, 3);
+        assert_eq!(lit(&mut gui, x, 2), (false, false), "with the servers' form up");
+        gui.act(Act::FormCancel);
+        mouse(&mut gui, MouseEventKind::Moved, x, 2);
+        assert_eq!(lit(&mut gui, x, 2), (true, true), "the form gone, and the pointer on the tab again");
+        mouse(&mut gui, MouseEventKind::Moved, x, 0);
+        assert_eq!(lit(&mut gui, x, 2), (false, false), "with the pointer on the top bar");
+
+        let mut gui = writing_gui();
+        let buf = render_at(&mut gui, 100, 30);
+        let y = (0..30).find(|&y| row(&buf, y).contains("▸ Details")).expect("Details, live during a write");
+        let x = col(&row(&buf, y), "Details").unwrap();
+        mouse(&mut gui, MouseEventKind::Moved, x, y);
+        assert_eq!(lit(&mut gui, x, y), (true, true), "under the pointer, writing");
+        mouse(&mut gui, MouseEventKind::Moved, x, 0);
+        assert_eq!(lit(&mut gui, x, y), (false, false), "with the pointer on the top bar, writing");
     }
 
     // ── The transfer worker (clauses 16, 55, 57) ────────────────────────────

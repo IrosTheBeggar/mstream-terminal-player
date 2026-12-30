@@ -981,11 +981,11 @@ fn act_icon(ui: &Ui, at: Pos2, key: char, color: Color32) {
             path(vec![p(5.5, 7.0), p(3.0, 9.5), p(5.5, 12.0)]);
         }
         'g' => {
-            painter.circle_stroke(p(7.0, 7.0), 5.0, stroke);
+            studio::circle_ring(painter, p(7.0, 7.0), 5.0, stroke);
             path(vec![p(4.5, 7.0), p(9.5, 7.0)]);
         }
         'b' => {
-            painter.circle_stroke(p(7.0, 7.0), 5.0, stroke);
+            studio::circle_ring(painter, p(7.0, 7.0), 5.0, stroke);
             path(vec![p(3.5, 3.5), p(10.5, 10.5)]);
         }
         _ => {}

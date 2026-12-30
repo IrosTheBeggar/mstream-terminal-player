@@ -14,7 +14,7 @@ use rust_i18n::t;
 
 use super::{Act, DJ_NAV, Gui, Screen, put};
 use crate::admin::stats::{self as page, Page};
-use crate::admin::{Outcome, Screen as Hosted, drive_pointer};
+use crate::admin::{HostedRoom, Outcome, Screen as Hosted, drive_pointer};
 use crate::api::Client;
 use crate::kit::dim;
 use crate::tui::app::{App, Origin, Reach};
@@ -106,13 +106,19 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
     let view = Rect { y: view.y + 1, height: view.height.saturating_sub(1), ..view };
     gui.stats.top = view.y;
     // In a window of its own the page is drawn by egui over these cells,
-    // which stay blank (window/panel.rs); keys still reach it as below.
+    // which stay blank (window/panel.rs), and stays in sight round whatever
+    // of the GUI's the cells draw over it; keys still reach it as below.
     #[cfg(feature = "window")]
     {
         gui.stats.egui_hand = false;
+        let above = gui.above_the_page();
         if let (Some(panel), Some(page)) = (gui.panel.clone(), gui.stats.page.as_mut()) {
             let grid = frame.area();
-            if let Some(shown) = panel.show(view, grid, &mut |ui| page::egui_view::show(ui, page)) {
+            let shown = panel.show(view, grid, &mut |ui| {
+                super::window::studio::note_above(ui.ctx(), above);
+                page::egui_view::show(ui, page);
+            });
+            if let Some(shown) = shown {
                 gui.stats.egui_hand = shown.hand;
                 return;
             }
@@ -181,8 +187,10 @@ pub(crate) fn tips(gui: &Gui) -> String {
 /// above, where a thumb dragged to the top overshoots: a release the
 /// page never saw would leave its held arrow stepping and its thumb
 /// following later drags. A GUI modal or the header's server menu owns the
-/// pointer while it is open, and the page lets go of it. True when the
-/// event was the screen's to take, whether or not a page was up to take it.
+/// pointer while it is open. The page lets go of the pointer then, and
+/// where it goes above the page's rows: nothing stays lit there and nothing
+/// held steps on. True when the event was the screen's to take, whether or
+/// not a page was up to take it.
 pub(crate) fn pointer(gui: &mut Gui, mouse: MouseEvent) -> bool {
     if !on_screen(gui) {
         // A button lifted ends a press and a hold the page began — a
@@ -207,6 +215,9 @@ pub(crate) fn pointer(gui: &mut Gui, mouse: MouseEvent) -> bool {
     // Above the page's rows the pointer is the GUI's: the top bar's row, and
     // a pick's banner under it, whose [X] lets the pick go.
     if (mouse.row < gui.stats.top && !held) || gui.modal_open() || gui.servers.drop_open {
+        if let Some(page) = gui.stats.page.as_mut() {
+            HostedRoom::leave(page);
+        }
         return false;
     }
     if mouse.kind == MouseEventKind::Down(MouseButton::Left) {

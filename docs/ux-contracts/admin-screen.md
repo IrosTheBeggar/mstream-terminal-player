@@ -481,9 +481,10 @@ not.
     (the column's blank columns and its `│`, or the band's `─` row). The
     log stays live, and the banner's row over the hallway and above the
     log is left as it is. While a GUI modal that dims the window stands
-    over the room's modal too, the region stands down under it, the
-    room's scrim with it, and those cells lie under the chrome's scrim
-    alone, as the rest of the window does (2026-12-10).
+    over the room's modal too, the room lays no scrim and those cells take
+    none for it: the chrome's one lies over them, the room and its modal,
+    as over the rest of the window *(2026-12-10; the room's part stays in
+    sight since 2026-12-22)*.
 
     `MSTREAM_WINDOW_CELLS=1` (no panel), a terminal, and the frames before
     the window exists keep everything in cells, as clauses 18–34 tell it.
@@ -501,22 +502,25 @@ not.
     measure the rows egui last drew. The hand ORs in with the room's own.
     A GUI overlay in cells that overlaps the region — a GUI modal, a cells
     tooltip such as the pick banner's [X], and with the chrome in cells the
-    server menu and the strip's tooltips — stands the whole region down
-    while it is up (window/panel.rs): nothing egui draws
-    shows then, room and log alike; under a GUI modal or the server menu
-    there is no hand either. The chrome's own server menu and quick config
-    float over the region instead, which stays drawn beneath them and
-    hears none of the pointer while either is up, and the strip's tooltips
-    hang over it. A GUI modal that dims the window (library-shell.md
-    clause 18) also lays the chrome's scrim over the whole window, the
-    stood-down region with it, where a room's own modal lays its scrim
-    over the room alone (clause 35). The GUI's track sheet is no cells
-    overlay in the window (2026-12-09): egui draws it on the chrome's
-    layer (library-shell.md clause 20), so the region stays drawn under
-    its scrim, room and log alike, and hears none of the pointer while it
-    stands. The GUI's other modals (the servers', the DJ's question, Add
-    torrent's chooser) are still cells overlays: under them the region
-    stands down as before, and the scrim dims the blank room. The bar
+    server menu and the strip's tooltips — leaves the region in sight, room
+    and log alike, cut round it *(2026-12-22; the whole of it went blank
+    before)*. What moves by itself goes on: a spinner turns, a line of the
+    log comes in. But the region hears none of the pointer while the
+    overlay is up, whichever part it covers: what was lit lets go as it
+    comes, and what lies under the pointer lights as it goes. A button held
+    down in the region as it comes stays the region's until the hand lets
+    go. The chrome's own server menu and quick config float over the region
+    and leave it drawn and as quiet, and the strip's tooltips hang over it.
+    A GUI modal that dims the window (library-shell.md clause 18) lays the
+    chrome's scrim over the whole window, the region with it, where a
+    room's own modal lays its scrim over the room alone (clause 35). That
+    goes for the modals still drawn in cells (the servers', the DJ's
+    question, Add torrent's chooser) and for the track sheet, which egui
+    draws on the chrome's layer (library-shell.md clause 20). Under a GUI
+    modal of either kind a field open in the room rests *(2026-12-22)*: the
+    edge of a field at rest and no caret, its words where they stood, for
+    the letters go to the modal. It has its caret back as the modal goes.
+    Under the server menu it keeps it, since typing goes on there. The bar
     card's right press opens no sheet while one of the room's own modals
     is up, which takes every press below the strip; the strip stays the
     GUI's, so its [+] and the server menu's Add server still open the
@@ -1009,3 +1013,15 @@ from every locale. The rooms' own strings (`admin.*`, `usr.*`, `bak.*`,
   place of the tab's, "Enter picks" among them, where Enter opens a row.
   Esc is the pick's now, after a room's dialog or text field, and the
   footer is the tab's own with its part on Esc told as it is.
+- **2026-12-22 — The room stays in sight under a dialog (clauses 35 and
+  36).** Whatever of the GUI's stood over the egui room in cells blanked
+  the room and the log whole: the servers' form, and the tooltip of a
+  pick's [X] too. The entry on the rooms and the log drawn by egui called
+  that a cost to be paid until the panel paints round what lies over it.
+  It does now. So the entries of 9 and 10 December that tell of a blank
+  room under the GUI's modals hold no longer: one scrim lies over a room
+  in sight, and the track sheet and the other modals differ here in
+  nothing. A room's own form that the servers' form opens over kept its
+  scrim and its caret, which no one saw. It lays none now, and its field
+  rests. Whether the chrome's popups may float over a page at all is still
+  the owner's to say.

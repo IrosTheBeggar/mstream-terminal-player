@@ -8,8 +8,10 @@
 //!   over the whole grid), its pass run mid-draw where the face draws the
 //!   page ([`Panel::show`]). egui is told the region IS its screen, so
 //!   everything it draws, popups included, stays inside the cells the page
-//!   owns; and any cells overlay that touches the region (a modal, the
-//!   cells' server menu, a tooltip) stands the whole layer down.
+//!   owns. It stays painted under any overlay of the cells' that touches the
+//!   region (a modal, the cells' server menu, a tooltip), cut round it by
+//!   the post-processor ([`Paint::holes`]), and hears none of the pointer
+//!   while one is up.
 //! - the CHROME layer: the GUI's own top strip, transport bar and Library
 //!   frame, with the room in it where egui draws that too, and their popups
 //!   (src/gui/chrome.rs),
@@ -175,8 +177,10 @@ impl Cells {
 
     /// `cells` in points with its edges rounded out to whole pixels: a hole
     /// cut for the cells' own drawing never leaves a sliver of it covered.
+    /// An edge on a whole pixel stays there, though the arithmetic may put it
+    /// a hair beside: a pixel out, the hole showed a line of bare ground.
     pub(crate) fn hole(&self, cells: Rect) -> egui::Rect {
-        self.edges(cells, f32::floor, f32::ceil)
+        self.edges(cells, |px| (px + NOISE).floor(), |px| (px - NOISE).ceil())
     }
 
     fn edges(&self, cells: Rect, low: fn(f32) -> f32, high: fn(f32) -> f32) -> egui::Rect {
@@ -321,6 +325,10 @@ struct Live {
     screen: Option<(Rect, egui::Rect)>,
     /// What the chrome's last pass claims of the pointer.
     claims: Claims,
+    /// The page's egui follows the pointer: at the chrome's last pass
+    /// nothing stood between the two, and the chrome took no press since
+    /// ([`crossed`]).
+    follows: bool,
     /// A press the grid took, of this button: the chrome takes nothing
     /// until its release.
     grid_held: Option<egui::PointerButton>,
@@ -348,6 +356,7 @@ impl Panel {
             region: None,
             screen: None,
             claims: Claims::default(),
+            follows: false,
             grid_held: None,
             cursor: None,
             left: false,
@@ -439,10 +448,11 @@ impl Panel {
         ) {
             return;
         }
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
-        let Live { page, chrome, window, cursor, grid_held, .. } = &mut *live;
+        let Live { page, chrome, window, claims, cursor, grid_held, .. } = &mut *live;
+        let page_on = page_on && !(chrome_on && claims.popup);
         let Some(window) = window.as_deref() else {
             page.captured = None;
             chrome.captured = None;
@@ -475,7 +485,7 @@ impl Panel {
     /// took, the wheel over the page, a move while the chrome holds a press.
     /// Any other move goes to the grid too, so the GUI's hovers let go.
     pub(super) fn route(&self, raw: &Raw) -> bool {
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
         // The pointer's place is kept while the layers stand down too (an
@@ -487,7 +497,7 @@ impl Panel {
             Raw::Leave => live.left = true,
             _ => {}
         }
-        let Live { page, chrome, window, region, screen, claims, grid_held, cursor, .. } = &mut *live;
+        let Live { page, chrome, window, region, screen, claims, follows, grid_held, cursor, .. } = &mut *live;
         let Some(window) = window.as_deref() else { return false };
         if page.state.is_none() {
             return false;
@@ -508,6 +518,9 @@ impl Panel {
         let mut holds = Holds { page: page.captured, chrome: chrome.captured, grid: *grid_held };
         let routed = route_both(raw, seat, &mut holds);
         (page.captured, chrome.captured, *grid_held) = (holds.page, holds.chrome, holds.grid);
+        // The page heard the pointer go at the chrome's press, and hears
+        // where it is once that hold is over ([`crossed`]).
+        *follows &= chrome.captured.is_none();
         page.hear(routed.page);
         chrome.hear(routed.chrome);
         routed.ours
@@ -515,7 +528,7 @@ impl Panel {
 
     /// The face's frame must run its passes though the player has nothing
     /// new: a layer on screen was given input, or asked to run again by
-    /// now.
+    /// now. A page under a dialog is on screen, and asks as ever.
     pub(super) fn wants_pass(&self) -> bool {
         let page_on = self.board.panel_on_screen();
         let chrome_on = self.board.chrome_on_screen();
@@ -551,8 +564,9 @@ impl Panel {
     /// paint waits on the board for the post-processor. None before there
     /// is a window, when the face draws the cells itself.
     pub(crate) fn show(&self, area: Rect, grid: Rect, run: &mut dyn FnMut(&mut egui::Ui)) -> Option<Shown> {
+        let on_screen = self.board.panel_on_screen();
         let mut live = self.lock();
-        let Live { page, window, region, .. } = &mut *live;
+        let Live { page, window, region, follows, .. } = &mut *live;
         if !page.fonts_set {
             fonts(&page.ctx);
             page.fonts_set = true;
@@ -571,8 +585,17 @@ impl Panel {
         );
         *region = Some(px);
         let ppp = window.scale_factor() as f32 * ctx.zoom_factor();
+        let cells = window_cells(size, ppp, grid)?;
         let mut input = state.take_egui_input(&window);
         input.screen_rect = Some(egui::Rect::from_min_max(px.min / ppp, px.max / ppp));
+        // Off the screen (another screen, the mini player) egui heard none
+        // of the pointer's moves, and would light what stands where it was
+        // last: it is gone, until the chrome's pass finds nothing over the
+        // page and says where it is.
+        if !on_screen {
+            input.events.push(egui::Event::PointerGone);
+            *follows = false;
+        }
         let mut output = ctx.run_ui(input, |ui| run(ui));
         *pending = false;
         *repaint_at = output
@@ -583,7 +606,7 @@ impl Panel {
             .map(|delay| Instant::now() + delay);
         let hand = output.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
         let jobs = ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
-        self.board.panel_drawn(area, Paint::pass(jobs, output.pixels_per_point, output.textures_delta));
+        self.board.panel_drawn(area, cells, Paint::pass(jobs, output.pixels_per_point, output.textures_delta));
         Some(Shown { hand })
     }
 
@@ -605,10 +628,10 @@ impl Panel {
         every: &[Rect],
         run: &mut dyn FnMut(&mut egui::Ui, Cells) -> (Vec<Part>, Option<Duration>),
     ) -> Option<ChromeShown> {
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
-        let Live { page, chrome, window, screen, claims: kept, grid_held, cursor, left, areas, .. } = &mut *live;
+        let Live { page, chrome, window, screen, claims: kept, follows, grid_held, cursor, left, areas, .. } = &mut *live;
         if !chrome.fonts_set {
             fonts(&chrome.ctx);
             chrome.fonts_set = true;
@@ -643,10 +666,18 @@ impl Panel {
         let jobs = chrome.ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
         let every: Vec<egui::Rect> = every.iter().map(|rect| cells.hole(*rect)).collect();
         let jobs = holed(jobs, &parts, &every);
-        // A popup that comes up takes the pointer off the page: egui's last
-        // hover there lets go.
-        if claims.popup && !kept.popup && page_on {
-            page.hear(vec![egui::Event::PointerGone]);
+        // A popup, or a dialog of the cells', that comes up takes the pointer
+        // off the page, whose last hover lets go; and the page hears where
+        // the pointer is as it goes. A popup takes it from under a button the
+        // page holds too, so what it was pressed on is not clicked as the
+        // hand lets go. The page drew before this was known, so its next
+        // pass is owed at once.
+        let hears = page_on && !claims.popup && chrome.captured.is_none();
+        let held = page.captured.is_some() && !claims.popup;
+        let at = cursor.filter(|_| !*left).map(|(x, y)| pos2(x, y) / ppp);
+        if let Some(event) = crossed(follows, hears, held, at) {
+            page.hear(vec![event]);
+            page.repaint_at = Some(Instant::now());
         }
         *kept = claims;
         *screen = Some((grid, px));
@@ -664,6 +695,25 @@ impl Panel {
 /// a release came with, and would light what stands where the pointer was.
 fn back_on_screen(events: &mut Vec<egui::Event>, rest: Option<(f32, f32)>, ppp: f32) {
     events.push(rest.map_or(egui::Event::PointerGone, |(x, y)| egui::Event::PointerMoved(pos2(x, y) / ppp)));
+}
+
+/// What the page's egui is told as something comes between it and the
+/// pointer (a dialog, a menu or a tooltip of the cells', a popup of the
+/// chrome's, a press the chrome holds) or as the last of that goes: that the
+/// pointer is gone, or where it is, `at` (None out of the window, where egui
+/// has heard it go). It `follows` the pointer from here on where it `hears`
+/// it. Nothing is said of what comes over a button the page holds (`held`):
+/// the hand still has the drag, which goes on if this goes first, and ends
+/// with the release ([`let_go`]), after which the pointer is gone. Told
+/// nothing, egui took the pointer to rest where the page last heard of it:
+/// a control there stayed lit under the dialog, and stayed so once the
+/// dialog had gone, until the pointer moved.
+fn crossed(follows: &mut bool, hears: bool, held: bool, at: Option<egui::Pos2>) -> Option<egui::Event> {
+    match (std::mem::replace(follows, hears), hears) {
+        (true, false) if !held => Some(egui::Event::PointerGone),
+        (false, true) => at.map(egui::Event::PointerMoved),
+        _ => None,
+    }
 }
 
 /// When the chrome's next pass is owed, after one whose egui asked for one
@@ -764,7 +814,8 @@ fn remapped(mut paint: Paint) -> Paint {
 /// Where the pointer is, as the router reads it for one event.
 #[derive(Clone, Copy, Debug)]
 struct Seat {
-    /// The page layer is on screen and painted (`Board::panel_on_screen`).
+    /// The page layer is on screen and nothing of the cells' stands over
+    /// it (`Board::panel_hears`).
     page_on: bool,
     /// The chrome layer is on screen (`Board::chrome_on_screen`).
     chrome_on: bool,
@@ -913,7 +964,8 @@ fn route_both(raw: &Raw, seat: Seat, holds: &mut Holds) -> Routed {
 /// first finds the drag going on. Only where the release may never be
 /// reported — the pointer gone from the window — is it let go at once.
 /// Egui was shown none of the moves under the overlay, so it hears where
-/// the pointer went before the release ([`let_go`]).
+/// the pointer went before the release, and after it that the pointer is
+/// gone ([`let_go`]).
 fn routed(
     raw: &Raw,
     on_screen: bool,
@@ -959,12 +1011,15 @@ fn routed(
 /// panel lets go of it. `unseen` while the panel stood down, when egui was
 /// shown none of the pointer's moves: it hears where the pointer went
 /// first, so a press dragged off its control under an overlay is no click
-/// on it, as it would not be with the moves seen.
+/// on it, as it would not be with the moves seen; and that the pointer is
+/// gone after, or it would take it to rest where that move put it and light
+/// what is there, under what stands over it.
 fn let_go(captured: &mut Option<egui::PointerButton>, at: Option<egui::Pos2>, unseen: bool) -> Vec<egui::Event> {
     let (Some(button), Some(pos)) = (captured.take(), at) else { return Vec::new() };
     let moved = unseen.then_some(egui::Event::PointerMoved(pos));
     let release = egui::Event::PointerButton { pos, button, pressed: false, modifiers: egui::Modifiers::default() };
-    moved.into_iter().chain([release]).collect()
+    let gone = unseen.then_some(egui::Event::PointerGone);
+    moved.into_iter().chain([release]).chain(gone).collect()
 }
 
 /// The move that the grid is told beside `raw`, which is egui's alone (`ours`)
@@ -999,6 +1054,10 @@ fn pointer_button(button: &Button) -> egui::PointerButton {
 pub(crate) struct Paint {
     /// The panel's cells this frame; None while no panel is on screen.
     pub area: Option<Rect>,
+    /// Where the grid's cells stand in the page's points, which are the
+    /// whole window's, as its last pass had them. The page's alone: the
+    /// chrome cuts its own holes as it draws.
+    pub cells: Option<Cells>,
     /// A new pass since the post-processor last took one: the shapes to
     /// paint from now on (empty to paint none).
     pub jobs: Option<Vec<ClippedPrimitive>>,
@@ -1014,15 +1073,18 @@ pub(crate) struct Paint {
     pub set: Vec<(TextureId, ImageDelta)>,
     pub free: Vec<TextureId>,
     /// Something drawn over the base layer this frame touches the region:
-    /// the panel is not painted while it is up.
+    /// the page hears no pointer while it is up, and is painted round it
+    /// ([`Paint::holes`]).
     pub under: bool,
     /// The face's draw showed the panel this frame.
     pub shown: bool,
-    /// The overlays drawn so far this frame, for a panel shown after them.
+    /// The overlays drawn so far this frame: what a panel shown after them
+    /// stands under, and what is cut out of its paint.
     pub overlays: Vec<Rect>,
-    /// `under` as the last drawn frame left it, put back when the face
-    /// skips its draw.
+    /// `under` and `overlays` as the last drawn frame left them, put back
+    /// when the face skips its draw.
     pub was_under: bool,
+    pub were_overlays: Vec<Rect>,
 }
 
 impl Paint {
@@ -1069,6 +1131,15 @@ impl Paint {
         self.painted = Some(Vec::new());
     }
 
+    /// What to cut out of the page's paint: each overlay of this frame's that
+    /// touches its region, in egui's points, out to whole pixels
+    /// ([`Cells::hole`]). The cells under it are the overlay's own, and the
+    /// page is painted after them.
+    pub(super) fn holes(&self) -> Vec<egui::Rect> {
+        let (Some(area), Some(cells)) = (self.area, self.cells) else { return Vec::new() };
+        self.overlays.iter().filter(|overlay| overlay.intersects(area)).map(|overlay| cells.hole(*overlay)).collect()
+    }
+
     /// The post-processor must present though no cell changed.
     pub fn is_news(&self) -> bool {
         self.jobs.is_some() || !self.set.is_empty()
@@ -1098,24 +1169,19 @@ pub(crate) struct Painter {
     page: Vec<ClippedPrimitive>,
     chrome: Vec<ClippedPrimitive>,
     pixels_per_point: f32,
-    /// What one pass paints: the page's shapes while it is not stood down,
-    /// then the chrome's; made again when either changes.
+    /// What one pass paints: the page's shapes, cut round what the cells drew
+    /// over it (`holes`), then the chrome's; made again when any of the three
+    /// changes.
     jobs: Vec<ClippedPrimitive>,
-    page_shown: bool,
+    holes: Vec<egui::Rect>,
     stale: bool,
 }
 
 impl Painter {
-    pub(super) fn process(
-        &mut self,
-        board: &Board,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        surface_config: &wgpu::SurfaceConfiguration,
-        surface_view: &wgpu::TextureView,
-    ) {
-        let (mut set, mut free, page_shown) = {
+    /// What the board holds for both layers is taken, and `jobs` made again
+    /// where it changed. Gives back the textures to set and to free.
+    fn take(&mut self, board: &Board) -> (Vec<(TextureId, ImageDelta)>, Vec<TextureId>) {
+        let (mut set, mut free, holes) = {
             let mut paint = board.panel();
             if let Some(jobs) = paint.jobs.take() {
                 self.page = jobs;
@@ -1126,7 +1192,7 @@ impl Painter {
                 self.page.clear();
                 self.stale = true;
             }
-            (std::mem::take(&mut paint.set), std::mem::take(&mut paint.free), !paint.under)
+            (std::mem::take(&mut paint.set), std::mem::take(&mut paint.free), paint.holes())
         };
         {
             let mut paint = board.chrome();
@@ -1142,14 +1208,27 @@ impl Painter {
             set.append(&mut paint.set);
             free.append(&mut paint.free);
         }
-        if page_shown != self.page_shown {
-            self.page_shown = page_shown;
+        if holes != self.holes {
+            self.holes = holes;
             self.stale = true;
         }
         if std::mem::take(&mut self.stale) {
-            let page = self.page.iter().filter(|_| page_shown);
-            self.jobs = page.chain(&self.chrome).cloned().collect();
+            self.jobs = holed(self.page.clone(), &[], &self.holes);
+            self.jobs.extend_from_slice(&self.chrome);
         }
+        (set, free)
+    }
+
+    pub(super) fn process(
+        &mut self,
+        board: &Board,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        surface_config: &wgpu::SurfaceConfiguration,
+        surface_view: &wgpu::TextureView,
+    ) {
+        let (set, free) = self.take(board);
         if set.is_empty() && free.is_empty() && self.jobs.is_empty() {
             return;
         }
@@ -2186,10 +2265,76 @@ mod tests {
         let (given, ours) = feed(&[(button(false), false)], &mut captured);
         assert_eq!(ours, [true]);
         assert_eq!(given.iter().find_map(release_at), Some(pos2(40.0, 30.0)), "{given:?}");
+        assert!(matches!(given.last(), Some(egui::Event::PointerGone)), "and that the pointer is gone after it: {given:?}");
         assert_eq!(captured, None);
         // Nothing held, a release under an overlay is the grid's.
         let (given, ours) = feed(&[(button(false), false)], &mut captured);
         assert!(given.is_empty() && ours == [false], "{given:?}");
+    }
+
+    /// A page under a dialog of the cells' hears no pointer, and still has
+    /// the passes egui asked for: the frame owes them, and the loop wakes
+    /// for the next one. Asked by the one question that kept the pointer
+    /// from it, the page had none, so the spinner of a room that waits, and
+    /// the server's log beside it, stood until the dialog went.
+    #[test]
+    fn a_page_under_a_dialog_keeps_its_own_passes() {
+        let board = Arc::new(Board::default());
+        let panel = Panel::new(board.clone());
+        let page = Rect::new(17, 2, 83, 22);
+        let soon = Instant::now();
+        panel.lock().page.repaint_at = Some(soon);
+        assert!(!panel.wants_pass() && panel.wake_at().is_none(), "no page on screen");
+        board.begin_frame();
+        board.panel_drawn(page, Cells::opening(Rect::new(0, 0, 100, 30)), Paint::default());
+        board.overlay(Rect::new(17, 4, 66, 14));
+        board.end_frame(true);
+        assert!(!board.panel_hears(), "a dialog over it");
+        assert!(panel.wants_pass() && panel.wake_at() == Some(soon), "and its passes go on");
+    }
+
+    /// A page under a dialog of the cells' is painted round it: the shape
+    /// beside it whole, the page's ground on every side of it, nothing where
+    /// it stands, though the page's own paint is no news; the same while the
+    /// face skips its draw, and all of it as the dialog goes.
+    /// An overlay apart from the page cuts nothing. The whole page was left
+    /// out before, so a room was a blank field round the dialog.
+    #[test]
+    fn a_page_is_painted_round_what_the_cells_drew_over_it() {
+        let board = Board::default();
+        let mut painter = Painter::default();
+        let (grid, page, dialog) = (Rect::new(0, 0, 100, 30), Rect::new(17, 2, 83, 22), Rect::new(40, 8, 30, 8));
+        let cells = Cells::opening(grid);
+        let (whole, over) = (cells.rect(page), cells.rect(dialog));
+        let (beside, beneath) = (cells.rect(Rect::new(20, 4, 10, 2)), cells.rect(Rect::new(45, 10, 10, 2)));
+        // One frame with the page and `overlay`, or a skipped one: the clip
+        // rects of what the post-processor paints from it.
+        let mut frame = |drew: bool, overlay: Option<Rect>| -> Vec<egui::Rect> {
+            board.begin_frame();
+            if drew {
+                let jobs = vec![mesh_job(whole), mesh_job(beside), mesh_job(beneath)];
+                board.panel_drawn(page, cells, Paint { jobs: Some(jobs), pixels_per_point: 1.0, ..Paint::default() });
+            }
+            if let Some(overlay) = overlay {
+                board.overlay(overlay);
+            }
+            board.end_frame(drew);
+            let _ = painter.take(&board);
+            painter.jobs.iter().map(|job| job.clip_rect).collect()
+        };
+        let bare = frame(true, None);
+        assert_eq!(bare, [whole, beside, beneath], "nothing over it: all of it");
+        assert!(board.panel_hears());
+        let under = frame(true, Some(dialog));
+        assert!(!board.panel_hears(), "the dialog over it: it hears no pointer");
+        assert!(under.contains(&beside), "what stands beside it is painted: {under:?}");
+        assert!(!under.iter().any(|clip| clip.intersect(over).is_positive()), "nothing over the dialog: {under:?}");
+        let ground: f32 = under.iter().filter(|clip| **clip != beside).map(|clip| clip.area()).sum();
+        assert_eq!(ground, whole.area() - over.area(), "its ground on every side: {under:?}");
+        assert_eq!(frame(false, None), under, "a skipped draw leaves it as it was");
+        assert!(!board.panel_hears(), "and the pointer the dialog's");
+        assert_eq!(frame(true, None), bare, "the dialog gone: all of it again");
+        assert_eq!(frame(true, Some(Rect::new(0, 26, 40, 2))), bare, "an overlay apart from it cuts nothing");
     }
 
     #[test]
@@ -2251,6 +2396,81 @@ mod tests {
         step(button(false), false, off);
         assert_eq!(clicks.get(), 1, "a press dragged off its control is no click");
         assert!(!ctx.input(|i| i.pointer.any_down()), "and egui holds no button");
+    }
+
+    /// A page of two controls, told what a panel's passes tell it: the
+    /// pass that hears `events` and the one egui asks for after it, which
+    /// is the one on screen, and which of the two controls it lights.
+    fn two_controls(ctx: &egui::Context, events: Vec<egui::Event>) -> [bool; 2] {
+        let mut lit = [false; 2];
+        for events in [events, Vec::new()] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                lit = [ONE, OTHER].map(|at| {
+                    let control = egui::Rect::from_center_size(at, egui::vec2(20.0, 20.0));
+                    ui.interact(control, egui::Id::new("control").with(at.x as i32), egui::Sense::click_and_drag()).hovered()
+                });
+            });
+            out.textures_delta.clear();
+        }
+        lit
+    }
+
+    const ONE: egui::Pos2 = pos2(40.0, 30.0);
+    const OTHER: egui::Pos2 = pos2(150.0, 80.0);
+
+    /// A control lit under the pointer lets go as a dialog of the cells'
+    /// comes up, and as it goes the one the pointer is on lights, with no
+    /// move: where the hand went meanwhile the page never heard. Untold of
+    /// either, the page's first control stayed lit under the dialog and
+    /// after it.
+    #[test]
+    fn a_control_lets_go_as_a_dialog_comes_and_lights_where_the_pointer_is_as_it_goes() {
+        let ctx = egui::Context::default();
+        let (mut follows, mut captured) = (false, None);
+        let _ = two_controls(&ctx, Vec::new());
+        let up = crossed(&mut follows, true, false, Some(ONE)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, up), [true, false], "nothing over the page: the control under the pointer");
+        assert_eq!(crossed(&mut follows, true, false, Some(ONE)), None, "said once");
+        let gone = crossed(&mut follows, false, false, Some(ONE)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, gone), [false, false], "a dialog up: nothing lights");
+        let (under, _) = routed(&Raw::Move { x: 300.0, y: 160.0 }, false, true, Some(OTHER), PPP, &mut captured);
+        assert_eq!(two_controls(&ctx, under), [false, false], "nor where the hand goes under it");
+        let back = crossed(&mut follows, true, false, Some(OTHER)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, back), [false, true], "gone: the control the pointer is on now");
+        // Out of the window as the dialog went: egui heard it leave.
+        assert_eq!(crossed(&mut follows, false, false, None), Some(egui::Event::PointerGone));
+        assert_eq!(crossed(&mut follows, true, false, None), None, "nowhere to say");
+    }
+
+    /// A drag begun on the page before a dialog came is the hand's until it
+    /// lets go, so nothing is said as the dialog comes; its release ends it
+    /// under the dialog, and leaves no pointer on the page: the control
+    /// under the release stays unlit until the dialog goes. The dialog gone
+    /// first, the page hears where the drag went.
+    #[test]
+    fn a_drag_begun_before_a_dialog_ends_with_its_release_and_lights_nothing() {
+        let ctx = egui::Context::default();
+        let (mut follows, mut captured) = (true, None);
+        let _ = two_controls(&ctx, Vec::new());
+        let mut feed = |raw: Raw, hears: bool, at: egui::Pos2, held: bool| {
+            let (events, ours) = routed(&raw, hears, true, Some(at), PPP, &mut captured);
+            assert_eq!((ours, captured.is_some()), (matches!(raw, Raw::Button { .. }), held), "{raw:?}");
+            events
+        };
+        let _ = two_controls(&ctx, feed(button(true), true, ONE, true));
+        assert_eq!(crossed(&mut follows, false, true, Some(ONE)), None, "the hand holds it");
+        let _ = two_controls(&ctx, feed(Raw::Move { x: 300.0, y: 160.0 }, false, OTHER, true));
+        assert!(ctx.input(|i| i.pointer.any_down()), "held on under the dialog");
+        let lit = two_controls(&ctx, feed(button(false), false, OTHER, false));
+        assert_eq!(lit, [false, false], "let go under the dialog: nothing there lights");
+        assert_eq!(ctx.input(|i| (i.pointer.hover_pos(), i.pointer.any_down())), (None, false), "no button, and no pointer");
+        let back = crossed(&mut follows, true, false, Some(OTHER)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, back), [false, true], "the dialog gone: where the pointer is");
+        let _ = two_controls(&ctx, feed(button(true), true, OTHER, true));
+        assert_eq!(crossed(&mut follows, false, true, Some(OTHER)), None);
+        assert_eq!(crossed(&mut follows, true, true, Some(ONE)), Some(egui::Event::PointerMoved(ONE)), "gone first: the drag goes on from there");
     }
 
     #[test]
@@ -2798,6 +3018,19 @@ mod tests {
         }
         let hole = odd.hole(Rect::new(3, 5, 7, 2));
         assert!(hole.contains_rect(row), "{hole:?} round {row:?}");
+        // Where every cell is whole pixels a hole is the cells' own and no
+        // more, whichever they are: worked out in f32, row 28 of 45 ends at
+        // 448.00003.
+        for (w, h, columns, rows) in [(800.0, 480.0, 100, 30), (1280.0, 720.0, 160, 45)] {
+            for ppp in [1.0, 1.25, 1.5, 2.0] {
+                let grid = Rect::new(0, 0, columns, rows);
+                let cells = Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h)), grid, ppp };
+                for (x, y) in (0..columns).map(|x| (x, 0)).chain((0..rows).map(|y| (0, y))) {
+                    let cell = Rect::new(x, y, 1, 1);
+                    assert_eq!(cells.hole(cell), cells.rect(cell), "{columns}×{rows} at {ppp}: {cell:?}");
+                }
+            }
+        }
         assert_eq!(cells.under(pos2(17.0, 33.0)), Position { x: 2, y: 2 });
     }
 

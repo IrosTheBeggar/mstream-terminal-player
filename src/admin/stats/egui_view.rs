@@ -26,7 +26,7 @@ use egui::{Align, Align2, Color32, Id, Layout, Rect, ScrollArea, Sense, Stroke, 
 use super::*;
 use crate::gui::window::studio::{
     Col, LED, LED_GAP, Pal, RowCtx, SEG_H, Seg, Table, arrow, begin, body, button, caps, caps_width, cell, chevron, ink,
-    led_column, led_row, mono, panel, segmented, segmented_width, sentence, square, strong, text, width_of,
+    led_column, led_row, mono, page_scrim, panel, segmented, segmented_width, sentence, square, strong, text, width_of,
 };
 
 /// The page's margin inside the panel, in points.
@@ -760,7 +760,7 @@ fn forget(ui: &mut Ui, page: &Page, pal: &Pal, full: Rect, row: usize, acts: &mu
         .constrain_to(full)
         .show(&ctx, |ui| {
             let backdrop = ui.allocate_rect(full, Sense::click());
-            ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(150));
+            page_scrim(ui, full);
             let card_w = 480.0_f32.min(full.width() - 40.0);
             let card_rect = Rect::from_center_size(full.center(), vec2(card_w, 196.0));
             ui.painter().rect_filled(card_rect, square(), pal.panel);
@@ -918,6 +918,34 @@ mod tests {
         let _ = pass(&ctx, &mut page, SMALL, Vec::new());
         click(&ctx, &mut page, SMALL, pos2(40.0, SMALL.y - 60.0));
         assert_eq!(page.modal, Modal::None, "a click off the list closed it");
+    }
+
+    /// The question over a play lays the kit's scrim over the page, and none
+    /// where a dialog of the window's dims the whole of it: that scrim lies
+    /// over the page too. The server form opened with the question up would
+    /// leave the page darker than the window round it.
+    #[test]
+    fn the_question_over_a_play_dims_no_page_that_is_dimmed_already() {
+        use crate::gui::window::studio::{Above, SCRIM, note_above};
+        let _en = english();
+        let ctx = context();
+        let mut page = ready().hosted();
+        page.modal = Modal::Forget(0);
+        let full = Rect::from_min_size(Pos2::ZERO, LARGE);
+        let mut dimmed = |above: Above| {
+            note_above(&ctx, above);
+            // The question fades in over its first frames, as egui's areas do.
+            for _ in 0..12 {
+                let _ = pass(&ctx, &mut page, LARGE, Vec::new());
+            }
+            let out = pass(&ctx, &mut page, LARGE, Vec::new());
+            assert!(ctx.read_response(Id::new("stats-forget-keep")).is_some(), "the question is there under {above:?}");
+            let sheer = |fill: Color32| fill.a() > 0 && fill.a() < 255;
+            out.shapes.iter().filter_map(|c| match &c.shape { Shape::Rect(r) if r.rect == full && sheer(r.fill) => Some(r.fill), _ => None }).collect::<Vec<_>>()
+        };
+        assert_eq!(dimmed(Above::default()), [SCRIM], "alone over the page");
+        assert_eq!(dimmed(Above { window_dims: false, dialog: true }), [SCRIM], "under a dialog that dims nothing");
+        assert_eq!(dimmed(Above { window_dims: true, dialog: true }), [], "under one that dims the window");
     }
 
     #[test]
