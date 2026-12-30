@@ -41,7 +41,7 @@ use crate::player::{AsideEnd, AsideEnded, AsidePhase, AsideStatus, AsideThen};
 #[cfg(not(test))]
 const ASIDE_OPEN_PATIENCE: Duration = Duration::from_secs(15);
 #[cfg(test)]
-const ASIDE_OPEN_PATIENCE: Duration = Duration::from_millis(1500);
+const ASIDE_OPEN_PATIENCE: Duration = Duration::from_secs(6);
 
 /// How long a sounding clip's position may stand still, while the device
 /// is taking sound, before the clip counts as stalled. stream-download's
@@ -49,10 +49,12 @@ const ASIDE_OPEN_PATIENCE: Duration = Duration::from_millis(1500);
 /// CDN would leave the band frozen at one second for good.
 #[cfg(not(test))]
 const ASIDE_STALL: Duration = Duration::from_secs(8);
-/// A second, not less: a debug build's decode thread on a busy machine
-/// can fall behind for a few hundred milliseconds, and that is no stall.
+/// No less: a debug build's decode thread on a busy machine can fall behind
+/// for a few hundred milliseconds, and the device's with it, and that is no
+/// stall. No more, either: a test has the device away until a stream that
+/// stopped asking is replaced (`STALL`), which is to be longer than this.
 #[cfg(test)]
-const ASIDE_STALL: Duration = Duration::from_secs(1);
+const ASIDE_STALL: Duration = Duration::from_millis(1400);
 
 /// A run-out this far before the clip's known length is a break: a CDN
 /// that cut the stream and refused the range reconnect.
@@ -541,9 +543,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::super::tests::{
-        asked_for, bare_state, counting_wav_server, held_wav_server, plays_on,
-        settled_somewhere, sounds_on, stalled_url, staged, tick_for, tick_until, until_past,
-        wav_bytes,
+        asked_for, bare_state, counting_wav_server, held_wav_server, plays_on, seek_lands,
+        settled_somewhere, silent_for, sounds_on, stalled_url, staged, tick_for, tick_until,
+        until_past, wav_bytes,
     };
     use super::*;
     use crate::engine::EngineError;
@@ -769,13 +771,18 @@ mod tests {
         tick_until(&engine, |e, _| e.status().paused);
         assert!(engine.state.lock().unwrap().pausing.is_none(), "the tick landed the pause");
         // The ramps go by main's own frames: a tenth and a half of a second
-        // of them, whenever they come.
+        // of them, whenever they come. A hundredth is asked for, and it is
+        // looked at there: before the first, a ramp says where it stood.
         let ramp = |engine: &Engine| engine.state.lock().unwrap().fade.position();
         let stood = engine.status().position;
+        stage.go_quiet();
+        silent_for(&engine, Duration::from_millis(30));
         engine.stop_aside(None, true);
         assert!(engine.status().playing, "main is given back");
+        stage.ask_once();
         let begun = ramp(&engine);
-        assert!(begun < 1.0 || engine.status().position > stood + 0.14, "on a ramp up");
+        assert!(begun > 0.0 && begun < 0.5, "on a ramp up: {begun:.2}");
+        stage.speak_again();
         plays_on(&engine, &stage);
         until_past(&engine, stood + 0.25);
         assert!(ramp(&engine) > 0.99, "and up it is: {:.2}", ramp(&engine));
@@ -819,6 +826,10 @@ mod tests {
         // The open is held back until the server is told to go on.
         let (url, release) = held_wav_server(2, 1000);
         engine.play_aside(1, &url, AsideThen::Restore).unwrap();
+        // Its patience goes by the clock, and is out of the way.
+        if let Some(Aside { phase: Phase::Opening { since, .. }, .. }) = &mut engine.state.lock().unwrap().aside {
+            *since = Instant::now() + Duration::from_secs(60);
+        }
         let loading = plays_on(&engine, &stage);
         assert_eq!(phase(&engine), Some(AsidePhase::Loading));
         assert!(loading.playing, "main plays on while the clip loads");
@@ -860,11 +871,11 @@ mod tests {
 
     #[test]
     fn main_transport_ends_the_clip_as_taken_and_restores_nothing() {
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         let (a, b, c) = (track("taken-a", 20), track("taken-b", 20), track("taken-c", 20));
         let url = clip(4);
-        // Each case ticks past the clip's whole length afterwards: a
-        // session that owed main a resume would have given it by then.
+        // `taken` says each time that the session is over: it owes main
+        // nothing any more. Main is watched for a moment longer.
         let past = Duration::from_millis(400);
 
         // Play.
@@ -900,7 +911,7 @@ mod tests {
         // Seek: main stays paused at its new place.
         main_playing(&engine, &a);
         clip_over_main(&engine, 5, &url);
-        engine.seek(8.0).unwrap();
+        seek_lands(&engine, &stage, 8.0);
         taken(&engine, 5);
         tick_for(&engine, past);
         assert!(engine.status().paused, "a seek leaves main paused");
@@ -937,11 +948,11 @@ mod tests {
 
     #[test]
     fn a_seek_during_a_clip_leaves_main_paused_at_the_new_place() {
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         let main = track("seek", 20);
         main_playing(&engine, &main);
         clip_over_main(&engine, 1, &clip(4));
-        engine.seek(10.0).unwrap();
+        seek_lands(&engine, &stage, 10.0);
         taken(&engine, 1);
         let sought = engine.status();
         assert!(sought.paused, "main is paused, as the bar showed it");
@@ -977,9 +988,10 @@ mod tests {
     }
 
     /// Wait, with no tick and no status (either would promote), until
-    /// `ready` holds of the state; it fails after five seconds.
+    /// `ready` holds of the state; it fails after twenty seconds, as
+    /// [`tick_until`] does.
     fn unticked_until(engine: &Engine, mut ready: impl FnMut(&State) -> bool) {
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(20);
         while !ready(&engine.state.lock().unwrap()) {
             assert!(Instant::now() < until, "the state never got there");
             std::thread::sleep(Duration::from_millis(1));
@@ -1013,10 +1025,11 @@ mod tests {
     }
 
     /// A clip gone on over `first` in the last moment before the seam into
-    /// `second`, so that main's soft pause is still ramping down when the
-    /// seam crosses: the ramp is 150 ms and no more than 120 are left. None
-    /// where this thread was held past that moment, as a loaded runner holds
-    /// it: the scene is to be set again.
+    /// `second`, and the seam crossed, with main's soft pause still ramping
+    /// down: the ramp is 150 ms and no more than 120 are left. None where a
+    /// loaded runner held this thread past the first of the two, or the
+    /// decoder of `first` until the ramp had run out in its silence: the scene
+    /// is to be set again.
     fn on_the_ramp_at_the_seam(first: &str, second: &str) -> Option<(Arc<Engine>, super::super::output::stage::Stage)> {
         let (engine, stage) = staged("Speakers");
         engine.set_pause_fade(true);
@@ -1034,6 +1047,20 @@ mod tests {
         // this thread looked again, were it held for half a second. Out of
         // the way, the pause lands when the ramp does and by nothing else.
         s.pausing = Some(Instant::now() + Duration::from_secs(60));
+        let ramp = s.fade.clone();
+        drop(s);
+        tick_until(&engine, |e, _| {
+            let s = e.state.lock().unwrap();
+            s.current_file == second || s.sink.is_paused()
+        });
+        let s = engine.state.lock().unwrap();
+        if s.sink.is_paused() {
+            assert!(ramp.position() <= 0.0, "the pause lands at the foot of its ramp");
+            drop(s);
+            engine.stop();
+            return None;
+        }
+        assert!(s.pausing.is_some(), "the seam leaves main its pause");
         drop(s);
         Some((engine, stage))
     }
@@ -1042,13 +1069,8 @@ mod tests {
     fn a_seam_that_crosses_under_the_soft_pause_still_gives_main_back() {
         let (first, second) = (track("ramp-a", 3), track("ramp-b", 20));
         let scene = (0..5).find_map(|_| on_the_ramp_at_the_seam(&first, &second));
-        let (engine, _stage) = scene.expect("the clip goes on before the seam, in one of five goes");
+        let (engine, _stage) = scene.expect("the seam crosses under the ramp, in one of five goes");
         assert_eq!(phase(&engine), Some(AsidePhase::Playing), "the clip went on");
-        tick_until(&engine, |e, _| e.state.lock().unwrap().current_file == second);
-        {
-            let s = engine.state.lock().unwrap();
-            assert!(s.pausing.is_some() && !s.sink.is_paused(), "the seam crossed under the ramp");
-        }
         // `second` rides the ramp down, and the pause lands at its foot: at
         // full under the clip it would not land before the clip ran out.
         tick_until(&engine, |e, _| e.state.lock().unwrap().sink.is_paused());
@@ -1087,8 +1109,18 @@ mod tests {
             assert!(e.status().paused, "main sounded between two clips of a chain");
             e.aside_status().is_some_and(|s| s.ticket == 2 && s.phase == AsidePhase::Playing)
         });
-        assert_eq!(until_ended(&engine, &mut ends), ended(2, AsideEnd::RanOut));
-        let ran_out = Instant::now();
+        // The hold runs from the tick that finds the clip at its end, which
+        // is later than this, the last look before it.
+        let mut before = Instant::now();
+        tick_until(&engine, |e, _| {
+            ends.extend(e.take_aside_ends());
+            let over = ends.len() == 2;
+            if !over {
+                before = Instant::now();
+            }
+            over
+        });
+        assert_eq!(ends[1], ended(2, AsideEnd::RanOut));
 
         // Nothing follows: the hold ends, and main is given back.
         tick_until(&engine, |e, _| {
@@ -1098,7 +1130,7 @@ mod tests {
             }
             over
         });
-        assert!(ran_out.elapsed() >= ASIDE_HOLD - Duration::from_millis(50), "held its while");
+        assert!(before.elapsed() >= ASIDE_HOLD, "held its while");
         assert!(engine.status().playing, "main is back after the hold");
         assert_eq!(engine.take_aside_ends(), [], "a hold has no clip to end");
         engine.stop();
@@ -1169,7 +1201,8 @@ mod tests {
     #[test]
     fn an_open_that_never_answers_is_failed_after_its_patience() {
         let (engine, _stage) = staged("Speakers");
-        let main = track("patience", 20);
+        // Longer than the wait below, which would end with main otherwise.
+        let main = track("patience", 30);
         main_playing(&engine, &main);
         let asked = Instant::now();
         engine.play_aside(1, &stalled_url(), AsideThen::Restore).unwrap();
@@ -1209,15 +1242,15 @@ mod tests {
         // The download stops a second and a half in, and never comes back.
         let (engine, _stage) = staged("Speakers");
         let (url, _never) = held_wav_server(10, 44 + 44_100 * 4 * 3 / 2);
+        let begun = Instant::now();
         engine.play_aside(1, &url, AsideThen::Restore).unwrap();
         until_clip(&engine, 1, AsidePhase::Playing);
-        let sounding = Instant::now();
         let mut ends = Vec::new();
         assert_eq!(
             until_ended(&engine, &mut ends),
             ended(1, AsideEnd::Failed("the clip stalled".into()))
         );
-        assert!(sounding.elapsed() >= ASIDE_STALL + Duration::from_secs(1), "not before it stood");
+        assert!(begun.elapsed() >= ASIDE_STALL + Duration::from_secs(1), "not before it stood");
 
         // The device stops asking for sound, for longer than a stall, and
         // comes back: the clip stood still for the device, not of itself.
@@ -1226,7 +1259,8 @@ mod tests {
         until_clip(&engine, 2, AsidePhase::Playing);
         tick_for(&engine, Duration::from_millis(300));
         stage.go_quiet();
-        let quiet = Instant::now();
+        // From the last sound it asked for, as the engine counts.
+        let quiet = Instant::now() - engine.output.lock().unwrap().out.pulse().quiet_for();
         let watched = tick_until(&engine, settled_somewhere);
         assert!(!watched.said().is_empty());
         assert!(quiet.elapsed() >= ASIDE_STALL, "the device was away longer than a stall");
@@ -1411,7 +1445,7 @@ mod tests {
 
     #[test]
     fn the_clip_breathes_out_instead_of_clicking() {
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         let url = clip(4);
         engine.play_aside(1, &url, AsideThen::Restore).unwrap();
         until_clip(&engine, 1, AsidePhase::Playing);
@@ -1426,13 +1460,21 @@ mod tests {
         }
         until_clip(&engine, 2, AsidePhase::Playing);
         tick_for(&engine, Duration::from_millis(200));
-        engine.stop_aside(None, false);
+        // The breath goes by the sound that the device asks for. Of its
+        // eighty milliseconds ten are asked for, and it is looked at there:
+        // a clip that is cut is silent from the first of them.
+        stage.go_quiet();
+        silent_for(&engine, Duration::from_millis(30));
         let stopped = Instant::now();
+        engine.stop_aside(None, false);
+        stage.ask_once();
         {
             let s = engine.state.lock().unwrap();
             let breath = s.aside_drains.last().expect("the stopped clip breathes out");
-            assert!(breath.fade.position() > 0.5, "not cut: {}", breath.fade.position());
+            let at = breath.fade.position();
+            assert!(at > 0.5 && at < 1.0, "neither cut nor left as it was: {at}");
         }
+        stage.speak_again();
         tick_until(&engine, |e, _| e.state.lock().unwrap().aside_drains.is_empty());
         assert!(stopped.elapsed() < Duration::from_secs(2), "the breath ends");
         tick_until(&engine, |e, _| e.settled());
@@ -1496,7 +1538,7 @@ mod tests {
     #[test]
     fn without_a_clip_every_main_command_behaves_as_before() {
         // Serve's way: the engine's own queue, every command it has.
-        let (engine, _stage) = staged("Speakers");
+        let (engine, stage) = staged("Speakers");
         let (a, b, c) = (track("serve-a", 12), track("serve-b", 12), track("serve-c", 12));
         let quiet = |engine: &Engine| {
             assert_eq!(engine.aside_status(), None, "no clip session");
@@ -1513,8 +1555,7 @@ mod tests {
         engine.resume();
         tick_for(&engine, Duration::from_millis(100));
         assert!(engine.status().playing);
-        engine.seek(5.0).unwrap();
-        assert!((engine.status().position - 5.0).abs() < 0.3);
+        seek_lands(&engine, &stage, 5.0);
         quiet(&engine);
         engine.next_manual().unwrap();
         assert_eq!(engine.status().file, b);

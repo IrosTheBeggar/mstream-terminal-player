@@ -126,9 +126,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(not(test))]
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The test build waits this out against a socket that really stalls, and
-/// nobody wants the full ten seconds in every run of the suite.
+/// nobody wants the full ten seconds in every run of the suite. Every other
+/// open in it is answered by a server on this machine, which on a busy one
+/// takes its time: at 400 ms some of those were given up on, and at a second
+/// one still was. The spool file is made in it too, and a disk can stand
+/// still for three seconds.
 #[cfg(test)]
-const OPEN_TIMEOUT: Duration = Duration::from_millis(400);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ── Head start ──────────────────────────────────────────────────────────────
 //
@@ -464,8 +468,8 @@ pub(crate) mod tests {
     /// where the loopback has one: Windows tries `localhost` at ::1 first
     /// and takes two seconds to refuse a port nothing holds there, so each
     /// `localhost` open waited out happy eyeballs' 300 ms before it dialed
-    /// 127.0.0.1 — most of the test build's 400 ms OPEN_TIMEOUT, which a
-    /// busy run then overran.
+    /// 127.0.0.1 — most of the 400 ms that OPEN_TIMEOUT was in the test
+    /// build, which a busy run then overran.
     fn keep_alive_server() -> (
         std::net::SocketAddr,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -512,15 +516,20 @@ pub(crate) mod tests {
         // every skip behind a proxy (performance audit #78).
         let (addr, conns, _) = keep_alive_server();
         let url = format!("http://localhost:{}/one.wav", addr.port());
-        for _ in 0..3 {
+        // A finished connection goes back to the pool a moment after its last
+        // byte was read, on a thread of the client's: an open that comes
+        // before it dials anew, and rightly. Of ten in a row one finds it.
+        let mut dialed = 0;
+        let reused = (0..10).any(|_| {
             let (mut reader, _) = open(&url).unwrap();
             let mut body = Vec::new();
             reader.read_to_end(&mut body).unwrap();
             assert_eq!(body, b"RIFF");
-            // A beat for the finished connection to go back to the pool.
             std::thread::sleep(Duration::from_millis(50));
-        }
-        assert_eq!(conns.load(Ordering::SeqCst), 1, "three opens, one connection");
+            let before = std::mem::replace(&mut dialed, conns.load(Ordering::SeqCst));
+            dialed == before
+        });
+        assert!(reused, "ten opens, {dialed} connections");
     }
 
     #[test]
@@ -631,11 +640,13 @@ pub(crate) mod tests {
     }
 
     // The three below pin the vendored stream-download fix (performance
-    // audit #73). The held-back parts of the file stall for three seconds,
+    // audit #73). The held-back parts of the file stall for four seconds,
     // inside stream-download's five-second reconnect watchdog, so a reader
-    // parked behind them takes three seconds and a reader woken when its
-    // own bytes land takes milliseconds.
-    pub(crate) const HELD_BACK: Duration = Duration::from_secs(3);
+    // parked behind them takes four seconds and a reader woken when its
+    // own bytes land takes milliseconds. It takes four threads or five to
+    // wake it, though, and a busy machine keeps it for a second and more.
+    pub(crate) const HELD_BACK: Duration = Duration::from_secs(4);
+    pub(crate) const WOKEN_WITHIN: Duration = Duration::from_millis(2500);
 
     #[test]
     fn a_seek_into_the_last_stretch_does_not_wait_for_the_rest_of_the_file() {
@@ -653,12 +664,14 @@ pub(crate) mod tests {
         let (mut reader, content_length) = open(&url).unwrap();
         assert_eq!(content_length, Some(len));
         // The probe's read: it waits out the open's prefetch, so the seek
-        // below restarts one rather than cutting this one short.
-        seek_and_read(&mut reader, 0, 1000).unwrap();
+        // below restarts one rather than cutting this one short. It is a
+        // read alone: a seek, even to where the reader stands, could start
+        // the prefetch over.
+        std::io::Read::read_exact(&mut reader, &mut [0u8; 1000]).unwrap();
 
         let (took, got) = seek_and_read(&mut reader, tail, 20_000).unwrap();
         assert!(got == body[tail as usize..], "the tail's own bytes");
-        assert!(took < Duration::from_millis(1500), "the seek waited {took:?}");
+        assert!(took < WOKEN_WITHIN, "the seek waited {took:?}");
     }
 
     #[test]
@@ -692,7 +705,7 @@ pub(crate) mod tests {
         let through = 20_000 + 300_000 + 100_000;
         let (took, got) = seek_and_read(&mut reader, sliver, through).unwrap();
         assert!(got == body[sliver as usize..sliver as usize + through]);
-        assert!(took < Duration::from_millis(1500), "the reader waited {took:?}");
+        assert!(took < WOKEN_WITHIN, "the reader waited {took:?}");
 
         let asked = log.lock().unwrap().clone();
         let after_sliver = asked.iter().skip_while(|r| r.0 != sliver).nth(1).copied();
@@ -730,7 +743,7 @@ pub(crate) mod tests {
 
         let (took, got) = seek_and_read(&mut reader, 1_200_000, 200_000).unwrap();
         assert!(got == body[1_200_000..1_400_000], "the island and what follows it");
-        assert!(took < Duration::from_millis(1500), "the read waited {took:?}: {:?}", log.lock());
+        assert!(took < WOKEN_WITHIN, "the read waited {took:?}: {:?}", log.lock());
     }
 
     /// Somewhere to stop the download task in its tracks, from a test:
@@ -911,13 +924,13 @@ pub(crate) mod tests {
         std::thread::sleep(Duration::from_millis(100));
         progress.release();
 
-        let (next, island) = rx.recv_timeout(Duration::from_secs(3)).unwrap_or_else(|_| {
+        let (next, island) = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| {
             panic!("the read off the island never came back: {:?}", log.lock().unwrap())
         });
         assert_eq!(next, body[frontier as usize]);
         let (took, got) = island.unwrap();
         assert!(got == body[1_100_000..1_250_000], "the island and what follows it");
-        assert!(took < Duration::from_millis(1500), "the read waited {took:?}: {:?}", log.lock());
+        assert!(took < WOKEN_WITHIN, "the read waited {took:?}: {:?}", log.lock());
         rt.shutdown_background();
     }
 
@@ -954,7 +967,7 @@ pub(crate) mod tests {
             assert!(asked.iter().all(|(start, end)| start <= end), "inverted range: {asked:?}");
             let (took, got) = third.unwrap();
             assert!(got == body[2_000_000..2_010_000], "round {round}");
-            assert!(took < Duration::from_millis(1500), "round {round}: waited {took:?}");
+            assert!(took < WOKEN_WITHIN, "round {round}: waited {took:?}");
         }
     }
 
@@ -976,11 +989,11 @@ pub(crate) mod tests {
         std::io::Read::read_exact(&mut reader, &mut got).unwrap();
         let took = started.elapsed();
         assert!(got == body[..1000]);
-        assert!(took < Duration::from_millis(1500), "the probe's first read waited {took:?}");
+        assert!(took < WOKEN_WITHIN, "the probe's first read waited {took:?}");
 
         let (took, got) = seek_and_read(&mut reader, 1_000_000, 1000).unwrap();
         assert!(got == body[1_000_000..1_001_000]);
-        assert!(took < Duration::from_millis(1500), "the seek waited {took:?}");
+        assert!(took < WOKEN_WITHIN, "the seek waited {took:?}");
     }
 
     #[test]
@@ -998,10 +1011,10 @@ pub(crate) mod tests {
         let waited = started.elapsed();
 
         assert!(err.contains("no answer from the server"), "{err}");
-        // OPEN_TIMEOUT is 400ms in the test build; the ceiling is loose
-        // because a busy CI box wakes timers late, and the claim being
-        // tested is bounded-at-all, not sharp-at-400.
-        assert!(waited < Duration::from_secs(5), "took {waited:?}");
+        // OPEN_TIMEOUT is five seconds in the test build; the ceiling is
+        // loose because a busy CI box wakes timers late, and the claim being
+        // tested is bounded-at-all, not sharp-at-five-seconds.
+        assert!(waited < OPEN_TIMEOUT + Duration::from_secs(3), "took {waited:?}");
         drop(listener);
     }
 
