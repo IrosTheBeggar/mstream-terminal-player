@@ -636,6 +636,11 @@ fn open_qr(gui: &mut Gui, index: usize) {
 pub(crate) fn update_config(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> bool {
     let Err(words) = write_config(gui, mutate) else { return true };
     if let Some(words) = words {
+        // The answer of a server that is being gone to clears the line: a hide
+        // or a forget can have sent the session to the parent just now.
+        if let Some(id) = gui.servers.switching.clone() {
+            say_there(gui, &id, Some(words.clone()));
+        }
         gui.note = Some((words, true));
     }
     false
@@ -663,6 +668,9 @@ fn write_config(gui: &mut Gui, mutate: impl FnOnce(&mut Config)) -> Result<(), O
     mutate(&mut config);
     config::save(&config).map_err(|e| Some(could_not_save(&e)))?;
     gui.config = config;
+    // The settings are written again: that they were not before is no news
+    // any more once the server gone to has answered.
+    gui.servers.after.take_if(|(_, note)| anyone_says(note));
     Ok(())
 }
 
@@ -674,7 +682,7 @@ pub(crate) fn unsaved(gui: &Gui) -> Option<String> {
 
 /// The first line of the fault: which file, and where in it. The parser
 /// draws the place under that.
-fn could_not_save(fault: &str) -> String {
+pub(super) fn could_not_save(fault: &str) -> String {
     t!("note.settings_save_failed", err = fault.lines().next().unwrap_or_default()).to_string()
 }
 
@@ -906,8 +914,8 @@ pub(crate) fn to_parent(gui: &mut Gui, url: &str, after: Option<String>) -> bool
     let Some(index) = place_of(gui, &parent) else { return false };
     switch_to(gui, index);
     let there = config::same_server(&gui.app.session.server_id, &parent);
-    if there {
-        gui.servers.after = after.map(|words| (parent, (words, false)));
+    if there && let Some(words) = after {
+        gui.servers.after = Some((parent, (words, false)));
     }
     there
 }
@@ -935,9 +943,7 @@ fn set_hidden(gui: &mut Gui, index: usize, hidden: bool) {
     let saved = update_config(gui, |config| {
         config::set_peer_hidden(config, &url, hidden);
     });
-    if !saved {
-        gui.servers.after = None;
-    } else if hidden && !said {
+    if saved && hidden && !said {
         gui.note = Some((words, false));
     }
 }
@@ -975,8 +981,6 @@ fn remove_server(gui: &mut Gui, index: usize) {
             if !said {
                 gui.note = Some((words, false));
             }
-        } else {
-            gui.servers.after = None;
         }
         let rows = gui.config.servers.len();
         gui.servers.cursor = gui.servers.cursor.min(rows);
@@ -1108,7 +1112,7 @@ fn ask_again(gui: &mut Gui, chosen: crate::tui::app::Session) {
 /// `chosen` takes the place of the session there is, and opens where it was
 /// left.
 fn adopt(gui: &mut Gui, entry: &config::ServerEntry, chosen: crate::tui::app::Session) {
-    keep_place(gui);
+    let unkept = keep_place(gui);
     at_the_top(gui);
     let effects = gui.app.adopt_server(chosen, entry.last_path.clone());
     gui.pend(effects);
@@ -1119,6 +1123,7 @@ fn adopt(gui: &mut Gui, entry: &config::ServerEntry, chosen: crate::tui::app::Se
     super::stats::reopen(gui);
     super::admin::reopen(gui);
     wait_for(gui, entry.url.clone());
+    say_there(gui, &entry.url, unkept);
     let shown = config::display_name(entry);
     gui.note = Some((t!("gui.srv.reaching", server = shown).to_string(), false));
 }
@@ -1126,23 +1131,45 @@ fn adopt(gui: &mut Gui, entry: &config::ServerEntry, chosen: crate::tui::app::Se
 /// A switch to `id` is out, or one more try at it. It wants its sign-in,
 /// whatever was called off before.
 fn wait_for(gui: &mut Gui, id: String) {
+    // What could not be saved is not said yet: the one gone to since has not
+    // answered.
+    let unsaid = gui.servers.after.take().filter(|(_, note)| anyone_says(note));
+    gui.servers.after = unsaid.map(|(_, note)| (id.clone(), note));
     gui.servers.switching = Some(id);
     gui.servers.called_off = None;
     owes_nothing(gui);
-    gui.servers.after = None;
     // This press asks for the sign-in that may come of it.
     gui.pressed_at = None;
 }
 
-/// The outgoing session's place is worth keeping before it is replaced.
-fn keep_place(gui: &mut Gui) {
-    if gui.app.connected {
-        gui.flush_prefs();
-        crate::tui::remember(&gui.app);
-        if let Ok(fresh) = config::load() {
-            gui.config = fresh;
-        }
+/// The outgoing session's place is worth keeping before it is replaced. The
+/// words for the bar where it could not be.
+#[must_use = "what could not be saved is said nowhere else"]
+fn keep_place(gui: &mut Gui) -> Option<String> {
+    if !gui.app.connected {
+        return None;
     }
+    gui.flush_prefs();
+    let kept = crate::tui::remember(&gui.app);
+    if let Ok(fresh) = config::load() {
+        gui.config = fresh;
+    }
+    kept.err().map(|fault| could_not_save(&fault))
+}
+
+/// What went wrong on the way to `id` is said once that has answered:
+/// "reaching…" stands first.
+fn say_there(gui: &mut Gui, id: &str, words: Option<String>) {
+    if let Some(words) = words {
+        gui.servers.after = Some((id.to_string(), (words, true)));
+    }
+}
+
+/// Whether that is said by whichever server answers next: what could not be
+/// saved as one was left is ([`say_there`]). That a sign-in was not kept
+/// ([`say_unkept`]) and why a server was gone to are said of that one alone.
+fn anyone_says((words, failed): &(String, bool)) -> bool {
+    *failed && *words != t!("gui.srv.signin_unsaved")
 }
 
 /// How far down the last server's Files was, and which page its Albums wall
@@ -1178,7 +1205,7 @@ fn follow_the_edit(gui: &mut Gui, old: &str, new: &str) -> bool {
 /// That is a switch, and no Try again: what answers at another address may be
 /// another server.
 fn connect_renamed(gui: &mut Gui) {
-    keep_place(gui);
+    let unkept = keep_place(gui);
     gui.app.connected = false;
     let (picked, folder) = (gui.app.session.server_id.clone(), gui.app.path.clone());
     let saved = gui.config.servers.iter().find(|s| config::same_server(&s.url, &picked)).cloned();
@@ -1188,6 +1215,7 @@ fn connect_renamed(gui: &mut Gui) {
         // With another account now, it may not be that one's folder.
         let same_account = gui.app.session.username == chosen.username;
         adopt(gui, &entry, chosen);
+        say_there(gui, &entry.url, unkept);
         if same_account {
             gui.app.path = folder;
         }
@@ -1689,6 +1717,11 @@ fn say_unkept(gui: &mut Gui, url: &str) {
     }
 }
 
+/// Whether the line says that ([`say_unkept`]).
+pub(super) fn says_unkept(gui: &Gui) -> bool {
+    gui.note.as_ref().is_some_and(|(said, _)| *said == t!("gui.srv.signin_unsaved"))
+}
+
 // ── Session events ──────────────────────────────────────────────────────────
 
 /// Whose account the form that is up signs in with, where it is a sign-in's.
@@ -1817,15 +1850,20 @@ fn answered(gui: &mut Gui, event: &Event, of_the_dial: bool) -> bool {
             }
             // Why it was gone to outlasts the "reaching…" that covered it.
             if let Some((to, note)) = gui.servers.after.take()
-                && config::same_server(&to, id)
+                && (config::same_server(&to, id) || anyone_says(&note))
             {
                 gui.note = Some(note);
+                // News over what the App says of this answer, though the line
+                // has said the same since the press.
+                gui.heard.note = None;
             }
             // A pasted code's server, seated by its answer alone, opens where
             // it was left. The one the session is on, paired again, stays
             // where it is.
             if !config::same_server(id, &gui.app.session.server_id) {
-                keep_place(gui);
+                if let Some(words) = keep_place(gui) {
+                    gui.note = Some((words, true));
+                }
                 let saved = gui.config.servers.iter().find(|s| config::same_server(&s.url, id));
                 gui.app.opens_at = saved.and_then(|s| s.last_path.clone());
                 at_the_top(gui);
@@ -4455,8 +4493,72 @@ mod tests {
             assert_eq!(asked_with(&gui), [(barn, token)]);
             deliver(&mut gui, Event::Connected { server: barn.into(), id: barn.into(), username: None, token: None, ping: Box::default() });
             assert_eq!(gui.note == unkept, says, "{token:?}: {:?}", gui.note);
+            // The session is saved as it is up, and that fails the same way.
+            assert_eq!(gui.pending.contains(&Effect::SaveSession), says);
+            next_frame(&mut gui);
+            assert_eq!(gui.note == unkept, says, "{token:?}: {:?}", gui.note);
         }
+        // Another one that is gone to before that has answered does not say it.
+        let mut gui = gui();
+        apply_outcome(&mut gui, answered(barn, Some("bt"), None));
+        switch_to(&mut gui, 0);
+        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: ATTIC.into(), username: None, token: None, ping: Box::default() });
+        assert_eq!(gui.note, None);
         assert_eq!(std::fs::read_to_string(config::credentials_path().unwrap()).unwrap(), broken, "the others' are left as they are");
+    }
+
+    /// Where one was in a server is saved as it is left. With a config that
+    /// could not be read any more the fault was printed across the page, and
+    /// beside the window nowhere.
+    #[test]
+    fn a_place_that_could_not_be_kept_is_said_once_the_next_server_is_up() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-place-unkept");
+        let (code, barn) = (crate::quickconnect::testing::sample_code(), crate::quickconnect::testing::sample_id());
+        let left = |gui: &mut Gui| {
+            config::save(&gui.config).unwrap();
+            Some((unreadable(), true))
+        };
+        let up = |id: &str| Event::Connected { server: id.into(), id: id.into(), username: None, token: None, ping: Box::default() };
+
+        // Another one is picked.
+        let mut gui = two_server_gui();
+        let unsaved = left(&mut gui);
+        switch_to(&mut gui, 1);
+        assert!(said(&gui).is_some_and(|line| line.starts_with("reaching")), "{:?}", gui.note);
+        deliver(&mut gui, up("http://office.local:3000"));
+        assert_eq!(gui.note, unsaved);
+
+        // That one fails its first try and is asked again; or before it has
+        // answered another is picked, or a pasted code's comes up.
+        for way in 0..3 {
+            let mut gui = two_server_gui();
+            let unsaved = left(&mut gui);
+            switch_to(&mut gui, 1);
+            match way {
+                0 => {
+                    deliver(&mut gui, failed("http://office.local:3000", "no answer"));
+                    retry(&mut gui);
+                    deliver(&mut gui, up("http://office.local:3000"));
+                }
+                1 => {
+                    switch_to(&mut gui, 0);
+                    deliver(&mut gui, up(ATTIC));
+                }
+                _ => {
+                    (gui.servers.pending_code, gui.servers.pending_dial) = (Some(code.clone()), Some(barn.clone()));
+                    code_hears(&mut gui, up(&barn));
+                }
+            }
+            assert_eq!(gui.note, unsaved, "{way}");
+        }
+
+        // Or a pasted code's comes up.
+        let mut gui = two_server_gui();
+        let unsaved = left(&mut gui);
+        (gui.servers.pending_code, gui.servers.pending_dial) = (Some(code), Some(barn.clone()));
+        code_hears(&mut gui, up(&barn));
+        assert_eq!(gui.note, unsaved);
     }
 
     /// The App's book was read again before the token an edit moves, or gets,
@@ -7206,6 +7308,19 @@ mod tests {
         next_frame(gui);
     }
 
+    /// The line at the bottom, as the next frame has it.
+    fn line(gui: &mut Gui) -> Option<String> {
+        gui.hear();
+        gui.note().map(|(words, _)| words)
+    }
+
+    /// The settings cannot be read any more. The words for what is not saved
+    /// then.
+    fn unreadable() -> String {
+        std::fs::write(config::config_path().unwrap(), "servers = what\n").unwrap();
+        could_not_save(&config::load().map(|_| ()).expect_err("it does not load"))
+    }
+
     fn next_frame(gui: &mut Gui) {
         super::super::tests::loop_frame(gui, 100, 30);
     }
@@ -7563,7 +7678,7 @@ mod tests {
         answers(&mut gui, &pid);
         gui.config.servers.retain(|e| e.url != pid);
         config::save(&gui.config).unwrap();
-        crate::tui::remember(&gui.app);
+        crate::tui::remember(&gui.app).unwrap();
         assert_eq!(own_ones(), 2);
     }
 
@@ -7691,6 +7806,137 @@ mod tests {
             assert_eq!((gui.app.session.server_id.as_str(), gui.app.connected), (pid.as_str(), true));
             assert!(connects(&gui).is_empty(), "{:?}", gui.pending);
         }
+    }
+
+    /// With settings that could not be read any more neither was done, and the
+    /// line said why only until the server that the session was on its way to had
+    /// answered: the parent, which both go to themselves, or one picked before.
+    #[test]
+    fn a_hide_or_a_forget_that_was_not_saved_is_said_once_the_server_gone_to_is_up() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-hide-unsaved");
+        let office = "http://office.local:3000";
+        type Verb = fn(&mut Gui, usize);
+        let verbs: [(&str, Verb, Option<&str>); 6] = [
+            ("hide", |gui, at| set_hidden(gui, at, true), None),
+            ("forget", remove_server, None),
+            ("hide", |gui, at| set_hidden(gui, at, true), Some(office)),
+            ("show", |gui, at| set_hidden(gui, at, false), Some(office)),
+            ("forget", remove_server, Some(office)),
+            ("make default", make_default, Some(office)),
+        ];
+        for (what, verb, picked) in verbs {
+            for tries in [1, 2] {
+                let (mut gui, nas) = reaching_nas();
+                answers(&mut gui, &nas);
+                if let Some(id) = picked {
+                    let at = saved_at(&gui, id);
+                    switch_to(&mut gui, at);
+                }
+                // Not before the switch: the place in the server that is left
+                // would wait in the same words.
+                let words = unreadable();
+                let at = saved_at(&gui, &nas);
+                verb(&mut gui, at);
+                let what = format!("{what}, {picked:?} picked, {tries} tries");
+                assert_eq!(line(&mut gui), Some(crate::kit::warned(&words)), "{what}: at the press");
+                let to = picked.unwrap_or(ATTIC);
+                assert_eq!(gui.servers.switching.as_deref(), Some(to), "{what}");
+                if tries > 1 {
+                    deliver(&mut gui, failed(to, "no answer"));
+                    assert_ne!(line(&mut gui), Some(crate::kit::warned(&words)), "{what}: its own failure is newer");
+                    retry(&mut gui);
+                }
+                answers(&mut gui, to);
+                assert_eq!(line(&mut gui), Some(crate::kit::warned(&words)), "{what}: once it is up");
+            }
+        }
+    }
+
+    /// Pressed once more with the settings whole again, it is done. What was in
+    /// the way of the first press waited still, and was said of it as the server
+    /// gone to had answered.
+    #[test]
+    fn what_was_saved_at_the_second_press_is_not_called_unsaved() {
+        let _en = english();
+        let _scratch = Scratch::new("gui-saved-late");
+        type Verb = fn(&mut Gui, usize);
+        let verbs: [(&str, Verb, Option<&str>); 3] = [
+            ("hide", |gui, at| set_hidden(gui, at, true), None),
+            ("forget", remove_server, None),
+            ("make default", make_default, Some("http://office.local:3000")),
+        ];
+        for (what, verb, picked) in verbs {
+            let (mut gui, nas) = reaching_nas();
+            answers(&mut gui, &nas);
+            if let Some(id) = picked {
+                let at = saved_at(&gui, id);
+                switch_to(&mut gui, at);
+            }
+            let whole = config::load().unwrap();
+            let words = unreadable();
+            let at = saved_at(&gui, &nas);
+            verb(&mut gui, at);
+            assert_eq!(line(&mut gui), Some(crate::kit::warned(&words)), "{what}");
+            config::save(&whole).unwrap();
+            let at = saved_at(&gui, &nas);
+            verb(&mut gui, at);
+            let to = gui.servers.switching.clone().expect("a server is gone to");
+            answers(&mut gui, &to);
+            assert_eq!(said(&gui), None, "{what}: saved at the second press");
+        }
+    }
+
+    /// A room whose row goes with the last session gives way to Files as the next
+    /// one is up, or as the Library is up again. It took what the line had just
+    /// been told with it.
+    #[test]
+    fn what_the_line_is_told_as_a_server_is_up_outlasts_the_room_that_goes() {
+        use super::super::{
+            DISCOVER_NAV, FILES_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV, PEER_RECS_NAV, PLAYLISTS_NAV, RATED_NAV, SONIC_NAV,
+        };
+        let _en = english();
+        let _scratch = Scratch::new("gui-room-goes");
+        // The settings cannot be read any more, and a connected server is picked:
+        // in the room, or on a screen over it, some of which have no such line.
+        for room in [PLAYLISTS_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV, RATED_NAV, DISCOVER_NAV, PEER_RECS_NAV, SONIC_NAV] {
+            for over in [Screen::Library, Screen::NowPlaying] {
+                let (mut gui, nas) = reaching_nas();
+                let at = saved_at(&gui, ATTIC);
+                switch_to(&mut gui, at);
+                answers(&mut gui, ATTIC);
+                let offers = &mut gui.app.capabilities;
+                (offers.discovery, offers.discovery_path, offers.discovery_p2p) = (true, true, true);
+                (offers.discovery_taste, offers.discovery_p2p_peers) = (3, 1);
+                gui.act(Act::Nav(room));
+                assert_eq!(gui.active, room);
+                gui.act(Act::Screen(over));
+                let words = unreadable();
+                let at = saved_at(&gui, &nas);
+                switch_to(&mut gui, at);
+                assert!(line(&mut gui).is_some_and(|line| line.starts_with("reaching")), "{:?}", gui.note);
+                answers(&mut gui, &nas);
+                gui.reopen_room();
+                assert_eq!(line(&mut gui), Some(crate::kit::warned(&words)), "room {room}, {over:?}");
+                gui.act(Act::Screen(Screen::Library));
+                gui.settle_room();
+                assert_eq!(gui.active, FILES_NAV, "room {room} goes");
+                assert_eq!(line(&mut gui), Some(crate::kit::warned(&words)), "room {room}, {over:?}");
+            }
+        }
+        // The session leaves a server that is shared no longer, whose Sonic path
+        // the parent has not.
+        let (mut gui, nas) = reaching_nas();
+        answers(&mut gui, &nas);
+        gui.app.capabilities.discovery_path = true;
+        gui.act(Act::Nav(SONIC_NAV));
+        attic_lists(&mut gui, &[]);
+        let words = said(&gui).expect("it is said").to_string();
+        next_frame(&mut gui);
+        assert_eq!((gui.app.session.server_id.as_str(), gui.active), (ATTIC, SONIC_NAV));
+        answers(&mut gui, ATTIC);
+        gui.reopen_room();
+        assert_eq!((gui.active, line(&mut gui)), (FILES_NAV, Some(words)));
     }
 
     /// One line, of the form's fields, stood under every window of the

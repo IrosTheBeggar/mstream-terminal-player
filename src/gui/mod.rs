@@ -998,7 +998,7 @@ impl Gui {
         let mut config = match config::load() {
             Ok(config) => config,
             Err(e) => {
-                self.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
+                self.note = Some((servers::could_not_save(&e), true));
                 return;
             }
         };
@@ -1009,9 +1009,7 @@ impl Gui {
         config.gui.genre_source = self.config.gui.genre_source.clone();
         match config::save(&config) {
             Ok(()) => self.config = config,
-            Err(e) => {
-                self.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            }
+            Err(e) => self.note = Some((servers::could_not_save(&e), true)),
         }
     }
 
@@ -1319,8 +1317,13 @@ impl Gui {
                 // room is a Settings sub-view, not a place to come back to.
                 self.servers.drop_open = false;
                 self.settings_room = None;
-                // The shell's own note was about the room being left.
-                self.note = None;
+                // The shell's own note was about the room being left. Nobody has
+                // left one that goes with the last session, and the note may be
+                // what the new one's answer has just had the line say.
+                let gone = self.app.connected && was.is_some_and(|room| !nav::shown(self, room));
+                if !gone {
+                    self.note = None;
+                }
                 // The Library rooms open their root list fresh on every
                 // visit (library-rooms contract, entry point 1) — Artists
                 // and Genres from the session's copy once they have one, a
@@ -3621,7 +3624,8 @@ where
         ctx.asked.arm();
     }
     let ch = &ctx.channels;
-    tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+    let unsaved = tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+    ctx.dirty |= say_unsaved(gui, unsaved);
     ctx.saver.tick(&gui.app);
     // A stowed ← →'s debounce that this tick ends is news though nothing
     // goes out: it may draw the tab's kept answer, or take `↻ asking…`
@@ -4857,6 +4861,14 @@ fn start(
     (gui, Channels { event_rx, audio_tx, api_tx, event_tx, control })
 }
 
+/// What could not be saved goes to the bar. Of the sign-in to a server just
+/// added it says so already, in words that the line has room for.
+fn say_unsaved(gui: &mut Gui, unsaved: Option<String>) -> bool {
+    let Some(words) = unsaved.filter(|_| !servers::says_unkept(gui)) else { return false };
+    gui.note = Some((words, true));
+    true
+}
+
 /// The player's teardown that owes nothing to a terminal, after whatever
 /// showed it has let go.
 fn finish(gui: &mut Gui, ctx: &Ctx) {
@@ -4869,7 +4881,9 @@ fn finish(gui: &mut Gui, ctx: &Ctx) {
     let _ = ctx.channels.audio_tx.send(AudioCmd::Shutdown);
     // The player prefs, the session and the last path persist the TUI's own
     // way; the GUI's bar choice rides its own section afterwards.
-    tui::remember(&gui.app);
+    if let Err(fault) = tui::remember(&gui.app) {
+        eprintln!("warning: settings not saved, and the file left as it is — {fault}");
+    }
     gui.save_now();
 }
 
@@ -4995,7 +5009,8 @@ impl window::face::Face for GuiFace {
         let gui = &mut self.gui;
         let saving = saves_config(&gui.pending);
         let ch = &self.ctx.channels;
-        tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+        let unsaved = tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+        say_unsaved(gui, unsaved);
         if saving && let Ok(fresh) = config::load() {
             gui.config = fresh;
             refresh_book(gui);
@@ -8339,6 +8354,33 @@ mod tests {
         let buffer = terminal.backend().0.buffer();
         let rows = (0..30).map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
         (rows, api_rx.try_iter().collect())
+    }
+
+    /// A sign-in or a choice of the Auto DJ that could not be saved was printed
+    /// where the terminal stood, across the picture, and beside the window into
+    /// a console that is mostly not there.
+    #[test]
+    fn what_could_not_be_saved_is_said_in_the_bar_and_printed_nowhere() {
+        let _en = crate::setup::tests::in_locale("en");
+        let scratch = config::testing::Scratch::new("gui-unsaved-effects");
+        std::fs::write(scratch.dir.join("config.toml"), "servers = what\n").unwrap();
+        let fault = config::load().map(|_| ()).expect_err("it does not load");
+        let why = fault.lines().next().unwrap();
+        assert!(fault.lines().count() > 1, "{fault}");
+        let server = "http://attic.local:3000".to_string();
+        for (effect, words) in [
+            (Effect::SaveSession, rust_i18n::t!("note.session_save_failed", err = why)),
+            (Effect::SaveDjLibrary { server, overrides: Default::default() }, rust_i18n::t!("note.settings_save_failed", err = why)),
+        ] {
+            let mut gui = test_gui();
+            gui.pending.push(effect);
+            let rows = frame_with(&mut gui, Vec::new());
+            assert_eq!(gui.note, Some((words.to_string(), true)));
+            // As much of it as the line holds, behind its mark.
+            let line = crate::kit::warned(&words);
+            let line = bar::clip(&line, bar::note_width(100).into());
+            assert!(rows.iter().any(|row| row.contains(&*line)), "{line}: {rows:#?}");
+        }
     }
 
     /// A folder asked for twice: the first ask fails, which puts the rows of

@@ -4280,8 +4280,12 @@ pub(crate) mod tests {
             let mut gui = room();
             draw(&mut gui);
             close(&mut gui);
+            // What the line has just been told of that stays.
+            let told = Some(("not saved".to_string(), true));
+            gui.note = told.clone();
             poll(&mut gui);
             assert_eq!((gui.screen, gui.active), (Screen::Library, super::super::FILES_NAV), "{why}: the room yields to Files");
+            assert_eq!(gui.note, told, "{why}");
 
             // What hung over the room goes with it, none of it left over
             // Files: a row's Format sheet and the song's own, Edit tags,
