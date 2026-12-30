@@ -9533,6 +9533,47 @@ fn a_duplicate_next_is_never_announced_and_still_advances() {
     assert!(announced_url(&effects).expect("y follows").contains("y.mp3"));
 }
 
+/// Two servers with a song at the same path: the second was taken for the
+/// first once more, and came in with a gap where every other song blends.
+#[test]
+fn a_song_at_the_same_path_of_another_server_is_blended_into() {
+    let mut app = connected_app();
+    app.crossfade = 6.0;
+    app.servers.push(known_server("http://attic:3000"));
+    app.queue.replace(vec![at("http://host:3000", "lib/x.mp3"), at("http://attic:3000", "lib/x.mp3")]);
+    let url = played_url(&app.play_index(0));
+    let status = PlayerStatus { source: url.clone(), playing: true, ..Default::default() };
+    let effects = app.apply_event(Event::Status(status.clone()));
+    let next = announced_url(&effects).expect("another file, whatever its path");
+    assert!(next != url && next.contains("x.mp3"), "{url} into {next}");
+
+    // The row is changed for the same path of the server that plays: what was
+    // announced is no longer what follows.
+    app.queue.items[1].origin = app.queue.items[0].origin.clone();
+    let effects = app.apply_event(Event::Status(status.clone()));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::ClearNext))), "{effects:?}");
+    app.queue.items[1] = at("http://attic:3000", "lib/x.mp3");
+    assert_eq!(announced_url(&app.apply_event(Event::Status(status))), Some(next.clone()));
+
+    // The hand-over shows, and the cursor goes with it.
+    app.apply_event(Event::HandedOver { from: url, to: next });
+    assert_eq!(app.queue.current, Some(1));
+}
+
+/// One server saved under two spellings: its song has one address, and a
+/// blend from the one into the other would show nowhere.
+#[test]
+fn a_song_at_the_address_that_plays_is_not_blended_into() {
+    let mut app = connected_app();
+    app.crossfade = 6.0;
+    app.servers.push(KnownServer { token: Some("tok".into()), ..known_server("http://HOST:3000") });
+    app.queue.replace(vec![at("http://host:3000", "lib/x.mp3"), at("http://HOST:3000", "lib/x.mp3")]);
+    let url = played_url(&app.play_index(0));
+    assert_eq!(app.queue_url(&app.queue.items[1]).as_ref(), Some(&url), "one address");
+    let status = PlayerStatus { source: url, playing: true, ..Default::default() };
+    assert_eq!(announced_url(&app.apply_event(Event::Status(status))), None);
+}
+
 #[test]
 fn the_fallback_adopts_the_copy_ahead_not_behind() {
     // Duplicate filepaths are legal; an engine handover reconciled through

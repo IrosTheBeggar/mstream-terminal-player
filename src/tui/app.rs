@@ -619,6 +619,14 @@ pub struct Origin {
     pub peer: Option<i64>,
 }
 
+impl Origin {
+    /// Whether both name one library: the same server, and the same peer of it
+    /// or none.
+    fn same_as(&self, other: &Origin) -> bool {
+        crate::config::same_server(&self.server, &other.server) && self.peer == other.peer
+    }
+}
+
 /// Drop the oldest entry of a full cache that nothing pinned needs — or
 /// nothing, when every entry is pinned. A name the map no longer holds (an
 /// unanswered ask gave its slot back) is forgotten on the way. Hands back
@@ -1979,8 +1987,9 @@ struct AnnouncedNext {
     /// The playing row this pick is "next" relative to.
     for_current: usize,
     index: usize,
-    /// The track that was at `index` — how a queue edit shows up.
+    /// The track that was at `index`, and whose — how a queue edit shows up.
     filepath: String,
+    origin: Origin,
     url: String,
     hint: Option<f64>,
     /// The rules of the roll; either changing re-rolls it.
@@ -4256,9 +4265,7 @@ impl App {
     /// Whether a row is the session's own — same server, same peer or none.
     pub(crate) fn is_session_origin(&self, origin: &Origin) -> bool {
         let mine = self.origin();
-        !mine.server.is_empty()
-            && crate::config::same_server(&origin.server, &mine.server)
-            && origin.peer == mine.peer
+        !mine.server.is_empty() && origin.same_as(&mine)
     }
 
     /// How to reach a queued track's server right now (contract clause 30):
@@ -5043,7 +5050,7 @@ impl App {
             && self.queue.current == Some(a.for_current)
             && self.queue.shuffle == a.shuffle
             && self.queue.repeat == a.repeat
-            && self.queue.items.get(a.index).is_some_and(|t| t.filepath == a.filepath)
+            && self.queue.items.get(a.index).is_some_and(|t| t.filepath == a.filepath && t.origin.same_as(&a.origin))
             && (self.queue.shuffle || self.queue.next_index(false) == Some(a.index))
             // A seam announcement is only lawful in the mode that made it:
             // gapless, no blend. The repeat snapshot above cannot catch a
@@ -5085,22 +5092,28 @@ impl App {
             return None;
         }
         let track = self.queue.items.get(index)?;
+        let url = self.queue_url(track)?;
         // The same file queued twice in a row: a blend into it would change
         // nothing status can show — no HandedOver would ever fire, the
         // cursor would stall, and the missed-blend path would play the copy
         // again (review finding: duplicates played three times). Refuse,
         // and the ordinary TrackEnded road walks the cursor forward. The
-        // seam is exempt: its cursor stays where it is.
-        if !self_seam
-            && self.now_playing.as_ref().is_some_and(|t| t.filepath == track.filepath)
-        {
+        // seam is exempt: its cursor stays where it is. And another server's
+        // song is another file at an address of its own, whatever its path —
+        // but for one server saved under two spellings, whose song has one.
+        let playing = self.queue.items.get(for_current);
+        let same_file = self.now_playing.as_ref().is_some_and(|t| t.filepath == track.filepath)
+            && playing.is_none_or(|playing| playing.origin.same_as(&track.origin));
+        let same_address = self.current_url.as_deref() == Some(url.as_str());
+        if !self_seam && (same_file || same_address) {
             return None;
         }
         Some(AnnouncedNext {
             for_current,
             index,
             filepath: track.filepath.clone(),
-            url: self.queue_url(track)?,
+            origin: track.origin.clone(),
+            url,
             hint: track.metadata.duration,
             shuffle: self.queue.shuffle,
             repeat: self.queue.repeat,
