@@ -1270,10 +1270,13 @@ mod tests {
     }
 
     pub(super) fn run(status: &str, ago: i64, copied: u64, unchanged: u64, trashed: u64, bytes: u64, error: Option<&str>) -> BackupRun {
+        // The clock is read once: a second may pass between two reads, and
+        // the run is a second longer then.
+        let started = unix_now() - ago;
         BackupRun {
             id: 7,
-            started_at: sqlite_at(unix_now() - ago),
-            finished_at: Some(sqlite_at(unix_now() - ago + 134)),
+            started_at: sqlite_at(started),
+            finished_at: Some(sqlite_at(started + 134)),
             status: status.into(),
             trigger_reason: Some(if status == "failed" { "daily".into() } else { "after-scan".into() }),
             files_copied: copied,
