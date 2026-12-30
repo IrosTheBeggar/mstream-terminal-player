@@ -760,8 +760,9 @@ answer and the visit (the session generation, clause 31).
     A failed A fails B too (B waited on it, clause 30); Try again asks
     both.
     The server's own words (a status code among them) are the line's
-    tooltip, never on the page; a wait an error cleared reads "no answer"
-    there.
+    tooltip, never on the page; a wait that ended with the session reads
+    "no answer" there. Another request's failure ends none *(2026-12-22;
+    library-shell.md clause 44)*.
 
 ### The floor
 
@@ -2372,9 +2373,9 @@ screen names a choice, a place, a state or an action needed right there**
      than those. One that this client's list never held, cleared in the
      webapp, keeps its mark until Clear finished is answered here or the
      page is opened anew. The opener's row is asked again too once its
-     window closes, and a lookup an error dropped (any failed request
-     clears every wait, but a 401 that ends no session), its rows first on
-     the next frame. Where your own server refuses its sign-in
+     window closes, and a lookup that a 401 dropped as it ended the session,
+     its rows first once signed in again; no other request's failure drops
+     one *(2026-12-22)*. Where your own server refuses its sign-in
      while a connected one is browsed over its own tunnel (multi-server.md
      clause 27), that is the lookup's answer: its rows stand as they were,
      with no mark where none had come, and that lookup is not made again
@@ -2799,7 +2800,7 @@ order, supersession, titles and servers, Clear finished, the indicator's
 two halves and its gate; Retry from the list, a refused restart as a
 note, an unpaired failure asking the room again; Open elsewhere asked on
 open with the row unchanged, without a links plug-in nothing; a server
-switch and an error clearing it all. The drawing's render tests,
+switch and a refused sign-in clearing it all. The drawing's render tests,
 locales and e2e leg come with the drawing.
 
 Render tests at TestBackend 100×30 and 100×24, footer on and off,
@@ -4833,7 +4834,7 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   **Left as they are**, of what your own server refuses:
   - an error does not say what failed, so any other request's ends the wait
     for a start or a Save that is still out: where that is then refused,
-    nothing says so;
+    nothing says so *(mended the same day: library-shell.md clause 44)*;
   - a Save, a Clear finished or a Retry that was taken, and called refused
     for another request's 401, is called so until the next press.
 - **2026-12-22, later — A connected server's other rooms drawn by egui in

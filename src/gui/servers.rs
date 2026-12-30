@@ -249,6 +249,8 @@ pub(crate) struct HandOver {
     namesakes: Vec<String>,
     /// What the line at the bottom says of it.
     says: Option<String>,
+    /// What the App said last of an answer of that server's ([`app_hears`]).
+    answered: Option<String>,
 }
 
 /// A sign-in that a server asked for by itself, until it can open ([`settle`]).
@@ -762,7 +764,7 @@ pub(crate) fn browsed_peer(gui: &Gui) -> Option<HandOver> {
         e.peer.as_ref().is_some_and(|p| config::same_server(&p.parent, parent) && p.name == peer.name)
     };
     let namesakes = gui.config.servers.iter().filter(namesake).map(|e| e.url.clone()).collect();
-    Some(HandOver { id: id.clone(), name: peer.name.clone(), parent: parent.clone(), namesakes, says: None })
+    Some(HandOver { id: id.clone(), name: peer.name.clone(), parent: parent.clone(), namesakes, says: None, answered: None })
 }
 
 /// Its parent's list is folded in, and may name the server the session is on
@@ -816,6 +818,45 @@ pub(super) fn hands_full(gui: &Gui) -> bool {
 pub(super) fn says_why_it_leaves(gui: &Gui) -> bool {
     let says = gui.servers.handing_over.as_ref().and_then(|was| was.says.as_ref());
     says.is_some() && gui.note.as_ref().map(|(said, _)| said) == says
+}
+
+/// Whether that note stays on the line over `words`, the App's: they are what the
+/// server that is to be left has answered itself.
+pub(super) fn why_stays_over(gui: &Gui, words: &str) -> bool {
+    let answered = gui.servers.handing_over.as_ref().and_then(|was| was.answered.as_deref());
+    answered == Some(words) && says_why_it_leaves(gui)
+}
+
+/// The App hears `event`. What it says of an answer of the server that the
+/// session is to leave is no news over why it is to ([`why_stays_over`]); of
+/// anything else it is: a song that does not play, a rating that was refused.
+pub(crate) fn app_hears(gui: &mut Gui, event: Event) -> Vec<Effect> {
+    let said = |gui: &Gui| gui.app.message.as_ref().map(|message| message.text.clone());
+    let there = gui.servers.handing_over.as_ref().is_some_and(|was| is_answer_of(&event, &was.id));
+    let before = there.then(|| said(gui));
+    let effects = gui.app.apply_event(event);
+    if let Some(before) = before {
+        let now = said(gui);
+        if let Some(was) = gui.servers.handing_over.as_mut().filter(|_| now != before) {
+            was.answered = now;
+        }
+    }
+    effects
+}
+
+/// Whether `event` is what `id`, the session's server, answered to what the
+/// session or one of its rooms waited for. A playlist that it did not save is the
+/// answer to a press.
+fn is_answer_of(event: &Event, id: &str) -> bool {
+    match event {
+        Event::Connected { id: from, .. } | Event::ConnectFailed { id: from, .. } => config::same_server(from, id),
+        Event::Failed { ask, .. } => !matches!(
+            **ask,
+            ApiCmd::SavePlaylist { .. } | ApiCmd::CreatePlaylist { .. } | ApiCmd::RenamePlaylist { .. } | ApiCmd::DeletePlaylist { .. }
+        ),
+        Event::SearchFailed { .. } | Event::DiscoverFailed { .. } => true,
+        _ => false,
+    }
 }
 
 /// Once a frame: the session leaves a server that is no longer listed as it
@@ -4484,7 +4525,7 @@ mod tests {
         let answers = |gui: &mut Gui| {
             let (server, id) = (BRIDGE.to_string(), paired.clone());
             code_hears(gui, Event::Connected { server, id, username: None, token: None, ping: Box::default() });
-            let folder = |effect: &Effect| if let Effect::Api(ApiCmd::Browse(path)) = effect { Some(path.clone()) } else { None };
+            let folder = |effect: &Effect| if let Effect::Api(ApiCmd::Browse { path, .. }) = effect { Some(path.clone()) } else { None };
             gui.pending.iter().filter_map(folder).collect::<Vec<_>>()
         };
         let dialled = |gui: &mut Gui| {
@@ -5577,9 +5618,11 @@ mod tests {
         deliver(&mut gui, Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() });
         code_hears(&mut gui, Event::NeedsLogin { server: BRIDGE.into(), id: id.clone(), token: None });
         for password in ["wrong", "right"] {
-            deliver(&mut gui, Event::Error("no such folder".into()));
+            for other in other_failures() {
+                deliver(&mut gui, other);
+            }
             deliver(&mut gui, answer(ATTIC, ATTIC));
-            let form = gui.servers.form.as_mut().expect("neither was for this form");
+            let form = gui.servers.form.as_mut().expect("none of it was for this form");
             assert!(form.signs_in() && !form.submitting);
             (form.username, form.password) = ("paul".into(), password.into());
             gui.pending.clear();
@@ -6346,7 +6389,9 @@ mod tests {
             } else {
                 deliver(&mut gui, failed(ATTIC, "no answer"));
                 gui.act(Act::SrvRetry);
-                deliver(&mut gui, Event::Error("no such folder".into()));
+                for other in other_failures() {
+                    deliver(&mut gui, other);
+                }
                 assert!(gui.servers.switching.is_some(), "that is no answer of its");
             }
             deliver(&mut gui, asks());
@@ -6525,7 +6570,7 @@ mod tests {
     /// is owed opens where it can.
     fn deliver(gui: &mut Gui, event: Event) {
         if observe(gui, &event) {
-            let effects = gui.app.apply_event(event.undialled());
+            let effects = app_hears(gui, event.undialled());
             gui.pend(effects);
         }
         settle(gui);
@@ -6548,25 +6593,37 @@ mod tests {
         Event::ConnectFailed { id: id.into(), why: why.into() }
     }
 
+    /// What failed for others, in the two ways it is told: an error that names
+    /// no ask, and a room's ask with why. The folder is the first that a test's
+    /// window asks for, of the server it is at, or was until it was left.
+    fn other_failures() -> [Event; 3] {
+        let folder = ApiCmd::Browse { path: crate::api::BEST_START.into(), generation: 0 };
+        let path = ApiCmd::Journey { start: "a.mp3".into(), end: "b.mp3".into(), length: 10 };
+        let did_not_come = |ask: ApiCmd| Event::Failed { ask: Box::new(ask), why: "no such folder".into() };
+        [Event::Error("couldn't rename Road: gone".into()), did_not_come(folder), did_not_come(path)]
+    }
+
     /// What can land while a server is waited for and is no answer of its: a
     /// room's failure, and all that another says, which was left before it
     /// had answered or has a song in the queue.
     fn of_others() -> Vec<Event> {
         let barn = || "http://barn.local:3000".to_string();
         let (_, far) = crate::quickconnect::testing::code_for(9);
-        vec![
-            Event::Error("no such folder".into()),
+        let mut all = Vec::from(other_failures());
+        all.extend([
             failed(&barn(), "no answer"),
             Event::NeedsLogin { server: barn(), id: barn(), token: None },
             Event::TunnelFailed { id: far, rejected: true, why: "wrong or rotated".into() },
             Event::Connected { server: barn(), id: barn(), username: None, token: None, ping: Box::default() },
-        ]
+        ]);
+        all
     }
 
     /// Whatever failed while a switch was out ended it, and so did the server
     /// left before it, answering late: the room said that the one picked was
     /// offline while it was on its way, and where that asked for a sign-in
-    /// next, no form opened.
+    /// next, no form opened. The bar goes on saying where the switch leads:
+    /// only what names no ask is said over it.
     #[test]
     fn a_switch_waits_for_the_server_picked_and_for_no_other() {
         let _en = english();
@@ -6580,13 +6637,16 @@ mod tests {
             gui
         };
         for event in of_others() {
-            let what = format!("{event:?}");
+            let (what, names_no_ask) = (format!("{event:?}"), matches!(event, Event::Error(_)));
             let mut gui = switching();
-            let says = said(&gui).map(str::to_string);
+            gui.hear();
+            let says = gui.note();
             deliver(&mut gui, event);
+            gui.hear();
             assert_eq!((gui.servers.switching.as_deref(), gui.app.session.server_id.as_str()), (Some(office), office), "{what}");
             assert_eq!(disconnected_view(&gui), Disconnected::Reaching, "{what}");
-            assert!(gui.servers.form.is_none() && says.is_some() && said(&gui) == says.as_deref(), "{what}: {:?}", gui.note);
+            assert!(gui.servers.form.is_none() && says.is_some(), "{what}");
+            assert_eq!(gui.note() != says, names_no_ask, "{what}: {:?}", gui.note());
         }
         let mut gui = switching();
         deliver(&mut gui, failed(office, "no answer"));
@@ -6939,7 +6999,7 @@ mod tests {
         // And one moved to the parent's proxies, whose folder was asked over
         // the tunnel while it was on its way.
         let folder = gui.app.path.clone();
-        gui.pend(vec![Effect::Api(ApiCmd::Browse(folder))]);
+        gui.pend(vec![gui.app.ask_folder(folder)]);
         let identity = gui.app.session.server_id.clone();
         deliver(&mut gui, Event::Retargeted { identity, server: ATTIC.into(), token: Some("at".into()) });
         deliver(&mut gui, Event::Unauthorized { token: Some("guest-T1".into()) });
@@ -7098,14 +7158,16 @@ mod tests {
         submit_form(&mut gui);
         assert!(matches!(code_asks(&gui)[..], [ApiCmd::Login { peer: Some(3), .. }]), "{:?}", gui.pending);
         if another_failed {
-            deliver(&mut gui, Event::Error("no such folder".into()));
+            for other in other_failures() {
+                deliver(&mut gui, other);
+            }
         }
         let (username, token) = (Some("paul".into()), Some("new".into()));
         gui.app.path = "music/Air".into();
         code_hears(&mut gui, Event::Connected { server: "http://127.0.0.1:6000".into(), id: pid, username, token, ping: Box::default() });
         assert!(gui.servers.pending_dial.is_none() && gui.app.tunnel_hold.is_none());
         assert_eq!(gui.app.session.tunnel_code.as_deref(), Some("mstr1:new"));
-        let stays = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Browse(path)) if path == "music/Air");
+        let stays = |effect: &Effect| matches!(effect, Effect::Api(ApiCmd::Browse { path, .. }) if path == "music/Air");
         assert!(gui.pending.iter().any(stays), "where it was: {:?}", gui.pending);
     }
 
@@ -7303,8 +7365,10 @@ mod tests {
     }
 
     /// What was asked of it before its parent's list came, it refuses: "not
-    /// found: api/" stood on the line in the place of why. What the App says
-    /// that is no error is news as ever.
+    /// found: api/" stood on the line in the place of why, or that it is connected
+    /// after all. All else that the App says is news as ever, an error too: a song
+    /// from elsewhere that does not play was hidden for as long as the session
+    /// waited.
     #[test]
     fn what_a_server_shared_no_longer_refuses_does_not_cover_why_the_session_leaves() {
         use crate::tui::app::{Message, MessageKind};
@@ -7327,8 +7391,14 @@ mod tests {
         app_says(&mut gui, "repeat: one", MessageKind::Info);
         assert_eq!(line(&gui), "repeat: one");
         gui.pressed();
-        app_says(&mut gui, "not found: api/v1/ping", MessageKind::Error);
+        app_says(&mut gui, "shuffle: on", MessageKind::Info);
+        assert_eq!(line(&gui), "shuffle: on", "and what the next press says");
+        gui.pressed();
+        deliver(&mut gui, failed(&pid, "not found: api/v1/ping"));
+        next_frame(&mut gui);
         assert_eq!(line(&gui), why, "it stands again, whatever was pressed meanwhile");
+        app_says(&mut gui, "connection lost", MessageKind::Error);
+        assert_eq!(line(&gui), "connection lost", "an error that is none of its answers");
 
         gui.servers.drop_open = false;
         next_frame(&mut gui);
@@ -7337,13 +7407,51 @@ mod tests {
         app_says(&mut gui, "no such song", MessageKind::Error);
         assert_eq!(line(&gui), "no such song", "an error is news again");
 
-        // It answers after all: it is to be left as before.
+        // It answers after all: it is to be left as before. What a room asks for
+        // there it refuses, and what is saved there.
         let (mut gui, pid) = reaching_nas();
         gui.servers.drop_open = true;
         attic_lists(&mut gui, &[]);
-        answers(&mut gui, &pid);
+        deliver(&mut gui, Event::Connected { server: ATTIC.into(), id: pid, username: None, token: None, ping: Box::default() });
+        let its_folder = |effect: Effect| match effect {
+            Effect::Api(ask @ ApiCmd::Browse { .. }) => Some(ask),
+            _ => None,
+        };
+        let folder = gui.pending.drain(..).find_map(its_folder).expect("its folder is asked for");
         next_frame(&mut gui);
-        assert_eq!(said(&gui), Some(why.as_str()));
+        let of_the_app = |gui: &Gui| gui.app.message.as_ref().map(|m| m.text.clone()).unwrap_or_default();
+        assert!(of_the_app(&gui).starts_with("connected to Nas"), "{:?}", gui.app.message);
+        assert_eq!((said(&gui), line(&gui).as_str()), (Some(why.as_str()), why.as_str()));
+        let refused = |ask: ApiCmd, why: &str| Event::Failed { ask: Box::new(ask), why: why.into() };
+        deliver(&mut gui, refused(folder, "not found: api/v1/file-explorer"));
+        next_frame(&mut gui);
+        assert_eq!((of_the_app(&gui).as_str(), line(&gui).as_str()), ("not found: api/v1/file-explorer", why.as_str()));
+        let playlist = ApiCmd::SavePlaylist { name: "Road trip".into(), files: Vec::new() };
+        deliver(&mut gui, refused(playlist, "not found: api/v1/playlist/save"));
+        next_frame(&mut gui);
+        assert_eq!(line(&gui), "not found: api/v1/playlist/save", "a playlist that was not saved");
+
+        // Where the App says nothing of an answer, what it said last stays the
+        // news it was, the next time too.
+        app_says(&mut gui, "shuffle: on", MessageKind::Info);
+        let long_gone = ApiCmd::Browse { path: String::new(), generation: gui.app.session_gen() + 1 };
+        deliver(&mut gui, refused(long_gone, "too late"));
+        for words in ["shuffle: off", "shuffle: on"] {
+            app_says(&mut gui, words, MessageKind::Info);
+            assert_eq!(line(&gui), words);
+        }
+
+        // Its search.
+        use super::super::search::tests::{key, type_search};
+        gui.servers.drop_open = false;
+        type_search(&mut gui, "moon");
+        key(&mut gui, ratatui::crossterm::event::KeyCode::Enter);
+        gui.servers.drop_open = true;
+        let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+        let why_not = "not found: api/v1/db/search";
+        deliver(&mut gui, Event::SearchFailed { query: "moon".into(), seq, generation, why: why_not.into() });
+        next_frame(&mut gui);
+        assert_eq!((of_the_app(&gui).as_str(), line(&gui).as_str()), (why_not, why.as_str()));
 
         // The room's own nav row, which empties its filter, clears the line; so
         // does a pasted code that fails, behind the filter.

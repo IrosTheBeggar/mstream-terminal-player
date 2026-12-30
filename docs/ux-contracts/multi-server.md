@@ -320,12 +320,14 @@ parent changes a peer's label only.
     pasted code is being dialled (the MP3 Player tab's hold nothing up: a
     switch leaves that tab alone); whether the peer was open, on its way or
     had failed. "Reaching {parent}…" covers the note meanwhile, and it
-    stands again once the parent has answered. An error of what was asked of
-    the peer does not cover it: the note says why. Where the session has
-    gone elsewhere by then, or the peer is listed again, nothing moves. A
-    parent that cannot be gone to, its pairing code gone, says so, and one
-    that is not saved any more leaves the note: the session stays. The
-    parent's list is asked as a session starts on the parent, so a peer
+    stands again once the parent has answered. What the peer itself still
+    answers does not cover it, that it is connected after all or that it
+    refused what a room had asked for: the note says why. Any other error
+    does, a song that does not play or a playlist not saved. Where the
+    session has gone elsewhere by then, or the peer is listed again, nothing
+    moves. A parent that cannot be gone to, its pairing code gone, says so,
+    and one that is not saved any more leaves the note: the session stays.
+    The parent's list is asked as a session starts on the parent, so a peer
     dropped during a long visit is noticed when the parent is next opened.
     **Forget** of the browsed peer goes to the parent first, as Hide does
     (clause 24).
@@ -1105,12 +1107,13 @@ additions to drawn idioms. Revisit if discussion disagrees.
     but its own. And where a sign-in sees other libraries than the last one
     did, none of the folders walked through before is kept as the way back:
     each is asked for anew.
-  - **A folder that came late was thrown away.** An error does not say what
-    failed. Any other request's put the way into a folder back, and that
-    folder's rows, there a moment after, were let go by: they are shown now,
-    a Back's too, unless a key or a row was pressed since. And a row of the
-    folder one was in, opened just after a new sign-in there, was left again
-    as that folder's own rows came anew.
+  - **A folder that came late was thrown away.** An error did not say what
+    had failed (it does since later this day: library-shell.md clause 44).
+    Any other request's put the way into a folder back, and that folder's
+    rows, there a moment after, were let go by: they are shown now, a Back's
+    too, unless a key or a row was pressed since. And a row of the folder one
+    was in, opened just after a new sign-in there, was left again as that
+    folder's own rows came anew.
   - **A pairing code was lost** (clause 2), the one way to its server and an
     admin's to hand out. A Quick Connect server that opened by its answer
     alone (left for another before it had answered, or its code taken back)
@@ -1222,7 +1225,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
     for a song at the top of one with a single library;
   - a folder on its way as its server asks for a new sign-in, and put back
     by another request's error after that, takes the place of the rows put
-    back though they were used;
+    back though they were used (since this day's change to what a failure
+    ends, library-shell.md clause 44, only where the folder's own first ask
+    is what failed);
   - where a new sign-in sees one library alone and Files is at the top of
     it, the `..` row does nothing until that library has been listed again;
   - a read of the last server that fails while the switch is out ends the
@@ -1233,7 +1238,9 @@ additions to drawn idioms. Revisit if discussion disagrees.
     answered opens twice, with the other in between (it opens twice still,
     and the other no longer, by this day's entry on the rooms that read the
     server taken);
-  - a listing asked of the last server can land in the next one's room;
+  - a listing asked of the last server can land in the next one's room
+    (mended the same day: library-shell.md, States & flows, "Another
+    server");
   - a Quick Connect server picked again just as its tunnel is let go is
     called offline, and Try again opens it;
   - an edit of a server whose session is up is saved and not used until it

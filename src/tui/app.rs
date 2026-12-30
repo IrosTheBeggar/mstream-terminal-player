@@ -22,6 +22,7 @@ use super::worker::{
     DjServerInfo, Event,
     LibraryData,
     LibraryNode,
+    TastePart,
 };
 
 /// Rows a page key moves.
@@ -1102,8 +1103,61 @@ const ASKING_ROOMS: [Tab; 3] = [Tab::Files, Tab::Library, Tab::Search];
 /// and refuses it for the read would have its parent mint for ever.
 const RENEWALS_IN_A_ROW: u8 = 2;
 
-/// What is known of the rooms' asks when a 401 comes, which names the token
-/// refused and no ask. By [`ASKING_ROOMS`]' order.
+/// What waits for an answer of its own, beside the rooms that ask for their
+/// lists: the path and why there is none, Discover's halves, and what Peer
+/// recs asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Asked {
+    Path,
+    /// Why there is no path, or nothing to discover: one question.
+    Reason,
+    Taste,
+    TastePeers,
+    Recs,
+    RecsPoll,
+    /// A sheet's job, read again.
+    RecsJob,
+    /// A sheet's Get it.
+    RecsStart,
+    RecsPreview,
+}
+
+impl Asked {
+    const ALL: [Asked; 9] = [
+        Asked::Path,
+        Asked::Reason,
+        Asked::Taste,
+        Asked::TastePeers,
+        Asked::Recs,
+        Asked::RecsPoll,
+        Asked::RecsJob,
+        Asked::RecsStart,
+        Asked::RecsPreview,
+    ];
+
+    /// Which of them waits for what `cmd` asks.
+    fn of(cmd: &ApiCmd) -> Option<Asked> {
+        use crate::api::peer_recs_door::PeerRecsCmd;
+        Some(match cmd {
+            ApiCmd::Journey { .. } => Asked::Path,
+            ApiCmd::DiscoveryProbe => Asked::Reason,
+            ApiCmd::Taste { part: TastePart::Main, .. } => Asked::Taste,
+            ApiCmd::Taste { part: TastePart::Peers, .. } => Asked::TastePeers,
+            ApiCmd::PeerRecs { cmd, .. } => match cmd {
+                PeerRecsCmd::Taste { .. } => Asked::Recs,
+                PeerRecsCmd::Peers { .. } => Asked::RecsPoll,
+                PeerRecsCmd::Job { .. } => Asked::RecsJob,
+                PeerRecsCmd::Start { .. } => Asked::RecsStart,
+                PeerRecsCmd::Preview { .. } => Asked::RecsPreview,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+}
+
+/// What is known of the asks when a 401 comes, which names the token refused
+/// and no ask. The rooms' by [`ASKING_ROOMS`]' order.
 #[derive(Debug, Clone, Default)]
 struct RoomAsks {
     /// The token the session had as each room last asked: with another since,
@@ -1114,6 +1168,9 @@ struct RoomAsks {
     lapsed: [bool; 3],
     /// Renewals the rooms were asked again after, with no answer since.
     renewals: u8,
+    /// The token the session had as each of the others last asked. They are
+    /// not asked again: a 401 ends what went out with the token it refuses.
+    others: HashMap<Asked, Option<String>>,
 }
 
 /// Whether a ticket is past the point of asking for the next one: expired,
@@ -1586,6 +1643,9 @@ pub struct DjPanel {
     /// The genre chooser, when open over the tab: a list you toggle
     /// through needs the keyboard to itself.
     pub genres: Option<GenrePicker>,
+    /// The number of the newest ask for its list: an older one is of the
+    /// other kind, or of a server that the DJ has left.
+    pub genres_seq: u64,
     /// The sources chooser (clause 42), when open — the same shape.
     pub sources: Option<GenrePicker>,
     /// Preview's picks, and what the pool looked like.
@@ -1600,6 +1660,7 @@ impl Default for DjPanel {
             rows: DjPanel::rows_for(&dj::Settings::default(), None, false),
             row: 0,
             genres: None,
+            genres_seq: 0,
             sources: None,
             sample: Vec::new(),
             sample_pending: false,
@@ -2068,7 +2129,7 @@ pub struct App {
     pub(crate) song_ranks: Option<HashMap<String, (u32, u32)>>,
     /// A mood re-ask still out ([`Self::switch_moods`]): the node the rows
     /// on screen were answered under, and the node asked for. Cleared by
-    /// the answer that lands and by a fresh room; consumed by an error, or
+    /// the answer that lands and by a fresh room; consumed by its failure, or
     /// by a drill from the rows still standing, which put the node back
     /// ([`Self::put_back_moods`]) — so Done with the same choice asks again,
     /// and Back finds those rows under their own filter.
@@ -2103,6 +2164,9 @@ pub struct App {
     /// A server's playlist names for the add-to-playlist picker
     /// (track-actions contract, clause 12).
     pub playlist_names: PlaylistNames,
+    /// The number of the newest ask for them: an older one is of another
+    /// song's picker, whose server may be another.
+    playlist_names_seq: u64,
     /// The rating writes out, for the latest-wins revert (clause 11).
     pub(crate) rating_writes: Vec<RatingWrite>,
     rating_seq: u64,
@@ -2132,16 +2196,17 @@ pub struct App {
     /// result set has to name the search it belongs to.
     search_submitted: Option<String>,
     /// That query is out, neither answered nor failed. Not the pane's
-    /// `loading`: a drill into an artist lights that too, and a failure of
-    /// any pane's puts it out ([`App::search_phase`]).
+    /// `loading`, which a drill into an artist lights too
+    /// ([`App::search_phase`]).
     search_out: bool,
     /// The number of the newest search asked. The same words may be out
     /// twice, and only the newest ask's failure ends the wait.
     pub(crate) search_seq: u64,
     /// The session generation: bumped whenever the browse state is shed
-    /// for another server, stamped on the library and search asks and
-    /// checked on their replies — a slow answer from the server the
-    /// session left never fills the new one's same-named list.
+    /// for another server, stamped on the folder, library and search asks
+    /// and checked on their replies — a slow answer from the server the
+    /// session left never fills the new one's same-named folder or list,
+    /// and its failure ends no wait of the new one's.
     session_gen: u64,
 
     pub queue: Queue,
@@ -2273,13 +2338,13 @@ pub struct App {
     /// flakes mid-browse otherwise left the navigation standing — path one
     /// level deep, a phantom column beside a listing that never changed —
     /// and every retry of the click stacked another copy. Cleared by the
-    /// listing that answers; consumed by the error that doesn't. Back arms it
+    /// listing that answers; consumed by the failure of that ask. Back arms it
     /// where no column is behind it, and keeps the rows it leaves here.
     browse_undo: Option<(String, Option<Trail>)>,
-    /// The folder last walked back from. An error names no ask, so it may
-    /// have been another's: the folder comes then, and is taken unless an
-    /// action used the rows that were put back. Where it was Back that asked,
-    /// the next one starts from it ([`App::folder_above`]).
+    /// The folder last walked back from. It may have been asked for twice, and
+    /// the first ask alone have failed: the folder comes then, and is taken
+    /// unless an action used the rows that were put back. Where it was Back
+    /// that asked, the next one starts from it ([`App::folder_above`]).
     browse_undone: Option<Undone>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
@@ -2460,6 +2525,7 @@ impl App {
             genre_list: None,
             track_info: None,
             playlist_names: PlaylistNames::Unasked,
+            playlist_names_seq: 0,
             rating_writes: Vec::new(),
             rating_seq: 0,
             rated_at: HashMap::new(),
@@ -2766,9 +2832,17 @@ impl App {
                 continue;
             }
             let tab = match effect {
-                Effect::Api(ApiCmd::Browse(_)) => Tab::Files,
+                Effect::Api(ApiCmd::Browse { .. }) => Tab::Files,
                 Effect::Api(ApiCmd::Library { dest, .. }) => *dest,
                 Effect::Api(ApiCmd::Search { .. }) => Tab::Search,
+                // The others say themselves that they wait: noted of them is
+                // the token alone.
+                Effect::Api(cmd) => {
+                    if let Some(asked) = Asked::of(cmd) {
+                        self.room_asks.others.insert(asked, self.session.token.clone());
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             self.pane_for_mut(tab).loading = true;
@@ -2867,23 +2941,28 @@ impl App {
         self.files_further_out() || !self.files.trail.is_empty()
     }
 
-    /// A request that failed answers nothing, so nothing calls `Pane::set` and
-    /// nothing would otherwise stop the spinner. A stuck spinner is a worse
-    /// lie than an empty list.
+    /// Every wait there is, put out: the session is over, or did not come, and
+    /// nothing asked of it is answered now. A request that fails ends its own
+    /// alone ([`Self::ask_failed`]). A stuck spinner is a worse lie than an
+    /// empty list.
     fn clear_pending(&mut self) {
         self.clear_session_waits();
         self.clear_keep_waits();
     }
 
-    /// The same for a 401 that does not end the session: the rooms wait on.
-    /// So does Keep a copy, which asks the parent with the token saved for
-    /// it, unless that is the one refused.
-    fn clear_pending_but_rooms(&mut self, refused: &Option<String>) {
+    /// The same for a 401 that does not end the session, and only for what was
+    /// asked with the token it refuses: one the session has left, or a guest's.
+    /// Another server's says nothing of what waits here. The rooms wait on
+    /// either way. So does Keep a copy, which asks the parent with the token
+    /// saved for it, unless that is the one refused.
+    fn clear_refused(&mut self, refused: &Option<String>) {
         self.keep_refused(refused);
-        let waits = ASKING_ROOMS.map(|tab| self.room_waits(tab));
-        self.clear_session_waits();
-        for (tab, waits) in ASKING_ROOMS.into_iter().zip(waits) {
-            self.pane_for_mut(tab).loading = waits;
+        for asked in Asked::ALL {
+            // With no session up the worker still asks by the last one, whose
+            // token is forgotten here.
+            if !self.connected || self.room_asks.others.get(&asked) == Some(refused) {
+                self.end_wait(asked);
+            }
         }
     }
 
@@ -2895,35 +2974,35 @@ impl App {
         // Not a search's: its failure comes under its own words, so the one
         // still out is still waited for.
         self.search.loading = self.search_phase() == SearchPhase::Out;
-        // The Sonic Path tab keeps its own wait, since what it is waiting for
-        // is a path rather than a listing — and a wait nothing will answer
-        // leaves the tab saying "plotting…" for the rest of the session.
-        if self.sonic.pending {
-            self.sonic.pending = false;
-            self.sonic.fetched = true;
-            self.refresh_sonic_rows();
+        for asked in Asked::ALL {
+            self.end_wait(asked);
         }
-        // And its probe of why the path is off: a ping that failed leaves
-        // an "asking the server why…" nothing will answer.
-        if self.sonic.probe {
-            self.sonic.probe = false;
-            self.refresh_sonic_rows();
-        }
-        // The Discover room's probe and its parts, for the same reason —
-        // and its plug-ins' asks.
-        self.clear_taste_waits();
-        // The Peer recs room's asking flags only: a door ask with no
-        // session answers here, never on its own event.
-        self.clear_peer_recs_waits();
         // Not the full-screen Discover panel's: its look fails under its
         // own name (`Event::DiscoverFailed`), and another ask's failure
-        // says nothing of an answer still to come.
-        //
-        // The Auto-DJ sample's, though. It used to be a modal, and closing the
-        // modal dropped the panel and this flag with it; as a tab the panel
-        // outlives every request, so one failed sample disabled the row for
-        // the rest of the session.
-        self.dj_panel.sample_pending = false;
+        // says nothing of an answer still to come. Nor Auto DJ's preview: it
+        // is always answered, a 401 too (`DjNote::PreviewFailed`).
+    }
+
+    /// `asked` is waited for no longer, where it was. A wait that nothing
+    /// will answer leaves its room saying "plotting…" or "asking…" for the
+    /// rest of the session.
+    fn end_wait(&mut self, asked: Asked) {
+        match asked {
+            // The Sonic Path tab keeps its own, since what it waits for is a
+            // path rather than a listing.
+            Asked::Path if self.sonic.pending => {
+                self.sonic.pending = false;
+                self.sonic.fetched = true;
+                self.refresh_sonic_rows();
+            }
+            Asked::Path => {}
+            Asked::Reason => {
+                self.discovery_probe_failed();
+            }
+            Asked::Taste => self.end_taste_wait(TastePart::Main),
+            Asked::TastePeers => self.end_taste_wait(TastePart::Peers),
+            _ => self.end_peer_recs_wait(asked),
+        }
     }
 
     /// Where the Search tab is: the class menu, one class, or something
@@ -3485,7 +3564,7 @@ impl App {
                 // anything but a glitch. Every other tab's drill-in has
                 // always cleared; the file browser was the one that didn't.
                 self.pane_mut().set(Vec::new());
-                vec![Effect::Api(ApiCmd::Browse(path))]
+                vec![self.ask_folder(path)]
             }
             Entry::Node { node, label } if self.tab == Tab::Search => {
                 self.push_trail();
@@ -3610,7 +3689,7 @@ impl App {
         self.opening = false;
         self.browse_undo = None;
         self.browse_undone = None;
-        vec![Effect::Api(ApiCmd::Browse(folder))]
+        vec![self.ask_folder(folder)]
     }
 
     /// Move the position one level out, returning what the old way of getting
@@ -3629,8 +3708,8 @@ impl App {
                 let left = std::mem::replace(&mut self.path, parent.clone());
                 // Going out is answered from the trail; if this refresh
                 // fails, path and pane still agree on the parent. Nothing
-                // to walk back — and an undo left armed here would fire on
-                // some later unrelated error and yank the path deeper. With
+                // to walk back — and an undo left armed here would fire with
+                // the next folder that fails and yank the path deeper. With
                 // no column behind, the server is asked, and the rows left
                 // are kept by for where it has no such folder. Pressed again
                 // before it answers, those are the first one's. A folder that
@@ -3644,7 +3723,7 @@ impl App {
                     self.browse_undo = undo.or_else(|| back.then_some((left, rows)));
                     self.files.set(Vec::new());
                 }
-                vec![Effect::Api(ApiCmd::Browse(parent))]
+                vec![self.ask_folder(parent)]
             }
             Tab::Search => {
                 let Some(node) = self.search_stack.back() else {
@@ -5365,10 +5444,24 @@ impl App {
         self.art_on_view.queue = rows;
     }
 
-    /// The session generation (see the field): what a library or search ask
-    /// is stamped with, and what its reply must carry to be taken.
+    /// The session generation (see the field): what a folder's, a library's or
+    /// a search's ask is stamped with, and what its reply must carry to be
+    /// taken.
     pub(crate) fn session_gen(&self) -> u64 {
         self.session_gen
+    }
+
+    /// A folder's ask stamped with the session generation.
+    pub(crate) fn ask_folder(&self, path: String) -> Effect {
+        Effect::Api(ApiCmd::Browse { path, generation: self.session_gen })
+    }
+
+    /// A folder's listing, as the session's own server answers it now: the
+    /// first one was asked for as the session has it.
+    #[cfg(test)]
+    pub(crate) fn listed(&self, listing: DirListing) -> Event {
+        let asked = if self.opening { self.opening_path() } else { listing.path.clone() };
+        Event::Listing { asked, listing: Box::new(listing), generation: self.session_gen }
     }
 
     /// A library ask stamped with the session generation.
@@ -5407,11 +5500,21 @@ impl App {
         // A root list the session holds is seated from it: a fresh drill,
         // no request (performance audit #99).
         if fresh && let Some(data) = self.root_list(&node) {
+            self.take_loading_down();
             self.library.set(entries::entries_from_library(data));
             return Vec::new();
         }
         self.library.set(Vec::new());
         vec![self.ask_library(node, Tab::Library)]
+    }
+
+    /// The line that says that a list is loading, taken down where another is
+    /// seated from what is in hand: its answer is dropped now, and its failure
+    /// says nothing, so nothing else would. An error stays.
+    fn take_loading_down(&mut self) {
+        if self.library.loading && matches!(self.message, Some(Message { kind: MessageKind::Info, .. })) {
+            self.message = None;
+        }
     }
 
     /// The session's copy of a room's root list, when it has one — Artists
@@ -5538,6 +5641,7 @@ impl App {
         self.library.trail.clear();
         self.mood_undo = None;
         self.library_stack.enter(LibraryNode::Albums(self.albums_moods));
+        self.take_loading_down();
         self.library.set(entries::entries_from_library(LibraryData::Albums(albums)));
     }
 
@@ -5792,17 +5896,21 @@ impl App {
                 self.look_failed();
                 self.clear_pending();
             }
-            // A guest's is renewed, and what waits is asked again; any other
-            // says nothing of what the rooms wait for.
+            // A guest's is renewed, and what the rooms wait for is asked again;
+            // any other says nothing of that. What else went out with it ends.
             Event::Unauthorized { token } => {
                 self.dj_genres_refused();
                 if self.now_discover.as_ref().is_some_and(|shown| shown.token == *token) {
                     self.look_failed();
                 }
-                self.clear_pending_but_rooms(token);
+                self.clear_refused(token);
             }
-            Event::Error(_) => self.clear_pending(),
-            Event::Listing(_) | Event::Library { .. } | Event::SearchResults { .. } => self.room_asks.renewals = 0,
+            // An answer of the server left says nothing of this one's ticket.
+            Event::Listing { generation, .. } | Event::Library { generation, .. } | Event::SearchResults { generation, .. }
+                if *generation == self.session_gen =>
+            {
+                self.room_asks.renewals = 0;
+            }
             _ => {}
         }
         // The queue moving on by itself: what it plays or stops is the App's
@@ -6041,9 +6149,14 @@ impl App {
                 Vec::new()
             }
             Event::Scrobbled => Vec::new(),
-            Event::Listing(listing) => {
+            Event::Listing { asked, listing, generation } => {
+                // A folder of the server the session has since left, whatever
+                // this one has by that name.
+                if generation != self.session_gen {
+                    return Vec::new();
+                }
                 let path = listing.path.trim_matches('/');
-                // One walked back from by an error that was not its own.
+                // One walked back from as another ask for it failed.
                 let late = self.browse_undone.take_if(|last| !last.used && last.asked == path && last.at == self.path);
                 if let Some(last) = late {
                     // Further in, the folder it was opened from is a column.
@@ -6052,7 +6165,9 @@ impl App {
                         self.files.trail.extend(left);
                     }
                 } else if path != self.path {
-                    if !self.opening {
+                    // The first folder of a session has whatever name it comes
+                    // by. One asked for before that sign-in is not it.
+                    if !self.opening || asked.trim_matches('/') != self.opening_path().trim_matches('/') {
                         // A reply for a folder we have since left. Taking it
                         // would put that folder's rows on screen and drag `path`
                         // back in after them, while the trail beside it still
@@ -6196,15 +6311,17 @@ impl App {
             // bookkeeping happens in one place (audit #57).
             event @ (Event::AutoDjSample { .. }
             | Event::Journey { .. }
-            | Event::Genres(_)
-            | Event::GenresFailed(_)
+            | Event::Genres { .. }
+            | Event::GenresFailed { .. }
             | Event::DjGenres { .. }
             | Event::DjRecent { .. }
             | Event::AutoDjPick { .. }
             | Event::DjProbed { .. }) => self.consume_dj(event),
             // A random pick lands on the sonic end that asked for it, the
-            // same road a browsed or playing track takes.
-            Event::SonicRandom { side, track } => match track {
+            // same road a browsed or playing track takes. One of the server
+            // left is no song of this one's.
+            Event::SonicRandom { generation, .. } if generation != self.session_gen => Vec::new(),
+            Event::SonicRandom { side, track, .. } => match track {
                 Some(track) => self.capture_sonic_side(side, *track),
                 None => {
                     self.error("couldn't fetch a song from the server");
@@ -6344,7 +6461,9 @@ impl App {
                 self.consume_track_info(filepath, track.map(|t| *t));
                 keep
             }
-            Event::PlaylistNames { names } => {
+            // Another song's: the picker has asked for its own since.
+            Event::PlaylistNames { seq, .. } if seq != self.playlist_names_seq => Vec::new(),
+            Event::PlaylistNames { names, .. } => {
                 self.playlist_names = names.map_or(PlaylistNames::Failed, PlaylistNames::Listed);
                 Vec::new()
             }
@@ -6455,14 +6574,13 @@ impl App {
             // Whether a pasted code is still wanted the shell knows, which
             // hands on what is in it (`Event::undialled`).
             Event::Dialled { .. } => Vec::new(),
-            // It names no ask, and ends no wait for a server: a Connect that
-            // fails says so itself (`Event::ConnectFailed`).
+            Event::Failed { ask, why } => {
+                self.ask_failed(*ask, why);
+                Vec::new()
+            }
+            // It names no ask, and ends no wait: what fails says so itself
+            // (`Event::Failed`, `Event::ConnectFailed`).
             Event::Error(e) => {
-                self.undo_browse();
-                // A mood re-ask this error answers will never land: the
-                // node goes back to the rows' own filter, so the strip names
-                // what they carry and Done asks again.
-                self.put_back_moods();
                 self.error(e);
                 Vec::new()
             }
@@ -6601,7 +6719,7 @@ mod peer_recs_wiring {
                 _ => None,
             })
             .expect("the visit polls the shelf");
-        // Another pane's wait, which an `Event::Error` would end.
+        // Another pane's wait.
         app.files.loading = true;
         land(&mut app, generation, PeerRecsEvent::Peers { poll, answer: Ok(Box::new(fixtures::peers("peers_admin"))) });
         assert!(app.peer_recs_strip().drawn, "the room took its strip");
@@ -6616,10 +6734,9 @@ mod peer_recs_wiring {
             .expect("R1");
         land(&mut app, generation, PeerRecsEvent::Taste { seq, answer: Err(RecsFailure::Failed) });
         assert_eq!(app.peer_recs_pane(), peer_recs::rules::RecsPane::TryAgain);
-        assert!(app.files.loading, "the room's failure is not an error");
-        // Whereas an error is everyone's.
-        app.apply_event(Event::Error("boom".into()));
-        assert!(!app.files.loading);
+        assert!(app.files.loading, "the room's failure is not the folder's");
+        let said = app.message.as_ref().map(|message| message.kind);
+        assert_ne!(said, Some(MessageKind::Error), "it says so in the room: {:?}", app.message);
     }
 }
 

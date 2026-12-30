@@ -234,7 +234,8 @@ pub(crate) enum WallBody<'a> {
     Disconnected(servers::Disconnected),
     /// The wall's list is first on its way.
     Loading,
-    /// No card to show, and these words say why (`albums::no_cards`).
+    /// No card to show, and these words say why (`albums::no_cards`), or a
+    /// list room's empty words, where the list did not come.
     Empty(Cow<'static, str>),
     Cards(Cards<'a>),
 }
@@ -274,8 +275,8 @@ pub(crate) struct WallHead<'a> {
     /// room's own.
     pub artist: Option<&'a str>,
     /// `n albums`, or `n of m` while a filter narrows them
-    /// (`albums::wall_count`); none while the list is first on its way, when
-    /// nothing else stands on the line either but a copy's state.
+    /// (`albums::wall_count`); none while there is no list, when nothing else
+    /// stands on the line either but a copy's state.
     pub count: Option<String>,
     /// Keep a copy's word on a peer's artist's wall, or how the copy of all they
     /// made stands; None on one's own server, on the Albums room's wall, and

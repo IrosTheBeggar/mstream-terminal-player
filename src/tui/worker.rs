@@ -257,7 +257,10 @@ pub enum ApiCmd {
     /// is skipped when its server answers and held when it does not.
     /// Its own one-shot client: the row's server may not be the session's.
     Probe { server: String, base: String, self_signed: bool, local_token: Option<String> },
-    Browse(String),
+    /// A folder of the session's. `generation` is the session generation the
+    /// ask was made under, echoed on its [`Event::Listing`] as a library
+    /// view's is: two servers' folders go by the same names.
+    Browse { path: String, generation: u64 },
     /// Fetch a library view for `dest` — the Library tab, or the Search tab
     /// drilling into an artist or album it found. The destination travels
     /// with the command and comes back on the event, so a second view of
@@ -276,11 +279,13 @@ pub enum ApiCmd {
     /// `reach` as for [`ApiCmd::AlbumArt`]; `None` asks the session's server.
     DjProbe { identity: String, reach: Option<crate::tui::app::Reach> },
     /// Every genre in the library the DJ's rule is for — the DJ's server
-    /// while armed, reached its own way — for the genre picker.
-    Genres { reach: Option<crate::tui::app::Reach> },
+    /// while armed, reached its own way — for the genre picker. `seq` comes
+    /// back so the App can tell the list from one asked for since.
+    Genres { reach: Option<crate::tui::app::Reach>, seq: u64 },
     /// The same library's genres of one kind (the files' tags, the model's,
     /// or both), with how many of each it has — the Genres sheet's list.
-    DjGenres { reach: Option<crate::tui::app::Reach>, source: GenreSource },
+    /// `seq` as for [`ApiCmd::Genres`].
+    DjGenres { reach: Option<crate::tui::app::Reach>, source: GenreSource, seq: u64 },
     /// The songs the account last played on a server, newest first — what
     /// the opening question and the empty queue offer under Recently
     /// played. `identity` names the server on the answer.
@@ -289,8 +294,8 @@ pub enum ApiCmd {
     Journey { start: String, end: String, length: u32 },
     /// One random library track for a Sonic Path end. The side travels with
     /// the command and comes back on the event, the `Library { dest }`
-    /// pattern.
-    SonicRandom { side: crate::tui::app::SonicSide },
+    /// pattern, and so does the session's `generation`.
+    SonicRandom { side: crate::tui::app::SonicSide, generation: u64 },
     /// Re-read the ping after a discovery route answered 403: the flag says
     /// whether the feature is switched off or merely not yet scanned — the
     /// route itself deliberately answers both the same way.
@@ -438,8 +443,9 @@ pub enum ApiCmd {
     AddToPlaylist { playlist: String, song: String, reach: Option<crate::tui::app::Reach> },
     /// A track's full block, for the sheet and Song info (clause 8).
     TrackInfo { filepath: String, reach: Option<crate::tui::app::Reach> },
-    /// A server's playlist names, for the picker (clause 12).
-    PlaylistNames { reach: Option<crate::tui::app::Reach> },
+    /// A server's playlist names, for the picker (clause 12). `seq` comes back
+    /// so the App can tell them from those of a picker opened since.
+    PlaylistNames { reach: Option<crate::tui::app::Reach>, seq: u64 },
     /// The Peer recs room's own asks (peer-recs contract §1.4), all of the
     /// session's own server: the room is hidden in a peer session.
     /// `generation` is the session's, and the answer carries it back on
@@ -461,10 +467,10 @@ impl ApiCmd {
             | ApiCmd::RateSong { reach, .. }
             | ApiCmd::AddToPlaylist { reach, .. }
             | ApiCmd::TrackInfo { reach, .. }
-            | ApiCmd::Genres { reach }
+            | ApiCmd::Genres { reach, .. }
             | ApiCmd::DjGenres { reach, .. }
             | ApiCmd::DjRecent { reach, .. }
-            | ApiCmd::PlaylistNames { reach }
+            | ApiCmd::PlaylistNames { reach, .. }
             // A connected server's album asks THAT server, through the proxy.
             | ApiCmd::TasteAlbum { reach, .. } => reach.as_ref(),
             // The plug-in routes are the user's own server's (clause 100):
@@ -501,7 +507,7 @@ impl ApiCmd {
             | ApiCmd::Seat { .. }
             | ApiCmd::FederationPeers { .. }
             | ApiCmd::Probe { .. }
-            | ApiCmd::Browse(_)
+            | ApiCmd::Browse { .. }
             | ApiCmd::Library { .. }
             | ApiCmd::Journey { .. }
             | ApiCmd::SonicRandom { .. }
@@ -875,13 +881,17 @@ pub enum Event {
     NeedsLogin { server: String, id: String, token: Option<String> },
     /// The Connect or the sign-in for `id` came to nothing: its server did
     /// not answer, or took no such password. It names the server as its
-    /// [`Event::Connected`] would have. An [`Event::Error`] names none, for
-    /// it can be any read's.
+    /// [`Event::Connected`] would have, and ends the wait for it and all that
+    /// was to follow, where an [`Event::Failed`] ends one ask's.
     ConnectFailed { id: String, why: String },
     /// What came of a pasted code's Connect or sign-in, asked under this
     /// number ([`ApiCmd::Dial`]): one of the three above, or a Connected.
     Dialled { dial: u64, answer: Box<Event> },
-    Listing(Box<DirListing>),
+    /// A folder's rows, for the session of `generation` ([`ApiCmd::Browse`]).
+    /// `asked` is the path they were asked for by: the server can have another
+    /// for the same folder, and chooses the folder itself for a
+    /// [`crate::api::BEST_START`].
+    Listing { asked: String, listing: Box<DirListing>, generation: u64 },
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
     /// and a drill out of the search results, and carrying the destination
@@ -914,23 +924,24 @@ pub enum Event {
         note: Option<DjNote>,
     },
     /// Every genre in the library.
-    Genres(Vec<Genre>),
+    Genres { seq: u64, genres: Vec<Genre> },
     /// The Genres sheet's list: the genres of the kind asked for, and how
     /// many of each kind the server has (`None` from one that predates the
     /// filter, which answered every genre whatever was asked).
-    DjGenres { source: GenreSource, genres: Vec<Genre>, sources: Option<crate::api::types::GenreSources> },
+    DjGenres { seq: u64, source: GenreSource, genres: Vec<Genre>, sources: Option<crate::api::types::GenreSources> },
     /// The songs last played on `identity`, newest first, each once.
     DjRecent { identity: String, tracks: Vec<Track> },
     /// The genres could not be fetched — the picker's empty state.
-    GenresFailed(String),
+    GenresFailed { seq: u64, why: String },
     /// A journey's stops, in order. `note` explains a short or empty arc —
     /// both are answers the server gives deliberately rather than failures.
-    /// `length` names the request this answers, since asking for a longer
-    /// arc while one is still in flight is a race the UI can lose.
-    Journey { stops: Vec<JourneyStop>, note: Option<String>, length: u32, issue: JourneyIssue },
+    /// `start`, `end` and `length` name the request this answers, since
+    /// asking for another path while one is still in flight is a race the UI
+    /// can lose.
+    Journey { start: String, end: String, length: u32, stops: Vec<JourneyStop>, note: Option<String>, issue: JourneyIssue },
     /// The random pick for one Sonic Path end — `None` when the library
     /// answered empty.
-    SonicRandom { side: crate::tui::app::SonicSide, track: Option<Box<Track>> },
+    SonicRandom { side: crate::tui::app::SonicSide, generation: u64, track: Option<Box<Track>> },
     /// The ping's discovery flags, fetched to explain a 403: `available`
     /// is the sonic path's (`discoveryPath`), `taste` the Discover room's
     /// gate (`discovery && discoveryTaste >= 1`, discovery-page clause 82).
@@ -953,7 +964,7 @@ pub enum Event {
     /// end it. A 401 stays [`Event::Unauthorized`].
     DiscoverFailed { seed: String, generation: u64, why: String },
     /// One part of the Discover room's answer, or why there is none —
-    /// never an [`Event::Error`], which would clear every other wait: the
+    /// never an [`Event::Failed`], whose reason goes to the bar: the
     /// failed half says so in its own panes and the other stands (clause
     /// 83).
     Taste { seq: u64, generation: u64, part: TastePart, answer: Result<Box<TasteResponse>, TasteFailure> },
@@ -970,7 +981,7 @@ pub enum Event {
     },
     // The Discover room's plug-ins (clauses 100–149): every reply carries
     // its session generation and, where several may be out, its seq, and
-    // never turns into an [`Event::Error`] — the room says each failure in
+    // never turns into an [`Event::Failed`] — the room says each failure in
     // its own place, with the server's words.
     /// The gate's listing and — asked only behind the copy plug-in —
     /// its destination.
@@ -1024,14 +1035,14 @@ pub enum Event {
     /// A track's full block; `None` when the server would not say.
     TrackInfo { filepath: String, track: Option<Box<Track>> },
     /// A server's playlist names for the picker; `None` when the ask failed.
-    PlaylistNames { names: Option<Vec<String>> },
+    PlaylistNames { seq: u64, names: Option<Vec<String>> },
     /// `query` is the search these results answer — replies can pass each
     /// other now, and the box's contents name the one still wanted.
     SearchResults { query: String, results: Box<SearchResults>, generation: u64 },
-    /// The search for `query` came to nothing, and why. Never an
-    /// [`Event::Error`], which any pane's ask may be: the App has to know
-    /// that it is the search it is waiting for that failed. `seq` as the ask
-    /// carried it. A 401 stays [`Event::Unauthorized`].
+    /// The search for `query` came to nothing, and why: its own
+    /// [`Event::Failed`], for the same words may be out twice, and the App
+    /// waits for the newest ask of them alone. `seq` as the ask carried it. A
+    /// 401 stays [`Event::Unauthorized`].
     SearchFailed { query: String, seq: u64, generation: u64, why: String },
     /// A cover, decoded and shrunk to terminal scale — or `None` with
     /// `settled` saying which kind of `None` it is: the server's word that
@@ -1071,6 +1082,12 @@ pub enum Event {
     Aside(Option<crate::player::AsideStatus>),
     /// One clip's end: every ticket sent gets exactly one.
     AsideEnded(crate::player::AsideEnded),
+    /// `ask` came to nothing, and why: every read and write whose own answer
+    /// cannot say so ([`named`]). The App ends the wait that was for it, and
+    /// no other.
+    Failed { ask: Box<ApiCmd>, why: String },
+    /// Something went wrong that answers no ask, a seek refused: a note, and
+    /// the end of no wait.
     Error(String),
 }
 
@@ -1788,49 +1805,53 @@ pub(crate) fn track_info_event(filepath: String, result: Result<Track, ApiError>
     Event::TrackInfo { filepath, track: result.ok().map(Box::new) }
 }
 
-/// What a search's ask came to, as the App hears it. Put over the whole ask,
-/// so no way of failing is missed: a server that refused it or could not be
-/// reached, and no session to ask through, which is said before the search
-/// is even looked at.
-pub(crate) fn search_event(answered: Event, query: String, seq: u64, generation: u64) -> Event {
-    match answered {
-        Event::Error(why) => Event::SearchFailed { query, seq, generation, why },
-        answered => answered,
+/// What `ask` came to, as the App hears it: an error says what failed. Put
+/// over the whole ask, so no way of failing is missed: a server that refused
+/// it or could not be reached, and no session to ask through. A search and
+/// the Now Playing panel's look have a failure of their own.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn named(answered: Event, ask: ApiCmd) -> Event {
+    let why = match answered {
+        Event::Error(why) => why,
+        answered => return answered,
+    };
+    match ask {
+        ApiCmd::Search { query, seq, generation } => Event::SearchFailed { query, seq, generation, why },
+        ApiCmd::Discover { seed, generation } => Event::DiscoverFailed { seed: seed.filepath, generation, why },
+        ask => Event::Failed { ask: Box::new(ask), why },
     }
 }
 
-/// The same for the Now Playing panel's look: its failure says which look
-/// it was.
-fn discover_event(answered: Event, seed: String, generation: u64) -> Event {
-    match answered {
-        Event::Error(why) => Event::DiscoverFailed { seed, generation, why },
-        answered => answered,
-    }
-}
-
-pub(crate) fn playlist_names_event(result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>) -> Event {
-    Event::PlaylistNames { names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
+pub(crate) fn playlist_names_event(
+    seq: u64,
+    result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>,
+) -> Event {
+    Event::PlaylistNames { seq, names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
 }
 
 /// A dead session is the session's business; anything else is the
 /// picker's to say (auto-dj contract, clause 48).
-pub(crate) fn genres_event(result: Result<Vec<crate::api::types::Genre>, ApiError>) -> Result<Event, ApiError> {
+pub(crate) fn genres_event(
+    seq: u64,
+    result: Result<Vec<crate::api::types::Genre>, ApiError>,
+) -> Result<Event, ApiError> {
     match result {
-        Ok(genres) => Ok(Event::Genres(genres)),
+        Ok(genres) => Ok(Event::Genres { seq, genres }),
         Err(ApiError::Unauthorized) => Err(ApiError::Unauthorized),
-        Err(e) => Ok(Event::GenresFailed(e.to_string())),
+        Err(e) => Ok(Event::GenresFailed { seq, why: e.to_string() }),
     }
 }
 
 /// The Genres sheet's answer, shaped like [`genres_event`].
 pub(crate) fn dj_genres_event(
+    seq: u64,
     source: GenreSource,
     result: Result<crate::api::types::GenresResponse, ApiError>,
 ) -> Result<Event, ApiError> {
     match result {
-        Ok(answer) => Ok(Event::DjGenres { source, genres: answer.genres, sources: answer.sources }),
+        Ok(answer) => Ok(Event::DjGenres { seq, source, genres: answer.genres, sources: answer.sources }),
         Err(ApiError::Unauthorized) => Err(ApiError::Unauthorized),
-        Err(e) => Ok(Event::GenresFailed(e.to_string())),
+        Err(e) => Ok(Event::GenresFailed { seq, why: e.to_string() }),
     }
 }
 
@@ -2347,20 +2368,40 @@ fn spawn_art_runner(lane: Lane, events: Sender<Event>) {
     }
 }
 
-/// One read, answered, and a search's or a look's under its own name
-/// whichever way it failed ([`search_event`], [`discover_event`]).
+/// One read, answered, and under its own name whichever way it failed
+/// ([`named`]).
 #[cfg(not(target_arch = "wasm32"))]
 fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
-    match &cmd {
-        ApiCmd::Search { query, seq, generation } => {
-            let (query, seq, generation) = (query.clone(), *seq, *generation);
-            search_event(answer_read(client, cmd), query, seq, generation)
+    let ask = cmd.clone();
+    named(answer_read(client, cmd), ask)
+}
+
+/// What an ask comes to with no session to put it to, and no server of its
+/// own to reach. One whose answer can say that it failed says so in that, as
+/// where its server fails it. Any other is an error, and [`named`] says of
+/// which ask.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn unasked(cmd: ApiCmd) -> Event {
+    let why = "not connected to a server".to_string();
+    match cmd {
+        // Nobody's word that there is none: it is asked for again.
+        ApiCmd::AlbumArt { file, small, .. } => Event::AlbumArt { file, art: None, settled: false, small },
+        ApiCmd::Waveform { filepath, origin, .. } => Event::Waveform { filepath, origin, bars: None, settled: false },
+        ApiCmd::RateSong { filepath, rating, seq, .. } => rated_event(filepath, rating, seq, Err(ApiError::Config(why))),
+        ApiCmd::AddToPlaylist { playlist, .. } => added_to_playlist_event(playlist, Err(ApiError::Config(why))),
+        ApiCmd::TrackInfo { filepath, .. } => track_info_event(filepath, Err(ApiError::Config(why))),
+        ApiCmd::PlaylistNames { seq, .. } => playlist_names_event(seq, Err(ApiError::Config(why))),
+        ApiCmd::DjRecent { identity, .. } => dj_recent_event(identity, Err(ApiError::Config(why))),
+        ApiCmd::Genres { seq, .. } | ApiCmd::DjGenres { seq, .. } => Event::GenresFailed { seq, why },
+        ApiCmd::DjProbe { identity, .. } => Event::DjProbed { identity, info: None },
+        // The cursor goes back as it came: no pick has moved it.
+        ApiCmd::AutoDj(request) => {
+            pick_event(Picked::failed(request.ask.ignore_list.clone(), DjFailure::Network(why)), &request)
         }
-        ApiCmd::Discover { seed, generation } => {
-            let (seed, generation) = (seed.filepath.clone(), *generation);
-            discover_event(answer_read(client, cmd), seed, generation)
+        ApiCmd::AutoDjSample { .. } => {
+            Event::AutoDjSample { tracks: Vec::new(), pool: None, note: Some(DjNote::PreviewFailed(DjFailure::Network(why))) }
         }
-        _ => answer_read(client, cmd),
+        _ => Event::Error(why),
     }
 }
 
@@ -2409,11 +2450,11 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
     let c = match (own.as_deref(), client) {
         (Some(own), _) => own,
         (None, Some(session)) => session,
-        (None, None) => return Event::Error("not connected to a server".into()),
+        (None, None) => return unasked(cmd),
     };
     let answered = match cmd {
-        ApiCmd::Browse(path) => {
-            c.file_explorer(&path).map(|l| Event::Listing(Box::new(l)))
+        ApiCmd::Browse { path, generation } => {
+            c.file_explorer(&path).map(|l| Event::Listing { asked: path, listing: Box::new(l), generation })
         }
         ApiCmd::Library { node, dest, generation } => crate::api::wait(load_library(c, &node))
             .map(|data| Event::Library { node, dest, data, generation }),
@@ -2451,18 +2492,20 @@ fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
             let result = c.metadata(&filepath);
             Ok(track_info_event(filepath, result))
         }
-        ApiCmd::PlaylistNames { .. } => Ok(playlist_names_event(c.playlists())),
-        ApiCmd::Genres { .. } => genres_event(c.genres()),
-        ApiCmd::DjGenres { source, .. } => dj_genres_event(source, crate::api::wait(c.genre_list_async(source))),
+        ApiCmd::PlaylistNames { seq, .. } => Ok(playlist_names_event(seq, c.playlists())),
+        ApiCmd::Genres { seq, .. } => genres_event(seq, c.genres()),
+        ApiCmd::DjGenres { source, seq, .. } => {
+            dj_genres_event(seq, source, crate::api::wait(c.genre_list_async(source)))
+        }
         ApiCmd::DjRecent { identity, .. } => {
             Ok(dj_recent_event(identity, crate::api::wait(c.recently_played_async(DJ_RECENT_ASK))))
         }
         ApiCmd::Journey { start, end, length } => {
             crate::api::wait(journey(c, &start, &end, length))
         }
-        ApiCmd::SonicRandom { side } => c
+        ApiCmd::SonicRandom { side, generation } => c
             .random_song(&crate::api::types::RandomSongRequest::default())
-            .map(|r| Event::SonicRandom { side, track: r.songs.into_iter().next().map(Box::new) }),
+            .map(|r| Event::SonicRandom { side, generation, track: r.songs.into_iter().next().map(Box::new) }),
         ApiCmd::DiscoveryProbe => c.ping().map(|ping| probe_event(&ping)),
         ApiCmd::Taste { seq, generation, part, body } => {
             crate::api::wait(taste(c, seq, generation, part, &body))
@@ -3887,17 +3930,13 @@ pub(crate) async fn journey(
     end: &str,
     length: u32,
 ) -> Result<Event, ApiError> {
+    let answer = |stops, note, issue| Event::Journey { start: start.into(), end: end.into(), length, stops, note, issue };
     let Some(response) = client.journey_async(start, end, length).await? else {
         // Gated on `discoveryPath`, so this only happens if the server was
         // reconfigured since the ping. The 403 deliberately reads the same
         // for "switched off" and "nothing scanned yet"; the app follows up
         // with [`ApiCmd::DiscoveryProbe`] before naming a reason.
-        return Ok(Event::Journey {
-            stops: Vec::new(),
-            note: None,
-            length,
-            issue: JourneyIssue::Disabled,
-        });
+        return Ok(answer(Vec::new(), None, JourneyIssue::Disabled));
     };
 
     let note = journey_note(&response, length);
@@ -3909,7 +3948,7 @@ pub(crate) async fn journey(
         JourneyIssue::None
     };
     let stops = if response.not_analyzed.any() { Vec::new() } else { response.results };
-    Ok(Event::Journey { stops, note, length, issue })
+    Ok(answer(stops, note, issue))
 }
 
 /// What, if anything, needs saying about a journey the server returned.
@@ -5240,9 +5279,10 @@ mod tests {
         let (mut app, cmd) = asked();
         app.apply_event(answer(Some(&c), cmd));
         assert_eq!(app.search_phase(), SearchPhase::Landed);
-        let shaped = search_event(Event::Error("not connected to a server".into()), "moon".into(), 7, 4);
+        let search = || ApiCmd::Search { query: "moon".into(), seq: 7, generation: 4 };
+        let shaped = named(Event::Error("not connected to a server".into()), search());
         assert!(matches!(shaped, Event::SearchFailed { seq: 7, generation: 4, .. }), "{shaped:?}");
-        let refused = search_event(Event::Unauthorized { token: None }, "moon".into(), 7, 4);
+        let refused = named(Event::Unauthorized { token: None }, search());
         assert!(matches!(refused, Event::Unauthorized { .. }), "{refused:?}");
     }
 
@@ -5279,8 +5319,77 @@ mod tests {
         read_job(None, events.clone(), again)();
         assert!(matches!(heard.try_recv(), Ok(Event::SearchFailed { why, .. }) if why == "not connected to a server"));
         assert!(heard.try_recv().is_err(), "once");
-        drop(read_job(None, events, ApiCmd::Browse("music".into())));
+        drop(read_job(None, events, ApiCmd::Browse { path: "music".into(), generation: 0 }));
         assert!(heard.try_recv().is_err(), "a folder's is not a search's");
+    }
+
+    /// What was asked with no session to ask came back as an error that said
+    /// nothing of what had failed. The stars given stood though nothing had
+    /// taken them, Preview did nothing when pressed again, and for a queue's
+    /// covers alone the bar said "not connected to a server" over the reason.
+    /// Each answers as it does where its server fails it.
+    #[test]
+    fn what_is_asked_with_no_session_answers_as_itself() {
+        use crate::tui::app::{App, Effect};
+        const WHY: &str = "not connected to a server";
+        const HOST: &str = "http://host:3000";
+        let mut app = App::new(Some(HOST.into()), Some("tok".into()), None);
+        app.connected = true;
+        let preview = |app: &mut App| {
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.sample_dj()) else { panic!("one ask") };
+            cmd
+        };
+        let sample = preview(&mut app);
+        let ApiCmd::AutoDjSample { request, .. } = &sample else { panic!("{sample:?}") };
+        let mut turn = request.clone();
+        (turn.epoch, turn.ask.ignore_list) = (9, vec![4]);
+        let song = || "lib/a.mp3".to_string();
+        type Says = fn(&Event) -> bool;
+        let asks: [(ApiCmd, Says); 11] = [
+            (ApiCmd::AlbumArt { file: "a.jpg".into(), reach: None, small: true }, |answer| {
+                matches!(answer, Event::AlbumArt { file, art: None, settled: false, small: true } if file == "a.jpg")
+            }),
+            (ApiCmd::Waveform { filepath: song(), origin: app.origin(), reach: None }, |answer| {
+                matches!(answer, Event::Waveform { filepath, origin, bars: None, settled: false }
+                    if filepath == "lib/a.mp3" && origin.server == HOST)
+            }),
+            (ApiCmd::RateSong { filepath: song(), rating: Some(8), seq: 3, reach: None }, |answer| {
+                matches!(answer, Event::Rated { filepath, rating: Some(8), seq: 3, error: Some(why) }
+                    if filepath == "lib/a.mp3" && why == WHY)
+            }),
+            (ApiCmd::AddToPlaylist { playlist: "mix".into(), song: song(), reach: None }, |answer| {
+                matches!(answer, Event::AddedToPlaylist { playlist, error: Some(why) } if playlist == "mix" && why == WHY)
+            }),
+            (ApiCmd::TrackInfo { filepath: song(), reach: None }, |answer| {
+                matches!(answer, Event::TrackInfo { filepath, track: None } if filepath == "lib/a.mp3")
+            }),
+            (ApiCmd::PlaylistNames { reach: None, seq: 5 }, |answer| {
+                matches!(answer, Event::PlaylistNames { seq: 5, names: None })
+            }),
+            (ApiCmd::DjRecent { identity: HOST.into(), reach: None }, |answer| {
+                matches!(answer, Event::DjRecent { identity, tracks } if identity == HOST && tracks.is_empty())
+            }),
+            (ApiCmd::Genres { reach: None, seq: 6 }, |answer| {
+                matches!(answer, Event::GenresFailed { seq: 6, why } if why == WHY)
+            }),
+            (ApiCmd::DjGenres { reach: None, source: GenreSource::Tag, seq: 7 }, |answer| {
+                matches!(answer, Event::GenresFailed { seq: 7, why } if why == WHY)
+            }),
+            (ApiCmd::DjProbe { identity: HOST.into(), reach: None }, |answer| {
+                matches!(answer, Event::DjProbed { identity, info: None } if identity == HOST)
+            }),
+            (ApiCmd::AutoDj(turn), |answer| {
+                matches!(answer, Event::AutoDjPick { epoch: 9, songs, ignore_list, failure: Some(DjFailure::Network(why)), .. }
+                    if songs.is_empty() && ignore_list[..] == [4] && why == WHY)
+            }),
+        ];
+        for (cmd, as_itself) in asks {
+            let asked = format!("{cmd:?}");
+            let answered = answer(None, cmd);
+            assert!(as_itself(&answered), "{asked}: {answered:?}");
+        }
+        app.apply_event(answer(None, sample));
+        preview(&mut app);
     }
 
     /// The Similar tab's look names itself by every way it can fail, so it is
@@ -5524,15 +5633,15 @@ mod tests {
             genres: vec![Genre { name: "Dub".into(), track_count: Some(3) }],
             sources: Some(crate::api::types::GenreSources { tag: 2, model: 5 }),
         };
-        let event = dj_genres_event(GenreSource::Model, Ok(answer)).expect("an answer");
-        let Event::DjGenres { source, genres, sources } = event else { panic!("its own event") };
-        assert_eq!(source, GenreSource::Model);
+        let event = dj_genres_event(4, GenreSource::Model, Ok(answer)).expect("an answer");
+        let Event::DjGenres { seq, source, genres, sources } = event else { panic!("its own event") };
+        assert_eq!((seq, source), (4, GenreSource::Model));
         assert_eq!(genres.len(), 1);
         assert!(sources.is_some_and(|s| s.offers_choice()));
         // A dead session is the session's; anything else is the sheet's to say.
-        assert!(dj_genres_event(GenreSource::Tag, Err(ApiError::Unauthorized)).is_err());
-        let failed = dj_genres_event(GenreSource::Tag, Err(ApiError::Network("down".into()))).expect("said in the sheet");
-        assert!(matches!(failed, Event::GenresFailed(_)));
+        assert!(dj_genres_event(4, GenreSource::Tag, Err(ApiError::Unauthorized)).is_err());
+        let failed = dj_genres_event(4, GenreSource::Tag, Err(ApiError::Network("down".into())));
+        assert!(matches!(failed.expect("said in the sheet"), Event::GenresFailed { seq: 4, .. }));
     }
 
     #[test]
@@ -6216,7 +6325,7 @@ mod tests {
             local_token: None,
         })
         .unwrap();
-        tx.send(ApiCmd::Browse("lib".into())).unwrap();
+        tx.send(ApiCmd::Browse { path: "lib".into(), generation: 0 }).unwrap();
         let reach = crate::tui::app::Reach {
             base: other,
             token: None,
@@ -6233,7 +6342,7 @@ mod tests {
             let name = match event {
                 Event::AlbumArt { .. } => "cover",
                 Event::Connected { .. } => "connected",
-                Event::Listing(_) => "listing",
+                Event::Listing { .. } => "listing",
                 Event::TunnelStatus { .. } | Event::TunnelPath { .. } => continue,
                 other => panic!("unexpected {other:?}"),
             };
@@ -6391,7 +6500,7 @@ mod tests {
             compressed_art: false,
         };
         let asks = [
-            (ApiCmd::Browse("music".into()), "guest"),
+            (ApiCmd::Browse { path: "music".into(), generation: 0 }, "guest"),
             (ApiCmd::KeepGate { generation: 1, reach: Some(parent) }, "parents"),
         ];
         for (cmd, whose) in asks {
@@ -6430,14 +6539,14 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
         let worker = thread::spawn(move || api_loop(&rx, &events_tx));
-        for cmd in [connect(&first), ApiCmd::Browse("lib".into()), connect(&second), ApiCmd::Browse("lib".into())] {
+        for cmd in [connect(&first), ApiCmd::Browse { path: "lib".into(), generation: 0 }, connect(&second), ApiCmd::Browse { path: "lib".into(), generation: 0 }] {
             tx.send(cmd).unwrap();
         }
         let mut seen = Vec::new();
         while seen.len() < 4 {
             match events.recv_timeout(Duration::from_secs(10)).expect("four answers") {
                 Event::Connected { server, .. } => seen.push(format!("connected {}", server == first)),
-                Event::Listing(listing) => seen.push(format!("listing {}", listing.path)),
+                Event::Listing { listing, .. } => seen.push(format!("listing {}", listing.path)),
                 Event::TunnelStatus { .. } | Event::TunnelPath { .. } => {}
                 other => panic!("unexpected {other:?}"),
             }
@@ -6620,9 +6729,9 @@ mod tests {
             local_token: None,
         };
         let folder = |events: &mpsc::Receiver<Event>| {
-            tx.send(ApiCmd::Browse("music".into())).unwrap();
+            tx.send(ApiCmd::Browse { path: "music".into(), generation: 0 }).unwrap();
             match next_answer(events, Duration::from_secs(5)) {
-                Event::Listing(listing) => listing.path.trim_matches('/').to_string(),
+                Event::Listing { listing, .. } => listing.path.trim_matches('/').to_string(),
                 other => panic!("no folder: {other:?}"),
             }
         };
@@ -6697,9 +6806,9 @@ mod tests {
 
         /// Whose folder the session reads.
         fn folder(&self) -> String {
-            self.ask(ApiCmd::Browse("music".into()));
+            self.ask(ApiCmd::Browse { path: "music".into(), generation: 0 });
             match self.answer() {
-                Event::Listing(listing) => listing.path.trim_matches('/').to_string(),
+                Event::Listing { listing, .. } => listing.path.trim_matches('/').to_string(),
                 other => panic!("no folder: {other:?}"),
             }
         }
@@ -6793,8 +6902,9 @@ mod tests {
             assert_eq!(running.folder(), "barn", "the {time} time");
         }
         running.ask(seat_at("http://nobody.local:3000"));
-        running.ask(ApiCmd::Browse("music".into()));
-        assert!(matches!(running.answer(), Event::Error(_)));
+        let folder = ApiCmd::Browse { path: "music".into(), generation: 0 };
+        running.ask(folder.clone());
+        assert!(matches!(running.answer(), Event::Failed { ask, .. } if *ask == folder));
         running.end();
     }
 

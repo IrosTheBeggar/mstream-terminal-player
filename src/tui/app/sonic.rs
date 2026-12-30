@@ -459,8 +459,8 @@ impl App {
         // is the same row by another name) is what asks.
         //
         // But a path already on the wire was plotted for the length that has
-        // just changed, and `consume_journey` drops a reply whose length is
-        // not the current one — so nothing is coming, and a wait kept for it
+        // just changed, and a reply whose length is not the current one is
+        // dropped (`path_is`) — so nothing is coming, and a wait kept for it
         // left the row saying "plotting…" for the rest of the session.
         self.sonic.pending = false;
         self.refresh_sonic_rows();
@@ -523,6 +523,8 @@ impl App {
         // A path drawn between the old ends is not a path between these.
         if self.sonic.view == SonicView::Results {
             self.sonic.view = SonicView::Setup;
+            // Nor is one on its way: it is dropped as it lands.
+            self.sonic.pending = false;
             self.sonic.stops.clear();
             self.sonic.fetched = false;
             self.sonic.note = None;
@@ -555,18 +557,24 @@ impl App {
         vec![Effect::Api(ApiCmd::Journey { start, end, length: self.sonic.length })]
     }
 
-    /// The server's answer. `length` names the request it belongs to: asking
-    /// for a different one while this was in flight makes it an answer
-    /// nobody is waiting for any more.
+    /// Whether a path from `start` to `end`, of that length, is the one the
+    /// room is about: the last asked for. Another asked for while it was in
+    /// flight makes its answer one that nobody waits for any more (contract
+    /// clause 23). An end cleared since is no other end.
+    pub(super) fn path_is(&self, start: &str, end: &str, length: u32) -> bool {
+        let still = |side: &Option<Track>, asked: &str| side.as_ref().is_none_or(|track| track.filepath == asked);
+        self.sonic.length == length && still(&self.sonic.start, start) && still(&self.sonic.end, end)
+    }
+
+    /// The server's answer to the path the room is about ([`Self::path_is`]).
     pub(super) fn consume_journey(
         &mut self,
         stops: Vec<crate::api::types::JourneyStop>,
         note: Option<String>,
-        length: u32,
         issue: crate::tui::worker::JourneyIssue,
     ) -> Vec<Effect> {
         use crate::tui::worker::JourneyIssue;
-        if self.sonic.length != length || self.sonic.view != SonicView::Results {
+        if self.sonic.view != SonicView::Results {
             return Vec::new();
         }
         self.sonic.pending = false;
@@ -588,6 +596,33 @@ impl App {
         self.sonic_pane.state.select(Some(0));
         self.refresh_sonic_rows();
         Vec::new()
+    }
+
+    /// The path from `start` to `end` came to nothing. True where it was the
+    /// one waited for.
+    pub(super) fn journey_failed(&mut self, start: &str, end: &str, length: u32) -> bool {
+        let waited = self.sonic.pending && self.path_is(start, end, length);
+        if waited {
+            self.sonic.pending = false;
+            self.sonic.fetched = true;
+            self.refresh_sonic_rows();
+        }
+        waited
+    }
+
+    /// The probe came to nothing, and says nothing of why there is no path.
+    /// The Discover room asks the same of a 403, and is let ask again. True
+    /// where either waited for it.
+    pub(super) fn discovery_probe_failed(&mut self) -> bool {
+        let path = std::mem::take(&mut self.sonic.probe);
+        if path {
+            self.refresh_sonic_rows();
+        }
+        let room = self.taste.latch == super::taste::TasteLatch::Probing;
+        if room {
+            self.taste.latch = super::taste::TasteLatch::Clear;
+        }
+        path || room
     }
 
     /// The probe's verdict. A flag still on means the scan simply hasn't

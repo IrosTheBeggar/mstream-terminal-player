@@ -67,8 +67,9 @@ that clears it and reopens the methods.
    the webapp applies to federated tracks.
 2. **Random song** — one random library track as the pick; a fetch failure
    says "Couldn't fetch a song from the server." and leaves the card as it
-   was. (In the record this row lives inside the search sheet; see Out of
-   scope for where it lands here.)
+   was. One asked of a server since left fills nothing here, and its
+   failure is not said *(2026-12-22)*. (In the record this row lives inside
+   the search sheet; see Out of scope for where it lands here.)
 3. **Search** — debounced title search (350 ms, min 2 chars). *Skipped on
    this surface — see Out of scope.*
 4. **Browse library** — arms app-wide capture and drops the user into the
@@ -150,6 +151,9 @@ carries the config flag, the route carries the data — so:
 41. Transport/server errors are **transient**: "No matches found." with
     Retry. (The record notes: don't blame the library for a build the
     server never attempted — but it accepts the generic message + Retry.)
+    Only this path's own failure is one *(2026-12-22)*: another request's,
+    or that of a path between other ends, leaves the build or the asking for
+    a reason (clause 40) on its way.
 42. Per-end **not-analyzed**: name the end that's waiting ("The
     starting song hasn't been analyzed yet — wait for the discovery scan or
     pick another." / same for destination), no retry button — the fix is
@@ -348,3 +352,13 @@ Gaps in the shared App that this contract adds (verify at implementation):
   screen does not keep it. The footer's pick line, whose Enter answers on
   the Library alone, shows there alone; Stats and Admin say what Esc does
   in their own lines (stats-screen.md clause 6, admin-screen.md clause 27).
+- **2026-12-22 — A random song is of the server it was asked of** (clause
+  2). One that came after the server had been left filled an end of the next
+  one's path, threw away the path that was up there and let go of a pick
+  that was armed; where none came, that was said over the next server. It
+  names its session now, and what comes of another's is dropped.
+- **2026-12-22 — The last request wins whatever was changed** (clause 23).
+  An answer named the length it was asked for and not its ends. Another end
+  chosen in the results asks at once (clause 22), and the path to the old
+  one, still on its way, was shown under the new names and ended the wait.
+  An answer names all three now, and one for another path is dropped.

@@ -352,7 +352,9 @@ session.
     and the cursor rests on the new row (or on the subfolder it made),
     **lit and held**: the list-cursor law's one exception, the row the add
     made. Not while a filter stands (the listing would wipe it), and not
-    when Files has moved on. The note line says it (clause 70).
+    when Files has moved on. The note line says it (clause 70). Where the
+    folder does not come this time, its rows stand as they were, and the
+    note line says why *(2026-12-22)*.
 
 ### The From YouTube list
 
@@ -900,3 +902,7 @@ and Settings keeping TORRENTS to the torrent switch; both Add labels within
   regular is the wider an ellipsis cut the word until the pointer came.
   On a connected server the spot is Keep a copy's now, drawn by the same
   drawer (library-shell.md clause 13).
+- **2026-12-22 — A folder that is not listed again says why** (clause 34).
+  No room waits for that listing, and a failure is said for what is waited
+  for alone since this day (library-shell.md clause 44): the rows stood
+  without the new song, and nothing told of it. The note line does.

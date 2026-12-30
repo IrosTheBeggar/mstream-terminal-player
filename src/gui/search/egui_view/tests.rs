@@ -9,8 +9,8 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Position;
 
 use super::super::tests::{
-    GROWING, LOCALES, Place, album_row, albums_of, found, grown, hits, key, land, land_drill, landed, letters, lyrics, open, places, song_row,
-    songs_of, stage, type_search,
+    GROWING, LOCALES, Place, album_row, albums_of, fail_drill, found, grown, hits, key, land, land_drill, landed, letters, lyrics, open, places,
+    song_row, songs_of, stage, type_search,
 };
 use super::*;
 use crate::gui::browse::egui_view::tests::*;
@@ -888,7 +888,7 @@ fn a_room_with_no_row_says_which_empty_it_is_where_the_first_would_stand() {
     open(&mut gui, 0);
     open(&mut gui, 1);
     says(&mut gui, "an artist on his way", &[(0, "listing\u{2026}", pal.accent)]);
-    gui.app.apply_event(Event::Error("server error 500".into()));
+    fail_drill(&mut gui);
     says(&mut gui, "who did not come", &[(0, "(nothing here)", pal.dim)]);
     key(&mut gui, KeyCode::Char('h'));
     open(&mut gui, 1);

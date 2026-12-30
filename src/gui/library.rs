@@ -1922,7 +1922,9 @@ mod tests {
         // The ask fails (a server before #1099 refuses the threshold): the
         // list and the choice go back to what the rows carry, and the strip
         // with them.
-        let effects = gui.app.apply_event(Event::Error("\"threshold\" is not allowed".into()));
+        let generation = gui.app.session_gen();
+        let ask = Box::new(ApiCmd::Library { node: LibraryNode::Rated(strict), dest: Tab::Library, generation });
+        let effects = gui.app.apply_event(Event::Failed { ask, why: "\"threshold\" is not allowed".into() });
         gui.pend(effects);
         assert_eq!(gui.app.library_stack.here(), &LibraryNode::Rated(MoodFilter::NONE));
         assert_eq!((gui.moods.rated.filter, gui.moods.rated.sort), (MoodFilter::NONE, MoodSort::Own));

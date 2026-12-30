@@ -1421,10 +1421,20 @@ impl App {
             }
             // The Sonic Path tab owns this one; it lands here only because
             // the discovery replies come through one door.
-            Event::Journey { stops, note, length, issue } => {
-                self.consume_journey(stops, note, length, issue)
+            Event::Journey { start, end, length, stops, note, issue } => {
+                if !self.path_is(&start, &end, length) {
+                    return Vec::new();
+                }
+                self.consume_journey(stops, note, issue)
             }
-            Event::Genres(genres) => {
+            // An older ask's: the list up, or on its way, is of another kind
+            // or of another server.
+            Event::Genres { seq, .. } | Event::DjGenres { seq, .. } | Event::GenresFailed { seq, .. }
+                if seq != self.dj_panel.genres_seq =>
+            {
+                Vec::new()
+            }
+            Event::Genres { genres, .. } => {
                 if let Some(picker) = self.dj_panel.genres.as_mut() {
                     picker.loading = false;
                     picker.failed = None;
@@ -1436,7 +1446,7 @@ impl App {
             // The Genres sheet's list: the kind it asked for, and what the
             // server has of each. An answer under a kind no longer asked
             // for is dropped.
-            Event::DjGenres { source, genres, sources } => {
+            Event::DjGenres { source, genres, sources, .. } => {
                 if let Some(picker) = self.dj_panel.genres.as_mut()
                     && picker.shown.is_none_or(|asked| asked == source)
                 {
@@ -1459,10 +1469,10 @@ impl App {
             }
             // The list could not be fetched: the picker says so rather than
             // loading forever (clause 48's "Could not load genres").
-            Event::GenresFailed(err) => {
+            Event::GenresFailed { why, .. } => {
                 if let Some(picker) = self.dj_panel.genres.as_mut() {
                     picker.loading = false;
-                    picker.failed = Some(err);
+                    picker.failed = Some(why);
                 }
                 Vec::new()
             }
@@ -2028,7 +2038,9 @@ impl App {
         let sources = self.dj_panel.genres.as_ref().and_then(|picker| picker.sources);
         self.dj_panel.genres =
             Some(GenrePicker { loading: true, sources, shown: Some(source), ..Default::default() });
-        self.ask_genres(|reach| ApiCmd::DjGenres { reach, source })
+        self.dj_panel.genres_seq += 1;
+        let seq = self.dj_panel.genres_seq;
+        self.ask_genres(|reach| ApiCmd::DjGenres { reach, source, seq })
     }
 
     /// The open list's genres are those of the library the rule is FOR, the
@@ -2091,7 +2103,9 @@ impl App {
 
     pub(crate) fn open_genre_picker(&mut self) -> Vec<Effect> {
         self.dj_panel.genres = Some(GenrePicker { loading: true, ..Default::default() });
-        self.ask_genres(|reach| ApiCmd::Genres { reach })
+        self.dj_panel.genres_seq += 1;
+        let seq = self.dj_panel.genres_seq;
+        self.ask_genres(|reach| ApiCmd::Genres { reach, seq })
     }
 
     /// The sources picker (clause 42): the DJ server's libraries, each a

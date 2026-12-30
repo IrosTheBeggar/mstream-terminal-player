@@ -4387,7 +4387,8 @@ impl App {
 
     // ── Replies ─────────────────────────────────────────────────────────────
 
-    /// Drop every wait nothing will answer — an error cleared them all.
+    /// Drop every wait nothing will answer: the session is over, or did not
+    /// come. Another ask's failure ends none of them.
     pub(super) fn clear_keep_waits(&mut self) {
         self.keep.end_waits();
         self.keep_shelf.credit = None;

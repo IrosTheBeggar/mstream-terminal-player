@@ -71,6 +71,7 @@ impl App {
                 // Remembered, but the code that reaches it is gone — deleted
                 // credentials, or a config copied without them.
                 self.unpaired = std::mem::take(&mut self.session.server_id);
+                self.clear_pending();
                 self.error(t!("conn.code_gone"));
                 return Vec::new();
             };
@@ -430,10 +431,7 @@ impl App {
         waiting
             .into_iter()
             .filter_map(|tab| match tab {
-                Tab::Files => {
-                    let path = if self.opening { self.opening_path() } else { self.path.clone() };
-                    Some(Effect::Api(ApiCmd::Browse(path)))
-                }
+                Tab::Files => Some(self.ask_folder(self.folder_waited_for())),
                 Tab::Search if self.search_out => {
                     let query = self.searched()?.to_string();
                     Some(self.ask_search(query))
@@ -445,6 +443,65 @@ impl App {
                 _ => Some(self.ask_library(self.library_node().clone(), Tab::Library)),
             })
             .collect()
+    }
+
+    /// The folder Files waits for, where it waits.
+    fn folder_waited_for(&self) -> String {
+        if self.opening { self.opening_path() } else { self.path.clone() }
+    }
+
+    /// `ask` came to nothing. Where it is what a room waits for, that wait
+    /// ends, no other, and why is said. One for a place since left, or of a
+    /// server since left, says nothing. What no room waits for is said
+    /// always: a playlist not saved, or not renamed.
+    pub(super) fn ask_failed(&mut self, ask: ApiCmd, why: String) {
+        let waited = match ask {
+            ApiCmd::Browse { path, generation } => {
+                let waited = generation == self.session_gen
+                    && self.files.loading
+                    && path.trim_matches('/') == self.folder_waited_for().trim_matches('/');
+                if waited {
+                    self.end_room_wait(Tab::Files);
+                }
+                waited
+            }
+            // A list opened out of a search's rows: the search has answered.
+            ApiCmd::Library { node, dest: Tab::Search, generation } => {
+                let waited = generation == self.session_gen
+                    && self.search.loading
+                    && self.search_stack.wants(&SearchNode::Library(node));
+                if waited {
+                    self.search.loading = false;
+                }
+                waited
+            }
+            ApiCmd::Library { node, generation, .. } => {
+                let waited =
+                    generation == self.session_gen && self.library.loading && self.library_stack.wants(&node);
+                if waited {
+                    self.end_room_wait(Tab::Library);
+                }
+                waited
+            }
+            ApiCmd::Journey { start, end, length } => self.journey_failed(&start, &end, length),
+            ApiCmd::DiscoveryProbe => self.discovery_probe_failed(),
+            ApiCmd::SonicRandom { generation, .. } => generation == self.session_gen,
+            _ => true,
+        };
+        if waited {
+            self.error(why);
+        }
+    }
+
+    /// `tab`'s room waits no longer, and nothing came: a folder's way in is
+    /// undone, and a mood's choice.
+    fn end_room_wait(&mut self, tab: Tab) {
+        self.pane_for_mut(tab).loading = false;
+        match tab {
+            Tab::Files => self.undo_browse(),
+            Tab::Search => self.search_out = false,
+            _ => self.put_back_moods(),
+        }
     }
 
     /// Whether anything still out may renew the session's access: the
@@ -468,12 +525,7 @@ impl App {
                 continue;
             }
             ended = true;
-            self.pane_for_mut(tab).loading = false;
-            match tab {
-                Tab::Files => self.undo_browse(),
-                Tab::Search => self.search_out = false,
-                _ => self.put_back_moods(),
-            }
+            self.end_room_wait(tab);
         }
         if ended {
             // The next press has its renewals before it.
@@ -796,8 +848,9 @@ impl App {
     /// actually answered.
     pub(crate) fn shed_server_state(&mut self) {
         // The Connected handler rebuilds capabilities, libraries and panes.
-        // Every library and search ask still out belongs to the old server:
-        // the generation moves on, so their answers are dropped on arrival.
+        // Every folder, library and search ask still out belongs to the old
+        // server: the generation moves on, so their answers are dropped on
+        // arrival, and their failures say nothing.
         self.session_gen = self.session_gen.wrapping_add(1);
         // The tunnel it may still be waiting for goes too: a server seated by
         // its answer alone, as a pasted code's is, never comes by `begin`.
@@ -1017,7 +1070,7 @@ impl App {
                 let mut effects = vec![
                     // Ahead of all that is asked of it.
                     Effect::Api(seat),
-                    Effect::Api(ApiCmd::Browse(self.opening_path())),
+                    self.ask_folder(self.opening_path()),
                     Effect::Audio(AudioCmd::SetVolume(self.volume)),
                     Effect::Audio(AudioCmd::SetCrossfade(self.crossfade)),
                     Effect::Audio(AudioCmd::SetGapless(self.gapless)),
@@ -1232,6 +1285,7 @@ impl App {
                 if self.pending_tunnel.as_deref() == Some(id.as_str()) {
                     self.pending_tunnel = None;
                     self.connecting = false;
+                    self.clear_pending();
                     self.error(why.clone());
                 }
                 // A peer refusing its guest ticket is not a re-pair: the
@@ -1264,6 +1318,7 @@ impl App {
                 if self.pending_tunnel.as_deref() == Some(id.as_str()) {
                     self.pending_tunnel = None;
                     self.connecting = false;
+                    self.clear_pending();
                 }
                 // The browsed peer's own tunnel went: back through the
                 // parent's proxies, browse stack and all.

@@ -667,7 +667,9 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     has both kinds; a search line that takes every letter typed; the list
     — the ones already chosen first — checkboxes toggling the draft, at
     most 200; "{count} selected". Per library. Nothing chosen is the
-    filter off; the way it cuts and the kind are kept. Its empty states:
+    filter off; the way it cuts and the kind are kept. The list is the one
+    asked for last: what comes late for another kind, or from another
+    server, changes nothing *(2026-12-22)*. Its empty states:
     "No genres found on this server." · "No genres match "{query}"." ·
     "Could not load genres", the reason dim under it. A 401 that comes
     while the list loads is taken for its answer *(2026-12-22)*, for it does
@@ -720,6 +722,8 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     so the three differ — a pick's badge, title, artist and length a row —
     with the pool they were drawn from as the foot's note ("{n} tracks in
     the sonic pool"). How a setting gets judged before it is committed to.
+    A preview that could not be made says so and why, and Preview picks can
+    be pressed again, with no session up too *(2026-12-22)*.
 54. **The floor** *(rewritten 2026-11-17)*: the room's rows always stand
     whole, with no scroll bar. What the height affords beyond them comes
     back in one order, each whole or not at all, a later one taken where
@@ -2704,3 +2708,18 @@ where this player differs, the build settled it so:
   unseen, and the music played on. Space alone ticks now, and a pause is
   the music's. Next and previous, which all of these and the skip-word
   field dropped, are the queue's likewise.
+- **2026-12-22 — Preview waits for its own answer alone** (clause 53). A
+  sign-in refused to something else, or the end of the session, took
+  "picking…" away while the picks were still on their way, and a second press
+  asked for them twice.
+- **2026-12-22 — A Genres list is the one asked for last** (clause 48). With
+  Generated chosen in the sheet, and Tags before that list had come, a
+  failure of the first took the second's list away, and "Could not load
+  genres" stood in its place. And with the DJ moved to another server
+  meanwhile, the genres of the one left could stand there as this one's, in
+  the terminal player's picker too.
+- **2026-12-22 — A preview or a turn with no session says so itself**
+  (clauses 33 and 53). Asked before a session was up, either came back as an
+  error that belonged to nobody. A preview now ends as any that fails, in its
+  own words, and a turn is owed, as after any network failure. "Could not
+  load genres" (clause 48) is said there too.

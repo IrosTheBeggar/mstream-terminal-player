@@ -889,7 +889,8 @@ pub(super) fn album_slot(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
 /// first on its way line one is the name, an artist's after the way back to
 /// him, and nothing else stands over the words that say so, no line two and
 /// no strip (library-rooms clause 38); their lines are kept as they would be.
-/// With no card to show, the words for that. On a peer an artist's line one
+/// So it is where the list did not come, over a list room's empty words. With
+/// no card to show, the words for that. On a peer an artist's line one
 /// has the spot the slot settled, which is none for the Albums room, and with
 /// the list on its way only says how a copy stands; and either wall's cards
 /// have their copies' marks, read from the App's holder, which the slot asked.
@@ -911,7 +912,8 @@ pub(super) fn wall_view<'a>(gui: &'a Gui, slot: &'a super::middle::RoomSlot) -> 
     let state = wall_ref(gui);
     let body = match page.zip(wall_albums(gui)) {
         _ if !gui.app.connected => WallBody::Disconnected(super::servers::disconnected_view(gui)),
-        None => WallBody::Loading,
+        None if gui.app.library.loading => WallBody::Loading,
+        None => WallBody::Empty(t!("gui.lib.empty")),
         Some((page, _)) if page.total == 0 => WallBody::Empty(no_cards(page.all, mood)),
         Some((page, albums)) => WallBody::Cards(Cards {
             albums,
@@ -1090,7 +1092,10 @@ pub(crate) fn draw_wall(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let Some(WallPage { grid, all, total, page, pages, visible, letters }) = wall_slot(gui) else {
         wall_marks(gui, &[]);
         draw_wall_heading(frame, gui, content, None, 0, None);
-        put(frame, content.x, content.y + 3, &t!("gui.alb.loading"), accent());
+        // Nothing is on its way once the ask has failed.
+        let (words, ink) =
+            if gui.app.library.loading { (t!("gui.alb.loading"), accent()) } else { (t!("gui.lib.empty"), dim()) };
+        put(frame, content.x, content.y + 3, &words, ink);
         return;
     };
     super::draw_bar_controls(frame, gui, content, content.y + 1);
@@ -2540,6 +2545,40 @@ mod tests {
         gui.act(Act::Nav(super::super::ALBUMS_NAV));
         assert!(gui.pending.is_empty(), "a return finds the wall standing");
         assert_eq!(gui.app.tab, Tab::Library, "but the tab still points at the pane");
+    }
+
+    /// The Albums wall and an artist's went on saying "loading albums…" after
+    /// their list had been refused, until their room was opened again: nothing
+    /// was on its way, and the bar had the reason.
+    #[test]
+    fn a_wall_whose_list_was_refused_loads_no_longer() {
+        let _en = english();
+        let (loading, nothing) = (t!("gui.alb.loading"), t!("gui.lib.empty"));
+        let room: fn(&mut Gui) = |gui| {
+            gui.app.albums = None;
+            gui.act(Act::Nav(super::super::ALBUMS_NAV));
+        };
+        let artists: fn(&mut Gui) = |gui| {
+            gui.act(Act::Nav(super::super::ARTISTS_NAV));
+            let effects = gui.app.open_library_node(LibraryNode::Artist("Vela".into()), false);
+            gui.pend(effects);
+        };
+        for open in [room, artists] {
+            let mut gui = wall_gui(1);
+            open(&mut gui);
+            let all = draw(&mut gui).join("\n");
+            assert!(all.contains(&*loading) && !all.contains(&*nothing), "on its way: {all}");
+            let ask = gui.pending.iter().rev().find_map(|effect| match effect {
+                Effect::Api(cmd @ ApiCmd::Library { .. }) => Some(Box::new(cmd.clone())),
+                _ => None,
+            });
+            let failure = Event::Failed { ask: ask.expect("the list is asked for"), why: "no answer".into() };
+            let effects = gui.app.apply_event(failure);
+            gui.pend(effects);
+            let all = draw(&mut gui).join("\n");
+            assert!(all.contains(&*nothing) && !all.contains(&*loading), "refused: {all}");
+            assert!(gui.note().is_some_and(|(words, _)| words.ends_with("no answer")), "{all}");
+        }
     }
 
     // ── The mood Filters (library-rooms contract, clauses 30–36) ─────────

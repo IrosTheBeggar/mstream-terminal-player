@@ -2202,7 +2202,7 @@ mod tests {
         gui.act(Act::More(Tab::Files, 0));
         println!("{}", draw(&mut gui).join("\n"));
         gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(vec!["Mix".into(), "Late night".into()]) });
+        let effects = gui.app.apply_event(gui.app.names_answer(Some(vec!["Mix".into(), "Late night".into()])));
         gui.pend(effects);
         println!("{}", draw(&mut gui).join("\n"));
         gui.act(Act::PickClose);
@@ -2302,7 +2302,7 @@ mod tests {
         gui.pending.clear();
         gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
         assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::PlaylistNames { .. }))));
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(vec!["Mix".into(), "Late".into()]) });
+        let effects = gui.app.apply_event(gui.app.names_answer(Some(vec!["Mix".into(), "Late".into()])));
         gui.pend(effects);
         let rows = draw(&mut gui);
         assert!(rows.iter().any(|r| r.contains("+ New playlist")) && rows.iter().any(|r| r.contains("Mix")));
@@ -3845,7 +3845,7 @@ mod tests {
                 let mut gui = own();
                 gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
                 if let Some(names) = names {
-                    let effects = gui.app.apply_event(Event::PlaylistNames { names });
+                    let effects = gui.app.apply_event(gui.app.names_answer(names));
                     gui.pend(effects);
                 }
                 gui
@@ -4104,7 +4104,7 @@ mod tests {
             gui.act(Act::More(Tab::Files, 0));
             gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
             let names = (0..n).map(|i| format!("List {i}")).collect();
-            let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(names) });
+            let effects = gui.app.apply_event(gui.app.names_answer(Some(names)));
             gui.pend(effects);
             gui
         };
@@ -4239,7 +4239,7 @@ mod tests {
         wheel(&mut gui);
         assert_eq!(gui.actions.pick_view.scroll, 0, "listing: nothing scrolled");
         let names = (0..40).map(|i| format!("List {i}")).collect();
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(names) });
+        let effects = gui.app.apply_event(gui.app.names_answer(Some(names)));
         gui.pend(effects);
         let rows = room::rows(&room::frame(&mut gui, 100, 24));
         let (fx, fy) = framed(&rows, 52, "Add to playlist").expect("the picker");
@@ -4247,7 +4247,7 @@ mod tests {
         assert_eq!(first, Some(Act::PickPlaylist("List 0".into())), "the names open at their top:\n{}", rows.join("\n"));
 
         let mut gui = picker();
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: None });
+        let effects = gui.app.apply_event(gui.app.names_answer(None));
         gui.pend(effects);
         wheel(&mut gui);
         assert_eq!(gui.actions.pick_view.scroll, 0, "refused: nothing scrolled");

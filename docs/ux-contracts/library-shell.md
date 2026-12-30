@@ -46,6 +46,10 @@ to every room and the list about to play stay where they are.
   another screen for it. Where the same server came back, a room left so is
   opened only if its list was still on its way; any other is not opened
   again. A room the new session has not gives way to Files *(2026-12-22)*.
+  What was asked of the server left fills nothing on this one, a folder no
+  more than a list *(2026-12-22)*.
+- **Something failed**: only the wait that it answers ends, and all else on
+  its way stays so (clause 44) *(2026-12-22)*.
 - **A peer's session**: the nav leaves out the rooms a peer has not
   (library-rooms.md clause 37). What the others say there besides, their
   read-only, Keep a copy's word and the copies' marks and states, is in
@@ -858,8 +862,10 @@ to every room and the list about to play stay where they are.
       behind the way back, with no count, no `mood` and no pager, but on a
       connected server how the copy stands, where that is known; no line
       two and no strip; and the searching shape and "loading albums…" on
-      the cards' first 20 points. A mood's new list leaves the old cards
-      and their count up until it lands (library-rooms.md clause 34).
+      the cards' first 20 points. Where the list did not come, "Nothing
+      here yet" is there instead, dim *(2026-12-22)*. A mood's new list
+      leaves the old cards and their count up until it lands
+      (library-rooms.md clause 34).
     - **A wall with no card**: "(no albums in the library)", dim, there, or
       "(nothing here)" where a filter or a mood left none, under line one,
       line two and the strips that stand, so the way back is on screen. The
@@ -1174,6 +1180,34 @@ to every room and the list about to play stay where they are.
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
     exists draw the sheet, its layers and the Recently played list in
     cells, as their own contracts tell it, on the kit's `Clear`.
+
+### When something fails
+
+44. **A failure ends only the wait it answers** *(2026-12-22)*, in both
+    faces and in every room. Rooms wait side by side, and what goes wrong in
+    one says nothing of what is on its way to another: a press is lost only
+    where its own answer did not come.
+    - **What was waited for** waits no longer, and the bar says why. A folder
+      that was opened is left again, for the one it was opened from, with its
+      rows and the cursor where they were; one shown from another room has
+      none before it, and stays with no rows. A list stays with none, but
+      for a mood's, whose old rows stand and whose choice is put back
+      (library-rooms.md clause 34). A search, similar songs, a sonic path and
+      Discover's halves say so in their room, as search-room.md clauses 10
+      and 11, now-playing.md clause 12, sonic-path.md clause 41 and
+      discovery-page.md clause 83 have it.
+    - **What nobody waits for any more** fails in silence: a folder or a list
+      since left, or whatever a server since left was asked for its rooms.
+    - **What no room waits for** is always said, and changes nothing else: a
+      playlist not saved, made, renamed or deleted (playlists.md clauses 50
+      and 51), a seek refused.
+    - **Every wait at once** ends only with the session: its sign-in is no
+      longer taken, or its server, or the tunnel to it, does not answer. A
+      connected server's guest ticket that ran out ends none of the rooms'
+      (multi-server.md clause 27). A sign-in that another server refuses
+      ends none here, but for Auto DJ's list of genres as it loads
+      (auto-dj.md clause 48), and one that this session had before ends what
+      else was asked with it.
 
 ## Wording
 
@@ -2566,3 +2600,39 @@ the other contracts are the chrome plan's.
   the queue has no such row, the path alone still tells. Discover told a
   connected server's songs from your own already, and now another saved
   server's too.
+- **2026-12-22 — A folder knows its server** (States & flows, "Another
+  server"). The lists and the search did since 2026-09-26, and a folder did
+  not: two servers with a "music" each, and the one left answered while the
+  first folder of the next was on its way. Its rows stood there, under the
+  next one's name. They are let go by now. And no answer of the server left
+  says any longer that this one's guest ticket works: its parent could be
+  asked for more tickets than the two in a row that it is asked for.
+  Nor is a folder asked for before a sign-in that had to be made anew taken
+  for the first one after it: where that came late, Files opened at a folder
+  that had been left again, and let its own go by.
+- **2026-12-22 — A failure ends only the wait it answers** (clause 44;
+  library-rooms.md clause 34, search-room.md clause 11, sonic-path.md clause
+  41, discovery-page.md clauses 83 and 161). An error said nothing of what had
+  failed, so any error ended every wait there was. A playlist that could not
+  be renamed, or a seek refused, put back the way into the folder that was on
+  its way, and the press on it was lost; a mood's choice went the same way, a
+  list said "(nothing here)" until it came, and a path that there was none
+  found. Each failure names what was asked now. What is said has not changed
+  by this, but for one: what failed for a list, a folder or a path since left,
+  or for a server since left, is no longer said over what is up.
+  With that, three waits had nothing left to end them, and end by themselves:
+  the first folder of a server whose tunnel does not open or whose pairing
+  code is gone, and a path whose end was changed as it was plotted. And the
+  line "loading …" goes as a list that is in hand is opened over the one it
+  was of.
+  The Albums wall and an artist's went on saying "loading albums…" after their
+  list had been refused, until their room was opened again. They say "Nothing
+  here yet" now, as the list rooms do (clause 42).
+  A sign-in that is refused says whose it is, and not what was asked with it.
+  One of another server's, which Auto DJ plays from or a queued song is on,
+  ended the path on its way, Discover's halves and what Peer recs waited for:
+  Get it, pressed again there, started a second job. Each of them goes by the
+  sign-in that it was asked with now.
+  Left as it is: a folder, or a mood, asked for twice before anything came.
+  The first of the two to fail ends the wait, though the other may still
+  answer; the folder is shown then, where nothing was pressed meanwhile.

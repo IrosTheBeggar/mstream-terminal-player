@@ -32,7 +32,7 @@ use tui_input::backend::crossterm::EventHandler;
 
 use crate::kit::theme::th;
 use crate::kit::{dim, width};
-use crate::tui::app::{Effect, Focus};
+use crate::tui::app::Focus;
 use crate::tui::worker::{ApiCmd, Event};
 use crate::ytdl::jobs::{JobState, Origin};
 use crate::ytdl::{FolderSort, Target, YTDL_VARS, folder_target, layout_check, layout_problem, path_crumbs};
@@ -305,19 +305,36 @@ pub(super) fn settled(gui: &mut Gui, job: &str, state: JobState) {
     let kept = gui.app.files.selected().map(|e| e.label().to_string());
     // Asked as the App asks, its spinner left alone: the rows stay on
     // screen until the new ones replace them.
-    gui.pending.push(Effect::Api(ApiCmd::Browse(shown.clone())));
+    gui.pending.push(gui.app.ask_folder(shown.clone()));
     let asked = gui.ytdl.now();
     gui.ytdl.here.relist = Some(Relist { folder: shown, name, kept, landed: false, asked });
 }
 
 /// The event loop's hook, before the App takes the event: the re-list's
-/// folder listing on its way in.
+/// folder listing on its way in, or its failure.
 pub(super) fn observe(gui: &mut Gui, event: &Event) {
-    let Event::Listing(listing) = event else { return };
-    if let Some(relist) = gui.ytdl.here.relist.as_mut()
+    if let Event::Failed { ask, why } = event
+        && let ApiCmd::Browse { path, generation } = &**ask
+    {
+        not_listed(gui, path, *generation, why);
+    }
+    let Event::Listing { listing, generation, .. } = event else { return };
+    if *generation == gui.app.session_gen()
+        && let Some(relist) = gui.ytdl.here.relist.as_mut()
         && listing.path.trim_matches('/') == relist.folder
     {
         relist.landed = true;
+    }
+}
+
+/// The re-list's folder did not come: its rows stand as they were, and why is
+/// said here. No room waits for it ([`settled`]), so the App says nothing;
+/// where one does, it is the App's to say.
+fn not_listed(gui: &mut Gui, path: &str, generation: u64, why: &str) {
+    let waited = gui.ytdl.here.relist.as_ref().is_some_and(|r| !r.landed && path.trim_matches('/') == r.folder);
+    if waited && generation == gui.app.session_gen() && !gui.app.files.loading {
+        gui.ytdl.here.relist = None;
+        gui.note = Some((why.to_string(), true));
     }
 }
 
@@ -859,7 +876,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::api::types::{DirEntry, DirListing, FileEntry, FileMetadata, Track, TrackMetadata};
     use crate::api::ytdl::{YtdlAddedRead, YtdlEntry, YtdlRecordPage, YtdlStarted};
-    use crate::tui::app::{Entry, Tab};
+    use crate::tui::app::{Effect, Entry, Tab};
     use crate::ytdl::jobs::{Answer, Call};
     use ratatui::buffer::Buffer;
     use ratatui::layout::Position;
@@ -923,8 +940,9 @@ pub(crate) mod tests {
     /// The listing on its way in, as the event loop takes it: the hook, the
     /// App, the pumps.
     fn land(gui: &mut Gui, listing: DirListing) {
-        ytdl::observe(gui, &Event::Listing(Box::new(listing.clone())));
-        let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+        let event = gui.app.listed(listing);
+        ytdl::observe(gui, &event);
+        let effects = gui.app.apply_event(event);
         gui.pend(effects);
         ytdl::poll(gui);
     }
@@ -1003,7 +1021,7 @@ pub(crate) mod tests {
         gui.pending
             .iter()
             .filter_map(|e| match e {
-                Effect::Api(ApiCmd::Browse(path)) => Some(path.clone()),
+                Effect::Api(ApiCmd::Browse { path, .. }) => Some(path.clone()),
                 _ => None,
             })
             .collect()
@@ -1800,6 +1818,11 @@ pub(crate) mod tests {
         serve(&mut gui, &mut reply);
         assert_eq!(browsed(&gui), vec!["Music/Daft Punk".to_string()], "the folder asked again");
         assert!(!gui.app.files.loading, "the rows stay until the new ones come");
+        // A server left has a folder of that name as well, and it is late.
+        let generation = gui.app.session_gen().wrapping_add(1);
+        let late = Event::Listing { asked: "Music/Daft Punk".into(), listing: Box::new(listing(&[], &[])), generation };
+        ytdl::observe(&mut gui, &late);
+        assert!(gui.ytdl.here.relist.as_ref().is_some_and(|relist| !relist.landed), "it is not the one asked for");
         land(&mut gui, listing(&[], &[("One_More_Time.mp3", 320.0)]));
         let b = buffer(&mut gui, 100, 30);
         assert_frame(&b, (17, 2), 80, boards::F4, boards::F4_RUNS);
@@ -1849,6 +1872,44 @@ pub(crate) mod tests {
         gui.app.path = "Music".into();
         ytdl::poll(&mut gui);
         assert!(gui.ytdl.here.relist.is_none());
+    }
+
+    /// The folder asked for again did not come. Its rows stood without the
+    /// song, and nothing said why: no room waits for that ask. What fails for
+    /// another folder, or for a server since left, is none of its business.
+    #[test]
+    fn a_folder_that_is_not_listed_again_says_why() {
+        let _en = english();
+        let mut gui = files_gui(1);
+        found_here(&mut gui, &[]);
+        key(&mut gui, KeyCode::Enter);
+        gui.pending.clear();
+        let mut reply = server("/Music/Daft Punk/", Some("complete"));
+        serve(&mut gui, &mut reply);
+        assert_eq!(browsed(&gui), vec!["Music/Daft Punk".to_string()], "the folder asked again");
+        buffer(&mut gui, 100, 30);
+        let said = |gui: &Gui| gui.note().map(|(text, _)| text).unwrap_or_default();
+        let place = |gui: &Gui| {
+            let rows: Vec<String> = gui.app.files.entries.iter().map(|e| e.label().to_string()).collect();
+            (gui.app.path.clone(), rows, gui.app.files.trail.len())
+        };
+        let (added, was) = (said(&gui), place(&gui));
+        assert!(added.contains("One More Time"), "{added}");
+        let own = gui.app.session_gen();
+        for (path, generation, its_own) in
+            [("Music/Air", own, false), ("Music/Daft Punk", own.wrapping_add(1), false), ("Music/Daft Punk", own, true)]
+        {
+            let ask = Box::new(ApiCmd::Browse { path: path.into(), generation });
+            let failure = Event::Failed { ask, why: "no answer".into() };
+            ytdl::observe(&mut gui, &failure);
+            let effects = gui.app.apply_event(failure);
+            gui.pend(effects);
+            buffer(&mut gui, 100, 30);
+            let words = said(&gui);
+            assert!(words.ends_with(if its_own { "no answer" } else { added.as_str() }), "{path}, {generation}: {words}");
+            assert_eq!(gui.ytdl.here.relist.is_none(), its_own, "{path}, {generation}");
+            assert_eq!(place(&gui), was, "{path}, {generation}");
+        }
     }
 
     /// The room's other stages read the same inside the window: the

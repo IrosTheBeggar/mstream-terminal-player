@@ -135,6 +135,8 @@ was, asking the server nothing.
     | An artist or an album on its way | listing… | the accent |
     | One that did not come | (nothing here) | dim |
 
+    One did not come where its own ask failed; another room's failure leaves
+    it on its way *(2026-12-22; library-shell.md clause 44)*.
     An artist or an album that came and holds nothing keeps its `..`, with
     "(nothing here)", dim, on the row under it where the room holds two.
     As a search goes out the note line says "searching for “moon”…", until
@@ -450,8 +452,8 @@ search ("Filenames", "20 matches") are English too, and its own.
   line and the words of clause 11 are this room's. `search_phase` and
   `searched` (the words the rows answer), `end_query_edit`, and
   `Event::SearchFailed`, which names its search, by its words and its ask's
-  number (`search_seq`), where `Event::Error` names no ask. A search's job
-  on a thread answers for itself if it is dropped (`Owed`,
+  number (`search_seq`), as `Event::Failed` names every other ask. A search's
+  job on a thread answers for itself if it is dropped (`Owed`,
   `src/tui/worker.rs`).
 - **Both faces** read one answer to each question, in `src/gui/search.rs`:
   `shown` (the rows on show, by their places in the pane), `settle` and
@@ -618,7 +620,8 @@ search ("Filenames", "20 matches") are English too, and its own.
       the token is renewed: the room says it failed, and nothing asks again
       *(2026-12-22: no longer; that day's entry)*;
     - an artist or an album on its way whose wait another room's failure
-      ended says "(nothing here)" until it comes;
+      ended says "(nothing here)" until it comes *(2026-12-22: no longer;
+      library-shell.md clause 44)*;
     - of "moon", "light" and "moon" again asked in a row, a failure of the
       first is taken for the third's until that one lands *(2026-12-22: no
       longer; that day's entry on failures)*;
