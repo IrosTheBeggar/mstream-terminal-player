@@ -5540,15 +5540,23 @@ mod tests {
         for c in "abc".chars() {
             handle_key(&mut gui, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
-        gui.ui.caret_touch();
-        let on = draw(&mut gui);
+        // Drawn again where this thread stood still past the half second that
+        // the frame was to show.
+        let drawn_within = |gui: &mut Gui, left: u64, set: fn(&mut Gui)| loop {
+            let from = Instant::now();
+            set(gui);
+            let rows = draw(gui);
+            if from.elapsed() < Duration::from_millis(left) {
+                break rows;
+            }
+        };
+        let on = drawn_within(&mut gui, 500, |gui| gui.ui.caret_touch());
         let y = on.iter().position(|r| r.contains("abc▏"));
         assert!(y.is_some(), "the caret right after the text:\n{}", on.join("\n"));
         let y = y.unwrap();
         assert!(gui.ui.caret_next_flip().is_some(), "the loop times its next frame to the flip");
         // Half a second on: then the cell empties and the line stands still.
-        gui.ui.caret_backdate(std::time::Duration::from_millis(550));
-        let off = draw(&mut gui);
+        let off = drawn_within(&mut gui, 450, |gui| gui.ui.caret_backdate(Duration::from_millis(550)));
         assert!(!off[y].contains('▏'), "{}", off[y]);
         assert_eq!(off[y], on[y].replace('▏', " "), "only the caret's cell changed");
         // Esc hands the keyboard back: no caret, and nothing to time.

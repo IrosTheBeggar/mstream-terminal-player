@@ -1618,7 +1618,7 @@ mod tests {
         quit(&mut gui);
         let took = t0.elapsed();
         assert_eq!(worker.join().unwrap(), Ok(WorkerCmd::Quit), "the worker was told to let go");
-        assert!(took >= Duration::from_millis(150) && took < Duration::from_secs(2), "it waited for the answer, no longer: {took:?}");
+        assert!(took >= Duration::from_millis(150) && took < LET_GO, "it waited for the answer, no longer: {took:?}");
         assert!(gui.device.page.is_none());
     }
 
@@ -1629,17 +1629,19 @@ mod tests {
         press(&mut gui, KeyCode::Char('T'));
         assert!(gui.device.parting.is_some());
         let ends = gui.device.ends.take().unwrap();
+        // It was told to let go as the tab was left: its moment begins with
+        // its thread, and the clock before that.
+        let t0 = Instant::now();
         let worker = std::thread::spawn(move || {
             let heard = ends.cmds.recv_timeout(Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(200));
             ends.released();
             heard
         });
-        let t0 = Instant::now();
         quit(&mut gui);
         let took = t0.elapsed();
         assert_eq!(worker.join().unwrap(), Ok(WorkerCmd::Quit));
-        assert!(took >= Duration::from_millis(150) && took < Duration::from_secs(2), "{took:?}");
+        assert!(took >= Duration::from_millis(150) && took < LET_GO, "{took:?}");
         assert!(gui.device.parting.is_none());
     }
 
@@ -1673,7 +1675,7 @@ mod tests {
         let mut gui = writing_gui();
         quit(&mut gui);
         assert!(ends(&gui).sent().is_empty(), "the write is never told to stop");
-        assert!(t0.elapsed() < Duration::from_secs(1), "no wait: {:?}", t0.elapsed());
+        assert!(t0.elapsed() < LET_GO, "no wait: {:?}", t0.elapsed());
     }
 
     // ── The pointer ─────────────────────────────────────────────────────────

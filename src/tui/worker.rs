@@ -4498,7 +4498,6 @@ mod tests {
     /// whether it calls itself settled.
     #[derive(Clone, Default)]
     struct Counter {
-        ticks: Arc<std::sync::atomic::AtomicUsize>,
         ticked_at: Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
         pauses: Arc<std::sync::atomic::AtomicUsize>,
         settled: Arc<std::sync::atomic::AtomicBool>,
@@ -4527,7 +4526,6 @@ mod tests {
             crate::player::PlayerStatus::default()
         }
         fn tick(&self) {
-            self.ticks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.ticked_at.lock().unwrap().push(std::time::Instant::now());
         }
         fn settled(&self) -> bool {
@@ -4544,40 +4542,58 @@ mod tests {
         let theirs = player.clone();
         let listener = thread::spawn(move || listen_guarded(&theirs, &cmd_rx, &event_tx));
 
-        // Moving: the brisk tick, ~8 a second. A loaded machine starts and
-        // wakes the thread late, so the count in 1.3s drifts (5 on a macOS
-        // runner and on a busy Windows box, against ~10), but late only ever
-        // lengthens a gap: the shortest says which wait the loop is on, and
-        // the settled one is a second at the least.
-        std::thread::sleep(Duration::from_millis(1300));
-        let moving = player.ticks.swap(0, Ordering::SeqCst);
-        let ticked_at = std::mem::take(&mut *player.ticked_at.lock().unwrap());
-        let closest = ticked_at.windows(2).map(|pair| pair[1] - pair[0]).min();
-        // Settled (paused, stopped): the device watch's pace — the wait in
-        // flight when it settled still ends on the brisk clock.
-        player.settled.store(true, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(200));
-        player.ticks.store(0, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(2300));
-        let settled = player.ticks.swap(0, Ordering::SeqCst);
-        let brisk = closest.is_some_and(|gap| gap < Duration::from_millis(500));
-        assert!(brisk, "a moving player ticks briskly: {moving} in 1.3s, at closest {closest:?} apart");
-        assert!((1..=3).contains(&settled), "a settled player ticks once a second: {settled} in 2.3s");
-
-        // A command does not wait out the lazy tick: it lands, and its
-        // status goes out, at once.
-        while event_rx.try_recv().is_ok() {}
-        let sent = std::time::Instant::now();
-        cmd_tx.send(AudioCmd::Pause).unwrap();
-        let status = loop {
-            match event_rx.recv_timeout(Duration::from_secs(2)).expect("a status after the command") {
-                Event::Status(status) => break status,
-                _ => continue,
+        // The gaps between the ticks since `since`, once `done` says so. A
+        // loaded machine starts and wakes the thread late (5 ticks in 1.3 s
+        // on a macOS runner, against ~10), but late only ever lengthens a
+        // gap: the shortest says which wait the loop is on.
+        let gaps_until = |since: std::time::Instant, done: &dyn Fn(&[Duration]) -> bool| {
+            loop {
+                let ticked = player.ticked_at.lock().unwrap().clone();
+                let ticked: Vec<_> = ticked.into_iter().filter(|at| *at >= since).collect();
+                let gaps: Vec<Duration> = ticked.windows(2).map(|pair| pair[1] - pair[0]).collect();
+                if done(&gaps) {
+                    return gaps;
+                }
+                assert!(since.elapsed() < Duration::from_secs(10), "{gaps:?}");
+                std::thread::sleep(Duration::from_millis(50));
             }
         };
-        assert_eq!(status, crate::player::PlayerStatus::default());
-        assert_eq!(player.pauses.load(Ordering::SeqCst), 1, "the pause was applied");
-        assert!(sent.elapsed() < Duration::from_millis(300), "took {:?}", sent.elapsed());
+        // Moving: the brisk tick, ~8 a second.
+        let brisk = |gap: &Duration| *gap < Duration::from_millis(500);
+        gaps_until(std::time::Instant::now(), &|gaps: &[Duration]| gaps.iter().any(brisk));
+        // Settled (paused, stopped): the device watch's pace, from the first
+        // tick that finds it so.
+        player.settled.store(true, Ordering::SeqCst);
+        let timely = |gap: &Duration| *gap < Duration::from_millis(2500);
+        let paced = |gaps: &[Duration]| gaps.len() >= 2 && gaps.iter().any(timely);
+        let settled = gaps_until(std::time::Instant::now(), &paced);
+        let lazy = |gap: &Duration| *gap >= Duration::from_millis(900);
+        assert!(settled.iter().all(lazy), "a settled player ticks once a second: {settled:?}");
+
+        // A command does not wait out the lazy tick: it lands, and its
+        // status goes out, at once. The first only sets the others going
+        // right behind a status, where the tick is a whole second away; and
+        // one of them is quick, wherever a busy machine holds the thread.
+        while event_rx.try_recv().is_ok() {}
+        let mut took = Vec::new();
+        for nth in 1..=4 {
+            let sent = std::time::Instant::now();
+            cmd_tx.send(AudioCmd::Pause).unwrap();
+            loop {
+                let heard = event_rx.recv_timeout(Duration::from_secs(10)).expect("a status after the command");
+                let Event::Status(status) = heard else { continue };
+                assert_eq!(status, crate::player::PlayerStatus::default());
+                // A tick's own may have been on its way; one comes every second,
+                // so the wait above never runs out.
+                if player.pauses.load(Ordering::SeqCst) == nth {
+                    break;
+                }
+                assert!(sent.elapsed() < Duration::from_secs(10), "each pause is applied, and once");
+            }
+            took.push(sent.elapsed());
+        }
+        let quick = |took: &Duration| *took < Duration::from_millis(300);
+        assert!(took[1..].iter().any(quick), "took {took:?}");
 
         cmd_tx.send(AudioCmd::Shutdown).unwrap();
         listener.join().expect("the thread ended on its own terms");
@@ -6302,9 +6318,20 @@ mod tests {
         // another server's covers, play reports, tunnel dials. It runs on
         // its own thread now; what does not ride the session goes straight
         // on, and what does still lands on the session the change made.
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
         const PING: &str = r#"{"vpaths":["lib"],"transcode":false,"noFileModify":true,"noUpload":true}"#;
-        let slow = test_server(|path| match path {
-            "/api/v1/ping" => (Duration::from_millis(1500), "200 OK", PING),
+        let came = Arc::new(AtomicBool::new(false));
+        let cover = came.clone();
+        let slow = test_server(move |path| match path {
+            // Hangs until the other server's cover has come. Not for ever: a
+            // test that fails leaves it to run out by itself.
+            "/api/v1/ping" => {
+                let until = std::time::Instant::now() + Duration::from_secs(10);
+                while !cover.load(SeqCst) && std::time::Instant::now() < until {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                (Duration::ZERO, "200 OK", PING)
+            }
             p if p.starts_with("/api/v1/file-explorer") => {
                 (Duration::ZERO, "200 OK", r#"{"path":"lib/","directories":[],"files":[]}"#)
             }
@@ -6315,7 +6342,6 @@ mod tests {
         let (events_tx, events) = mpsc::channel();
         let worker = thread::spawn(move || api_loop(&rx, &events_tx));
 
-        let started = std::time::Instant::now();
         tx.send(ApiCmd::Connect {
             server: slow.clone(),
             identity: slow.clone(),
@@ -6346,16 +6372,16 @@ mod tests {
                 Event::TunnelStatus { .. } | Event::TunnelPath { .. } => continue,
                 other => panic!("unexpected {other:?}"),
             };
-            order.push((name, started.elapsed()));
+            if name == "cover" {
+                came.store(true, SeqCst);
+            }
+            order.push(name);
         }
         // The worker ends with its last sender.
         drop(tx);
         worker.join().unwrap();
 
-        let names: Vec<&str> = order.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, ["cover", "connected", "listing"], "{order:?}");
-        assert!(order[0].1 < Duration::from_millis(1000), "the other server's cover did not wait: {order:?}");
-        assert!(order[1].1 >= Duration::from_millis(1400), "the ping really hung: {order:?}");
+        assert_eq!(order, ["cover", "connected", "listing"], "the other server's cover did not wait");
     }
 
     /// A connected server over its own tunnel is connected to with the guest

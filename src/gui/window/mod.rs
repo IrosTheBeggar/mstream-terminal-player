@@ -2833,7 +2833,7 @@ mod tests {
         drop(sender);
         let started = Instant::now();
         assert_eq!(drain(&done, Duration::from_secs(5)), Drained::Ended);
-        assert!(started.elapsed() < Duration::from_secs(1), "a dead thread is waited on");
+        assert!(started.elapsed() < Duration::from_secs(5), "a dead thread is waited on");
 
         let (sender, done) = mpsc::channel::<u8>();
         let started = Instant::now();

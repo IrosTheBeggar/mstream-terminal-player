@@ -1866,8 +1866,9 @@ fn a_stale_ticket_is_renewed_in_place_and_a_failure_waits_for_the_gap() {
         id: 3,
         answer: crate::api::types::DirectAnswer::Failed("Peer unreachable".into()),
     });
+    let failed = crate::clock::Instant::now();
     assert!(direct_asks(&app.tick_at(now + secs(60))).is_empty());
-    assert_eq!(direct_asks(&app.tick_at(now + secs(301))), vec![(3, false)]);
+    assert_eq!(direct_asks(&app.tick_at(failed + secs(301))), vec![(3, false)]);
 
     // A new ticket swaps in place: same port, only what is asked for from
     // now on carries the new token.
@@ -11557,7 +11558,7 @@ fn an_unpinned_skip_expires_on_the_tick_but_not_while_stay_close_holds_it() {
     app.tick_at(start + thirty * 2);
     assert!(app.seeds.holds(SeedList::LessLike, &seed("s")), "Stay close pauses the clock");
     app.dj_edit(DjEdit::SeedMode(dj::SonicAnchor::Rolling));
-    app.tick_at(start + thirty + std::time::Duration::from_secs(1));
+    app.tick_at(start + thirty + std::time::Duration::from_secs(60));
     assert!(!app.seeds.holds(SeedList::LessLike, &seed("s")), "past its life in Drift time");
 }
 
@@ -12216,8 +12217,8 @@ fn stay_close_keeps_every_row_through_a_restart() {
     assert_eq!(rows(&back), [("p".to_string(), true), ("b".to_string(), false), ("s".to_string(), false)]);
     // Back in Drift only the user's own pin stays pinned, and the skip's
     // clock takes up where it stopped.
-    let launched = crate::clock::Instant::now();
     back.dj_edit(DjEdit::SeedMode(dj::SonicAnchor::Rolling));
+    let launched = crate::clock::Instant::now();
     assert_eq!(rows(&back)[..2], [("p".to_string(), true), ("b".to_string(), false)]);
     back.tick_at(launched + std::time::Duration::from_secs(29 * 60));
     assert!(back.seeds.holds(SeedList::LessLike, &seed("s")), "its clock was paused, not run");

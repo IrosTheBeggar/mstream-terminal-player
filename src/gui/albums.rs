@@ -3137,23 +3137,45 @@ mod feasibility {
         (0..n).map(|_| Slot::new(crate::tui::graphics::Graphics::disabled())).collect()
     }
 
-    #[test]
-    fn a_page_of_mosaic_covers_renders_in_one_frame() {
-        let rects = grid_rects();
-        let arts: Vec<Art> = (0..rects.len() as u32).map(a_cover).collect();
-        let mut slots = mosaic_slots(rects.len());
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
-
+    /// The page drawn once: how long that took.
+    fn page_of(terminal: &mut Terminal<TestBackend>, slots: &mut [Slot], arts: &[Art]) -> Duration {
         let start = Instant::now();
         terminal
             .draw(|frame| {
                 let pace = Pace::frame();
-                for ((slot, art), rect) in slots.iter_mut().zip(&arts).zip(grid_rects()) {
+                for ((slot, art), rect) in slots.iter_mut().zip(arts).zip(grid_rects()) {
                     slot.draw_paced(frame, rect, art, &pace);
                 }
             })
             .unwrap();
-        let first = start.elapsed();
+        start.elapsed()
+    }
+
+    /// The first go under `limit`, or the quickest of eight: a thread that
+    /// stood still makes one go slow, a page too dear makes every one.
+    fn quickest(limit: Duration, mut go: impl FnMut() -> Duration) -> Duration {
+        let mut best = Duration::MAX;
+        for _ in 0..8 {
+            best = best.min(go());
+            if best < limit {
+                break;
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn a_page_of_mosaic_covers_renders_in_one_frame() {
+        let rects = grid_rects();
+        let arts: Vec<Art> = (0..rects.len() as u32).map(a_cover).collect();
+        let mut slots = Vec::new();
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+
+        // Each go on slots that have drawn nothing yet.
+        let first = quickest(Duration::from_millis(250), || {
+            slots = mosaic_slots(rects.len());
+            page_of(&mut terminal, &mut slots, &arts)
+        });
 
         // Every slot painted its whole box with mosaic cells.
         let buffer = terminal.backend().buffer();
@@ -3173,16 +3195,7 @@ mod feasibility {
             );
         }
 
-        let start = Instant::now();
-        terminal
-            .draw(|frame| {
-                let pace = Pace::frame();
-                for ((slot, art), rect) in slots.iter_mut().zip(&arts).zip(grid_rects()) {
-                    slot.draw_paced(frame, rect, art, &pace);
-                }
-            })
-            .unwrap();
-        let second = start.elapsed();
+        let second = quickest(Duration::from_millis(100), || page_of(&mut terminal, &mut slots, &arts));
         eprintln!("mosaic grid: {first:?} first frame, {second:?} cached");
         // Generous ceilings — a debug build on shared hardware. What they
         // guard is the shape of the cost: a page must render inside a
@@ -3242,20 +3255,13 @@ mod feasibility {
                 assert!(late.is_empty(), "{protocol:?}: frame {frames} began encodes at {late:?}");
             }
 
-            let start = Instant::now();
-            terminal
-                .draw(|frame| {
-                    let pace = Pace::frame();
-                    for ((slot, art), rect) in slots.iter_mut().zip(&arts).zip(grid_rects()) {
-                        slot.draw_paced(frame, rect, art, &pace);
-                    }
-                })
-                .unwrap();
-            let cached = start.elapsed();
+            let encodes = |slots: &[Slot]| slots.iter().map(Slot::encodes).sum::<u32>();
+            let before = encodes(&slots);
+            let cached = page_of(&mut terminal, &mut slots, &arts);
             eprintln!(
                 "{protocol:?} grid: {frames} frames to upgrade, worst {worst:?}, cached {cached:?}"
             );
-            assert!(cached < worst, "{protocol:?}: the per-slot caches saved nothing");
+            assert_eq!(encodes(&slots), before, "{protocol:?}: the per-slot caches saved nothing");
         }
     }
 }

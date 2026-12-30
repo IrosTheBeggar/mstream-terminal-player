@@ -5422,8 +5422,9 @@ mod tests {
         press(&mut gui);
         assert_eq!(gui.servers.confirm.as_deref(), Some(ATTIC), "the first press asks");
         draw(&mut gui);
-        // The second is as soon after it, however long the draw took here.
-        gui.servers.asked = gui.servers.asked.map(|_| Instant::now());
+        // The second is as soon after it, however long this thread stood
+        // still: a time still to come is no time gone.
+        gui.servers.asked = gui.servers.asked.map(|_| Instant::now() + Duration::from_secs(60));
         press(&mut gui);
         assert_eq!(gui.servers.confirm.as_deref(), Some(ATTIC), "it asks still");
         assert_eq!(gui.config.servers.len(), 10);
@@ -7714,7 +7715,11 @@ mod tests {
         assert_eq!(numbers, [Some(9), None, Some(4)]);
         assert_eq!(gui.app.dj_server.as_deref(), Some(&*now));
         assert_eq!(config::load().unwrap().default_server.as_deref(), Some(&*now));
-        assert!(gui.prefs_unsaved.is_some(), "and Auto DJ's server is saved");
+        // Written once they have rested, which a pass that stood still for
+        // that long has done: written now, the file has them either way.
+        gui.flush_prefs();
+        let saved = config::load().unwrap().player.autodj_server;
+        assert_eq!(saved.as_deref(), Some(&*now), "and Auto DJ's server is saved");
         for _ in 0..3 {
             next_frame(&mut gui);
             assert_eq!(gui.app.session.server_id, pid, "the menu is open");
