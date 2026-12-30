@@ -6552,10 +6552,11 @@ impl App {
             Event::RetargetFailed { identity, why, refused } => {
                 let counts = self.move_answered();
                 let what = self.server_name_of(&identity);
-                // A 401's own words are the command line's.
-                let says = match &refused {
-                    Some(_) => t!("conn.not_renewed", server = what).to_string(),
-                    None => format!("{what}: {why}"),
+                // A 401's own words are the command line's. What a room is told
+                // that waited, and what the bar says without one.
+                let (says, line) = match &refused {
+                    Some(_) => (t!("conn.not_renewed", server = what), t!("conn.move_refused", server = what)),
+                    None => (format!("{what}: {why}").into(), t!("conn.move_failed", server = what, why = why)),
                 };
                 if let Some(guest) = refused {
                     self.refuse_ticket(&identity, &guest, false);
@@ -6563,11 +6564,13 @@ impl App {
                 // The session keeps the transport it had; say why the move
                 // did not happen, the first time. A room that waited for it is
                 // told the reason alone: where it stays is what refused it.
+                // So is one that stands where nothing answers any more.
                 if counts && crate::config::same_server(&identity, &self.session.server_id) {
                     let first = self.move_failed();
                     let told = !self.renewal_coming() && self.end_lapsed_waits(&says);
                     if first && !told {
-                        self.info(format!("{what}: {why} — staying on the current path"));
+                        let line = if self.at_a_port_let_go() { says } else { line };
+                        self.info(line.to_string());
                     }
                 }
                 Vec::new()

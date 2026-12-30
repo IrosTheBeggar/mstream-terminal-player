@@ -655,6 +655,7 @@ New, written here (ten locales at implementation):
 | enter a password, or clear the username for a public server | conn.need_password |
 | session expired — sign in again | conn.expired |
 | Couldn't renew access to {peer}. *(no new ticket from the parent, or none the peer takes; clause 27, 2026-12-22)* | conn.not_renewed |
+| {peer}: {why} — staying on the current path / {peer}: access refused — staying on the current path *(a move that got no answer, or a 401; clause 27, 2026-12-30. Where the old path is gone, {peer}: {why}, or conn.not_renewed)* | conn.move_failed / move_refused |
 | back online — resuming | conn.back_online |
 
 ## Out of scope here
@@ -1198,11 +1199,7 @@ additions to drawn idioms. Revisit if discussion disagrees.
     its peer is browsed over the tunnel nobody is offered the parent's
     sign-in. Leaving the peer and picking it again offers it.
 
-  And these, of a peer's session:
-  - a move that fails with no room waiting, or with another renewal still
-    to come, says "{peer}: {why} — staying on the current path", in
-    English in every language, and tells a refusal in the command line's
-    words, `mstream-player login` among them;
+  And this, of a peer's session:
   - a peer that refuses every ticket has its parent asked for another each
     time its tunnel is dialled, and else once a minute, for as long as it is
     browsed or queued; and a parent whose clock runs behind may be asked
@@ -1526,3 +1523,20 @@ additions to drawn idioms. Revisit if discussion disagrees.
   the form is up, so one caret shows, where the letters go; under the
   picker, which egui draws over the page, it stays as it is. Whether
   egui's picker may float over a page is still the owner's to say.
+- **2026-12-30 — What went wrong is said in the bar, in the reader's
+  language** (clause 27). A peer's session whose move to a better way there
+  failed said so in English in every language, and of a ticket that was
+  refused it gave the command line's advice, `mstream-player login`. Both
+  have words of their own now, and neither speaks of staying on a path that
+  is gone.
+  And a sign-in, a parent's list of peers or a server's Auto DJ choices that
+  could not be saved were printed where the player's picture stood, or beside
+  the window into a console that is mostly not there. So was the place in a
+  server that is left. The bar says it, of a server that is left once the
+  next one has answered, and of a hide or a removal, which can send the
+  session to the parent, once more then, unless a choice about the servers
+  has been saved since. A server with an account or a pairing code has its
+  session saved in that moment: where that fails as well, the bar says so of
+  the session instead. A room that goes with the last session takes none of
+  it along. The shorter words for the sign-in to a server just added stay
+  where they stand.

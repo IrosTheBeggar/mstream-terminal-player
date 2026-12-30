@@ -94,6 +94,8 @@ conn:
   parked: "Verbinde mit %{server}…"
   renewing: "Erneuere den Zugang zu %{server}…"
   not_renewed: "Der Zugang zu %{server} ließ sich nicht erneuern."
+  move_failed: "%{server}: %{why} — es bleibt bei der jetzigen Verbindung"
+  move_refused: "%{server}: Zugang verweigert — es bleibt bei der jetzigen Verbindung"
   lost: "Verbindung verloren — pausiert. Geht weiter, sobald du wieder online bist."
   back_online: "wieder online — geht weiter"
 

@@ -3819,7 +3819,10 @@ fn a_parent_comes_up_at(parents: &str, answer: crate::api::types::DirectAnswer) 
     assert!(moves(&ticks(&mut app)).is_empty(), "once");
 
     assert!(moves(&app.apply_event(Event::DirectAccess { parent: FARAWAY.into(), id: 7, answer })).is_empty(), "it is out");
+    app.message = None;
     app.apply_event(Event::RetargetFailed { identity: pid.clone(), why: "timed out".into(), refused: None });
+    let said = app.message.take().map(|message| message.text);
+    assert_eq!(said, Some(format!("{}: timed out", app.server_name_of(&pid))), "there is no path to stay on");
     let failed = app.move_retry.as_ref().expect("a failure").failed_at;
     assert_eq!(moves(&app.tick_at(failed + secs(5))), to_parent, "still at the port that was let go");
     app.apply_event(Event::Retargeted { identity: pid, server: parents.into(), token: Some("t".into()) });
@@ -3829,6 +3832,13 @@ fn a_parent_comes_up_at(parents: &str, answer: crate::api::types::DirectAnswer) 
 /// A session that reads Nas through attic. The move onto Nas' own tunnel, which
 /// came up meanwhile, had no answer, or the token `refused`.
 fn by_attic_after_a_move_that_failed(refused: Option<&str>) -> App {
+    let mut app = by_attic_as_a_move_fails(refused);
+    assert!(app.message.take().is_some(), "said the first time");
+    app
+}
+
+/// [`by_attic_after_a_move_that_failed`], with what was said of it still up.
+fn by_attic_as_a_move_fails(refused: Option<&str>) -> App {
     let mut app = federated_app();
     app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
     app.adopt_server(nas_session(), None);
@@ -3837,8 +3847,21 @@ fn by_attic_after_a_move_that_failed(refused: Option<&str>) -> App {
     assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))]);
     app.message = None;
     app.apply_event(Event::RetargetFailed { identity: nas(), why: "no".into(), refused: refused.map(str::to_string) });
-    assert!(app.message.take().is_some(), "said the first time");
     app
+}
+
+/// The line was English in every language, and of a ticket that was refused it
+/// gave the command line's advice, to sign in with `mstream-player login`.
+#[test]
+fn a_move_that_failed_is_said_in_the_players_own_words() {
+    let _en = english();
+    let said = |refused| by_attic_as_a_move_fails(refused).message.map(|message| message.text);
+    let name = by_attic_as_a_move_fails(None).server_name_of(&nas());
+    assert_eq!(said(None), Some(t!("conn.move_failed", server = name, why = "no").to_string()));
+    assert_eq!(said(Some("guest-T1")), Some(t!("conn.move_refused", server = name).to_string()));
+    for key in ["conn.move_failed", "conn.move_refused"] {
+        assert!(t!(key, locale = "de").contains("Verbindung"), "German has words of its own for {key}");
+    }
 }
 
 /// Nas takes none of the tickets attic has for it, and each new one moves the
