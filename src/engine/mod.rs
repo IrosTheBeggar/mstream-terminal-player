@@ -1566,13 +1566,17 @@ impl OutputWatch {
     }
 
     /// What an aside clip needs to know of the device each tick
-    /// ([`aside::Device`]).
+    /// ([`aside::Device`]). Sound is taken once a pull has ended: with the
+    /// audio thread held inside one, as a busy machine can hold it, a clip
+    /// moves no further, and the fault is not the clip's.
     fn for_the_clip(&self) -> aside::Device {
+        let pulse = self.out.pulse();
         aside::Device {
             lost: self.no_output(),
             taking: !self.unusable()
                 && self.out.is_awake()
-                && self.out.pulse().answers(CALLBACK_FRESH),
+                && pulse.has_started()
+                && pulse.quiet_for() <= CALLBACK_FRESH,
         }
     }
 

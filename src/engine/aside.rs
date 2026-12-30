@@ -84,7 +84,7 @@ pub(super) struct Device {
     /// An outage has been announced, and still holds.
     pub(super) lost: bool,
     /// The device is taking sound right now: usable, awake, and its
-    /// callback has asked for a buffer a moment ago. A clip whose position
+    /// callback was given a buffer a moment ago. A clip whose position
     /// stands still while this is false is waiting on the device, not
     /// stalled.
     pub(super) taking: bool,
@@ -1232,6 +1232,27 @@ mod tests {
         assert!(quiet.elapsed() >= ASIDE_STALL, "the device was away longer than a stall");
         let mut ends = Vec::new();
         assert_eq!(until_ended(&engine, &mut ends), ended(2, AsideEnd::RanOut));
+    }
+
+    #[test]
+    fn a_clip_is_not_stalled_while_the_audio_thread_is_held_inside_a_pull() {
+        // A pull under way used to count as sound taken, for as long as it
+        // lasted. A busy machine can hold the audio thread inside one, and
+        // the clip was failed for not moving meanwhile.
+        let (engine, stage) = staged("Speakers");
+        engine.play_aside(1, &clip(3), AsideThen::Restore).unwrap();
+        until_clip(&engine, 1, AsidePhase::Playing);
+        until_clip_past(&engine, 0.2);
+        stage.hold_pull(true);
+        let (held, stood) = (Instant::now(), clip_at(&engine));
+        tick_until(&engine, |e, _| {
+            assert_eq!(e.take_aside_ends(), [], "the clip is not at fault");
+            held.elapsed() >= ASIDE_STALL + Duration::from_millis(500)
+        });
+        assert_eq!(phase(&engine), Some(AsidePhase::Playing));
+        assert!(clip_at(&engine) < stood + 0.05, "nor did it move");
+        stage.hold_pull(false);
+        assert_eq!(until_ended(&engine, &mut Vec::new()), ended(1, AsideEnd::RanOut));
     }
 
     #[test]

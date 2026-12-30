@@ -1192,6 +1192,8 @@ pub(crate) mod stage {
         mute: AtomicBool,
         /// Goes mute once it has asked for a buffer.
         stalls: AtomicBool,
+        /// Stands inside a pull.
+        held: AtomicBool,
         /// Has no pause to give, and says so each time it is asked.
         pauseless: AtomicBool,
         /// How many times it has been asked to pause.
@@ -1314,6 +1316,14 @@ pub(crate) mod stage {
             }
         }
 
+        /// The newest stream's thread is held inside a pull, as a busy
+        /// machine holds it — or goes on.
+        pub(crate) fn hold_pull(&self, held: bool) {
+            if let Some((_, flags)) = self.plot().streams.last() {
+                flags.held.store(held, Ordering::Release);
+            }
+        }
+
         /// The newest stream asks for buffers again, and goes on asking, as
         /// one does when the machine it runs on wakes.
         pub(crate) fn speak_again(&self) {
@@ -1391,6 +1401,7 @@ pub(crate) mod stage {
                 playing: AtomicBool::new(true),
                 mute: AtomicBool::new(silent),
                 stalls: AtomicBool::new(stalling),
+                held: AtomicBool::new(false),
                 pauseless: AtomicBool::new(pauseless),
                 pauses_asked: AtomicU32::new(0),
                 frames_asked: AtomicU64::new(0),
@@ -1439,6 +1450,16 @@ pub(crate) mod stage {
                 let mut buffer = vec![0.0f32; frames * usize::from(shape.0.get())];
                 let mut due = Instant::now();
                 while !theirs.closed.load(Ordering::Acquire) {
+                    // Until it is closed at the latest, or a test that fails
+                    // meanwhile would wait for this thread for ever.
+                    let held = || theirs.held.load(Ordering::Acquire) && !theirs.closed.load(Ordering::Acquire);
+                    if held() {
+                        theirs.pulse.beat(|| {
+                            while held() {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                        });
+                    }
                     let asks = theirs.playing.load(Ordering::Acquire)
                         && !theirs.mute.load(Ordering::Acquire);
                     if asks {
