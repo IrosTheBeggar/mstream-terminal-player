@@ -316,7 +316,9 @@ fn make_once(
             // answer (the time gone, not the waits it asked for), then the
             // run stops: a queue that never empties is no file's fault.
             match &fetched {
-                Some(Err(f)) if job.bulk && !stopped() => match f.error {
+                Some(Err(f)) if job.bulk => match f.error {
+                    // Said as the listener stopped it: the stop's, not the queue's.
+                    FetchError::Busy(_) if stopped() => return Err(skip("stopped")),
                     FetchError::Busy(wait) => {
                         let since = *busy_since.get_or_insert_with(Instant::now);
                         if since.elapsed() >= pace.busy_max {
@@ -1532,6 +1534,24 @@ mod tests {
         let held = turns.take(&|| false, 1).expect("a turn");
         assert!(turns.take(&|| true, 1).is_none(), "a second, stopped, isn't waited for");
         drop(held);
+    }
+
+    /// A full queue's answer that comes with the listener's stop is the
+    /// stop's: the file is the next sync's, not one the server had no room for.
+    #[test]
+    fn a_full_queues_answer_that_comes_with_the_stop_is_the_stops() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let set = stop.clone();
+        let base = routed(move |_| {
+            set.store(true, Ordering::SeqCst);
+            let words: &[u8] = br#"{"error":"too many bulk transcodes queued - retry later"}"#;
+            reply("503 Service Unavailable", &[("Retry-After", "1")], words)
+        });
+        let mut http = Http::new(Arc::new(Client::new(&base).unwrap()), 0, 2).unwrap();
+        http.bulk(Some(1));
+        http.listen(Some(stop));
+        let file = wanted("lib/A/01.wav", Bytes::Converted(CONTAINER_OPUS), 1);
+        assert_eq!(http.fetch(&file, &mut Vec::new()).unwrap_err(), skip("stopped"));
     }
 
     /// A server of conversions whose first request, whichever it is, gets
