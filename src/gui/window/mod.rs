@@ -1880,7 +1880,7 @@ impl App {
     }
 
     /// What this turn of the loop is for ([`turn`]).
-    fn turn(&self, event_loop: &ActiveEventLoop) -> Turn {
+    fn turn(&self, event_loop: &impl Ending) -> Turn {
         turn(event_loop.exiting(), self.window.is_some(), self.terminal.is_some())
     }
 
