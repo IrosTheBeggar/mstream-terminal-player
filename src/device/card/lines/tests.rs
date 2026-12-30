@@ -874,6 +874,41 @@ fn a_runs_counts_are_said_to_the_end_and_once() {
     assert_eq!(said.matches("  10 of 10 files · ").count(), 1, "{said}");
 }
 
+/// A command that looks at its run only once all of it was told (its terminal
+/// slow to take a line, the machine busy) says every step of it all the same,
+/// and the count its waveforms ended at.
+#[test]
+fn a_run_told_before_the_command_looks_is_said_step_by_step() {
+    let card = f::ready("E:", now());
+    let key = card.key.clone();
+    let (link, _inbox) = Link::pair();
+    let (tell, events) = std::sync::mpsc::channel();
+    let mut session = Session::of(link, events);
+    let whole = |run: Run| Event::Card(Box::new(f::with(card.clone(), |c| c.run = Some(run))));
+    let count = |run: Run| Event::Progress { key: key.clone(), run };
+    let phase = |phase| Run { phase, ..Run::default() };
+    let done = Ended::Done { tracks: 5, took: 9, skipped: Vec::new(), plays: 0 };
+    let over = Event::Card(Box::new(f::with(card.clone(), |c| c.ended = Some(done))));
+    let verifying = count(phase(Phase::Verifying));
+    for told in [whole(phase(Phase::Listing)), whole(waves(0, 5)), count(waves(3, 5)), count(waves(5, 5)), verifying, over] {
+        tell.send(told).unwrap();
+    }
+    let mut term = Term::new();
+    let code = with_io(&mut term, |io| run(&mut session, &key, Allow::default(), &Flags::default(), io));
+    let said = term.said();
+    assert_eq!(code, 0, "{said}");
+    let steps = [
+        "listing Home's libraries…\n",
+        "asking Home for waveforms…\n",
+        "  3 of 5 waveforms\n",
+        "  5 of 5 waveforms\n",
+        "verifying the card…\n",
+        " synced in ",
+    ];
+    let at: Vec<Option<usize>> = steps.iter().map(|step| said.find(step)).collect();
+    assert!(at.iter().all(Option::is_some) && at.is_sorted(), "{said}");
+}
+
 /// A session on the test's channels, with eight notes of other cards and
 /// `card` already told: the fold keeps no more notes than that.
 fn busy_session(card: &CardView) -> (Session, std::sync::mpsc::Sender<Event>) {
