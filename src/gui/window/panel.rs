@@ -1331,22 +1331,22 @@ fn install_fonts(ctx: &egui::Context, lang: &str) {
 /// page's context and the chrome's, and a page's faces set again, hold one
 /// copy of each between them. The semibold asks
 /// the faces the UI face does, each CJK face's bold (mapped, [`heavier`])
-/// just ahead of it where the system keeps one and its semibold is heavier
-/// than its UI face: a semibold run's kana, hanzi and hangul come from the
-/// bold, where egui drew them in the regular beside semibold Latin, and what
-/// a bold lacks from its own script's regular before any other script's
-/// face, so Han keeps the script's forms whichever of the bolds the system
-/// has. A bold stands on the semibold's capitals as its regular does on the
-/// UI face's, so where those two are of one family no name moves as its row
-/// lights; on a Mac it is raised ([`bold_drop`]).
+/// just ahead of it where the system keeps one and its semibold is a file
+/// heavier than its UI face's (not on a Mac, whose one file is set at 600
+/// for it, [`at_semibold`]): a semibold run's kana, hanzi and hangul come
+/// from the bold, where egui drew them in the regular beside semibold Latin,
+/// and what a bold lacks from its own script's regular before any other
+/// script's face, so Han keeps the script's forms whichever of the bolds
+/// the system has. A bold stands on the semibold's capitals as its regular
+/// does on the UI face's, so where those two are of one family no name moves
+/// as its row lights.
 fn definitions(lang: &str) -> FontDefinitions {
-    definitions_with(lang, system_ui_faces(), cfg!(target_os = "macos"))
+    definitions_with(lang, system_ui_faces())
 }
 
 /// [`definitions`] with the UI face and its semibold looked for at these
-/// paths, best first, as [`system_ui_faces`] names the platform's, and each
-/// CJK bold `raised`, as on a Mac, or standing where its regular does.
-fn definitions_with(lang: &str, (regular, strong): (Vec<PathBuf>, Vec<PathBuf>), raised: bool) -> FontDefinitions {
+/// paths, best first, as [`system_ui_faces`] names the platform's.
+fn definitions_with(lang: &str, (regular, strong): (Vec<PathBuf>, Vec<PathBuf>)) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     fonts.font_data.insert("Ubuntu-Light".into(), Arc::new(FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT)));
     fonts.font_data.insert("Hack".into(), Arc::new(FontData::from_static(epaint_default_fonts::HACK_REGULAR)));
@@ -1367,29 +1367,34 @@ fn definitions_with(lang: &str, (regular, strong): (Vec<PathBuf>, Vec<PathBuf>),
         list.push("Hack".into());
     }
     let mut monospace = vec!["Hack".to_string(), "Ubuntu-Light".to_string()];
-    // The bolds only beside a semibold heavier than the UI face: where a
-    // system has one face of one weight for both, a bold's kana and hanzi
-    // would stand heavier than the Latin.
+    let set_down = |words: Option<&Arc<FontData>>, face: &FontData, sample: &str| {
+        words.and_then(|words| script_drop(words, face, sample)).unwrap_or(0.0)
+    };
+    // The bolds only beside a semibold that is a heavier file than the UI
+    // face. Where a system has one face of one weight for both, a bold's
+    // kana and hanzi would stand heavier than the Latin. Nor beside one set
+    // further along the UI face's own file, a Mac's San Francisco: of a
+    // Mac's bolds, Hiragino Sans GB's is about a pixel taller than its
+    // regular at a pixel a point. A title that played ended a pixel under
+    // its row, even raised until its feet were as high as the regular's, and
+    // a lit word raised so stood a pixel and a half higher than at rest.
     let bolder = {
         let heft = |name: &String| fonts.font_data.get(name).and_then(|face| weight_of(face));
-        heft(&bold[0]) > heft(&proportional[0])
+        let set_further = fonts.font_data.get("system-ui-strong").is_some_and(|face| face.tweak != egui::FontTweak::default());
+        heft(&bold[0]) > heft(&proportional[0]) && !set_further
     };
     for Behind { name, mut face, sample, heavier } in faces_behind(lang) {
         // The bold in the semibold alone, set down behind the semibold's own
         // capitals as the regular is behind the UI face's: by the regular's
         // letters, not its own, so that a name lit stands where it stood at
-        // rest; or raised.
+        // rest.
         if let Some(mut heavier) = heavier.filter(|_| bolder) {
-            let set_down = |words: &Arc<FontData>| {
-                if raised { bold_drop(words, &heavier, &face, sample) } else { script_drop(words, &face, sample) }
-            };
-            heavier.tweak.y_offset_factor = fonts.font_data.get(&bold[0]).and_then(set_down).unwrap_or(0.0);
+            heavier.tweak.y_offset_factor = set_down(fonts.font_data.get(&bold[0]), &face, sample);
             let strong = format!("{name}-strong");
             fonts.font_data.insert(strong.clone(), Arc::new(heavier));
             bold.push(strong);
         }
-        let words = fonts.font_data.get(&proportional[0]);
-        face.tweak.y_offset_factor = words.and_then(|words| script_drop(words, &face, sample)).unwrap_or(0.0);
+        face.tweak.y_offset_factor = set_down(fonts.font_data.get(&proportional[0]), &face, sample);
         fonts.font_data.insert(name.clone(), Arc::new(face));
         for list in [&mut proportional, &mut bold, &mut monospace] {
             list.push(name.clone());
@@ -1644,23 +1649,6 @@ fn script_drop(words: &FontData, face: &FontData, sample: &str) -> Option<f32> {
     Some(ink_under_middle(words, "H")? - ink_under_middle(face, sample)?)
 }
 
-/// How far `bold`, a CJK face's, is set down behind `words`, the semibold,
-/// on a Mac: by its own letters as its `regular` is ([`script_drop`]), but
-/// the lowest foot of those letters, `sample`'s, no lower under the capitals
-/// than the regular's. A bold's strokes end a little further out, above and
-/// below, so one that is taller stands higher by half of what it is taller
-/// by, and all of that goes over it: the rows are as tall as the regular's
-/// feet let them be, and on a Mac the bold's ink ran under a row's foot. A
-/// single letter's foot may still end lower than its regular's. Nowhere else
-/// is a bold raised: what Yu Gothic's came to, a hundredth of the size, is a
-/// whole pixel at some sizes and scales, and a name went up by it as its row
-/// lit.
-fn bold_drop(words: &FontData, bold: &FontData, regular: &FontData, sample: &str) -> Option<f32> {
-    let tall = |face: &FontData| ink_about_middle(face, sample).map(|(head, foot)| foot - head);
-    let taller = tall(bold).zip(tall(regular)).map_or(0.0, |(bold, regular)| (bold - regular).max(0.0));
-    Some(script_drop(words, bold, sample)? - taller / 2.0)
-}
-
 /// How far under the middle of the line box egui gives `face` the middle
 /// of the ink of `sample`'s glyphs stands, as a share of the size
 /// ([`ink_about_middle`]).
@@ -1897,8 +1885,7 @@ pub(crate) mod tests {
     /// `sample`'s ink, in the faces for `lang`, stands centred on the
     /// capitals of the UI face, regular and semibold, and as far off the
     /// monospace's as the two faces' capitals stand off their lines' middles;
-    /// in a bold as far off the centre as its regular's letters set it, or on
-    /// a Mac as keeps its foot no lower than theirs ([`bold_drop`]).
+    /// in a bold as far off the centre as its regular's letters set it.
     fn stands_centred(lang: &str, sample: &str) {
         let (words, hack) = (ui_face(), FontData::from_static(epaint_default_fonts::HACK_REGULAR));
         let share = ink_under_middle(&words, "H").expect("the UI face's capitals") - ink_under_middle(&hack, "H").expect("Hack's capitals");
@@ -2231,10 +2218,10 @@ pub(crate) mod tests {
     /// Where the UI face and its semibold are one variable file, as a Mac's
     /// San Francisco is, the semibold is set at 600 and drawn so: it was read
     /// at the weight the file opens in, the UI face's own, and a heading, a
-    /// lit row and the playing song had the letters of every other line.
-    /// Tried on the system's own faces, which a Mac must have in such a file,
-    /// and with Bahnschrift on Windows; a system with neither has nothing to
-    /// check.
+    /// lit row and the playing song had the letters of every other line. The
+    /// CJK faces' bolds are not asked beside it. Tried on the system's own
+    /// faces, which a Mac must have in such a file, and with Bahnschrift on
+    /// Windows; a system with neither has nothing to check.
     #[test]
     fn a_semibold_in_the_ui_faces_own_file_is_set_at_600_and_drawn_heavier() {
         let (words, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
@@ -2244,7 +2231,7 @@ pub(crate) mod tests {
                 continue;
             };
             let named = format!("{what}, of {paths:?}");
-            let fonts = definitions_with("en", paths, cfg!(target_os = "macos"));
+            let fonts = definitions_with("en", paths);
             let (ui, semibold) = (first(&fonts, &words), first(&fonts, &strong));
             let goes_so_far = semibold.variation_axes().iter().any(|axis| axis.tag == WEIGHT && axis.range.max >= 600.0);
             if !(one_copy(ui, semibold) && goes_so_far) {
@@ -2257,57 +2244,21 @@ pub(crate) mod tests {
             let (thin, thick) = (stem(&fonts, &words), stem(&fonts, &strong));
             assert!(heavy == Some(600.0) && heavy > light, "{named}: the UI face at {light:?}, the semibold at {heavy:?}, their stems {thin} and {thick}");
             assert!(thick > thin, "{named}: the UI face's stem {thin} at {light:?}, the semibold's {thick} at {heavy:?}");
-        }
-    }
-
-    /// Raised as on a Mac, the ink of a CJK bold ends no lower under the
-    /// semibold's capitals than its regular's under the UI face's, for the
-    /// rows leave the regular's foot no more than it takes: set down on the
-    /// capitals alone, as it was, a bold taller than its regular (Yu
-    /// Gothic's by a fortieth of the size) ended lower by half of that, and
-    /// on a Mac its ink ran a pixel under the row. Nor does it stand higher
-    /// than its foot asks. The ink is the letters' that a face is measured
-    /// on, taken together: one letter's alone may end lower. As the outlines
-    /// have it: a pixel's rounding is the lines' own tests' to see. The rule
-    /// is a Mac's, and is tried in every system's faces, and beside one
-    /// variable file for both, as on a Mac; a system with no bold has
-    /// nothing to check.
-    #[test]
-    fn a_cjk_bold_ends_no_lower_than_its_regular() {
-        for paths in std::iter::once(system_ui_faces()).chain(one_file_for_both()) {
-            for lang in ["en", "ja", "zh"] {
-                let fonts = definitions_with(lang, paths.clone(), true);
-                let (words, semibold) = (first(&fonts, &FontFamily::Proportional), first(&fonts, &FontFamily::Name(STRONG.into())));
-                for (regular, bold) in with_their_bolds(&fonts) {
-                    let sample = sample_of(regular);
-                    let (light, heavy) = (&fonts.font_data[regular], &fonts.font_data[bold]);
-                    let Some(foot) = foot_under_capitals(words, light, sample) else { continue };
-                    let Some(low) = foot_under_capitals(semibold, heavy, sample) else { continue };
-                    let raised = script_drop(semibold, heavy, sample).expect("its ink") - heavy.tweak.y_offset_factor;
-                    let says = || format!("{lang}, {bold} ends {low} of the size under the capitals' middle, {regular} {foot}, raised by {raised}; {}", bolds_told(&fonts));
-                    // Far under a font's own unit: arithmetic's.
-                    assert!(low <= foot + 1e-5, "lower than its regular: {}", says());
-                    assert!(raised.abs() <= 1e-5 || (raised > 0.0 && low >= foot - 1e-5), "higher than its foot asks: {}", says());
-                }
-            }
+            let bolds = with_their_bolds(&fonts);
+            assert!(bolds.is_empty(), "{named}: bolds beside a semibold set at {heavy:?}: {bolds:?}");
         }
     }
 
     /// A CJK name stays on its pixels as its row lights: beside a capital,
     /// egui stands a bold's letter on the pixel where it stands the
     /// regular's, at the sizes the rows are set in and at every usual scale.
-    /// Raised by the Mac's rule, Yu Gothic UI's went up a whole pixel at
-    /// 150 % and over, and Yu Gothic's at 12.5 points and 100 %; centred by
-    /// its own letters, as every bold was before, Malgun Gothic's went down
-    /// one, at 13 points and 125 or 150 %. A Mac's is raised, and is not held
-    /// to this; nor is one beside another family's semibold, whose capitals
-    /// stand elsewhere in the line than the UI face's; and a system with no
-    /// bold has nothing to check.
+    /// Centred by its own letters, as every bold was before, Malgun Gothic's
+    /// went down one, at 13 points and 125 or 150 %. One beside another
+    /// family's semibold, whose capitals stand elsewhere in the line than the
+    /// UI face's, is not held to this; and a system with no bold, or one that
+    /// asks none, as a Mac, has nothing to check.
     #[test]
     fn a_cjk_bold_stands_where_its_regular_does() {
-        if cfg!(target_os = "macos") {
-            return;
-        }
         let (plain, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
         for lang in ["en", "ja", "zh"] {
             let fonts = definitions(lang);
@@ -2353,7 +2304,7 @@ pub(crate) mod tests {
         let (plain, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
         for paths in std::iter::once(system_ui_faces()).chain(beside) {
             for lang in ["en", "ja", "zh"] {
-                let fonts = definitions_with(lang, paths.clone(), false);
+                let fonts = definitions_with(lang, paths.clone());
                 // How far a face is set down from the capitals it stands behind.
                 let from = |family: &FontFamily, name: &str| {
                     let capitals = ink_under_middle(first(&fonts, family), "H")?;
@@ -2367,6 +2318,11 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// The weight the file of `face` opens in, whatever weight it is set to.
+    fn opens_at(face: &FontData) -> Option<f32> {
+        weight_of(&FontData { tweak: egui::FontTweak::default(), ..face.clone() })
     }
 
     /// Whether two faces borrow one copy of the same bytes.
@@ -2441,11 +2397,11 @@ pub(crate) mod tests {
     /// face's order, whichever of the bolds the system has, all, some or
     /// none; and the monospace asks none of them. Each bold is of its
     /// regular's family and heavier, stands where its regular does
-    /// (`a_cjk_bold_stands_where_its_regular_does`) or, on a Mac, higher, and
-    /// draws what its regular draws in the UI face. All that the system keeps
-    /// are asked where its semibold is heavier than its UI face, in the UI
-    /// face's own file too, as a Mac's is, where none was; and none where it
-    /// is not. On Windows, where the bolds are kept beside the regulars, the
+    /// (`a_cjk_bold_stands_where_its_regular_does`) and draws what its
+    /// regular draws in the UI face. All that the system keeps are asked
+    /// where its semibold is a heavier file than its UI face, and none where
+    /// it is not, nor where the one file is set heavier for it, as a Mac's.
+    /// On Windows, where the bolds are kept beside the regulars, the
     /// language's own face takes Yu Gothic's and YaHei's Bold and the
     /// others' Yu Gothic UI's Semibold, nearer than its Bold to the 600 of
     /// Segoe UI's, YaHei UI's Bold and Malgun Gothic's.
@@ -2456,7 +2412,7 @@ pub(crate) mod tests {
         let bold_of = |name: &str| format!("{name}-strong");
         let beside: Vec<_> = std::iter::once(system_ui_faces()).chain(one_file_for_both()).collect();
         for (lang, paths) in ["en", "ja", "zh"].into_iter().flat_map(|lang| beside.iter().map(move |paths| (lang, paths))) {
-            let fonts = definitions_with(lang, paths.clone(), cfg!(target_os = "macos"));
+            let fonts = definitions_with(lang, paths.clone());
             let regular = &fonts.families[&FontFamily::Proportional];
             let mut want: Vec<String> = Vec::new();
             if !regular.iter().any(|name| name == "system-ui") && fonts.font_data.contains_key("system-ui-strong") {
@@ -2470,10 +2426,10 @@ pub(crate) mod tests {
             }
             assert_eq!(fonts.families[&strong], want, "{lang}: each bold just ahead of its own regular");
             assert!(!fonts.families[&FontFamily::Monospace].iter().any(|name| name.ends_with("-strong")), "{lang}: the monospace asks no bold");
-            // None beside a semibold no heavier than the UI face, as where
-            // a system has one face of one weight for both; else each.
-            let heft = |family: &FontFamily| weight_of(first(&fonts, family));
-            let kept = faces_behind(lang).into_iter().filter(|face| face.heavier.is_some() && heft(&strong) > heft(&FontFamily::Proportional));
+            // None beside a semibold whose file opens no heavier than the UI
+            // face, as where a system has one file for both; else each.
+            let bolder = opens_at(first(&fonts, &strong)) > weight_of(first(&fonts, &FontFamily::Proportional));
+            let kept = faces_behind(lang).into_iter().filter(|face| face.heavier.is_some() && bolder);
             let kept: Vec<String> = kept.map(|face| bold_of(&face.name)).collect();
             let asked: Vec<&str> = with_their_bolds(&fonts).into_iter().map(|(_, bold)| bold).collect();
             assert_eq!(asked, kept, "{lang}, beside {paths:?}: {}", bolds_told(&fonts));
@@ -2494,12 +2450,12 @@ pub(crate) mod tests {
             return;
         }
         // The stand-in faces' folders keep the regulars alone, and ask none;
-        // nor does one whose semibold is no heavier than its UI face.
+        // nor does one whose semibold's file is no heavier than its UI face.
         let folder = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows")).join("Fonts");
         let kept = |files: [&str; 2]| files.iter().all(|file| folder.join(file).exists());
         let bolder = |fonts: &FontDefinitions| {
-            let heft = |name: &str| fonts.font_data.get(name).and_then(|face| weight_of(face));
-            heft("system-ui-strong") > heft("system-ui")
+            let named = |name: &str| fonts.font_data.get(name).map(|face| &**face);
+            named("system-ui-strong").and_then(opens_at) > named("system-ui").and_then(weight_of)
         };
         let (ja, zh, en) = (definitions("ja"), definitions("zh"), definitions("en"));
         for (fonts, name, files, weight) in [
