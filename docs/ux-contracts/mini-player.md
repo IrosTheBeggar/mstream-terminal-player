@@ -47,7 +47,8 @@ for the whole player again.
    the empty slot frame holds its place.
 3. **The transport** is the bar's: prev, play/pause, next in the bar's
    frames — play in the thick gold one, `▮▮` while playing and `▸` while
-   paused — each a click on the bar's own act, lit under the pointer.
+   paused and with nothing playing — each a click on the bar's own act, lit
+   under the pointer.
 4. **The seek line** is the bar's, sitting on top of the frames as the
    bar's sits on top of its own: the elapsed time, the gold cells, the
    total, as wide as the song's words' span. A click on a cell seeks
