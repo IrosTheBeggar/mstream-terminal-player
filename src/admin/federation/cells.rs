@@ -510,7 +510,7 @@ fn draw_requests(frame: &mut Frame, room: &mut Room, body: Rect) {
         frame.render_widget(Paragraph::new(Span::raw(text)), line(body.bottom() + 1));
     } else if room.note.is_none() && room.busy.is_none() && room.accept_requests && room.pending_inbound() >= INBOX_FULL {
         frame.render_widget(
-            Paragraph::new(Span::styled(t!("fed.inbox_full").to_string(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(&t!("fed.inbox_full")), Style::default().fg(th().gold))),
             line(body.bottom() + 1),
         );
     }
@@ -649,7 +649,7 @@ fn draw_peers(frame: &mut Frame, room: &mut Room, body: Rect) {
     if !typed.is_empty() {
         let (text, style) = match decode_ticket(typed) {
             Some(p) => (preview_words(&p), Style::default().fg(th().ok)),
-            None => (t!("fed.ticket_invalid").to_string(), Style::default().fg(th().gold)),
+            None => (kit::warned(&t!("fed.ticket_invalid")), Style::default().fg(th().gold)),
         };
         frame.render_widget(Paragraph::new(Span::styled(text, style)), line(body.y + 4));
     }
@@ -895,7 +895,7 @@ fn draw_form(frame: &mut Frame, room: &mut Room, area: Rect, f: &Form) {
     }
     if let Some(err) = &f.error {
         frame.render_widget(
-            Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))),
             line(inner.bottom().saturating_sub(2)),
         );
     }
@@ -932,10 +932,10 @@ fn draw_minted(frame: &mut Frame, room: &mut Room, area: Rect, name: &str, ticke
             );
         }
         None => {
-            frame.render_widget(
-                Paragraph::new(Span::styled(t!("fed.minted_no_ticket").to_string(), Style::default().fg(th().gold))).wrap(Wrap { trim: false }),
-                Rect { x: inner.x + 1, y: inner.y + 4, width: inner.width.saturating_sub(2), height: 3 },
-            );
+            let room_w = inner.width.saturating_sub(2);
+            let rows = kit::warned_rows(&t!("fed.minted_no_ticket"), room_w as usize);
+            let lines: Vec<Line> = rows.into_iter().map(|row| Line::from(Span::styled(row, Style::default().fg(th().gold)))).collect();
+            frame.render_widget(Paragraph::new(lines), Rect { x: inner.x + 1, y: inner.y + 4, width: room_w, height: 3 });
         }
     }
     frame.render_widget(
@@ -1041,7 +1041,7 @@ mod tests {
         assert!(room.queued.is_none(), "one start at a time");
         // The platform without an Iroh binary says so, in gold.
         room.apply(Done::Enabled { on: true, result: Ok(serde_json::json!({ "enabled": true, "available": false })) });
-        assert!(room.note.as_ref().is_some_and(|(n, e)| *e && n.contains("no prebuilt binary")));
+        assert!(room.note.as_ref().is_some_and(|(n, e)| *e && n.contains("Iroh has no binary")));
         assert_eq!(room.queued, Some(Op::Load));
         let mut unavailable = params_off();
         unavailable.available = false;
@@ -1454,6 +1454,40 @@ mod tests {
         (buf.area.top()..buf.area.bottom()).map(|y| hosting::row(buf, y)).collect::<Vec<_>>().join("\n")
     }
 
+    /// The room's warnings, each in the gold behind one mark, a second row
+    /// in under the words; the gates, gold from the frame in, have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let gold = |room: &mut Room| hosting::gold(&hosting::draw_hosted(room, (176, 46), DOCKED));
+        // On the foot, with no cursor and nothing else to say.
+        let mut room = on();
+        room.requests = (0..INBOX_FULL as i64).map(|id| request(id, "friend-node", "c4a8f0e19d", "in", "received", 3600)).collect();
+        let seen = gold(&mut room);
+        assert!(seen.contains(&format!("! {}", t!("fed.inbox_full"))), "{seen:?}");
+        // A paste that is no ticket.
+        let mut room = on();
+        room.act(Act::Tab(Tab::Peers));
+        room.ticket = Input::new("nonsense".into());
+        let seen = gold(&mut room);
+        assert!(seen.contains(&"! that doesn't look like a federation ticket".to_string()), "{seen:?}");
+        // What a form refuses with.
+        room.act(Act::Mint);
+        let Modal::Form(form) = &mut room.modal else { panic!("the mint form") };
+        form.error = Some("name it and tick at least one library".into());
+        let seen = gold(&mut room);
+        assert!(seen.contains(&"! name it and tick at least one library".to_string()), "{seen:?}");
+        // Minted, with no ticket to hand over: more than a row.
+        room.act(Act::Tab(Tab::Tickets));
+        room.modal = Modal::Minted { name: "x".into(), ticket: None, libraries: vec!["music".into()] };
+        let seen = gold(&mut room);
+        assert!(seen.iter().any(|row| row.starts_with("! the key was minted, but no ticket")), "{seen:?}");
+        assert!(seen.iter().any(|row| row.starts_with("  ") && row.ends_with("its ticket")), "{seen:?}");
+        room.modal = Modal::TurnOff;
+        let seen = gold(&mut room);
+        assert!(!seen.iter().any(|row| row.starts_with('!')), "{seen:?}");
+    }
+
     #[test]
     fn hosted_the_room_draws_inside_its_area_with_no_header_and_its_note_last() {
         let _en = english();
@@ -1468,7 +1502,7 @@ mod tests {
             assert_eq!(cells(&buf, area.y, area.x, area.right()), "·".repeat(area.width as usize), "the first row is the host's");
             assert!(cells(&buf, area.y + 1, area.x + 2, area.right()).starts_with("• on — connected to relay"), "{text}");
             assert!(text.contains(" Requests · 1 ") && text.contains(" Peers "), "{text}");
-            assert!(cells(&buf, area.bottom() - 1, area.x + 2, area.right()).starts_with("the relay answered"), "{text}");
+            assert!(cells(&buf, area.bottom() - 1, area.x + 2, area.right()).starts_with("! the relay answered"), "{text}");
         }
     }
 

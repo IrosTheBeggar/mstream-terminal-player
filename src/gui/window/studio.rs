@@ -34,7 +34,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::panel::STRONG;
 use crate::kit::theme::th;
-use crate::kit::{STRIP_BUCKETS, bucket_glyph, snap_bucket};
+use crate::kit::{STRIP_BUCKETS, WARN, bucket_glyph, snap_bucket, warned};
 
 /// The desk's corners: square, softened by a point or two.
 const RADIUS: u8 = 3;
@@ -605,16 +605,27 @@ pub(crate) fn label_at(ui: &Ui, pos: Pos2, s: &str, max_w: f32, pal: &Pal) -> Re
 /// canvas's 1.3 by default), in at most `rows` lines with the last cut
 /// with an ellipsis, a line that would end below `floor` left out whole
 /// rather than cut through (as the cells leave out a row past the column's
-/// end), a `lead` mark (a list's "−") standing in a column of its own with
-/// the lines wrapped beside it, and words with no spaces (a ticket) broken
-/// `anywhere` to fill each line.
+/// end), a `lead` mark (a list's "+", a warning's "!") standing in a column
+/// of its own with the lines wrapped beside it, and words with no spaces (a
+/// ticket) broken `anywhere` to fill each line.
 pub(crate) struct Para {
     parts: Vec<Run>,
     line: f32,
     rows: usize,
     floor: f32,
-    lead: Option<String>,
+    lead: Option<Leading>,
     anywhere: bool,
+}
+
+/// What stands before a [`Para`]'s words, and how far in they start.
+enum Leading {
+    /// This mark, in the first run's face, the words 8 points after it.
+    Mark(String),
+    /// A warning's "!", in this face, the words where [`WARN`] in it ends.
+    Warning(FontId),
+    /// A warning's "!" in a list of [`LIST_MARK`]s, in this face: in the
+    /// middle of their column, the words where theirs start.
+    Listed(FontId),
 }
 
 /// The canvas's prose leading: its body's line-height.
@@ -647,7 +658,24 @@ impl Para {
     /// `mark` in a column of its own before the words, 8 points from them,
     /// the wrapped lines hanging under the first one's words.
     pub(crate) fn lead(self, mark: &str) -> Para {
-        Para { lead: Some(mark.to_string()), ..self }
+        Para { lead: Some(Leading::Mark(mark.to_string())), ..self }
+    }
+
+    /// Led by a warning's "!" in `font`, the words' own, the wrapped lines
+    /// hanging under the first one's words. They start where the text "! "
+    /// puts them, not a list's 8 points after the mark, so a warning of
+    /// several lines and one set in a single line as text ([`warned`])
+    /// stand on one edge where they meet. The face is named, for a sentence
+    /// that opens on a figure ([`figured`]): the mark is the words'.
+    pub(crate) fn led_by_warning(self, font: FontId) -> Para {
+        Para { lead: Some(Leading::Warning(font)), ..self }
+    }
+
+    /// A warning: `s` led by its mark ([`Para::led_by_warning`]), or no
+    /// mark where there are no words.
+    pub(crate) fn warned(s: &str, font: FontId, color: Color32) -> Para {
+        let para = Para::new(s, font.clone(), color);
+        if s.is_empty() { para } else { para.led_by_warning(font) }
     }
 
     /// Lines broken at any letter, each filled to the width: a ticket, whose
@@ -684,27 +712,36 @@ impl Para {
     }
 
     /// Where its first line stands its baseline under its top, as
-    /// [`Para::paint`] lays it out: the deepest ascent among its runs, on
-    /// the pixel egui rounds it to, whichever of them that line holds. What
-    /// stands beside the line — words centred on its row ([`mid_on`]), a
-    /// scan's share, an LED leading it — stands on this. A paragraph of no
-    /// words has none, and stands it at its top.
+    /// [`Para::paint`] lays it out: the deepest ascent among its runs and
+    /// its lead's mark, on the pixel egui rounds it to, whichever of them
+    /// that line holds. What stands beside the line — words centred on its
+    /// row ([`mid_on`]), a scan's share, an LED leading it — stands on
+    /// this. A paragraph of no words has none, and stands it at its top.
     pub(crate) fn baseline(&self, ui: &Ui) -> f32 {
         let Some((_, font, _)) = self.parts.first() else { return 0.0 };
-        let (job, _) = self.job(ui, font, font.size * self.line);
+        let (job, _) = self.job(ui, font.size * self.line);
         first_baseline(&ui.painter().layout_job(job)).unwrap_or(0.0)
+    }
+
+    /// The face its lead's mark is set in: a warning's own, else the first
+    /// run's. None for no runs at all.
+    fn lead_font(&self) -> Option<&FontId> {
+        match &self.lead {
+            Some(Leading::Warning(font) | Leading::Listed(font)) => Some(font),
+            _ => self.parts.first().map(|(_, font, _)| font),
+        }
     }
 
     /// Its words as one job, lines `line_h` apart, every run of a line on
     /// one baseline ([`shared_baseline`]), and the line height the lead's
-    /// mark takes in `font`, the first run's face. Its first line is a
+    /// mark takes in its face ([`Para::lead_font`]). Its first line is a
     /// whole line tall, as the lead's is, so it stands on the deepest
     /// ascent among the runs even where the run that has it wraps to the
     /// next line.
-    fn job(&self, ui: &Ui, font: &FontId, line_h: f32) -> (LayoutJob, f32) {
+    fn job(&self, ui: &Ui, line_h: f32) -> (LayoutJob, f32) {
         let parts: Vec<&Run> = self.parts.iter().filter(|(s, ..)| !s.is_empty()).collect();
         let mut fonts: Vec<&FontId> = parts.iter().map(|(_, font, _)| font).collect();
-        fonts.push(font);
+        fonts.extend(self.lead_font());
         let mut heights = shared_baseline(ui, &fonts, Some(line_h));
         let lead_h = heights.pop().unwrap_or(line_h);
         let mut job = LayoutJob::default();
@@ -719,17 +756,28 @@ impl Para {
     fn paint_lines(self, ui: &Ui, at: Pos2, w: f32) -> (Rect, Vec<Rangef>) {
         let Some((_, font, color)) = self.parts.first().cloned() else { return (Rect::from_min_size(at, Vec2::ZERO), Vec::new()) };
         let line_h = font.size * self.line;
-        let (mut job, lead_h) = self.job(ui, &font, line_h);
+        let (mut job, lead_h) = self.job(ui, line_h);
         let indent = match &self.lead {
-            Some(mark) => {
-                let format = TextFormat { font_id: font.clone(), color, line_height: Some(lead_h), ..Default::default() };
-                let mut job = LayoutJob::single_section(mark.clone(), format);
+            Some(lead) => {
+                let (mark, face) = match lead {
+                    Leading::Mark(mark) => (mark.as_str(), &font),
+                    Leading::Warning(face) | Leading::Listed(face) => (WARN.trim_end(), face),
+                };
+                let format = TextFormat { font_id: face.clone(), color, line_height: Some(lead_h), ..Default::default() };
+                let mut job = LayoutJob::single_section(mark.to_string(), format);
                 // A whole line tall, so the mark stands on the words' baseline.
                 job.first_row_min_height = line_h;
                 let galley = ui.painter().layout_job(job);
-                let indent = galley.size().x + 8.0;
+                let (x, indent) = match lead {
+                    Leading::Mark(_) => (0.0, galley.size().x + 8.0),
+                    Leading::Warning(face) => (0.0, width_of(ui, WARN, face.clone())),
+                    Leading::Listed(face) => {
+                        let column = width_of(ui, LIST_MARK, face.clone());
+                        ((column - galley.size().x) / 2.0, column + 8.0)
+                    }
+                };
                 if at.y + galley.size().y <= self.floor {
-                    ui.painter().galley(at, galley, color);
+                    ui.painter().galley(at + vec2(x, 0.0), galley, color);
                 }
                 indent
             }
@@ -760,10 +808,12 @@ pub(crate) fn sentence(ui: &mut Ui, head: &str, tail: &str, pal: &Pal) {
 }
 
 /// A room's foot, one line across `rect`: what it is busy with in the
-/// accent wins, else its note — an error in gold, any other note dim —
-/// cut with an ellipsis where it runs long, its figures ([`figured`]: a
-/// version, a count, a time) in the monospace a point under its words, as
-/// the canvases set a figure in a note. Nothing at all draws nothing.
+/// accent wins, else its note — an error in gold behind its mark
+/// ([`warned`]), any other note dim — cut with an ellipsis where it runs
+/// long, its figures ([`figured`]: a version, a count, a time) in the
+/// monospace a point under its words, as the canvases set a figure in a
+/// note. A busy line with no words (the folder list asked for as one types)
+/// hides no note. Nothing at all draws nothing.
 pub(crate) fn note_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, pal: &Pal) {
     note_line_naming(ui, rect, busy, note, &[], pal);
 }
@@ -771,12 +821,13 @@ pub(crate) fn note_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(
 /// A [`note_line`] whose figures take in `also` too: the names no rule can
 /// tell from a word (the MP3 tab's ports).
 pub(crate) fn note_line_naming(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, also: &[&str], pal: &Pal) {
-    let (words, color) = match (busy, note) {
-        (Some(busy), _) => (busy, pal.accent),
-        (None, Some((note, is_err))) => (note.as_str(), if *is_err { pal.gold } else { pal.dim }),
+    let (words, color) = match (busy.filter(|busy| !busy.is_empty()), note) {
+        (Some(busy), _) => (Cow::Borrowed(busy), pal.accent),
+        (None, Some((note, true))) => (Cow::Owned(warned(note)), pal.gold),
+        (None, Some((note, false))) => (Cow::Borrowed(note.as_str()), pal.dim),
         (None, None) => return,
     };
-    note_in_naming(ui, rect, words, also, color);
+    note_in_naming(ui, rect, &words, also, color);
 }
 
 /// A note's one line from `rect`'s left, standing on `baseline`, in
@@ -801,7 +852,7 @@ fn note_in_naming(ui: &Ui, rect: Rect, words: &str, also: &[&str], color: Color3
 /// note, `story` (what the cursor's row is, in the room's words) in one
 /// run, cut with an ellipsis where it runs long.
 pub(crate) fn foot_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, story: &[Run], pal: &Pal) {
-    if busy.is_some() || note.is_some() {
+    if busy.is_some_and(|busy| !busy.is_empty()) || note.is_some() {
         note_line(ui, rect, busy, note, pal);
     } else if !story.is_empty() {
         runs(ui, rect.left_center(), story, rect.width(), Align2::LEFT_CENTER);
@@ -833,10 +884,19 @@ pub(crate) fn state_line(ui: &Ui, row: Rect, lamp: Color32, parts: &[Run], right
     runs(ui, pos2(x, mid), parts, (end - x).max(1.0), Align2::LEFT_CENTER)
 }
 
+/// A warning's "!" by itself, typed in `font` and `ink`, centred on `x` and
+/// standing on `baseline`: where a mark has a column of its own beside the
+/// words, as a [`verdict`]'s has.
+pub(crate) fn bang(ui: &Ui, x: f32, baseline: f32, font: &FontId, ink: Color32) {
+    let galley = ui.painter().layout_no_wrap(WARN.trim_end().to_string(), font.clone(), ink);
+    let at = pos2(x - galley.size().x / 2.0, baseline - first_baseline(&galley).unwrap_or(0.0));
+    ui.painter().galley(at, galley, ink);
+}
+
 /// The server's word on what a form was given (a path checked, a client
 /// probed) or the form's own refusal, from `at`, its top left, `w` wide:
 /// behind its `mark` — the cells' "✓" as the canvas's check (`true`), or
-/// their "−" as a short rule (`false`), 6 points in, in `tone` — the words
+/// a warning's "!" ([`bang`], `false`), 6 points in, in `tone` — the words
 /// wrapped beside it in up to two lines of 13.5-point `tone`, `figures` in
 /// them (a version, a number) in the monospace. With no mark the words
 /// start at `at`. Each of its lines is a row of a [`Dialog`]'s body, as a
@@ -845,20 +905,22 @@ pub(crate) fn verdict(ui: &Ui, at: Pos2, w: f32, words: &str, figures: &[&str], 
     // The canvas's 12-point mark and the 8 points after it.
     let indent = if mark.is_some() { 20.0 } else { 0.0 };
     let parts = with_figures(words, figures, body(13.5), mono(12.5), tone);
-    let (drawn, lines) = Para::runs(&parts).rows(2).paint_lines(ui, at + vec2(indent, 0.0), w - indent);
+    let para = Para::runs(&parts).rows(2);
+    let baseline = at.y + para.baseline(ui);
+    let (drawn, lines) = para.paint_lines(ui, at + vec2(indent, 0.0), w - indent);
     for line in lines {
         body_row(ui, line.min, line.max);
     }
-    // On the middle of the first line's small letters, over the baseline
-    // its words and figures share (the words' ascent, the taller).
-    let face = metrics(ui, &body(13.5));
-    let centre = pos2(at.x + 6.0, at.y + face.ascent - face.small / 2.0);
     match mark {
-        Some(true) => check(ui, centre, tone),
-        Some(false) => {
-            ui.painter().line_segment([centre - vec2(4.0, 0.0), centre + vec2(4.0, 0.0)], Stroke::new(1.7, tone));
+        Some(true) => {
+            // On the middle of the first line's small letters, over the
+            // baseline its words and figures share (the words' ascent, the
+            // taller).
+            let face = metrics(ui, &body(13.5));
+            check(ui, pos2(at.x + 6.0, at.y + face.ascent - face.small / 2.0), tone);
         }
-        None => {}
+        Some(false) if !words.is_empty() => bang(ui, at.x + 6.0, baseline, &body(13.5), tone),
+        _ => {}
     }
     drawn.union(Rect::from_min_size(at, vec2(indent, 1.0)))
 }
@@ -2084,8 +2146,9 @@ fn foot_rows(ui: &Ui, at: Pos2, laid: &[Rect]) {
 /// one where its flag is set — `start` laid from the left, `end` ending at
 /// the right, a button that will not fit starting a row of its own — and
 /// with nothing at the start, `note` (a refusal) in gold at the first
-/// row's left, cut 16 points short of its first button. Button `k`,
-/// counting `start` first, is `id.with(k)`. The button clicked.
+/// row's left behind its mark ([`warned`]), cut 16 points short of its
+/// first button. Button `k`, counting `start` first, is `id.with(k)`. The
+/// button clicked.
 fn foot_at(ui: &Ui, id: Id, area: Rect, start: &[(&str, bool)], end: &[(&str, bool)], note: Option<&str>, pal: &Pal) -> Option<usize> {
     let (laid, _) = foot_rects(ui, start, end, area.width());
     let mut clicked = None;
@@ -2098,7 +2161,7 @@ fn foot_at(ui: &Ui, id: Id, area: Rect, start: &[(&str, bool)], end: &[(&str, bo
         let first = laid.iter().filter(|at| at.min.y <= 0.0).map(|at| at.min.x).fold(area.width() + FOOT_GAP, f32::min);
         let room = first - 16.0;
         if room > 16.0 {
-            text(ui, pos2(area.min.x, area.min.y + FORM_BUTTON_H / 2.0), note, body(13.0), pal.gold, room, Align2::LEFT_CENTER);
+            text(ui, pos2(area.min.x, area.min.y + FORM_BUTTON_H / 2.0), &warned(note), body(13.0), pal.gold, room, Align2::LEFT_CENTER);
         }
     }
     clicked
@@ -3912,20 +3975,29 @@ pub(crate) fn select_chip_look(ui: &Ui, rect: Rect, words: &str, hot: bool, lit:
     }
 }
 
-/// The marks a sentence of a list is led by in the cells: an upside's "+"
-/// and a downside's "−".
-const LIST_MARKS: [&str; 2] = ["+", "−"];
+/// The mark a sentence of a list is led by in the languages' own words: an
+/// upside's. A downside is a warning, and its mark is put on as it is drawn
+/// ([`Para::warned_listed`]).
+const LIST_MARK: &str = "+";
 
 impl Para {
     /// A sentence of a gate's or a form's in `font` and `color`: one the
-    /// cells lead with a "+" or a "−" and a space hangs its lines beside
-    /// the mark, as a list item does ([`Para::lead`]), the mark in the
-    /// line's colour; any other is set as it is.
+    /// cells lead with a "+" and a space hangs its lines beside the mark,
+    /// as a list item does ([`Para::lead`]), the mark in the line's colour;
+    /// any other is set as it is.
     pub(crate) fn listed(s: &str, font: FontId, color: Color32) -> Para {
         match s.split_once(' ') {
-            Some((mark, rest)) if LIST_MARKS.contains(&mark) => Para::new(rest.trim_start(), font, color).lead(mark),
+            Some((LIST_MARK, rest)) => Para::new(rest.trim_start(), font, color).lead(LIST_MARK),
             _ => Para::new(s, font, color),
         }
+    }
+
+    /// A warning among such sentences: its "!", narrower than their "+",
+    /// stands in the middle of their marks' column, and its words start
+    /// where theirs do, so the list has one edge ([`Para::warned`] is a
+    /// warning's anywhere else).
+    pub(crate) fn warned_listed(s: &str, font: FontId, color: Color32) -> Para {
+        Para { lead: Some(Leading::Listed(font.clone())), ..Para::new(s, font, color) }
     }
 }
 
@@ -7360,10 +7432,14 @@ mod tests {
         let story = [("music → /srv/backup".to_string(), body(13.0), pal.text)];
         let row = |y: f32| Rect::from_min_size(pos2(0.0, y), vec2(500.0, NOTE_H));
         let note = ("could not reach the server".to_string(), true);
-        let out = pass(&ctx, vec2(600.0, 200.0), Vec::new(), &mut |ui| {
+        let out = pass(&ctx, vec2(600.0, 240.0), Vec::new(), &mut |ui| {
             foot_line(ui, row(0.0), None, None, &story, &pal);
             foot_line(ui, row(40.0), Some("saving…"), Some(&note), &story, &pal);
             foot_line(ui, row(80.0), None, Some(&note), &story, &pal);
+            // A busy line with no words is none: the folder list asked for
+            // as one types blanked the note, and the story with it.
+            foot_line(ui, row(120.0), Some(""), Some(&note), &story, &pal);
+            foot_line(ui, row(160.0), Some(""), None, &story, &pal);
         });
         let drawn = texts(&out);
         // The rows each line stands on, told by its middle, which sits within
@@ -7379,9 +7455,29 @@ mod tests {
                 })
                 .collect::<Vec<f32>>()
         };
-        assert_eq!(rows(&story[0].0), [0.0], "the story on the first row alone: {drawn:?}");
+        assert_eq!(rows(&story[0].0), [0.0, 160.0], "the story with nothing else to say alone: {drawn:?}");
         assert_eq!(rows("saving…"), [40.0], "busy wins over the note");
-        assert_eq!(rows(&note.0), [80.0], "the note over the story");
+        assert_eq!(rows("! could not reach the server"), [80.0, 120.0], "the note, an error behind its mark, over the story");
+    }
+
+    /// A form's refusal, in the gold beside its button, leads with the mark
+    /// as the cells' does (Users' password said it with one in the terminal
+    /// and without in the window), and is cut to the same room.
+    #[test]
+    fn a_foots_refusal_leads_with_its_mark_and_is_cut_short_of_the_button() {
+        let ctx = context();
+        let pal = Pal::now();
+        let long = "the server refused it ".repeat(12);
+        let row = |y: f32| Rect::from_min_size(pos2(20.0, y), vec2(500.0, FORM_BUTTON_H));
+        let out = pass(&ctx, vec2(600.0, 240.0), Vec::new(), &mut |ui| {
+            let _ = foot_at(ui, Id::new("probe-refused"), row(20.0), &[], &[("Save", true)], Some("a password is needed"), &pal);
+            let _ = foot_at(ui, Id::new("probe-long"), row(100.0), &[], &[("Save", true)], Some(long.as_str()), &pal);
+        });
+        let drawn = texts(&out);
+        let at = |s: &str| drawn.iter().find(|(t, _)| t.starts_with(s)).unwrap_or_else(|| panic!("{s} drawn: {drawn:?}")).1;
+        assert!((at("! a password is needed").min.x - 20.0).abs() < 0.5, "from the row's left: {drawn:?}");
+        let button = ctx.read_response(Id::new("probe-long").with(0usize)).expect("the button").rect;
+        assert!(at("! the server refused it").max.x <= button.min.x - 16.0 + 0.5, "16 short of the button: {drawn:?}");
     }
 
     #[test]
@@ -7474,6 +7570,8 @@ mod tests {
             let _ = verdict(ui, pos2(10.0, 10.0), 300.0, "reachable — Transmission 4.0.6", &["4.0.6"], pal.ok, Some(true));
             let _ = verdict(ui, pos2(10.0, 100.0), 300.0, &long, &[], pal.gold, Some(false));
             let _ = verdict(ui, pos2(400.0, 10.0), 300.0, "checking the path…", &[], pal.dim, None);
+            // Nothing to say has no mark: a "!" alone would warn of nothing.
+            let _ = verdict(ui, pos2(400.0, 100.0), 300.0, "", &[], pal.gold, Some(false));
         });
         let drawn = texts(&out);
         let at = |s: &str| drawn.iter().find(|(t, _)| t.starts_with(s)).unwrap_or_else(|| panic!("{s} drawn: {drawn:?}")).1;
@@ -7489,8 +7587,76 @@ mod tests {
                 .filter(|r| r.is_positive() && r.min.x >= x0 && r.max.x <= x1)
                 .count()
         };
-        assert_eq!(marks_in(5.0, 25.0), 2, "a check and a dash, each before its words");
+        assert_eq!(marks_in(5.0, 25.0), 1, "the check before its words, and no dash before the others");
+        let bangs: Vec<Rect> = drawn.iter().filter(|(t, _)| t == "!").map(|(_, r)| *r).collect();
+        assert_eq!(bangs.len(), 1, "a warning's mark, typed, and none for no words: {drawn:?}");
+        assert!((bangs[0].center().x - 16.0).abs() < 0.5, "where the check stands: {:?}", bangs[0]);
+        let stands = |s: &str| baselines(&out).into_iter().find(|(t, _)| t.starts_with(s)).expect("drawn").1[0].1;
+        assert!((stands("!") - stands("connection failed")).abs() < 0.6, "on its words' baseline");
         assert_eq!(marks_in(395.0, 415.0), 0, "and none for the third");
+    }
+
+    /// A warning's paragraph starts its words where the text "! " puts
+    /// them, so one under a warning set in a single line stands on its edge
+    /// (the Libraries room's Name window has the two), and its wrapped lines
+    /// hang under them. Its mark is the words' face, on their baseline, where
+    /// a figure in the monospace comes first; and no words have no mark.
+    #[test]
+    fn a_warnings_paragraph_starts_its_words_where_its_marks_text_would() {
+        let ctx = context();
+        let ink = Color32::WHITE;
+        let long = "nobody signs in until a user is added ".repeat(4);
+        let out = pass(&ctx, vec2(800.0, 400.0), Vec::new(), &mut |ui| {
+            let _ = Para::new(&warned("one line"), body(13.0), ink).paint(ui, pos2(10.0, 10.0), 700.0);
+            let _ = Para::warned(&long, body(13.0), ink).paint(ui, pos2(10.0, 60.0), 300.0);
+            let parts = figured("3 of them failed", &[], body(13.0), mono(12.5), ink);
+            let _ = Para::runs(&parts).led_by_warning(body(13.0)).paint(ui, pos2(10.0, 200.0), 300.0);
+            let _ = Para::warned("", body(13.0), ink).paint(ui, pos2(10.0, 300.0), 300.0);
+        });
+        // Where each letter of each line of the text that starts with `s`
+        // stands across the screen.
+        let letters = |s: &str| -> Vec<Vec<f32>> {
+            let text = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if t.galley.text().starts_with(s) => Some(t),
+                _ => None,
+            });
+            let text = text.unwrap_or_else(|| panic!("{s:?} not drawn: {:?}", texts(&out)));
+            text.galley.rows.iter().map(|row| row.row.glyphs.iter().map(|g| text.pos.x + row.pos.x + g.pos.x).collect()).collect()
+        };
+        let edge = letters("! one line")[0][2];
+        let rows = letters("nobody signs in");
+        assert!(rows.len() > 1, "it wraps");
+        for row in &rows {
+            assert!((row[0] - edge).abs() < 1.0, "every line starts at {edge}: {}", row[0]);
+        }
+        assert!((letters("3 of them failed")[0][0] - edge).abs() < 1.0, "the figure's line too");
+        let bangs: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if t.galley.text() == "!" => Some(t.galley.job.sections[0].format.font_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bangs, [body(13.0), body(13.0)], "one mark a warning, in the words' face, and none for no words");
+        let stands = |k: usize, s: &str| baselines(&out).into_iter().filter(|(t, _)| t.starts_with(s)).nth(k).expect("drawn").1[0].1;
+        // The first text that starts so is the single line, then the long one's.
+        assert!((stands(2, "!") - stands(0, "3 of them")).abs() < 0.6, "the mark on the figure's baseline");
+    }
+
+    /// Words set smaller than the mark that leads them (a sentence that is a
+    /// figure alone) stand on its baseline: its face counts in how deep
+    /// their first line stands. Were theirs alone counted, they would stand
+    /// higher, and the mark hang under them.
+    #[test]
+    fn words_smaller_than_their_mark_stand_on_its_baseline() {
+        let ctx = context();
+        let out = pass(&ctx, vec2(400.0, 100.0), Vec::new(), &mut |ui| {
+            let _ = Para::new("small", body(10.0), Color32::WHITE).led_by_warning(body(16.0)).paint(ui, pos2(10.0, 20.0), 300.0);
+        });
+        let lines = baselines(&out);
+        let on = |s: &str| lines.iter().find(|(t, _)| t == s).unwrap_or_else(|| panic!("{s:?} drawn: {lines:?}")).1[0].1;
+        assert!((on("!") - on("small")).abs() < 0.1, "one baseline: {} and {}", on("!"), on("small"));
     }
 
     #[test]
@@ -8448,6 +8614,9 @@ mod tests {
         assert!(clicked.get());
     }
 
+    /// A list's sentences start on one edge whatever leads them: a warning
+    /// among the upsides has its "!" in the middle of their "+" column. A
+    /// dash is no mark any more: it is set as the words are.
     #[test]
     fn a_listed_sentence_hangs_beside_its_mark_and_any_other_is_set_as_it_is() {
         let ctx = context();
@@ -8456,11 +8625,23 @@ mod tests {
             let _ = Para::listed("+ Anyone can reach it", body(14.0), c).paint(ui, pos2(10.0, 10.0), 400.0);
             let _ = Para::listed("− Nobody signs in", body(14.0), c).paint(ui, pos2(10.0, 60.0), 400.0);
             let _ = Para::listed("+3 is no mark", body(14.0), c).paint(ui, pos2(10.0, 110.0), 400.0);
+            let _ = Para::warned_listed("Everyone has full control", body(14.0), c).paint(ui, pos2(10.0, 160.0), 400.0);
         });
         let drawn: Vec<String> = texts(&out).into_iter().map(|(t, _)| t).collect();
-        for w in ["+", "Anyone can reach it", "−", "Nobody signs in", "+3 is no mark"] {
+        for w in ["+", "Anyone can reach it", "− Nobody signs in", "+3 is no mark", "!", "Everyone has full control"] {
             assert!(drawn.iter().any(|t| t == w), "{w} drawn: {drawn:?}");
         }
+        let set = |w: &str| {
+            let text = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if t.galley.text() == w => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                _ => None,
+            });
+            text.unwrap_or_else(|| panic!("{w} not drawn: {drawn:?}"))
+        };
+        let (up, down) = (set("Anyone can reach it").min.x, set("Everyone has full control").min.x);
+        assert!((up - down).abs() < 0.6, "one edge: {up} and {down}");
+        let (plus, bang) = (set("+").center().x, set("!").center().x);
+        assert!((plus - bang).abs() < 0.6, "one column: {plus} and {bang}");
     }
 
     /// A picture is never sampled at under half its pixels (the window's
@@ -12008,6 +12189,39 @@ mod frame_pieces {
                 assert!(shown.targets[4].0.max.x <= 376.0, "{what}: in its 368 points: {:?}", shown.targets);
             }
         }
+    }
+}
+
+/// What a pass says in the gold, for the tests of a page's warnings.
+#[cfg(test)]
+pub(crate) mod said {
+    use super::*;
+
+    /// Each text of `out` in the gold. A warning's mark set beside its words
+    /// ([`Para::warned`], [`verdict`]) is put back before them, so a warning
+    /// reads "! words" however it was drawn, as it does in the cells; a mark
+    /// with no words beside it is a fault.
+    pub(crate) fn gold(out: &egui::FullOutput) -> Vec<String> {
+        let gold = Pal::now().gold;
+        let (mut marks, mut words) = (Vec::new(), Vec::new());
+        for clipped in &out.shapes {
+            let Shape::Text(text) = &clipped.shape else { continue };
+            let ink = text.galley.job.sections.first().map_or(text.fallback_color, |s| s.format.color);
+            if ink != gold {
+                continue;
+            }
+            if text.galley.text() == WARN.trim_end() {
+                marks.push(text.pos);
+            } else {
+                words.push((text.pos, text.galley.text().to_string()));
+            }
+        }
+        for mark in marks {
+            let beside = words.iter_mut().find(|(at, _)| (at.y - mark.y).abs() < 6.0 && at.x > mark.x && at.x - mark.x < 24.0);
+            let (_, said) = beside.unwrap_or_else(|| panic!("a mark with no words at {mark:?}"));
+            said.insert_str(0, WARN);
+        }
+        words.into_iter().map(|(_, said)| said).collect()
     }
 }
 

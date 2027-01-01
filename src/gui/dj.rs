@@ -31,7 +31,7 @@ use crate::api::types::{MoodFilter, Track};
 use crate::config;
 use crate::dj::{self, EmptyQueueStart, GenreMode};
 use crate::kit::theme::{legacy_conhost, th};
-use crate::kit::{ListView, cursor_ring, dim, width, wrap_whole};
+use crate::kit::{ListView, cursor_ring, dim, warned, width, wrap_whole};
 use crate::tui::app::{Action, Capture, DjEdit, DjGate, SeedList};
 use crate::tui::worker::DjNote;
 
@@ -839,13 +839,14 @@ fn draw_row(frame: &mut Frame, gui: &mut Gui, rect: Rect, row: Row) {
         }
         _ => {
             let room = (rect.width as usize).saturating_sub(label_w + 2 + 2);
-            let words = if view.tone == Tone::Warning { format!("! {}", view.value) } else { view.value.clone() };
+            let words = if view.tone == Tone::Warning { warned(&view.value) } else { view.value.clone() };
             let shown = super::bar::clip(&words, room);
             let style = if held { sel() } else if view.inert { dim() } else { view.tone.style() };
             put(frame, value_end.saturating_sub(width(&shown) as u16), rect.y, &shown, style);
-            // A value that did not fit says itself whole on a dwell.
+            // A value that did not fit says itself whole on a dwell, its words
+            // alone: a tooltip has no mark (the 2026-12-01 ruling).
             if width(&words) > room && !rests {
-                gui.ui.tip(rect, words);
+                gui.ui.tip(rect, view.value.clone());
             }
         }
     }

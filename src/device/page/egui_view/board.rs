@@ -5,11 +5,11 @@
 //! facts and its log. Its rows are the cells' own (cells.rs's [`Row`]s,
 //! made by the same functions with a value column too wide to wrap in),
 //! each set in points on the canvas's grid — the label column and the value
-//! column wrapping by words, the kit's LED where the cells lead a line with
-//! a glyph, the fill meter, the text buttons and the tall primary — so the
-//! two faces say the same words under the same conditions, and a click
-//! here asks for the act the cells register for the same control, only
-//! where they register it.
+//! column wrapping by words, a warning's "!" typed and the kit's LED for
+//! the other glyphs the cells lead a line with ([`Mark`]), the fill meter,
+//! the text buttons and the tall primary — so the two faces say the same
+//! words under the same conditions, and a click here asks for the act the
+//! cells register for the same control, only where they register it.
 //!
 //! The write's, a write done's, a failure's and a format's rows are drawn in
 //! the same grammar from what the model holds for them: the write's words
@@ -17,7 +17,7 @@
 //! failure's log, the format's scan in the SD card row. [`Paint`] is the
 //! grammar, for a card's view too (card.rs).
 
-use egui::{Align, Align2, Color32, Id, Rect, Ui, UiBuilder, pos2, vec2};
+use egui::{Align, Align2, Color32, FontId, Id, Rect, Ui, UiBuilder, pos2, vec2};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 
@@ -121,8 +121,9 @@ impl Grid {
 /// Where a value's words, `runs` at `size` on rows `line_h` tall, stand
 /// their first line's baseline under their row's top, as their paragraph
 /// lays them out ([`Para::baseline`]); for a row of no words, where a line
-/// of the UI face at `size` would. What stands beside them — their LED,
-/// their scan's share, their right-hand words — stands on it.
+/// of the UI face at `size` would. What stands beside them — their LED or
+/// a warning's "!", their scan's share, their right-hand words — stands on
+/// it.
 pub(super) fn words_baseline(ui: &Ui, runs: &[Run], size: f32, line_h: f32) -> f32 {
     let para = if runs.iter().any(|(s, ..)| !s.is_empty()) { Para::runs(runs) } else { Para::new("x", body(size), Color32::WHITE) };
     para.spaced(line_h).baseline(ui)
@@ -261,7 +262,7 @@ pub(super) fn empty(ui: &mut Ui, page: &mut Page, face: &Face, room: Rect) -> Dr
     let floor = if face.live { room.max.y - s.pad_y } else { f32::INFINITY };
     let mut y = room.min.y + s.pad_y;
     if let Some(e) = &page.list_failed {
-        let drawn = Para::new(&e.text(), strong(16.0), pal.gold).spaced(HEAD_H).floor(floor).paint(&card, pos2(grid.x, y), grid.w);
+        let drawn = Para::warned(&e.text(), strong(16.0), pal.gold).spaced(HEAD_H).floor(floor).paint(&card, pos2(grid.x, y), grid.w);
         y += drawn.height();
         if let Some(hint) = e.hint() {
             let drawn = Para::new(&hint, body(DIM.0), pal.dim).spaced(DIM.1).floor(floor).paint(&card, pos2(grid.x, y + LINE_GAP), grid.w);
@@ -338,13 +339,44 @@ pub(super) fn clipped(ui: &mut Ui, room: Rect, salt: &str) -> Ui {
 
 // ── The cells' rows in points ─────────────────────────────────────────────
 
+/// What leads a line of the page, in its colour: a warning's "!", typed as
+/// every warning's is, or the kit's LED, for the other glyphs the cells
+/// lead a verdict with (✓ ✗ ?). Which of them it is comes of the glyph,
+/// never of the colour: the gold is a warning's and a failure's alike.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Mark {
+    Warning(Color32),
+    Led(Color32),
+}
+
+impl Mark {
+    fn ink(self) -> Color32 {
+        let (Mark::Warning(ink) | Mark::Led(ink)) = self;
+        ink
+    }
+
+    /// Drawn in the mark's column, which starts at `x`, [`studio::STATE_INDENT`]
+    /// before the words, for words in `font` on the baseline `on`: the "!"
+    /// in their face on their baseline, the LED on the middle of their small
+    /// letters, each centred 3 points in.
+    pub(super) fn paint(self, ui: &Ui, x: f32, on: f32, font: &FontId) {
+        match self {
+            Mark::Warning(ink) => studio::bang(ui, x + 3.0, on, font, ink),
+            Mark::Led(ink) => {
+                let small = studio::metrics(ui, &body(font.size)).small;
+                studio::led(ui, pos2(x + 3.0, on - small / 2.0), ink);
+            }
+        }
+    }
+}
+
 /// A cells' line as the canvas sets it, the board card's and a card's view's
 /// alike (card.rs reads its rows through it): the glyph the cells lead it
-/// with (a verdict's ✓ ! ✗ ?) as the kit's LED in its colour, their scan
-/// widget at its head (its lit cells and the share after them) as the kit's
-/// meter, and the rest, each piece in its colour, the bold ones semibold.
+/// with (a verdict's ✓ ! ✗ ?) as its [`Mark`], their scan widget at its head
+/// (its lit cells and the share after them) as the kit's meter, and the
+/// rest, each piece in its colour, the bold ones semibold.
 pub(super) struct Lined {
-    pub(super) lamp: Option<Color32>,
+    pub(super) mark: Option<Mark>,
     pub(super) meter: Option<(usize, Option<String>)>,
     pub(super) spans: Vec<(String, Color32, bool)>,
 }
@@ -366,9 +398,9 @@ impl Lined {
         let mut meter = None;
         let text: String = spans.iter().map(|(s, _)| s.as_str()).collect();
         let cells: Vec<char> = text.chars().take(10).collect();
-        let mark = |glyph: &str, c: char| glyph.chars().count() == 1 && glyph.starts_with(c);
-        if cells.len() == 10 && cells.iter().all(|c| mark(g.filled, *c) || mark(g.empty, *c)) {
-            let lit = cells.iter().filter(|c| mark(g.filled, **c)).count();
+        let is = |glyph: &str, c: char| glyph.chars().count() == 1 && glyph.starts_with(c);
+        if cells.len() == 10 && cells.iter().all(|c| is(g.filled, *c) || is(g.empty, *c)) {
+            let lit = cells.iter().filter(|c| is(g.filled, **c)).count();
             drop_chars(&mut spans, 10);
             let head: String = spans.first().map(|(s, _)| s.trim_start().to_string()).unwrap_or_default();
             let share = head.split_whitespace().next().filter(|w| w.len() > 1 && w.ends_with('%') && w[..w.len() - 1].chars().all(|c| c.is_ascii_digit()));
@@ -379,13 +411,14 @@ impl Lined {
             meter = Some((lit, share));
         }
         // A verdict's glyph and the space after it.
-        let mut lamp = None;
+        let mut mark = None;
         if meter.is_none()
             && let Some((first, style)) = spans.first_mut()
         {
             for glyph in [g.ok, g.warn, g.no, g.unknown] {
                 if let Some(rest) = first.strip_prefix(glyph).and_then(|r| r.strip_prefix(' ')) {
-                    lamp = Some(tone(*style, face.pal));
+                    let ink = tone(*style, face.pal);
+                    mark = Some(if glyph == g.warn { Mark::Warning(ink) } else { Mark::Led(ink) });
                     *first = rest.to_string();
                     break;
                 }
@@ -396,12 +429,18 @@ impl Lined {
             .map(|(s, style)| (s, tone(style, face.pal), style.add_modifier.contains(Modifier::BOLD)))
             .filter(|(s, ..)| !s.trim().is_empty())
             .collect::<Vec<_>>();
-        Lined { lamp, meter, spans }
+        Lined { mark, meter, spans }
     }
 
     /// Every word is dim: an explanation's line.
     pub(super) fn dim(&self, face: &Face) -> bool {
-        self.lamp.is_none() && self.meter.is_none() && self.spans.iter().all(|(_, c, _)| *c == face.pal.dim)
+        self.mark.is_none() && self.meter.is_none() && self.spans.iter().all(|(_, c, _)| *c == face.pal.dim)
+    }
+
+    /// The words' face at `size`, as their first run's: what a [`Mark`]
+    /// before them is set in, never the monospace of a figure they open on.
+    pub(super) fn font(&self, size: f32) -> FontId {
+        if self.spans.first().is_some_and(|(.., bold)| *bold) { strong(size) } else { body(size) }
     }
 
     /// The words as runs at `size`, the bold ones semibold and the figures
@@ -674,7 +713,7 @@ pub(super) fn keep(want: &Want, face: &Face, mut values_h: impl FnMut(&[bool]) -
 /// the card's primary will do or what is under way, so it is kept before
 /// the other value rows (contract clause 70): it holds a control (a link,
 /// the next write with its Reset), its first line is led by a gold or a
-/// danger LED (a failure's or a warning's words, what the primary mends),
+/// danger mark (a failure's or a warning's words, what the primary mends),
 /// or it is work under way (its first line a scan, or its words in the
 /// accent: a write, a format, a sync).
 pub(super) fn says(rows: &[&Row], face: &Face) -> bool {
@@ -686,7 +725,7 @@ pub(super) fn says(rows: &[&Row], face: &Face) -> bool {
         _ => return false,
     };
     let pal = face.pal;
-    let warns = first.lamp.is_some_and(|c| c == pal.gold || c == pal.danger);
+    let warns = first.mark.is_some_and(|m| m.ink() == pal.gold || m.ink() == pal.danger);
     let busy = first.meter.is_some() || (!first.spans.is_empty() && first.spans.iter().all(|(_, c, _)| *c == pal.accent));
     warns || busy
 }
@@ -813,7 +852,7 @@ impl<'u, 'f, 'a> Paint<'u, 'f, 'a> {
     }
 
     /// A line of words, in the value column (`value`) or across the
-    /// content: its LED or its meter, its words wrapped by words, and its
+    /// content: its mark or its meter, its words wrapped by words, and its
     /// right-hand words at the column's end where they clear the left's.
     fn line(&mut self, label: Option<&str>, left: &Line, right: Option<&Line>, value: bool) {
         let face = self.face;
@@ -821,7 +860,7 @@ impl<'u, 'f, 'a> Paint<'u, 'f, 'a> {
         let first = self.last.is_none() || label.is_some();
         let (size, line_h) = if lined.meter.is_some() {
             SCAN
-        } else if first || lined.lamp.is_some() {
+        } else if first || lined.mark.is_some() {
             FIRST
         } else if lined.dim(face) {
             DIM
@@ -847,9 +886,8 @@ impl<'u, 'f, 'a> Paint<'u, 'f, 'a> {
         if let Some(label) = label {
             self.grid.label_on(self.ui, label, on, face.pal);
         }
-        if let Some(lamp) = lined.lamp {
-            let face_m = studio::metrics(self.ui, &body(size));
-            studio::led(self.ui, pos2(x + 3.0, on - face_m.small / 2.0), lamp);
+        if let Some(mark) = lined.mark {
+            mark.paint(self.ui, x, on, &lined.font(size));
             x += studio::STATE_INDENT;
         }
         if let Some((lit, share)) = &lined.meter {
@@ -869,22 +907,21 @@ impl<'u, 'f, 'a> Paint<'u, 'f, 'a> {
         self.last = Some(Kind::Line);
     }
 
-    /// A row's right-hand words at `end` (the free figure, gold with its
-    /// LED on a card nearly full) on `on`, the left words' baseline, only
+    /// A row's right-hand words at `end` (the free figure, gold behind its
+    /// "!" on a card nearly full) on `on`, the left words' baseline, only
     /// on a one-line row whose left words, `left_w` from `from`, they clear
     /// by 16 points.
     fn right_words(&self, right: &Line, on: f32, from: f32, end: f32, left_w: f32, one_line: bool) {
         let face = self.face;
         let lined = Lined::of(right, face);
         let runs = lined.runs(PLAIN.0, face);
-        let lamp_w = if lined.lamp.is_some() { studio::STATE_INDENT } else { 0.0 };
-        let w = studio::runs_width(self.ui, &runs) + lamp_w;
+        let mark_w = if lined.mark.is_some() { studio::STATE_INDENT } else { 0.0 };
+        let w = studio::runs_width(self.ui, &runs) + mark_w;
         if !one_line || from + left_w + CLEAR + w > end {
             return;
         }
-        if let Some(lamp) = lined.lamp {
-            let small = studio::metrics(self.ui, &body(PLAIN.0)).small;
-            studio::led(self.ui, pos2(end - w + 3.0, on - small / 2.0), lamp);
+        if let Some(mark) = lined.mark {
+            mark.paint(self.ui, end - w, on, &lined.font(PLAIN.0));
         }
         studio::runs_on(self.ui, end, on, &runs, w + 1.0, Align::Max);
     }
@@ -1159,9 +1196,9 @@ pub(super) mod tests {
     use super::super::{COLUMN_W, ROOMY, show};
     use super::*;
     use crate::admin::{EguiShown, Screen};
-    use crate::device::board::{CardRoot, Clock, Formatted};
+    use crate::device::board::{By, CardRoot, Clock, Count, CountWhy, Formatted, NextState};
     use crate::device::desk::Event as Told;
-    use crate::device::firmware::Mode;
+    use crate::device::firmware::{Image, Mode};
     use crate::device::page::{Kind as GateKind, fixtures};
     use crate::gui::window::studio::Pal;
 
@@ -1291,6 +1328,30 @@ pub(super) mod tests {
         let (pos, galley) = galleys(out).into_iter().find(|(_, g)| g.text() == words).unwrap_or_else(|| panic!("{words:?} drawn"));
         let row = &galley.rows[0];
         pos.y + row.pos.y + row.row.glyphs[0].pos.y
+    }
+
+    /// Every "!" the pass typed stands on the baseline of the words at its
+    /// right in its colour, to a tenth of a point, as it would in one text
+    /// with them. [`studio::said::gold`] takes one up to 6 points off in
+    /// height for theirs, so it would take one that stood where the LED did,
+    /// on the middle of their small letters.
+    pub(in super::super) fn assert_marks_on_their_words(out: &FullOutput) {
+        // Each text drawn: its colour, where it starts, and the baseline of
+        // its first line.
+        let lines: Vec<(String, Color32, f32, f32)> = galleys(out)
+            .into_iter()
+            .filter_map(|(pos, galley)| {
+                let (row, section) = (galley.rows.first()?, galley.job.sections.first()?);
+                let on = pos.y + row.pos.y + row.row.glyphs.first()?.pos.y;
+                Some((galley.text().to_string(), section.format.color, pos.x, on))
+            })
+            .collect();
+        for (_, ink, x, on) in lines.iter().filter(|(text, ..)| text == "!") {
+            let words = lines.iter().filter(|(_, color, from, _)| color == ink && from > x && from - x < 24.0);
+            let off = words.map(|(.., stands)| stands - on).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+            let off = off.unwrap_or_else(|| panic!("a mark with no words: {lines:?}"));
+            assert!(off.abs() < 0.1, "a mark {off} points over its words' baseline: {lines:?}");
+        }
     }
 
     /// The one colour `words` was set in.
@@ -1458,6 +1519,76 @@ pub(super) mod tests {
         Told::Log { port: Some("COM3".into()), text: text.into(), kind }
     }
 
+    /// A line's mark is the cells' glyph's, never read off its colour: a
+    /// warning's and a failure's are both the gold, and only the first is a
+    /// "!". What a short card keeps still goes by the colour, so the same
+    /// rows are kept as when every glyph was an LED.
+    #[test]
+    fn a_lines_mark_is_its_glyphs_and_the_rows_a_card_keeps_still_go_by_its_colour() {
+        let _en = english();
+        let pal = Pal::now();
+        let full = Rect::from_min_size(Pos2::ZERO, FLOOR);
+        let face = Face { pal: &pal, composition: "", key_hints: false, full, space: super::super::TIGHT, ports: &[], live: true, inert: false };
+        let (g, t) = (glyphs(), crate::kit::theme::th());
+        let gold = Style::default().fg(t.gold);
+        let cases = [
+            (g.warn, gold, Mark::Warning(pal.gold), true),
+            (g.no, gold, Mark::Led(pal.gold), true),
+            (g.ok, Style::default().fg(t.ok), Mark::Led(pal.ok), false),
+            (g.unknown, crate::kit::dim(), Mark::Led(pal.dim), false),
+        ];
+        for (glyph, style, mark, kept) in cases {
+            let line = Line::from(vec![ratatui::text::Span::styled(format!("{glyph} "), style), ratatui::text::Span::styled("words", style)]);
+            assert_eq!(Lined::of(&line, &face).mark, Some(mark), "{glyph:?}");
+            let row = Row::Value { label: Some("Firmware".into()), left: line, right: None };
+            assert_eq!(says(&[&row], &face), kept, "{glyph:?}");
+        }
+    }
+
+    /// Every line the cells lead with "!" is led by it here, typed in its
+    /// words' face on their baseline, the figure a sentence opens on or not;
+    /// the gold dot it had was a failure's too, and told neither. Details'
+    /// value and the port list's failure on the card with no board lead with
+    /// it as well.
+    #[test]
+    fn a_warning_of_the_boards_card_is_led_by_a_typed_mark_and_no_gold_led() {
+        let _en = english();
+        let probe = Headless::new(BOARD);
+        let gold = Pal::now().gold;
+        let mut playing = fixtures::answering_with("COM3", "v0.8.0", |s| s.free = Free::NotCounted);
+        playing.count = Count::Refused { why: CountWhy::Playing, part_way: false };
+        let mut unhad = fixtures::chosen(fixtures::answering("COM3", "v0.8.0"), Image::release("v0.7.0", Mode::Qio), By::Sheet, None);
+        unhad.next.as_mut().expect("its next write").state = NextState::Failed(DeviceError::Firmware("v0.7.0 did not come".into()));
+        let cases = [
+            (fixtures::old("COM3", "v0.7.0"), "! Update available · v0.7.0 → v0.8.0", strong(FIRST.0)),
+            (fixtures::answering_with("COM3", "v0.8.0", |s| s.free = Free::Bytes(700_000_000)), "! 0.7 GB free", body(PLAIN.0)),
+            (playing, "! Pause the music on the player first, then count.", body(FIRST.0)),
+            (unhad, "! v0.7.0 did not come", body(FIRST.0)),
+        ];
+        for (board, words, font) in cases {
+            let (mut page, _ends) = page_with(|e| e.boards(vec![board]));
+            let out = probe.settle(&mut page);
+            let said = studio::said::gold(&out);
+            assert!(said.iter().any(|s| s == words), "{words:?} in {said:?}");
+            assert!(leds(&out, gold).is_empty(), "{words:?}: the mark in the dot's place, never both");
+            assert_eq!(looks(&out, "!"), [(gold, font)], "{words:?}: its mark in its words' face");
+            assert_marks_on_their_words(&out);
+        }
+        // Details, where the player's own image could not be had: text.
+        let (mut page, _ends) = page_with(|e| {
+            e.tell([Told::Target(fixtures::pin()), Told::FirmwareFailed(DeviceError::Firmware("the download stopped".into()))]);
+            e.tell([Told::Board(fixtures::answering("COM3", "v0.8.0"))]);
+            e.tell([Told::Watch { ports: vec!["COM3".into()], others: Vec::new() }]);
+        });
+        page.act(Act::Details);
+        let out = probe.settle(&mut page);
+        assert_eq!(color_of(&out, "! the download stopped"), gold);
+        let (mut page, _ends) = page_with(|e| e.tell([Told::Failed(DeviceError::List("access denied".into()))]));
+        let out = probe.settle(&mut page);
+        assert_eq!(studio::said::gold(&out), ["! could not list the serial ports: access denied"]);
+        assert_eq!(looks(&out, "!"), [(gold, strong(16.0))]);
+    }
+
     #[test]
     fn done_is_the_card_again_with_details_open_on_its_facts_its_log_and_its_two_links() {
         let _en = english();
@@ -1513,7 +1644,7 @@ pub(super) mod tests {
         assert_drew(&out, &[chip, "It cannot start until it is written again.", "unknown until the firmware runs again"]);
         assert_eq!(looks(&out, chip)[0], (pal.gold, strong(FIRST.0)), "the chip's words semibold in the gold");
         assert_eq!(color_of(&out, "It cannot start until it is written again."), pal.dim, "its line dim, never gold");
-        assert_eq!(leds(&out, pal.gold).len(), 1, "the chip's gold LED");
+        assert!(leds(&out, pal.gold).len() == 1 && !drew(&out, "!"), "a failure's: the chip's gold LED, no warning's mark");
         assert_eq!(leds(&out, pal.dim).len(), 1, "the card row's dim one");
         assert_eq!(color_of(&out, "unknown until the firmware runs again"), pal.dim);
         assert_drew(&out, &["TRY AGAIN", "PORT"]);

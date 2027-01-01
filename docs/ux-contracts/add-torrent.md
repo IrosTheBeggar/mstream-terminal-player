@@ -78,7 +78,7 @@ cells at most (47 at 100 columns with the queue open). Top to bottom:
   tall primary, the primary as a slab.
 - **The gate's words**, when it has any, under the title in place of the
   blank row: that the server is being asked (ACCENT), or why it can't take
-  one — its own reason, whole, GOLD. Four rows at most.
+  one — its own reason, whole, GOLD behind its `!`. Four rows at most.
 - **No source yet: the two boxes.** A tall frame the block's width,
   `Choose a .torrent file…` (the native dialog); `type a path ▸` at the
   right under it; the record's `or` between two rules; then the link's
@@ -99,7 +99,8 @@ cells at most (47 at 100 columns with the queue open). Top to bottom:
   never the library. Then, for a file, `[ ] Force fresh download`.
 - **The primary**, tall and the block's width, `Add torrent ▸`; under it
   `checking for files already on the server…` while the check is out, or
-  the last refusal, GOLD, whole, on as many rows as it needs.
+  the last refusal, GOLD behind its `!`, whole, on as many rows as it
+  needs.
 - **What was sent**, `FROM TORRENTS`: a row for each torrent this player
   handed this server from this account, newest first — ✓, the folder, the
   folder it sits in, when. Nothing is drawn until there is one.
@@ -499,3 +500,8 @@ Mine, where the canvas named none: the letters `e` (Metadata) and `l`
   that no server was saved. Enter on a row of that list took the last one's
   folder over to the next one's Files. The room says what every other does
   now, and what is in hand waits for a session.
+- **2026-12-22 — A refusal leads with "! "**, as every warning does
+  (docs/ui-kit.md, Warnings): the server's under the title, the add's under
+  the form, a link that is none, and a folder that would not list. A long
+  one can take a row more, and the smallest window then lists one sent
+  torrent fewer.

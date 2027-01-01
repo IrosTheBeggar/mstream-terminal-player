@@ -71,7 +71,7 @@ url = "http://127.0.0.1:3041"
 
 - `offline` — B alone, with a dead server added to a copy of the seed config:
   queue a folder (playback starts), pick the dead server from the header. The
-  header keeps its label and picker, the room says "{server} is offline —
+  header keeps its label and picker, the room says "! {server} is offline —
   couldn't connect" with "Try again", Space pauses and resumes the queue
   while no session is up, and the picker leads back to B (multi-server
   contract, clause 13).

@@ -541,7 +541,7 @@ pub(super) fn no_rows(gui: &Gui) -> Option<NoRows> {
     Some(match gui.app.search_phase() {
         SearchPhase::Never => return None,
         SearchPhase::Out => NoRows::Waiting(t!("gui.search.searching")),
-        SearchPhase::Failed => NoRows::Failed(format!("! {}", t!("gui.search.failed"))),
+        SearchPhase::Failed => NoRows::Failed(crate::kit::warned(&t!("gui.search.failed"))),
         SearchPhase::Landed if gui.app.search.loading => NoRows::Waiting(t!("busy.listing")),
         SearchPhase::Landed if found_none => NoRows::Empty(t!("gui.search.none")),
         // Every class it found is switched off, or what was opened did not

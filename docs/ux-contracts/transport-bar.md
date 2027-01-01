@@ -94,8 +94,9 @@ opens the queue.
    next key or button is done with a note of the shell's under the App's
    *(2026-12-22)*; the shell's is dim, its error gold; the App's Info dim,
    Busy in the accent, a landing's Success in the ok green, Plain in the
-   text colour (discovery-page clause 118). Now Playing, which has no bar,
-   writes its note on a row of its own.
+   text colour (discovery-page clause 118). An error of either leads with
+   "! ", inside the note's columns *(2026-12-22)*. Now Playing, which has no
+   bar, writes its note on a row of its own.
 8. **The card**, 44 columns at the right edge, four rows: the cover, eight
    by four cells, the playing track's picture once it is decoded and an
    empty dim frame until then; four lines from two columns past it — the
@@ -187,9 +188,9 @@ opens the queue.
     cells fill and unlit beyond, with no look of their own under the
     pointer; the readout in the monospace, dim, at its slot's right. The
     note in its slot as the kit sets a page's note: its words at 13 points,
-    its figures in the monospace, in its tone (clause 7, the accent amber),
-    on the readout's baseline, as the cells' bottom row stands both, so its
-    tails stay inside the bar.
+    its figures in the monospace, in its tone (clause 7, the accent amber;
+    an error's "! " is among its words), on the readout's baseline, as the
+    cells' bottom row stands both, so its tails stay inside the bar.
 19. **The card**: the cover 64 points square at the opening size, the
     picture made into a texture once at the size the slot draws it, with
     the desk's corners; until it is decoded, a hairline square in the
@@ -365,3 +366,9 @@ each half on its own, as the plan's decision D13 drew it:
   repeat. Whichever came last shows now, in the bar and on Now Playing.
   What the App says twice in the same words is no news the second time; what
   the shell does is, after a press.
+- **2026-12-22 — An error leads with "! " (clauses 7 and 18).** The note
+  told a failure by its gold alone, and every line in the gold is to lead
+  with "! " (docs/ui-kit.md, Warnings). It does in both faces and on Now
+  Playing, the shell's and the App's alike; the other news have none. What
+  is fitted to the note's columns before it is kept gives up two of them
+  for it, and a longer form of an error is said only where it fits with it.

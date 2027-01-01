@@ -42,7 +42,7 @@ use crate::api::{ApiError, Client};
 use crate::kit::pace::{Expecting, REDRAW_ANYWAY};
 use crate::kit::theme::th;
 use crate::kit::{
-    GroundGuard, POINTER_RESET, Patch, Surface, accent, bold, dim, set_pointer_shape, theme, width,
+    GroundGuard, POINTER_RESET, Patch, Surface, accent, bold, dim, set_pointer_shape, theme, warned, width,
 };
 
 /// How long to wait for input before the next pass anyway: the resolution
@@ -746,8 +746,22 @@ pub(crate) fn draw_header_as(frame: &mut Frame, area: Rect, title: &str, right: 
     frame.render_widget(Paragraph::new(Span::styled(right.to_string(), dim())).alignment(Alignment::Right), head);
 }
 
-/// The bottom edge: one status line (an error in gold, a note in dim, a
-/// busy line in the accent — busy wins) above the keyboard tips.
+/// What a room's bottom line says: what it is busy with, in the accent,
+/// else its note, an error in gold behind its mark ([`warned`]) and any
+/// other dim. One line, never two: busy words drawn over a longer note
+/// would leave the end of it standing after them. A busy line with no words
+/// (the folder list asked for as one types) hides no note.
+fn foot_words(note: Option<&(String, bool)>, busy: Option<&str>) -> Option<Span<'static>> {
+    match (busy.filter(|busy| !busy.is_empty()), note) {
+        (Some(busy), _) => Some(Span::styled(busy.to_string(), accent())),
+        (None, Some((text, true))) => Some(Span::styled(warned(text), Style::default().fg(th().gold))),
+        (None, Some((text, false))) => Some(Span::styled(text.clone(), dim())),
+        (None, None) => None,
+    }
+}
+
+/// The bottom edge: one status line ([`foot_words`]) above the keyboard
+/// tips.
 pub(crate) fn draw_bottom(
     frame: &mut Frame,
     area: Rect,
@@ -757,12 +771,8 @@ pub(crate) fn draw_bottom(
 ) {
     let width = area.width.saturating_sub(4);
     let line = Rect { x: area.x + 2, y: area.y + area.height.saturating_sub(2), width, height: 1 };
-    if let Some((text, is_err)) = note {
-        let style = if *is_err { Style::default().fg(th().gold) } else { dim() };
-        frame.render_widget(Paragraph::new(Span::styled(text.clone(), style)), line);
-    }
-    if let Some(busy) = busy {
-        frame.render_widget(Paragraph::new(Span::styled(busy.to_string(), accent())), line);
+    if let Some(words) = foot_words(note, busy) {
+        frame.render_widget(Paragraph::new(words), line);
     }
     let tips_rect = Rect { x: area.x + 2, y: area.y + area.height.saturating_sub(1), width, height: 1 };
     frame.render_widget(Paragraph::new(Span::styled(tips.to_string(), dim())), tips_rect);
@@ -785,9 +795,7 @@ pub(crate) fn body_column(area: Rect, hosted: bool) -> Rect {
 
 /// A room's bottom edge, standalone or hosted. Standalone it is
 /// [`draw_bottom`]. Hosted, the tips are the host's footer's to show, so
-/// the area's last row carries the status line alone: the busy line in
-/// the accent when there is one, else the note (an error in gold, a note
-/// in dim).
+/// the area's last row carries the status line alone ([`foot_words`]).
 pub(crate) fn draw_foot(
     frame: &mut Frame,
     area: Rect,
@@ -806,15 +814,8 @@ pub(crate) fn draw_foot(
         width: area.width.saturating_sub(4),
         height: 1,
     };
-    let span = match (busy, note) {
-        (Some(busy), _) => Span::styled(busy.to_string(), accent()),
-        (None, Some((text, is_err))) => {
-            let style = if *is_err { Style::default().fg(th().gold) } else { dim() };
-            Span::styled(text.clone(), style)
-        }
-        (None, None) => return,
-    };
-    frame.render_widget(Paragraph::new(span), line);
+    let Some(words) = foot_words(note, busy) else { return };
+    frame.render_widget(Paragraph::new(words), line);
 }
 
 /// A hosted room's chip (the beta mark), in gold and flush with the right
@@ -1173,6 +1174,28 @@ pub(crate) mod hosting {
     pub(crate) fn row(buf: &Buffer, y: u16) -> String {
         (buf.area.left()..buf.area.right()).map(|x| buf[(x, y)].symbol()).collect()
     }
+
+    /// What the buffer holds in the gold, a run of cells a string, top to
+    /// foot: a warning's row, its mark and its words in the one ink.
+    pub(crate) fn gold(buf: &Buffer) -> Vec<String> {
+        let gold = crate::kit::theme::th().gold;
+        let mut runs = Vec::new();
+        for y in buf.area.top()..buf.area.bottom() {
+            let mut run = String::new();
+            for x in buf.area.left()..buf.area.right() {
+                let cell = &buf[(x, y)];
+                if cell.fg == gold {
+                    run.push_str(cell.symbol());
+                } else if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+            }
+            if !run.is_empty() {
+                runs.push(run);
+            }
+        }
+        runs
+    }
 }
 
 #[cfg(test)]
@@ -1183,7 +1206,7 @@ mod tests {
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::KeyEventKind;
 
-    use super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, outside, row};
+    use super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, gold, outside, row};
 
     const CLICK: u16 = 50;
     const QUIT: u16 = 999;
@@ -1355,6 +1378,52 @@ mod tests {
             draw_bottom(frame, frame.area(), Some(&("a note".to_string(), true)), Some("busy"), "x quit")
         });
         assert_eq!(standalone, bottom, "standalone, the foot is the bottom edge");
+    }
+
+    /// The line says one thing: standalone, the busy words were drawn over
+    /// the note, and the end of a longer one stood after them. An error
+    /// leads with its mark, the one line that does. A busy line with no
+    /// words, the folder list asked for as one types, leaves the note up:
+    /// hosted, it went blank.
+    #[test]
+    fn a_foot_says_one_thing_and_leads_an_error_alone() {
+        let error = ("could not reach the server".to_string(), true);
+        let news = ("could not reach the server".to_string(), false);
+        for hosted in [false, true] {
+            let said = |note: &(String, bool), busy: Option<&str>| {
+                let buf = draw_with((40, 10), |frame| draw_foot(frame, frame.area(), Some(note), busy, "", hosted));
+                (row(&buf, if hosted { 9 } else { 8 }).trim().to_string(), gold(&buf))
+            };
+            let led = "! could not reach the server".to_string();
+            assert_eq!(said(&error, None), (led.clone(), vec![led.clone()]), "hosted: {hosted}");
+            assert_eq!(said(&error, Some("")), (led.clone(), vec![led]), "a busy line with no words, hosted: {hosted}");
+            assert_eq!(said(&news, None), (news.0.clone(), Vec::new()), "hosted: {hosted}");
+            assert_eq!(said(&error, Some("saving…")), ("saving…".to_string(), Vec::new()), "no tail of the note, hosted: {hosted}");
+        }
+    }
+
+    /// Some of our own errors end on what to do, or on what comes of it: in
+    /// 100 columns they stand whole behind their mark, in every language. The
+    /// one of a page has its line, 96 cells of it; the rooms' fit in the 79
+    /// that they have in the GUI, with a name of nine letters in it.
+    #[test]
+    fn the_foots_longest_errors_stand_whole_behind_their_mark_in_every_language() {
+        // A wide letter's second cell reads as a blank.
+        let bare = |text: &str| text.replace(' ', "");
+        for (code, _) in crate::setup::LANGS {
+            let note = (t!("sta.gate_forbidden", locale = code).to_string(), true);
+            assert_ne!(note.0, "sta.gate_forbidden", "{code}");
+            let buf = draw_with((100, 10), |frame| draw_foot(frame, frame.area(), Some(&note), None, "", false));
+            assert_eq!(bare(&row(&buf, 8)), bare(&warned(&note.0)), "{code}: {} cells", crate::kit::width(&note.0));
+            for key in ["fed.unavailable_note", "usr.last_admin_keep", "tor.not_managed", "fed.inbox_full"] {
+                let words = t!(key, locale = code, user = "christian").to_string();
+                assert_ne!(words, key, "{code}");
+                let mut probe = Probe { note: Some((words.clone(), true)), ..Probe::default() };
+                let foot = row(&draw_hosted(&mut probe, (100, 30), WINDOW), 23);
+                let whole = format!("{}{}", "·".repeat(19), bare(&warned(&words)));
+                assert!(bare(&foot).starts_with(&whole), "{code}: {} cells: {foot}", crate::kit::width(&words));
+            }
+        }
     }
 
     #[test]

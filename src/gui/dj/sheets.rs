@@ -23,7 +23,7 @@ use tui_input::backend::crossterm::EventHandler;
 use crate::api::types::GenreSource;
 use crate::dj::{self, GenreMode};
 use crate::kit::theme::{legacy_conhost, th};
-use crate::kit::{ListView, dim, scroll_list, width, wrap_whole};
+use crate::kit::{ListView, dim, scroll_list, warned, width, wrap_whole};
 use crate::tui::app::{DjEdit, DjRow};
 
 use super::super::{Act, Gui, List, accent, bright_bold, put, sel};
@@ -359,7 +359,7 @@ fn title_of(open: &Open, gui: &Gui) -> (String, (String, Tone)) {
         ),
         Draft::Sonic { on, floor, .. } => {
             let value = match super::sonic_drop(gui).filter(|_| open.draft.same(&open.was)) {
-                Some(why) => (format!("! {why}"), Tone::Warning),
+                Some(why) => (warned(&why), Tone::Warning),
                 None => super::sonic_value(*on, *floor),
             };
             (t!("gui.dj.sonic").to_string(), value)
@@ -1118,7 +1118,8 @@ fn draw_genres(frame: &mut Frame, gui: &mut Gui, rect: Rect, open: &Open) -> Opt
         return note;
     }
     if let Some(err) = &picker.failed {
-        put(frame, x0, y, &t!("gui.dj.genres_failed"), Style::default().fg(th().gold));
+        let words = crate::kit::warned(&t!("gui.dj.genres_failed"));
+        put(frame, x0, y, &super::super::bar::clip(&words, TEXT_W as usize), Style::default().fg(th().gold));
         put(frame, x0, y + 1, &super::super::bar::clip(err, TEXT_W as usize), dim());
         return note;
     }

@@ -2382,7 +2382,7 @@ pub(crate) fn disconnected_view(gui: &Gui) -> Disconnected {
         Disconnected::Offline {
             // Every gold line leads with "! " (the 2026-12-01 ruling); it is
             // put here, in the one view, so neither face adds its own.
-            line: format!("! {}", t!("gui.srv.offline", server = server)),
+            line: crate::kit::warned(&t!("gui.srv.offline", server = server)),
             hint: t!("gui.srv.offline_hint").to_string(),
         }
     } else {
@@ -2882,10 +2882,8 @@ fn draw_error(frame: &mut Frame, inner: Rect, y: u16, floor: u16, words: &str) {
         rows.push(super::bar::clip(&last, room).into_owned());
     }
     let y = y.min(floor.saturating_sub(rows.len() as u16));
-    let gold = Style::default().fg(th().gold);
-    put(frame, inner.x + 2, y, "!", gold);
-    for (row, y) in rows.iter().zip(y..) {
-        put(frame, inner.x + 4, y, row, gold);
+    for (row, y) in crate::kit::hung(rows).iter().zip(y..) {
+        put(frame, inner.x + 2, y, row, Style::default().fg(th().gold));
     }
 }
 
@@ -6117,12 +6115,13 @@ mod tests {
         assert!(gui.servers.form.is_none() && gui.servers.owed.is_none());
     }
 
-    /// The line at the bottom cut these short in half of the languages.
+    /// The line at the bottom cut these short in half of the languages. The
+    /// second is a warning there, its "! " in the same cells.
     #[test]
     fn what_the_line_says_of_a_sign_in_is_whole_in_every_language() {
         let Some(code) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
         let room = usize::from(super::super::bar::note_width(super::super::MIN_W));
-        for words in [t!("gui.srv.sign_in"), t!("gui.srv.removed_not_signin")] {
+        for words in [t!("gui.srv.sign_in").to_string(), crate::kit::warned(&t!("gui.srv.removed_not_signin"))] {
             assert!(crate::kit::width(&words) <= room, "{code}: {words}");
         }
     }
@@ -6482,7 +6481,7 @@ mod tests {
         gui.servers.form.as_mut().unwrap().password = "wrong".into();
         gui.act(Act::FormSubmit);
         let said = |gui: &Gui| gui.note().map(|(text, _)| text);
-        for (error, line) in [("no answer", "this server needs a sign-in"), ("login failed", "login failed")] {
+        for (error, line) in [("no answer", "this server needs a sign-in"), ("login failed", "! login failed")] {
             deliver(&mut gui, failed(ATTIC, error));
             assert_eq!(gui.servers.form.as_ref().and_then(|f| f.error.as_deref()), Some("no answer"));
             assert_eq!(said(&gui).as_deref(), Some(line));
@@ -7398,14 +7397,14 @@ mod tests {
         next_frame(&mut gui);
         assert_eq!(line(&gui), why, "it stands again, whatever was pressed meanwhile");
         app_says(&mut gui, "connection lost", MessageKind::Error);
-        assert_eq!(line(&gui), "connection lost", "an error that is none of its answers");
+        assert_eq!(line(&gui), "! connection lost", "an error that is none of its answers");
 
         gui.servers.drop_open = false;
         next_frame(&mut gui);
         assert_eq!(gui.app.session.server_id, ATTIC);
         assert_ne!(line(&gui), why, "the parent is being reached");
         app_says(&mut gui, "no such song", MessageKind::Error);
-        assert_eq!(line(&gui), "no such song", "an error is news again");
+        assert_eq!(line(&gui), "! no such song", "an error is news again");
 
         // It answers after all: it is to be left as before. What a room asks for
         // there it refuses, and what is saved there.
@@ -7429,7 +7428,7 @@ mod tests {
         let playlist = ApiCmd::SavePlaylist { name: "Road trip".into(), files: Vec::new() };
         deliver(&mut gui, refused(playlist, "not found: api/v1/playlist/save"));
         next_frame(&mut gui);
-        assert_eq!(line(&gui), "not found: api/v1/playlist/save", "a playlist that was not saved");
+        assert_eq!(line(&gui), "! not found: api/v1/playlist/save", "a playlist that was not saved");
 
         // Where the App says nothing of an answer, what it said last stays the
         // news it was, the next time too.

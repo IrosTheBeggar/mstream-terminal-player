@@ -1528,8 +1528,9 @@ the other contracts are the chrome plan's.
     Ruling 1 (20-point rows) is for the rooms' lists; the nav keeps the
     cells' 16-point lines, and a queue item its three cell rows. Rulings 2,
     3, 4 and 9 are the modals'. Ruling 6 ("! " before every gold line) is a
-    change of its own, and 8 the Albums wall's. Ruling 10 (Sonic path's
-    verbs on two rows) ends what clause 6 says of *Save as playlist…*, when
+    change of its own (*done 2026-12-22, in every room and on the other
+    pages, in both faces*: docs/ui-kit.md, Warnings), and 8 the Albums
+    wall's. Ruling 10 (Sonic path's verbs on two rows) ends what clause 6 says of *Save as playlist…*, when
     that room has its egui face.
   - **The looks the canvas chose that the cells do not have**, each the
     plan's decision as built:

@@ -747,12 +747,12 @@ answer and the visit (the session generation, clause 31).
 82. **A 403 re-pings before it names a reason** (the sonic-path contract's
     clause 40, same probe, reading this room's gate): the gate still on →
     clause 81's sentence and Check again (the index is not there yet); the
-    gate gone → "Sonic discovery has been switched off on this server."
+    gate gone → "! Sonic discovery has been switched off on this server."
     in the pane (no state line since 2026-10-16), no retry, and the row
     goes with the next ping (clause 1). A failed probe leaves no "asking…" standing. Entering
     the room while the probe is out starts the visit afresh but asks
     nothing: the probe's verdict lands first.
-83. **Transport and server errors** say "couldn't reach this source" (the
+83. **Transport and server errors** say "! couldn't reach this source" (the
     webapp's words) in the warning colour, with **Try again**, in the
     panes of the half that failed — the line alone says so since the
     state line left (2026-10-16) — and the other half's rows stand, as do
@@ -1537,9 +1537,9 @@ three other Boukmanflow albums, the destination `copies` with
      wheel scrolls), Enter the held row's action, `x` cancels the held
      running or waiting copy, `X` clears finished, Esc closes — copies
      keep running. **States**: asking — "asking your server for copies…"
-     (ACCENT) under the header; the first ask failed — "couldn't load
+     (ACCENT) under the header; the first ask failed — "! couldn't load
      copies: your server didn't answer" (GOLD) with `[ Try again ]`
-     (Enter); a refresh failed — the last rows stay, "couldn't refresh:
+     (Enter); a refresh failed — the last rows stay, "! couldn't refresh:
      your server didn't answer · next try in 8 s" (GOLD;
      `App::keep_next_try`) with Try again beside Clear finished; empty —
      "Nothing copying." alone (its second line, "Start one with c on a
@@ -1576,8 +1576,10 @@ three other Boukmanflow albums, the destination `copies` with
      a copy a notch; a click on an action or an `[X]` acts and the room
      beneath is inert. Enter with nothing held after a failed ask asks
      again. A refused Retry, a cancel or a clear the server refused
-     leave their words GOLD in the same bottom-left slot ("couldn't
-     start: …", "couldn't cancel: …", "couldn't clear: …"). "· next try
+     leave their words GOLD in the same bottom-left slot ("! couldn't
+     start: …", "! couldn't cancel: …", "! couldn't clear: …"), and on
+     the free row above it where the buttons would cut them, the "! "
+     counted *(2026-12-22)*. "· next try
      in N s" follows a refresh's error only while a copy is live — the
      poll runs only then. The verbs line's indicator is hidden while the
      list is open (clause 116). Its title row and `[X]` stay: the list
@@ -1598,7 +1600,9 @@ three other Boukmanflow albums, the destination `copies` with
      {server}", "into {library}", "· {title}") is added only when the
      whole note fits; server words that still overflow clip with `…` (a
      trailing space trimmed first) and stay whole in the Copies list and
-     the Keep modal. The next note replaces it, as every App message does.
+     the Keep modal. A GOLD one leads with "! " there, and fits what that
+     leaves of the cells *(2026-12-22)*. The next note replaces it, as
+     every App message does.
      **A start whose window closed before it answered** (Esc on
      `[ Adding… ]` or `[ Retrying… ]`) lands all the same, and the note
      says what came of it (`App::keep_take_landed`): its copy live,
@@ -1849,7 +1853,7 @@ view, the save, the folders) and the data layer's `fold_base`,
      DIM `—` for a missing value): the field's hint, or the GOLD words
      under it, say the rest, and the row holds its place so the field
      never moves under the caret. While this item's path would pass 500
-     characters, GOLD "Too long for the server · over 500 characters" in
+     characters, GOLD "! Too long for the server · over 500 characters" in
      the row's place — every copy's words — no fault of the layout's:
      Save takes it; measured as the server's `renderTarget` and the
      webapp's `previewTarget` measure it (`KeepView::rendered_len_for`):
@@ -1898,7 +1902,8 @@ view, the save, the folders) and the data layer's `fold_base`,
      after the caret `▏` (legacy `│`) — the one "how to write it": a
      plain name, a `/`, two variables — tail-scrolled behind a `…`; what
      was typed stays in it while a preset is chosen; under the field the
-     **validator's words** GOLD, wrapped at its 72 cells, three rows at
+     **validator's words** GOLD, led by "! " and the rows after the first
+     under the words, wrapped in its 72 cells, three rows at
      most then `…` — the phone's and the webapp's, by the server's own
      codes (`validate_layout`): "Unknown variable {{ARTST}}." (the token
      as typed; the variables row right under the words is the list of
@@ -1934,7 +1939,7 @@ view, the save, the folders) and the data layer's `fold_base`,
      hover BRIGHT; the folder the layout starts in BOLD among its
      neighbours; the kit's bar at col 78 past three) — and one note where
      there is one: DIM "Looking up…" while the listing is out; GOLD
-     "Couldn't list this folder: {the server's words}" where it failed
+     "! Couldn't list this folder: {the server's words}" where it failed
      with anything but a 404 (a 403, no answer — the head right above
      names the folder), and for a 404 of the library's own root (one the
      server no longer lists: no file creates a library); the same line
@@ -1950,10 +1955,11 @@ view, the save, the folders) and the data layer's `fold_base`,
      server's 404 says it is not there (`Cannot read directory …
      (ENOENT)`: a typed lead two folders deep, none of them there — as
      the webapp's `dmBrowseMissing` reads a failed listing); GOLD
-     "“{folder}” has a brace, so a layout can't start in it" for such a
+     "! “{folder}” has a brace, so a layout can't start in it" for such a
      folder just pressed (nothing else changes); DIM "No folders in
      here" for an empty folder — each clipped at the border, the whole in
-     its tooltip only where it is clipped. **A row pressed** (Enter,
+     its tooltip only where it is clipped (its words alone, without the
+     "! "). **A row pressed** (Enter,
      Space, a click) starts the layout there (the webapp's
      `startLayoutAt`): Custom's leading folders become that folder — from
      a preset the folder goes in front of it (`fold_base`) — Custom is
@@ -1974,7 +1980,7 @@ view, the save, the folders) and the data layer's `fold_base`,
      same files in the same place), nothing dirty until edited, the
      preview drawn as the server holds it — base folder and layout apart,
      so a folder whose name has a brace reads as the folder it is — and
-     for such a folder the field's one GOLD row "“{{PEER}}” would read as
+     for such a folder the field's one GOLD row "! “{{PEER}}” would read as
      a variable · rename it, or choose a layout" with Save off; a preset
      over it is an edit (the server's name, not that folder). A library's
      own layout that leaves with its library (← → to one without it)
@@ -2088,12 +2094,13 @@ view, the save, the folders) and the data layer's `fold_base`,
      105); in "a file in the way" (clause 110) a
      saved place that differs from the one the copy ran with turns Close
      into Retry, "Retry adds to …" under In. **A refusal** (400, 403,
-     any other): GOLD, the server's words as sent — no prefix, as the
-     webapp draws them — under the field (under the radios with a
-     preset, above the folders button) — "destination: you cannot put
-     files into library 'music'" — wrapped at the field's 72 cells (76
-     under the radios), three rows at most, then `…`; no answer: "your server
-     didn't answer"; the fields, the hand (on Save where it was nowhere)
+     any other): GOLD, the server's words as sent, led by "! " alone (the
+     webapp draws them with no prefix), under the field — under the radios
+     with a preset, above the folders button — "! destination: you cannot
+     put files into library 'music'" — wrapped in the field's 72 cells (76
+     under the radios), the rows after the first under the words, three
+     rows at most, then `…`; no answer: "! your server didn't answer"; the
+     fields, the hand (on Save where it was nowhere)
      and Save stay; any edit clears the words.
 145. **A start sends the place it showed** — every `ApiCmd::JobStart`
      carries `destination` (`{vpath, base, layout}`, its `source`
@@ -2472,12 +2479,12 @@ screen names a choice, a place, a state or an action needed right there**
      "Files go to {library} › {folders}" ("Files go to —" while the field
      is invalid); the note — the picker's `will_create` for the first
      folder not there yet, or one GOLD line in the picker's words, a
-     brace's "“{folder}” has a brace" (`into_braces`); the libraries
+     brace's "! “{folder}” has a brace" (`into_braces`); the libraries
      where 2+ take files; the field (pre-filled with the folder's name
      made safe; empty is the library's top); at most three list rows at
      inner col 3 — "Up to {name}" below the top, then the listed folder's
      folders — or one note ("Looking up…", "No folders in here",
-     "Couldn't list this folder: …"). The note's row comes and goes with
+     "! Couldn't list this folder: …"). The note's row comes and goes with
      the field and the library, as the spec's frames draw it. The listed
      folder is the field's
      where your server has it, else its nearest existing parent, asked of
@@ -4868,3 +4875,11 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   of it stays unsaid: the next read says it. And an album left and opened
   again while its credit was still asked waits for its tracks first; it went
   on loading until it was left.
+- **2026-12-22 — The rest of the gold leads with "! "** (clauses 82, 83, 117,
+  118 and those of Keep a copy). Discover's own two lines, the layout's
+  faults and a refused save, a path too long, the folder lists' failures,
+  Copies' failed asks and its note had none; a job's state and a mark had
+  it. A cut line's tooltip says the words without it. A fault went with it:
+  in Japanese, which has no blanks to break at, the sentence that Discover is
+  switched off lost its end beside the open queue. A refusal written without
+  blanks is broken in Keep a copy's windows too.

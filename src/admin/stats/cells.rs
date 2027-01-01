@@ -11,9 +11,9 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::super::{Screen, draw_bottom, draw_header_as, frame_ground, host_of};
+use super::super::{Screen, draw_foot, draw_header_as, frame_ground, host_of};
 use super::*;
 use crate::kit::theme::th;
 use crate::kit::{self, Surface, bold, dim};
@@ -162,18 +162,7 @@ fn draw_page(frame: &mut Frame, page: &mut Page, area: Rect) {
         _ => None,
     };
     let note = page.note.clone().or(row_note);
-    if page.hosted {
-        let line = Rect { x: area.x + 2, y: area.bottom().saturating_sub(1), width: area.width.saturating_sub(4), height: 1 };
-        if let Some((text, is_err)) = &note {
-            let style = if *is_err { Style::default().fg(th().gold) } else { dim() };
-            frame.render_widget(Paragraph::new(Span::styled(text.clone(), style)), line);
-        }
-        if let Some(busy) = &page.busy {
-            frame.render_widget(Paragraph::new(Span::styled(busy.clone(), crate::kit::accent())), line);
-        }
-    } else {
-        draw_bottom(frame, area, note.as_ref(), page.busy.as_deref(), &footer_hint(page));
-    }
+    draw_foot(frame, area, note.as_ref(), page.busy.as_deref(), &footer_hint(page), page.hosted);
 
     if modal_open {
         page.cells.ui.pointer = live_pointer;
@@ -217,7 +206,7 @@ fn draw_body(frame: &mut Frame, page: &mut Page, column: Rect) {
         return;
     }
     if page.no_api {
-        gold_line(frame, Rect { height: 1, ..body }, &t!("sta.noapi_state"), &t!("sta.noapi_detail"));
+        gold_line(frame, Rect { height: 1, ..body }, &kit::warned(&t!("sta.noapi_state")), &t!("sta.noapi_detail"));
         return;
     }
     match page.tab {
@@ -265,8 +254,9 @@ fn draw_tab_note(frame: &mut Frame, page: &mut Page, at: Rect) {
     }
 }
 
-/// One gold sentence — `• head` bold, the tail after it — for a state the
-/// page has nothing else to show: no Stats API, no plays yet.
+/// One gold sentence — its head bold, the tail after it — for a state the
+/// page has nothing else to show: `! no Stats API`, which is a warning, and
+/// `• no plays yet`, which is none.
 fn gold_line(frame: &mut Frame, at: Rect, head: &str, tail: &str) {
     let gold = Style::default().fg(th().gold);
     let spans = vec![Span::styled(head.to_string(), gold.add_modifier(Modifier::BOLD)), Span::styled(tail.to_string(), gold)];
@@ -925,17 +915,21 @@ fn draw_forget(frame: &mut Frame, page: &mut Page, area: Rect, row: usize) {
         }
         w
     });
-    let inner = kit::modal_frame(frame, area, 70, 10, th().gold);
     let gold = Style::default().fg(th().gold);
-    let lines = vec![
+    // Wrapped here, to the frame's own column, so the frame is as tall as
+    // what it says: at its ten rows a long title took the fact's.
+    let w = kit::modal_rect(area, 70, 10, 10).width.saturating_sub(4) as usize;
+    let mut lines = vec![
         Line::from(Span::styled(t!("sta.forget_title").to_string(), gold.add_modifier(Modifier::BOLD))),
         Line::from(""),
-        Line::from(Span::raw(words.unwrap_or_default())),
-        Line::from(""),
-        Line::from(Span::styled(t!("sta.forget_fact").to_string(), gold)),
     ];
+    lines.extend(kit::wrap_whole(&words.unwrap_or_default(), w).into_iter().map(Line::from));
+    lines.push(Line::from(""));
+    lines.extend(kit::warned_rows(&t!("sta.forget_fact"), w).into_iter().map(|row| Line::from(Span::styled(row, gold))));
+    // Its rows, the blank one and the buttons', and the frame's two.
+    let inner = kit::modal_frame(frame, area, 70, (lines.len() as u16 + 4).max(10), th().gold);
     frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        Paragraph::new(lines),
         Rect { x: inner.x + 1, y: inner.y, width: inner.width.saturating_sub(2), height: inner.height.saturating_sub(2) },
     );
     let y = inner.bottom().saturating_sub(1);
@@ -1072,6 +1066,7 @@ mod tests {
 
     use super::super::tests::*;
     use super::*;
+    use crate::admin::hosting;
     use crate::api::types::OriginSlice;
 
     #[test]
@@ -1095,6 +1090,28 @@ mod tests {
         assert!(row(28).contains(" · "), "the cursor row's words take the area's last row: {}", row(28));
         assert!(row(29).trim().is_empty(), "no tips row of its own: {}", row(29));
         assert!(!footer_hint(&p).is_empty(), "the host asks for the hint instead");
+    }
+
+    /// The page's note is the rooms' foot in both places: its error leads,
+    /// and what the page is busy with leaves no tail of a longer note
+    /// standing after it, which the hosted page's own copy of the line did.
+    #[test]
+    fn the_note_leads_an_error_and_gives_way_whole_to_a_busy_line() {
+        let _en = english();
+        for hosted in [false, true] {
+            let mut p = if hosted { ready().hosted() } else { ready() };
+            p.note = Some(("could not load your listening: connection refused".into(), true));
+            let mut said = |busy: Option<&str>| {
+                p.busy = busy.map(str::to_string);
+                let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                terminal.draw(|frame| if hosted { render_hosted(frame, &mut p, frame.area()) } else { render(frame, &mut p) }).unwrap();
+                let buf = terminal.backend().buffer().clone();
+                (hosting::row(&buf, if hosted { 29 } else { 28 }).trim().to_string(), hosting::gold(&buf))
+            };
+            let led = "! could not load your listening: connection refused".to_string();
+            assert_eq!(said(None), (led.clone(), vec![led]), "hosted: {hosted}");
+            assert_eq!(said(Some("loading older plays…")), ("loading older plays…".to_string(), Vec::new()), "hosted: {hosted}");
+        }
     }
 
     #[test]
@@ -1742,6 +1759,27 @@ mod tests {
         assert!(p.queued.is_none(), "the log has no more pages");
     }
 
+    /// The forget gate is as tall as its words. At ten rows a title of four
+    /// took all that its one fact had, and in German one of two the end of it.
+    #[test]
+    fn the_forget_gate_says_its_fact_whole_below_a_long_title_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        // The words alone: a wrap ends a row at a blank, and a wide letter
+        // has one behind it.
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        for long in ["Says, in the version that was played at the festival", "長い曲名がつづく"] {
+            let mut p = ready();
+            p.history[1].track = Some(track("Nils Frahm", &format!("{long}, ").repeat(12), "Spaces", 2013));
+            p.modal = Modal::Forget(1);
+            let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+            terminal.draw(|frame| render(frame, &mut p)).unwrap();
+            let gold = hosting::gold(terminal.backend().buffer());
+            let said: String = gold.iter().filter(|run| !run.contains(['│', '─'])).map(|run| bare(run)).collect();
+            assert!(said.contains(&bare(&kit::warned(&t!("sta.forget_fact")))), "{code}: {said}");
+        }
+    }
+
     #[test]
     fn the_forget_gate_keeps_on_enter_and_forgets_on_y_then_reloads() {
         let _en = english();
@@ -1758,6 +1796,7 @@ mod tests {
         assert!(frame.contains("Nils Frahm - Says · today") && frame.contains("skipped at 0:08 of 8:15"), "{frame}");
         assert!(frame.contains("It leaves the log and the counts. Nothing else changes."), "{frame}");
         assert!(frame.contains("◂ Keep") && frame.contains("  Forget  ") && frame.contains("y forget · Esc keep"), "{frame}");
+        assert!(frame.contains(&format!("! {}", t!("sta.forget_fact"))) && !frame.contains(&format!("! {}", t!("sta.forget_title"))), "{frame}");
         press(&mut p, KeyCode::Enter);
         assert_eq!(p.modal, Modal::None, "Enter is the safe choice");
         assert!(p.queued.is_none());
@@ -1835,7 +1874,7 @@ mod tests {
         p.apply(Done::Loaded { seq: live, result: Err(ApiError::NotFound("api/v1/stats/summary".into())) });
         assert!(p.no_api);
         let frame = draw(&mut p);
-        assert!(frame.contains("• no Stats API — this server does not have it yet; it arrived in mStream 6.27"), "{frame}");
+        assert!(frame.contains("! no Stats API — this server does not have it yet; it arrived in mStream 6.27"), "{frame}");
         assert!(frame.contains("←→ tab · q quit"), "{frame}");
 
         let mut p = page();
@@ -1843,7 +1882,7 @@ mod tests {
         p.queued = None;
         let live = p.seq;
         p.apply(Done::Loaded { seq: live, result: Err(ApiError::Forbidden("Forbidden".into())) });
-        assert_eq!(note(&p), "this session has no account behind it — the log is per account; sign in with `mstream-player login`");
+        assert_eq!(note(&p), "this session has no account — the log is per account; sign in with `mstream-player login`");
         let mut p = page();
         p.reload(true);
         p.queued = None;

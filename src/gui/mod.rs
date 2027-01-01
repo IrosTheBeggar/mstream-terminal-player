@@ -1680,23 +1680,26 @@ impl Gui {
     /// The note to show and its tone, the newer of the two where both stand:
     /// the shell's own (dim, or the gold for an error), or the App's words in
     /// their kind's — busy in the accent and a landing in the ok green among
-    /// them (the kit's Status line; discovery-page clause 118).
+    /// them (the kit's Status line; discovery-page clause 118). An error
+    /// leads with "! " here, for every face; what is kept stays bare.
     fn note(&self) -> Option<(String, bar::NoteTone)> {
         use bar::NoteTone;
         let covered = self.heard.apps && self.app.message.is_some();
-        if let Some((text, is_err)) = self.note.clone().filter(|_| !covered) {
-            return Some((text, if is_err { NoteTone::Error } else { NoteTone::Dim }));
-        }
-        self.app.message.as_ref().map(|m| {
-            let tone = match m.kind {
-                MessageKind::Error => NoteTone::Error,
-                MessageKind::Info => NoteTone::Dim,
-                MessageKind::Busy => NoteTone::Busy,
-                MessageKind::Success => NoteTone::Success,
-                MessageKind::Plain => NoteTone::Plain,
-            };
-            (m.text.clone(), tone)
-        })
+        let (text, tone) = match self.note.clone().filter(|_| !covered) {
+            Some((text, is_err)) => (text, if is_err { NoteTone::Error } else { NoteTone::Dim }),
+            None => {
+                let m = self.app.message.as_ref()?;
+                let tone = match m.kind {
+                    MessageKind::Error => NoteTone::Error,
+                    MessageKind::Info => NoteTone::Dim,
+                    MessageKind::Busy => NoteTone::Busy,
+                    MessageKind::Success => NoteTone::Success,
+                    MessageKind::Plain => NoteTone::Plain,
+                };
+                (m.text.clone(), tone)
+            }
+        };
+        Some((if tone == NoteTone::Error { crate::kit::warned(&text) } else { text }, tone))
     }
 
     /// [`Gui::note`] in its colour, as the cells draw it.
@@ -5088,6 +5091,36 @@ mod tests {
             says(&mut gui, "no such song", "Queue saved");
             gui.app.message = app(&format!("said {time}"), MessageKind::Info);
             says(&mut gui, time, "Queue saved");
+        }
+    }
+
+    /// A failure leads with one "! ", the shell's and the App's alike, in the
+    /// bar and on Now Playing. No other news does: a landing would read as a
+    /// warning. What is kept has no mark, for a note is told by its words when
+    /// it is to go or to stay.
+    #[test]
+    fn a_failures_note_leads_with_its_mark_and_no_other_news_does() {
+        let _en = crate::setup::tests::in_locale("en");
+        let words = "no such song";
+        for screen in [Screen::Library, Screen::NowPlaying] {
+            let mut gui = test_gui();
+            gui.act(Act::Screen(screen));
+            let says = |gui: &mut Gui, fails: bool, what: &str| {
+                let row = draw(gui).into_iter().find(|row| row.contains(words)).unwrap_or_else(|| panic!("{screen:?}, {what}: said"));
+                assert_eq!(row.matches("! ").count(), usize::from(fails), "{screen:?}, {what}: {row:?}");
+                assert_eq!(row.contains(&format!("! {words}")), fails, "{screen:?}, {what}: {row:?}");
+            };
+            for fails in [true, false] {
+                (gui.app.message, gui.note) = (None, Some((words.into(), fails)));
+                says(&mut gui, fails, "the shell's");
+                assert_eq!(gui.note, Some((words.to_string(), fails)), "kept bare");
+            }
+            gui.note = None;
+            for kind in [MessageKind::Error, MessageKind::Info, MessageKind::Busy, MessageKind::Success, MessageKind::Plain] {
+                gui.app.message = Some(crate::tui::app::Message { text: words.into(), kind });
+                says(&mut gui, kind == MessageKind::Error, &format!("{kind:?}"));
+                assert_eq!(gui.app.message.as_ref().map(|m| m.text.as_str()), Some(words), "kept bare");
+            }
         }
     }
 
@@ -9851,13 +9884,39 @@ mod tests {
             Some("the server hasn't analyzed any music yet — a path needs the discovery scan to have run".into());
         let text = draw(&mut gui).join("\n");
         assert!(text.contains("hasn't analyzed any music"), "got:\n{text}");
+        assert!(!text.contains("! the server"), "a wait is no warning:\n{text}");
         assert!(text.contains("Retry"), "scan-pending is worth retrying:\n{text}");
 
         gui.app.sonic.empty = crate::tui::app::SonicEmpty::TurnedOff;
         gui.app.sonic.note = Some("sonic discovery has been switched off on this server".into());
         let text = draw(&mut gui).join("\n");
-        assert!(text.contains("switched off"), "got:\n{text}");
+        assert!(text.contains("! sonic discovery has been switched off"), "got:\n{text}");
         assert!(!text.contains("Retry"), "nothing to retry when the feature is gone:\n{text}");
+    }
+
+    /// A warning in the narrow room, the queue open, has its "! " before its
+    /// first row alone, and says its last word in a language with no blanks to
+    /// break at, though the room's own are in English as yet: wrapped by words
+    /// such a sentence would stand on one row, cut.
+    #[test]
+    fn a_road_that_cannot_be_plotted_warns_to_its_last_word() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = sonic_gui();
+        gui.queue_open = true;
+        gui.app.sonic.start = Some(track("lib/a.mp3", "A", 200.0));
+        gui.app.sonic.end = Some(track("lib/b.mp3", "B", 210.0));
+        gui.app.sonic.view = crate::tui::app::SonicView::Results;
+        gui.app.sonic.fetched = true;
+        gui.app.sonic.empty = crate::tui::app::SonicEmpty::NotAnalyzed;
+        let note = "開始の曲はまだ解析されていません。解析はサーバーが自分のペースで進めます。";
+        gui.app.sonic.note = Some(note.into());
+        // The room's 47 cells, a wide character two of them.
+        let rows: Vec<String> = draw(&mut gui).iter().map(|row| row.chars().skip(17).take(47).collect()).collect();
+        let screen = rows.join("\n");
+        let at = rows.iter().position(|row| row.starts_with("! ")).unwrap_or_else(|| panic!("no mark:\n{screen}"));
+        assert!(rows[at + 1].starts_with("  ") && !rows[at + 1].starts_with("   "), "in under the words:\n{screen}");
+        let said: String = [&rows[at], &rows[at + 1]].iter().flat_map(|row| row.split_whitespace()).collect();
+        assert_eq!(said, format!("!{note}"), "\n{screen}");
     }
 
     #[test]

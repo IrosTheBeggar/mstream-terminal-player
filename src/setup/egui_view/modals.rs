@@ -113,7 +113,7 @@ pub(super) fn path(ui: &mut Ui, over: Rect, wizard: &mut Wizard, page: &Page) ->
         let mut picked = None;
         if let Some(err) = &draft.error {
             ui.add_space(12.0);
-            studio::line(ui, FOLDER_ROW_H, err, body(13.0), pal.gold);
+            studio::line(ui, FOLDER_ROW_H, &crate::kit::warned(err), body(13.0), pal.gold);
         } else if count > 0 {
             ui.add_space(12.0);
             let h = (count.min(SUGGEST_ROWS) as f32 * FOLDER_ROW_H).min(ui.available_height()).max(FOLDER_ROW_H);
@@ -334,7 +334,7 @@ mod tests {
         // where the list was.
         wizard.apply(Done::Completed { dir: "/srv/music/".into(), listing: Err("EACCES".into()) });
         let (out, _) = probe.settle(&mut wizard);
-        assert_eq!(color_of(&out, "could not list /srv/music/: EACCES"), Some(pal.gold), "{:?}", drawn(&out));
+        assert_eq!(color_of(&out, "! could not list /srv/music/: EACCES"), Some(pal.gold), "{:?}", drawn(&out));
 
         // The close is Esc's: nothing added, and the keyboard goes with the
         // window on the pass it closes.

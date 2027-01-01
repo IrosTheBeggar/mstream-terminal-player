@@ -37,6 +37,7 @@ use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Ui, UiBuilder, Vec2, 
 use super::super::card::{CardSheet, SRow, SheetTab, card_name, codec_words, list_entries, server_name};
 use super::super::cells::card::row_help;
 use super::super::*;
+use super::board::Mark;
 use super::{Drawn, Face, close_tip};
 use crate::device::board::gb;
 use crate::device::card::budget::DEFAULT_MB;
@@ -212,11 +213,11 @@ impl Line {
 }
 
 /// The fit under the rows (clause 49): asked and not yet answered, the
-/// kit's searching shape and its words; answered, its LED, its words in
+/// kit's searching shape and its words; answered, its mark, its words in
 /// their tone and a tight fit's dim line under them.
 enum Fitted {
     Asking(String),
-    Said { lamp: Color32, tone: Color32, words: String, more: Option<String> },
+    Said { mark: Mark, tone: Color32, words: String, more: Option<String> },
 }
 
 /// The body's blocks as this run lays them, and how tall each stands.
@@ -329,27 +330,28 @@ fn fitted(v: &View, pal: &Pal) -> Option<Fitted> {
 
 /// A fit's words and tones from a plan's fit and the card's size, as the
 /// cells' `fit_line` says them (the same keys with the same figures): the
-/// cells' ✓ as the LED in the ok green with the words plain; their ! and ✗
-/// as the LED in the gold with the words gold too, a tight fit's dim line
-/// under them.
+/// cells' ✓ as the LED in the ok green with the words plain; their ✗ as
+/// the LED in the gold with the words gold too, and a tight fit's ! typed
+/// before its gold words, its dim line under them.
 fn said(fit: &Fit, size: u64, pal: &Pal) -> Fitted {
     let used = size.saturating_sub(fit.room).saturating_add(fit.needed);
-    let gold = |words: String, more: Option<String>| Fitted::Said { lamp: pal.gold, tone: pal.gold, words, more };
+    let gold = |mark: Mark, words: String, more: Option<String>| Fitted::Said { mark, tone: pal.gold, words, more };
     if fit.over_cap() {
         let words = t!("dev.card.fit_cap", n = fmt_count(fit.tracks as u64), max = fmt_count(TRACK_CAP as u64));
-        return gold(words.to_string(), None);
+        return gold(Mark::Led(pal.gold), words.to_string(), None);
     }
     if !fit.fits() {
         let head = t!("dev.card.fit_no", gb = gb(fit.short()));
         let over = t!("dev.card.fit_over", used = gb(used), size = gb(size));
-        return gold(format!("{head} · {over}"), None);
+        return gold(Mark::Led(pal.gold), format!("{head} · {over}"), None);
     }
     let spare = fit.room.saturating_sub(fit.needed);
     let after = t!("dev.card.fit_after", used = gb(used), size = gb(size), spare = gb(spare));
     if size > 0 && spare.saturating_mul(20) < size {
-        return gold(format!("{} · {after}", t!("dev.card.fit_tight")), Some(t!("dev.card.fit_tight_2").to_string()));
+        let words = format!("{} · {after}", t!("dev.card.fit_tight"));
+        return gold(Mark::Warning(pal.gold), words, Some(t!("dev.card.fit_tight_2").to_string()));
     }
-    Fitted::Said { lamp: pal.ok, tone: pal.text, words: format!("{} · {after}", t!("dev.card.fit_ok")), more: None }
+    Fitted::Said { mark: Mark::Led(pal.ok), tone: pal.text, words: format!("{} · {after}", t!("dev.card.fit_ok")), more: None }
 }
 
 /// A card's or a library's size in the locale's unit, as the cells say it
@@ -690,8 +692,8 @@ fn budget(ui: &Ui, x: f32, mid: f32, end: f32, mb: u64, (font, ink): (&FontId, C
 
 /// The fit's block, `h` tall, the body wide: asked, the kit's searching
 /// shape (ten unlit segments) and its words in the accent; answered, the
-/// LED at the line's start, the words 16 points in wrapped beside it, and
-/// a tight fit's dim line under them.
+/// fit's mark at the line's start, the words 16 points in wrapped beside
+/// it, and a tight fit's dim line under them.
 fn fit_block(ui: &mut Ui, fit: &Fitted, h: f32, pal: &Pal) {
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -700,13 +702,12 @@ fn fit_block(ui: &mut Ui, fit: &Fitted, h: f32, pal: &Pal) {
         Fitted::Asking(words) => {
             studio::searching_at(ui, pos2(rect.min.x, rect.min.y + FIT_LINE / 2.0), words, w, pal);
         }
-        Fitted::Said { lamp, tone, words, more } => {
+        Fitted::Said { mark, tone, words, more } => {
             let at = pos2(rect.min.x + studio::STATE_INDENT, rect.min.y);
             let room = (w - studio::STATE_INDENT).max(1.0);
-            let drawn = fit_para(words, *tone).paint(ui, at, room);
-            // On the middle of the first line's small letters.
-            let face = studio::metrics(ui, &body(13.5));
-            studio::led(ui, pos2(rect.min.x + 3.0, rect.min.y + face.ascent - face.small / 2.0), *lamp);
+            let para = fit_para(words, *tone);
+            mark.paint(ui, rect.min.x, at.y + para.baseline(ui), &body(13.5));
+            let drawn = para.paint(ui, at, room);
             if let Some(more) = more {
                 let y = drawn.max.y + MORE_GAP + HELP_LINE / 2.0;
                 studio::text(ui, pos2(at.x, y), more, body(13.0), pal.dim, room, Align2::LEFT_CENTER);
@@ -794,6 +795,7 @@ mod tests {
     use egui::{Event, FullOutput, PointerButton};
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+    use super::super::board::tests::{assert_marks_on_their_words, leds};
     use super::*;
     use crate::device::card::worker::{self, Fold, In, Link, Planned, fixtures as cards};
 
@@ -1405,14 +1407,29 @@ mod tests {
         answer(&fold, seq - 1, tight());
         let out = probe.settle(&mut page);
         assert!(drew(&out, last_look) && !drew(&out, "working out what changes…"));
-        // Its own: tight, the LED and the words gold, the dim line under.
+        // Its own: tight, a warning, its words gold behind the typed "!" of
+        // the cells' line, on one baseline with it, the dim line under.
         answer(&fold, seq, tight());
         let out = probe.settle(&mut page);
         let words = "Tight · 61.2 of 63.8 GB after this sync · 2.6 GB to spare";
         assert_drew(&out, &[words, &t!("dev.card.fit_tight_2")]);
         let gold = Pal::now().gold;
-        assert!(out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == gold && r.rect.width() == 6.0)), "the LED gold");
+        assert!(studio::said::gold(&out).contains(&format!("! {words}")), "{:?}", studio::said::gold(&out));
+        assert!(leds(&out, gold).is_empty(), "the mark in the dot's place, never both");
+        assert_marks_on_their_words(&out);
         assert!(find(&out, &t!("dev.card.fit_tight_2")).min.y > find(&out, words).max.y);
+        // No room for it, or more tracks than a card can have: the same
+        // gold, and no warning. The cells lead them with a failure's glyph.
+        let beyond = [
+            (Fit { needed: 30_000_000_000, room: 22_600_000_000, tracks: 4_822 }, t!("dev.card.fit_no", gb = gb(7_400_000_000))),
+            (Fit { needed: 1_000, room: 22_600_000_000, tracks: TRACK_CAP + 1 }, t!("dev.card.fit_cap", n = "20,001", max = "20,000")),
+        ];
+        for (fit, words) in beyond {
+            answer(&fold, seq, Next::Plan(Box::new(Planned { fit: Some(fit), ..Planned::default() })));
+            let out = probe.settle(&mut page);
+            assert!(texts(&out).iter().any(|(t, _)| t.starts_with(&*words)), "{words:?}: {:?}", texts(&out));
+            assert!(leds(&out, gold).len() == 1 && !drew(&out, "!"), "{words:?}: the LED, no mark");
+        }
         // Unasked: no line at all.
         answer(&fold, seq, Next::Unasked);
         let out = probe.settle(&mut page);

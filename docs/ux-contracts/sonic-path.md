@@ -146,7 +146,7 @@ carries the config flag, the route carries the data — so:
     analyzed any music yet, so there's nothing to build a path through. It
     works once the discovery scan has run." with Retry (a scan that
     finished in the meantime resolves on the next try). Flag gone →
-    **turned off**: "Sonic discovery has been switched off on this
+    **turned off**: "! Sonic discovery has been switched off on this
     server.", no retry — and the nav entry goes with the next ping.
 41. Transport/server errors are **transient**: "No matches found." with
     Retry. (The record notes: don't blame the library for a build the
@@ -154,7 +154,7 @@ carries the config flag, the route carries the data — so:
     Only this path's own failure is one *(2026-12-22)*: another request's,
     or that of a path between other ends, leaves the build or the asking for
     a reason (clause 40) on its way.
-42. Per-end **not-analyzed**: name the end that's waiting ("The
+42. Per-end **not-analyzed**: name the end that's waiting ("! The
     starting song hasn't been analyzed yet — wait for the discovery scan or
     pick another." / same for destination), no retry button — the fix is
     editing or waiting.
@@ -362,3 +362,8 @@ Gaps in the shared App that this contract adds (verify at implementation):
   chosen in the results asks at once (clause 22), and the path to the old
   one, still on its way, was shown under the new names and ended the wait.
   An answer names all three now, and one for another path is dropped.
+- **2026-12-22 — "Switched off" leads with "! "** (clause 40), as every
+  warning does (docs/ui-kit.md, Warnings), and so does what is said of a
+  song that has no analysis (clause 42). The room says both in English words
+  of its own until the languages' files have them; they are wrapped whole for
+  the day one has no blanks to break at, as Japanese has none.

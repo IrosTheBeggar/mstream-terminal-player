@@ -428,7 +428,7 @@ fn spot_words(spot: Spot) -> SpotWords {
         Spot::Door => (t!("gui.ytdl.door").to_string(), SpotTone::Accent, false, Some(here(HereAct::Open))),
         Spot::Adding => (t!("gui.ytdl.word.adding").to_string(), SpotTone::Accent, false, None),
         Spot::Added => (t!("gui.ytdl.word.added").to_string(), SpotTone::Ok, true, None),
-        Spot::Failed => (format!("! {}", t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List))),
+        Spot::Failed => (crate::kit::warned(&t!("gui.ytdl.word.failed")), SpotTone::Gold, false, Some(yt(YtAct::List))),
     };
     SpotWords { words, tone, ticked, act }
 }
@@ -612,7 +612,7 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &ytdl::RoomVie
     let problem: Vec<String> = (custom && !typed.trim().is_empty())
         .then(|| layout_problem(&layout_check(typed)))
         .flatten()
-        .map(|p| ytdl::gold_rows(&p.text(), wide))
+        .map(|p| crate::kit::warned_rows(&p.text(), wide))
         .unwrap_or_default();
     let radios = FolderSort::ALL.len().div_ceil(2) as u16;
     let field = if custom { 1 + 3 + problem.len() as u16 + 1 } else { 0 };

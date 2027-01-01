@@ -342,8 +342,8 @@ fn pointer(ui: &Ui, id: Id, log: &mut LogUi, at: &Geom, drawn: &[Drawn], inert: 
 /// message's first character, every one in the line's colour — the danger
 /// red for an error, gold for a warning, the text colour for the rest —
 /// and a highlighted run filled in the accent, its rows in the selection's
-/// ink. With nothing to show, the one sentence; a failure while lines are
-/// held takes the row under them.
+/// ink. With nothing to show, the one sentence; a failure, behind its "! ",
+/// takes the row under the lines while some are held.
 fn paint_rows(ui: &Ui, log: &LogUi, at: &Geom, drawn: &[Drawn], pal: &Pal) {
     if at.rows == 0 && !at.error_row {
         return;
@@ -389,7 +389,7 @@ fn paint_rows(ui: &Ui, log: &LogUi, at: &Geom, drawn: &[Drawn], pal: &Pal) {
         text(ui, pos2(at.text_x, y), words, body(13.0), color, (at.right - at.text_x).max(1.0), Align2::LEFT_CENTER);
     };
     if let Some(error) = &log.model.error {
-        sentence(if at.error_row { at.rows } else { 0 }, error, pal.gold);
+        sentence(if at.error_row { at.rows } else { 0 }, &crate::kit::warned(error), pal.gold);
     } else if held == 0 {
         let words = if !log.model.answered {
             t!("gui.admin.log.waiting")
@@ -801,6 +801,25 @@ mod tests {
         let out = pass(&ctx, &mut log, &column(), Vec::new());
         assert!(texts(&out).iter().any(|(s, _, _)| *s == t!("gui.admin.log.downloading").to_uppercase()), "the busy word");
         log.stop();
+    }
+
+    /// A poll that failed is a warning of ours and leads with "! ", with no
+    /// line held and under the lines; a line the server logged as a warning is
+    /// its own words, in the gold and with nothing before them.
+    #[test]
+    fn a_failed_poll_leads_with_its_mark_and_a_logged_warning_does_not() {
+        let _en = english();
+        let ctx = context();
+        for held in [0, 1] {
+            let mut log = holding((0..held).map(|_| entry(1, "warn", "low on disk")).collect());
+            log.model.fail(&crate::api::ApiError::Network("down".into()));
+            let error = log.model.error.clone().expect("a failure");
+            let _ = pass(&ctx, &mut log, &column(), Vec::new());
+            let out = pass(&ctx, &mut log, &column(), Vec::new());
+            let gold = Some(Pal::now().gold);
+            assert_eq!(ink_of(&out, &crate::kit::warned(&error)), gold, "{held} held: {:?}", texts(&out));
+            assert_eq!(ink_of(&out, "low on disk"), gold.filter(|_| held > 0), "{held} held: {:?}", texts(&out));
+        }
     }
 
     #[test]

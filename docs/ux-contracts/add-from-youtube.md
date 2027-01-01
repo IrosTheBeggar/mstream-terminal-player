@@ -479,7 +479,7 @@ session.
     `keep::set_note`): "Adding “One More Time”…" (ACCENT) once the server
     took it; "Added “One More Time”" (OK) when it lands, the folder
     joining — "· Daft Punk › Discovery" — only where the note is wider than
-    the head (N4, 120 columns); "Couldn't add “Around the World”" (GOLD),
+    the head (N4, 120 columns); "! Couldn't add “Around the World”" (GOLD),
     clipped with `…` (N3). Once per job.
 71. **Tips name a key only where it works**, composed from what the frame
     drew, top to bottom (Main: "a paste replaces the link · e edit tags ·

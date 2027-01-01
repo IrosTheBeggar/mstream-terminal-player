@@ -229,7 +229,7 @@ fn label(ui: &mut Ui, s: &str, pal: &Pal) {
 }
 
 /// A modal's error line in gold, a row of the layout: the kit's verdict,
-/// the cells' dash as its mark, then the words.
+/// a warning's mark, then the words.
 fn error_row(ui: &mut Ui, words: &str, pal: &Pal) {
     let w = ui.available_width();
     let at = ui.cursor().min;
@@ -349,7 +349,7 @@ fn connect(ui: &mut Ui, c: &Connect, pal: &Pal, composition: &str, out: &mut Out
                 Some((words.to_string(), vec![version.clone(), rpc.clone()], pal.ok, Some(true)))
             }
             Some(Err(e)) => Some((t!("tor.probe_failed", err = e).to_string(), Vec::new(), pal.gold, Some(false))),
-            None if c.kind == Kind::Qbittorrent => Some((t!("tor.csrf_note").to_string(), Vec::new(), pal.gold, None)),
+            None if c.kind == Kind::Qbittorrent => Some((t!("tor.csrf_note").to_string(), Vec::new(), pal.gold, Some(false))),
             None => None,
         }
     };
@@ -538,7 +538,7 @@ fn torrents(ui: &mut Ui, room: &Room, filtered: &[usize], pal: &Pal, composition
     if let Some(err) = &room.list_error {
         // Where the rows would be, in two lines at most.
         let words = t!("tor.list_error", err = printable(err, 200));
-        Para::new(&words, body(13.5), pal.gold).rows(2).paint(ui, pos2(top.x + CELL_PAD, top.y + TABLE_HEAD + 10.0), w - 2.0 * CELL_PAD);
+        Para::warned(&words, body(13.5), pal.gold).rows(2).paint(ui, pos2(top.x + CELL_PAD, top.y + TABLE_HEAD + 10.0), w - 2.0 * CELL_PAD);
     }
 }
 
@@ -990,7 +990,7 @@ fn client_story(room: &Room, pal: &Pal) -> Vec<Run> {
         (Some(s), Some(at)) if s.connected => vec![(ago_words("reachable", at.elapsed().as_secs() as i64), body(13.0), pal.dim)],
         (Some(s), _) => {
             let words = t!("tor.note_unreachable", reason = printable(s.reason.as_deref().unwrap_or(""), 200));
-            vec![(words.to_string(), body(13.0), pal.gold)]
+            vec![(crate::kit::warned(&words), body(13.0), pal.gold)]
         }
         _ => Vec::new(),
     }
@@ -1155,7 +1155,7 @@ mod tests {
     use egui::Vec2;
     use egui::epaint::{Shape, TextShape};
 
-    use super::super::tests::{connected, english, loaded, new_room, params, type_text, users};
+    use super::super::tests::{connected, english, list, loaded, new_room, params, type_text, users, warned_rooms};
     use super::*;
 
     /// A roomy region of the panel, in points.
@@ -1242,6 +1242,26 @@ mod tests {
     /// Where the text `s` was drawn.
     fn where_drawn(out: &egui::FullOutput, s: &str) -> Rect {
         texts(out).iter().find(|t| t.galley.text() == s).map(|t| t.visual_bounding_rect()).unwrap_or_else(|| panic!("{s:?} drawn"))
+    }
+
+    /// The room's warnings, each in the gold behind one mark; the gates,
+    /// gold from the frame in, have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let ctx = context();
+        let warnings = |room: &mut Room| {
+            let said = studio::said::gold(&settle(&ctx, room).0);
+            said.into_iter().filter(|s| s.starts_with('!')).collect::<Vec<_>>()
+        };
+        for (mut room, warning) in warned_rooms() {
+            assert_eq!(warnings(&mut room), [warning]);
+        }
+        for gate in [Modal::Disconnect, Modal::Remove(list().torrents[0].info_hash.clone())] {
+            let mut room = connected();
+            room.modal = gate;
+            assert_eq!(warnings(&mut room), Vec::<String>::new(), "{:?}", room.modal);
+        }
     }
 
     #[test]
@@ -1413,7 +1433,7 @@ mod tests {
         assert!(!words(&out).iter().any(|w| w.starts_with("e5f6e5f6e5f6…")), "the busy line wins");
         room.busy = None;
         room.note = Some(("could not reach server".into(), true));
-        assert_drawn(&settle(&ctx, &mut room).0, &["could not reach server"]);
+        assert_drawn(&settle(&ctx, &mut room).0, &["! could not reach server"]);
 
         room.act(Act::Tab(Tab::Libraries));
         room.act(Act::Select(3));
@@ -1422,6 +1442,13 @@ mod tests {
         room.act(Act::Tab(Tab::Access));
         room.act(Act::Select(1));
         assert_drawn(&settle(&ctx, &mut room).0, &["guest may not add torrents · s flips it, at once"]);
+        // The client that does not answer: a story of the foot's, and a
+        // warning, behind its mark; its good news is behind none.
+        room.act(Act::Tab(Tab::Client));
+        room.note = None;
+        assert_drawn(&settle(&ctx, &mut room).0, &["reachable just now"]);
+        room.status = Some(TorrentStatus { connected: false, reason: Some("connect ECONNREFUSED".into()), ..Default::default() });
+        assert_drawn(&settle(&ctx, &mut room).0, &["! not reachable: connect ECONNREFUSED"]);
     }
 
     #[test]

@@ -1552,6 +1552,23 @@ mod tests {
         room
     }
 
+    /// The forms with the server's refusal, or their own, up in each.
+    pub(super) fn refused_forms() -> [Modal; 3] {
+        let error = Some("the server said no".to_string());
+        let compose = Compose {
+            id: hex("7e11aa93b0"),
+            name: "jazz-corner".into(),
+            message: Input::default(),
+            libraries: vec![("music".into(), true)],
+            loaded: true,
+            focus: None,
+            error: error.clone(),
+        };
+        let identity = IdentityDraft { name: Input::default(), description: Input::default(), on_description: false, error: error.clone() };
+        let setting = SettingDraft { which: DiscoverySetting::AutoFetchCount, value: Input::new("99".into()), error };
+        [Modal::Federate(compose), Modal::Identity(identity), Modal::Setting(setting)]
+    }
+
     pub(super) fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
     }

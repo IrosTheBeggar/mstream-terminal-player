@@ -168,7 +168,7 @@ fn path_entry(ui: &Ui, over: Rect, draft: &PathDraft, composition: &str, pal: &P
         let mut picked = None;
         if let Some(err) = &draft.error {
             ui.add_space(12.0);
-            line(ui, FOLDER_ROW_H, err, body(13.0), pal.gold);
+            line(ui, FOLDER_ROW_H, &crate::kit::warned(err), body(13.0), pal.gold);
         } else if draft.suggestion_count() > 0 {
             ui.add_space(12.0);
             let rows = draft.suggestion_count().min(SUGGEST_ROWS);
@@ -226,13 +226,13 @@ fn name(ui: &Ui, over: Rect, draft: &NameDraft, composition: &str, pal: &Pal, ac
 
         // One paragraph, as the canvas sets it: the cells' two lines, the
         // second indented under the first's words in their grid, joined and
-        // hung beside the dash.
+        // hung beside the mark.
         let permanent = format!("{} {}", t!("admin.name_permanent_1").trim(), t!("admin.name_permanent_2").trim());
-        Para::listed(&permanent, body(13.0), pal.gold).line(1.45).show(ui);
+        Para::warned(&permanent, body(13.0), pal.gold).line(1.45).show(ui);
         ui.add_space(12.0);
         // The refusal's line is kept empty until there is one, so the
         // window does not grow under the hand that pressed Add.
-        line(ui, 18.0, draft.error.as_deref().unwrap_or(""), body(13.0), pal.gold);
+        line(ui, 18.0, &crate::kit::warned(draft.error.as_deref().unwrap_or("")), body(13.0), pal.gold);
         ui.add_space(12.0);
         let add = t!("admin.name_add");
         let add = foot(ui, id.with("foot"), &[], &[(add.as_ref(), true)], None, pal).is_some();
@@ -254,9 +254,9 @@ fn remove(ui: &Ui, over: Rect, room: &Room, i: usize, pal: &Pal, acts: &mut Vec<
     let name = room.libs.get(i).map(|l| l.name.clone()).unwrap_or_default();
     let title = t!("admin.remove_title", name = name);
     let sentences = vec![
-        Para::listed(&t!("admin.remove_files_stay"), body(14.0), pal.ok),
-        Para::listed(&t!("admin.remove_users", name = name), body(14.0), pal.gold),
-        Para::listed(&t!("admin.remove_tracks"), body(14.0), pal.gold),
+        Para::new(&t!("admin.remove_files_stay"), body(14.0), pal.ok),
+        Para::warned(&t!("admin.remove_users", name = name), body(14.0), pal.gold),
+        Para::warned(&t!("admin.remove_tracks"), body(14.0), pal.gold),
     ];
     let (keep, go) = (t!("admin.remove_keep"), t!("admin.remove_confirm"));
     match gate(ui, Id::new("libraries-gate"), over, &title, sentences, [&keep, &go], pal).inner {
@@ -419,7 +419,7 @@ mod tests {
         let (out, _) = settle(&ctx, &mut room);
         let words = drawn(&out);
         assert!(has(&words, "(nothing added yet)") && has(&words, "NAME"), "{words:?}");
-        assert_eq!(color_of(&out, "could not load libraries: could not reach server"), Some(pal.gold), "{words:?}");
+        assert_eq!(color_of(&out, "! could not load libraries: could not reach server"), Some(pal.gold), "{words:?}");
     }
 
     #[test]
@@ -512,9 +512,12 @@ mod tests {
         room.act(Act::RemoveAt(1));
         let (out, shown) = settle(&ctx, &mut room);
         let words = drawn(&out);
-        for w in ["Remove vinyl from mStream?", "The folder and its files stay on disk.", "−", "Users who hold vinyl lose it; playlists into it break.", "KEEP IT", "REMOVE"] {
+        for w in ["Remove vinyl from mStream?", "The folder and its files stay on disk.", "Users who hold vinyl lose it; playlists into it break.", "KEEP IT", "REMOVE"] {
             assert!(has(&words, w), "{w} drawn: {words:?}");
         }
+        // What goes is a warning, each behind its mark; the title asks.
+        let warnings: Vec<String> = studio::said::gold(&out).into_iter().filter(|s| s.starts_with('!')).collect();
+        assert_eq!(warnings, ["! Users who hold vinyl lose it; playlists into it break.", "! Its tracks leave the database on the next scan."]);
         assert!(shown.caret.is_none(), "a gate has no field");
         let gate = Id::new("libraries-gate");
         assert!(ctx.read_response(gate.with("close")).is_none(), "a gate has no close: it is answered");
@@ -543,12 +546,13 @@ mod tests {
         room.open_name("/Volumes/NAS/Field Recordings 2024".into());
         let (out, shown) = settle(&ctx, &mut room);
         let words = drawn(&out);
+        assert!(!has(&words, "! "), "no error yet, and no mark for one: {words:?}");
         for w in ["Name this library", "FOLDER", "NAME", "/Volumes/NAS/Field Recordings 2024", "field-recordings-2024", "a-z, 0-9 and dashes", "ADD FOLDER"] {
             assert!(has(&words, w), "{w} drawn: {words:?}");
         }
-        // The cells' two lines, one paragraph hung beside its dash.
-        let permanent = format!("{} {}", t!("admin.name_permanent_1").trim_start_matches('−').trim(), t!("admin.name_permanent_2").trim());
-        assert!(has(&words, &permanent), "the permanence, in its own words: {words:?}");
+        // The cells' two lines, one paragraph hung beside its mark.
+        let permanent = format!("! {} {}", t!("admin.name_permanent_1"), t!("admin.name_permanent_2").trim());
+        assert!(studio::said::gold(&out).contains(&permanent), "the permanence, in its own words: {words:?}");
         let field = ctx.read_response(Id::new("libraries-name").with("field")).expect("the field").rect;
         let caret = shown.caret.expect("the field has the keyboard");
         assert!(field.contains(caret - vec2(0.0, 1.0)), "the caret's foot is in the box: {caret:?} {field:?}");
@@ -570,7 +574,7 @@ mod tests {
             result: Err(crate::api::ApiError::Server { status: 500, message: "EACCES".into() }),
         });
         let (out, _) = settle(&ctx, &mut room);
-        assert!(drawn(&out).iter().any(|w| w.starts_with("could not add") && w.contains("EACCES")), "{:?}", drawn(&out));
+        assert!(drawn(&out).iter().any(|w| w.starts_with("! could not add") && w.contains("EACCES")), "{:?}", drawn(&out));
 
         // The close takes the keyboard from the field on the pass it acts
         // in: no caret is left noted for the window that is gone.
@@ -611,7 +615,7 @@ mod tests {
         // The current directory refused: its reason, in gold, where the list was.
         room.apply(Done::Completed { dir: "/srv/music/".into(), listing: Err("EACCES".into()) });
         let (out, _) = settle(&ctx, &mut room);
-        assert_eq!(color_of(&out, "could not list /srv/music/: EACCES"), Some(Pal::now().gold), "{:?}", drawn(&out));
+        assert_eq!(color_of(&out, "! could not list /srv/music/: EACCES"), Some(Pal::now().gold), "{:?}", drawn(&out));
 
         click(&ctx, &mut room, Id::new("libraries-path").with("close"));
         assert!(matches!(room.modal, Modal::None));

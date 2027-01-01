@@ -959,7 +959,7 @@ fn draw_compose(frame: &mut Frame, room: &mut Room, area: Rect, c: &Compose) {
     }
     if let Some(err) = &c.error {
         frame.render_widget(
-            Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))),
             line(inner.bottom().saturating_sub(2)),
         );
     }
@@ -1028,7 +1028,7 @@ fn draw_identity(frame: &mut Frame, room: &mut Room, area: Rect, d: &IdentityDra
     );
     frame.render_widget(Paragraph::new(Span::styled(t!("p2p.identity_description_hint").to_string(), dim())), line(inner.y + 12));
     if let Some(err) = &d.error {
-        frame.render_widget(Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))), line(inner.y + 14));
+        frame.render_widget(Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))), line(inner.y + 14));
     }
     let label = t!("p2p.identity_save").to_string();
     let x = inner.right().saturating_sub(kit::width(&label) as u16 + 4);
@@ -1065,7 +1065,7 @@ fn draw_setting(frame: &mut Frame, room: &mut Room, area: Rect, d: &SettingDraft
         Act::SettingSave,
     );
     if let Some(err) = &d.error {
-        frame.render_widget(Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))), line(inner.y + 12));
+        frame.render_widget(Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))), line(inner.y + 12));
     }
     let save = t!("p2p.setting_save").to_string();
     let x = inner.right().saturating_sub(kit::width(&save) as u16 + 4);
@@ -1622,6 +1622,27 @@ mod tests {
 
     use crate::admin::drive_pointer;
     use crate::admin::hosting::{self, DOCKED, FLOOR, WINDOW};
+
+    /// What the room's forms refuse with, each in the gold behind one mark;
+    /// the gates, gold from the frame in, have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let mut room = on();
+        let mut warnings = |modal: Modal| {
+            room.modal = modal;
+            let said = hosting::gold(&hosting::draw_hosted(&mut room, (176, 46), DOCKED));
+            said.into_iter().filter(|s| s.starts_with('!')).collect::<Vec<_>>()
+        };
+        for modal in refused_forms() {
+            let what = format!("{modal:?}");
+            assert_eq!(warnings(modal), ["! the server said no"], "{what}");
+        }
+        for gate in [Modal::Leave, Modal::Block(hex("7e11aa93b0"))] {
+            let what = format!("{gate:?}");
+            assert_eq!(warnings(gate), Vec::<String>::new(), "{what}");
+        }
+    }
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
 
