@@ -30,7 +30,7 @@ opens the queue.
 - **Playing or paused**: the seek line runs, the play slot wears the pause
   bars or the play mark, the card names the song.
 - **Nothing loaded**: the seek line is the gold rule across the row, the
-  card says "(nothing playing)", the play slot still wears the pause bars.
+  card says "(nothing playing)", the play slot wears the play mark.
 - **Quick config up**: its popover rises from the split's rule, the
   split's chevron turned down; a press anywhere off it puts it away.
 - **The queue open**: the card's chevron turns down; on the Library the
@@ -73,13 +73,14 @@ opens the queue.
 5. **The transport group** — repeat, previous, play/pause, next, shuffle —
    is centred in the span between the split and the card, at any width,
    each a three-row frame with one cell of padding. Play/pause is the one
-   primary: a thick gold frame, bold, `▮▮` whenever the player is not
-   paused, nothing loaded included, and `▸` while it is, in a slot of one
-   width so next never moves. Previous `◂◂` and next `▸▸` in the text
-   colour, bold. Repeat `↻` and shuffle `⇄` dim off, the ok green and bold
-   on; repeat One wears All's look (the note says which). Under the
-   pointer a frame brightens whole. Play/pause with nothing loaded and an
-   empty queue does nothing.
+   primary: a thick gold frame, bold, `▸` while the song is paused and
+   while none is loaded *(2027-01-01; before, `▮▮` with none loaded)*, and
+   `▮▮` otherwise, in a slot of one width so next never moves. Previous
+   `◂◂` and next `▸▸` in the text colour, bold. Repeat `↻` and shuffle `⇄`
+   dim off, the ok green and bold on; repeat One wears All's look (the
+   note says which). Under the pointer a frame brightens whole. Play/pause
+   with nothing loaded starts the queue, and with an empty queue does
+   nothing.
 6. **The volume** on the bottom row, from the first column: `-`, ten cells,
    `+` and the readout. `-` and `+` step five points, cell *i* sets
    (*i*+1)×10 %, and the readout (`{:3}%`) takes no press. As many cells
@@ -252,8 +253,9 @@ each half on its own, as the plan's decision D13 drew it:
 
 1. **Gold for playback** (R13): the seek and the play frame stay gold,
    though Studio keeps gold for warnings.
-2. **The play slot with nothing loaded** (R14) wears the pause bars, and a
-   press there does nothing and says nothing.
+2. **The play slot with nothing loaded** (R14): with an empty queue a
+   press there does nothing and says nothing. *(Its sign is ruled on: the
+   play mark, clause 5; 2027-01-01.)*
 3. **Repeat One** (R15) wears All's look.
 4. **Drag to seek and one span** (R16): the idle rule spans the whole row,
    the seek line a column less each side.
@@ -372,3 +374,11 @@ each half on its own, as the plan's decision D13 drew it:
   Playing, the shell's and the App's alike; the other news have none. What
   is fitted to the note's columns before it is kept gives up two of them
   for it, and a longer form of an error is said only where it fits with it.
+- **2027-01-01 — With nothing loaded the play slot wears the play mark
+  (clause 5, open question 2).** It wore the pause bars, as though a song
+  played, beside a card that said "(nothing playing)", and a press there
+  started the queue. The owner ruled for the play mark. It holds wherever
+  the button stands: in the bar in both faces, in the mini player and on
+  Now Playing. The bars stand from the press that starts a song, while it
+  still opens too, and nothing blinks between two songs: the next one is
+  loaded as the last one ends.

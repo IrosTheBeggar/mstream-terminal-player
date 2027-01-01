@@ -11,13 +11,12 @@
 //! on the TransportStates, TransportParts and NoteBanner boards (decisions
 //! D11-D17, D22-D24), at the cells' footprint: each piece stands in its own
 //! cells, so what egui paints is what the cells would press. The questions
-//! the owner has still to rule on are drawn as the code behaves: the pause
-//! bars on the play slot with nothing loaded (R14), repeat One in All's look
-//! (R15), the idle rule a column wider each side than the seek (R16), no look
-//! on the volume's segments under the pointer and their fill from the volume
-//! as it stands (R17), the card's chevron on Admin (R19), a byline that never
-//! names the album (R20). The quit's countdown on the last row stays the
-//! cells' to write: the host cuts the bar round it.
+//! the owner has still to rule on are drawn as the code behaves: repeat One
+//! in All's look (R15), the idle rule a column wider each side than the seek
+//! (R16), no look on the volume's segments under the pointer and their fill
+//! from the volume as it stands (R17), the card's chevron on Admin (R19), a
+//! byline that never names the album (R20). The quit's countdown on the last
+//! row stays the cells' to write: the host cuts the bar round it.
 
 use egui::epaint::{CornerRadius, StrokeKind};
 use egui::{Align2, Color32, FontId, Id, Stroke, Ui, pos2, vec2};
@@ -216,12 +215,12 @@ fn word_size(ui: &Ui, word: &str, half: f32) -> f32 {
 /// in its cells, its mark at the middle. Repeat and shuffle: the strong edge
 /// and a dim mark off, the ok green on (repeat One wears All's look: ruling
 /// R15). Prev and next: the strong edge and the text colour. Play/pause, the
-/// one primary: a 2-point gold frame and a gold mark, the pause bars
-/// whenever the bar is not paused, nothing loaded included (ruling R14), the
-/// play triangle while it is, in a slot of one width. Under the pointer the
-/// raised fill and a step brighter (`studio::brighter`): the strong edge to
-/// the dim, a dim mark to the text colour, the gold to the hot accent; the
-/// ok green has no brighter step.
+/// one primary: a 2-point gold frame and a gold mark, the play triangle
+/// while the song is paused or none is loaded (ruling R14), the pause bars
+/// otherwise, in a slot of one width. Under the pointer the raised fill and
+/// a step brighter (`studio::brighter`): the strong edge to the dim, a dim
+/// mark to the text colour, the gold to the hot accent; the ok green has no
+/// brighter step.
 fn group(ui: &Ui, layout: &BarLayout, view: &BarView, cx: &BarCtx, hot: Option<&Act>) {
     let pal = cx.pal;
     for (rect, act) in &layout.group {

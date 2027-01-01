@@ -1710,11 +1710,15 @@ impl Gui {
         self.note().map(|(text, tone)| (text, tone.style()))
     }
 
+    /// Whether the play slot wears `▸`, not the pause bars: the song on the
+    /// card is paused, or waits at the spot a restored queue was left at; or
+    /// no song is loaded, and a press starts the queue, if there is one. The
+    /// demo seat's song plays until it is pressed.
     fn bar_paused(&self) -> bool {
         if self.app.now_playing.is_some() {
             self.app.status.paused || (self.app.status.is_idle() && self.app.resume_spot.is_some())
         } else {
-            self.demo_paused
+            self.demo.is_none() || self.demo_paused
         }
     }
 }
@@ -6882,6 +6886,80 @@ mod tests {
             gui.pending.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::SetVolume(v)) if (*v - 0.7).abs() < 0.001)),
             "the volume reached the engine as an effect"
         );
+    }
+
+    /// The play button's sign, wherever the button stands (the bar, Now
+    /// Playing, the mini player): `▸` while no song is loaded, a queue
+    /// waiting or not, where it wore the pause bars with "(nothing playing)"
+    /// beside it; the bars from the press that starts a song, and from one
+    /// song to the next without a blink; `▸` again paused, and once the
+    /// queue is through. Its frame never changes its width, so next stays
+    /// where it is.
+    #[test]
+    fn the_play_button_wears_play_while_no_song_is_loaded_wherever_it_stands() {
+        let _en = crate::setup::tests::in_locale("en");
+        const PLAY: &str = "┃ ▸  ┃ │ ▸▸ │";
+        const PAUSE: &str = "┃ ▮▮ ┃ │ ▸▸ │";
+        let wears = |gui: &mut Gui, sign: &str, when: &str| {
+            let other = if sign == PLAY { PAUSE } else { PLAY };
+            for (screen, w, h) in [(Screen::Library, 100, 30), (Screen::NowPlaying, 100, 30), (Screen::Library, 70, 20)] {
+                gui.act(Act::Screen(screen));
+                let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+                terminal.draw(|frame| render(frame, gui)).unwrap();
+                let all = rows(&terminal).join("\n");
+                assert!(all.contains(sign) && !all.contains(other), "{when}: {sign:?} on {screen:?} at {w}×{h}:\n{all}");
+            }
+        };
+        // What the audio thread says of itself, whose part the test plays.
+        let status = |gui: &mut Gui, source: &str, paused: bool| {
+            let status = crate::player::PlayerStatus {
+                playing: !source.is_empty() && !paused,
+                paused,
+                duration: 252.0,
+                source: source.into(),
+                ..Default::default()
+            };
+            gui.app.apply_event(Event::Status(status));
+        };
+
+        let mut gui = browsing_gui();
+        gui.demo = None;
+        // A song starts only where its server is known; no request goes out.
+        gui.app.session.server = "http://host.invalid:3000".into();
+        gui.app.session.server_id = "http://host.invalid:3000".into();
+        wears(&mut gui, PLAY, "nothing loaded, the queue empty");
+        gui.act(Act::PlayPause);
+        assert!(gui.app.now_playing.is_none() && gui.pending.is_empty(), "a press has nothing to start");
+        wears(&mut gui, PLAY, "pressed with the queue empty");
+
+        let played = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::Audio(AudioCmd::Play { url, .. }) => Some(url.clone()),
+                _ => None,
+            })
+        };
+        gui.app.replace_queue(vec![track("music/a.mp3", "Night Drive", 252.0), track("music/b.mp3", "Aurora", 228.0)]);
+        wears(&mut gui, PLAY, "a queue waits");
+        gui.act(Act::PlayPause);
+        let first = played(&gui.pending).expect("the press starts the queue");
+        wears(&mut gui, PAUSE, "the song opens");
+        status(&mut gui, &first, false);
+        wears(&mut gui, PAUSE, "the song plays");
+        status(&mut gui, &first, true);
+        wears(&mut gui, PLAY, "paused");
+        status(&mut gui, &first, false);
+        wears(&mut gui, PAUSE, "resumed");
+        let effects = gui.app.apply_event(Event::TrackEnded { source: first });
+        let second = played(&effects).expect("the next song follows");
+        wears(&mut gui, PAUSE, "the next song opens");
+        status(&mut gui, "", false);
+        wears(&mut gui, PAUSE, "the engine empty between the two");
+        status(&mut gui, &second, false);
+        gui.app.apply_event(Event::TrackEnded { source: second });
+        assert!(gui.app.now_playing.is_none(), "the queue is through");
+        wears(&mut gui, PLAY, "the queue is through");
+        status(&mut gui, "", false);
+        wears(&mut gui, PLAY, "and the engine has stopped");
     }
 
     #[test]

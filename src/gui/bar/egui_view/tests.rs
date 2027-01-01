@@ -285,10 +285,10 @@ fn the_bar_at_rest_draws_its_words_in_their_type_tone_and_cells() {
     assert_eq!(p.out.platform_output.cursor_icon, egui::CursorIcon::Default);
 }
 
-/// Each state's look: the play slot's triangle while paused and the pause
-/// bars otherwise, nothing loaded included (ruling R14); the toggles in the
-/// ok green while on, repeat One as All (R15); the split armed; the
-/// chevrons for quick config up and the queue folded.
+/// Each state's look: the play slot's triangle while paused and with nothing
+/// loaded (ruling R14), the pause bars otherwise; the toggles in the ok
+/// green while on, repeat One as All (R15); the split armed; the chevrons
+/// for quick config up and the queue folded.
 #[test]
 fn each_state_wears_its_look() {
     let _en = crate::setup::tests::in_locale("en");
@@ -313,7 +313,7 @@ fn each_state_wears_its_look() {
     gui.demo = None;
     gui.demo_paused = false;
     let p = paint(&mut gui);
-    assert_eq!(gold_inside(&p, play), (2, 0), "nothing loaded: the pause bars, as the cells' slot (R14)");
+    assert_eq!(gold_inside(&p, play), (0, 1), "nothing loaded: the triangle, as the cells' slot (R14)");
     assert_eq!(framed(rect_of(&p, control(&p.layout, &Act::PlayPause))), play, "the slot keeps its width");
 
     let mut gui = bar_gui();

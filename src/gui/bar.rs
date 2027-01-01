@@ -64,6 +64,7 @@ pub(crate) struct Now {
 /// The slice of player state the bar draws from.
 pub(crate) struct BarView<'a> {
     pub now: Option<&'a Now>,
+    /// The play slot wears `▸`: paused, or no song loaded (`Gui::bar_paused`).
     pub paused: bool,
     /// 0.0..=1.0.
     pub volume: f32,
