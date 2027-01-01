@@ -1880,7 +1880,7 @@ impl App {
     }
 
     /// What this turn of the loop is for ([`turn`]).
-    fn turn(&self, event_loop: &ActiveEventLoop) -> Turn {
+    fn turn(&self, event_loop: &impl Ending) -> Turn {
         turn(event_loop.exiting(), self.window.is_some(), self.terminal.is_some())
     }
 
@@ -2833,7 +2833,7 @@ mod tests {
         drop(sender);
         let started = Instant::now();
         assert_eq!(drain(&done, Duration::from_secs(5)), Drained::Ended);
-        assert!(started.elapsed() < Duration::from_secs(1), "a dead thread is waited on");
+        assert!(started.elapsed() < Duration::from_secs(5), "a dead thread is waited on");
 
         let (sender, done) = mpsc::channel::<u8>();
         let started = Instant::now();

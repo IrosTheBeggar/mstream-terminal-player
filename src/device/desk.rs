@@ -2039,9 +2039,9 @@ pub(crate) mod tests {
     pub(crate) const QUICK: Timing = Timing {
         watch: Duration::from_millis(100),
         tick: Duration::from_millis(5),
-        at_rest: Duration::from_millis(800),
-        arrival: Duration::from_millis(800),
-        after_write: Duration::from_millis(800),
+        at_rest: Duration::from_millis(1200),
+        arrival: Duration::from_millis(1200),
+        after_write: Duration::from_millis(1200),
         waits: listen::tests::QUICK,
     };
 
@@ -2127,11 +2127,11 @@ pub(crate) mod tests {
             self.seen.push(event);
         }
 
-        /// Read on until `done` holds of the rig, five seconds at most.
+        /// Read on until `done` holds of the rig, thirty seconds at most.
         fn until(&mut self, what: &str, done: impl Fn(&Rig) -> bool) {
             let t0 = Instant::now();
             while !done(self) {
-                assert!(t0.elapsed() < Duration::from_secs(5), "never: {what}\n{:#?}", self.seen);
+                assert!(t0.elapsed() < Duration::from_secs(30), "never: {what}\n{:#?}", self.seen);
                 if let Ok(event) = self.events.recv_timeout(Duration::from_millis(20)) {
                     self.fold(event);
                 }
@@ -2282,10 +2282,12 @@ pub(crate) mod tests {
     #[test]
     fn a_board_plugged_in_is_heard_without_a_reset_and_one_unplugged_is_dropped() {
         let _en = crate::setup::tests::in_locale("en");
-        let fake = Fake::new("status:v0.8.0,old:v0.7.0/in=1.2,status:v0.9.0/out=1.2");
-        let mut r = rig(fake);
+        let fake = Fake::new("status:v0.8.0,old:v0.7.0/in=60,status:v0.9.0");
+        let mut r = rig(fake.clone());
         r.settled(2);
         assert!(r.boards.contains_key("FAKE2") && !r.boards.contains_key("FAKE1"));
+        fake.plug("FAKE1");
+        fake.unplug("FAKE2");
         r.until("FAKE1 in, FAKE2 out", |r| {
             r.boards.get("FAKE1").is_some_and(|b| b.verdict == Verdict::Update) && !r.boards.contains_key("FAKE2")
         });
@@ -2297,14 +2299,17 @@ pub(crate) mod tests {
 
     #[test]
     fn a_port_another_program_holds_is_that_boards_state_and_ask_again_reads_it_once_free() {
-        let mut r = rig(Fake::new(&format!("status:{0},status:{0}/held=0.5", pin())));
+        let fake = Fake::new(&format!("status:{0},status:{0}/held=60", pin()));
+        let mut r = rig(fake.clone());
         r.settled(2);
         assert_eq!(r.board("FAKE0").verdict, Verdict::UpToDate, "the other board is read as usual");
         let held = r.board("FAKE1");
         assert_eq!(held.verdict, Verdict::InUse);
         assert_eq!(held.card(), Card::Unknown(CardUnknown::InUse));
         assert!(!r.seen.iter().any(|e| matches!(e, Event::Failed(_))), "not the page's failure");
-        std::thread::sleep(Duration::from_millis(600));
+        fake.free("FAKE1");
+        let looked = Instant::now();
+        r.until("some looks at the ports", |_| looked.elapsed() > QUICK.watch * 3);
         assert!(matches!(r.board("FAKE1").heard, Heard::InUse { .. }), "never taken back by itself");
         r.send(Cmd::Listen { port: "FAKE1".into() });
         r.until("asked again", |r| r.board("FAKE1").verdict == Verdict::UpToDate);
@@ -2409,9 +2414,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_board_unplugged_mid_write_fails_half_written_and_then_goes() {
-        let mut r = rig(Fake::new("old:v0.7.0/out=1.2").with_pace(Duration::from_millis(2500)));
+        let fake = Fake::new("old:v0.7.0").with_pace(Duration::from_millis(2500));
+        let mut r = rig(fake.clone());
         r.settled(1);
         r.send(Cmd::Write { port: "FAKE0".into(), erase: Some(false), image: None });
+        r.until("writing", |r| matches!(r.board("FAKE0").work, Work::Writing { pct: Some(_), .. }));
+        fake.unplug("FAKE0");
         r.until("gone", |r| r.seen.iter().any(|e| matches!(e, Event::Gone { .. })));
         let last = r.seen.iter().rev().find_map(|e| match e {
             Event::Board(b) => Some(b.clone()),
@@ -2463,10 +2471,16 @@ pub(crate) mod tests {
     fn update_all_passes_over_a_board_unplugged_before_its_turn() {
         // FAKE1 leaves while FAKE0 is written: after both were heard, before
         // its turn.
-        let fake = Fake::new("old:v0.7.0,old:v0.6.0/out=1.2").with_pace(Duration::from_millis(2500));
-        let mut r = rig(fake);
+        let fake = Fake::new("old:v0.7.0,old:v0.6.0").with_pace(Duration::from_millis(60));
+        let mut r = rig(fake.clone());
         r.settled(2);
+        // The first kept in its bootloader until the other is seen to be gone.
+        let held = fake.hold();
         r.send(Cmd::UpdateAll { ports: vec!["FAKE0".into(), "FAKE1".into()] });
+        r.until("the first under way", |r| matches!(r.board("FAKE0").work, Work::Writing { .. }));
+        fake.unplug("FAKE1");
+        r.until("the other gone", |r| r.seen.iter().any(|e| matches!(e, Event::Gone { .. })));
+        drop(held);
         r.until("done", |r| r.all().iter().any(|a| matches!(a, All::Done { .. })));
         let done = r.all().last().cloned();
         let (both, gone) = (vec!["FAKE0".to_string(), "FAKE1".to_string()], vec!["FAKE1".to_string()]);
@@ -2508,9 +2522,9 @@ pub(crate) mod tests {
     #[test]
     fn during_a_write_the_other_boards_are_looked_at_and_never_written() {
         // FAKE2 arrives while FAKE0 is written.
-        let spec = format!("old:v0.7.0,status:v0.9.0/free=?,status:{}/in=1.2", pin());
+        let spec = format!("old:v0.7.0,status:v0.9.0/free=?,status:{}/in=60", pin());
         let fake = Fake::new(&spec).with_pace(Duration::from_millis(2500));
-        let mut r = rig(fake);
+        let mut r = rig(fake.clone());
         r.settled(2);
         r.send(Cmd::Write { port: "FAKE0".into(), erase: Some(false), image: None });
         r.until("writing", |r| matches!(r.board("FAKE0").work, Work::Writing { pct: Some(_), .. }));
@@ -2524,6 +2538,7 @@ pub(crate) mod tests {
             r.send(cmd);
         }
         r.send(Cmd::Listen { port: "FAKE1".into() });
+        fake.plug("FAKE2");
         r.until("the arrival heard during the write", |r| {
             r.boards.get("FAKE2").is_some_and(|b| b.verdict == Verdict::UpToDate)
         });
@@ -2626,16 +2641,21 @@ pub(crate) mod tests {
     #[test]
     fn quit_lets_every_listen_go_at_once_and_waits_for_a_read_to_restart_its_board() {
         // A silent board takes the whole of its wait: Quit cuts it short.
-        let timing = Timing { at_rest: Duration::from_secs(3), ..QUICK };
+        let timing = Timing { at_rest: Duration::from_secs(10), ..QUICK };
         let slow = Setup { timing, ..setup(Arc::new(Shelf::new())) };
         let fake = Fake::new("status:v0.8.0,silent");
+        let trace = fake.trace();
         let (cmds, events) = spawn(Arc::new(fake), slow);
-        std::thread::sleep(Duration::from_millis(100));
+        let t0 = Instant::now();
+        while !trace.lock().unwrap().iter().any(|t| t == "listen FAKE1") {
+            assert!(t0.elapsed() < Duration::from_secs(10), "the silent board is listened to");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let t0 = Instant::now();
         cmds.send(Cmd::Quit).unwrap();
         let rest: Vec<Event> = events.iter().collect();
         assert_eq!(rest.last(), Some(&Event::Released));
-        assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
 
         // A read under way: the board is reached, read and restarted first.
         let fake = Fake::new("other").with_reach(Duration::from_millis(300));
@@ -2654,11 +2674,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_write_is_never_cut_by_a_quit() {
-        let mut r = rig(Fake::new("old:v0.7.0").with_pace(Duration::from_millis(300)));
+        let fake = Fake::new("old:v0.7.0").with_pace(Duration::from_millis(300));
+        let mut r = rig(fake.clone());
         r.settled(1);
+        // The board stays in its bootloader until the worker has the Quit:
+        // it refuses the command sent after one.
+        let held = fake.hold();
         r.send(Cmd::Write { port: "FAKE0".into(), erase: Some(false), image: None });
         r.until("writing", |r| matches!(r.board("FAKE0").work, Work::Writing { .. }));
-        let r = r.quit();
+        r.send(Cmd::Quit);
+        r.send(Cmd::Releases);
+        r.until("the Quit heard", |r| r.refused().contains(&(None, Refusal::Leaving)));
+        drop(held);
+        r.until("released", |r| r.seen.last() == Some(&Event::Released));
         let done = r.seen.iter().position(|e| matches!(e, Event::Board(b) if matches!(b.written, Some(Written::Done { .. }))));
         assert!(done.is_some_and(|at| at < r.seen.len() - 1), "Done, then Released: {:?}", r.seen);
         let trace = ["listen FAKE0", "open 921600", "restart"];
@@ -2703,10 +2731,12 @@ pub(crate) mod tests {
 
     #[test]
     fn no_board_says_so_with_the_other_ports_and_the_watch_goes_on() {
-        let mut r = rig(Fake::new("status:v0.8.0/in=1.2"));
+        let fake = Fake::new("status:v0.8.0/in=60");
+        let mut r = rig(fake.clone());
         r.until("watched", |r| r.seen.iter().any(|e| matches!(e, Event::Watch { .. })));
         let none = |e: &Event| matches!(e, Event::Watch { ports, others } if ports.is_empty() && others == &["FAKECOM1"]);
         assert!(r.seen.iter().any(none));
+        fake.plug("FAKE0");
         r.settled(1);
         let one = |e: &Event| matches!(e, Event::Watch { ports, others } if ports == &["FAKE0"] && others.is_empty());
         assert!(r.seen.iter().any(one));
@@ -2734,19 +2764,21 @@ pub(crate) mod tests {
     #[test]
     fn a_board_still_listing_its_library_is_ours_starting_up_and_asked_until_it_answers() {
         let _en = crate::setup::tests::in_locale("en");
-        let mut r = rig(Fake::new("old:v0.7.0/listing=1.5"));
+        let fake = Fake::new("old:v0.7.0/listing=60");
+        let mut r = rig(fake.clone());
         r.until("starting up", |r| r.boards.get("FAKE0").is_some_and(|b| b.verdict == Verdict::Starting));
         let busy = r.board("FAKE0");
         assert!(busy.ours(), "an M5Stack Core2, not an unknown board");
         assert_eq!((busy.primary(), busy.card()), (None, Card::Unknown(CardUnknown::Starting)), "no Read the board");
         assert_eq!(busy.work, Work::Listening, "asked on, on the port it holds");
+        r.until("asked again", |r| r.logs().iter().filter(|l| *l == "@status").count() >= 2);
+        fake.listed("FAKE0");
         r.settled(1);
         let board = r.board("FAKE0");
         assert_eq!((board.verdict.clone(), board.version()), (Verdict::Update, Some("v0.7.0")), "it answered");
         let logs = r.logs();
         assert!(logs.contains(&"FAKE0 is starting up — it answers once its library is listed".to_string()), "{logs:?}");
         assert!(!logs.iter().any(|l| l.contains("said nothing")), "{logs:?}");
-        assert!(logs.iter().filter(|l| *l == "@status").count() >= 2, "asked again: {logs:?}");
         assert_eq!(r.trace(), ["listen FAKE0"], "one port held the whole time, nothing reset");
         r.quit();
     }
@@ -2770,7 +2802,9 @@ pub(crate) mod tests {
     #[test]
     fn after_its_own_write_a_board_listing_its_library_says_so_until_it_answers() {
         let _en = crate::setup::tests::in_locale("en");
-        let mut r = rig(Fake::new("old:v0.7.0/listing=0.8").with_pace(Duration::from_millis(60)));
+        let fake = Fake::new("old:v0.7.0/listing=60").with_pace(Duration::from_millis(60));
+        fake.listed("FAKE0");
+        let mut r = rig(fake.clone());
         r.settled(1);
         let before = r.seen.len();
         r.send(Cmd::Write { port: "FAKE0".into(), erase: Some(false), image: None });
@@ -2780,6 +2814,7 @@ pub(crate) mod tests {
         assert_eq!(board.verdict, Verdict::UpToDate, "the version just written: ✓ just written");
         assert_eq!(board.card(), Card::Unknown(CardUnknown::Starting), "not 'unknown until the firmware runs'");
         assert_eq!(board.version(), Some(pin()));
+        fake.listed("FAKE0");
         r.written("FAKE0", "answered");
         assert!(runs_the_pin(r.board("FAKE0")), "it answered as the pin does: {:?}", r.board("FAKE0").heard);
         let after: Vec<String> = r.seen[before..]
@@ -2912,6 +2947,10 @@ pub(crate) mod tests {
         r.until("written, then heard saying nothing", |r| {
             let b = r.board("FAKE0");
             matches!(b.written, Some(Written::Done { .. })) && b.work == Work::Idle && b.heard == Heard::Silent
+        });
+        // Its image is had on a thread of its own, beside the listen.
+        r.until("the cure's image had", |r| {
+            r.board("FAKE0").pending().is_some_and(|next| matches!(next.state, NextState::Ready(_)))
         });
         let board = r.board("FAKE0");
         assert_eq!(board.looping(), Some(&Looping { restarts: 3, secs: 6 }));

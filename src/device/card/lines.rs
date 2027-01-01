@@ -223,7 +223,8 @@ impl Session {
         Session { link, events, fold, told, gone: false, notes, logs, busied }
     }
 
-    /// Folds what was told within `wait`.
+    /// Folds what was told within `wait`, up to a report of a run: the sync's
+    /// loop says each before the next is folded over it, however late it looks.
     fn pump(&mut self, wait: Duration) {
         let first = match self.events.recv_timeout(wait) {
             Ok(first) => first,
@@ -246,7 +247,15 @@ impl Session {
                 Event::Card(view) if view.busy.is_some() => self.busied.push(view.key.clone()),
                 _ => {}
             }
+            let of_a_run = match &event {
+                Event::Progress { .. } => true,
+                Event::Card(view) => view.run.is_some(),
+                _ => false,
+            };
             self.fold.apply(event);
+            if of_a_run {
+                return;
+            }
             next = self.events.try_recv().ok();
         }
     }

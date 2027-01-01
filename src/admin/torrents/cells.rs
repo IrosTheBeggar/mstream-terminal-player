@@ -2093,8 +2093,14 @@ mod tests {
         }
         press(&mut room, KeyCode::Tab);
         press(&mut room, KeyCode::Char('a'));
-        std::thread::sleep(Duration::from_millis(50));
-        room.absorb();
+        // (`listed` waits for the modal's question, which the typing has
+        // taken back.)
+        let until = Instant::now() + Duration::from_secs(10);
+        while !room.seed_listing.is_empty() && Instant::now() < until {
+            room.absorb();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(room.seed_listing.is_empty(), "the listing landed");
         let Modal::SeedPath { path, matches, asked, .. } = &room.modal else { panic!("the path modal") };
         assert!(path.value().ends_with("/a") && matches.is_empty() && asked.is_none(), "{}", path.value());
         // Tabs at a folder already being listed ask no second time; its

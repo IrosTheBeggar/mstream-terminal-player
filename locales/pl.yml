@@ -94,6 +94,8 @@ conn:
   parked: "Łączenie z %{server}…"
   renewing: "Odnawianie dostępu do %{server}…"
   not_renewed: "Nie udało się odnowić dostępu do %{server}."
+  move_failed: "%{server}: %{why} — zostaje obecne połączenie"
+  move_refused: "%{server}: odmowa dostępu — zostaje obecne połączenie"
   lost: "Utracono połączenie — wstrzymano. Odtwarzanie wznowi się po powrocie do sieci."
   back_online: "znów w sieci — wznawiam"
 

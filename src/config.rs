@@ -953,6 +953,12 @@ pub struct PairingEntry {
 /// Per-user config directory, honoring `MSTREAM_PLAYER_CONFIG_DIR` first —
 /// which is also how a portable install keeps everything beside the binary.
 pub fn config_dir() -> Result<PathBuf, String> {
+    // In the tests the variable names the folder of whichever holds the
+    // `testing::Scratch` just then. One without it has a folder to itself.
+    #[cfg(test)]
+    if let Some(dir) = testing::own_folder() {
+        return Ok(dir);
+    }
     if let Some(dir) = std::env::var_os("MSTREAM_PLAYER_CONFIG_DIR") {
         return Ok(PathBuf::from(dir));
     }
@@ -1736,6 +1742,9 @@ pub fn forget_all_tokens() -> Result<bool, String> {
 /// module the test lives in.
 #[cfg(test)]
 pub(crate) mod testing {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
 
     /// Point the config directory at a scratch path for the duration of a
@@ -1747,6 +1756,40 @@ pub(crate) mod testing {
 
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// The folder of a test that saves outside a [`Scratch`], gone with its
+    /// thread.
+    struct Own(PathBuf);
+
+    thread_local! {
+        /// Whether this thread's test holds the [`Scratch`].
+        static HOLDS_IT: Cell<bool> = const { Cell::new(false) };
+        static OWN: Own = Own::new();
+    }
+
+    /// Where this thread's settings are if it is that of a test without a
+    /// [`Scratch`]. What such a test saved, mostly by the way, went into the
+    /// folder of the one that held it just then: settings broken on purpose
+    /// were whole again. libtest names a test's thread after the test. One that
+    /// a test starts has another name or none, and goes by the variable.
+    pub(super) fn own_folder() -> Option<PathBuf> {
+        let a_tests = std::thread::current().name().is_some_and(|name| name.contains("::"));
+        (a_tests && !HOLDS_IT.get()).then(|| OWN.with(|own| own.0.clone()))
+    }
+
+    impl Own {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let (run, number) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+            Own(std::env::temp_dir().join(format!("mstream-player-tests-{run}-{number}")))
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     impl Scratch {
         pub(crate) fn new(name: &str) -> Self {
             let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1755,12 +1798,14 @@ pub(crate) mod testing {
             fs::create_dir_all(&dir).unwrap();
             // SAFETY: the lock serialises tests that touch this variable.
             unsafe { std::env::set_var("MSTREAM_PLAYER_CONFIG_DIR", &dir) };
+            HOLDS_IT.set(true);
             Scratch { dir, _guard: guard }
         }
     }
 
     impl Drop for Scratch {
         fn drop(&mut self) {
+            HOLDS_IT.set(false);
             unsafe { std::env::remove_var("MSTREAM_PLAYER_CONFIG_DIR") };
             let _ = fs::remove_dir_all(&self.dir);
         }
@@ -2966,6 +3011,25 @@ mod tests {
         let dir = config_dir().expect("a test build always has one");
         let this_run = format!("mstream-player-tests-{}", std::process::id());
         assert!(dir.starts_with(std::env::temp_dir().join(this_run)), "{}", dir.display());
+    }
+
+    /// What a test saved outside a Scratch went into the folder of whichever
+    /// held one just then.
+    #[test]
+    fn a_test_outside_a_scratch_leaves_the_folder_of_another_alone() {
+        let scratch = Scratch::new("anothers");
+        let saved_by = |thread: std::thread::Builder| {
+            let saves = || save(&Config::default()).and_then(|()| config_path());
+            thread.spawn(saves).unwrap().join().unwrap().expect("it saves")
+        };
+        let a_test = |name: &str| std::thread::Builder::new().name(format!("gui::tests::{name}"));
+        let (one, other) = (saved_by(a_test("one")), saved_by(a_test("other")));
+        let mine = scratch.dir.join(CONFIG_FILE);
+        assert!(!mine.exists(), "nothing of theirs is here");
+        assert_ne!(one, other, "each has a folder to itself");
+        assert!(!one.parent().unwrap().exists(), "and it is gone with the test");
+        assert_eq!(saved_by(std::thread::Builder::new()), mine, "a thread that this one starts saves here");
+        assert!(mine.exists());
     }
 
     #[test]

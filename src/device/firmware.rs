@@ -1281,6 +1281,7 @@ fn fetch_within(
     what: &str,
     stall: Duration,
 ) -> Result<Vec<u8>, DeviceError> {
+    crate::runtime::install_tls_provider();
     let failed = |err: String| DeviceError::Firmware(t!("dev.fw_download", what = what, err = err).to_string());
     let result = crate::runtime::block_on(async {
         let client = reqwest::Client::builder()
@@ -1324,6 +1325,7 @@ struct Answer {
 /// JSON media type and version. Any status is an answer; only no answer
 /// at all is an error.
 fn get_api(url: &str) -> Result<Answer, String> {
+    crate::runtime::install_tls_provider();
     let result = crate::runtime::block_on(async {
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -2106,7 +2108,9 @@ pub(crate) mod tests {
         let url = format!("http://{addr}/image.bin");
         let t0 = std::time::Instant::now();
         let mut seen = 0;
-        let stall = Duration::from_millis(300);
+        // It counts from the request on, the wait for the head included:
+        // longer than a busy machine takes to send that.
+        let stall = Duration::from_millis(1500);
         let got = fetch_within(&url, MAX_IMAGE, &mut |done, _| seen = done, "image.bin", stall);
         assert!(matches!(got, Err(DeviceError::Firmware(_))), "{got:?}");
         assert_eq!(seen, 10, "the piece that came was heard");

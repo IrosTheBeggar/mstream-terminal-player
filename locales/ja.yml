@@ -94,6 +94,8 @@ conn:
   parked: "%{server} に接続中…"
   renewing: "%{server} へのアクセスを更新中…"
   not_renewed: "%{server} へのアクセスを更新できませんでした。"
+  move_failed: "%{server}: %{why} — 現在の接続を続けます"
+  move_refused: "%{server}: アクセスが拒否されました — 現在の接続を続けます"
   lost: "接続が切れました — 一時停止中。オンラインに戻ると再開します。"
   back_online: "オンラインに戻りました — 再開します"
 

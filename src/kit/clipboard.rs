@@ -119,8 +119,9 @@ pub(crate) enum Route {
 /// another way.
 pub const OSC52_MAX: usize = 1 << 20;
 
-/// How long a tool may take to read its text and exit.
-pub(crate) const TOOL_WAIT: Duration = Duration::from_secs(1);
+/// How long a tool may take to read its text and exit; twice that for the
+/// tests' shell scripts, on a machine that runs a thousand tests beside.
+pub(crate) const TOOL_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 1 });
 
 /// The routes tried from `env`, in order (see the module docs).
 pub(crate) fn routes(env: &Env) -> Vec<Route> {
@@ -408,8 +409,14 @@ mod tests {
     #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let (text, path) = (dir.join(format!("{name}.sh")), dir.join(name));
+        std::fs::write(&text, format!("#!/bin/sh\n{body}\n")).unwrap();
+        // The file that is run is written by a process of its own. A child
+        // that another test starts meanwhile holds whatever this process has
+        // open until its exec, and Linux runs no file that is open for
+        // writing anywhere ("Text file busy").
+        let copied = Command::new("cp").args([&text, &path]).status();
+        assert!(copied.is_ok_and(|status| status.success()), "{name} written");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }

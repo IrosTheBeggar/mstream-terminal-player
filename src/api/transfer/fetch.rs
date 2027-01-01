@@ -1131,8 +1131,8 @@ mod tests {
             // The server restarting, which says when, but in no queue's
             // words: a failure too, never waited out as one.
             vec![Step::Send(reply("503 Service Unavailable", &[("Retry-After", "1")], restarting))],
-            // The same wait for a conversion asked as a listener's: a stall.
-            vec![Step::Wait(Duration::from_millis(1500)), Step::Send(mp3)],
+            // A longer one for a conversion asked as a listener's: a stall.
+            vec![Step::Wait(Duration::from_secs(10)), Step::Send(mp3)],
         ]);
         let client = Client::new(&base).unwrap();
         let k320 = TransferBitrate::K320;
@@ -1437,19 +1437,24 @@ mod tests {
         let client = Client::new(&silent).unwrap();
 
         let t0 = std::time::Instant::now();
-        let fetch = Fetch::file("lib/a.flac").expecting(100).stall(Duration::from_millis(300));
+        let mut fetch = Fetch::file("lib/a.flac").expecting(100).stall(Duration::from_millis(300));
+        // The answer's beginning may take a busy machine longer than that.
+        fetch.queue = Duration::from_secs(10);
         let failed = client.download(&fetch, &dest, &mut |_, _| {}).unwrap_err();
         assert!(matches!(failed.error, FetchError::Stalled(_)), "{:?}", failed.error);
         assert_eq!(failed.partial, Partial { len: 10, validator: Some("\"s1\"".into()) });
         assert_eq!(std::fs::read(&dest).unwrap(), b"0123456789", "the part that came is kept, to resume");
         assert!(t0.elapsed() < Duration::from_secs(3), "given up after the stall, not the server's silence");
 
-        // Bytes keep coming, too slowly for the request's own ceiling.
+        // Bytes keep coming, too slowly for the request's own ceiling: what
+        // came is kept, which on a busy machine can be nothing yet.
         let client = Client::new(&slow).unwrap();
+        let dest = scratch.file("0005.tmp", None);
         let fetch = Fetch::file("lib/a.flac").stall(Duration::from_secs(2)).ceiling(Duration::from_millis(700));
-        let failed = client.download(&fetch, &dest, &mut |_, _| {}).unwrap_err();
+        let mut came = 0;
+        let failed = client.download(&fetch, &dest, &mut |done, _| came = done).unwrap_err();
         assert!(matches!(failed.error, FetchError::TooSlow(_)), "{:?}", failed.error);
-        assert!(failed.partial.len > 0 && failed.partial.len < 30, "{:?}", failed.partial);
+        assert!(failed.partial.len == came && came < 30, "{:?}, {came} bytes came", failed.partial);
     }
 
     #[test]

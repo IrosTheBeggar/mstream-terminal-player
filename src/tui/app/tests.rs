@@ -1866,8 +1866,9 @@ fn a_stale_ticket_is_renewed_in_place_and_a_failure_waits_for_the_gap() {
         id: 3,
         answer: crate::api::types::DirectAnswer::Failed("Peer unreachable".into()),
     });
+    let failed = crate::clock::Instant::now();
     assert!(direct_asks(&app.tick_at(now + secs(60))).is_empty());
-    assert_eq!(direct_asks(&app.tick_at(now + secs(301))), vec![(3, false)]);
+    assert_eq!(direct_asks(&app.tick_at(failed + secs(301))), vec![(3, false)]);
 
     // A new ticket swaps in place: same port, only what is asked for from
     // now on carries the new token.
@@ -3819,7 +3820,10 @@ fn a_parent_comes_up_at(parents: &str, answer: crate::api::types::DirectAnswer) 
     assert!(moves(&ticks(&mut app)).is_empty(), "once");
 
     assert!(moves(&app.apply_event(Event::DirectAccess { parent: FARAWAY.into(), id: 7, answer })).is_empty(), "it is out");
+    app.message = None;
     app.apply_event(Event::RetargetFailed { identity: pid.clone(), why: "timed out".into(), refused: None });
+    let said = app.message.take().map(|message| message.text);
+    assert_eq!(said, Some(format!("{}: timed out", app.server_name_of(&pid))), "there is no path to stay on");
     let failed = app.move_retry.as_ref().expect("a failure").failed_at;
     assert_eq!(moves(&app.tick_at(failed + secs(5))), to_parent, "still at the port that was let go");
     app.apply_event(Event::Retargeted { identity: pid, server: parents.into(), token: Some("t".into()) });
@@ -3829,6 +3833,13 @@ fn a_parent_comes_up_at(parents: &str, answer: crate::api::types::DirectAnswer) 
 /// A session that reads Nas through attic. The move onto Nas' own tunnel, which
 /// came up meanwhile, had no answer, or the token `refused`.
 fn by_attic_after_a_move_that_failed(refused: Option<&str>) -> App {
+    let mut app = by_attic_as_a_move_fails(refused);
+    assert!(app.message.take().is_some(), "said the first time");
+    app
+}
+
+/// [`by_attic_after_a_move_that_failed`], with what was said of it still up.
+fn by_attic_as_a_move_fails(refused: Option<&str>) -> App {
     let mut app = federated_app();
     app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
     app.adopt_server(nas_session(), None);
@@ -3837,8 +3848,21 @@ fn by_attic_after_a_move_that_failed(refused: Option<&str>) -> App {
     assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))]);
     app.message = None;
     app.apply_event(Event::RetargetFailed { identity: nas(), why: "no".into(), refused: refused.map(str::to_string) });
-    assert!(app.message.take().is_some(), "said the first time");
     app
+}
+
+/// The line was English in every language, and of a ticket that was refused it
+/// gave the command line's advice, to sign in with `mstream-player login`.
+#[test]
+fn a_move_that_failed_is_said_in_the_players_own_words() {
+    let _en = english();
+    let said = |refused| by_attic_as_a_move_fails(refused).message.map(|message| message.text);
+    let name = by_attic_as_a_move_fails(None).server_name_of(&nas());
+    assert_eq!(said(None), Some(t!("conn.move_failed", server = name, why = "no").to_string()));
+    assert_eq!(said(Some("guest-T1")), Some(t!("conn.move_refused", server = name).to_string()));
+    for key in ["conn.move_failed", "conn.move_refused"] {
+        assert!(t!(key, locale = "de").contains("Verbindung"), "German has words of its own for {key}");
+    }
 }
 
 /// Nas takes none of the tickets attic has for it, and each new one moves the
@@ -9533,6 +9557,47 @@ fn a_duplicate_next_is_never_announced_and_still_advances() {
     assert!(announced_url(&effects).expect("y follows").contains("y.mp3"));
 }
 
+/// Two servers with a song at the same path: the second was taken for the
+/// first once more, and came in with a gap where every other song blends.
+#[test]
+fn a_song_at_the_same_path_of_another_server_is_blended_into() {
+    let mut app = connected_app();
+    app.crossfade = 6.0;
+    app.servers.push(known_server("http://attic:3000"));
+    app.queue.replace(vec![at("http://host:3000", "lib/x.mp3"), at("http://attic:3000", "lib/x.mp3")]);
+    let url = played_url(&app.play_index(0));
+    let status = PlayerStatus { source: url.clone(), playing: true, ..Default::default() };
+    let effects = app.apply_event(Event::Status(status.clone()));
+    let next = announced_url(&effects).expect("another file, whatever its path");
+    assert!(next != url && next.contains("x.mp3"), "{url} into {next}");
+
+    // The row is changed for the same path of the server that plays: what was
+    // announced is no longer what follows.
+    app.queue.items[1].origin = app.queue.items[0].origin.clone();
+    let effects = app.apply_event(Event::Status(status.clone()));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::ClearNext))), "{effects:?}");
+    app.queue.items[1] = at("http://attic:3000", "lib/x.mp3");
+    assert_eq!(announced_url(&app.apply_event(Event::Status(status))), Some(next.clone()));
+
+    // The hand-over shows, and the cursor goes with it.
+    app.apply_event(Event::HandedOver { from: url, to: next });
+    assert_eq!(app.queue.current, Some(1));
+}
+
+/// One server saved under two spellings: its song has one address, and a
+/// blend from the one into the other would show nowhere.
+#[test]
+fn a_song_at_the_address_that_plays_is_not_blended_into() {
+    let mut app = connected_app();
+    app.crossfade = 6.0;
+    app.servers.push(KnownServer { token: Some("tok".into()), ..known_server("http://HOST:3000") });
+    app.queue.replace(vec![at("http://host:3000", "lib/x.mp3"), at("http://HOST:3000", "lib/x.mp3")]);
+    let url = played_url(&app.play_index(0));
+    assert_eq!(app.queue_url(&app.queue.items[1]).as_ref(), Some(&url), "one address");
+    let status = PlayerStatus { source: url, playing: true, ..Default::default() };
+    assert_eq!(announced_url(&app.apply_event(Event::Status(status))), None);
+}
+
 #[test]
 fn the_fallback_adopts_the_copy_ahead_not_behind() {
     // Duplicate filepaths are legal; an engine handover reconciled through
@@ -11493,7 +11558,7 @@ fn an_unpinned_skip_expires_on_the_tick_but_not_while_stay_close_holds_it() {
     app.tick_at(start + thirty * 2);
     assert!(app.seeds.holds(SeedList::LessLike, &seed("s")), "Stay close pauses the clock");
     app.dj_edit(DjEdit::SeedMode(dj::SonicAnchor::Rolling));
-    app.tick_at(start + thirty + std::time::Duration::from_secs(1));
+    app.tick_at(start + thirty + std::time::Duration::from_secs(60));
     assert!(!app.seeds.holds(SeedList::LessLike, &seed("s")), "past its life in Drift time");
 }
 
@@ -12152,8 +12217,8 @@ fn stay_close_keeps_every_row_through_a_restart() {
     assert_eq!(rows(&back), [("p".to_string(), true), ("b".to_string(), false), ("s".to_string(), false)]);
     // Back in Drift only the user's own pin stays pinned, and the skip's
     // clock takes up where it stopped.
-    let launched = crate::clock::Instant::now();
     back.dj_edit(DjEdit::SeedMode(dj::SonicAnchor::Rolling));
+    let launched = crate::clock::Instant::now();
     assert_eq!(rows(&back)[..2], [("p".to_string(), true), ("b".to_string(), false)]);
     back.tick_at(launched + std::time::Duration::from_secs(29 * 60));
     assert!(back.seeds.holds(SeedList::LessLike, &seed("s")), "its clock was paused, not run");

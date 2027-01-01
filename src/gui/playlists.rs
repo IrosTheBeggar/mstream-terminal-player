@@ -829,9 +829,14 @@ mod tests {
         let both = delete.iter().find(|at| matches!(gui.ui.hit(**at), Some(Act::PlDelete(_))));
         let at = *both.expect("the two lie in one place at this size");
 
+        // The question above left its own time behind.
+        gui.playlists.asked = None;
         press(&mut gui, at);
         let asked = gui.playlists.confirm.clone().expect("the first press asks");
         draw(&mut gui);
+        // The second is as soon after it, however long this thread stood
+        // still: a time still to come is no time gone.
+        gui.playlists.asked = gui.playlists.asked.map(|_| Instant::now() + Duration::from_secs(60));
         press(&mut gui, at);
         assert_eq!(gui.playlists.confirm, Some(asked), "it asks still");
         assert_eq!(deletes(&gui), 0, "{:?}", gui.pending);

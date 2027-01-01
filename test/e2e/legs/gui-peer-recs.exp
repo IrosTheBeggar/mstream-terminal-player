@@ -98,6 +98,13 @@ expect {
 drain 2
 mark open
 send "y"
+# The bytes for the clipboard: the note that follows them stands on the
+# status line, which is no gate.
+expect {
+    "52;c;" {}
+    eof { puts "DIED-ON-COPY"; exit 5 }
+    timeout { fail "NO-COPY" 11 }
+}
 drain 1
 mark copied
 # The Kitchen Radio tab: rest on it, press, and the echo.

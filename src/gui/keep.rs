@@ -13777,6 +13777,11 @@ pub(crate) mod tests {
         }
         type_in(&mut gui, "From Sam");
         gui.pending.clear();
+        // Typed this moment, however slow the frame: a time still to come is
+        // no time gone.
+        if let Some(ui) = gui.discover.keep.into.as_mut() {
+            ui.typed = ui.typed.map(|_| crate::clock::Instant::now() + std::time::Duration::from_secs(60));
+        }
         window_buffer(&mut gui, 100, 30);
         assert!(asked(&gui).is_empty() && gui.hot, "{:?}", gui.pending);
         if let Some(ui) = gui.discover.keep.into.as_mut() {

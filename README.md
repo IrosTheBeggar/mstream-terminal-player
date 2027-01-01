@@ -333,7 +333,8 @@ action keeps a key. In the terminal player it runs in your terminal and wants
 at least 100×24 cells; smaller, it becomes a mini player — the cover, what
 is playing, a seek line, and prev · play · next — until there is room again.
 In the desktop player, started with no arguments or as `gui --window`, it
-opens in its own window instead (see [Two flavours](#two-flavours)).
+opens in its own window instead (see [Two flavours](#two-flavours)), with a
+look of the window's own: the same rooms, under the same keys.
 
 - **Five screens**: **Library** (the nav column and its rooms), **Stats**
   (`T`), **Admin** (`M`) and **MP3 Player** (`K`) are the top bar's tabs;
@@ -402,8 +403,10 @@ opens in its own window instead (see [Two flavours](#two-flavours)).
 Launch options: `--server`, `--token`, `--bundled-server` (the installer's
 server, never removable), `--torrent` (open with a `.torrent` or a magnet).
 `MSTREAM_GUI_DEMO=1` seats a fixed track so the bar can be seen without a
-server; `MSTREAM_NO_OPEN=1` keeps hand-offs from popping other apps. The
-pty scenarios under `smoke/gui/` drive it against a local two-server rig.
+server; `MSTREAM_NO_OPEN=1` keeps hand-offs from popping other apps;
+`MSTREAM_WINDOW_CELLS=1` gives the window, the setup wizard's too, the look
+that the player has in a terminal. The pty scenarios under `smoke/gui/` drive
+it against a local two-server rig.
 
 ## Admin panel
 

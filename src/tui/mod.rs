@@ -594,20 +594,16 @@ pub(crate) fn test_startup(prefs: config::PlayerPrefs) -> Startup {
 
 /// Write preferences and where we were, on the way out. Saving here rather
 /// than on every keystroke keeps a volume nudge from becoming a disk write.
+/// What kept them from being saved comes back, for the caller to say: a server
+/// is left with the player on the screen.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn remember(app: &App) {
+pub(crate) fn remember(app: &App) -> Result<(), String> {
     // Never a default here. Startup runs on defaults when the file won't
     // parse, so falling back a second time would write those defaults over a
     // config we only failed to *read* — servers, keys and theme deleted by a
     // typo, on the way out of a session that otherwise went fine. A file too
     // broken to load is the user's to fix; this run just doesn't get saved.
-    let mut config = match config::load() {
-        Ok(config) => config,
-        Err(e) => {
-            eprintln!("warning: settings not saved, and the file left as it is — {e}");
-            return;
-        }
-    };
+    let mut config = config::load()?;
     config.player.adopt(app.prefs());
     // Keyed on the identity, never the endpoint: a tunnel session's loopback
     // port is meaningless by the next run. A peer's is its parent's to list,
@@ -618,9 +614,7 @@ pub(crate) fn remember(app: &App) {
         config::touch_server(&mut config, id, app.session.username.clone());
         config::set_last_path(&mut config, id, &app.path);
     }
-    if let Err(e) = config::save(&config) {
-        eprintln!("warning: could not save settings: {e}");
-    }
+    config::save(&config)
 }
 
 /// Chain the terminal-cleanup hook in front of whatever hook is current —
@@ -781,14 +775,23 @@ pub(crate) fn awaits_answer(effect: &Effect) -> bool {
     )
 }
 
+/// The effects go where they are carried out. What could not be saved comes
+/// back in the player's words, for the caller to show: the player is on the
+/// screen by now, and a line printed here stood across its picture.
 #[cfg(not(target_arch = "wasm32"))]
+#[must_use = "what could not be saved is said nowhere else"]
 pub(crate) fn dispatch(
     app: &App,
     pending: &mut Vec<Effect>,
     audio_tx: &Sender<AudioCmd>,
     api_tx: &Sender<ApiCmd>,
     event_tx: &Sender<Event>,
-) {
+) -> Option<String> {
+    // The first line of a fault says which file, and where in it: the parser
+    // draws the place under that.
+    let first = |fault: String| fault.lines().next().unwrap_or_default().to_string();
+    let settings = |fault| rust_i18n::t!("note.settings_save_failed", err = first(fault)).to_string();
+    let mut unsaved = None;
     for effect in pending.drain(..) {
         match effect {
             Effect::Audio(cmd) => {
@@ -826,25 +829,26 @@ pub(crate) fn dispatch(
                     && config::reconcile_peers(&mut config, &parent, &listed)
                     && let Err(e) = config::save(&config)
                 {
-                    eprintln!("warning: could not save the peer list: {e}");
+                    unsaved = Some(settings(e));
                 }
             }
             // A server entry's Auto DJ library rules (auto-dj contract,
             // clause 51).
             Effect::SaveDjLibrary { server, overrides } => {
                 if let Err(e) = config::save_dj_library(&server, &overrides) {
-                    eprintln!("warning: could not save the Auto DJ sources: {e}");
+                    unsaved = Some(settings(e));
                 }
             }
             Effect::SaveSession => {
                 // A read-only config directory shouldn't take the app down;
                 // the sign-in just won't survive to the next run.
                 if let Err(e) = save_login(app) {
-                    eprintln!("warning: could not save sign-in: {e}");
+                    unsaved = Some(rust_i18n::t!("note.session_save_failed", err = first(e)).to_string());
                 }
             }
         }
     }
+    unsaved
 }
 
 #[cfg(test)]
@@ -1343,7 +1347,7 @@ mod tests {
         let mut app = App::new(Some("http://host:3000".into()), None, Some("alice".into()));
         app.session.server_id = "http://host:3000".into();
         app.path = "music/Artist".into();
-        remember(&app);
+        assert!(remember(&app).is_err_and(|fault| fault.contains("config.toml")), "and the caller is told");
 
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -1355,7 +1359,7 @@ mod tests {
         // A config that *does* load is still written, or this would prove
         // nothing but that saving is broken.
         std::fs::write(&path, "version = 1\n").unwrap();
-        remember(&app);
+        remember(&app).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.contains("music/Artist"), "got: {saved}");
     }
@@ -1374,7 +1378,7 @@ mod tests {
             let mut app = App::new(None, None, None);
             app.session.server_id = id.into();
             app.unlisted = unlisted.iter().map(|gone| gone.to_string()).collect();
-            remember(&app);
+            remember(&app).unwrap();
             config::load().unwrap().servers.into_iter().map(|s| s.url).collect::<Vec<_>>()
         };
         assert_eq!(listed_after(attic, &[]), [attic, office], "one given on the command line is saved");
@@ -1401,7 +1405,7 @@ mod tests {
             let ((audio, _a), (api, _b), (events, _c)) =
                 (std::sync::mpsc::channel(), std::sync::mpsc::channel(), std::sync::mpsc::channel());
             let mut pending = vec![Effect::SaveSession, Effect::SavePeers { parent: id.into(), listed: vec![(7, "Shed".into())] }];
-            dispatch(&app, &mut pending, &audio, &api, &events);
+            assert_eq!(dispatch(&app, &mut pending, &audio, &api, &events), None);
             let credentials = config::load_credentials().unwrap();
             (config::load().unwrap().servers.len(), credentials.tokens.len(), credentials.pairings.len())
         };
